@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-01
 
+**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. A mode picked while the settings are still loading is no longer undone by a slow read.
+
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
 
@@ -87,6 +89,11 @@ Install skill sources and marketplace plugins without a system Git installation 
 **File preview and binary review fixes.** Short legacy-encoded text previews preserve their final characters. Git review retains original binary bytes, so changes to CRLF byte pairs are not hidden.
 
 **Workspace files and edit review.** Open files from the chat, review Git and Subversion changes in the native diff viewer, and accept or reject individual files. Accept or reject individual changed blocks directly in the source editor. The rounded review buttons use colored outlines that follow the editor's light or dark color scheme. Moving the pointer over a button highlights it and shows a hand cursor. The working copy counts above the composer open Edits. Appearance can move the changes to a card below the transcript. The editor's project tree provides access to workspace files.
+=======
+## Unreleased — 2026-11-24
+
+**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. A mode picked while the settings are still loading is no longer undone by a slow read.
+>>>>>>> 8a2b41e (fix(ui): hold a picked mode over the settings read it raced with)
 
 ## 0.3.54 — 2026-11-20
 
