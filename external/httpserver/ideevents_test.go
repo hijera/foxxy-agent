@@ -3,6 +3,7 @@
 package httpserver
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,5 +101,27 @@ func TestSendSessionUpdateFileEditBroadcasts(t *testing.T) {
 	ev := recvIdeEvent(t, ch)
 	if ev.Type != "edit_applied" || ev.SessionID != "sessX" || ev.ToolCallID != "tcX" || ev.After != "b" {
 		t.Fatalf("got %+v", ev)
+	}
+}
+
+func TestIdeEventWorkspaceFilter(t *testing.T) {
+	srv, mgr, _, _ := newProjectTestServer(t)
+	one, two, three := t.TempDir(), t.TempDir(), t.TempDir()
+	first, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: two})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.ideEventInWorkspace(ideEvent{SessionID: first.SessionID}, one) {
+		t.Fatal("event was rejected by its own workspace")
+	}
+	if srv.ideEventInWorkspace(ideEvent{SessionID: second.SessionID}, one) {
+		t.Fatal("event crossed into another workspace")
+	}
+	if srv.ideEventInWorkspace(ideEvent{SessionID: first.SessionID}, three) {
+		t.Fatal("event reached a third workspace")
 	}
 }

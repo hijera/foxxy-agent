@@ -18,6 +18,7 @@ class FoxxyCodeSettings : PersistentStateComponent<FoxxyCodeSettings.State> {
 
     class State {
         var binaryPath: String = ""
+        var sharedServer: Boolean = true
         var host: String = "127.0.0.1"
         var fixedPort: Int = 0
         var foxxycodeHome: String = ""

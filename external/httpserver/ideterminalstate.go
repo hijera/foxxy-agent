@@ -24,8 +24,8 @@ type terminalStateEntry struct {
 // foxxycodeIdeTerminalStatePost ingests the terminal state pushed by IDE
 // extensions (POST /foxxycode/ide/terminal-state) and stores the latest
 // snapshot so it can be injected into subsequent agent turns. The IDE reports
-// every open terminal plus a bounded tail of its recent output; there is one
-// foxxycode process per workspace, so the snapshot is process-global.
+// every open terminal plus a bounded tail of its recent output. Snapshots are
+// keyed by X-FoxxyCode-Workspace so shared editor windows stay independent.
 func (s *Server) foxxycodeIdeTerminalStatePost(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.NotFound(w, r)
@@ -50,7 +50,7 @@ func (s *Server) foxxycodeIdeTerminalStatePost(w http.ResponseWriter, r *http.Re
 			Active:      t.Active,
 		})
 	}
-	ideterm.Set(terminals)
+	ideterm.Set(terminals, s.requestIDECWD(r))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -62,7 +62,7 @@ func (s *Server) foxxycodeIdeTerminalStateGet(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	snap := ideterm.Get()
+	snap := ideterm.Get(s.requestIDECWD(r))
 	out := struct {
 		Terminals []terminalStateEntry `json:"terminals"`
 	}{Terminals: make([]terminalStateEntry, 0, len(snap.Terminals))}

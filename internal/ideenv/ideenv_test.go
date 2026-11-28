@@ -109,3 +109,14 @@ func TestSetCapsSelectionTextOnRuneBoundary(t *testing.T) {
 		t.Fatal("cap must keep the tail")
 	}
 }
+
+func TestWorkspaceSnapshotsAreIndependent(t *testing.T) {
+	t.Cleanup(Reset)
+	Set([]string{"/one/a.go"}, "/one/a.go", nil, t.TempDir())
+	two := t.TempDir()
+	Set([]string{"/two/b.go"}, "/two/b.go", nil, two)
+	got := Get(two)
+	if got.ActiveFile != "/two/b.go" || len(got.OpenFiles) != 1 || got.OpenFiles[0] != "/two/b.go" {
+		t.Fatalf("second workspace snapshot = %+v", got)
+	}
+}

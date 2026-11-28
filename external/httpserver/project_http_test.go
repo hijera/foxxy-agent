@@ -337,6 +337,55 @@ func TestProjectPickFolderBusy(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHeaderKeepsEditorProjectsIndependent(t *testing.T) {
+	srv, mgr, ts, _ := newProjectTestServer(t)
+	store := attachProjectStore(t, srv)
+	projects := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	ids := make(map[string]string, len(projects))
+
+	for _, cwd := range projects {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/responses",
+			strings.NewReader(`{"model":"agent","input":"hi","stream":false}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(WorkspaceHeader, cwd)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("POST workspace %q: status %d", cwd, res.StatusCode)
+		}
+		sid := strings.TrimSpace(res.Header.Get("X-FoxxyCode-Session-ID"))
+		if sid == "" {
+			t.Fatalf("POST workspace %q returned no session id", cwd)
+		}
+		if got := mgr.SessionByID(sid).GetCWD(); !session.SameWorkspacePath(got, cwd) {
+			t.Fatalf("session cwd = %q, want %q", got, cwd)
+		}
+		ids[cwd] = sid
+
+		lastReq, _ := http.NewRequest(http.MethodPut, ts.URL+"/foxxycode/project/last-session",
+			strings.NewReader(`{"session_id":`+jsonQuote(sid)+`}`))
+		lastReq.Header.Set("Content-Type", "application/json")
+		lastReq.Header.Set(WorkspaceHeader, cwd)
+		lastRes, err := http.DefaultClient.Do(lastReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = lastRes.Body.Close()
+		if lastRes.StatusCode != http.StatusOK {
+			t.Fatalf("PUT last session workspace %q: status %d", cwd, lastRes.StatusCode)
+		}
+	}
+
+	for cwd, wantID := range ids {
+		if got := store.LastSession(cwd); got != wantID {
+			t.Fatalf("last session for %q = %q, want %q", cwd, got, wantID)
+		}
+	}
+}
+
 func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

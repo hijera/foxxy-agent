@@ -10,6 +10,11 @@
 
 ## Unreleased — 2026-11-28
 
+**One backend for every editor window.**
+The new **Shared Server** setting, on by default, connects every VS Code and IntelliJ window to one background `foxxycode serve` instead of launching a process per project. Each window keeps its own workspace, sessions, editor and terminal context, and diff events. Closing a window leaves the shared server running; disabling the setting restores a separate `foxxycode http` per workspace.
+
+**Complete answers after the stream ends.**
+When a proxy or the embedded browser delivers the end-of-stream marker without a trailing blank line, the chat no longer starts a needless recovery or replaces the displayed answer with an older disk copy. Long answers keep their ending in the panel.
 **Browser actions and screenshots.** The agent can work with tabs, the keyboard, forms and dialogs. Screenshot settings let it keep the newest frame, replace older frames with descriptions, review a frame in a separate session or capture on demand. Each logical model has its own screenshot limit per request, and the browser selector shows the name of the chosen mode. New actions have localized names, the upload permission dialog lists every selected file, and waiting for a page state can be interrupted with Stop. If the provider rejects a request with too many images, the agent retries with fewer screenshots and continues. FoxxyCode can relaunch Chrome after a crash or open a temporary profile when the original profile is busy.
 
 ## 0.3.57 — 2026-11-27

@@ -21,8 +21,8 @@ type ideEditorSelection struct {
 // foxxycodeIdeEditorState ingests editor state pushed by IDE extensions
 // (POST /foxxycode/ide/editor-state) and stores the latest snapshot so it can
 // be injected into subsequent agent turns. The IDE reports the currently open
-// tabs, the focused file, and optionally the current text selection; there is
-// one foxxycode process per workspace, so the snapshot is process-global.
+// tabs, the focused file, and optionally the current text selection. Snapshots
+// are keyed by X-FoxxyCode-Workspace so shared editor windows stay independent.
 // A reported selection is also offered to the paste-to-chip copy ring: recent
 // selections are the copy heuristic for IDEs without clipboard events (VS Code).
 func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request) {
@@ -48,15 +48,16 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 			Text:      body.Selection.Text,
 		}
 	}
-	ideenv.Set(body.OpenFiles, body.ActiveFile, sel)
-	if stored := ideenv.Get().Selection; stored != nil {
+	cwd := s.requestIDECWD(r)
+	ideenv.Set(body.OpenFiles, body.ActiveFile, sel, cwd)
+	if stored := ideenv.Get(cwd).Selection; stored != nil {
 		idecopy.Offer(idecopy.Candidate{
 			Kind:      idecopy.KindFile,
 			PathAbs:   stored.File,
 			StartLine: stored.StartLine,
 			EndLine:   stored.EndLine,
 			Text:      stored.Text,
-		})
+		}, cwd)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

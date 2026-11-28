@@ -27,7 +27,7 @@ func openAPISpec() map[string]interface{} {
 				"**`metadata.reasoning`** (optional, agent/plan/docs/ask/debug only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`** (or null/empty to clear). Levels map to provider controls (**`reasoning_effort`**; **`qwen3*`** models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`** on). " +
 				"JSON and SSE responses include **`metadata`** with the effective YAML model selector (**`metadata.model`**); streamed runs over **`POST /v1/responses`** emit a final **`event: foxxycode_meta`** JSON payload with the same map before **`data: [DONE]`**, while **`POST /v1/chat/completions`** streams the plain OpenAI contract (see that operation). " +
 				"For an agent turn, **`metadata.settingsVersion`** fences stale mode, model and reasoning selections from another tab. A prompt beginning with settings commands applies them before the turn; a command-only prompt produces a notice without running the model. " +
-				"Optional header **X-FoxxyCode-Session-ID** continues an existing session; omit it to create one according to project docs.",
+				"Optional header **X-FoxxyCode-Session-ID** continues an existing session; omit it to create one according to project docs. Optional header **X-FoxxyCode-Workspace** selects the client workspace for a new session and for workspace-scoped routes without a session, allowing several editor windows with different projects to share one server. The embedded editor UI receives its project in the **`cwd`** URL query parameter and forwards it in this header.",
 			"version": ver,
 		},
 		"servers": []interface{}{
@@ -89,6 +89,11 @@ func openAPISpec() map[string]interface{} {
 							"schema":      map[string]string{"type": "string"},
 							"description": "Existing session id. If absent, the server may create a new session.",
 						},
+						map[string]interface{}{
+							"name": "X-FoxxyCode-Workspace", "in": "header", "required": false,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Workspace for a newly created session and for workspace-scoped routes without a session.",
+						},
 					},
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -146,6 +151,11 @@ func openAPISpec() map[string]interface{} {
 							"name": "X-FoxxyCode-Session-ID", "in": "header", "required": false,
 							"schema":      map[string]string{"type": "string"},
 							"description": "Existing session id. If absent, the server creates a session for this turn.",
+						},
+						map[string]interface{}{
+							"name": "X-FoxxyCode-Workspace", "in": "header", "required": false,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Workspace for a newly created session and for workspace-scoped routes without a session.",
 						},
 					},
 					"requestBody": map[string]interface{}{
@@ -839,7 +849,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/project/last-session": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Session to reopen for the current project",
-					"description": "Returns the session the user last had open in the current project, for editor plugins that reopen their panel on a fresh random port each launch. **`session_id`** is empty when nothing was recorded, or when the recorded session was deleted, is a scheduler run, or no longer lives under **`path`**.",
+					"description": "Returns the session the user last had open in the current project. **`X-FoxxyCode-Workspace`** selects the project independently for each editor window sharing a server. **`session_id`** is empty when nothing was recorded, or when the recorded session was deleted, is a scheduler run, or no longer lives under **`path`**.",
 					"operationId": "foxxycodeProjectLastSessionGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -854,7 +864,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"put": map[string]interface{}{
 					"summary":     "Record the session to reopen for the current project",
-					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. An empty **`session_id`** clears the record, so the next launch starts on a new chat. The recent-projects order and the current project are left unchanged.",
+					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. **`X-FoxxyCode-Workspace`** selects the project independently for each editor window sharing a server. An empty **`session_id`** clears the record, so the next launch starts on a new chat. The recent-projects order and the current project are left unchanged.",
 					"operationId": "foxxycodeProjectLastSessionPut",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -2796,7 +2806,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/events": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Stream structured file-edit events for native editor clients",
-					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters.",
+					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters. Optional **`cwd`** query (or **`X-FoxxyCode-Workspace`** header) filters every event by the session workspace, so an editor window receives only its own project's edits and open-file requests.",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
 							"description": "SSE stream (text/event-stream) of edit events",
@@ -2956,7 +2966,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/editor-state": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Report the IDE's open tabs and active file",
-					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted.",
+					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted. **`X-FoxxyCode-Workspace`** stores the snapshot for that editor window's project, keeping concurrent windows isolated.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -2997,7 +3007,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/copy-buffer": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Report a fragment copied in the IDE",
-					"description": "IDE clients with real clipboard events (IntelliJ plugin) push each copied fragment here: a file fragment carries the absolute source path and 1-based inclusive line range, a terminal fragment carries the terminal name. Candidates feed **`POST /foxxycode/ide/paste-classify`** (paste-to-chip). The ring keeps the 5 most recent candidates for 15 minutes; blank or oversize (>64 KiB) texts are dropped.",
+					"description": "IDE clients with real clipboard events (IntelliJ plugin) push each copied fragment here: a file fragment carries the absolute source path and 1-based inclusive line range, a terminal fragment carries the terminal name. Candidates feed **`POST /foxxycode/ide/paste-classify`** (paste-to-chip). The ring keeps the 5 most recent candidates for 15 minutes per **`X-FoxxyCode-Workspace`**; blank or oversize (>64 KiB) texts are dropped.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -4487,7 +4497,8 @@ func openAPISpec() map[string]interface{} {
 							"type": "string",
 							"enum": []interface{}{"project", "default"},
 						},
-						"native_picker": map[string]string{"type": "boolean", "description": "Whether the native OS folder dialog is available (desktop app)"},
+						"native_picker":    map[string]string{"type": "boolean", "description": "Whether the native OS folder dialog is available (desktop app)"},
+						"workspace_header": map[string]string{"type": "string", "example": "X-FoxxyCode-Workspace", "description": "Header this server accepts for independent editor-window workspaces; its presence advertises shared-window support"},
 					},
 				},
 				"FoxxyCodeRecentProjects": map[string]interface{}{

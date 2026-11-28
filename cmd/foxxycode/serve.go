@@ -87,6 +87,7 @@ func runServe(args []string) error {
 	gatewayOn := fs.Bool("gateway", false, "run the Telegram bot; overrides gateways.telegram.enable (the Pachca bot follows gateways.pachca.enable)")
 	swarmOn := fs.Bool("swarm", false, "run the swarm relay; overrides swarm.enable")
 	schedulerOn := fs.Bool("scheduler", false, "run the cron scheduler; overrides scheduler.enable")
+	planNoSelfRun := fs.Bool(config.PlanNoSelfRunFlagName, false, "forbid the model from leaving plan mode itself; overrides tools.plan_no_self_run")
 
 	daemon := fs.Bool("daemon", false, "run in the background under a dispatcher that restarts the process if it dies (see `foxxycode serve status|stop|restart`)")
 	fs.BoolVar(daemon, "d", false, "alias of --daemon")
@@ -158,6 +159,7 @@ func runServe(args []string) error {
 			c.Swarm.PairingTokens = append(c.Swarm.PairingTokens, t)
 		}
 		config.ApplySkillsAutoDiscoveryFlag(fs, c, skillsAutoDiscovery)
+		config.ApplyPlanNoSelfRunFlag(fs, c, planNoSelfRun)
 		if err := config.ApplyProjectTrustFlag(fs, c, projectTrust); err != nil {
 			return err
 		}

@@ -225,7 +225,13 @@ export class FoxxyCodePanelController {
     const settings = readSettings();
     const theme = settings.followVscodeTheme ? currentFoxxyCodeTheme() : "dark";
     const lang = spaLanguageCode(vscode.env.language);
-    const localUrl = appendQueryParams(base, { theme, lang, embed: EMBED_ID });
+    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const localUrl = appendQueryParams(base, {
+      theme,
+      lang,
+      embed: EMBED_ID,
+      ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+    });
     // asExternalUri converts http://127.0.0.1:PORT/ to a forwarded URI in remote
     // workspaces (Remote SSH / Codespaces / WSL). Locally it returns the same URL.
     let external: vscode.Uri;

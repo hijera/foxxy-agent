@@ -64,23 +64,23 @@ func (s *Server) foxxycodeIdePasteClassifyPost(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if c, found := idecopy.MatchFile(text); found {
+	if c, found := idecopy.MatchFile(text, cwdAbs); found {
 		if item := relativizeUnderCWD(cwdAbs, c.PathAbs); item.OK {
 			writeJSON(pasteClassifyResponse{Kind: "file", PathRel: item.PathRel, StartLine: c.StartLine, EndLine: c.EndLine})
 			return
 		}
 	}
-	if sel := ideenv.Get().Selection; sel != nil && idecopy.Normalize(sel.Text) == norm {
+	if sel := ideenv.Get(cwdAbs).Selection; sel != nil && idecopy.Normalize(sel.Text) == norm {
 		if item := relativizeUnderCWD(cwdAbs, sel.File); item.OK {
 			writeJSON(pasteClassifyResponse{Kind: "file", PathRel: item.PathRel, StartLine: sel.StartLine, EndLine: sel.EndLine})
 			return
 		}
 	}
-	if c, found := idecopy.MatchTerminal(text); found {
+	if c, found := idecopy.MatchTerminal(text, cwdAbs); found {
 		writeJSON(pasteClassifyResponse{Kind: "terminal", TerminalName: addressableTerminalName(c.TerminalName)})
 		return
 	}
-	if term, found := terminalBufferContaining(norm); found {
+	if term, found := terminalBufferContaining(norm, cwdAbs); found {
 		name := addressableTerminalName(term.Name)
 		if name != "" || term.Active {
 			// A terminal whose name cannot appear in "@terminal:<name>" is only
@@ -95,8 +95,8 @@ func (s *Server) foxxycodeIdePasteClassifyPost(w http.ResponseWriter, r *http.Re
 
 // terminalBufferContaining reports the first terminal (active first) whose
 // buffered output contains the normalized text.
-func terminalBufferContaining(norm string) (ideterm.Terminal, bool) {
-	snap := ideterm.Get()
+func terminalBufferContaining(norm, cwd string) (ideterm.Terminal, bool) {
+	snap := ideterm.Get(cwd)
 	ordered := make([]ideterm.Terminal, 0, len(snap.Terminals))
 	for _, t := range snap.Terminals {
 		if t.Active {

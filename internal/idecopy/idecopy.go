@@ -1,41 +1,27 @@
-// Package idecopy holds a process-global ring of "recently copied in the IDE"
-// candidates reported by IDE extensions over HTTP. The chat composer asks the
-// backend to classify pasted text against this ring (paste-to-chip): a paste
-// that matches a candidate 1:1 becomes a file or terminal mention instead of
-// raw text.
-//
-// There is one foxxycode process per workspace, so a single package-level
-// store is sufficient, mirroring internal/ideenv and internal/ideterm.
+// Package idecopy holds rings of recently copied IDE candidates, keyed by
+// workspace. The chat composer classifies a paste only against the window that
+// produced it, never against another project sharing the server.
 package idecopy
 
 import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hijera/foxxycode-agent/internal/idehost/scope"
 )
 
-// Candidate kinds.
 const (
-	// KindFile marks a fragment copied from an open editor file.
-	KindFile = "file"
-	// KindTerminal marks a fragment copied from an IDE terminal.
+	KindFile     = "file"
 	KindTerminal = "terminal"
 )
 
 const (
-	// maxCandidates bounds the ring; older entries are evicted first.
-	maxCandidates = 5
-	// candidateTTL expires stale entries so an old selection cannot chip an
-	// unrelated paste minutes later.
-	candidateTTL = 15 * time.Minute
-	// maxCandidateBytes drops oversize offers outright: truncating would break
-	// the exact-match contract.
+	maxCandidates     = 5
+	candidateTTL      = 15 * time.Minute
 	maxCandidateBytes = 64 * 1024
 )
 
-// Candidate is one copied fragment. File candidates carry the absolute source
-// path and a 1-based inclusive line range; terminal candidates carry the
-// terminal name (may be empty).
 type Candidate struct {
 	Kind         string
 	PathAbs      string
@@ -47,36 +33,44 @@ type Candidate struct {
 }
 
 var (
-	mu   sync.RWMutex
-	ring []Candidate // newest first
+	mu    sync.RWMutex
+	rings = map[string][]Candidate{}
 )
 
-// Normalize maps text to its comparison form: CRLF becomes LF and trailing
-// newlines are dropped, so a CRLF copy matches an LF paste.
+func bucket(cwd []string) string {
+	if len(cwd) == 0 {
+		return ""
+	}
+	return scope.Key(cwd[0])
+}
+
 func Normalize(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.TrimRight(s, "\n")
 }
 
-// Offer records a copy candidate. Blank and oversize texts are dropped; an
-// offer identical to the newest entry only refreshes its timestamp.
-func Offer(c Candidate) {
+// Offer records a copy candidate in the optional workspace's ring.
+func Offer(c Candidate, cwd ...string) {
 	if strings.TrimSpace(c.Text) == "" || len(c.Text) > maxCandidateBytes {
 		return
 	}
 	if c.At.IsZero() {
 		c.At = time.Now().UTC()
 	}
+	key := bucket(cwd)
 	mu.Lock()
 	defer mu.Unlock()
+	ring := rings[key]
 	if len(ring) > 0 && sameSource(ring[0], c) && Normalize(ring[0].Text) == Normalize(c.Text) {
 		ring[0].At = c.At
+		rings[key] = ring
 		return
 	}
 	ring = append([]Candidate{c}, ring...)
 	if len(ring) > maxCandidates {
 		ring = ring[:maxCandidates]
 	}
+	rings[key] = ring
 }
 
 func sameSource(a, b Candidate) bool {
@@ -84,19 +78,15 @@ func sameSource(a, b Candidate) bool {
 		a.StartLine == b.StartLine && a.EndLine == b.EndLine
 }
 
-// MatchFile returns the newest unexpired file candidate whose normalized text
-// equals the normalized input.
-func MatchFile(text string) (Candidate, bool) {
-	return match(KindFile, text)
+func MatchFile(text string, cwd ...string) (Candidate, bool) {
+	return match(KindFile, text, cwd...)
 }
 
-// MatchTerminal returns the newest unexpired terminal candidate whose
-// normalized text equals the normalized input.
-func MatchTerminal(text string) (Candidate, bool) {
-	return match(KindTerminal, text)
+func MatchTerminal(text string, cwd ...string) (Candidate, bool) {
+	return match(KindTerminal, text, cwd...)
 }
 
-func match(kind, text string) (Candidate, bool) {
+func match(kind, text string, cwd ...string) (Candidate, bool) {
 	want := Normalize(text)
 	if want == "" {
 		return Candidate{}, false
@@ -104,6 +94,11 @@ func match(kind, text string) (Candidate, bool) {
 	cutoff := time.Now().Add(-candidateTTL)
 	mu.RLock()
 	defer mu.RUnlock()
+	key := bucket(cwd)
+	ring, ok := rings[key]
+	if !ok && key != "" {
+		ring = rings[""]
+	}
 	for _, c := range ring {
 		if c.Kind != kind || c.At.Before(cutoff) {
 			continue
@@ -115,18 +110,29 @@ func match(kind, text string) (Candidate, bool) {
 	return Candidate{}, false
 }
 
-// Candidates returns a copy of the ring, newest first. Intended for tests.
-func Candidates() []Candidate {
+// Candidates returns a copy of one workspace's ring, newest first.
+func Candidates(cwd ...string) []Candidate {
 	mu.RLock()
 	defer mu.RUnlock()
+	key := bucket(cwd)
+	ring, ok := rings[key]
+	if !ok && key != "" {
+		ring = rings[""]
+	}
 	cp := make([]Candidate, len(ring))
 	copy(cp, ring)
 	return cp
 }
 
-// Reset clears the ring. Intended for tests.
+// Reset clears every ring. Intended for tests.
 func Reset() {
 	mu.Lock()
-	ring = nil
+	rings = map[string][]Candidate{}
+	mu.Unlock()
+}
+
+func ResetWorkspace(cwd string) {
+	mu.Lock()
+	delete(rings, scope.Key(cwd))
 	mu.Unlock()
 }

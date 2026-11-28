@@ -8,6 +8,7 @@ import { proxyEnvFrom, type ProxyEnv } from "./process/proxyEnv";
  *  (`ui.locale`, edited in the SPA Settings → General) — see i18n/localeState.ts. */
 export interface FoxxyCodeSettings {
   binaryPath: string;
+  sharedServer: boolean;
   host: string;
   port: number;
   home: string;
@@ -32,6 +33,7 @@ export function readSettings(): FoxxyCodeSettings {
   const c = readRaw();
   return {
     binaryPath: c.get<string>("binaryPath", ""),
+    sharedServer: c.get<boolean>("sharedServer", true),
     host: c.get<string>("host", "127.0.0.1") || "127.0.0.1",
     port: c.get<number>("port", 0),
     home: c.get<string>("home", ""),

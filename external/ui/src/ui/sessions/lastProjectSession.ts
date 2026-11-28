@@ -3,11 +3,10 @@
  *
  * The VS Code and IntelliJ plugins load the SPA at `/?theme=…&lang=…&embed=…`
  * with **no hash**, so the panel always landed on the hero "new chat" screen and
- * the user had to dig through History to get back to work. The plugins also bind
- * the backend to a **fresh random port** on every IDE launch, which makes
- * `localStorage`/`sessionStorage` (keyed by origin) useless across restarts —
- * the record lives server-side in `~/.foxxycode/projects.json` instead, behind
- * `GET`/`PUT` **`/foxxycode/project/last-session`**.
+ * the user had to dig through History to get back to work. The record lives
+ * server-side in `~/.foxxycode/projects.json`, behind `GET`/`PUT`
+ * **`/foxxycode/project/last-session`**, so it survives a new port or browser
+ * profile. `X-FoxxyCode-Workspace` selects the window's project on a shared server.
  *
  * Only editor embeds restore: the desktop app and a plain browser tab keep
  * opening on the hero screen.

@@ -16,9 +16,9 @@ type Event struct {
 	After      string `json:"after"`
 }
 
-// Hub fans structured edit events out to every connected IDE client. It is a
-// process-global broadcast (there is one foxxycode http per workspace); subscribers that fall
-// behind drop events rather than blocking the agent.
+// Hub fans structured edit events out to every connected IDE client. The HTTP
+// route filters the broadcast by each subscriber's workspace; subscribers that
+// fall behind drop events rather than blocking the agent.
 type Hub struct {
 	mu   sync.Mutex
 	subs map[chan Event]struct{}

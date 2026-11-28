@@ -434,7 +434,7 @@ func (s *Server) foxxycodeSessionWorkspacePost(w http.ResponseWriter, r *http.Re
 	// afterwards. The early check applies only to a session that does not exist
 	// yet: for an existing one the lock checks below must answer first, so a
 	// locked session keeps its 409 even when the path is bad.
-	createCWD := s.defaultCWD
+	createCWD := s.requestDefaultCWD(r)
 	existing := s.mgr.SessionByID(id) != nil
 	if !existing {
 		if fs := s.mgr.FileStore(); fs != nil {

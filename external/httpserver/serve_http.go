@@ -15,6 +15,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/httpx"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/project"
 )
 
 // Available reports whether this binary can serve the HTTP API.
@@ -42,6 +43,18 @@ func Serve(ctx context.Context, opts Options) error {
 	llm.LogNeuralDeepAuthNotices(log, opts.Cfg)
 
 	s := New(opts.Cfg, opts.Mgr, log, opts.DefaultCWD)
+	if opts.Home != "" {
+		if ps, err := project.Open(opts.Home); err != nil {
+			log.Warn("project store unavailable", "error", err)
+		} else {
+			if opts.DefaultCWD != "" {
+				if err := ps.SetCurrent(opts.DefaultCWD); err != nil {
+					log.Warn("project seed from cwd", "cwd", opts.DefaultCWD, "error", err)
+				}
+			}
+			s.AttachProjectStore(ps)
+		}
+	}
 	s.SetDetachedPrompts(opts.DetachedPrompts)
 	s.SetExtraAuthTokens(opts.ExtraAuthTokens)
 	if err := s.SetExtraLogin(opts.ExtraLogin.User, opts.ExtraLogin.Password); err != nil {

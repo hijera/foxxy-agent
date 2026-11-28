@@ -35,11 +35,11 @@ import { error, info, warn, withProgress } from "./notifications";
  *    1. Resolve the bundled foxxycode binary for the running platform:
  *         <extension>/foxxycode-bin/<goos>-<goarch>/foxxycode[.exe]
  *       or the `foxxycode.binaryPath` setting override.
- *    2. Start `foxxycode http -H <host> -P <port> --cwd <workspaceRoot> [--home <home>]`
+ *    2. Attach to the shared `foxxycode serve`, or with Shared Server off start
+ *       `foxxycode http -H <host> -P <port> --cwd <workspaceRoot> [--home <home>]`
  *       on a free localhost port (port 0 => auto-pick).
- *    3. Poll `http://host:port/v1/models` until ready (30s), then point a
- *       WebviewPanel/WebviewView iframe at
- *       `http://host:port/?theme=<vscodeTheme>&lang=<lang>&embed=vscode`.
+ *    3. Poll until ready (30s), then point a WebviewPanel/WebviewView iframe at
+ *       `http://host:port/?theme=<vscodeTheme>&lang=<lang>&embed=vscode&cwd=<workspaceRoot>`.
  *    4. Subscribe to `GET /foxxycode/ide/events` for native inline diffs.
  *    5. Dispose the child process on deactivate / window close.
  *
@@ -110,9 +110,9 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
   });
   diffService = new IdeDiffService(workspaceRoot, log);
-  editorStateService = new EditorStateService(log);
-  terminalStateService = new TerminalStateService(log);
-  inlineCompletionService = new InlineCompletionService(log);
+  editorStateService = new EditorStateService(workspaceRoot, log);
+  terminalStateService = new TerminalStateService(workspaceRoot, log);
+  inlineCompletionService = new InlineCompletionService(workspaceRoot, log);
 
   // Activity bar webview view. The view provider owns the start flow so the
   // controller always gets its base URL (see class doc).

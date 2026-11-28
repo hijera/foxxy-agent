@@ -260,6 +260,8 @@ Usage of serve (runs every subsystem enabled in config.yaml):
         stdout|stderr|file|both (default from config)
   -mcp-project-trust string
         trust policy for project-local .foxxycode/mcp.json: ask (approve each declaration), allow (start them automatically), deny (never load them); overrides mcp.project_trust (default "ask")
+  -plan-no-self-run
+        forbid the model from leaving plan mode itself; overrides tools.plan_no_self_run
   -port string
         alias of -P
   -scheduler

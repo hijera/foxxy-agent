@@ -21,8 +21,7 @@ const (
 
 // RecentEntry is one recently opened project folder. LastSessionID remembers
 // the session the user last had open there, so an editor plugin can reopen it
-// on the next launch; editor plugins bind the backend to a fresh random port
-// every time, which rules out browser-side storage.
+// on the next launch without depending on browser storage.
 type RecentEntry struct {
 	Path          string `json:"path"`
 	LastOpenedAt  string `json:"last_opened_at"`

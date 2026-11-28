@@ -215,6 +215,6 @@ func pickTerminal(ts []ideterm.Terminal, name string) *ideterm.Terminal {
 
 // ContextNotes snapshots the current host once and renders the three prompt annotations.
 func ContextNotes(cwd, userText string) []string {
-	editor, terminals := ideenv.Get(), ideterm.Get()
+	editor, terminals := ideenv.Get(cwd), ideterm.Get(cwd)
 	return []string{EditorNote(cwd, editor), TerminalNote(terminals), TerminalMentionNote(userText, terminals)}
 }

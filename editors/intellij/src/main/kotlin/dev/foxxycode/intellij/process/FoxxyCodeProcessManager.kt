@@ -22,13 +22,16 @@ import dev.foxxycode.intellij.FoxxyCodeNotifications
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import dev.foxxycode.intellij.ui.FoxxyCodeLanguageListener
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 /**
- * Owns the per-project `foxxycode http` subprocess: launch, readiness polling, restart, shutdown.
+ * Owns either a per-project `foxxycode http` subprocess or a connection to the
+ * shared `foxxycode serve`: launch, readiness polling, restart, shutdown.
  * The foxxycode binary is bundled with the plugin and resolved by [FoxxyCodeBinaryResolver].
  * Registered as a projectService in plugin.xml (kept annotation-free for 212 compatibility).
  */
@@ -39,6 +42,9 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     @Volatile
     private var handler: KillableProcessHandler? = null
 
+    @Volatile
+    private var sharedAttached = false
+
     /** Backends already told to die, whose exit the next launch waits for. */
     private val terminating = CopyOnWriteArrayList<KillableProcessHandler>()
 
@@ -47,7 +53,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         private set
 
     val isRunning: Boolean
-        get() = handler?.let { !it.isProcessTerminated } ?: false
+        get() = if (sharedAttached) baseUrl != null else handler?.let { !it.isProcessTerminated } ?: false
 
     /** Ensures the server is running and ready, then invokes [onReady]/[onError] on the EDT. */
     fun ensureStarted(onReady: (String) -> Unit, onError: (String) -> Unit) {
@@ -79,9 +85,30 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     }
 
     fun restart(onReady: (String) -> Unit, onError: (String) -> Unit) {
-        // Cancel the previous launch; the readiness task waits for its process to release the port.
-        stop()
-        ensureStarted(onReady, onError)
+        if (!FoxxyCodeSettings.getInstance().state.sharedServer) {
+            stop()
+            ensureStarted(onReady, onError)
+            return
+        }
+        val ticket = launchGate.ticket()
+        ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message("process.status.restarting"), false) {
+            override fun run(indicator: ProgressIndicator) {
+                try {
+                    val ready = restartSharedAndWait(indicator, ticket)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onReady(ready)
+                    }
+                } catch (_: CancellationException) {
+                    // A newer launch or a closed panel superseded this restart.
+                } catch (e: Exception) {
+                    if (!launchGate.isCurrent(ticket)) return
+                    log.warn("FoxxyCode failed to restart", e)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onError(e.message ?: e.toString())
+                    }
+                }
+            }
+        })
     }
 
     @Synchronized
@@ -103,6 +130,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         indicator.text = FoxxyCodeBundle.message("process.indicator.staging")
         val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
             ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
+        if (settings.sharedServer) return startSharedAndWait(indicator, ticket, settings, binary)
 
         val host = settings.host.ifBlank { "127.0.0.1" }
         val port = PortUtil.pick(settings.fixedPort)
@@ -190,6 +218,112 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         stage("ready")
         log.info("FoxxyCode ready at $url")
         return url
+    }
+
+    private enum class SharedProbe { READY, OUTDATED, UNAVAILABLE }
+
+    private fun startSharedAndWait(
+        indicator: ProgressIndicator,
+        ticket: Any,
+        settings: FoxxyCodeSettings.State,
+        binary: File,
+    ): String {
+        launchGate.run(ticket) { sharedAttached = true }
+        try {
+            val host = settings.host.ifBlank { "127.0.0.1" }
+            val port = if (settings.fixedPort in 1..65535) settings.fixedPort else DEFAULT_SHARED_PORT
+            val url = "http://$host:$port/"
+            indicator.text = FoxxyCodeBundle.message("process.indicator.launching", host, port.toString())
+            when (probeSharedServer(url)) {
+                SharedProbe.READY -> {
+                    launchGate.run(ticket) { baseUrl = url }
+                    adoptBackendLocale(url)
+                    log.info("FoxxyCode attached to shared server at $url")
+                    return url
+                }
+                SharedProbe.OUTDATED -> throw IllegalStateException(FoxxyCodeBundle.message("process.error.sharedOutdated"))
+                SharedProbe.UNAVAILABLE -> {}
+            }
+
+            val args = mutableListOf("serve", "--daemon", "-H", host, "-P", port.toString())
+            project.basePath?.let { args.addAll(listOf("--cwd", it)) }
+            if (settings.foxxycodeHome.isNotBlank()) args.addAll(listOf("--home", settings.foxxycodeHome))
+            args.add("--plan-no-self-run=" + settings.planNoSelfRun)
+            if (settings.extraArgs.isNotBlank()) args.addAll(ParametersListUtil.parse(settings.extraArgs))
+            val output = runServeCommand(binary, args, 30_000L)
+            waitForSharedReady(url, indicator, ticket, output)
+            launchGate.run(ticket) { baseUrl = url }
+            adoptBackendLocale(url)
+            log.info("FoxxyCode shared server ready at $url")
+            return url
+        } catch (e: Exception) {
+            launchGate.run(ticket) {
+                sharedAttached = false
+                baseUrl = null
+            }
+            throw e
+        }
+    }
+
+    private fun restartSharedAndWait(indicator: ProgressIndicator, ticket: Any): String {
+        indicator.text = FoxxyCodeBundle.message("process.indicator.staging")
+        val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
+            ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
+        val settings = FoxxyCodeSettings.getInstance().state
+        val args = mutableListOf("serve", "stop")
+        if (settings.foxxycodeHome.isNotBlank()) args.addAll(listOf("--home", settings.foxxycodeHome))
+        runServeCommand(binary, args, 50_000L)
+        launchGate.run(ticket) { signalStop() }
+        return startSharedAndWait(indicator, ticket, settings, binary)
+    }
+
+    private fun runServeCommand(binary: File, args: List<String>, timeoutMs: Long): String {
+        val cmd = GeneralCommandLine(binary.absolutePath).withParameters(args)
+        val proxy = ProxyEnvironment.resolveProxyEnvironment()
+        log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
+        cmd.withEnvironment(proxy.env)
+        cmd.withWorkDirectory(project.basePath ?: System.getProperty("user.home"))
+        val process = cmd.createProcess()
+        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", "command timeout"))
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        if (output.isNotEmpty()) log.info("[foxxycode] $output")
+        return output
+    }
+
+    private fun probeSharedServer(baseUrl: String): SharedProbe {
+        return try {
+            val conn = URI.create(baseUrl + "foxxycode/project").toURL().openConnection() as HttpURLConnection
+            conn.connectTimeout = 1500
+            conn.readTimeout = 1500
+            conn.requestMethod = "GET"
+            val code = conn.responseCode
+            val body = if (code == 200) conn.inputStream.bufferedReader().use { it.readText() } else ""
+            conn.disconnect()
+            if (code != 200) return SharedProbe.UNAVAILABLE
+            val json = JsonParser.parseString(body).asJsonObject
+            if (json.get("object")?.asString != "foxxycode.project") return SharedProbe.UNAVAILABLE
+            val header = json.get("workspace_header")?.asString
+            if (header == WORKSPACE_HEADER) SharedProbe.READY else SharedProbe.OUTDATED
+        } catch (_: Exception) {
+            SharedProbe.UNAVAILABLE
+        }
+    }
+
+    private fun waitForSharedReady(url: String, indicator: ProgressIndicator, ticket: Any, launchOutput: String) {
+        val deadline = System.currentTimeMillis() + 30_000
+        while (System.currentTimeMillis() < deadline) {
+            launchGate.run(ticket) { indicator.checkCanceled() }
+            when (probeSharedServer(url)) {
+                SharedProbe.READY -> return
+                SharedProbe.OUTDATED -> throw IllegalStateException(FoxxyCodeBundle.message("process.error.sharedOutdated"))
+                SharedProbe.UNAVAILABLE -> Thread.sleep(300)
+            }
+        }
+        val detail = if (launchOutput.isBlank()) "timeout" else launchOutput
+        throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", detail))
     }
 
     /**
@@ -305,6 +439,12 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      * probe runs, and dispose()/restart call this from the EDT.
      */
     private fun signalStop() {
+        if (sharedAttached) {
+            sharedAttached = false
+            handler = null
+            baseUrl = null
+            return
+        }
         val h = handler
         handler = null
         baseUrl = null
@@ -355,6 +495,9 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     }
 
     companion object {
+        private const val DEFAULT_SHARED_PORT = 12345
+        private const val WORKSPACE_HEADER = "X-FoxxyCode-Workspace"
+
         /** Enough backend output to carry a stack-free error message, not enough to flood a balloon. */
         private const val MAX_REMEMBERED_OUTPUT = 20
 

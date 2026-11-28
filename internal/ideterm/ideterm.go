@@ -1,12 +1,5 @@
-// Package ideterm holds a process-global snapshot of the IDE terminal state
-// (every open terminal plus its recent output) reported by IDE extensions over
-// HTTP.
-//
-// There is one foxxycode process per workspace, so a single package-level
-// snapshot is sufficient. The HTTP layer writes it when a terminal reports a
-// change; internal/agent reads it when assembling a turn's user message so the
-// model can see the terminals the user is actively working in (mirroring the
-// open-files context in package ideenv, and cline's @terminal mention).
+// Package ideterm holds IDE terminal snapshots (every open terminal plus its
+// recent output), keyed by workspace so concurrent editor windows stay isolated.
 package ideterm
 
 import (
@@ -14,51 +7,41 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/internal/idehost/scope"
 	"github.com/hijera/foxxycode-agent/internal/textutil"
 )
 
-// maxOutputBytes bounds the stored recent-output tail per terminal. The IDE
-// side also caps its buffer; this is a defensive server-side re-cap so a
-// misbehaving client cannot balloon memory or the injected prompt.
 const maxOutputBytes = 16 * 1024
 
-// Terminal is a single IDE terminal reported by a client.
 type Terminal struct {
-	// ID is a client-stable identifier for the terminal.
-	ID string
-	// Name is the terminal's title (e.g. "zsh", "dev server"). Required.
-	Name string
-	// Shell is the shell path or name, or "" when unknown.
-	Shell string
-	// Cwd is the terminal's working directory, or "" when unknown.
-	Cwd string
-	// LastCommand is the most recently run command, or "" when unknown.
+	ID          string
+	Name        string
+	Shell       string
+	Cwd         string
 	LastCommand string
-	// Output is a bounded tail of the terminal's recent output.
-	Output string
-	// Active reports whether this is the focused terminal.
-	Active bool
+	Output      string
+	Active      bool
 }
 
-// Snapshot is the latest terminal state reported by an IDE client.
 type Snapshot struct {
-	// Terminals lists every open terminal, active-first is not guaranteed here
-	// (readers order as needed).
 	Terminals []Terminal
-	// At is the time the snapshot was last set (UTC).
-	At time.Time
+	At        time.Time
 }
 
 var (
 	mu      sync.RWMutex
-	current Snapshot
+	current = map[string]Snapshot{}
 )
 
-// Set stores the latest terminal snapshot. Entries with a blank name are
-// dropped, per-terminal output is capped to maxOutputBytes (keeping the tail),
-// and the slice is copied defensively so later mutation by the caller does not
-// race with readers.
-func Set(terminals []Terminal) {
+func bucket(cwd []string) string {
+	if len(cwd) == 0 {
+		return ""
+	}
+	return scope.Key(cwd[0])
+}
+
+// Set stores the latest terminal snapshot for the optional workspace.
+func Set(terminals []Terminal, cwd ...string) {
 	cleaned := make([]Terminal, 0, len(terminals))
 	for _, tm := range terminals {
 		tm.Name = strings.TrimSpace(tm.Name)
@@ -69,23 +52,33 @@ func Set(terminals []Terminal) {
 		cleaned = append(cleaned, tm)
 	}
 	mu.Lock()
-	current = Snapshot{Terminals: cleaned, At: time.Now().UTC()}
+	current[bucket(cwd)] = Snapshot{Terminals: cleaned, At: time.Now().UTC()}
 	mu.Unlock()
 }
 
-// Get returns a copy of the latest terminal snapshot. The zero snapshot (no
-// terminals) is returned when no IDE has reported state.
-func Get() Snapshot {
+// Get returns a copy of the latest terminal snapshot for the optional workspace.
+func Get(cwd ...string) Snapshot {
 	mu.RLock()
 	defer mu.RUnlock()
-	cp := make([]Terminal, len(current.Terminals))
-	copy(cp, current.Terminals)
-	return Snapshot{Terminals: cp, At: current.At}
+	key := bucket(cwd)
+	snap, ok := current[key]
+	if !ok && key != "" {
+		snap = current[""]
+	}
+	cp := make([]Terminal, len(snap.Terminals))
+	copy(cp, snap.Terminals)
+	return Snapshot{Terminals: cp, At: snap.At}
 }
 
-// Reset clears the stored snapshot. Intended for tests.
+// Reset clears every snapshot. Intended for tests.
 func Reset() {
 	mu.Lock()
-	current = Snapshot{}
+	current = map[string]Snapshot{}
+	mu.Unlock()
+}
+
+func ResetWorkspace(cwd string) {
+	mu.Lock()
+	delete(current, scope.Key(cwd))
 	mu.Unlock()
 }

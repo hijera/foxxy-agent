@@ -27,7 +27,10 @@ export class EditorStateService {
   private debounce: ReturnType<typeof setTimeout> | null = null;
   private last: EditorStateSnapshot | null = null;
 
-  constructor(private readonly log?: (line: string) => void) {}
+  constructor(
+    private readonly workspaceRoot: string | undefined,
+    private readonly log?: (line: string) => void,
+  ) {}
 
   /** Starts (or, after a server restart on a new port, re-points) reporting. */
   startIfNeeded(baseUrl: string): void {
@@ -116,7 +119,10 @@ export class EditorStateService {
 
     const url = `${this.baseUrl.replace(/\/$/, "")}/foxxycode/ide/editor-state`;
     try {
-      await httpPost(url, { body: editorStateRequestBody(snap) });
+      await httpPost(url, {
+        body: editorStateRequestBody(snap),
+        headers: this.workspaceRoot ? { "X-FoxxyCode-Workspace": this.workspaceRoot } : undefined,
+      });
     } catch (e) {
       this.log?.(`[foxxycode] editor-state post failed: ${(e as Error).message ?? String(e)}`);
     }

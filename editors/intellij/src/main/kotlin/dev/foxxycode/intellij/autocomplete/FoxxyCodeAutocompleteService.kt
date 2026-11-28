@@ -80,7 +80,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
         if (project.isDisposed || !configPollStarted) return
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl
         if (base != null) {
-            CompletionClient.fetchConfig(base)?.let { fetched ->
+            CompletionClient.fetchConfig(base, workspaceRoot = project.basePath)?.let { fetched ->
                 if (!configPollStarted || FoxxyCodeProcessManager.getInstance(project).baseUrl != base) return@let
                 if (fetched != clientConfig) {
                     log.info("autocomplete config: enabled=${fetched.enabled} trigger=${fetched.trigger}")
@@ -139,7 +139,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
         if (project.isDisposed) return
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
         ApplicationManager.getApplication().executeOnPooledThread {
-            CompletionClient.sendFeedback(base, event)
+            CompletionClient.sendFeedback(base, event, project.basePath)
         }
     }
 
@@ -150,7 +150,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
             onReady = { base ->
                 startIfNeeded()
                 ApplicationManager.getApplication().executeOnPooledThread {
-                    val fetched = CompletionClient.fetchConfig(base)
+                    val fetched = CompletionClient.fetchConfig(base, workspaceRoot = project.basePath)
                     ApplicationManager.getApplication().invokeLater {
                         if (project.isDisposed || editor.isDisposed || !editor.contentComponent.isFocusOwner) return@invokeLater
                         if (fetched == null) {
@@ -195,7 +195,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
 
         val flight = CompletionClient.InFlight()
         inFlight = flight
-        val text = CompletionClient.fetchCompletion(base, snapshot.request, cfg.timeoutMs, flight) ?: return
+        val text = CompletionClient.fetchCompletion(base, snapshot.request, cfg.timeoutMs, flight, project.basePath) ?: return
         if (flight.cancelled) return
 
         ApplicationManager.getApplication().invokeLater {

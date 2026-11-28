@@ -69,7 +69,7 @@ func writeHooksError(w http.ResponseWriter, code int, msg string) {
 // the workspace (user scope, project scope under the current policy), in load
 // order, with its hooks and its trust state for that workspace.
 func (s *Server) foxxycodeHooksList(w http.ResponseWriter, r *http.Request) {
-	cwd, err := s.subagentWorkspaceCWD(r.URL.Query().Get("cwd"))
+	cwd, err := s.subagentWorkspaceCWD(r, r.URL.Query().Get("cwd"))
 	if err != nil {
 		writeHooksError(w, http.StatusBadRequest, err.Error())
 		return
@@ -100,7 +100,7 @@ func (s *Server) resolveHookTrustTarget(w http.ResponseWriter, r *http.Request) 
 		writeHooksError(w, http.StatusBadRequest, "invalid JSON")
 		return hookCatalog{}, nil, "", false
 	}
-	cwd, err := s.subagentWorkspaceCWD(body.CWD)
+	cwd, err := s.subagentWorkspaceCWD(r, body.CWD)
 	if err != nil {
 		writeHooksError(w, http.StatusBadRequest, err.Error())
 		return hookCatalog{}, nil, "", false

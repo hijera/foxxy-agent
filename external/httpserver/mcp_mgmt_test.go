@@ -333,3 +333,21 @@ func assertMCPJSONContains(t *testing.T, path, name string, want bool) {
 		t.Fatalf("%s contains %q = %v, want %v", path, name, got, want)
 	}
 }
+
+func TestMCPProbeCacheSeparatesWorkspaces(t *testing.T) {
+	s := &Server{mcpProbeCache: map[mcpProbeKey]mcpProbeEntry{}}
+	one := mcpProbeKey{origin: mcp.OriginProject, poolKey: "same", workspace: session.CanonicalWorkspacePath(t.TempDir())}
+	two := mcpProbeKey{origin: mcp.OriginProject, poolKey: "same", workspace: session.CanonicalWorkspacePath(t.TempDir())}
+	if one == two {
+		t.Fatal("same server name in different workspaces shares a cache key")
+	}
+	s.mcpProbeCache[one] = mcpProbeEntry{origin: mcp.OriginProject, name: "same", workspace: one.workspace}
+	s.mcpProbeCache[two] = mcpProbeEntry{origin: mcp.OriginProject, name: "same", workspace: two.workspace}
+	s.invalidateMCPProbe(mcp.OriginProject, "same", one.workspace)
+	if len(s.mcpProbeCache) != 1 {
+		t.Fatalf("invalidation removed the other workspace: %+v", s.mcpProbeCache)
+	}
+	if _, ok := s.mcpProbeCache[two]; !ok {
+		t.Fatal("second workspace cache entry is missing")
+	}
+}

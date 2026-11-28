@@ -22,10 +22,12 @@ import { installRemoteFetchShim } from "./ui/env/remoteEnv";
 import { AuthGate } from "./ui/auth/AuthGate";
 import { EnvScope } from "./ui/env/EnvScope";
 import { startActiveHealthMonitor } from "./ui/env/activeHealth";
+import { bootstrapWorkspaceScope } from "./ui/workspaceScope";
 import { initTelegramMiniApp } from "./ui/telegram/miniApp";
 
 // Install the remote fetch shim before anything renders so every /v1/* and /foxxycode/* request
 // is routed to the selected environment (local origin by default).
+bootstrapWorkspaceScope();
 installRemoteFetchShim();
 bootstrapUiThemeFromCookie();
 // After the theme: inside Telegram the theme follows Telegram's until the user

@@ -3,10 +3,11 @@
 Run the full **foxxycode-agent** inside any JetBrains IDE (IntelliJ IDEA, PhpStorm, WebStorm,
 PyCharm, GoLand, OpenIDE, …).
 
-The plugin launches `foxxycode http` scoped to the current project and embeds the **complete foxxycode
-web UI** in a tool window via JCEF: chat, sessions/history, scheduler, settings (API keys), skills
-browser, plan mode, model & reasoning selection, and memory. All of that already exists in the
-foxxycode SPA, so nothing is re-implemented natively.
+The plugin connects to a shared `foxxycode serve` by default (or launches `foxxycode http` scoped to
+the current project when **Shared Server** is off) and embeds the **complete foxxycode web UI** in a
+tool window via JCEF: chat, sessions/history, scheduler, settings (API keys), skills browser, plan
+mode, model & reasoning selection, and memory. All of that already exists in the foxxycode SPA, so
+nothing is re-implemented natively.
 
 The `foxxycode` binary is **built from source and bundled with the plugin** — no download step. The Go
 source is the **repo root** (this plugin lives at `editors/intellij/`); there is no nested copy.
@@ -17,16 +18,20 @@ In a local chat, open Edits from the Git or Subversion counts above the composer
 ## How it works
 
 ```
-IDE  ──tool window──▶  JBCefBrowser  ──http──▶  foxxycode http  (one process per open project)
-                                                  --cwd  = project root
-                                                  --home = ~/.foxxycode (shared config & history)
+IDE windows ──tool windows──▶ JBCefBrowser ──http──▶ foxxycode serve (shared mode)
+   window A: ?cwd=/work/one                              127.0.0.1:12345
+   window B: ?cwd=/work/two                              --home = ~/.foxxycode
 ```
 
-- One `foxxycode http` process per open project, on a free localhost port, with `--cwd` set to the
-  project root so the agent works on the open project.
-- Enable **Settings | Tools | FoxxyCode | Stop the process when the FoxxyCode tab is closed** to
-  stop the backend when the tool window is closed or hidden and restart it on reopening. This is
-  off by default. Closing interrupts running turns and background tasks; saved sessions remain.
+- With **Shared Server** on (the default), the first window starts `foxxycode serve --daemon` on
+  `127.0.0.1:12345`; later windows and the VS Code extension attach to it. Closing a project or the IDE
+  leaves it running. Use `foxxycode serve stop` to stop it explicitly.
+- Each window passes its own project root as `?cwd=…`. Sessions, last-session restore, IDE context and
+  native diff events remain scoped to that project on the shared server.
+- With the setting off, the plugin starts one `foxxycode http` per open project on a free port, as before.
+- In per-project mode, enable **Settings | Tools | FoxxyCode | Stop the process when the FoxxyCode tab
+  is closed** to stop that backend when the tool window is closed or hidden and restart it on reopening.
+  This is off by default. Closing interrupts running turns and background tasks; saved sessions remain.
 - The bundled binary is a **full-feature build** (`http ui scheduler memory`), produced by the
   `foxxycodeGoBuild_*` Gradle tasks from the repo root.
 
@@ -121,7 +126,9 @@ The first time you open the **FoxxyCode** tool window, a multi-step welcome wiza
 Applied edits appear with native editor inlays above each changed block. The inlays use compact buttons with a checkmark for Accept and an undo arrow for Reject, tinted for the active editor color scheme. Hovering over a button highlights it and shows a hand cursor. **Accept** keeps the block and clears its review marker. **Reject** restores that block through a normal editor command, with Undo available. **Show diff** opens the full native comparison. A deleted file or a snapshot that differs from the editor opens directly in the comparison when selected in **Edits**. A proposed edit still asks for permission to run the tool.
 
 Reconfigure anytime in **Settings | Tools | FoxxyCode**: optional binary path override (leave empty to
-use the bundled foxxycode), host, port (0 = auto), FoxxyCode home, extra `foxxycode http` args, and **"Match
+use the bundled foxxycode), **Share one backend across all IntelliJ and VS Code windows**, host, port
+(shared mode: 0 = 12345; otherwise 0 = auto), FoxxyCode home, extra `foxxycode serve` args in shared mode
+(or `foxxycode http` args otherwise), and **"Match
 FoxxyCode UI theme to the IDE theme"**. Toolbar buttons: Restart, Reload, Open in Browser,
 **Open DevTools**, Settings.
 

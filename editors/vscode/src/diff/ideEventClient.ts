@@ -16,6 +16,7 @@ export class IdeEventClient {
   constructor(
     private readonly baseUrl: string,
     private readonly onEvent: (ev: EditEvent) => void,
+    private readonly workspaceRoot?: string,
     backoffMs: number = 1500,
   ) {
     this.backoffMs = backoffMs;
@@ -54,7 +55,8 @@ export class IdeEventClient {
 
   private eventsUrl(): string {
     const base = this.baseUrl.endsWith("/") ? this.baseUrl : this.baseUrl + "/";
-    return base + "foxxycode/ide/events";
+    const scope = this.workspaceRoot ? `?cwd=${encodeURIComponent(this.workspaceRoot)}` : "";
+    return base + "foxxycode/ide/events" + scope;
   }
 
   private connect(): void {

@@ -60,7 +60,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
         if (client != null && clientBase == base) return
         stop()
-        val c = FoxxyCodeIdeEventClient(base) { ev -> onEvent(ev) }
+        val c = FoxxyCodeIdeEventClient(base, project.basePath) { ev -> onEvent(ev) }
         client = c
         clientBase = base
         c.start()

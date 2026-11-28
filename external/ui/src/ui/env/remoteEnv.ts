@@ -1,3 +1,5 @@
+import { editorWorkspace, withWorkspaceHeader } from "../workspaceScope";
+
 // Environment selector: lets the bundled UI talk to a remote foxxycode serve server instead of
 // its own origin. A single global fetch shim rewrites same-origin API requests (/v1/*, /foxxycode/*,
 // /openapi*) to the selected remote base URL and attaches its bearer token, so every existing
@@ -138,7 +140,9 @@ export function snapshotEnv(): FoxxyCodeEnv {
 /** envStorageSuffix is a stable per-environment key for namespacing browser storage (e.g. the
  * workspace folder recents), so each remote remembers its own last paths. */
 export function envStorageSuffix(): string {
-  return envKey(getEnv());
+  const base = envKey(getEnv());
+  const workspace = editorWorkspace();
+  return workspace ? `${base};workspace:${workspace}` : base;
 }
 
 // Per-remote bearer tokens, kept in this browser only, so re-selecting a known remote from the
@@ -515,7 +519,7 @@ export function installRemoteFetchShim(): void {
       if (path == null || !isApiPath(path) || isAuthPath(path)) {
         return original(input, init);
       }
-      return original(input, init).then((res) => {
+      return original(input, withWorkspaceHeader(init)).then((res) => {
         if (res.status === 401) {
           notifyLocalApiUnauthorized();
         }
@@ -542,7 +546,8 @@ export function remoteApiRequest(
 ): { url: string; init: RequestInit } | null {
   const env = getEnv();
   if (env.mode !== "remote" || !isApiPath(path)) return null;
-  const headers = new Headers(init?.headers ?? undefined);
+  const scoped = withWorkspaceHeader(init);
+  const headers = new Headers(scoped.headers);
   if (env.token) headers.set("Authorization", "Bearer " + env.token);
-  return { url: env.baseUrl + path, init: { ...init, headers } };
+  return { url: env.baseUrl + path, init: { ...scoped, headers } };
 }
