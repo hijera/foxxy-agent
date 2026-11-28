@@ -248,8 +248,10 @@ the transcript renders it inline in a browser‑action card.
 
 Chrome belongs to the live session. Stopping a turn or refreshing the client
 keeps its tabs available on the next turn while the backend is still running.
-Closing the browser tool or releasing the live session closes Chrome. If Chrome
-exits on its own, the next browser action starts it again.
+Closing the browser tool or releasing the live session asks Chrome to finish
+writing its profile and exit. FoxxyCode terminates the browser if it stops
+responding during shutdown. If Chrome exits on its own, the next browser
+action starts it again.
 
 After an abrupt backend restart, a Chrome process left running may still hold
 the session profile. FoxxyCode starts a separate Chrome with a temporary

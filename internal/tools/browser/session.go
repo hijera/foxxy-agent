@@ -527,17 +527,10 @@ func (b *Browser) adoptBrowserWideState(stale *Browser) {
 // machine, so this is the point at which one of them is stuck rather than slow.
 const browserExitGrace = 5 * time.Second
 
-// close tears the browser down and does not return until Chrome and everything
-// it spawned are actually gone.
-//
-// Cancelling the chromedp contexts kills the browser process and waits for that
-// one process, which is not the same thing: Chrome's renderers, GPU process and
-// crashpad handler are separate processes that notice the browser is gone and
-// exit a moment later. On Windows that moment is visible, because the crashpad
-// handler keeps CrashpadMetrics-active.pma mapped in the profile directory until
-// it does - so a close that returns early leaves a profile that cannot be
-// deleted and, if the session reopens straight away, a profile still held by the
-// browser that was supposed to be closed.
+// close asks a connected browser to exit through DevTools so it can finish writing
+// its profile and shut down its children. Cancelling the allocator also covers
+// browsers that crash or stop responding. On Windows, wait for the captured
+// process handles before releasing the profile.
 func (b *Browser) close() {
 	// Captured first, while Chrome is still running: after it exits, which of the
 	// processes naming it as their parent are really its children can no longer
@@ -561,6 +554,14 @@ func (b *Browser) close() {
 		}
 	}
 	if b.rootStop != nil {
+		if b.connected() {
+			shutdown, cancel := context.WithTimeout(b.rootCtx, browserExitGrace)
+			err := chromedp.Cancel(shutdown)
+			cancel()
+			if err != nil {
+				cdpLogf("close browser gracefully: %v", err)
+			}
+		}
 		b.rootStop()
 	}
 	if b.allocCancel != nil {
