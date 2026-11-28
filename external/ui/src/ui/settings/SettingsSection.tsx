@@ -634,7 +634,12 @@ export function SettingsSection(props: {
                   {
                     id: "model",
                     legend: t("settings.models.group.model"),
-                    paths: ["model", "max_context_tokens", "multimodal"],
+                    paths: [
+                      "model",
+                      "max_context_tokens",
+                      "multimodal",
+                      "max_screenshots",
+                    ],
                   },
                   {
                     id: "generation",

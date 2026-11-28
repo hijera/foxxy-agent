@@ -655,6 +655,17 @@ export const schemaTextRu: Record<string, string> = {
     "Показывать визуальные эффекты интерфейса: долгие анимации и полупрозрачные панели с размытием (без них панели становятся непрозрачными своего цвета). Значение пишет переключатель в Настройки → Оформление, оно общее для всех клиентов. Если ключ не задан, действует умолчание клиента: в панели IntelliJ эффекты выключены (она рисуется вне экрана и копирует каждый кадр в IDE, а это тормозит IDE, особенно без GPU), в остальных — включены.",
 
   // Browser tool
+  "Working with screenshots": "Работа со скриншотами",
+  "Screenshot handling mode": "Режим работы со скриншотами",
+  "Choose which screenshots reach the model. Replacing older screenshots can reduce prompt cache reuse. A separate session runs one visual check per screenshot.":
+    "Выберите, какие скриншоты увидит модель. Замена старых кадров описаниями может снизить эффективность кэша запросов. В отдельной сессии каждый кадр проверяется отдельно.",
+  "Maximum screenshots per request": "Максимум скриншотов на запрос",
+  "User image attachments also count. Zero disables the limit. Leave blank to send every screenshot the selected mode keeps.":
+    "Изображения во вложениях тоже учитываются. Если указать 0 или оставить поле пустым, модель получит все скриншоты, которые сохраняет выбранный режим.",
+  "Take screenshots at the model's discretion":
+    "Делать скриншоты по усмотрению модели",
+  "Capture when the model asks for a screenshot. Omit a capture on other browser actions.":
+    "Кадр снимается по запросу модели. Остальные действия браузера выполняются без скриншота.",
   "Browser tool": "Инструмент браузера",
   Screenshots: "Скриншоты",
   "Capture a screenshot after each action and show it to the model. Enabled by default. Turn it off to drive the browser text-only: actions still report the URL and the page log, and the read-page and evaluate tools read the page as text.":
@@ -935,6 +946,11 @@ export const schemaTextRu: Record<string, string> = {
 export const schemaEnumLabelRu: Record<string, string> = {
   steer: "Уточнить текущую задачу",
   after_turn: "После ответа",
+
+  keep: "Сохранять скриншоты в контексте",
+  latest: "Удалять промежуточные скриншоты",
+  replace_old: "Заменять старые скриншоты описаниями",
+  separate_session: "Обрабатывать скриншоты в отдельной сессии",
 
   // provider.type
   openai: "OpenAI",

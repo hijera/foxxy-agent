@@ -5,9 +5,11 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -23,10 +25,28 @@ func newTestManager(t *testing.T) *Manager {
 	m := NewManager(&config.BrowserConfig{Enabled: true})
 	b, err := launch(m.cfg, "")
 	if err != nil {
-		t.Skipf("no browser available: %v", err)
+		// Only a machine without a browser may skip: every other launch failure
+		// (a broken allocator flag, an unusable profile, runtime.Enable) would
+		// otherwise hide the whole browser suite behind a green skip.
+		if missingBrowserBinary(err) {
+			t.Skipf("no browser available: %v", err)
+		}
+		t.Fatalf("launch browser: %v", err)
 	}
 	b.close()
 	return m
+}
+
+// missingBrowserBinary reports whether err means chromedp found no Chrome or
+// Chromium to start. chromedp wraps some failures into its own string error type,
+// which carries no cause, so the wording of exec.LookPath is the only signal.
+func missingBrowserBinary(err error) bool {
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "executable file not found") ||
+		strings.Contains(message, "no such file or directory") && strings.Contains(message, "chrome")
 }
 
 func TestValidateNavigateURL(t *testing.T) {
