@@ -49,10 +49,8 @@ const GoalUsage = "Usage: /goal [-m|--model <id>] [-r|--reasoning <level>] <obje
 var goalClearWords = map[string]bool{"clear": true, "stop": true, "off": true, "cancel": true, "reset": true, "none": true}
 
 // ParseGoalCommand reads a /goal command from typed text. Anything else is
-// GoalCommandNone. Options come first, like /compact's: --model <id>,
-// --reasoning <level> (or --model=<id>, --reasoning=<level>); the first word
-// that is not an option starts the objective or names the subcommand, so an
-// objective may mention an option without being read as one.
+// GoalCommandNone. Options come before an objective or on either side of
+// resume. Options inside an objective are kept as text.
 func ParseGoalCommand(text string) GoalCommand {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/goal") {
@@ -64,9 +62,39 @@ func ParseGoalCommand(text string) GoalCommand {
 	}
 	var cmd GoalCommand
 	arg := strings.TrimSpace(rest)
-	optioned := false
+	optioned := isGoalOption(arg)
+	arg = parseGoalOptions(arg, &cmd)
+	word, tail := cutGoalWord(arg)
+	if strings.EqualFold(word, "resume") && isGoalOption(tail) {
+		cmd.Kind = GoalCommandResume
+		if remaining := parseGoalOptions(tail, &cmd); remaining != "" && cmd.Err == "" {
+			cmd.Err = "unexpected text after /goal resume options"
+		}
+		return cmd
+	}
+	word = strings.ToLower(arg)
+	switch {
+	case arg == "" && optioned:
+		cmd.Kind, cmd.Err = GoalCommandSet, firstNonEmpty(cmd.Err, "the goal objective is empty")
+	case arg == "":
+		cmd.Kind = GoalCommandShow
+	case goalClearWords[word]:
+		cmd.Kind = GoalCommandClear
+	case word == "pause":
+		cmd.Kind = GoalCommandPause
+	case word == "resume":
+		cmd.Kind = GoalCommandResume
+	default:
+		cmd.Kind, cmd.Objective = GoalCommandSet, arg
+	}
+	if optioned && cmd.Err == "" && (cmd.Kind == GoalCommandClear || cmd.Kind == GoalCommandPause) {
+		cmd.Err = "--model and --reasoning go with a new goal or /goal resume"
+	}
+	return cmd
+}
+
+func parseGoalOptions(arg string, cmd *GoalCommand) string {
 	for isGoalOption(arg) {
-		optioned = true
 		var word string
 		word, arg = cutGoalWord(arg)
 		name, value, inline := strings.Cut(word, "=")
@@ -92,25 +120,7 @@ func ParseGoalCommand(text string) GoalCommand {
 			cmd.Err = fmt.Sprintf("%s needs a value", name)
 		}
 	}
-	word := strings.ToLower(arg)
-	switch {
-	case arg == "" && optioned:
-		cmd.Kind, cmd.Err = GoalCommandSet, firstNonEmpty(cmd.Err, "the goal objective is empty")
-	case arg == "":
-		cmd.Kind = GoalCommandShow
-	case goalClearWords[word]:
-		cmd.Kind = GoalCommandClear
-	case word == "pause":
-		cmd.Kind = GoalCommandPause
-	case word == "resume":
-		cmd.Kind = GoalCommandResume
-	default:
-		cmd.Kind, cmd.Objective = GoalCommandSet, arg
-	}
-	if optioned && cmd.Err == "" && (cmd.Kind == GoalCommandClear || cmd.Kind == GoalCommandPause) {
-		cmd.Err = "--model and --reasoning go with a new goal or /goal resume"
-	}
-	return cmd
+	return arg
 }
 
 // isGoalOption reports whether text starts with an option word: a --word, or
@@ -181,11 +191,16 @@ func resolveGoalChecker(cfg *config.Config, st *State, cmd GoalCommand, keep Goa
 	return "", "", fmt.Errorf("reasoning %q is not offered by model %q (offered: %s, default)", level, checker, strings.Join(choices, ", "))
 }
 
-// goalCommandOf recognizes a single text prompt before mention resolution
-// adds its resource blocks.
+// goalCommandOf reads the operator's text before mention resolution. Explicit
+// resources also trail the text block and belong to the goal's first turn.
 func goalCommandOf(prompt []acp.ContentBlock) GoalCommand {
-	if len(prompt) != 1 || prompt[0].Type != acp.ContentTypeText {
+	if len(prompt) == 0 || prompt[0].Type != acp.ContentTypeText {
 		return GoalCommand{}
+	}
+	for _, block := range prompt[1:] {
+		if block.Type != acp.ContentTypeResource && block.Type != acp.ContentTypeResourceLink {
+			return GoalCommand{}
+		}
 	}
 	return ParseGoalCommand(prompt[0].Text)
 }

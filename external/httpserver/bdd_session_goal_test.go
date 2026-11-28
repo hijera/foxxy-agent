@@ -36,6 +36,7 @@ type goalHTTPState struct {
 	mgr    *session.Manager
 	sid    string
 	stream string
+	goalID string
 	checks int
 	mu     sync.Mutex
 }
@@ -53,7 +54,7 @@ func (s *goalHTTPState) server() error {
 	cfg := &config.Config{
 		Paths:     config.Paths{Home: s.root, CWD: s.root},
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, ReasoningLevels: &[]string{"low", "medium", "high"}, ReasoningDefault: "medium"}},
+		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, ReasoningLevels: &[]string{"low", "medium", "high"}, ReasoningDefault: "medium", Multimodal: true}},
 		Agent:     config.Agent{Model: "fake/model"},
 	}
 	factory := func(llm.ProviderInput) (llm.Provider, error) { return cannedSummaryProvider{}, nil }
@@ -84,7 +85,32 @@ func (s *goalHTTPState) server() error {
 }
 
 func (s *goalHTTPState) sendStreamed(prompt string) error {
-	buf, _ := json.Marshal(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
+	return s.sendStreamedBody(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
+}
+
+func (s *goalHTTPState) sendGoalWithPicture() error {
+	return s.sendStreamedBody(map[string]interface{}{
+		"model": "agent", "input": "/goal inspect the picture", "stream": true,
+		"inline_files": []acp.ImagePartRef{{Name: "goal.png", DataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xk5sAAAAASUVORK5CYII="}},
+		"attachments":  []map[string]any{{"path": "reference.txt", "source": map[string]string{"literal": "picture reference"}}},
+	})
+}
+
+func (s *goalHTTPState) kickoffCarriesPicture() error {
+	for _, msg := range s.mgr.SessionByID(s.sid).GetMessages() {
+		if msg.GoalTurn == nil || msg.GoalTurn.Kind != acp.GoalTurnKickoff {
+			continue
+		}
+		if len(msg.ImageParts) == 1 && msg.ImageParts[0].Name == "goal.png" && strings.Contains(msg.Content, "picture reference") {
+			return nil
+		}
+		return fmt.Errorf("the kickoff lost the picture or reference text")
+	}
+	return fmt.Errorf("the transcript has no goal kickoff")
+}
+
+func (s *goalHTTPState) sendStreamedBody(body map[string]interface{}) error {
+	buf, _ := json.Marshal(body)
 	req, _ := http.NewRequest(http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(buf))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-FoxxyCode-Session-ID", s.sid)
@@ -93,11 +119,11 @@ func (s *goalHTTPState) sendStreamed(prompt string) error {
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(res.Body)
+	payload, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("POST /v1/responses status %d: %s", res.StatusCode, body)
+		return fmt.Errorf("POST /v1/responses status %d: %s", res.StatusCode, payload)
 	}
-	s.stream = string(body)
+	s.stream = string(payload)
 	return nil
 }
 
@@ -183,8 +209,25 @@ func (s *goalHTTPState) messagesCarryGoal() error {
 }
 
 func (s *goalHTTPState) setObjective(objective string) error {
-	_, err := s.goalRoute(http.MethodPatch, map[string]string{"objective": objective})
-	return err
+	answer, err := s.goalRoute(http.MethodPatch, map[string]string{"objective": objective})
+	if err != nil {
+		return err
+	}
+	goal, _ := answer["goal"].(map[string]interface{})
+	s.goalID, _ = goal["id"].(string)
+	return nil
+}
+
+func (s *goalHTTPState) resumedWith(objective, reasoning string) error {
+	answer, err := s.goalRoute(http.MethodGet, nil)
+	if err != nil {
+		return err
+	}
+	goal, _ := answer["goal"].(map[string]interface{})
+	if s.goalID == "" || goal["id"] != s.goalID || goal["objective"] != objective || goal["checkReasoning"] != reasoning || !strings.Contains(s.stream, `"kind":"resume"`) {
+		return fmt.Errorf("resume did not keep goal %q (%s) with reasoning %q: %v", objective, s.goalID, reasoning, goal)
+	}
+	return nil
 }
 
 func (s *goalHTTPState) pause() error {
@@ -240,6 +283,9 @@ func TestSessionGoalHTTPFeature(t *testing.T) {
 			sc.Step(`^the goal route reports the goal "([^"]*)" as paused$`, s.pausedWith)
 			sc.Step(`^the browser clears the goal through the goal route$`, s.clear)
 			sc.Step(`^the goal route reports no goal$`, s.noGoal)
+			sc.Step(`^the original goal "([^"]*)" resumes with reasoning "([^"]*)"$`, s.resumedWith)
+			sc.Step(`^the browser sends a goal with a picture and a reference file$`, s.sendGoalWithPicture)
+			sc.Step(`^the goal kickoff in the transcript carries the picture and reference text$`, s.kickoffCarriesPicture)
 		},
 		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/session_goal_http.feature"}, TestingT: t, Strict: true},
 	}

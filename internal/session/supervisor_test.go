@@ -192,6 +192,11 @@ func TestGoalCommandChoosesTheCheckingModelAndLevel(t *testing.T) {
 	if g := h.st().GetGoal(); g.Model != "p3/claude-3" || g.Reasoning != "" || checkedBy != "p3/claude-3" {
 		t.Fatalf("resume with --model: goal=%+v checked by %q", g, checkedBy)
 	}
+	h.st().UpdateGoal("", func(g *session.GoalState) bool { g.Status = session.GoalPaused; return true })
+	h.prompt("/goal resume -m mini -r low")
+	if g := h.st().GetGoal(); g.ID != goal.ID || g.Objective != goal.Objective || g.Model != "p2/gpt-4o-mini" || g.Reasoning != "low" || checkedBy != g.Model || level != "low" {
+		t.Fatalf("resume changed the goal or used the wrong checker: goal=%+v checked by %q at %q", g, checkedBy, level)
+	}
 }
 
 func TestGoalCommandRefusesBadOptions(t *testing.T) {
@@ -933,6 +938,36 @@ func TestQueuedGoalObjectiveMayMentionAFile(t *testing.T) {
 	h.prompt("start")
 	if g := h.st().GetGoal(); g.Objective != "complete @spec.md" || g.Status != session.GoalComplete {
 		t.Fatalf("objective=%q status=%s turns=%v; a file mention must not swallow the slash command", g.Objective, g.Status, h.kinds())
+	}
+}
+
+func TestQueuedGoalImageReachesItsOwnKickoff(t *testing.T) {
+	h := newGoalHarness(t)
+	h.mgr.Cfg().Models[0].Multimodal = true
+	const image = "data:image/png;base64,eA=="
+	h.steps[0] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		msg, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal inspect the picture", session.QueueModeSteer, []acp.ImagePartRef{{DataURL: image, Name: "goal.png"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.Mode != session.QueueModeAfterTurn {
+			t.Errorf("queued mode = %s, want after_turn", msg.Mode)
+		}
+		if _, err := h.mgr.SetQueuedTurnMessageMode(st.ID, msg.ID, session.QueueModeSteer); err != session.ErrGoalCommandAfterTurn {
+			t.Errorf("moving the goal into the running turn: %v", err)
+		}
+		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
+	}
+	h.steps[1] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		parts := st.TakePendingImageParts()
+		if len(parts) != 1 || parts[0].Name != "goal.png" {
+			t.Errorf("kickoff images = %v", parts)
+		}
+		return toolTurn(st, snd, `{"path":"b"}`, "ok"), nil
+	}
+	h.prompt("start")
+	if g := h.st().GetGoal(); g.Objective != "inspect the picture" || g.Status != session.GoalComplete || strings.Join(h.kinds(), ",") != "user,kickoff" {
+		t.Fatalf("goal=%+v turns=%v", g, h.kinds())
 	}
 }
 

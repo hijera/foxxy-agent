@@ -70,8 +70,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// screen and joins that turn's queue, the way it would have had the
 			// activity update arrived first. A refused queue restores the draft.
 			a.chat.RemoveChild(u.row)
+			if u.menuAttempt > 0 {
+				a.enqueuePromptParts(u.text, session.QueueModeAfterTurn, false, nil, u.menuAttempt)
+				return
+			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueuePromptParts(u.text, session.QueueModeSteer, false, u.images)
+			a.enqueuePromptParts(u.text, session.QueueModeSteer, false, u.images, 0)
 			return
 		}
 		if u.woken && errors.Is(u.err, session.ErrSessionTurnBusy) {

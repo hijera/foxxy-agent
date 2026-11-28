@@ -156,11 +156,13 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 			notice = err.Error()
 		}
 		if marker == nil {
+			// A status command or a rejected goal has no runner to consume its images.
+			st.TakePendingImageParts()
 			m.answerGoalCommand(st, sender, notice)
 			return string(acp.StopReasonEndTurn), true, nil
 		}
-		// The text block was the command. Keep the resources the mention
-		// resolver attached to it for the worker's first turn.
+		// Replace the command text and keep explicit and resolved resources for
+		// the first turn. The runner consumes the pending image parts separately.
 		prompt = append(start, prompt[1:]...)
 		first = marker
 	}

@@ -4,7 +4,7 @@
  * `-m` and `-r`. The grammar is the one `parseCompactCommand`
  * (`internal/agent/compact.go`) and `ParseGoalCommand`
  * (`internal/session/goal_command.go`) read: the command opens the draft,
- * options come first, and the first word that is not an option starts the
+ * options come first or follow `/goal resume`. The first other word starts the
  * instructions or the objective, where nothing is completed any more. Only a
  * `--` word, `-m` and `-r` are options: any other dash word is text, since an
  * instruction may be a list. An option the command does not take, an empty
@@ -101,6 +101,7 @@ export function commandArgDraftAtCaret(
   // The option whose value the next word is, and the --model value seen.
   let awaiting: string | null = null;
   let model: string | undefined;
+  let resumeSeen = false;
   const opened = (
     kind: CommandArgKind,
     from: number,
@@ -169,6 +170,12 @@ export function commandArgDraftAtCaret(
       }
     } else if (option) {
       return { open: false }; // an option the command does not take
+    } else if (
+      command === "/goal" &&
+      !resumeSeen &&
+      token.toLowerCase() === "resume"
+    ) {
+      resumeSeen = true;
     } else {
       return { open: false }; // the instructions or the objective began
     }

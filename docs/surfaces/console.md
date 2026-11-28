@@ -327,6 +327,11 @@ while it is open. Under `--remote` the menu reads and changes the goal through
 the `session_goal` events of the server, so a goal paused in a browser shows
 here too.
 
+If the server already has a turn when the remote console sends **Resume**,
+the command joins the after-turn queue. If admission closes before it can
+join, the console retries it once after the turn. The editor keeps the draft
+and its attachments.
+
 ![The console with a blocked session goal: the goal rows, the blocked notice, the goal menu and the footer note](../assets/session-supervisor/goal-console-blocked-dark-1280.png)
 
 *A goal the supervisor continued once and then blocked on a question: the rows in the transcript, the goal menu over the editor and `◎ goal blocked (/goal)` in the footer.*
