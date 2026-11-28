@@ -348,6 +348,34 @@
           "title": "Headless",
           "type": "boolean"
         },
+        "screenshot_settings": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "keep",
+              "description": "Choose which screenshots reach the model. Replacing older screenshots can reduce prompt cache reuse. A separate session runs one visual check per screenshot.",
+              "enum": [
+                "keep",
+                "latest",
+                "replace_old",
+                "separate_session"
+              ],
+              "title": "Screenshot handling mode",
+              "type": "string"
+            },
+            "model_decides": {
+              "description": "Capture when the model asks for a screenshot. Omit a capture on other browser actions.",
+              "title": "Take screenshots at the model's discretion",
+              "type": "boolean"
+            }
+          },
+          "title": "Working with screenshots",
+          "type": "object",
+          "x-foxxycode-property-order": [
+            "mode",
+            "model_decides"
+          ]
+        },
         "screenshots": {
           "default": true,
           "description": "Capture a screenshot after each action and show it to the model. Enabled by default. Turn it off to drive the browser text-only: actions still report the URL and the page log, and the read-page and evaluate tools read the page as text.",
@@ -368,7 +396,8 @@
         "headless",
         "screenshots",
         "executable_path",
-        "timeout_seconds"
+        "timeout_seconds",
+        "screenshot_settings"
       ],
       "x-foxxycode-requires-build-tag": "browser"
     },
@@ -1092,6 +1121,13 @@
             "title": "Context window (tokens)",
             "type": "integer"
           },
+          "max_screenshots": {
+            "default": null,
+            "description": "User image attachments also count. Zero disables the limit. Leave blank to send every screenshot the selected mode keeps.",
+            "minimum": 0,
+            "title": "Maximum screenshots per request",
+            "type": "integer"
+          },
           "max_tokens": {
             "default": 4096,
             "description": "Upper bound on completion tokens the model may emit for one assistant message. Ignored by Codex because its backend does not accept max_output_tokens.",
@@ -1145,6 +1181,7 @@
           "temperature",
           "max_context_tokens",
           "multimodal",
+          "max_screenshots",
           "stream",
           "reasoning_levels",
           "reasoning_default",

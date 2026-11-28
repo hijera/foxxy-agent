@@ -55,8 +55,19 @@ class ArtifactMenuUiTest {
                     """.trimIndent()) == "true"
                 }
                 IdeControl.setToolWindowWidth(robot, "FoxxyCode", width + 20)
-                waitFor(Duration.ofSeconds(5), Duration.ofMillis(100), "resize closes file actions") {
-                    chat.eval("!document.querySelector('.inline-artifact-menu')") == "true"
+                waitFor(Duration.ofSeconds(5), Duration.ofMillis(100), "resize keeps file actions reachable at ${width + 20} px") {
+                    chat.eval("""
+                    (function(){var m=document.querySelector('.inline-artifact-menu');
+                      var t=document.querySelector('.inline-artifact-menu-trigger');
+                      if(!m||!t||m.closest('.tool-artifact-card'))return false;
+                      var tr=t.getBoundingClientRect(), r=m.getBoundingClientRect();
+                      var b=m.querySelector('button').getBoundingClientRect();
+                      var hit=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+                      var below=Math.abs(r.top-(tr.bottom+6))<=2;
+                      var above=Math.abs(r.top-(tr.top-6-r.height))<=2;
+                      var aligned=Math.abs(r.right-tr.right)<=2||Math.abs(r.left-8)<=1;
+                      return (below||above)&&aligned&&!!hit&&m.contains(hit)&&r.top>=0&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;})()
+                    """.trimIndent()) == "true"
                 }
                 assertTrue("resize raised the FoxxyCode error overlay",
                     chat.eval("!document.getElementById('foxxycode-err-overlay')") == "true")
