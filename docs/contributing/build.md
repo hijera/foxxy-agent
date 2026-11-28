@@ -265,6 +265,12 @@ against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see 
 
 **`make test-race`** runs the race detector over every non-UI Go tag in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA.
 
+The Linux CI jobs with the **`browser`** tag, including the race detector, verify
+that the runner's packaged Google Chrome starts with its sandbox. They then
+select that binary for the Go browser tests using **`FOXXYCODE_UI_BROWSER`**.
+Set this variable to a Chrome executable to select it in a local test run.
+An unset variable uses chromedp's browser auto-detection.
+
 ## Desktop (Windows WebView2)
 
 Build a GUI **`foxxycode-desktop.exe`** that embeds the SPA in an Edge WebView2 window (no separate browser, no console window):

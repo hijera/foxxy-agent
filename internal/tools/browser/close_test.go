@@ -8,7 +8,6 @@ import (
 
 	"github.com/chromedp/chromedp"
 
-	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 )
 
@@ -18,7 +17,7 @@ import (
 func TestCloseWaitsAfterRootTabClosed(t *testing.T) {
 	newTestManager(t)
 	profile := profileDirFor(t.TempDir())
-	b, err := launch(&config.BrowserConfig{Enabled: true}, profile)
+	b, err := launch(testBrowserConfig(), profile)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -68,7 +67,7 @@ func TestCloseWaitsForEverythingChromeSpawned(t *testing.T) {
 	newTestManager(t)
 
 	profile := profileDirFor(t.TempDir())
-	b, err := launch(&config.BrowserConfig{Enabled: true}, profile)
+	b, err := launch(testBrowserConfig(), profile)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -99,7 +98,7 @@ func TestCloseWaitsForEverythingChromeSpawned(t *testing.T) {
 func TestLaunchRecordsTheChromeProcess(t *testing.T) {
 	newTestManager(t)
 
-	b, err := launch(&config.BrowserConfig{Enabled: true}, "")
+	b, err := launch(testBrowserConfig(), "")
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
