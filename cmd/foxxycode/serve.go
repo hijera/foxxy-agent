@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -82,7 +84,7 @@ func runServe(args []string) error {
 	swarmInsecure := fs.Bool("swarm-allow-insecure", false, "permit binding the relay off loopback without a client token")
 
 	httpOn := fs.Bool("http", true, "run the HTTP API in this process; overrides httpserver.enable")
-	gatewayOn := fs.Bool("gateway", false, "run the messenger gateway; overrides gateways.*.enable")
+	gatewayOn := fs.Bool("gateway", false, "run the Telegram bot; overrides gateways.telegram.enable (the Pachca bot follows gateways.pachca.enable)")
 	swarmOn := fs.Bool("swarm", false, "run the swarm relay; overrides swarm.enable")
 	schedulerOn := fs.Bool("scheduler", false, "run the cron scheduler; overrides scheduler.enable")
 	planNoSelfRun := fs.Bool(config.PlanNoSelfRunFlagName, false, "forbid the model from leaving plan mode itself; overrides tools.plan_no_self_run")
@@ -151,7 +153,9 @@ func runServe(args []string) error {
 		if *swarmInsecure {
 			c.Swarm.AllowInsecure = true
 		}
-		if t := firstNonEmpty(strings.TrimSpace(*swarmPairing), os.Getenv(swarm.PairingEnvVar)); t != "" {
+		// The same document can pass through here more than once (the file
+		// watcher, then a settings save): the pairing token is added once.
+		if t := firstNonEmpty(strings.TrimSpace(*swarmPairing), os.Getenv(swarm.PairingEnvVar)); t != "" && !slices.Contains(c.Swarm.PairingTokens, t) {
 			c.Swarm.PairingTokens = append(c.Swarm.PairingTokens, t)
 		}
 		config.ApplySkillsAutoDiscoveryFlag(fs, c, skillsAutoDiscovery)
@@ -208,7 +212,8 @@ func runServe(args []string) error {
 	// A dry run resolves the subsystems and their addresses as a start would,
 	// probes them together with everything the file names, and leaves.
 	if *dryRun {
-		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr)
+		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr,
+			len(outOfBandTokens(*authToken, httpserver.TokenEnvVar)) > 0)
 	}
 	httpAddr := httpListenAddr(cfg)
 	swarmAddr := swarmListenAddr(cfg)
@@ -217,14 +222,13 @@ func runServe(args []string) error {
 
 	rt := &serve.Runtime{}
 	all := subsystems(rt, subsystemDeps{
-		httpAddr:        httpAddr,
-		swarmAddr:       swarmAddr,
 		httpListenAddr:  httpListenAddr,
 		swarmListenAddr: swarmListenAddr,
 		home:            paths.Home,
 		httpAuthTokens:  httpTokens,
 		httpLogin:       outOfBandLogin(),
 		swarmAuthTokens: outOfBandTokens(*swarmAuthToken, swarm.TokenEnvVar),
+		adjust:          applyProcessOverrides,
 	})
 	// Resolve is the pre-flight: it refuses a configuration this binary cannot
 	// honour before a single listener is opened, and reports what will run.
@@ -286,49 +290,49 @@ func runServe(args []string) error {
 	log.Info("starting foxxycode serve", "version", version.Get(), "config", paths.ConfigPath, "workspace", paths.CWD)
 	printServeBanner(cfg, enabled, httpAddr, swarmAddr, len(httpTokens) > 0, outOfBandLogin().IsSet())
 
+	if rt.Mgr != nil {
+		// Every configuration installed later - a settings save, config_commit,
+		// a skill change - goes through the same overrides the file watcher
+		// applies, so none of them drops a decision the command line made.
+		rt.Mgr.SetConfigAdjuster(applyProcessOverrides)
+		// The servers of the global configuration start with the process and
+		// stay up for every session of every surface; a project server runs
+		// once per workspace while a session there holds it. All of them stop
+		// with the process.
+		rt.Mgr.StartGlobalMCPServers()
+		defer rt.Mgr.CloseMCP()
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	reloads := make(chan *config.Config, 1)
-	if rt.Mgr != nil {
-		// Every reload path - the settings screen, the agent's config_commit
-		// tool, the console - lands in the manager, so watching it is how a
-		// remote edit reaches a subsystem that has to be rebuilt to honour it.
-		//
-		// Only the newest configuration is worth keeping: an observer must not
-		// block the goroutine that replaced it, and a queued older document is
-		// already wrong by the time the supervisor would read it.
-		removeObserver := rt.Mgr.AddConfigObserver(func(next *config.Config) {
-			for {
-				select {
-				case reloads <- next:
-					return
-				default:
-				}
-				select {
-				case <-reloads:
-				default:
-					return
-				}
-			}
-		})
-		defer removeObserver()
+	// Every reload path - the settings screen, the agent's config_commit tool,
+	// the console, a relay's own settings page - lands in the runtime (the
+	// session manager when the process has one), so watching it is how a remote
+	// edit reaches a subsystem that has to be rebuilt to honour it. A relay
+	// alone has no manager and used to have no reloads at all.
+	//
+	// Only the newest configuration is worth keeping: an observer must not
+	// block the goroutine that replaced it, and a queued older document is
+	// already wrong by the time the supervisor would read it.
+	removeObserver := rt.AddConfigObserver(func(next *config.Config) { offerNewest(reloads, next) })
+	defer removeObserver()
 
-		// Not every writer of config.yaml is this process. `foxxycode providers
-		// login` adds a provider and its models from another terminal, an
-		// operator edits the file by hand, a deployment drops a new one in.
-		// Watching the file turns all of those into the same swap the settings
-		// screen makes, so an open model picker, a chat surface and the
-		// supervisor see them together.
-		watcher := &config.FileWatcher{
-			Paths:   paths,
-			Live:    rt.Mgr.Cfg,
-			Install: rt.Mgr.ReplaceConfig,
-			Adjust:  applyProcessOverrides,
-			Log:     log,
-		}
-		go func() { _ = watcher.Run(ctx) }()
+	// Not every writer of config.yaml is this process. `foxxycode providers
+	// login` adds a provider and its models from another terminal, an
+	// operator edits the file by hand, a deployment drops a new one in.
+	// Watching the file turns all of those into the same swap the settings
+	// screen makes, so an open model picker, a chat surface and the
+	// supervisor see them together.
+	watcher := &config.FileWatcher{
+		Paths:   paths,
+		Live:    rt.Cfg,
+		Install: rt.ReplaceConfig,
+		Adjust:  applyProcessOverrides,
+		Log:     log,
 	}
+	go func() { _ = watcher.Run(ctx) }()
 
 	// The supervisor is handed every descriptor, not just the enabled ones, so
 	// a later configuration change can turn a surface on as well as off.
@@ -337,6 +341,9 @@ func runServe(args []string) error {
 	// over a configuration change. In the foreground the operator is the only
 	// one who would bring it back, so they are told instead.
 	sup.Restartable = serve.Supervised()
+	// A bare relay opened no session store; a reload that turns on a surface
+	// running agent turns needs a fresh process (Supervisor.Sessionless).
+	sup.Sessionless = rt.Mgr == nil
 	// The role is this process's, not its children's: a `foxxycode serve` the
 	// agent starts from a tool call must not believe a dispatcher or systemd
 	// will bring it back.
@@ -347,6 +354,22 @@ func runServe(args []string) error {
 		return serve.ExitCodeError{Code: serve.ExitRestart, Err: err}
 	}
 	return err
+}
+
+// offerNewest hands next to the supervisor through reloads, a channel with one
+// slot, replacing a configuration still waiting there. It never blocks - it
+// runs on the goroutine that replaced the configuration - and never drops next:
+// with one slot and one reader, the slot is either free to send into or holds
+// an older value to take out, and one select decides which. Checking the two in
+// turn let the supervisor empty the slot in between, and next was dropped.
+func offerNewest(reloads chan *config.Config, next *config.Config) {
+	for {
+		select {
+		case reloads <- next:
+			return
+		case <-reloads:
+		}
+	}
 }
 
 // typedServeFlags rebuilds the command line for the processes this one starts:
@@ -395,16 +418,41 @@ func applySubsystemFlags(fs *flag.FlagSet, cfg *config.Config, f subsystemFlags)
 	})
 }
 
+// httpAuth says which credentials the API will accept: a bearer token (from
+// the file, --auth-token or the environment) and the web sign-in (an account
+// in the file or the environment, unless the file turns it off).
+func httpAuth(cfg *config.Config, extraAuth, extraLogin bool) (token, login bool) {
+	token = extraAuth || len(cfg.HTTPServer.EffectiveAuthTokens()) > 0
+	// An `enable: true` with no account behind it is not a sign-in: the server
+	// refuses to start on it, and announcing one here would be the last thing
+	// the operator read before that error.
+	login = !cfg.HTTPServer.Login.IsExplicitlyDisabled() &&
+		(extraLogin || cfg.HTTPServer.Login.HasAccount())
+	return token, login
+}
+
+// webUIAccess is what the web UI of this process asks of a visitor, the
+// question the Telegram bot asks before it hands out the address of the web
+// UI (gateways.telegram.mini_app): its menu button is shown to everybody who
+// opens the bot.
+func webUIAccess(cfg *config.Config, extraAuth, extraLogin bool) gateway.WebUIAccess {
+	if !httpserver.Available || !cfg.HTTPServer.IsEnabled() {
+		return gateway.WebUIElsewhere
+	}
+	if token, login := httpAuth(cfg, extraAuth, extraLogin); token || login {
+		return gateway.WebUIGated
+	}
+	if cfg.HTTPServer.AllowInsecure {
+		return gateway.WebUIOpenByChoice
+	}
+	return gateway.WebUIOpen
+}
+
 // httpAuthSummary names the credentials the API will accept, because "no auth"
 // next to an address on a network is the line an operator needs to read, and a
 // server closed with only one of the two is a thing worth being able to see.
 func httpAuthSummary(cfg *config.Config, extraAuth, extraLogin bool) string {
-	token := extraAuth || len(cfg.HTTPServer.EffectiveAuthTokens()) > 0
-	// An `enabled: true` with no account behind it is not a sign-in: the server
-	// refuses to start on it, and announcing one here would be the last thing
-	// the operator read before that error.
-	login := !cfg.HTTPServer.Login.IsExplicitlyDisabled() &&
-		(extraLogin || cfg.HTTPServer.Login.HasAccount())
+	token, login := httpAuth(cfg, extraAuth, extraLogin)
 	switch {
 	case token && login:
 		return "bearer auth, web sign-in"
@@ -419,17 +467,20 @@ func httpAuthSummary(cfg *config.Config, extraAuth, extraLogin bool) string {
 
 // subsystemDeps are the already-resolved values the descriptors close over.
 type subsystemDeps struct {
-	httpAddr  string
-	swarmAddr string
-	// httpListenAddr and swarmListenAddr answer where a surface would bind under
-	// some other configuration, which is what tells a reload that moved an
-	// address from one that left it alone.
+	// httpListenAddr and swarmListenAddr answer where a surface binds under a
+	// configuration: the one it is started from, and the one a reload brings,
+	// which is what tells a reload that moved an address from one that left it
+	// alone. No address is captured at startup - a surface a reload turns on
+	// listens where that reload says.
 	httpListenAddr  func(*config.Config) string
 	swarmListenAddr func(*config.Config) string
 	home            string
 	httpAuthTokens  []string
 	httpLogin       httpserver.LoginCredentials
 	swarmAuthTokens []string
+	// adjust re-applies the command-line overrides to a configuration loaded
+	// from the file, the way the file watcher does, before it is installed.
+	adjust func(*config.Config) error
 }
 
 // subsystems describes every surface this binary knows about, available or not.
@@ -440,25 +491,26 @@ type subsystemDeps struct {
 func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 	return []serve.Subsystem{
 		{
-			Kind:      serve.KindHTTP,
-			ConfigKey: "httpserver.enable",
-			BuildTag:  "http",
-			Available: httpserver.Available,
-			Enabled:   func(c *config.Config) bool { return c.HTTPServer.IsEnabled() },
+			Kind:          serve.KindHTTP,
+			ConfigKey:     "httpserver.enable",
+			BuildTag:      "http",
+			Available:     httpserver.Available,
+			NeedsSessions: true,
+			Enabled:       func(c *config.Config) bool { return c.HTTPServer.IsEnabled() },
 			// No Fingerprint: the listener is what the caller is talking
 			// through, so it is not rebuilt underneath them. Moving it takes a
 			// fresh process, which under a dispatcher is exactly what happens -
 			// that is how an operator changes the port of the very server whose
 			// settings screen they are typing into.
 			RestartKey: deps.httpListenAddr,
-			Run: func(ctx context.Context) error {
+			Run: func(ctx context.Context, cfg *config.Config) error {
 				// OnServer is called with the live server and then with nil,
 				// both from this instance's goroutine.
 				withdrawPrompts := func() {}
 				return httpserver.Serve(ctx, httpserver.Options{
-					Cfg: rt.Cfg(), Mgr: rt.Mgr, Log: rt.Log,
+					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
 					DefaultCWD: rt.Paths.CWD, Home: deps.home,
-					ListenAddr: deps.httpAddr, ExtraAuthTokens: deps.httpAuthTokens,
+					ListenAddr: deps.httpListenAddr(cfg), ExtraAuthTokens: deps.httpAuthTokens,
 					ExtraLogin: deps.httpLogin, DetachedPrompts: rt, Wakes: rt,
 					OnServer: func(s *httpserver.Server) {
 						if s == nil {
@@ -476,18 +528,39 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 			},
 		},
 		{
-			Kind:      serve.KindGateway,
-			ConfigKey: "gateways.telegram.enable",
-			BuildTag:  "gateway",
-			Available: gateway.Available,
-			Enabled:   func(c *config.Config) bool { return c.Gateways.Telegram.Enabled },
+			Kind:          serve.KindGateway,
+			ConfigKey:     "gateways.telegram.enable",
+			BuildTag:      "gateway",
+			Available:     gateway.TelegramAvailable,
+			NeedsSessions: true,
+			Enabled:       func(c *config.Config) bool { return c.Gateways.Telegram.Enabled },
 			// A bot is a client of somebody else's server, so it can be rebuilt
 			// in place: that is how a token rotated from the settings screen
 			// takes effect without anyone reaching the machine.
-			Fingerprint: gatewayFingerprint,
-			Run: func(ctx context.Context) error {
-				return gateway.Serve(ctx, gateway.Options{
-					Cfg: rt.Cfg(), Mgr: rt.Mgr, Log: rt.Log,
+			Fingerprint: gateway.Fingerprint,
+			Run: func(ctx context.Context, cfg *config.Config) error {
+				return gateway.ServeTelegram(ctx, gateway.Options{
+					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
+					DefaultCWD: rt.Paths.CWD, Mirror: rt, Prompts: rt, Wakes: rt,
+					WebUI: func(c *config.Config) gateway.WebUIAccess {
+						return webUIAccess(c, len(deps.httpAuthTokens) > 0, deps.httpLogin.IsSet())
+					},
+				})
+			},
+		},
+		{
+			// The Pachca bot is a surface of its own, so a token rotated for
+			// it rebuilds this bot alone and the Telegram one keeps running.
+			Kind:          serve.KindGatewayPachca,
+			ConfigKey:     "gateways.pachca.enable",
+			BuildTag:      "gateway.pachca",
+			Available:     gateway.PachcaAvailable,
+			NeedsSessions: true,
+			Enabled:       func(c *config.Config) bool { return c.Gateways.Pachca.Enabled },
+			Fingerprint:   gateway.PachcaFingerprint,
+			Run: func(ctx context.Context, cfg *config.Config) error {
+				return gateway.ServePachca(ctx, gateway.Options{
+					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
 					DefaultCWD: rt.Paths.CWD, Mirror: rt, Prompts: rt, Wakes: rt,
 				})
 			},
@@ -499,23 +572,42 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 			Available:  swarm.Available,
 			Enabled:    func(c *config.Config) bool { return c.Swarm.Enabled },
 			RestartKey: deps.swarmListenAddr,
-			Run: func(ctx context.Context) error {
+			// The relay reads its settings when it starts, so one whose
+			// settings moved - saved from its own page or edited in the file -
+			// is rebuilt on them. Its registry lives in memory: the nodes
+			// register and open their tunnels again within seconds.
+			Fingerprint: swarmFingerprint,
+			Run: func(ctx context.Context, cfg *config.Config) error {
 				return swarm.Serve(ctx, swarm.Options{
-					Cfg: rt.Cfg(), Log: rt.Log, Home: deps.home,
-					ListenAddr: deps.swarmAddr, ExtraAuthTokens: deps.swarmAuthTokens,
+					Cfg: cfg, Log: rt.Log, Home: deps.home,
+					ListenAddr: deps.swarmListenAddr(cfg), ExtraAuthTokens: deps.swarmAuthTokens,
+					// The relay's own settings page saves through the runtime,
+					// which the supervisor watches like every other reload.
+					Live: rt.Cfg,
+					Install: func(c *config.Config) error {
+						if deps.adjust != nil {
+							if err := deps.adjust(c); err != nil {
+								return err
+							}
+						}
+						rt.ReplaceConfig(c)
+						return nil
+					},
 				})
 			},
 		},
 		{
-			Kind:      serve.KindScheduler,
-			ConfigKey: "scheduler.enable",
-			BuildTag:  "scheduler",
-			Available: scheduler.Available,
-			Enabled:   func(c *config.Config) bool { return c.SchedulerEffectiveEnabled() },
+			Kind:          serve.KindScheduler,
+			ConfigKey:     "scheduler.enable",
+			BuildTag:      "scheduler",
+			Available:     scheduler.Available,
+			NeedsSessions: true,
+			Enabled:       func(c *config.Config) bool { return c.SchedulerEffectiveEnabled() },
 			// The daemon reads its jobs from disk, so a change to where it
 			// looks or how long a run may take needs a fresh one.
 			Fingerprint: schedulerFingerprint,
-			Run: func(ctx context.Context) error {
+			// The daemon follows the live configuration (rt.Cfg) itself.
+			Run: func(ctx context.Context, _ *config.Config) error {
 				return scheduler.Serve(ctx, scheduler.Options{
 					Cfg: rt.Cfg, Log: rt.Log, ProcessCWD: rt.Paths.CWD,
 					Mgr: rt.Mgr, Pool: bgtask.Default(),
@@ -525,23 +617,20 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 	}
 }
 
-// gatewayFingerprint is everything a rebuilt bot would read differently.
-func gatewayFingerprint(c *config.Config) string {
+// swarmFingerprint is everything a rebuilt relay would read differently, apart
+// from its listen address, which RestartKey answers: a new address takes a new
+// process, anything else a new relay in this one.
+func swarmFingerprint(c *config.Config) string {
 	if c == nil {
 		return ""
 	}
-	tg := c.Gateways.Telegram
-	return strings.Join([]string{
-		strconv.FormatBool(tg.Enabled),
-		tg.EffectiveToken(),
-		tg.Proxy,
-		strconv.FormatBool(tg.RichMessages),
-		string(tg.DefaultAccess),
-		string(tg.DefaultIsolation),
-		fmt.Sprint(tg.Admins),
-		fmt.Sprint(tg.UserGroups),
-		fmt.Sprint(tg.Chats),
-	}, "\x00")
+	s := c.Swarm
+	s.Host, s.Port = "", 0
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 // schedulerFingerprint is everything a rebuilt daemon would read differently.
@@ -551,7 +640,7 @@ func schedulerFingerprint(c *config.Config) string {
 	}
 	s := c.Scheduler
 	return strings.Join([]string{
-		strconv.FormatBool(s.Enabled), s.Dir, s.Timeout,
+		strconv.FormatBool(s.Enabled), c.SchedulerUserDir(), s.Timeout,
 		strconv.Itoa(s.MaxQueue), strconv.Itoa(s.RetainSessions),
 	}, "\x00")
 }
@@ -560,7 +649,7 @@ func schedulerFingerprint(c *config.Config) string {
 // that only relays a swarm opens no session store and builds no manager.
 func needsSessions(enabled []serve.Subsystem) bool {
 	for _, sub := range enabled {
-		if sub.Kind != serve.KindSwarm {
+		if sub.NeedsSessions {
 			return true
 		}
 	}
@@ -622,8 +711,10 @@ func printServeBanner(cfg *config.Config, enabled []serve.Subsystem, httpAddr, s
 			fmt.Fprintf(os.Stderr, "  swarm       %s://%s  (relay)\n", scheme, swarmAddr)
 		case serve.KindGateway:
 			fmt.Fprintf(os.Stderr, "  gateway     telegram\n")
+		case serve.KindGatewayPachca:
+			fmt.Fprintf(os.Stderr, "  gateway     pachca\n")
 		case serve.KindScheduler:
-			fmt.Fprintf(os.Stderr, "  scheduler   %s\n", cfg.Scheduler.Dir)
+			fmt.Fprintf(os.Stderr, "  scheduler   %s\n", cfg.SchedulerUserDir())
 		}
 	}
 }

@@ -3,11 +3,13 @@
 package telegram
 
 // The one stand-in for Telegram this package's tests share: the fake Bot API
-// of internal/tgfake on httptest, plus a tgbotapi client pointed at it. A test
-// that needs Telegram to behave in a new way extends the fake; it does not
+// of tgfake (github.com/EvilFreelancer/tgfake, the version go.mod pins) on
+// httptest, plus a tgbotapi client pointed at it. A test that needs Telegram
+// to behave in a new way extends tgfake and bumps the version; it does not
 // write another http.HandlerFunc.
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +19,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
-	"github.com/hijera/foxxycode-agent/internal/tgfake"
+	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 )
 
 // fakeToken is the token stubBot sends. A test that wants the path checked
@@ -138,10 +140,27 @@ func (f *fakeAPI) tap(chatID, userID int64, label string) (*tgbotapi.CallbackQue
 	if err != nil {
 		return nil, err
 	}
+	msg := &tgbotapi.Message{MessageID: msgID, Chat: &tgbotapi.Chat{ID: chatID, Type: view.Type}}
+	// Telegram hands the bot the message the button is on with its keyboard,
+	// as the chat shows it at the moment of the tap.
+	for _, m := range view.Messages {
+		if m.MessageID != msgID || len(m.Keyboard) == 0 {
+			continue
+		}
+		raw, err := json.Marshal(m.Keyboard)
+		if err != nil {
+			return nil, err
+		}
+		var rows [][]tgbotapi.InlineKeyboardButton
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return nil, err
+		}
+		msg.ReplyMarkup = &tgbotapi.InlineKeyboardMarkup{InlineKeyboard: rows}
+	}
 	return &tgbotapi.CallbackQuery{
 		ID:      id,
 		From:    &tgbotapi.User{ID: userID},
-		Message: &tgbotapi.Message{MessageID: msgID, Chat: &tgbotapi.Chat{ID: chatID, Type: view.Type}},
+		Message: msg,
 		Data:    data,
 	}, nil
 }

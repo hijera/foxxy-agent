@@ -123,7 +123,7 @@ would have taken it in. A rule the model can already read with the same text - i
 or message it is still sent - is not attached again; one a compaction folded away, or whose file has
 changed since, comes back with the next matching call, and a call on the rule document itself does
 not get it back as a rule. The rules and instructions blocks of the system prompt themselves are rendered once per rules
-generation of the session (**`standingPrompt`**, **`session.RulesPrompt`**), so an **`AGENTS.md`**
+generation of the session (**`standingParts`**, **`session.RulesPrompt`**), so an **`AGENTS.md`**
 edited mid-session does not move **`messages[0]`** either; a compaction starts the next generation.
 See [Rules and the prompt cache](../features/rules.md#rules-and-the-prompt-cache).
 
@@ -152,7 +152,10 @@ The fork keeps a few more things out of the frozen message's way. The editor sta
 Providers report the cached share of a request as
 **`usage.prompt_tokens_details.cached_tokens`** (OpenAI-compatible) or
 **`cache_read_input_tokens`** (Anthropic). FoxxyCode carries it as
-**`llm.Response.CachedInputTokens`** and logs it per call:
+**`llm.Response.CachedInputTokens`**, a part of **`llm.Response.InputTokens`**, which counts the
+whole prompt the way OpenAI's **`prompt_tokens`** does: Anthropic's **`input_tokens`**,
+**`cache_creation_input_tokens`** and **`cache_read_input_tokens`** are added together. It logs
+both per call:
 
 ```
 export FOXXYCODE_LOG_LEVEL=debug   # or logger.levels: {agent: debug}
@@ -172,7 +175,7 @@ Why it exists: an LLM gateway cannot tell one OpenAI-compatible client from anot
 Where it is applied:
 
 - **`buildSystemPrompt`** (`internal/agent/system_prompt.go`), around the language directive and the rendered template — covers every mode, a user's own **`prompts.dir`** template, and the render fallback;
-- both compaction engines (`internal/agent/compact.go`, `internal/agent/compaction.go`) — a summarizer is its own request with its own system prompt;
+- context compaction (`internal/agent/compact.go`) — a summarizer is its own request with its own system prompt;
 - the auxiliary prompts: session titles (`internal/agent/title.go`), chat-title descriptions (`external/httpserver/foxxycode_foxxycode.go`), prompt enhancement (`external/httpserver/enhance_prompt.go`) and the memory subagent (`external/memory/agent.go`).
 
 Two properties the tests lock (`internal/prompts/identity_test.go`, `internal/agent/identity_prompt_test.go`):
@@ -240,9 +243,9 @@ messages: [
 
 6. CHECK_COMPLETION
    - If no tool calls in last response -> DONE (stopReason: end_turn)
-   - If max_turns is set and turn_count >= max_turns -> DONE (stopReason: max_turns;
-     the turn's stop notice names the key that set the limit). max_turns 0, the
-     default, is no step limit
+   - If turn_count >= max_turns -> DONE (stopReason: max_turns;
+     the turn's stop notice names the key that set the limit). max_turns defaults
+     to 165; an explicit 0 disables the step limit
    - Otherwise -> back to step 2
 
    Loop guard (**`agent.loop_guard`**, default on) can end the turn earlier:
@@ -401,7 +404,7 @@ turn says something:
   per-turn budget as a stall and the same repeat detector watches it. A refusal (4xx) and a
   limit (429) are not recovered. A failure before any text uses the shared
   **`llm_retry_max`** allowance; a stall wait cannot start a new allowance.
-- **The step limit.** A turn that reaches **`agent.max_turns`** (0 or unset means no step limit) ends with a notice naming the limit, streamed and stored the
+- **The step limit.** A turn that reaches **`agent.max_turns`** (165 by default; an explicit 0 disables the cap) ends with a notice naming the limit, streamed and stored the
   way the output-cap notice is (`internal/agent/stop_notice.go`). The session manager also
   hands the text back as **`SessionPromptResult.StopNotice`**, which the HTTP API passes on
   as **`meta.stop_notice`**; the surfaces that show the stream do not print it again.
@@ -621,3 +624,5 @@ Plan entries are updated as the agent progresses:
 ## Shared retry allowance
 
 Transport failures, empty answers and first-token reissues share `agent.llm_retry_max` extra attempts per model step (default 10). Tool progress or a new follow-up starts a new allowance. No-answer recovery replays the frozen request before adding one no-answer nudge; it preserves prompt-cache prefixes and does not consume `max_turns`. An exhausted allowance ends the retry, including a provider outage. Interrupted answers instead use the separate `llm_continue_max` turn budget and keep their existing continuation delays, even when `llm_retry_max` is zero. Loop guards, Stop hooks, fallback chains and quota-reset waits keep their own limits.
+
+A framed event cut inside its JSON follows the same truncation and continuation path as a stream cut between events. An undecodable frame that is not a truncation is final. Neither case permits executing unfinished tool calls or replaying text already emitted.

@@ -14,6 +14,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/netx"
+	"github.com/hijera/foxxycode-agent/internal/swarm"
 	"github.com/hijera/foxxycode-agent/internal/webauth"
 )
 
@@ -102,32 +103,216 @@ func (r *runner) telegramProbes() []probe {
 	}}
 }
 
-// mcpRemoteProbes asks every remote MCP server of config.yaml for any HTTP
-// answer. Project-local .foxxycode/mcp.json declarations are not contacted: they
-// sit behind the workspace trust gate, and a dry run must not be the thing
-// that reaches out to them.
+// pachcaRequiredScopes are the scopes the Pachca bot cannot work without;
+// pachcaRecommendedScopes the ones it works without, at a cost.
+var (
+	pachcaRequiredScopes = []string{
+		"messages:create", "messages:update", "messages:read",
+		"chats:read", "profile:read", "webhooks:events:read",
+	}
+	pachcaRecommendedScopes = []string{"webhooks:events:delete", "users:read"}
+)
+
+// pachcaProbes checks the Pachca bot token when that bot is enabled:
+// GET /oauth/token/info needs no scope, answers 401 for a revoked token and
+// lists the scopes a live one carries.
+func (r *runner) pachcaProbes() []probe {
+	pc := &r.req.Cfg.Gateways.Pachca
+	if !pc.Enabled {
+		return nil
+	}
+	return []probe{func(ctx context.Context) []Check {
+		const path = "gateways.pachca"
+		token := pc.EffectiveToken()
+		if token == "" {
+			return []Check{r.check(StatusError, path, path, "no token: gateways.pachca.token is empty and "+config.PachcaBotTokenEnvVar+" is not set",
+				"set gateways.pachca.token or export "+config.PachcaBotTokenEnvVar)}
+		}
+		hc, err := llm.HTTPClientForOptionalProxy(pc.Proxy)
+		if err != nil {
+			return []Check{r.check(StatusError, path, path+".proxy", "proxy: "+err.Error(), "fix gateways.pachca.proxy")}
+		}
+		if hc == nil {
+			hc = &http.Client{}
+		}
+		base := strings.TrimRight(strings.TrimSpace(os.Getenv(config.PachcaAPIBaseEnv)), "/")
+		if base == "" {
+			base = config.DefaultPachcaAPIBase
+		}
+		redact := func(s string) string { return strings.ReplaceAll(s, token, "<token>") }
+		status, body, err := r.get(ctx, hc, base+"/oauth/token/info", nil, token)
+		if err != nil {
+			fix := "check the network"
+			if strings.TrimSpace(pc.Proxy) != "" {
+				fix += " and gateways.pachca.proxy"
+			}
+			return []Check{r.check(StatusError, path, path, fmt.Sprintf("cannot reach %s: %s", base, redact(shortErr(err))), fix)}
+		}
+		switch status {
+		case http.StatusOK:
+			var info struct {
+				Data struct {
+					UserID int64    `json:"user_id"`
+					Scopes []string `json:"scopes"`
+				} `json:"data"`
+			}
+			if jerr := json.Unmarshal(body, &info); jerr != nil || info.Data.UserID == 0 {
+				return []Check{r.check(StatusWarning, path, path, "Pachca answered, but not with a token description", "check that "+base+" is the Pachca API")}
+			}
+			have := map[string]bool{}
+			for _, s := range info.Data.Scopes {
+				have[s] = true
+			}
+			var missing, recommended []string
+			for _, s := range pachcaRequiredScopes {
+				if !have[s] {
+					missing = append(missing, s)
+				}
+			}
+			for _, s := range pachcaRecommendedScopes {
+				if !have[s] {
+					recommended = append(recommended, s)
+				}
+			}
+			if len(missing) > 0 {
+				return []Check{r.check(StatusError, path, path+".token", "the token lacks scopes the bot needs: "+strings.Join(missing, ", "),
+					"grant them in the bot's settings in Pachca (Integrations, the bot, API tab) and copy the new token")}
+			}
+			if len(recommended) > 0 {
+				return []Check{r.check(StatusWarning, path, path+".token", "the token lacks recommended scopes: "+strings.Join(recommended, ", ")+" (without webhooks:events:delete the events history keeps growing, without users:read a quoted reply names no author)",
+					"grant them in the bot's settings in Pachca")}
+			}
+			return []Check{r.check(StatusOK, path, path, fmt.Sprintf("token accepted by Pachca, bot user %d", info.Data.UserID), "")}
+		case http.StatusUnauthorized:
+			return []Check{r.check(StatusError, path, path+".token", "token rejected by Pachca (HTTP 401)",
+				"check gateways.pachca.token: a revoked or mistyped token is answered like this; the bot's settings in Pachca show the current one")}
+		default:
+			return []Check{r.check(StatusError, path, path, fmt.Sprintf("Pachca answered HTTP %d", status), "try again later or check gateways.pachca.proxy")}
+		}
+	}}
+}
+
+// gatewayAdmins warns about an enabled bot with no admins: everybody it lets
+// in then only chats - nothing is approved, and /resume, /app, the Mini App
+// and the settings of a group are nobody's.
+func (r *runner) gatewayAdmins() {
+	gw := r.req.Cfg.Gateways
+	for _, b := range []struct {
+		path    string
+		enabled bool
+		admins  int
+	}{
+		{"gateways.telegram", gw.Telegram.Enabled, len(gw.Telegram.Admins)},
+		{"gateways.pachca", gw.Pachca.Enabled, len(gw.Pachca.Admins)},
+	} {
+		if !b.enabled || b.admins > 0 {
+			continue
+		}
+		r.rep.add(r.check(StatusWarning, b.path+".admins", b.path+".enable",
+			"the bot has no admins: everybody it lets in only chats - the agent gets no approval for a command, a write or a request, and the settings, /resume and the web UI are nobody's",
+			"list the messenger user ids of the people who may run the agent in full under "+b.path+".admins"))
+	}
+}
+
+// corsOpen says when the CORS policy admits pages nobody listed - allow_loopback
+// or "*" - on a server that asks for no credential: every page served from the
+// browser's own machine (a dev server, a desktop app), or with "*" every page
+// anywhere, can then read this API, /foxxycode/config and the provider keys in it
+// included. The bind address does not matter; a loopback bind is exactly where
+// such pages reach. httpserver.allow_insecure silences it like the startup
+// warning it mirrors.
+func (r *runner) corsOpen() {
+	c := r.req.Cfg.HTTPServer.CORS
+	if !r.req.WebUIOpen || !c.OpenToUnlistedOrigins() {
+		return
+	}
+	const path = "httpserver.cors"
+	loc, what := path+".allow_loopback", "every page served from the browser's own machine (allow_loopback: a dev server, a desktop app's page)"
+	// The list is read before allow_loopback, so a "*" in it opens the API to
+	// every page anywhere whether or not the toggle is on as well.
+	for _, o := range c.AllowedOrigins {
+		if strings.TrimSpace(o) == "*" {
+			loc, what = path+".allowed_origins", "any page anywhere (allowed_origins: \"*\")"
+			break
+		}
+	}
+	r.rep.add(r.check(StatusWarning, path, loc,
+		"CORS admits "+what+" and the API asks for no credential: such a page can read /foxxycode/config, provider keys included, and run the agent",
+		"set a token (httpserver.auth_token / --auth-token / "+webauth.TokenEnvVar+") or run `foxxycode serve set-password`; httpserver.allow_insecure: true silences this"))
+}
+
+// miniApp says when the bot will not advertise the web UI it is told to offer
+// as its Mini App: the web UI of this process asks for no sign-in.
+func (r *runner) miniApp() {
+	tg := &r.req.Cfg.Gateways.Telegram
+	if r.req.Surface == SurfaceHTTP || !tg.Enabled || strings.TrimSpace(tg.MiniApp.URL) == "" || !r.req.WebUIOpen {
+		return
+	}
+	const path = "gateways.telegram.mini_app"
+	r.rep.add(r.check(StatusWarning, path, path+".url",
+		"the bot will not advertise the web UI as its Mini App: the web UI asks for no sign-in, and its menu button is shown to everybody who opens the bot",
+		"run `foxxycode serve set-password` (or set "+webauth.LoginUserEnvVar+" / "+webauth.LoginPasswordEnvVar+", or a token), or set httpserver.allow_insecure: true to publish it open"))
+}
+
+// miniAppProbes asks the address the bot gives Telegram for the web UI. It is
+// the operator's public address, often behind a TLS proxy this machine cannot
+// always reach itself, so an answer that is not the web UI is a warning.
+func (r *runner) miniAppProbes() []probe {
+	tg := &r.req.Cfg.Gateways.Telegram
+	target := strings.TrimSpace(tg.MiniApp.URL)
+	if !tg.Enabled || target == "" {
+		return nil
+	}
+	return []probe{func(ctx context.Context) []Check {
+		const path = "gateways.telegram.mini_app.url"
+		status, body, err := r.get(ctx, &http.Client{}, target, map[string]string{"Accept": "text/html"}, "")
+		switch {
+		case err != nil:
+			return []Check{r.check(StatusWarning, path, path, fmt.Sprintf("cannot reach %s from this machine: %s", target, shortErr(err)),
+				"Telegram opens it from the person's phone: check the address, its TLS certificate and the proxy in front of foxxycode serve")}
+		case status != http.StatusOK:
+			return []Check{r.check(StatusWarning, path, path, fmt.Sprintf("%s answered HTTP %d", target, status),
+				"the address should serve the web UI of foxxycode serve")}
+		case !strings.Contains(string(body), `id="root"`):
+			return []Check{r.check(StatusWarning, path, path, fmt.Sprintf("%s answered, but not with the web UI", target),
+				"the address should serve the web UI of foxxycode serve (built with the ui tag)")}
+		default:
+			return []Check{r.check(StatusOK, path, path, "the web UI answers at "+target, "")}
+		}
+	}}
+}
+
+// mcpRemoteProbes asks every remote MCP server of <home>/mcp.json for any
+// HTTP answer. Project-local .foxxycode/mcp.json declarations are not contacted:
+// they sit behind the workspace trust gate, and a dry run must not be the
+// thing that reaches out to them.
 func (r *runner) mcpRemoteProbes() []probe {
+	file, servers, err := r.globalMCPServers()
+	if err != nil {
+		// mcpCommands reports the file that does not read.
+		return nil
+	}
 	var out []probe
-	for i := range r.req.Cfg.MCPServers {
-		srv := &r.req.Cfg.MCPServers[i]
+	for i := range servers {
+		srv := &servers[i]
 		if srv.Disabled || strings.TrimSpace(srv.URL) == "" {
 			continue
 		}
 		out = append(out, func(ctx context.Context) []Check {
-			path := "mcp_servers[" + srv.Name + "]"
-			raw := strings.TrimSpace(srv.URL)
+			path := mcpCheckPath(srv.Name)
+			raw := strings.TrimSpace(config.ExpandMCPValue(srv.URL, r.req.Paths.CWD))
 			if u, err := url.Parse(raw); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return []Check{r.check(StatusError, path, path+".url", fmt.Sprintf("url %q is not an http(s) address", raw), "write the server's full URL, for example https://host/mcp")}
+				return []Check{r.check(StatusError, path, path, fmt.Sprintf("url %q is not an http(s) address", raw), "write the server's full URL, for example https://host/mcp, as the url of "+srv.Name+" in "+file)}
 			}
 			headers := map[string]string{}
 			for _, h := range srv.Headers {
-				headers[h.Name] = h.Value
+				headers[h.Name] = config.ExpandMCPValue(h.Value, r.req.Paths.CWD)
 			}
 			status, _, err := r.get(ctx, &http.Client{}, raw, headers, "")
 			if err != nil {
-				return []Check{r.check(StatusError, path, path+".url", fmt.Sprintf("cannot reach %s: %s", raw, shortErr(err)), "check the url and that the server is running")}
+				return []Check{r.check(StatusError, path, path, fmt.Sprintf("cannot reach %s: %s", raw, shortErr(err)), "check the url of "+srv.Name+" in "+file+" and that the server is running")}
 			}
-			return []Check{r.check(StatusOK, path, path+".url", fmt.Sprintf("%s answers (HTTP %d)", raw, status), "")}
+			return []Check{r.check(StatusOK, path, path, fmt.Sprintf("%s answers (HTTP %d)", raw, status), "")}
 		})
 	}
 	return out
@@ -136,7 +321,9 @@ func (r *runner) mcpRemoteProbes() []probe {
 // remoteProbes checks the remotes config.yaml names and the --remote target
 // of this run. A configured remote that is down is a warning - it is used
 // only when asked for - while a --remote target that rejects the token or
-// cannot be reached would fail the very command being dry-run.
+// cannot be reached would fail the very command being dry-run. Each is asked
+// with the token it would be used with: a configured entry's own, the run's
+// for the target.
 func (r *runner) remoteProbes() []probe {
 	var out []probe
 	for i := range r.req.Cfg.HTTPServer.Remotes {
@@ -145,39 +332,141 @@ func (r *runner) remoteProbes() []probe {
 			continue
 		}
 		out = append(out, func(ctx context.Context) []Check {
-			path := "httpserver.remotes[" + rem.Name + "]"
-			target := strings.TrimRight(strings.TrimSpace(rem.URL), "/") + "/v1/models"
-			status, _, err := r.get(ctx, &http.Client{}, target, nil, "")
-			if err != nil {
-				return []Check{r.check(StatusWarning, path, path+".url", fmt.Sprintf("cannot reach %s: %s", rem.URL, shortErr(err)),
-					"the remote is only used with --remote "+rem.Name+"; check the url and that foxxycode serve runs there")}
-			}
-			return []Check{r.check(StatusOK, path, path+".url", fmt.Sprintf("%s answers (HTTP %d)", rem.URL, status), "")}
+			base := strings.TrimRight(strings.TrimSpace(rem.URL), "/")
+			token := strings.TrimSpace(rem.Token)
+			a := r.askRemote(ctx, &http.Client{}, base, token)
+			return []Check{r.check(configuredRemoteVerdict(rem, a))}
 		})
 	}
 	if ropts := r.req.Remote; ropts != nil {
 		out = append(out, func(ctx context.Context) []Check {
-			const path = "--remote"
 			hc := ropts.HTTPClient
 			if hc == nil {
 				hc = &http.Client{}
 			}
-			status, _, err := r.get(ctx, hc, strings.TrimRight(ropts.BaseURL, "/")+"/v1/models", nil, ropts.Token)
-			if err != nil {
-				return []Check{{Status: StatusError, Path: path, Message: fmt.Sprintf("cannot reach %s: %s", ropts.BaseURL, shortErr(err)), Fix: "check the address and that foxxycode serve runs there"}}
-			}
-			switch status {
-			case http.StatusOK:
-				return []Check{{Status: StatusOK, Path: path, Message: ropts.BaseURL + " accepts the token"}}
-			case http.StatusUnauthorized, http.StatusForbidden:
-				return []Check{{Status: StatusError, Path: path, Message: fmt.Sprintf("%s rejected the token (HTTP %d)", ropts.BaseURL, status),
-					Fix: "pass --remote-token or set FOXXYCODE_REMOTE_TOKEN to the server's httpserver.auth_token"}}
-			default:
-				return []Check{{Status: StatusWarning, Path: path, Message: fmt.Sprintf("%s answered HTTP %d", ropts.BaseURL, status), Fix: "check that the address is a foxxycode serve server"}}
-			}
+			base := strings.TrimRight(ropts.BaseURL, "/")
+			return []Check{remoteTargetVerdict(base, r.askRemote(ctx, hc, base, ropts.Token))}
 		})
 	}
 	return out
+}
+
+// remoteAnswer is what a remote said to the questions a client asks it: its
+// model catalog, and when there is none, whether it is a swarm relay and
+// whether the relay takes the token.
+type remoteAnswer struct {
+	err    error
+	status int // GET /v1/models
+	relay  bool
+	// nodesStatus is the relay's answer to GET /swarm/nodes with the token;
+	// agents are the agent nodes it listed.
+	nodesStatus int
+	agents      []string
+}
+
+func (r *runner) askRemote(ctx context.Context, hc *http.Client, base, token string) remoteAnswer {
+	var a remoteAnswer
+	a.status, _, a.err = r.get(ctx, hc, base+"/v1/models", nil, token)
+	if a.err != nil || a.status == http.StatusOK {
+		return a
+	}
+	// A relay serves no /v1 at all and answers 404 whatever the token; its
+	// public info route says what it is.
+	status, body, err := r.get(ctx, hc, base+"/swarm/info", nil, "")
+	var info struct {
+		Swarm bool `json:"swarm"`
+	}
+	if err != nil || status != http.StatusOK || json.Unmarshal(body, &info) != nil || !info.Swarm {
+		return a
+	}
+	a.relay = true
+	status, body, err = r.get(ctx, hc, base+"/swarm/nodes", nil, token)
+	if err != nil {
+		return a
+	}
+	a.nodesStatus = status
+	var list struct {
+		Nodes []struct {
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"nodes"`
+	}
+	if status == http.StatusOK && json.Unmarshal(body, &list) == nil {
+		for _, n := range list.Nodes {
+			if n.Kind == "agent" && n.Name != "" {
+				a.agents = append(a.agents, n.Name)
+			}
+		}
+	}
+	return a
+}
+
+func refused(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
+}
+
+// configuredRemoteVerdict judges an entry of httpserver.remotes. It is used
+// only when asked for, so nothing here is worse than a warning.
+func configuredRemoteVerdict(rem config.HTTPRemote, a remoteAnswer) (Status, string, string, string, string) {
+	path := "httpserver.remotes[" + rem.Name + "]"
+	withToken := strings.TrimSpace(rem.Token) != ""
+	switch {
+	case a.err != nil:
+		return StatusWarning, path, path + ".url", fmt.Sprintf("cannot reach %s: %s", rem.URL, shortErr(a.err)),
+			"the remote is only used with --remote " + rem.Name + "; check the url and that foxxycode serve runs there"
+	case a.relay && a.nodesStatus == http.StatusOK:
+		msg := fmt.Sprintf("%s is a swarm relay with %d agents", rem.URL, len(a.agents))
+		if withToken {
+			msg += " and accepts the token"
+		}
+		return StatusOK, path, path + ".url", msg, ""
+	case a.relay && refused(a.nodesStatus) && withToken:
+		return StatusWarning, path, path + ".token", fmt.Sprintf("the relay %s rejected the token (HTTP %d)", rem.URL, a.nodesStatus),
+			"set " + path + ".token to the relay's client token (its swarm.auth_token)"
+	case a.relay:
+		return StatusOK, path, path + ".url", rem.URL + " is a swarm relay; its client token comes from the browser or --remote-token", ""
+	case a.status == http.StatusOK && withToken:
+		return StatusOK, path, path + ".url", rem.URL + " accepts the token", ""
+	case refused(a.status) && withToken:
+		return StatusWarning, path, path + ".token", fmt.Sprintf("%s rejected the token (HTTP %d)", rem.URL, a.status),
+			"set " + path + ".token to the server's httpserver.auth_token"
+	case a.status == http.StatusNotFound:
+		return StatusWarning, path, path + ".url", fmt.Sprintf("%s answered HTTP 404 and is neither a foxxycode serve nor a swarm relay", rem.URL),
+			"check " + path + ".url"
+	default:
+		return StatusOK, path, path + ".url", fmt.Sprintf("%s answers (HTTP %d)", rem.URL, a.status), ""
+	}
+}
+
+// remoteTargetVerdict judges the --remote target, which the command being
+// dry-run is about to drive.
+func remoteTargetVerdict(base string, a remoteAnswer) Check {
+	const path = "--remote"
+	switch {
+	case a.err != nil:
+		return Check{Status: StatusError, Path: path, Message: fmt.Sprintf("cannot reach %s: %s", base, shortErr(a.err)), Fix: "check the address and that foxxycode serve runs there"}
+	case a.status == http.StatusOK:
+		return Check{Status: StatusOK, Path: path, Message: base + " accepts the token"}
+	case a.relay && refused(a.nodesStatus):
+		return Check{Status: StatusError, Path: path, Message: fmt.Sprintf("%s is a swarm relay and rejected the token (HTTP %d)", base, a.nodesStatus),
+			Fix: "pass the relay's client token (its swarm.auth_token) with --remote-token, FOXXYCODE_REMOTE_TOKEN or the token of its httpserver.remotes entry"}
+	case a.relay:
+		// A relay drives nothing itself: its nodes are what a client talks to.
+		fix := "point --remote at a node mounted under it: " + base + swarm.MountPath + "<name>"
+		if len(a.agents) > 0 {
+			mounts := make([]string, 0, len(a.agents))
+			for _, n := range a.agents {
+				mounts = append(mounts, base+swarm.MountPath+n)
+			}
+			fix = "point --remote at a node mounted under it: " + strings.Join(mounts, ", ")
+		}
+		return Check{Status: StatusError, Path: path, Message: base + " is a swarm relay, which serves no sessions of its own", Fix: fix}
+	case refused(a.status):
+		return Check{Status: StatusError, Path: path, Message: fmt.Sprintf("%s rejected the token (HTTP %d)", base, a.status),
+			Fix: "pass --remote-token or set FOXXYCODE_REMOTE_TOKEN to the server's httpserver.auth_token"}
+	default:
+		return Check{Status: StatusWarning, Path: path, Message: fmt.Sprintf("%s answered HTTP %d", base, a.status), Fix: "check that the address is a foxxycode serve server"}
+	}
 }
 
 // swarmProbes reaches the relays this node joins and, for a relay, the

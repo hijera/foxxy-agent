@@ -2,6 +2,7 @@ package tooling
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -11,8 +12,26 @@ import (
 
 // Env provides environmental context to tool execution.
 type Env struct {
+	// SessionBrowser keeps the browser runtime alive across turns and closes it
+	// when the live session is released. Nil for standalone tool callers.
+	SessionBrowser func(create func() io.Closer) io.Closer
+
 	// CWD is the session working directory.
 	CWD string
+
+	// SwitchWorkspace moves this session to an existing directory and reloads
+	// workspace-scoped state. Nil outside a session-backed agent runtime.
+	SwitchWorkspace  func(context.Context, string) error
+	WorkspaceChanged bool
+
+	// Confined is set for a turn whose reads stay inside CWD
+	// (session.TurnRestriction.ConfineToWorkspace): a tool that walks the
+	// tree does not follow symbolic links out of it.
+	Confined bool
+
+	// ReadPathAllowed authorizes each directory and file a recursive content
+	// search visits, before it reads anything there. Nil means unrestricted.
+	ReadPathAllowed func(string) bool
 
 	// PermissionMode controls when the agent requests user approval before running a tool.
 	// Values mirror config.PermMode* constants: "ask", "accept_edits", "bypass".
@@ -25,6 +44,11 @@ type Env struct {
 	// HTTPAllowlist is tools.http_request.allowlist: destinations an
 	// http_request call reaches without a permission prompt.
 	HTTPAllowlist []string
+
+	// HTTPDefaultHeaders is tools.http_request.default_headers: headers every
+	// http_request call sends unless the call names them itself. An empty
+	// value leaves the header out. Nothing but http_request reads them.
+	HTTPDefaultHeaders map[string]string
 
 	// SessionID is the current session identifier (used by plan tools).
 	SessionID string
@@ -77,6 +101,8 @@ type Env struct {
 	// "data:<mime>;base64,..." payload; filePath is the absolute path where the asset was saved
 	// (may be empty). Optional; wired by the runner. Tools must nil-check before use.
 	AddToolImage func(dataURL, filePath, name string)
+	// AddBrowserScreenshot carries the requested visual check along with the image.
+	AddBrowserScreenshot func(dataURL, filePath, name, prompt string)
 
 	// LoadSkillBody returns a loaded skill's full instruction body by its command
 	// name, plus the list of available command names, backing the model-driven
@@ -152,6 +178,21 @@ type Env struct {
 	// reload reaches the next search without rebuilding the tool set. Nil
 	// means the built-in defaults.
 	WebSearch *WebSearchSettings
+
+	// AttachImage hands the model a picture together with the result of the
+	// running tool call: read calls it for a PNG, JPEG, GIF or WebP file. The
+	// agent keeps the picture on that call's result, where every surface finds
+	// it (the web UI previews it, a Telegram chat is sent it), keeps a copy
+	// with the session's assets, and refuses when the session's model does not
+	// read images (models[].multimodal). Nil where no agent runs the call, and
+	// read then refuses the file as binary.
+	AttachImage func(name, mimeType string, data []byte) error
+
+	// ImageRefusal says why the session cannot take a picture now - its model
+	// does not read images - or nil when it can. read asks it before any other
+	// check of a picture, so a model that cannot see one is told that, not how
+	// to make the file smaller. Nil means no refusal beyond AttachImage's own.
+	ImageRefusal func() error
 
 	// PreviewServer is the resolved tools.preview_server section the
 	// preview_server tool reads its bind host from. Like WebSearch it travels
@@ -235,6 +276,11 @@ type SpawnRequest struct {
 	ExpectedSeconds int
 	TimeoutSeconds  int
 	NotifyOnFinish  bool
+	// Resume names an earlier run of this session to continue instead of
+	// starting a new child: the task id or the child session id a spawn_agent
+	// result named. The child keeps its transcript and takes Prompt as its
+	// next message.
+	Resume string
 }
 
 // CompactRequest is one compact_context call.

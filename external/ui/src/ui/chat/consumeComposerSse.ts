@@ -9,6 +9,8 @@ import {
 import { parseSSEBlocks } from "./sse";
 import { normalizeTodoPlanSnapshot } from "./todoToolPreview";
 import { queuedUserMessageItem } from "./queuedUserMessage";
+import { sessionMessageFiles } from "./sessionMessageFiles";
+import { parseToolArtifacts } from "./toolArtifacts";
 import type { TokenUsage, TranscriptItem } from "./types";
 import { turnProgressFromFrame, type TurnProgress } from "./turnProgress";
 import type { ProviderUsage } from "./providerUsage";
@@ -38,6 +40,16 @@ type ToolCallStatusUpdate = {
     foxxycode?: {
       toolResultPreview?: { truncated?: boolean; totalLines?: number };
       todoPlan?: unknown;
+      /** Pictures the call showed the model, in the files shape of a message. */
+      images?: unknown;
+      /** Downloadable files a share_file tool call deliberately shared. */
+      artifacts?: unknown;
+    };
+  };
+  /** ACP uses `meta`, while Responses streams use `_meta`. */
+  meta?: {
+    foxxycode?: {
+      artifacts?: unknown;
     };
   };
 };
@@ -49,6 +61,21 @@ function toolSseShowsTruncatedPreview(u: ToolCallStatusUpdate): boolean {
 
 function todoPlanFromToolStatus(u: ToolCallStatusUpdate) {
   return normalizeTodoPlanSnapshot(u._meta?.foxxycode?.todoPlan);
+}
+
+/** The pictures a finished call showed the model (`read` on an image file). */
+function imagesFromToolStatus(u: ToolCallStatusUpdate) {
+  const raw = u._meta?.foxxycode?.images;
+  if (raw === undefined) return undefined;
+  const images = sessionMessageFiles(raw, "");
+  return images.length > 0 ? images : undefined;
+}
+
+function artifactsFromToolStatus(u: ToolCallStatusUpdate) {
+  const raw = u._meta?.foxxycode?.artifacts ?? u.meta?.foxxycode?.artifacts;
+  if (raw === undefined) return undefined;
+  const artifacts = parseToolArtifacts(raw);
+  return artifacts.length > 0 ? artifacts : undefined;
 }
 
 /**
@@ -124,7 +151,7 @@ export type ConsumeComposerSseParams = {
   onTurnProgress?: (progress: TurnProgress) => void;
   /** FoxxyCode extension. The input was only settings commands: no turn ran and
    *  nothing of the exchange is in the history (`foxxycode_meta` carries
-   *  `settings_only`); the transcript's log keeps the notice. */
+   *  `settings_only`); the selectors show the change. */
   onSettingsOnly?: () => void;
 };
 
@@ -278,6 +305,8 @@ export async function consumeComposerSseReader(
               if (upd.fullResultText !== undefined)
                 it.fullResultText = upd.fullResultText;
               if (upd.todoPlan !== undefined) it.todoPlan = upd.todoPlan;
+              if (upd.images !== undefined) it.images = upd.images;
+              if (upd.artifacts !== undefined) it.artifacts = upd.artifacts;
               if (upd.startedAtMs !== undefined)
                 it.startedAtMs = upd.startedAtMs;
               if (upd.finishedAtMs !== undefined)
@@ -322,6 +351,8 @@ export async function consumeComposerSseReader(
             if (upd.fullResultText !== undefined)
               merged.fullResultText = upd.fullResultText;
             if (upd.todoPlan !== undefined) merged.todoPlan = upd.todoPlan;
+            if (upd.images !== undefined) merged.images = upd.images;
+            if (upd.artifacts !== undefined) merged.artifacts = upd.artifacts;
             arr[idx] = merged;
             next = arr;
           }
@@ -905,6 +936,8 @@ export async function consumeComposerSseReader(
               ) {
                 const trunc = toolSseShowsTruncatedPreview(u);
                 const todoPlan = todoPlanFromToolStatus(u);
+                const images = imagesFromToolStatus(u);
+                const artifacts = artifactsFromToolStatus(u);
                 toolQueue.push({
                   toolCallId: u.toolCallId,
                   status,
@@ -912,6 +945,8 @@ export async function consumeComposerSseReader(
                   finishedAtMs: now,
                   ...(trunc ? { resultWasTruncated: true as const } : {}),
                   ...(todoPlan !== undefined ? { todoPlan } : {}),
+                  ...(images !== undefined ? { images } : {}),
+                  ...(artifacts !== undefined ? { artifacts } : {}),
                 });
                 scheduleToolFlush();
               } else {
@@ -920,10 +955,14 @@ export async function consumeComposerSseReader(
                   status === "failed" ||
                   status === "cancelled"
                 ) {
+                  const images = imagesFromToolStatus(u);
+                  const artifacts = artifactsFromToolStatus(u);
                   toolQueue.push({
                     toolCallId: u.toolCallId,
                     status,
                     finishedAtMs: now,
+                    ...(images !== undefined ? { images } : {}),
+                    ...(artifacts !== undefined ? { artifacts } : {}),
                   });
                 } else if (status === "pending") {
                   // A pending update is a progress ping (streamed file
@@ -1189,6 +1228,8 @@ export async function consumeComposerSseReader(
               ) {
                 const trunc = toolSseShowsTruncatedPreview(u);
                 const todoPlan = todoPlanFromToolStatus(u);
+                const images = imagesFromToolStatus(u);
+                const artifacts = artifactsFromToolStatus(u);
                 toolQueue.push({
                   toolCallId: u.toolCallId,
                   status,
@@ -1196,6 +1237,8 @@ export async function consumeComposerSseReader(
                   finishedAtMs: now,
                   ...(trunc ? { resultWasTruncated: true as const } : {}),
                   ...(todoPlan !== undefined ? { todoPlan } : {}),
+                  ...(images !== undefined ? { images } : {}),
+                  ...(artifacts !== undefined ? { artifacts } : {}),
                 });
                 scheduleToolFlush();
               } else {
@@ -1204,10 +1247,14 @@ export async function consumeComposerSseReader(
                   status === "failed" ||
                   status === "cancelled"
                 ) {
+                  const images = imagesFromToolStatus(u);
+                  const artifacts = artifactsFromToolStatus(u);
                   toolQueue.push({
                     toolCallId: u.toolCallId,
                     status,
                     finishedAtMs: now,
+                    ...(images !== undefined ? { images } : {}),
+                    ...(artifacts !== undefined ? { artifacts } : {}),
                   });
                 } else {
                   toolQueue.push({

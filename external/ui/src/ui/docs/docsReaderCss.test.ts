@@ -27,12 +27,14 @@ test("the ask pill is as tall as the close control beside it", () => {
 });
 
 // On a wide window the sheet is as wide as its columns, so the outline sits
-// right after the text instead of drifting to the far edge.
+// right after the text instead of drifting to the far edge. The width is the
+// one every dock over the chat shares (the swarm map's too).
 test("the reader sheet is no wider than its three columns", () => {
   const dock = rule(".docs-dock-cluster");
   const layout = rule(".docs-layout");
   const view = rule(".docs-view");
-  const sheet = Number(/width:\s*min\((\d+)px/.exec(dock)?.[1]);
+  expect(dock).toMatch(/width:\s*var\(--foxxycode-dock-width\)/);
+  const sheet = Number(/--foxxycode-dock-width:\s*min\(\s*(\d+)px/.exec(css)?.[1]);
   const cols = /grid-template-columns:\s*minmax\(\d+px,\s*(\d+)px\)\s*minmax\(0,\s*1fr\)\s*minmax\(\d+px,\s*(\d+)px\)/.exec(layout);
   const article = px(rule(".docs-article"), "max-width");
   const gap = px(layout, "gap");
@@ -67,6 +69,13 @@ test("the reader scrolls its body, not the sheet the header sits in", () => {
 // The picture is dragged and pinched on the stage itself, so the browser must
 // not pan or zoom it first. The rule is on the stage, which lives only while
 // the viewer is open, so the page behind it keeps its own gestures.
+// The header leaves the body's scrollbar free on its right, so the scrollbar's
+// room has to be there from the first frame: a page that grows tall enough to
+// scroll after it loads moved the close button left as the reader opened.
+test("the reader keeps the scrollbar's room before the page scrolls", () => {
+  expect(rule(".docs-body")).toMatch(/scrollbar-gutter:\s*stable/);
+});
+
 test("the lightbox stage takes the touch gestures itself", () => {
   const stage = rule(".docs-lightbox-stage");
   expect(stage).toMatch(/touch-action:\s*none/);

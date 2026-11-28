@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/gitws"
 	"github.com/hijera/foxxycode-agent/internal/platform"
@@ -41,8 +42,21 @@ func (s *Server) workspaceContextPayload(ctx context.Context, cwd string) map[st
 	}
 	if info.IsGitRepo {
 		payload["repo_root"] = info.RepoRoot
+		if info.BaseBranch != "" {
+			payload["base_branch"] = info.BaseBranch
+		}
 		payload["branch"] = info.Branch
 		payload["branches"] = info.Branches
+		// As the last fetch left them: POST /foxxycode/workspace/fetch refreshes
+		// them before the branch list opens.
+		remoteRefs := gitws.RemoteBranchRefs(info.Path)
+		remoteBranches := make([]string, 0, len(remoteRefs))
+		for name := range remoteRefs {
+			remoteBranches = append(remoteBranches, name)
+		}
+		sort.Strings(remoteBranches)
+		payload["remote_branches"] = remoteBranches
+		payload["remote_branch_refs"] = remoteRefs
 		wts := make([]map[string]interface{}, 0, len(info.Worktrees))
 		for _, wt := range info.Worktrees {
 			wts = append(wts, map[string]interface{}{
@@ -93,28 +107,102 @@ func (s *Server) describeSVN(ctx context.Context, cwd string) svnws.Info {
 // (pre-session preview), otherwise for the session in X-FoxxyCode-Session-ID
 // (or the server default cwd without the header).
 func (s *Server) foxxycodeWorkspaceContextGet(w http.ResponseWriter, r *http.Request) {
-	cwd := strings.TrimSpace(r.URL.Query().Get("path"))
-	if cwd != "" {
-		abs, err := filepath.Abs(cwd)
-		if err != nil {
-			http.Error(w, `{"error":{"message":"invalid path"}}`, http.StatusBadRequest)
-			return
-		}
-		fi, err := os.Stat(abs)
-		if err != nil || !fi.IsDir() {
-			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, "folder not found: "+abs), http.StatusBadRequest)
-			return
-		}
-		cwd = abs
-	} else {
-		resolved, ok := s.resolveSessionCWD(w, r)
-		if !ok {
-			return
-		}
-		cwd = resolved
+	cwd, ok := s.workspaceContextCWD(w, r)
+	if !ok {
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s.workspaceContextPayload(r.Context(), cwd))
+}
+
+// workspaceContextCWD resolves the folder a workspace context call is about:
+// ?path= when given, else the session's cwd. It answers 400 itself for a
+// path that is not an existing folder.
+func (s *Server) workspaceContextCWD(w http.ResponseWriter, r *http.Request) (string, bool) {
+	cwd := strings.TrimSpace(r.URL.Query().Get("path"))
+	if cwd == "" {
+		resolved, ok := s.resolveSessionCWD(w, r)
+		if !ok {
+			return "", false
+		}
+		cwd = resolved
+		if id := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID")); id != "" {
+			if err := s.mgr.RecoverSessionWorkspace(r.Context(), id); err != nil {
+				s.log.Warn("workspace context recovery deferred", "session", id, "error", err)
+			} else if st := s.mgr.SessionByID(id); st != nil {
+				cwd = st.GetCWD()
+			}
+		}
+		return cwd, true
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		http.Error(w, `{"error":{"message":"invalid path"}}`, http.StatusBadRequest)
+		return "", false
+	}
+	fi, err := os.Stat(abs)
+	if err != nil || !fi.IsDir() {
+		http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, "folder not found: "+abs), http.StatusBadRequest)
+		return "", false
+	}
+	return abs, true
+}
+
+// workspaceFetchTimeout bounds the refresh the branch list waits for: a
+// remote that does not answer leaves the cached list on screen with a warning
+// instead of an open menu that never fills.
+var workspaceFetchTimeout = 20 * time.Second
+
+// foxxycodeWorkspaceFetchPost refreshes the remote branches of a workspace before
+// its branch list opens: every configured remote is fetched (pruned, no tags,
+// nothing local touched; see gitws.FetchRemotes) and the answer is the
+// workspace context read afterwards plus a "fetch" block saying whether the
+// refresh happened. A failed refresh still answers 200 with the context as
+// it stands, so the list stays usable, and says it is not fresh. The folder is
+// chosen like the context GET: ?path=, else the session in
+// X-FoxxyCode-Session-ID, else the server default cwd.
+func (s *Server) foxxycodeWorkspaceFetchPost(w http.ResponseWriter, r *http.Request) {
+	cwd, ok := s.workspaceContextCWD(w, r)
+	if !ok {
+		return
+	}
+	fetch := workspaceFetch(r.Context(), cwd)
+	payload := s.workspaceContextPayload(r.Context(), cwd)
+	payload["fetch"] = fetch
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// workspaceFetch runs the refresh for cwd and describes its outcome:
+// "ok" with the remotes fetched and the time, "failed" with the remotes asked
+// and the reason, or "skipped" with why there was nothing to fetch.
+func workspaceFetch(ctx context.Context, cwd string) map[string]interface{} {
+	if !gitws.Describe(cwd).IsGitRepo {
+		return map[string]interface{}{"status": "skipped", "reason": "not a git repository"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, workspaceFetchTimeout)
+	defer cancel()
+	remotes, err := gitws.FetchRemotes(ctx, cwd)
+	if remotes == nil {
+		remotes = []string{}
+	}
+	switch {
+	case err != nil:
+		msg := err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			msg = fmt.Sprintf("the remotes did not answer within %s", workspaceFetchTimeout)
+		}
+		return map[string]interface{}{"status": "failed", "remotes": remotes, "error": msg}
+	case len(remotes) == 0:
+		// No remote at all, or only ones marked skipFetchAll.
+		return map[string]interface{}{"status": "skipped", "reason": "no remotes to fetch"}
+	default:
+		return map[string]interface{}{
+			"status":     "ok",
+			"remotes":    remotes,
+			"fetched_at": time.Now().UTC().Format(time.RFC3339),
+		}
+	}
 }
 
 // workspaceDrivesPath is the pseudo-path of the volume level that sits above
@@ -127,9 +215,9 @@ const workspaceDrivesPath = ":drives:"
 // drivesListingPayload renders the volume level: one row per drive root, and
 // no level above it (path == parent, so the picker hides its ".." row).
 func drivesListingPayload(drives []string) map[string]interface{} {
-	folders := make([]map[string]string, 0, len(drives))
+	folders := make([]map[string]interface{}, 0, len(drives))
 	for _, root := range drives {
-		folders = append(folders, map[string]string{
+		folders = append(folders, map[string]interface{}{
 			"name": strings.TrimRight(root, `\/`),
 			"path": root,
 		})
@@ -146,7 +234,7 @@ func drivesListingPayload(drives []string) map[string]interface{} {
 // folderListingPayload renders a real directory. The parent of a filesystem
 // root is promoted to the volume level when the host has drives, which is what
 // lets a Windows session walk up out of `C:\` and into another drive.
-func folderListingPayload(abs string, folders []map[string]string, drives []string) map[string]interface{} {
+func folderListingPayload(abs string, folders []map[string]interface{}, drives []string) map[string]interface{} {
 	parent := filepath.Dir(abs)
 	if parent == abs && len(drives) > 0 {
 		parent = workspaceDrivesPath
@@ -160,8 +248,9 @@ func folderListingPayload(abs string, folders []map[string]string, drives []stri
 }
 
 // foxxycodeWorkspaceFoldersGet lists subfolders of ?path= (default: session cwd)
-// for the workspace folder picker. Hidden folders and node_modules are skipped.
-// ?path=:drives: lists the machine's drive roots instead.
+// for the workspace folder picker. node_modules is always skipped; hidden
+// folders are included only when ?show_hidden=true. ?path=:drives: lists the
+// machine's drive roots instead.
 func (s *Server) foxxycodeWorkspaceFoldersGet(w http.ResponseWriter, r *http.Request) {
 	dir := strings.TrimSpace(r.URL.Query().Get("path"))
 	drives := s.hostDrives()
@@ -187,26 +276,54 @@ func (s *Server) foxxycodeWorkspaceFoldersGet(w http.ResponseWriter, r *http.Req
 		http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, "folder not found: "+abs), http.StatusBadRequest)
 		return
 	}
+	// Stat above follows a symlink only to verify that its final target is a
+	// directory. Resolve it for the listing so a pasted symlink path arrives at
+	// the actual directory and cannot be mistaken for a regular folder later.
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
 		return
 	}
-	folders := make([]map[string]string, 0, len(entries))
+	showHidden := r.URL.Query().Get("show_hidden") == "true"
+	folders := make([]map[string]interface{}, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || name == "node_modules" {
+		if name == "node_modules" || (!showHidden && strings.HasPrefix(name, ".")) {
 			continue
 		}
-		folders = append(folders, map[string]string{
+		path := filepath.Join(abs, name)
+		row := map[string]interface{}{
 			"name": name,
-			"path": filepath.Join(abs, name),
-		})
+			"path": path,
+		}
+		if strings.HasPrefix(name, ".") {
+			row["hidden"] = true
+		}
+		if e.Type()&os.ModeSymlink != 0 {
+			// Do not expose an arbitrary symlink as a navigable folder. os.Stat
+			// follows it only after detecting the link, and accepts it only when
+			// its final target is a directory.
+			targetInfo, err := os.Stat(path)
+			if err != nil || !targetInfo.IsDir() {
+				continue
+			}
+			target, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				continue
+			}
+			row["symlink"] = true
+			row["target"] = target
+		} else if !e.IsDir() {
+			continue
+		}
+		folders = append(folders, row)
 	}
-	sort.Slice(folders, func(i, j int) bool { return folders[i]["name"] < folders[j]["name"] })
+	sort.Slice(folders, func(i, j int) bool {
+		return folders[i]["name"].(string) < folders[j]["name"].(string)
+	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(folderListingPayload(abs, folders, drives))
 }
@@ -278,7 +395,7 @@ func (s *Server) foxxycodeWorkspaceFoldersPost(w http.ResponseWriter, r *http.Re
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(folderListingPayload(made, []map[string]string{}, s.hostDrives()))
+	_ = json.NewEncoder(w).Encode(folderListingPayload(made, []map[string]interface{}{}, s.hostDrives()))
 }
 
 // hostDrives lists the machine's drive roots, tolerating a server built
@@ -403,17 +520,6 @@ func (s *Server) applyBranchSwitch(ctx context.Context, st *session.State, branc
 		return http.StatusBadRequest, fmt.Errorf("workspace is not a git repository: %s", cwd)
 	}
 	branch = strings.TrimSpace(branch)
-	if branch == info.Branch {
-		return 0, nil
-	}
-	for _, wt := range info.Worktrees {
-		if wt.Branch == branch {
-			if err := s.mgr.SetSessionWorkspace(ctx, st, wt.Path); err != nil {
-				return http.StatusBadRequest, err
-			}
-			return 0, nil
-		}
-	}
 	if useWorktree {
 		path, _, err := gitws.EnsureWorktree(info.RepoRoot, branch)
 		if err != nil {
@@ -424,7 +530,25 @@ func (s *Server) applyBranchSwitch(ctx context.Context, st *session.State, branc
 		}
 		return 0, nil
 	}
-	if err := gitws.Checkout(cwd, branch); err != nil {
+	// A branch of a remote picked by its remote-tracking name
+	// (upstream/fix/x) means the local branch of that name, created tracking
+	// it when there is none yet.
+	target, err := gitws.ResolveBranch(cwd, branch)
+	if err != nil {
+		return http.StatusConflict, err
+	}
+	if target.Branch == info.Branch {
+		return 0, nil
+	}
+	for _, wt := range info.Worktrees {
+		if wt.Branch == target.Branch {
+			if err := s.mgr.SetSessionWorkspace(ctx, st, wt.Path); err != nil {
+				return http.StatusBadRequest, err
+			}
+			return 0, nil
+		}
+	}
+	if err := gitws.CheckoutTracking(cwd, target); err != nil {
 		return http.StatusConflict, err
 	}
 	// The checkout rewrote this workspace's files under the session: project

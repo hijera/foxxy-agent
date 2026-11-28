@@ -4,7 +4,7 @@ package telegram
 
 // Godog harness for features/gateway_telegram_mcp.feature: drives /mcp and the
 // tap on its keyboard through the real handlers against the fake Bot API
-// (internal/tgfake), over a home and a workspace of the scenario's own. The
+// (tgfake), over a home and a workspace of the scenario's own. The
 // global server is this test binary re-executed as a small MCP server
 // (TestHelperTelegramMCPServer), so the menu shows one connected with its
 // tools. No LLM and no network beyond the local httptest server.
@@ -22,10 +22,10 @@ import (
 
 	"github.com/cucumber/godog"
 
+	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 	"github.com/hijera/foxxycode-agent/external/gateway/sessionstore"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/logger"
-	"github.com/hijera/foxxycode-agent/internal/tgfake"
 )
 
 const (
@@ -116,6 +116,8 @@ func (w *mcpWorld) gatewayOverAWorkspace() error {
 	}
 	w.bot = New(&config.TelegramGatewayConfig{
 		Enabled: true, Token: "t", DefaultAccess: config.AccessAll, DefaultIsolation: config.IsolationIndividual,
+		// The switches change the whole agent's configuration: an admin's.
+		Admins: []int64{mcpFeatureUserID},
 	}, w.runner, w.cwd, logger.Component(base, logger.ComponentGatewayTelegram), "", nil)
 	return nil
 }

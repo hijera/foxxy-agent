@@ -27,10 +27,23 @@ type footer struct {
 	title     string
 	modeID    string
 
+	// tokensIn and tokensOut are the session totals, folded from the cumulative
+	// per-turn token_usage updates by AddTokens and StartTurn below.
 	tokensIn  int
 	tokensOut int
+	// usageTurn names the running turn the way turn_progress identifies it (its
+	// StartedAt); turnIn and turnOut are what its cumulative updates have
+	// already folded into the totals, the baseline the next update grows on.
+	usageTurn string
+	turnIn    int
+	turnOut   int
 	// runningTasks is how many background tasks of the session run right now.
 	runningTasks int
+	// mcpConnected of mcpTotal configured MCP servers have answered; the
+	// segment shows only while mcpPending, i.e. while any is still connecting.
+	mcpConnected int
+	mcpTotal     int
+	mcpPending   bool
 	ctxPercent   float64
 	ctxMax       int
 
@@ -60,15 +73,49 @@ func (f *footer) Invalidate() {}
 // SetSession updates title and mode.
 func (f *footer) SetSession(title, modeID string) { f.title, f.modeID = title, modeID }
 
-// AddTokens accumulates per-call token usage (the update carries per-call
-// input/output, so directional counters are summed client-side).
-func (f *footer) AddTokens(in, out int) { f.tokensIn += in; f.tokensOut += out }
+// AddTokens folds one token_usage update into the session totals.
+// fork(cumulative-turn-usage): the update carries the turn's cumulative
+// counters, so only the growth over the figure already folded is new spending -
+// the latest cumulative figure stands for the whole turn, and the snapshots
+// before it are never added up.
+func (f *footer) AddTokens(in, out int) {
+	in, out = max(0, in), max(0, out)
+	f.tokensIn += in - f.turnIn
+	f.tokensOut += out - f.turnOut
+	f.turnIn, f.turnOut = in, out
+}
+
+// StartTurn names the turn the following token_usage updates count for (the
+// StartedAt that turn_progress carries). The turn that just ended is already in
+// the totals at whatever cumulative figure its last update reached; its
+// baseline starts over. A token update that arrived before anything named its
+// turn stays counted for the turn in flight, which the start then names.
+func (f *footer) StartTurn(startedAt string) {
+	if startedAt == f.usageTurn {
+		return
+	}
+	if f.usageTurn != "" {
+		f.turnIn, f.turnOut = 0, 0
+	}
+	f.usageTurn = startedAt
+}
 
 // ResetTokens clears accumulated counters (new/switched session).
-func (f *footer) ResetTokens() { f.tokensIn, f.tokensOut = 0, 0 }
+func (f *footer) ResetTokens() {
+	f.tokensIn, f.tokensOut = 0, 0
+	f.usageTurn, f.turnIn, f.turnOut = "", 0, 0
+}
 
 // SetRunningTasks updates how many background tasks of the session run right now.
 func (f *footer) SetRunningTasks(n int) { f.runningTasks = n }
+
+// SetMCP updates the count of connected configured MCP servers. The segment
+// is shown while pending and leaves the line once every server settled: the
+// header names the servers, the footer only says the console is not yet
+// holding all of their tools.
+func (f *footer) SetMCP(connected, total int, pending bool) {
+	f.mcpConnected, f.mcpTotal, f.mcpPending = connected, total, pending
+}
 
 // SetContext updates the context-window occupancy.
 func (f *footer) SetContext(percent float64, maxTokens int) {
@@ -188,13 +235,31 @@ func (f *footer) Render(width int) []string {
 	// of it that changes what the operator does next, so when the line does not fit it
 	// is the path and the title that give way - a macOS temp folder or a deep monorepo
 	// path would otherwise push the count off the screen.
-	if f.runningTasks > 0 {
-		tasks := " • " + itoa(f.runningTasks) + " " + plural(f.runningTasks, "task", "tasks") + " running (/tasks)"
-		if room := width - tui.VisibleWidth(tasks); room >= 8 && tui.VisibleWidth(line1) > room {
-			line1 = tui.TruncateToWidth(line1, room, "...")
-		}
-		line1 += tasks
+	// The MCP count is transient - it is there while the servers come up
+	// after the first frame - and, like the tasks segment, it is what the
+	// operator reads. Both notes, and the permission mode after them, are
+	// kept whole together: only the path and the title give way.
+	notes := ""
+	if f.mcpPending {
+		notes += " • MCP " + itoa(f.mcpConnected) + "/" + itoa(f.mcpTotal)
 	}
+	if f.runningTasks > 0 {
+		notes += " • " + itoa(f.runningTasks) + " " + plural(f.runningTasks, "task", "tasks") + " running (/tasks)"
+	}
+	perm := ""
+	if f.permission != "" && f.permission != "ask" {
+		perm = " • " + strings.ReplaceAll(f.permission, "_", " ")
+	}
+	if room := width - tui.VisibleWidth(notes) - tui.VisibleWidth(perm); tui.VisibleWidth(line1) > room {
+		// On a line too narrow for even a shortened path, the path goes and
+		// the notes stay.
+		if room >= 8 {
+			line1 = tui.TruncateToWidth(line1, room, "...")
+		} else if tui.VisibleWidth(notes)+tui.VisibleWidth(perm) <= width {
+			line1 = ""
+		}
+	}
+	line1 += notes
 
 	left := ""
 	if f.tokensIn > 0 || f.tokensOut > 0 {
@@ -226,14 +291,13 @@ func (f *footer) Render(width int) []string {
 	// one: bypass in the warning colour, so a session that approves
 	// everything never looks like one that asks.
 	first := th.Fg(roleDim, tui.TruncateToWidth(line1, width, "..."))
-	if f.permission != "" && f.permission != "ask" {
-		seg := " • " + strings.ReplaceAll(f.permission, "_", " ")
-		if room := width - tui.VisibleWidth(seg); room >= 8 {
+	if perm != "" {
+		if room := width - tui.VisibleWidth(perm); room >= 8 {
 			role := roleDim
 			if f.permission == "bypass" {
 				role = roleWarning
 			}
-			first = th.Fg(roleDim, tui.TruncateToWidth(line1, room, "...")) + th.Fg(role, seg)
+			first = th.Fg(roleDim, tui.TruncateToWidth(line1, room, "...")) + th.Fg(role, perm)
 		}
 	}
 	lines := []string{
@@ -264,6 +328,7 @@ func detectGitBranch(cwd string) string {
 	// pipe after the timeout killed git itself; do not wait for it either.
 	cmd.WaitDelay = time.Second
 	platform.HideConsoleWindow(cmd)
+	platform.AdaptCommand(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""

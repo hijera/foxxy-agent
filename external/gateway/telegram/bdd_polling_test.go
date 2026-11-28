@@ -4,7 +4,7 @@ package telegram
 
 // Godog harness for features/gateway_telegram_polling.feature: runs Bot.Start
 // end to end - getMe, setMyCommands, the getUpdates loop - against the fake
-// Bot API of internal/tgfake served on httptest, with a scripted agent behind
+// Bot API of tgfake served on httptest, with a scripted agent behind
 // the session runner. No LLM and no network beyond the local server.
 
 import (
@@ -18,11 +18,11 @@ import (
 
 	"github.com/cucumber/godog"
 
+	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/logger"
 	"github.com/hijera/foxxycode-agent/internal/proxytest"
-	"github.com/hijera/foxxycode-agent/internal/tgfake"
 )
 
 const (
@@ -81,8 +81,8 @@ type pollingWorld struct {
 	proxy *proxytest.Proxy
 }
 
-func (w *pollingWorld) fakeBotAPI(username string) error {
-	w.f = openFakeAPI(tgfake.Options{BotUsername: username})
+func (w *pollingWorld) fakeBotAPI(username, name string) error {
+	w.f = openFakeAPI(tgfake.Options{BotUsername: username, BotFirstName: name})
 	w.fake = w.f.fake
 	return nil
 }
@@ -103,6 +103,7 @@ func (w *pollingWorld) gatewayPointedAtIt() error {
 	}
 	w.bot = New(&config.TelegramGatewayConfig{
 		Enabled: true, Token: "123456:polling", DefaultAccess: config.AccessAll, DefaultIsolation: config.IsolationIndividual,
+		Admins: []int64{pollingGroupAdminID},
 	}, w.runner, dir, logger.Component(base, logger.ComponentGatewayTelegram), "", nil)
 	// The same origin the operator would export as FOXXYCODE_TELEGRAM_API_BASE.
 	w.bot.apiBase = w.f.srv.URL
@@ -198,6 +199,97 @@ func (w *pollingWorld) botKnowsItselfAs(name string) error {
 func (w *pollingWorld) userSends(text string) error {
 	upd, _ := w.fake.InjectMessage(tgfake.IncomingMessage{ChatID: pollingChatID, UserID: pollingUserID, Text: text})
 	w.lastUpdate = upd
+	return nil
+}
+
+// pollingGroupID is the group of the addressing scenario, and
+// pollingGroupAdminID the one member of it the bot's admins list names.
+const (
+	pollingGroupID      = int64(-4242)
+	pollingGroupAdminID = int64(9090)
+)
+
+func (w *pollingWorld) groupAdminSends(text string) error {
+	upd, _ := w.fake.InjectMessage(tgfake.IncomingMessage{ChatID: pollingGroupID, ChatType: "group", UserID: pollingGroupAdminID, Text: text})
+	w.lastUpdate = upd
+	return nil
+}
+
+func (w *pollingWorld) agentAskedNothing() error {
+	time.Sleep(300 * time.Millisecond)
+	w.runner.mu.Lock()
+	defer w.runner.mu.Unlock()
+	if len(w.runner.prompts) != 0 {
+		return fmt.Errorf("the agent was asked %q", w.runner.prompts)
+	}
+	return nil
+}
+
+func (w *pollingWorld) agentWasAskedText(text string) error {
+	return w.agentWasAsked(&godog.DocString{Content: text})
+}
+
+func (w *pollingWorld) userReplies(text string) error {
+	var last int
+	for _, m := range w.fake.Chat(pollingChatID).Messages {
+		if m.From == "bot" {
+			last = m.MessageID
+		}
+	}
+	if last == 0 {
+		return fmt.Errorf("no bot message to reply to")
+	}
+	upd, _ := w.fake.InjectMessage(tgfake.IncomingMessage{ChatID: pollingChatID, UserID: pollingUserID, Text: text, ReplyToMessageID: last})
+	w.lastUpdate = upd
+	return nil
+}
+
+func (w *pollingWorld) agentWasAsked(doc *godog.DocString) error {
+	want := strings.TrimSpace(doc.Content)
+	deadline := time.Now().Add(pollingSettle)
+	for {
+		w.runner.mu.Lock()
+		prompts := append([]string(nil), w.runner.prompts...)
+		w.runner.mu.Unlock()
+		for _, p := range prompts {
+			if p == want {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the agent was never asked %q; it was asked %q", want, prompts)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (w *pollingWorld) groupMemberSends(text string) error {
+	upd, _ := w.fake.InjectMessage(tgfake.IncomingMessage{ChatID: pollingGroupID, ChatType: "group", UserID: pollingUserID + 1, Text: text})
+	w.lastUpdate = upd
+	return nil
+}
+
+func (w *pollingWorld) groupShowsBotMessage(text string) error {
+	deadline := time.Now().Add(pollingSettle)
+	for {
+		for _, m := range w.fake.Chat(pollingGroupID).Messages {
+			if m.From == "bot" && strings.Contains(m.Text, text) {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("no bot message containing %q in the group:\n%s", text, w.fake.Chat(pollingGroupID).Text())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (w *pollingWorld) groupShowsNoNewSession() error {
+	for _, m := range w.fake.Chat(pollingGroupID).Messages {
+		if m.From == "bot" && strings.Contains(m.Text, "New session") {
+			return fmt.Errorf("a /clear without a mention was answered in the group")
+		}
+	}
 	return nil
 }
 
@@ -323,7 +415,7 @@ func (w *pollingWorld) close() {
 	}
 	if w.done != nil {
 		select {
-		case <-w.done:
+		case <-w.done: //nolint:errcheck // Only completion is needed here.
 		case <-time.After(pollingStopFor):
 		}
 	}
@@ -348,7 +440,7 @@ func initializePollingScenario(sc *godog.ScenarioContext) {
 		return ctx, err
 	})
 
-	sc.Given(`^a fake Bot API whose bot is "([^"]*)"$`, w.fakeBotAPI)
+	sc.Given(`^a fake Bot API whose bot is "([^"]*)" named "([^"]*)"$`, w.fakeBotAPI)
 	sc.Given(`^a telegram gateway over a scripted agent pointed at it$`, w.gatewayPointedAtIt)
 	sc.Given(`^the agent answers with "([^"]*)"$`, w.agentAnswersWith)
 	sc.Given(`^the Bot API remembers a subscription to messages only$`, w.subscribedToMessagesOnly)
@@ -358,13 +450,21 @@ func initializePollingScenario(sc *godog.ScenarioContext) {
 
 	sc.When(`^the bot is started$`, w.botStarted)
 	sc.When(`^the user sends "([^"]*)"$`, w.userSends)
+	sc.When(`^the user replies "([^"]*)" to the bot's last message$`, w.userReplies)
+	sc.When(`^somebody in the group sends "([^"]*)"$`, w.groupMemberSends)
+	sc.Then(`^the agent was asked:$`, w.agentWasAsked)
+	sc.Then(`^the agent was asked nothing$`, w.agentAskedNothing)
+	sc.Then(`^the agent was asked "([^"]*)"$`, w.agentWasAskedText)
+	sc.When(`^an admin in the group sends "([^"]*)"$`, w.groupAdminSends)
+	sc.Then(`^the group shows a bot message containing "([^"]*)"$`, w.groupShowsBotMessage)
+	sc.Then(`^the group shows no bot message about a new session$`, w.groupShowsNoNewSession)
 	sc.When(`^the user taps the button for "([^"]*)"$`, w.userTapsButton)
 	sc.When(`^the bot is stopped$`, w.botStopped)
 
 	sc.Then(`^the Bot API received "([^"]*)"$`, w.botAPIReceived)
 	sc.Then(`^the gateway's proxy carried the call to "([^"]*)"$`, w.gatewayProxyCarried)
 	sc.Then(`^the bot knows itself as "([^"]*)"$`, w.botKnowsItselfAs)
-	sc.Then(`^the chat shows a bot message containing "([^"]*)"$`, w.chatShowsBotMessage)
+	sc.Step(`^the chat shows a bot message containing "([^"]*)"$`, w.chatShowsBotMessage)
 	sc.Then(`^the next poll confirms that update$`, w.nextPollConfirms)
 	sc.Then(`^the keyboard message marks "([^"]*)" as current$`, w.keyboardMarksCurrent)
 	sc.Then(`^the session model is "([^"]*)"$`, w.sessionModelIs)

@@ -25,6 +25,7 @@ import dev.foxxycode.intellij.ui.FoxxyCodeLanguageListener
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -36,6 +37,7 @@ import java.util.concurrent.TimeUnit
  */
 class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     private val log = logger<FoxxyCodeProcessManager>()
+    private val launchGate = BackendLaunchGate()
 
     @Volatile
     private var handler: KillableProcessHandler? = null
@@ -55,6 +57,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
 
     /** Ensures the server is running and ready, then invokes [onReady]/[onError] on the EDT. */
     fun ensureStarted(onReady: (String) -> Unit, onError: (String) -> Unit) {
+        val ticket = launchGate.ticket()
+        if (!launchGate.isCurrent(ticket) || project.isDisposed) return
         val url = baseUrl
         if (isRunning && url != null) {
             onReady(url)
@@ -63,11 +67,18 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message("process.task.starting"), false) {
             override fun run(indicator: ProgressIndicator) {
                 try {
-                    val ready = startAndWait(indicator)
-                    ApplicationManager.getApplication().invokeLater { onReady(ready) }
+                    val ready = startAndWait(indicator, ticket)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onReady(ready)
+                    }
+                } catch (_: CancellationException) {
+                    // Closing the panel invalidates both queued and in-flight launches.
                 } catch (e: Exception) {
+                    if (!launchGate.isCurrent(ticket)) return
                     log.warn("FoxxyCode failed to start", e)
-                    ApplicationManager.getApplication().invokeLater { onError(e.message ?: e.toString()) }
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onError(e.message ?: e.toString())
+                    }
                 }
             }
         })
@@ -75,30 +86,39 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
 
     fun restart(onReady: (String) -> Unit, onError: (String) -> Unit) {
         if (!FoxxyCodeSettings.getInstance().state.sharedServer) {
-            signalStop()
+            stop()
             ensureStarted(onReady, onError)
             return
         }
+        val ticket = launchGate.ticket()
         ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message("process.status.restarting"), false) {
             override fun run(indicator: ProgressIndicator) {
                 try {
-                    val ready = restartSharedAndWait(indicator)
-                    ApplicationManager.getApplication().invokeLater { onReady(ready) }
+                    val ready = restartSharedAndWait(indicator, ticket)
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onReady(ready)
+                    }
+                } catch (_: CancellationException) {
+                    // A newer launch or a closed panel superseded this restart.
                 } catch (e: Exception) {
+                    if (!launchGate.isCurrent(ticket)) return
                     log.warn("FoxxyCode failed to restart", e)
-                    ApplicationManager.getApplication().invokeLater { onError(e.message ?: e.toString()) }
+                    ApplicationManager.getApplication().invokeLater {
+                        if (launchGate.isCurrent(ticket) && !project.isDisposed) onError(e.message ?: e.toString())
+                    }
                 }
             }
         })
     }
 
     @Synchronized
-    private fun startAndWait(indicator: ProgressIndicator): String {
+    private fun startAndWait(indicator: ProgressIndicator, ticket: Any): String {
+        launchGate.run(ticket) { indicator.checkCanceled() }
         baseUrl?.let { if (isRunning) return it }
         val started = System.nanoTime()
         fun stage(name: String) = log.info("[foxxycode] startup stage=$name elapsed_ms=${(System.nanoTime() - started) / 1_000_000}")
         stage("start")
-        signalStop()
+        launchGate.run(ticket) { signalStop() }
         // A backend still holding the port would make the fresh one die on bind, and on Windows
         // one still holding its image file would block the next plugin update. This is the
         // background task, so waiting here is free.
@@ -110,7 +130,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         indicator.text = FoxxyCodeBundle.message("process.indicator.staging")
         val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
             ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
-        if (settings.sharedServer) return startSharedAndWait(indicator, settings, binary)
+        if (settings.sharedServer) return startSharedAndWait(indicator, ticket, settings, binary)
 
         val host = settings.host.ifBlank { "127.0.0.1" }
         val port = PortUtil.pick(settings.fixedPort)
@@ -144,48 +164,55 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         // default reader polls it as if output were imminent, which the IDE itself warns about
         // ("Process hasn't generated any output for a long time") and which costs CPU for
         // nothing.
-        val h = object : KillableProcessHandler(cmd) {
-            override fun readerOptions(): BaseOutputReader.Options =
-                BaseOutputReader.Options.forMostlySilentProcess()
-        }
-        // `foxxycode http` blocks in ListenAndServe with no signal handling, so a soft kill would
-        // be reported as delivered and the hard one skipped - leaving the backend alive. With it
-        // off, destroyProcess() goes straight to the recursive kill, which also takes down the
-        // shells and MCP servers the backend spawned.
-        h.setShouldKillProcessSoftly(false)
-        stage("process_launch_end")
-        h.addProcessListener(object : ProcessAdapter() {
-            override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
-                val line = event.text.trimEnd()
-                log.info("[foxxycode] " + line)
-                rememberOutput(line)
+        launchGate.run(ticket) {
+            val h = object : KillableProcessHandler(cmd) {
+                override fun readerOptions(): BaseOutputReader.Options =
+                    BaseOutputReader.Options.forMostlySilentProcess()
             }
+            // `foxxycode http` blocks in ListenAndServe with no signal handling, so a soft kill would
+            // be reported as delivered and the hard one skipped - leaving the backend alive. With it
+            // off, destroyProcess() goes straight to the recursive kill, which also takes down the
+            // shells and MCP servers the backend spawned.
+            h.setShouldKillProcessSoftly(false)
+            stage("process_launch_end")
+            h.addProcessListener(object : ProcessAdapter() {
+                override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
+                    val line = event.text.trimEnd()
+                    log.info("[foxxycode] " + line)
+                    rememberOutput(line)
+                }
 
-            override fun processTerminated(event: ProcessEvent) {
-                log.info("[foxxycode] process terminated, exit=${event.exitCode}")
-                // Read both before they are cleared: `terminating` is this project's record
-                // that the stop was asked for, and a null baseUrl means the backend never
-                // finished starting (waitForReady reports that case itself).
-                val report = shouldReportBackendExit(
-                    deliberate = terminating.contains(h),
-                    reapingAll = FoxxyCodeBackends.isReapingAll,
-                    hadBecomeReady = baseUrl != null,
-                )
-                baseUrl = null
-                terminating.remove(h)
-                FoxxyCodeBackends.unregister(h)
-                if (report) reportUnexpectedExit(event.exitCode)
-            }
-        })
-        h.startNotify()
-        handler = h
-        FoxxyCodeBackends.register(h)
+                override fun processTerminated(event: ProcessEvent) {
+                    log.info("[foxxycode] process terminated, exit=${event.exitCode}")
+                    // Read both before they are cleared: `terminating` is this project's record
+                    // that the stop was asked for, and a null baseUrl means the backend never
+                    // finished starting (waitForReady reports that case itself).
+                    val report = shouldReportBackendExit(
+                        deliberate = terminating.contains(h),
+                        reapingAll = FoxxyCodeBackends.isReapingAll,
+                        hadBecomeReady = handler === h && baseUrl != null,
+                    )
+                    synchronized(launchGate) {
+                        if (handler === h) {
+                            handler = null
+                            baseUrl = null
+                        }
+                    }
+                    terminating.remove(h)
+                    FoxxyCodeBackends.unregister(h)
+                    if (report) reportUnexpectedExit(event.exitCode)
+                }
+            })
+            h.startNotify()
+            handler = h
+            FoxxyCodeBackends.register(h)
+        }
 
         val url = "http://$host:$port/"
         stage("readiness_start")
         waitForReady(url, indicator)
         stage("readiness_end")
-        baseUrl = url
+        launchGate.run(ticket) { baseUrl = url }
         stage("locale_start")
         adoptBackendLocale(url)
         stage("ready")
@@ -197,10 +224,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
 
     private fun startSharedAndWait(
         indicator: ProgressIndicator,
+        ticket: Any,
         settings: FoxxyCodeSettings.State,
         binary: File,
     ): String {
-        sharedAttached = true
+        launchGate.run(ticket) { sharedAttached = true }
         try {
             val host = settings.host.ifBlank { "127.0.0.1" }
             val port = if (settings.fixedPort in 1..65535) settings.fixedPort else DEFAULT_SHARED_PORT
@@ -208,7 +236,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             indicator.text = FoxxyCodeBundle.message("process.indicator.launching", host, port.toString())
             when (probeSharedServer(url)) {
                 SharedProbe.READY -> {
-                    baseUrl = url
+                    launchGate.run(ticket) { baseUrl = url }
                     adoptBackendLocale(url)
                     log.info("FoxxyCode attached to shared server at $url")
                     return url
@@ -223,19 +251,21 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             args.add("--plan-no-self-run=" + settings.planNoSelfRun)
             if (settings.extraArgs.isNotBlank()) args.addAll(ParametersListUtil.parse(settings.extraArgs))
             val output = runServeCommand(binary, args, 30_000L)
-            waitForSharedReady(url, indicator, output)
-            baseUrl = url
+            waitForSharedReady(url, indicator, ticket, output)
+            launchGate.run(ticket) { baseUrl = url }
             adoptBackendLocale(url)
             log.info("FoxxyCode shared server ready at $url")
             return url
         } catch (e: Exception) {
-            sharedAttached = false
-            baseUrl = null
+            launchGate.run(ticket) {
+                sharedAttached = false
+                baseUrl = null
+            }
             throw e
         }
     }
 
-    private fun restartSharedAndWait(indicator: ProgressIndicator): String {
+    private fun restartSharedAndWait(indicator: ProgressIndicator, ticket: Any): String {
         indicator.text = FoxxyCodeBundle.message("process.indicator.staging")
         val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
             ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
@@ -243,8 +273,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         val args = mutableListOf("serve", "stop")
         if (settings.foxxycodeHome.isNotBlank()) args.addAll(listOf("--home", settings.foxxycodeHome))
         runServeCommand(binary, args, 50_000L)
-        signalStop()
-        return startSharedAndWait(indicator, settings, binary)
+        launchGate.run(ticket) { signalStop() }
+        return startSharedAndWait(indicator, ticket, settings, binary)
     }
 
     private fun runServeCommand(binary: File, args: List<String>, timeoutMs: Long): String {
@@ -282,10 +312,10 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         }
     }
 
-    private fun waitForSharedReady(url: String, indicator: ProgressIndicator, launchOutput: String) {
+    private fun waitForSharedReady(url: String, indicator: ProgressIndicator, ticket: Any, launchOutput: String) {
         val deadline = System.currentTimeMillis() + 30_000
         while (System.currentTimeMillis() < deadline) {
-            indicator.checkCanceled()
+            launchGate.run(ticket) { indicator.checkCanceled() }
             when (probeSharedServer(url)) {
                 SharedProbe.READY -> return
                 SharedProbe.OUTDATED -> throw IllegalStateException(FoxxyCodeBundle.message("process.error.sharedOutdated"))
@@ -429,6 +459,21 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     }
 
     /**
+     * Stops the backend without disposing the project service, so the panel can reopen it.
+     *
+     * Called from the EDT when the tool window hides. [BackendLaunchGate.cancel] takes the gate
+     * monitor, which a concurrent launch holds while it creates the process, so in that window
+     * this blocks the EDT until the creation finishes - bounded by the short, non-blocking
+     * actions the gate contract allows, and deliberate: the stop must either see and kill the
+     * fresh handler, or be invalidated before it spawns. The wait for actual termination runs
+     * on a pooled thread ([awaitTerminated]), never on the EDT.
+     */
+    fun stop() {
+        launchGate.cancel { signalStop() }
+        ApplicationManager.getApplication().executeOnPooledThread { awaitTerminated(DISPOSE_WAIT_MS) }
+    }
+
+    /**
      * Waits for everything [signalStop] signalled to actually exit, killing whatever is left
      * along with its children. Blocking; never call from the EDT.
      */
@@ -443,7 +488,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
-        signalStop()
+        launchGate.cancel(close = true) { signalStop() }
         // Project close and plugin unload both land here on the EDT, so the wait moves to a
         // pooled thread - but it has to happen: an unwaited backend outlives the IDE on Windows.
         ApplicationManager.getApplication().executeOnPooledThread { awaitTerminated(DISPOSE_WAIT_MS) }

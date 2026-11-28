@@ -168,6 +168,42 @@ func TestResolveMapsNamesAddressesAndTokens(t *testing.T) {
 	}
 }
 
+// A remote entry may carry its token (issue #401). The flag still wins; the
+// entry's token is the one the operator bound to that destination, so it wins
+// over the variable, which names no destination at all; a node mounted under a
+// configured relay is reached with the relay's client token.
+func TestResolveTakesTheTokenAConfiguredRemoteCarries(t *testing.T) {
+	cfg := &config.Config{HTTPServer: config.HTTPServerConfig{Remotes: []config.HTTPRemote{
+		{Name: "office-relay", URL: "http://relay.lan:12346/", Token: "relay-client"},
+		{Name: "nas02", URL: "http://nas02:19980"},
+	}}}
+	t.Setenv(TokenEnvVar, "env-token")
+
+	cases := []struct {
+		name, remote, flag, want string
+	}{
+		{"by name", "office-relay", "", "relay-client"},
+		{"by name, case aside", "OFFICE-RELAY", "", "relay-client"},
+		{"the flag wins", "office-relay", "flag-token", "flag-token"},
+		{"by its address", "http://relay.lan:12346", "", "relay-client"},
+		{"a node mounted under it", "http://relay.lan:12346/swarm/nodes/worker-a", "", "relay-client"},
+		{"two hops under it", "relay.lan:12346/swarm/nodes/inner/swarm/nodes/gpu", "", "relay-client"},
+		{"an entry without a token", "nas02", "", "env-token"},
+		{"another server on the same host", "http://relay.lan:12347", "", "env-token"},
+		{"a path that only starts like the entry", "http://relay.lan:12346/swarmish", "", "env-token"},
+		{"another scheme", "https://relay.lan:12346", "", "env-token"},
+	}
+	for _, tc := range cases {
+		opts, err := Resolve(cfg, tc.remote, tc.flag)
+		if err != nil || opts == nil {
+			t.Fatalf("%s: %v %v", tc.name, opts, err)
+		}
+		if opts.Token != tc.want {
+			t.Errorf("%s: token = %q, want %q", tc.name, opts.Token, tc.want)
+		}
+	}
+}
+
 // ---- session ids ----
 
 func TestNewRemoteSessionIDsAreValidFolderIDs(t *testing.T) {
@@ -1205,5 +1241,42 @@ func TestRemoteMCPTrustFollowsThePolicyAndNamesTheDeclarationShown(t *testing.T)
 	if len(calls) != 2 || calls[0].path != "/foxxycode/mcp/proj/trust" || !strings.Contains(calls[0].body, `"fingerprint":"sha256:shown"`) ||
 		calls[1].path != "/foxxycode/mcp/proj/untrust" || calls[1].body != "" {
 		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+// ---- /mcp ----
+
+// The server lists no env or header value, only "<redacted>" in its place,
+// and names the variables a declaration reads in reads: the approval summary
+// of /mcp in --remote mode takes them from there. A server from before sends
+// the values and no reads, and the summary reads them from the values.
+func TestMCPServersNameTheVariablesTheServerLists(t *testing.T) {
+	for _, tc := range []struct{ name, item, want string }{
+		{"current server", `{"name":"tracker","transport":"stdio","command":"tracker-mcp","env":{"KEY":"<redacted>"},"headers":{"X-Team":"<redacted>"},"reads":["TRACKER_KEY"],"gated":true}`,
+			"stdio · tracker-mcp · env: KEY · headers: X-Team · reads: ${TRACKER_KEY}"},
+		{"older server", `{"name":"tracker","transport":"stdio","command":"tracker-mcp","env":{"KEY":"${TRACKER_KEY}"},"gated":true}`,
+			"stdio · tracker-mcp · env: KEY · reads: ${TRACKER_KEY}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/foxxycode/mcp" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(`{"workspace":"/w","project_trust":"ask","items":[` + tc.item + `]}`))
+			}))
+			defer srv.Close()
+			h, err := NewHandler(Options{BaseURL: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := h.MCPServers(context.Background(), "")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("rows = %+v, %v", rows, err)
+			}
+			if !strings.HasPrefix(rows[0].Declaration, tc.want) || strings.Contains(rows[0].Declaration, "redacted") {
+				t.Fatalf("declaration = %q, want it to start with %q", rows[0].Declaration, tc.want)
+			}
+		})
 	}
 }

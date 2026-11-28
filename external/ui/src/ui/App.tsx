@@ -1,4 +1,9 @@
 import {
+  chatWorkspacePath,
+  withWorkspaceQuery,
+  workspaceScope,
+} from "./chat/workspaceScope";
+import {
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,6 +16,7 @@ import type { CSSProperties } from "react";
 import { ChatScreen } from "./chat/ChatScreen";
 import { useStableHandler } from "./components/useStableHandler";
 import type { QueuedMessage, QueueMode } from "./chat/Composer";
+import { normalizeClipboardImageFile } from "./chat/clipboardImageFile";
 import { fileFromDataUrl } from "./chat/dataUrlFile";
 import {
   contextUsagePercent,
@@ -128,6 +134,7 @@ import { normalizeTodoPlanSnapshot } from "./chat/todoToolPreview";
 import {
   clearQuestionPromptRecords,
   loadQuestionPromptRecords,
+  hasUnresolvedQuestionPrompt,
   mergeStoredQuestionPromptsIntoTranscript,
   patchQuestionToolArgsFromPromptRecords,
   upsertQuestionPromptRecord,
@@ -136,26 +143,42 @@ import { transcriptHasFilledAssistant } from "./chat/streamSyncLocalAssistant";
 import { applyMemoryRunToItems } from "./chat/memoryRun";
 import type { TokenUsage, TranscriptItem } from "./chat/types";
 import type { ProviderUsage } from "./chat/providerUsage";
+import type { WorkspaceBranchFetch } from "./chat/workspaceContext";
+import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
+import { SwarmView } from "./swarm/SwarmView";
+import { probeSwarm } from "./swarm/api";
 import {
   connectLocal,
-  connectRemote,
   connectSwarmNode,
   getEnv,
-  getRemoteToken,
+  connectSwarmRelay,
+  environmentKey,
   localFetch,
   notifyLocalApiUnauthorized,
-  returnToSwarm,
   snapshotEnv,
   subscribeEnv,
+  swarmMountPath,
+  swarmRootRelay,
 } from "./env/remoteEnv";
+import {
+  configuredRemoteFor,
+  connectConfiguredRemote,
+  refreshConfiguredRemotes,
+  useConfiguredRemotes,
+} from "./env/configuredRemotes";
+import {
+  isKnownRelayHome,
+  knownPageServer,
+  rememberPageServer,
+  rememberRelayHome,
+  rememberSchedulerLinked,
+  schedulerLinkedGuess,
+} from "./env/pageMemory";
 import type { SessionsEnvironmentOption } from "./sessions/SessionsFilterMenu";
 import {
   newChatWorkspaceIsReady,
   type PendingNewChatWorkspace,
 } from "./sessions/newChatWorkspace";
-import { EnvironmentChip } from "./chat/EnvironmentChip";
-import { probeSwarm } from "./swarm/api";
-import { SwarmView } from "./swarm/SwarmView";
 import { useProviderUsage } from "./chat/useProviderUsage";
 import type { WorkspaceContext } from "./chat/workspaceContext";
 import { setHostShell } from "./chat/hostShell";
@@ -196,6 +219,10 @@ import {
 } from "./chat/reasoningCookie";
 import { pickReasoningLevel } from "./chat/reasoningSelection";
 import { SessionsSidebar } from "./sessions/SessionsSidebar";
+import {
+  reconcilePermissionPendingSessionIds,
+  reconcileQuestionPendingSessionIds,
+} from "./sessions/sessionRowActivity";
 import { useConfirm } from "./components/useConfirm";
 import { composerAutoFocusAllowed } from "./chat/composerFocus";
 import type { SessionRow } from "./sessions/types";
@@ -271,6 +298,7 @@ import {
   schedulerClearJobRuns,
   schedulerListJobs,
   schedulerRunJob,
+  setSchedulerSessionHeaders,
 } from "./scheduler/api";
 import {
   parseAppHash,
@@ -291,6 +319,22 @@ import {
   setDocsHash,
 } from "./scheduler/hashRoute";
 import { DocsView } from "./docs/DocsView";
+import { FilesView } from "./files/FilesView";
+import { isFilesHotkey } from "./files/filesHotkey";
+import {
+  readLastWorkspaceDir,
+  readWorktreePref,
+  writeLastWorkspaceDir,
+  writeWorktreePref,
+} from "./chat/workspaceCookies";
+import { onOpenWorkspaceFile } from "./files/fileBus";
+import { relativeFilePath } from "./files/api";
+import { useRightDock, useRightDockEscape } from "./components/useRightDock";
+import { finishedToolCalls } from "./changes/toolActivity";
+import {
+  setSessionFilesHash,
+  setSessionChangesHash,
+} from "./scheduler/hashRoute";
 import { fetchDocsPage } from "./docs/api";
 import { docsCommandOpensPage } from "./docs/docsCommand";
 import { SchedulerJobEditorSheet } from "./scheduler/SchedulerJobEditorSheet";
@@ -299,6 +343,9 @@ import {
   BackgroundTasksPanel,
   type TaskFocus,
 } from "./tasks/BackgroundTasksPanel";
+import { EditsView } from "./changes/EditsView";
+import { useEditsPresentation } from "./changes/editsPresentation";
+import { emitChangesSettled } from "./changes/sessionChangesBus";
 import {
   clearFinishedBackgroundTasks,
   getBackgroundTask,
@@ -308,12 +355,14 @@ import {
 import { awaitingPermissionCount, tasksPollIntervalMs } from "./tasks/taskStatus";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
+import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
 import { Settings } from "./settings/Settings";
 import { downloadBlob } from "./settings/transferIO";
 import { t, tp } from "./i18n/i18n";
 import { useT } from "./i18n/I18nProvider";
 import type { ExportFormat } from "./chat/SessionExportMenu";
 import { noteSettingsConfigReloaded } from "./settings/settingsConfigStore";
+import { MCP_SECTION_ID } from "./settings/settingsSections";
 import { wideRailMinWidthMediaQuery } from "./shellBreakpoint";
 
 const HDR = "X-FoxxyCode-Session-ID";
@@ -428,6 +477,7 @@ type SessionsPage = {
   sessions: SessionRow[];
   nextCursor?: string | null;
   hasMore?: boolean;
+  active_count?: number;
 };
 
 function newId(prefix: string): string {
@@ -452,6 +502,13 @@ function filenameFromDisposition(header: string | null): string | null {
   } catch {
     return m[1];
   }
+}
+
+function isStackedShell(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia(shellStackMaxWidthMediaQuery).matches
+  );
 }
 
 export function App() {
@@ -484,6 +541,7 @@ export function App() {
     Math.floor(Math.random() * HERO_ACCENT_VERBS.length),
   );
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [historyActiveCount, setHistoryActiveCount] = useState(0);
   const [sessionsCursor, setSessionsCursor] = useState<string | null>(null);
   const sessionsCursorRef = useRef<string | null>(null);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
@@ -503,6 +561,29 @@ export function App() {
   const [editingFiles, setEditingFiles] = useState<
     { name: string; mimeType: string }[]
   >([]);
+  const rewindSendingRef = useRef(new Set<string>());
+  const [rewindSending, setRewindSending] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  // What the edit banner names: the text of the prompt being edited.
+  const [editingSnippet, setEditingSnippet] = useState("");
+  // The draft and attachments the pencil replaced, put back when the edit is
+  // cancelled; null while no edit is open.
+  const editingPrevDraftRef = useRef<{ draft: string; files: File[] } | null>(
+    null,
+  );
+  // The prompt the last rewind edited while the server can still take it
+  // back (rewindUndo of GET .../messages), for the session it was read for.
+  const [rewindUndo, setRewindUndo] = useState<{
+    sid: string;
+    userMsgIdx: number;
+    snapshotId: string;
+  } | null>(null);
+  // Snapshot whose composer banner was put away. The prompt keeps its Undo.
+  const [rewindUndoDismissed, setRewindUndoDismissed] = useState("");
+  const [rewindUndoBusy, setRewindUndoBusy] = useState(false);
+  // Held synchronously, so two clicks inside one render post one undo.
+  const rewindUndoBusyRef = useRef(false);
   const [draft, setDraft] = useState(() => {
     if (initialRoute.branch !== "draft") return "";
     const id = initialRoute.draftId.trim();
@@ -517,24 +598,53 @@ export function App() {
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
-  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(null);
-  const [worktreePref, setWorktreePref] = useState(false);
-  // Subversion has no worktrees: this is the "check the branch out into its own
-  // folder" preference behind the checkbox next to the SVN chip.
   const [svnFolderPref, setSvnFolderPref] = useState(false);
+  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(
+    null,
+  );
+  // The worktree checkbox is this browser's choice for every folder (cookie).
+  const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   // Pre-session workspace choices, applied right before the first send creates the session.
   const pendingWorkspaceRef = useRef<{
     path?: string;
     branch?: string;
+    branchRef?: string | undefined;
     worktree?: boolean;
     vcs?: "git" | "svn";
   } | null>(null);
+  // The folder of pendingWorkspaceRef as state, set the moment it is picked:
+  // what a new chat lists and highlights (skills, mentions, subagents) follows
+  // the pick at once, never a preview answer that may still be in flight.
+  const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
+  const setPendingWorkspace = useCallback(
+    (next: {
+      path?: string;
+      branch?: string;
+      worktree?: boolean;
+      vcs?: "git" | "svn";
+    } | null) => {
+      pendingWorkspaceRef.current = next;
+      setPendingWorkspacePath(next?.path ?? "");
+    },
+    [],
+  );
+  // Every answer that sets workspaceCtx takes a ticket; only the latest one
+  // applies, so a slow preview of a folder picked earlier never paints over
+  // the folder picked after it.
+  const workspaceCtxGenRef = useRef(0);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const chatWorkspace = chatWorkspacePath(
+    sessionId,
+    pendingWorkspacePath,
+    workspaceCtx?.path,
+  );
   const [clientDraftSessions, setClientDraftSessions] = useState<
     ClientDraftSession[]
   >(() => readClientDraftSessions());
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
   );
+  useEffect(() => setWorkspaceError(""), [sessionId, activeDraftId]);
   const [permissionPendingSids, setPermissionPendingSids] = useState<
     Set<string>
   >(() => new Set(permissionPendingSessionIdsFromStorage()));
@@ -564,6 +674,11 @@ export function App() {
   const [contextBreakdown, setContextBreakdown] = useState<NonNullable<
     SessionStats["contextBreakdown"]
   > | null>(null);
+  const [compactionSettings, setCompactionSettings] = useState({
+    enabled: true,
+    autoEnabled: true,
+    threshold: 80,
+  });
   // A provider listing can arrive after /v1/models returned its fallback.
   // Keep the live window per session, scoped to its model and config version;
   // stats refreshes must not replace it with the earlier model-list value.
@@ -584,7 +699,11 @@ export function App() {
       }
       setSessionContextWindows((prev) => ({
         ...prev,
-        [key]: { model: w.model, epoch: configEpochRef.current, size: w.tokens },
+        [key]: {
+          model: w.model,
+          epoch: configEpochRef.current,
+          size: w.tokens,
+        },
       }));
     },
   );
@@ -713,6 +832,8 @@ export function App() {
   const relayAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
   const pendingPostBySidRef = useRef(new Map<string, AbortController>());
   const streamGenerationBySidRef = useRef(new Map<string, number>());
+
+  const activatedMCPSelectionsRef = useRef(new Set<string>());
   const relayAttachPendingRef = useRef(new Set<string>());
   const stopPendingBySidRef = useRef(
     new Map<string, { superseded: boolean }>(),
@@ -771,6 +892,7 @@ export function App() {
     messageQueue: (sid: string, queue: QueuedMessageEvent) => void;
     sessionSettings: (event: SessionSettingsEvent) => void;
     subagentPermission: (parentSid: string) => void;
+    questionPending: (sid: string) => void;
     sessionRewound: (sid: string) => void;
     ready: () => void;
   }>({
@@ -781,6 +903,7 @@ export function App() {
     messageQueue: () => {},
     sessionSettings: () => {},
     subagentPermission: () => {},
+    questionPending: () => {},
     sessionRewound: () => {},
     ready: () => {},
   });
@@ -1241,17 +1364,33 @@ export function App() {
         initialRoute.branch === "none") &&
         initialRoute.historyOpen),
   );
-  /**
-   * Root folder the server itself was launched with (`--cwd`). Unlike
-   * `workspaceCtx`, which follows the *viewed session*, this stays put — so the
-   * History scope does not flip when the user opens a session from elsewhere.
-   */
+  // The environment this app was started on. A switch to another remote
+  // starts another app (EnvScope), so an answer that lands here after one is
+  // the old environment's, and must not be kept for the new one.
   const [hostProjectRoot, setHostProjectRoot] = useState("");
   const [sessionsProjectOnly, setSessionsProjectOnly] = useState(false);
-  /** null until first probe of /foxxycode/scheduler/jobs; false when route returns 404 (binary without scheduler). */
-  const [schedulerHttpLinked, setSchedulerHttpLinked] = useState<
+  const [appEnvKey] = useState(() => environmentKey(getEnv()));
+  const isAppEnvironment = useCallback(
+    () => environmentKey(getEnv()) === appEnvKey,
+    [appEnvKey],
+  );
+  /**
+   * null until first probe of /foxxycode/scheduler/jobs; false when route returns
+   * 404 (binary without scheduler). Started over by a switch between remotes
+   * (EnvScope), it begins from the last answer so the rail keeps its shape.
+   */
+  const [schedulerHttpLinked, setSchedulerHttpLinkedState] = useState<
     boolean | null
-  >(null);
+  >(() => schedulerLinkedGuess(appEnvKey));
+  const setSchedulerHttpLinked = useCallback(
+    (linked: boolean) => {
+      if (isAppEnvironment()) {
+        rememberSchedulerLinked(appEnvKey, linked);
+      }
+      setSchedulerHttpLinkedState(linked);
+    },
+    [appEnvKey, isAppEnvironment],
+  );
   const [schedulerOpen, setSchedulerOpen] = useState(false);
   const [settingsRoute, setSettingsRoute] = useState(
     () => initialRoute.branch === "settings",
@@ -1277,8 +1416,16 @@ export function App() {
   // closing it goes back there rather than home.
   const docsReturnHashRef = useRef("");
   // The Swarm entry only appears when the environment answers as a relay: on a
-  // plain agent there is no swarm to show.
-  const [isSwarmEnv, setIsSwarmEnv] = useState(false);
+  // plain agent there is no swarm to show. A node reached through a relay is in
+  // one from the start, and a remote last found to be a relay starts as one
+  // (a switch in place starts the app over; pageMemory.ts).
+  const [isSwarmEnv, setIsSwarmEnv] = useState(() => {
+    const env = getEnv();
+    return (
+      env.mode === "remote" &&
+      (!!env.swarmRelay || isKnownRelayHome(env.baseUrl))
+    );
+  });
   /**
    * True when this page IS the relay, not an agent reached through one.
    *
@@ -1286,7 +1433,12 @@ export function App() {
    * box and a history drawer there are furniture for a room nobody can
    * enter. What it does have is the swarm, so that is what it shows.
    */
-  const [atSwarmRoot, setAtSwarmRoot] = useState(false);
+  const [atSwarmRoot, setAtSwarmRoot] = useState(() => {
+    const env = getEnv();
+    return (
+      env.mode === "remote" && !env.swarmRelay && isKnownRelayHome(env.baseUrl)
+    );
+  });
   // Active Settings section id from `#/settings/<section>` (null = default/grid).
   const [settingsSection, setSettingsSection] = useState<string | null>(() =>
     initialRoute.branch === "settings" ? initialRoute.section : null,
@@ -1310,16 +1462,37 @@ export function App() {
   const schedulerDockClusterRef = useRef<HTMLDivElement>(null);
   // The runs of the job whose runs panel is open: the background tasks of the
   // job's session, polled the way the chat's Tasks panel polls its own.
-  const [schedulerRunsTasks, setSchedulerRunsTasks] = useState<BackgroundTask[]>([]);
+  const [schedulerRunsTasks, setSchedulerRunsTasks] = useState<
+    BackgroundTask[]
+  >([]);
   const [schedulerRunsRunning, setSchedulerRunsRunning] = useState(0);
-  const [schedulerRunsError, setSchedulerRunsError] = useState<string | null>(null);
-  const [schedulerRunsLoading, setSchedulerRunsLoading] = useState(false);
-  const [tasksOpen, setTasksOpen] = useState(
-    () => initialRoute.branch === "session" && initialRoute.tasksOpen,
+  const [schedulerRunsError, setSchedulerRunsError] = useState<string | null>(
+    null,
   );
-  // A card the shell asks the Tasks panel to open ("Open in Tasks" on a transcript
-  // row, a link that names a task). Which cards are open otherwise is the panel's own
-  // business and is not part of the address.
+  const [schedulerRunsLoading, setSchedulerRunsLoading] = useState(false);
+  const { open: tasksOpen, setOpen: setTasksOpen } = useRightDock(
+    initialRoute.branch === "session" && initialRoute.tasksOpen,
+  );
+  // The Files window over the chat: open, and on which file and line. It is not
+  // a face of the dock, whose tasks stay as they were under it.
+  const [filesOpen, setFilesOpen] = useState(
+    initialRoute.branch === "session" && initialRoute.filesOpen === true,
+  );
+  // Bumps on every request to show a file, so the same path asked for again
+  // (its tab closed meanwhile) opens again.
+  const [fileOpenSeq, setFileOpenSeq] = useState(0);
+  const [filePath, setFilePath] = useState(
+    initialRoute.branch === "session" ? initialRoute.filePath || "" : "",
+  );
+  const [fileLine, setFileLine] = useState(
+    initialRoute.branch === "session" ? initialRoute.fileLine || 1 : 1,
+  );
+  const [changesViewerOpen, setChangesViewerOpen] = useState(
+    initialRoute.branch === "session" && initialRoute.editsOpen === true,
+  );
+  const [editFile, setEditFile] = useState<{ sessionId: string; path: string } | null>(null);
+  // A card the shell asks the Tasks panel to open from a task-targeted link. Which
+  // cards are open otherwise is the panel's own business and is not part of the address.
   //
   // The pointer names its chat and is good for one use. Every session numbers its
   // tasks from bg_1 and the panel unmounts with the drawer, so a pointer that outlived
@@ -1409,10 +1582,9 @@ export function App() {
   );
   // The remotes this server offers as environments, read from the local config
   // rather than the active one - the list of places to go must not travel with
-  // the place you are.
-  const [configuredRemotes, setConfiguredRemotes] = useState<
-    { name: string; url: string }[]
-  >([]);
+  // the place you are. Shared with the rail's environment menu and read
+  // again on every config reload (env/configuredRemotes.ts).
+  const configuredRemotes = useConfiguredRemotes();
   // A folder picked from a History heading, waiting for the conversation on
   // screen to be gone before it is applied (see newChatWorkspace.ts). The value
   // is a ref and the trigger a counter, so the one effect that owns "the
@@ -1441,9 +1613,11 @@ export function App() {
   // The archive flag's last write this client made, so a transcript read that
   // was issued before the PATCH settled cannot put the older flag back (see
   // loadMessages, which compares the read's issue time against this).
-  const viewedArchiveWriteRef = useRef<{ sid: string; archived: boolean; at: number } | null>(
-    null,
-  );
+  const viewedArchiveWriteRef = useRef<{
+    sid: string;
+    archived: boolean;
+    at: number;
+  } | null>(null);
   // The same, for pinning.
   const pinningRef = useRef<Set<string>>(new Set());
   const [newChatWorkspaceEpoch, setNewChatWorkspaceEpoch] = useState(0);
@@ -2072,24 +2246,146 @@ export function App() {
     [sessionId],
   );
 
-  const refreshWorkspaceContext = useCallback(async (sid: string) => {
-    try {
-      const res = await fetch("/foxxycode/workspace/context", {
-        headers: sid ? { [HDR]: sid } : {},
-      });
-      if (res.ok) {
-        const ctx = (await res.json()) as WorkspaceContext;
-        setWorkspaceCtx(ctx);
-        // Host fact, not a workspace one: the tool cards name the interpreter.
-        setHostShell(ctx.shell);
+  const refreshWorkspaceContext = useCallback(
+    async (sid: string) => {
+      const gen = ++workspaceCtxGenRef.current;
+      try {
+        const res = await fetch("/foxxycode/workspace/context", {
+          headers: sid ? { [HDR]: sid } : {},
+        });
+        if (res.ok) {
+          const ctx = (await res.json()) as WorkspaceContext;
+          if (gen !== workspaceCtxGenRef.current) {
+            return;
+          }
+          setWorkspaceCtx(ctx);
+          // Host fact, not a workspace one: the tool cards name the interpreter.
+          // An answer from the environment the app was switched away from is
+          // not this host's.
+          if (isAppEnvironment()) {
+            setHostShell(ctx.shell);
+          }
+        }
+      } catch {
+        // ignore: chips keep the previous context
       }
-    } catch {
-      // ignore: chips keep the previous context
-    }
-  }, []);
+    },
+    [isAppEnvironment],
+  );
 
-  // Load the workspace context whenever the viewed session changes; a fresh
-  // home/draft view also drops stale pre-session workspace choices.
+  /**
+   * Reads the start screen's folder again - the pending pick, else the
+   * server's default - so it names the branch the folder is on now: one
+   * switched with git switch since it was last read shows. A branch picked on
+   * the start screen stays the choice over the folder's own.
+   */
+  const refreshHomeWorkspace = useCallback(async () => {
+    const path = pendingWorkspaceRef.current?.path;
+    if (!path) {
+      await refreshWorkspaceContext("");
+      return;
+    }
+    const gen = ++workspaceCtxGenRef.current;
+    try {
+      const res = await fetch(
+        "/foxxycode/workspace/context?path=" + encodeURIComponent(path),
+      );
+      if (gen !== workspaceCtxGenRef.current) {
+        return;
+      }
+      if (res.status === 400) {
+        // The folder is gone: forget it and fall back to the server's default.
+        if (readLastWorkspaceDir() === path) {
+          writeLastWorkspaceDir("");
+        }
+        setPendingWorkspace(null);
+        await refreshWorkspaceContext("");
+        return;
+      }
+      if (!res.ok) {
+        return;
+      }
+      const ctx = (await res.json()) as WorkspaceContext;
+      if (gen !== workspaceCtxGenRef.current) {
+        return;
+      }
+      const picked = pendingWorkspaceRef.current;
+      setWorkspaceCtx(
+        picked?.branch
+          ? { ...ctx, branch: picked.branch, is_worktree: Boolean(picked.worktree) }
+          : ctx,
+      );
+    } catch {
+      // ignore: the plate keeps the context it has
+    }
+  }, [refreshWorkspaceContext]);
+
+  /**
+   * Fetches the remotes of the folder the branch list is about - the session's,
+   * or before a session exists the folder the new chat picked - and takes the
+   * context the server read after the fetch, so a branch pushed since the last
+   * fetch is listed. A branch picked on the start screen stays the choice. The
+   * outcome goes back to the list, which warns when the refresh failed: the
+   * context it shows then is the one from before.
+   */
+  // The chat on screen now, for an answer that arrives after it may have
+  // changed (the branch refresh below).
+  const viewedSessionRef = useRef(sessionId);
+  useEffect(() => {
+    viewedSessionRef.current = sessionId;
+  }, [sessionId]);
+
+  const refreshWorkspaceBranches =
+    useCallback(async (): Promise<WorkspaceBranchFetch | null> => {
+      const sid = sessionId.trim();
+      const path = sid ? "" : (pendingWorkspaceRef.current?.path ?? "");
+      const gen = ++workspaceCtxGenRef.current;
+      try {
+        const res = await fetch(
+          "/foxxycode/workspace/fetch" +
+            (path ? "?path=" + encodeURIComponent(path) : ""),
+          { method: "POST", headers: sid ? { [HDR]: sid } : {} },
+        );
+        if (!res.ok) {
+          return { status: "failed", error: `HTTP ${res.status}` };
+        }
+        const body = (await res.json()) as WorkspaceContext & {
+          fetch?: WorkspaceBranchFetch;
+        };
+        const { fetch: outcome, ...ctx } = body;
+        // Another chat or another folder since: the list this was for is gone.
+        const stillHere =
+          viewedSessionRef.current.trim() === sid &&
+          (sid || (pendingWorkspaceRef.current?.path ?? "") === path);
+        if (!stillHere) {
+          return null;
+        }
+        // A read of the same folder that started while the fetch ran (the
+        // page got the focus back) saw the refs from before it: the fetched
+        // context wins whichever answered first, and a read still out is
+        // dropped by taking a newer ticket.
+        if (gen !== workspaceCtxGenRef.current) {
+          workspaceCtxGenRef.current += 1;
+        }
+        const picked = sid ? null : pendingWorkspaceRef.current;
+        setWorkspaceCtx(
+          picked?.branch
+            ? {
+                ...ctx,
+                branch: picked.branch,
+                is_worktree: Boolean(picked.worktree),
+              }
+            : ctx,
+        );
+        return outcome ?? null;
+      } catch {
+        return { status: "failed" };
+      }
+    }, [sessionId]);
+
+  // Load the workspace context whenever the viewed session changes. A pending
+  // home workspace survives the route change so the next chat starts where the
+  // user left off, and is read again for the branch it is on now.
   //
   // A folder picked from a History heading is applied here rather than where it
   // was picked: leaving a conversation is asynchronous, and a workspace change
@@ -2097,15 +2393,32 @@ export function App() {
   // It replaces the default probe rather than running beside it - two context
   // fetches in flight would be decided by whichever answered last.
   useEffect(() => {
-    pendingWorkspaceRef.current = null;
     const wanted = newChatWorkspaceRef.current;
     if (newChatWorkspaceIsReady(wanted, sessionId)) {
       newChatWorkspaceRef.current = null;
       void switchWorkspace({ path: String(wanted?.path ?? "") });
       return;
     }
+    if (!sessionId && pendingWorkspaceRef.current?.path) {
+      void refreshHomeWorkspace();
+      return;
+    }
+    // The start screen opens on the folder last picked in this browser.
+    const remembered = sessionId ? "" : readLastWorkspaceDir();
+    if (remembered) {
+      setPendingWorkspace({ path: remembered });
+      void refreshHomeWorkspace();
+      return;
+    }
+    setPendingWorkspace(null);
     void refreshWorkspaceContext(sessionId);
-  }, [sessionId, refreshWorkspaceContext, newChatWorkspaceEpoch]);
+  }, [
+    sessionId,
+    refreshWorkspaceContext,
+    refreshHomeWorkspace,
+    newChatWorkspaceEpoch,
+    setPendingWorkspace,
+  ]);
 
   // Host project root, once. Without a session header the endpoint reports the
   // server's own cwd, which is the project an editor plugin launched it for.
@@ -2144,26 +2457,60 @@ export function App() {
     [hostProjectRoot, sessionsProjectOnly, changeSessionsProjectOnly],
   );
 
-  async function switchWorkspace(payload: {
-    path?: string;
-    branch?: string;
-    worktree?: boolean;
-    vcs?: "git" | "svn";
-  }) {
+  // On the start screen, coming back to the page reads the folder again: its
+  // branch may have been switched in a terminal meanwhile.
+  useEffect(() => {
+    if (sessionId.trim()) {
+      return undefined;
+    }
+    const reread = () => void refreshHomeWorkspace();
+    const visible = () => {
+      if (document.visibilityState === "visible") reread();
+    };
+    window.addEventListener("focus", reread);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [sessionId, refreshHomeWorkspace]);
+
+  async function switchWorkspace(
+    payload: {
+      path?: string;
+      branch?: string;
+      worktree?: boolean;
+      vcs?: "git" | "svn";
+    },
+    remoteRef?: string,
+  ) {
     const sid = sessionId.trim();
+    setWorkspaceError("");
     if (!sid) {
       // No session yet: remember the choice and preview the target context.
-      pendingWorkspaceRef.current = {
-        ...(pendingWorkspaceRef.current || {}),
-        ...payload,
-      };
+      // A folder picked is this browser's for the next start screen too.
       if (payload.path) {
+        writeLastWorkspaceDir(payload.path);
+      }
+      const picked = pendingWorkspaceRef.current;
+      const keepPick =
+        !payload.path || payload.path === (picked?.path ?? workspaceCtx?.path);
+      setPendingWorkspace({
+        ...(keepPick ? picked : null),
+        ...payload,
+        ...(payload.branch ? { branchRef: remoteRef } : {}),
+      });
+      if (payload.path) {
+        const gen = ++workspaceCtxGenRef.current;
         try {
           const res = await fetch(
             "/foxxycode/workspace/context?path=" + encodeURIComponent(payload.path),
           );
           if (res.ok) {
-            setWorkspaceCtx((await res.json()) as WorkspaceContext);
+            const ctx = (await res.json()) as WorkspaceContext;
+            if (gen === workspaceCtxGenRef.current) {
+              setWorkspaceCtx(ctx);
+            }
           }
         } catch {
           // ignore
@@ -2195,50 +2542,73 @@ export function App() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json", [HDR]: sid },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            ...payload,
+            branch: remoteRef ?? payload.branch,
+          }),
         },
       );
       if (res.ok) {
-        setWorkspaceCtx((await res.json()) as WorkspaceContext);
+        const gen = ++workspaceCtxGenRef.current;
+        const ctx = (await res.json()) as WorkspaceContext;
+        if (gen === workspaceCtxGenRef.current) {
+          setWorkspaceCtx(ctx);
+        }
       } else {
-        await refreshWorkspaceContext(sid);
+        throw await workspaceRequestError(res);
       }
-    } catch {
-      // network error: keep the current chips
+    } catch (err) {
+      if (viewedSessionIdRef.current.trim() === sid) {
+        setWorkspaceError(
+          errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
+        );
+        void refreshWorkspaceContext(sid);
+      }
     }
+  }
+
+  async function workspaceRequestError(res: Response): Promise<Error> {
+    const body = (await res.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    return new Error(
+      remoteHttpErrorMessage(res.status, getEnv(), body?.error?.message ?? ""),
+    );
   }
 
   // Applies pre-session workspace choices to the freshly created session id
   // right before the first send.
   async function applyPendingWorkspace(sid: string) {
     const pending = pendingWorkspaceRef.current;
-    pendingWorkspaceRef.current = null;
     if (!pending || (!pending.path && !pending.branch)) {
+      setPendingWorkspace(null);
       return;
     }
-    const base = { "Content-Type": "application/json", [HDR]: sid };
-    try {
-      if (pending.path) {
-        await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
-            method: "POST",
-            headers: base,
-            body: JSON.stringify({ path: pending.path }),
-        });
-      }
-      if (pending.branch) {
-        await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
-            method: "POST",
-            headers: base,
-            body: JSON.stringify({
-              branch: pending.branch,
-              worktree: Boolean(pending.worktree),
-              vcs: pending.vcs ?? "git",
-            }),
-        });
-      }
-    } catch {
-      // ignore: the session still starts in the default workspace
+    const endpoint = `/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`;
+    const post = async (payload: object): Promise<WorkspaceContext> => {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [HDR]: sid },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw await workspaceRequestError(res);
+      return (await res.json()) as WorkspaceContext;
+    };
+    let ctx = pending.path ? await post({ path: pending.path }) : null;
+    if (pending.branch) {
+      ctx = await post({
+        branch: pending.branchRef ?? pending.branch,
+        worktree: Boolean(pending.worktree),
+        vcs: pending.vcs ?? "git",
+      });
     }
+    // A folder change alone must not replace the preview if the branch
+    // checkout fails. Keep the picked branch visible until the user changes it.
+    if (ctx) {
+      workspaceCtxGenRef.current += 1;
+      setWorkspaceCtx(ctx);
+    }
+    setPendingWorkspace(null);
   }
 
   const refreshBackgroundTasks = useCallback(
@@ -2307,6 +2677,12 @@ export function App() {
     void refreshBackgroundTasks({ silent: true });
   }, [sessionId, refreshBackgroundTasks]);
 
+  // Requests about one project job carry the chat's session, so a job of the
+  // chat's workspace opens and is approved before the scheduler scans it.
+  useEffect(() => {
+    setSchedulerSessionHeaders(workspaceScope(sessionId, chatWorkspace).headers);
+  }, [sessionId, chatWorkspace]);
+
   const refreshSchedulerJobs = useCallback(
     async (opts?: { silent?: boolean }) => {
       const silent = !!opts?.silent;
@@ -2314,7 +2690,10 @@ export function App() {
         setSchedulerListLoading(true);
         setSchedulerListError(null);
       }
-      const res = await schedulerListJobs(false);
+      const res = await schedulerListJobs(
+        false,
+        workspaceScope(sessionId, chatWorkspace),
+      );
       if (!silent) {
         setSchedulerListLoading(false);
       }
@@ -2325,15 +2704,20 @@ export function App() {
           setSchedulerOpen(false);
           setSchedulerEditor(null);
           msg = t("scheduler.apiNotAvailable");
-          const sid = sessionId.trim();
-          if (sid) {
-            setSessionHashInLocation(sid);
-          } else if (window.location.hash) {
-            history.replaceState(
-              null,
-              "",
-              `${window.location.pathname}${window.location.search}`,
-            );
+          // The answer is about the scheduler screen: the address is left
+          // alone once the reader has moved on from it, or the app from the
+          // environment it asked (a switch in place keeps the request alive).
+          if (isAppEnvironment() && parseAppHash().branch === "scheduler") {
+            const sid = sessionId.trim();
+            if (sid) {
+              setSessionHashInLocation(sid);
+            } else if (window.location.hash) {
+              history.replaceState(
+                null,
+                "",
+                `${window.location.pathname}${window.location.search}`,
+              );
+            }
           }
           setSchedulerListError(msg);
           setSchedulerJobs([]);
@@ -2359,11 +2743,18 @@ export function App() {
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
     },
-    [sessionId],
+    [sessionId, chatWorkspace, t, isAppEnvironment],
   );
 
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
+    // The Files and the edits windows have addresses of their own; any other
+    // one puts them away.
+    if (!(p.branch === "session" && p.filesOpen)) setFilesOpen(false);
+    if (!(p.branch === "session" && p.editsOpen)) {
+      setEditFile(null);
+      setChangesViewerOpen(false);
+    }
     if (p.branch === "docs") {
       setDocsRoute({ slug: p.slug, anchor: p.anchor });
       if (p.slug) {
@@ -2373,7 +2764,7 @@ export function App() {
       setSettingsRoute(false);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       setSessionsOpen(false);
       return;
     }
@@ -2381,13 +2772,29 @@ export function App() {
     if (p.branch === "session") {
       setSettingsRoute(false);
       setActiveDraftId("");
+      const switchingSession =
+        viewedSessionIdRef.current !== p.sessionId.trim();
       viewedSessionIdRef.current = p.sessionId.trim();
       setSessionId(p.sessionId);
-      setSessionLoading(true);
+      if (switchingSession) setSessionLoading(true);
       void markFoxxyCodeSessionActivityRead(p.sessionId);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(p.tasksOpen);
+      // The Files and the edits windows open over the dock and leave it as it
+      // was, on the stacked shell too, where any other chat address puts the
+      // dock away.
+      setTasksOpen(
+        (wasOpen) =>
+          p.tasksOpen ||
+          ((p.filesOpen === true || p.editsOpen === true || !isStackedShell()) &&
+            wasOpen),
+      );
+      if (p.filesOpen) {
+        setFilesOpen(true);
+        setFilePath(p.filePath || "");
+        setFileLine(p.fileLine || 1);
+      }
+      setChangesViewerOpen(p.editsOpen === true);
       if (p.tasksOpen && p.taskId) {
         // A link that names a task opens its card once; the address goes back to
         // saying only that the panel is showing.
@@ -2403,7 +2810,7 @@ export function App() {
       setSettingsRoute(false);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       setSessionId("");
       viewedSessionIdRef.current = "";
       setActiveDraftId(p.draftId.trim());
@@ -2417,10 +2824,13 @@ export function App() {
     }
     if (p.branch === "history") {
       setSettingsRoute(false);
+      // The map lies over History in the stack of the rail's screens: opened
+      // under it, the drawer would be out of sight.
+      setSwarmRoute(false);
       setSessionsOpen(true);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       return;
     }
     if (p.branch === "swarm") {
@@ -2428,7 +2838,7 @@ export function App() {
       setSettingsRoute(false);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       setSessionsOpen(false);
       return;
     }
@@ -2439,7 +2849,7 @@ export function App() {
       setSettingsItem(p.item);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       setSessionsOpen(false);
       return;
     }
@@ -2465,7 +2875,7 @@ export function App() {
       }
       setSchedulerOpen(true);
       setSessionsOpen(false);
-      setTasksOpen(false);
+      if (isStackedShell()) setTasksOpen(false);
       setSchedulerEditor(schedulerEditorFromParsedHash(p));
       return;
     }
@@ -2480,18 +2890,23 @@ export function App() {
   }, [schedulerHttpLinked]);
 
   const openSessionFromRoute = useCallback(
-    (id: string, opts?: { historySidebar?: boolean }) => {
+    (id: string, opts?: { historySidebar?: boolean; tasksOpen?: boolean }) => {
       setActiveDraftId("");
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen(false);
+      const keepTasksOpen = opts?.tasksOpen === true;
+      setTasksOpen(keepTasksOpen);
       viewedSessionIdRef.current = id.trim();
       // Opening a session restores its stored selection once. What was applied
       // or picked for the session being left belongs to that one and must not
       // decide this one's.
       appliedSelectionSidRef.current = "";
       userTouchedSelectionSidRef.current = "";
-      setSessionHashInLocation(id, opts);
+      if (keepTasksOpen) {
+        setSessionTasksHash(id, null, opts);
+      } else {
+        setSessionHashInLocation(id, opts);
+      }
       setSessionId(id);
       void markFoxxyCodeSessionActivityRead(id);
     },
@@ -2537,14 +2952,23 @@ export function App() {
 
   const closeAllShellDrawers = useCallback(() => {
     setSessionsOpen(false);
+    setFilesOpen(false);
+    setChangesViewerOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
-    setTasksOpen(false);
+    // On desktop Tasks is the side panel of the chat on screen, not a screen of
+    // the rail: the backdrop that takes History down after a pick there leaves
+    // it open on the chat picked. The stacked shell shows it full screen, so
+    // there the backdrop closes it with the rest.
+    if (isStackedShell()) setTasksOpen(false);
     setDocsRoute(null);
     // The chat's address that follows does not take the swarm screen down by
     // itself (applyLocationHash leaves it on a session), so it goes here.
     setSwarmRoute(false);
-    if (parseAppHash().branch === "settings" || parseAppHash().branch === "docs") {
+    if (
+      parseAppHash().branch === "settings" ||
+      parseAppHash().branch === "docs"
+    ) {
       const sid = sessionId.trim();
       if (sid) {
         setSessionHashInLocation(sid);
@@ -2569,7 +2993,11 @@ export function App() {
   useEffect(() => {
     // Back to the chat from History: the caret returns to the composer, except
     // on a phone or a tablet, where it would open the keyboard (composerFocus.ts).
-    if (prevSessionsOpenRef.current && !sessionsOpen && composerAutoFocusAllowed()) {
+    if (
+      prevSessionsOpenRef.current &&
+      !sessionsOpen &&
+      composerAutoFocusAllowed()
+    ) {
       requestAnimationFrame(() => {
         document.getElementById("composer")?.focus();
       });
@@ -2602,10 +3030,16 @@ export function App() {
   }, [applyLocationHash]);
 
   useEffect(() => {
-    const onHash = () => applyLocationHash();
+    // A switch to another remote writes the new environment's route while
+    // this app may still be listening; the route is the next app's to apply.
+    const onHash = () => {
+      if (isAppEnvironment()) {
+        applyLocationHash();
+      }
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [applyLocationHash]);
+  }, [applyLocationHash, isAppEnvironment]);
 
   // Editor plugins open their panel on the bare route, so continue where the
   // user left off in this project instead of showing the hero screen. Runs
@@ -2659,17 +3093,42 @@ export function App() {
     recordLastProjectSession(sid);
   }, [sessionId]);
 
+  // The known skill names describe the workspace of the chat: the session's
+  // own, or before the first message the folder picked on the start screen.
+  // They are asked again for every other folder and every other session, and
+  // an answer for a scope left since is thrown away. The names held are
+  // dropped at once unless the chat stays in the same folder on its way from
+  // no session to its first one (the first send of a new chat), so a skill of
+  // another workspace is never highlighted while the next answer is on its way
+  // and a new chat does not blank its own chips.
+  const knownSkillsGenRef = useRef(0);
+  const knownSkillsScopeRef = useRef({ sid: "", path: "" });
   useEffect(() => {
+    const gen = ++knownSkillsGenRef.current;
+    const sid = sessionId.trim();
+    const held = knownSkillsScopeRef.current;
+    knownSkillsScopeRef.current = { sid, path: chatWorkspace };
+    const keep =
+      held.path === chatWorkspace && (held.sid === sid || held.sid === "");
+    if (!keep) {
+      setKnownSkillNames((prev) => (prev.size === 0 ? prev : new Set()));
+    }
+    const scope = workspaceScope(sid, chatWorkspace);
     void (async () => {
       const res = await fetchJSON<{ items?: Array<{ name: string }> }>(
-        "/foxxycode/slash-commands?page=1&page_size=200",
+        withWorkspaceQuery("/foxxycode/slash-commands?page=1&page_size=200", scope),
+        { headers: scope.headers },
       );
+      if (gen !== knownSkillsGenRef.current) {
+        return;
+      }
       if (res.ok && res.data?.items) {
         setKnownSkillNames(new Set(res.data.items.map((i) => i.name)));
       }
     })();
-    // Slash commands are derived from skills.dirs, so a config swap moves them too.
-  }, [configEpoch]);
+    // Slash commands are derived from skills.dirs, so a config swap moves them
+    // too.
+  }, [configEpoch, chatWorkspace, sessionId]);
 
   // Background tasks outlive the SSE stream of the turn that started them, so
   // the drawer and the nav badge are kept honest by polling rather than by the
@@ -2736,7 +3195,11 @@ export function App() {
       taskId: schedulerRunsLinkedTaskId,
       seq: tasksFocusSeqRef.current,
     });
-    setSchedulerEditor({ mode: "runs", jobId: schedulerRunsJobId, taskId: null });
+    setSchedulerEditor({
+      mode: "runs",
+      jobId: schedulerRunsJobId,
+      taskId: null,
+    });
     setSchedulerJobRunsHash(schedulerRunsJobId);
   }, [schedulerRunsJobId, schedulerRunsLinkedTaskId]);
   /** The job session the runs live under; empty until the job ran once. */
@@ -2744,7 +3207,9 @@ export function App() {
     if (!schedulerRunsJobId) {
       return "";
     }
-    const job = schedulerJobs.find((j) => j.job_id === schedulerRunsJobId);
+    const job = schedulerJobs.find(
+      (j) => schedulerJobRef(j) === schedulerRunsJobId,
+    );
     return (job?.session_id || "").trim();
   }, [schedulerJobs, schedulerRunsJobId]);
 
@@ -2935,7 +3400,9 @@ export function App() {
     // preference rather than as the answer, and without the cookie.
     const openRow = modelInfos.find((m) => m.id === nextModel);
     const choices =
-      nextModel === openSessionSelection.model ? openSessionSelection.choices : [];
+      nextModel === openSessionSelection.model
+        ? openSessionSelection.choices
+        : [];
     setSessionReasoningChoices({
       sid: openSessionSelection.sid,
       model: nextModel,
@@ -3091,9 +3558,12 @@ export function App() {
       sessionsListOpenRef.current.add(seq);
       let res: { ok: boolean; status: number; data?: SessionsPage };
       try {
-        res = await fetchJSON<SessionsPage>(`/foxxycode/sessions?${ps.toString()}`, {
-          headers,
-        });
+        res = await fetchJSON<SessionsPage>(
+          `/foxxycode/sessions?${ps.toString()}`,
+          {
+            headers,
+          },
+        );
       } catch {
         // A request that never got an answer; without this the loading flag
         // below stayed up and History never asked for the page again.
@@ -3123,6 +3593,9 @@ export function App() {
         return null;
       }
       setSessionsError(null);
+      if (typeof res.data.active_count === "number") {
+        setHistoryActiveCount(res.data.active_count);
+      }
       // A listing issued before an archive this tab made had settled still
       // lists the row as it was, and counts it in the offset it hands back.
       const next = overlayArchiveMoves(
@@ -3190,26 +3663,52 @@ export function App() {
         applyUiEffectsFromConfigDoc(res.data);
         const agent = res.data.agent as { queue_mode?: QueueMode } | undefined;
         const preferred = agent?.queue_mode;
-        setQueueMode(preferred === "steer" || preferred === "after_turn" ? preferred : undefined);
+        setQueueMode(
+          preferred === "steer" || preferred === "after_turn"
+            ? preferred
+            : undefined,
+        );
+        const compaction = res.data.compaction as
+          | Record<string, unknown>
+          | undefined;
+        const threshold = Number(compaction?.threshold_percent);
+        setCompactionSettings({
+          enabled: compaction?.enable !== false,
+          autoEnabled: compaction?.auto_enable !== false,
+          threshold: threshold >= 1 && threshold <= 100 ? threshold : 80,
+        });
       }
     })();
   }, [headers, configEpoch]);
 
   useEffect(() => {
-    const ids = new Set(permissionPendingSessionIdsFromStorage());
-    for (const row of sessions) {
-      if (row.permissionPending) {
-        ids.add(row.id);
-      }
-    }
     const sid = sessionId.trim();
-    if (
-      sid &&
-      items.some((x) => x.type === "permission_prompt" && !x.resolved)
-    ) {
-      ids.add(sid);
-    }
-    setPermissionPendingSids(ids);
+    const viewedPromptPending =
+      sid !== "" &&
+      items.some((x) => x.type === "permission_prompt" && !x.resolved);
+    setPermissionPendingSids((prev) =>
+      reconcilePermissionPendingSessionIds(
+        sessions,
+        prev,
+        sid,
+        viewedPromptPending,
+      ),
+    );
+  }, [sessions, items, sessionId]);
+
+  useEffect(() => {
+    const sid = sessionId.trim();
+    const viewedPromptPending =
+      sid !== "" &&
+      items.some((x) => x.type === "question_prompt" && !x.resolved);
+    setQuestionPendingSids((prev) =>
+      reconcileQuestionPendingSessionIds(
+        sessions,
+        prev,
+        sid,
+        viewedPromptPending,
+      ),
+    );
   }, [sessions, items, sessionId]);
 
   // /foxxycode/config may resolve after the first loadMessages; re-synthesize permission_prompt rows then.
@@ -3264,6 +3763,142 @@ export function App() {
     loadSessionsList,
     serverEventsConnected,
   ]);
+
+  // Handlers are read through a ref so the subscription below can mount once: it must
+  // survive re-renders, and the callbacks it needs are redefined on every one of them.
+  serverEventHandlersRef.current = {
+    sessionSettings: (event: SessionSettingsEvent) =>
+      applySessionSettings(event.settings),
+    turnStarted: (sid: string) => {
+      void loadSessionsList(true);
+      const key = sid.trim();
+      if (
+        key !== viewedSessionIdRef.current.trim() &&
+        turnActivity.get(key) === undefined
+      )
+        return;
+      // A new admission: a Stop of the previous turn no longer fences this
+      // one, neither by generation (upstream) nor by the fork's user-stopped
+      // flag - or a later stream drop of this turn is never re-attached.
+      stoppedTurnBySidRef.current.delete(key);
+      userStoppedSidRef.current.delete(key);
+      const pendingStop = stopPendingBySidRef.current.get(key);
+      if (pendingStop) pendingStop.superseded = true;
+      turnActivity.observe(key, true);
+      noteViewedTurnActive(key, true);
+      void attachViewedComposer(key);
+    },
+    turnEnded: (sid: string) => {
+      void loadSessionsList(true);
+      const key = sid.trim();
+      if (!key) return;
+      if (
+        key !== viewedSessionIdRef.current.trim() &&
+        turnActivity.get(key) === undefined
+      )
+        return;
+      // The event has no turn identity: an owned or observed successor may
+      // already be active. Keep polling until REST confirms admission is idle.
+      void turnActivity.refresh(key);
+    },
+    providerUsage: providerUsageState.applyPushed,
+    // The configuration swapped: every config-derived list reads again, and
+    // so does the copy of the config the Settings drawer keeps.
+    configReloaded: () => {
+      setConfigEpoch((e) => e + 1);
+      noteSettingsConfigReloaded();
+      void refreshConfiguredRemotes();
+    },
+    // A session is shared: this is what someone else queued, in another
+    // browser or from a console attached over --remote.
+    messageQueue: (sid: string, queue: QueuedMessageEvent) =>
+      applyQueue(sid, queue.messages, queue.version),
+    // A background subagent of the chat on screen started or stopped waiting
+    // for an answer; its prompt lives on the task row the chat renders.
+    subagentPermission: (parentSid: string) => {
+      if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
+        void refreshBackgroundTasks({ silent: true });
+      }
+    },
+    // The question itself stays on the composer stream. The global event only
+    // tells every History view to re-read the row's questionPending flag.
+    questionPending: () => {
+      void loadSessionsList(true);
+    },
+    // A surface - this tab, another tab, a console over --remote - rewound the
+    // session: the tail it held is gone, so the shadow transcript and the
+    // prompts of the removed turns are dropped and the kept prefix reloads.
+    sessionRewound: (sid: string) => {
+      const key = sid.trim();
+      if (!key) return;
+      // A tab that is streaming a turn - or holding an in-flight POST - for
+      // that session owns its transcript right now; most often this is the
+      // tab that issued the rewind itself and is already clearing the shadow
+      // and resending, so a refetch here would paint the truncated snapshot
+      // over the live stream.
+      if (
+        activeComposerSidRef.current.has(key) ||
+        postAbortBySidRef.current.has(key)
+      ) {
+        return;
+      }
+      streamShadowBySidRef.current.delete(key);
+      clearPermissionPromptRecords(key);
+      void loadMessages(key, { freshLoad: true });
+    },
+    ready: () => {
+      void loadSessionsList(true);
+      // A config_reloaded may have been missed while the stream was down: the
+      // Settings copy is read again if the drawer ever held one.
+      noteSettingsConfigReloaded();
+      // Recovery can miss the idle edge. Retire pending acknowledgements too,
+      // so an old Stop cannot re-establish the fence after this reconnect.
+      stoppedTurnBySidRef.current.clear();
+      for (const request of stopPendingBySidRef.current.values())
+        request.superseded = true;
+      turnActivity.ready();
+    },
+  };
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    // One connection for every tab of this environment where the browser allows
+    // it: a browser keeps six HTTP/1.1 connections per host for all of its tabs.
+    // The environment read here holds for this app: a switch to another one,
+    // or a token rotated under this one, starts another app (EnvScope).
+    const env = getEnv();
+    void subscribeSharedServerEvents({
+      env,
+      onRefused: (status) => {
+        if (status === 401 && env.mode === "local")
+          notifyLocalApiUnauthorized();
+      },
+      onTurnStarted: (sid) => serverEventHandlersRef.current.turnStarted(sid),
+      onTurnEnded: (sid) => {
+        // Whatever surface ran it, the turn may have edited the folder.
+        emitChangesSettled(sid);
+        serverEventHandlersRef.current.turnEnded(sid);
+      },
+      onProviderUsage: (_sid, usage) =>
+        serverEventHandlersRef.current.providerUsage(usage),
+      onConfigReloaded: () => serverEventHandlersRef.current.configReloaded(),
+      onMessageQueue: (sid, queue) =>
+        serverEventHandlersRef.current.messageQueue(sid, queue),
+      onSessionChanges: (sid) => emitChangesSettled(sid),
+      onSessionSettings: (event) =>
+        serverEventHandlersRef.current.sessionSettings(event),
+      onSubagentPermission: (parentSid) =>
+        serverEventHandlersRef.current.subagentPermission(parentSid),
+      onQuestionPending: (sid) =>
+        serverEventHandlersRef.current.questionPending(sid),
+      onSessionRewound: (sid) =>
+        serverEventHandlersRef.current.sessionRewound(sid),
+      onConnectedChange: setServerEventsConnected,
+      onReady: () => serverEventHandlersRef.current.ready(),
+      signal: ctl.signal,
+    });
+    return () => ctl.abort();
+  }, []);
 
   useEffect(() => {
     if (!sessionsOpen) {
@@ -3380,6 +4015,15 @@ export function App() {
           : {}),
       });
     const issuedAt = Date.now();
+    const activateMCP =
+      request.kind === "tail" &&
+      sid === sessionId &&
+      !activatedMCPSelectionsRef.current.has(sid);
+    if (activateMCP) activatedMCPSelectionsRef.current.add(sid);
+    const pageQuery = transcriptPageQuery(request);
+    const activationQuery = activateMCP
+      ? `${pageQuery}${pageQuery ? "&" : "?"}activate_mcp=1`
+      : pageQuery;
     const res = await fetchJSON<{
       window?: unknown;
       messages: Array<any>;
@@ -3395,6 +4039,7 @@ export function App() {
       } | null;
       readOnly?: boolean;
       archived?: boolean;
+      rewindUndo?: { userMessageIndex?: number; snapshotId?: string } | null;
       messagesRev?: number;
       uiLog?: Array<{
         id?: string;
@@ -3404,7 +4049,7 @@ export function App() {
         createdAt?: string;
       }>;
     }>(
-      `/foxxycode/sessions/${encodeURIComponent(sid)}/messages${transcriptPageQuery(request)}`,
+      `/foxxycode/sessions/${encodeURIComponent(sid)}/messages${activationQuery}`,
       {
         headers: sid === sessionId ? headers : { [HDR]: sid },
       },
@@ -3485,6 +4130,14 @@ export function App() {
           ? archiveWrite.archived
           : !!res.data.archived,
       );
+      // Every read says whether the last rewind can still be taken back.
+      const undoIdx = res.data.rewindUndo?.userMessageIndex;
+      const snapshotId = res.data.rewindUndo?.snapshotId;
+      const offered = typeof undoIdx === "number" && undoIdx >= 0 && !!snapshotId;
+      setRewindUndo(offered ? { sid, userMsgIdx: undoIdx, snapshotId } : null);
+      // A banner put away belongs to that undo only: once it is gone, the
+      // next edit of the same prompt announces itself again.
+      if (!offered) setRewindUndoDismissed("");
     }
     const pageMessages = res.data.messages || [];
     const pageWindow = parseTranscriptWindow(
@@ -3549,11 +4202,11 @@ export function App() {
       next,
       localForMerge,
     );
-    revokeSupersededUserMessagePreviews(mergedTranscript, localForMerge);
     const mergedBase = preserveUserMessageFiles(
       mergedTranscript,
       localForMerge,
     );
+    revokeSupersededUserMessagePreviews(mergedBase, localForMerge);
     let merged = reattachLocalQuestionPrompts(mergedBase, localForMerge);
     merged = mergePermissionPromptsIntoTranscript(
       merged,
@@ -3591,15 +4244,25 @@ export function App() {
       (x) => x.type === "permission_prompt" && !x.resolved,
     );
     if (canApplySnapshot()) {
-      setPermissionPendingSids((prev) => {
-        const next = new Set(prev);
-        if (hasPendingPermission) {
-          next.add(sid);
-        } else {
-          next.delete(sid);
-        }
-        return next;
-      });
+    setPermissionPendingSids((prev) => {
+      const next = new Set(prev);
+      if (hasPendingPermission) {
+        next.add(sid);
+      } else {
+        next.delete(sid);
+      }
+      return next;
+    });
+    const hasPendingQuestion = hasUnresolvedQuestionPrompt(applied);
+    setQuestionPendingSids((prev) => {
+      const next = new Set(prev);
+      if (hasPendingQuestion) {
+        next.add(sid);
+      } else {
+        next.delete(sid);
+      }
+      return next;
+    });
     }
     const noteSnapshotRev = (items: readonly TranscriptItem[]) => {
       if (serverOnly && typeof snapshotRev === "number") {
@@ -3760,7 +4423,8 @@ export function App() {
         settled = true;
       }
     } finally {
-      if (olderLoadInFlightRef.current === sid) olderLoadInFlightRef.current = "";
+      if (olderLoadInFlightRef.current === sid)
+        olderLoadInFlightRef.current = "";
       if (!settled) {
         setOlderTranscriptLoad((cur) => (cur === "loading" ? "idle" : cur));
       }
@@ -3854,7 +4518,14 @@ export function App() {
     }
     setSessionLoading(true);
     setActiveDraftId("");
-    openSessionFromRoute(id, { historySidebar: keepHistoryOpen });
+    const keepTasksOpen =
+      tasksOpen &&
+      sessionsOpen &&
+      !window.matchMedia(shellStackMaxWidthMediaQuery).matches;
+    openSessionFromRoute(id, {
+      historySidebar: keepHistoryOpen,
+      tasksOpen: keepTasksOpen,
+    });
     if (itemsRef.current.length > 0) {
       setSessionFadingOut(true);
       fadeOutTimerRef.current = setTimeout(() => {
@@ -3878,6 +4549,9 @@ export function App() {
   }
 
   function goHome() {
+    // The chat left hands nothing of its workspace to the next one: the start
+    // screen opens on the folder last picked in this browser (the effect on
+    // the session id reads it once the chat is gone), on that folder's branch.
     persistComposerDraftBeforeLeave();
     setSessionsOpen(false);
     setSchedulerOpen(false);
@@ -4218,7 +4892,13 @@ export function App() {
 
   async function handleRewindSend(text: string, userMsgIdx: number) {
     const sid = sessionId.trim();
-    if (!sid) return;
+    if (!sid || rewindSendingRef.current.has(sid)) return;
+    rewindSendingRef.current.add(sid);
+    setRewindSending(new Set(rewindSendingRef.current));
+    const savedDraft = editingPrevDraftRef.current;
+    const stillEditing = () =>
+      viewedSessionIdRef.current.trim() === sid &&
+      editingPrevDraftRef.current === savedDraft;
 
     const showRewindError = (msg: string) => {
       applyStreamItemsForSession(sid, (prev) => [
@@ -4234,64 +4914,158 @@ export function App() {
     };
 
     try {
-      const res = await fetch(
-        `/foxxycode/sessions/${encodeURIComponent(sid)}/rewind`,
+      try {
+        const res = await fetch(
+          `/foxxycode/sessions/${encodeURIComponent(sid)}/rewind`,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ userMessageIndex: userMsgIdx }),
+          },
+        );
+        if (!res.ok) {
+          let errMsg = t("app.rewindFailed", { status: res.status });
+          try {
+            const body = (await res.json()) as { error?: { message?: string } };
+            if (body?.error?.message) errMsg = body.error.message;
+          } catch {
+            /* ignore */
+          }
+          // The draft and the editing state stay untouched, so the message is not
+          // lost and the edit can be retried.
+          showRewindError(errMsg);
+          return;
+        }
+      } catch (err) {
+        showRewindError(
+          t("app.rewindError", {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        return;
+      }
+      // The history is cut on the server: drop everything this client kept of the
+      // tail - the shadow transcript and persisted permission prompts - then
+      // reload the kept prefix and send the edited message. The draft and the
+      // editing state stay until the reload and the send have both gone through,
+      // so a failure after the rewind does not lose the edited text.
+      streamShadowBySidRef.current.delete(sid);
+      clearPermissionPromptRecords(sid);
+      try {
+        await loadMessages(sid, { freshLoad: true });
+      } catch (err) {
+        // The cut landed, so a retry is an ordinary send. Keep both drafts.
+        if (stillEditing()) {
+          setDraft((current) =>
+            [current, savedDraft?.draft].filter(Boolean).join("\n\n"),
+          );
+          setComposerFiles(savedDraft?.files ?? []);
+          setEditingUserMsgIdx(null);
+          setEditingAssetNote("");
+          setEditingFiles([]);
+          setEditingSnippet("");
+          editingPrevDraftRef.current = null;
+        }
+        showRewindError(
+          `Rewind applied but reloading failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return;
+      }
+      // The edit is on its way: the draft the pencil set aside comes back, so a
+      // follow-up written before the edit is not lost with it.
+      if (stillEditing()) {
+        editingPrevDraftRef.current = null;
+        setDraft(savedDraft?.draft ?? "");
+        setComposerFiles(savedDraft?.files ?? []);
+        setEditingUserMsgIdx(null);
+        setEditingAssetNote("");
+        setEditingFiles([]);
+        setEditingSnippet("");
+      }
+      void streamResponses(text, { restoreOnRefusal: true });
+    } finally {
+      rewindSendingRef.current.delete(sid);
+      setRewindSending(new Set(rewindSendingRef.current));
+    }
+  }
+
+  /**
+   * Takes the last edit back: a turn the edit started is stopped first, then
+   * the server restores the conversation as it was before the rewind and the
+   * transcript is read again.
+   */
+  async function handleUndoEdit(sid: string, snapshotId: string) {
+    if (rewindUndoBusyRef.current || rewindSendingRef.current.has(sid)) return;
+    rewindUndoBusyRef.current = true;
+    setRewindUndoBusy(true);
+    const showUndoError = (error: string) => {
+      applyStreamItemsForSession(sid, (prev) => [
+        ...prev,
         {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ userMessageIndex: userMsgIdx }),
+          id: newId("s"),
+          type: "system_notice" as const,
+          level: "error" as const,
+          message: t("app.undoEditFailed", { error }),
+          createdAtUtc: new Date().toISOString(),
         },
-      );
+      ]);
+    };
+    try {
+      let res: Response;
+      try {
+        res = await fetch(
+          `/foxxycode/sessions/${encodeURIComponent(sid)}/rewind/undo`,
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ snapshotId }),
+          },
+        );
+      } catch (err) {
+        showUndoError(err instanceof Error ? err.message : String(err));
+        return;
+      }
       if (!res.ok) {
-        let errMsg = t("app.rewindFailed", { status: res.status });
+        let errMsg = `HTTP ${res.status}`;
         try {
           const body = (await res.json()) as { error?: { message?: string } };
           if (body?.error?.message) errMsg = body.error.message;
         } catch {
           /* ignore */
         }
-        // The draft and the editing state stay untouched, so the message is not
-        // lost and the edit can be retried.
-        showRewindError(errMsg);
+        if (res.status === 409) {
+          await loadMessages(sid, { preserveOnError: true }).catch(() => {});
+        }
+        showUndoError(errMsg);
         return;
       }
-    } catch (err) {
-      showRewindError(
-        t("app.rewindError", {
-          error: err instanceof Error ? err.message : String(err),
-        }),
+      // The history changed under this client the way a rewind changes it.
+      setRewindUndo((current) =>
+        current?.sid === sid && current.snapshotId === snapshotId ? null : current,
       );
-      return;
+      streamShadowBySidRef.current.delete(sid);
+      clearPermissionPromptRecords(sid);
+      try {
+        await loadMessages(sid, { freshLoad: true });
+      } catch (err) {
+        showUndoError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      rewindUndoBusyRef.current = false;
+      setRewindUndoBusy(false);
     }
-    // The history is cut on the server: drop everything this client kept of the
-    // tail - the shadow transcript and persisted permission prompts - then
-    // reload the kept prefix and send the edited message. The draft and the
-    // editing state stay until the reload and the send have both gone through,
-    // so a failure after the rewind does not lose the edited text.
-    streamShadowBySidRef.current.delete(sid);
-    clearPermissionPromptRecords(sid);
-    try {
-      await loadMessages(sid, { freshLoad: true });
-    } catch (err) {
-      setEditingUserMsgIdx(null);
-      setEditingAssetNote("");
-      setEditingFiles([]);
-      showRewindError(
-        `Rewind applied but reloading failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return;
-    }
-    setDraft("");
-    setEditingUserMsgIdx(null);
-    setEditingAssetNote("");
-    setEditingFiles([]);
-    void streamResponses(text);
   }
 
   useEffect(() => {
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
     setEditingFiles([]);
+    setEditingSnippet("");
+    // Attachments outlive a switch of conversation; the ones an open edit set
+    // aside go back to the composer instead of being dropped with the edit.
+    const setAside = editingPrevDraftRef.current;
+    editingPrevDraftRef.current = null;
+    if (setAside && setAside.files.length > 0) setComposerFiles(setAside.files);
     // Another conversation: the older pages read for the last one go, and the
     // reader starts at the newest message of this one.
     setOlderTranscript(null);
@@ -4735,99 +5509,6 @@ export function App() {
   };
   scheduleLiveStreamReconnectRef.current = scheduleLiveStreamReconnect;
 
-  // Handlers are read through a ref so the subscription below can mount once: it must
-  // survive re-renders, and the callbacks it needs are redefined on every one of them.
-  serverEventHandlersRef.current = {
-    turnStarted: (sid: string) => {
-      void loadSessionsList(true);
-      const key = sid.trim();
-      if (key !== viewedSessionIdRef.current.trim() && turnActivity.get(key) === undefined) return;
-      // A new admission: a Stop of the previous turn no longer fences this one,
-      // neither by generation (upstream) nor by the fork's user-stopped flag.
-      stoppedTurnBySidRef.current.delete(key);
-      userStoppedSidRef.current.delete(key);
-      const pendingStop = stopPendingBySidRef.current.get(key);
-      if (pendingStop) pendingStop.superseded = true;
-      turnActivity.observe(key, true);
-      noteViewedTurnActive(key, true);
-      void attachViewedComposer(key);
-    },
-    turnEnded: (sid: string) => {
-      void loadSessionsList(true);
-      const key = sid.trim();
-      if (!key) return;
-      if (key !== viewedSessionIdRef.current.trim() && turnActivity.get(key) === undefined) return;
-      // The event has no turn identity: an owned or observed successor may
-      // already be active. Keep polling until REST confirms admission is idle.
-      void turnActivity.refresh(key);
-    },
-    providerUsage: providerUsageState.applyPushed,
-    configReloaded: () => { setConfigEpoch((e) => e + 1); noteSettingsConfigReloaded(); },
-    // A session is shared: this is what someone else queued, in another
-    // browser or from a console attached over --remote.
-    messageQueue: (sid: string, queue: QueuedMessageEvent) =>
-      applyQueue(sid, queue.messages, queue.version),
-    sessionSettings: (event: SessionSettingsEvent) =>
-      applySessionSettings(event.settings),
-    subagentPermission: (parentSid: string) => {
-      if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
-        void refreshBackgroundTasks({ silent: true });
-      }
-    },
-    sessionRewound: (sid: string) => {
-      const key = sid.trim();
-      if (!key) return;
-      // A tab that is streaming a turn - or holding an in-flight POST - for
-      // that session owns its transcript right now; most often this is the
-      // tab that issued the rewind itself and is already clearing the shadow
-      // and resending, so a refetch here would paint the truncated snapshot
-      // over the live stream.
-      if (
-        activeComposerSidRef.current.has(key) ||
-        postAbortBySidRef.current.has(key)
-      ) {
-        return;
-      }
-      streamShadowBySidRef.current.delete(key);
-      clearPermissionPromptRecords(key);
-      void loadMessages(key, { freshLoad: true });
-    },
-    ready: () => {
-      // Recovery can miss the idle edge. Retire pending acknowledgements too,
-      // so an old Stop cannot re-establish the fence after this reconnect.
-      noteSettingsConfigReloaded();
-      stoppedTurnBySidRef.current.clear();
-      for (const request of stopPendingBySidRef.current.values()) request.superseded = true;
-      turnActivity.ready();
-    },
-  };
-
-  useEffect(() => {
-    const ctl = new AbortController();
-    const env = getEnv();
-    void subscribeSharedServerEvents({
-      env,
-      onRefused: (status) => {
-        if (status === 401 && env.mode === "local") notifyLocalApiUnauthorized();
-      },
-      onTurnStarted: (sid) => serverEventHandlersRef.current.turnStarted(sid),
-      onTurnEnded: (sid) => serverEventHandlersRef.current.turnEnded(sid),
-      onProviderUsage: (_sid, usage) =>
-        serverEventHandlersRef.current.providerUsage(usage),
-      onConfigReloaded: () => serverEventHandlersRef.current.configReloaded(),
-      onMessageQueue: (sid, queue) =>
-        serverEventHandlersRef.current.messageQueue(sid, queue),
-      onSessionSettings: (event) =>
-        serverEventHandlersRef.current.sessionSettings(event),
-      onSubagentPermission: (parentSid) =>
-        serverEventHandlersRef.current.subagentPermission(parentSid),
-      onSessionRewound: (sid) => serverEventHandlersRef.current.sessionRewound(sid),
-      onConnectedChange: setServerEventsConnected,
-      onReady: () => serverEventHandlersRef.current.ready(),
-      signal: ctl.signal,
-    });
-    return () => ctl.abort();
-  }, []);
 
 
   // On return to foreground (alt-tab back, tool window shown), re-attach to any
@@ -5289,12 +5970,18 @@ export function App() {
     // new chat's workspace, the file read) loses nothing either.
     let restoreKey = "";
     let userItemId = "";
+    // Blob URLs the optimistic bubble's thumbnails live on. When the send is
+    // never admitted the bubble goes away without the transcript merge that
+    // would have revoked them, so giveBack returns them here.
+    let optimisticBlobUrls: string[] = [];
     const giveBack = () => {
       const key = restoreKey || sessionId.trim();
       if (userItemId)
         applyStreamItemsForSession(key, (prev) =>
           prev.filter((it) => it.id !== userItemId),
         );
+      for (const url of optimisticBlobUrls) URL.revokeObjectURL(url);
+      optimisticBlobUrls = [];
       if (
         !opts?.restoreOnRefusal ||
         (key && viewedSessionIdRef.current.trim() !== key)
@@ -5319,8 +6006,20 @@ export function App() {
       let sid = sessionId;
       if (!sid) {
         sid = randomSessionId();
+        setWorkspaceError("");
+        try {
+          await applyPendingWorkspace(sid);
+        } catch (err) {
+          if (!viewedSessionIdRef.current.trim()) {
+            setWorkspaceError(
+              errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
+            );
+            giveBack();
+          }
+          completedNormally = true;
+          return;
+        }
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
-        await applyPendingWorkspace(sid);
         if (activeDraftId.trim()) {
           setClientDraftSessions(
             removeClientDraftSession(activeDraftId.trim()),
@@ -5388,16 +6087,19 @@ export function App() {
       }
 
       const hdrs = sid ? { [HDR]: sid } : {};
+      const optimisticFiles =
+        opts?.files && opts.files.length > 0
+          ? optimisticUserFiles(opts.files)
+          : [];
+      optimisticBlobUrls = optimisticFiles
+        .map((f) => f.previewUrl)
+        .filter((url): url is string => typeof url === "string" && url.startsWith("blob:"));
       const userItem: TranscriptItem = {
         id: newId("u"),
         type: "user_message",
         content: text,
         createdAtUtc: new Date().toISOString(),
-        ...(opts?.files && opts.files.length > 0
-          ? {
-              files: optimisticUserFiles(opts.files),
-            }
-          : {}),
+        ...(optimisticFiles.length > 0 ? { files: optimisticFiles } : {}),
       };
       const assistantId = newId("a");
       assistantStreamId = assistantId;
@@ -5490,12 +6192,11 @@ export function App() {
                   reader.onerror = () => {
                     unreadable ??= {
                       name: f.name,
-                      reason:
-                        errorDetail(reader.error) || "NotReadableError",
+                      reason: errorDetail(reader.error) || "NotReadableError",
                     };
                     resolve(null);
                   };
-                  reader.readAsDataURL(f);
+                  reader.readAsDataURL(normalizeClipboardImageFile(f));
                 },
               ),
           ),
@@ -5537,14 +6238,15 @@ export function App() {
       // not chosen: sent, it would pin the session to it (#362).
       const sendReasoning =
         reasoningSel !== "" && !(sid.trim() && reasoningImpliedRef.current);
-      if (yamlSel || sendReasoning || runSlug || heldVersion > 0) {
-        const meta: Record<string, string> = {};
-        if (yamlSel) meta.model = yamlSel;
-        if (sendReasoning) meta.reasoning = reasoningSel;
-        if (runSlug) meta.runPlanSlug = runSlug;
-        if (heldVersion > 0) meta.settingsVersion = String(heldVersion);
-        reqBody.metadata = meta;
-      }
+      // The web UI names itself, so the turn's system prompt says what it
+      // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
+      // (external/httpserver/webui_prompt.go).
+      const meta: Record<string, string> = { surface: "webui" };
+      if (yamlSel) meta.model = yamlSel;
+      if (sendReasoning) meta.reasoning = reasoningSel;
+      if (runSlug) meta.runPlanSlug = runSlug;
+      if (heldVersion > 0) meta.settingsVersion = String(heldVersion);
+      reqBody.metadata = meta;
       // A permission mode picked before the chat had a session goes first,
       // as the command that asks for it; the server takes it off the text.
       if (!sid.trim() && pendingPermissionModeRef.current) {
@@ -5684,11 +6386,8 @@ export function App() {
               getEnv(),
               await res
                 .json()
-                .then(
-                  (b: { error?: { message?: unknown } }) =>
-                    typeof b?.error?.message === "string"
-                      ? b.error.message
-                      : "",
+                .then((b: { error?: { message?: unknown } }) =>
+                  typeof b?.error?.message === "string" ? b.error.message : "",
                 )
                 .catch(() => ""),
             );
@@ -5764,8 +6463,8 @@ export function App() {
       if (!ownsPost() || abortCtl.signal.aborted) return;
       assistantStreamId = finalAssistantId;
       // Only settings commands: the exchange drawn for it is not part of the
-      // conversation. The transcript's log holds the notice, which the reload
-      // below renders in the place a reload of the page would.
+      // conversation, and the change is on the selectors. The reload below
+      // shows the transcript as the server holds it.
       if (settingsOnly) {
         applyStreamItems((prev) =>
           prev.filter(
@@ -6198,7 +6897,9 @@ export function App() {
         cookie: viewed ? null : readReasoningCookie(),
         sessionLevel: prev,
         sessionChoices:
-          viewed && known.sid === viewed && known.model === llmModel ? known.choices : [],
+          viewed && known.sid === viewed && known.model === llmModel
+            ? known.choices
+            : [],
         modelDefault: row.reasoningDefault ?? null,
       }),
     );
@@ -6452,7 +7153,11 @@ export function App() {
       setSchedulerRunsError(res.message);
       return;
     }
-    setSchedulerEditor({ mode: "runs", jobId: schedulerRunsJobId, taskId: null });
+    setSchedulerEditor({
+      mode: "runs",
+      jobId: schedulerRunsJobId,
+      taskId: null,
+    });
     setSchedulerJobRunsHash(schedulerRunsJobId);
     void refreshSchedulerRuns({ silent: true });
     void refreshSchedulerJobs({ silent: true });
@@ -6463,7 +7168,7 @@ export function App() {
       return;
     }
     setSessionsOpen(false);
-    setTasksOpen(false);
+    if (isStackedShell()) setTasksOpen(false);
     setSchedulerOpen(true);
     setSchedulerEditor(null);
     setSchedulerListHash();
@@ -6479,13 +7184,48 @@ export function App() {
     setSchedulerEditor(null);
     setSettingsRoute(false);
     setTasksOpen(true);
-    setSessionTasksHash(sid);
+    if (isStackedShell()) {
+      setSessionTasksHash(sid);
+    }
   }, [sessionId]);
+
+  /** Opens the review window, or the file drawer when the card names a path. */
+  const openEditsWindow = useCallback((path?: string) => {
+    const sid = sessionId.trim();
+    if (!sid) {
+      return;
+    }
+    setSessionsOpen(false);
+    setSchedulerOpen(false);
+    setSchedulerEditor(null);
+    setSettingsRoute(false);
+    setDocsRoute(null);
+    setSwarmRoute(false);
+    setFilesOpen(false);
+    setEditFile(path ? { sessionId: sid, path } : null);
+    setChangesViewerOpen(true);
+    setSessionChangesHash(sid);
+  }, [sessionId]);
+
+  /** Puts the edits window away; the address goes back to the chat, or to the
+   *  tasks when the dock under it shows them on the stacked shell. */
+  const closeEditsWindow = useCallback(() => {
+    setEditFile(null);
+    setChangesViewerOpen(false);
+    const sid = sessionId.trim();
+    if (!sid) return;
+    if (tasksOpen && isStackedShell()) setSessionTasksHash(sid);
+    else setSessionHashInLocation(sid);
+  }, [sessionId, tasksOpen]);
 
   const closeTasksDrawer = useCallback(() => {
     setTasksOpen(false);
     // A pointer at a task that never showed up does not wait for the next opening.
     setTasksFocus(null);
+    setSessionHashInLocation(sessionId.trim());
+    if (!isStackedShell()) {
+      return;
+    }
     if (sessionsOpen) {
       setHistoryHash();
       return;
@@ -6502,18 +7242,69 @@ export function App() {
     }
   }, [sessionId, sessionsOpen]);
 
-  // "Open in Tasks" on a transcript row: the panel opens with that task's card open.
-  const openBackgroundTask = useCallback(
-    (taskId: string) => {
+  /** Opens the Files window over the chat. Without a path it opens on the
+   *  files it had open; with one, on that file and line. */
+  const openFilesWindow = useCallback(
+    (path?: string, line?: number) => {
       const sid = sessionId.trim();
-      if (!sid) {
-        return;
-      }
-      setTasksOpen(true);
-      focusBackgroundTask(sid, taskId);
-      setSessionTasksHash(sid);
+      if (!sid) return;
+      setSessionsOpen(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSettingsRoute(false);
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      // One window over the chat at a time: the files take the edits' place.
+      setChangesViewerOpen(false);
+      setFilePath(path || "");
+      setFileLine(line || 1);
+      if (path) setFileOpenSeq((n) => n + 1);
+      setFilesOpen(true);
+      setSessionFilesHash(sid, path || "", line || 1);
     },
-    [sessionId, focusBackgroundTask],
+    [sessionId],
+  );
+
+  /** Puts the Files window away. The address goes back to the chat, or to the
+   *  tasks when the dock under it shows them on the stacked shell. */
+  const closeFilesWindow = useCallback(() => {
+    setFilesOpen(false);
+    const sid = sessionId.trim();
+    if (!sid) return;
+    if (tasksOpen && isStackedShell()) setSessionTasksHash(sid);
+    else setSessionHashInLocation(sid);
+  }, [sessionId, tasksOpen]);
+
+  // Ctrl+Shift+F (Cmd+Shift+F) opens and closes the Files window of the chat
+  // on screen, wherever the focus is, the composer included.
+  useEffect(() => {
+    if (!sessionId.trim()) return undefined;
+    const onKey = (ev: KeyboardEvent) => {
+      if (!isFilesHotkey(ev)) return;
+      ev.preventDefault();
+      if (filesOpen) closeFilesWindow();
+      else openFilesWindow();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [sessionId, filesOpen, openFilesWindow, closeFilesWindow]);
+
+  useEffect(
+    () =>
+      onOpenWorkspaceFile((request) => {
+        if (!sessionId.trim()) return;
+        const match = /^(.*?)(?:(?::|#L)(\d+)(?:-L?\d*)?)?$/i.exec(
+          request.path,
+        );
+        const raw = (match?.[1] || request.path).replace(
+          /^(["'])(.*)\1$/,
+          "$2",
+        );
+        const path = relativeFilePath(raw, "", workspaceCtx?.path || "");
+        if (path === null) return;
+        openFilesWindow(path, request.line || Number(match?.[2]) || 1);
+      }),
+    [sessionId, workspaceCtx?.path, openFilesWindow],
   );
 
   /** Opens a session in this tab: the child transcript behind an agent task,
@@ -6538,86 +7329,229 @@ export function App() {
     }
     const ac = new AbortController();
     void probeSwarm(ac.signal).then((info) => {
+      if (env.mode === "remote") {
+        rememberRelayHome(env.baseUrl, !!info);
+      }
       setIsSwarmEnv(!!info);
       setAtSwarmRoot(!!info);
     });
     return () => ac.abort();
   }, []);
 
+  // What serves this page: an agent, or a relay serving its own page. The
+  // documentation is read from it (docs/api.ts), so on a relay's own page the
+  // reader is left out of the rail; and only an agent is a machine of its own
+  // the swarm map draws above the relay as where the connection starts
+  // (issue #401). Null until it answers.
+  // It never changes while the page is open, so it is asked once and kept
+  // (pageMemory.ts): an app started over by a switch in place knows it at once.
+  const [localServer, setLocalServer] = useState<"agent" | "relay" | null>(
+    () => knownPageServer()?.kind ?? null,
+  );
+  // The host name of the machine the page runs on (GET /foxxycode/info of the
+  // page's own server), which is how the swarm map names it.
+  const [localHost, setLocalHost] = useState(
+    () => knownPageServer()?.host ?? "",
+  );
+  useEffect(() => {
+    if (knownPageServer()) {
+      return undefined;
+    }
+    let alive = true;
+    const readJSON = (path: string) =>
+      localFetch(path)
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null) as Promise<Record<string, unknown> | null>;
+    void (async () => {
+      const info = await readJSON("/swarm/info");
+      const kind = info?.swarm === true ? "relay" : "agent";
+      // Only an agent is a machine of its own on the map; the map says
+      // "Local" when it does not say its name.
+      const about = kind === "agent" ? await readJSON("/foxxycode/info") : null;
+      const host =
+        typeof about?.hostname === "string" ? about.hostname.trim() : "";
+      rememberPageServer({ kind, host });
+      if (alive) {
+        setLocalServer(kind);
+        setLocalHost(host);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const localDocs = localServer !== "relay";
+  // The machine the page runs on, for the swarm map: drawn only while the app
+  // is on a remote environment the page reached from it, and named by its host
+  // name (Local when the system reports none).
+  const swarmClient = useMemo(() => {
+    if (localServer !== "agent" || getEnv().mode !== "remote") {
+      return undefined;
+    }
+    return { name: localHost || t("env.local") };
+  }, [localServer, localHost, t]);
+
   // Entering a node points the whole app at that node's mount, so every screen
   // that already existed works against it with a relay in the middle.
-  const openSwarmNode = useCallback((nodePath: string[], hash?: string) => {
-    const env = getEnv();
-    // Served by the relay from its own root, the environment is plain
-    // same-origin: the relay is then this page's origin. Without that fallback
-    // the one entry point this screen exists for silently did nothing.
-    const relay =
-      env.mode === "remote"
-        ? (env.swarmRelay ?? env.baseUrl)
-        : window.location.origin;
-    if (!relay) {
-      return;
-    }
-    connectSwarmNode(
-      relay,
-      nodePath,
-      env.mode === "remote" ? env.token : "",
-      hash,
-    );
-  }, []);
+  // `hash` is a session to open; `landing` is where a switch to another node
+  // lands without one - the map, kept open over the node, for a node clicked
+  // on it.
+  const openSwarmNode = useCallback(
+    (nodePath: string[], hash?: string, landing?: string) => {
+      const env = getEnv();
+      // The node the app is already on: nothing to switch, and no reload. A
+      // session of it a search row picked opens in place; without one the map
+      // closes onto the node. (The map itself leaves this node alone.)
+      if (
+        env.mode === "remote" &&
+        env.swarmRelay &&
+        env.swarmNode === nodePath.join("/")
+      ) {
+        setSwarmRoute(false);
+        if (hash) {
+          window.location.hash = hash;
+          return;
+        }
+        const sid = viewedSessionIdRef.current.trim();
+        if (sid) {
+          setSessionHashInLocation(sid);
+        } else {
+          window.location.hash = "#/";
+        }
+        return;
+      }
+      // Served by the relay from its own root, the environment is plain
+      // same-origin: the relay is then this page's origin. Without that fallback
+      // the one entry point this screen exists for silently did nothing.
+      const relay =
+        env.mode === "remote" ? swarmRootRelay(env) : window.location.origin;
+      if (!relay) {
+        return;
+      }
+      connectSwarmNode(
+        relay,
+        nodePath,
+        env.mode === "remote" ? env.token : "",
+        hash ?? landing,
+      );
+    },
+    [],
+  );
+
+  // A relay on the map opens as a relay: the one the map is drawn for is
+  // connected to itself, a relay chained under it opens through its mount -
+  // staying on the same map, which is always drawn by the outermost relay.
+  const openSwarmRelay = useCallback(
+    (relayPath: string[], name: string) => {
+      const env = getEnv();
+      // Already on the relay this path names - the map's root for a home or
+      // a local env, a chained relay for its own mount env: nothing to
+      // connect to, and a reload would only blink the page. A node env never
+      // matches: leaving it for a relay is a switch.
+      const onRelayPath =
+        env.mode === "remote"
+          ? env.swarmRelay
+            ? null
+            : swarmMountPath(env.baseUrl)
+          : swarmMountPath(window.location.origin);
+      if (onRelayPath && onRelayPath.join("/") === relayPath.join("/")) {
+        return;
+      }
+      const relay =
+        env.mode === "remote" ? swarmRootRelay(env) : window.location.origin;
+      if (!relay) {
+        return;
+      }
+      // The chip names the relay the way the environment menu does: by its
+      // entry in httpserver.remotes, else by the name it goes by on the map.
+      const label =
+        relayPath.length === 0
+          ? configuredRemoteFor(relay, configuredRemotes)?.name || name
+          : name;
+      connectSwarmRelay(
+        relay,
+        relayPath,
+        env.mode === "remote" ? env.token : "",
+        label,
+      );
+    },
+    [configuredRemotes],
+  );
 
   /**
-   * Where the app has been in this swarm, as a route.
-   *
-   * Inside a node it is that node; back on the relay it is whatever
-   * `returnToSwarm` remembered. The map marks it and draws the path to it, so
-   * the screen can say where we are rather than only what exists.
+   * Where the app is in this swarm, as a route: inside a node, that node. The
+   * map marks it and draws the path to it, so the screen can say where we are
+   * rather than only what exists.
    */
   const swarmCurrentNode = useMemo(() => {
     const env = getEnv();
     if (env.mode !== "remote") {
       return [] as string[];
     }
-    const route = env.swarmNode || env.swarmFrom || "";
-    return route.split("/").filter(Boolean);
+    const path = (env.swarmNode || "").split("/").filter(Boolean);
+    // A chained relay's env carries no swarmNode, but its mount URL spells
+    // the same path - the map marks where the app stands on the whole swarm.
+    return path.length ? path : swarmMountPath(env.baseUrl);
+  }, []);
+
+  /**
+   * The relay the map reads when the app is inside one of its nodes. The
+   * environment is the node's mount, which the relay's own routes are not
+   * under, so the map asks the relay directly - with the same client token the
+   * mount takes - and opening it leaves the node, its History and its
+   * Scheduler where they are (issue #401). Undefined on the relay itself,
+   * where the environment shim already reaches it.
+   */
+  const swarmRelayTarget = useMemo(() => {
+    const env = getEnv();
+    if (env.mode !== "remote") {
+      return undefined;
+    }
+    // The map is drawn by the outermost relay of the chain the environment
+    // hangs off: entering a node or a chained relay keeps the whole swarm in
+    // view and only moves the mark of where the app stands (env.swarmRelay
+    // for a node, the mount in its own baseUrl for a chained relay).
+    const relay =
+      env.swarmRelay || swarmMountPath(env.baseUrl).length
+        ? swarmRootRelay(env)
+        : "";
+    return relay ? { baseUrl: relay, token: env.token } : undefined;
   }, []);
 
   const openSwarmFromNav = useCallback(() => {
-    const env = getEnv();
-    // Inside a node, going to the swarm means going back out to its relay.
-    if (env.mode === "remote" && env.swarmRelay) {
-      returnToSwarm();
-      return;
-    }
     setSchedulerOpen(false);
     setSchedulerEditor(null);
-    setTasksOpen(false);
+    if (isStackedShell()) setTasksOpen(false);
     setSessionsOpen(false);
     setSettingsRoute(false);
     window.location.hash = appNavHrefSwarm();
   }, []);
 
   /** Opens the reader over whatever is on screen, remembering it for the close. */
-  const openDocsAt = useCallback((slug: string | null, anchor: string | null) => {
-    if (parseAppHash().branch !== "docs") {
-      docsReturnHashRef.current = window.location.hash;
-    }
-    setSchedulerOpen(false);
-    setSchedulerEditor(null);
-    setTasksOpen(false);
-    setSessionsOpen(false);
-    setSettingsRoute(false);
-    window.location.hash = appNavHrefDocs(slug, anchor);
-  }, []);
+  const openDocsAt = useCallback(
+    (slug: string | null, anchor: string | null) => {
+      if (parseAppHash().branch !== "docs") {
+        docsReturnHashRef.current = window.location.hash;
+      }
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      if (isStackedShell()) setTasksOpen(false);
+      setSessionsOpen(false);
+      setSettingsRoute(false);
+      window.location.hash = appNavHrefDocs(slug, anchor);
+    },
+    [],
+  );
 
   const openDocsFromNav = useCallback(() => {
     openDocsAt(lastDocsSlugRef.current, null);
   }, [openDocsAt]);
 
   // A search /docs <words> brings into the reader; cleared when the reader closes.
-  const [docsSearchSeed, setDocsSearchSeed] = useState<{ query: string; nonce: number } | null>(
-    null,
-  );
+  const [docsSearchSeed, setDocsSearchSeed] = useState<{
+    query: string;
+    nonce: number;
+  } | null>(null);
 
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
@@ -6697,7 +7631,7 @@ export function App() {
   const openSettingsFromNav = useCallback(() => {
     setSchedulerOpen(false);
     setSchedulerEditor(null);
-    setTasksOpen(false);
+    if (isStackedShell()) setTasksOpen(false);
     setSessionsOpen(false);
     setSettingsHash();
   }, []);
@@ -6740,8 +7674,9 @@ export function App() {
   const onOpenHistoryFromNav = useCallback(() => {
     setSchedulerOpen(false);
     setSchedulerEditor(null);
-    setTasksOpen(false);
+    if (isStackedShell()) setTasksOpen(false);
     setSettingsRoute(false);
+    setSwarmRoute(false);
     setSessionsOpen(true);
     setHistoryHash();
   }, []);
@@ -6761,13 +7696,27 @@ export function App() {
 
   // The panel belongs to a chat, so it only exists when one is open.
   const tasksPanelOpen = tasksOpen && !!sessionId.trim();
+  // The dock beside the chat holds the background tasks; `tasksOpen` is its
+  // open state, which every Escape path and stacked-shell rule speaks.
+  const dockOpen = tasksPanelOpen;
 
+  // A window over the chat - the files or the edits - is one more layer the
+  // shell's backdrop covers the chat under.
+  const editsPresentation = useEditsPresentation();
+  const useCard = editsPresentation === "card";
+  const reviewPath = useCard && editFile?.sessionId === sessionId ? editFile.path : "";
+  const chatWindowOpen = (filesOpen || changesViewerOpen) && !!sessionId.trim();
   const shellBackdropOpen =
+    chatWindowOpen ||
     sessionsOpen ||
     (schedulerOpen && schedulerHttpLinked === true) ||
     settingsRoute ||
     swarmRoute ||
     docsRoute !== null;
+
+  // A window over the dock (FilesView, EditsView) takes Escape itself, and the
+  // backdrop covers it, so the dock waits for the next one.
+  useRightDockEscape(dockOpen && !shellBackdropOpen, closeTasksDrawer);
 
   const filteredSchedulerJobs = useMemo(() => {
     const q = schedulerFilterQ.trim().toLowerCase();
@@ -6781,40 +7730,6 @@ export function App() {
     });
   }, [schedulerJobs, schedulerFilterQ]);
 
-  // Read the environments this server offers once: the list lives in the local
-  // config, so it is fetched off the origin rather than through the shim.
-  useEffect(() => {
-    let alive = true;
-    localFetch("/foxxycode/config")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => {
-        if (!alive || !cfg) {
-          return;
-        }
-        const list = (cfg as Record<string, unknown>)?.httpserver as
-          | Record<string, unknown>
-          | undefined;
-        const raw = list?.remotes;
-        if (!Array.isArray(raw)) {
-          return;
-        }
-        setConfiguredRemotes(
-          raw
-            .map((item) => {
-              const o = (item ?? {}) as Record<string, unknown>;
-              return { name: String(o.name ?? ""), url: String(o.url ?? "") };
-            })
-            .filter((r) => r.url.trim() !== ""),
-        );
-      })
-      .catch(() => {
-        /* configured remotes are optional */
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const activeEnv = useSyncExternalStore(
     subscribeEnv,
     snapshotEnv,
@@ -6825,53 +7740,51 @@ export function App() {
    * The environments the History filter offers. Two kinds share the list,
    * because to an operator they are one question - where is this conversation:
    * the origin rows narrow the listing of whichever server is being read, and a
-   * remote row points the whole app at another server, the way the composer's
-   * environment chip does.
+   * remote row points the whole app at another server, the way the rail's
+   * environment menu does.
    */
   const sessionEnvironments = useMemo<SessionsEnvironmentOption[]>(() => {
     const onRemote = activeEnv.mode === "remote";
-    // Narrowing by origin is a filter on the server being read; it must not
-    // reach for connectLocal, which reloads the page and would throw the choice
-    // away before it was used. Only coming *back* from a remote is a switch,
-    // and that reload resets the filter along with everything else.
+    const activeConfiguredRemote = onRemote
+      ? configuredRemoteFor(activeEnv.baseUrl, configuredRemotes)
+      : undefined;
+    // The first three rows filter whichever server is active. Configured
+    // remote rows below switch the server the whole app reads instead.
     const narrowTo = (origin: SessionOriginFilter) => () => {
-      if (onRemote) {
-        connectLocal();
-        return;
-      }
       setSessionsOrigin(origin);
       writeSessionPref(SESSION_PREF_COOKIES.origin, origin);
     };
     const rows: SessionsEnvironmentOption[] = [
       {
+        kind: "origin",
         key: "all",
         label: t("sessions.filter.env.all"),
-        active: !onRemote && sessionsOrigin === "",
+        active: sessionsOrigin === "",
         onPick: narrowTo(""),
       },
       {
+        kind: "origin",
         key: "local",
         label: t("sessions.filter.env.local"),
-        active: !onRemote && sessionsOrigin === "local",
+        active: sessionsOrigin === "local",
         onPick: narrowTo("local"),
       },
       {
+        kind: "origin",
         key: "gateway",
         label: t("sessions.filter.env.gateway"),
-        active: !onRemote && sessionsOrigin === "gateway",
+        active: sessionsOrigin === "gateway",
         onPick: narrowTo("gateway"),
       },
     ];
     for (const remote of configuredRemotes) {
       rows.push({
+        kind: "switch",
         key: remote.url,
         label: remote.name.trim() || remote.url,
-        active:
-          onRemote && activeEnv.baseUrl === remote.url.replace(/\/+$/, ""),
-        // connectRemote reloads the page, so nothing of this session's state
-        // reaches the other server - the origin filter included.
-        onPick: () =>
-          connectRemote(remote.url, getRemoteToken(remote.url), remote.name),
+        active: remote === activeConfiguredRemote,
+        // A configured remote is an environment switch, not an origin filter.
+        onPick: () => connectConfiguredRemote(remote),
       });
     }
     return rows;
@@ -6977,17 +7890,35 @@ export function App() {
   // re-render (every streamed token) must not invalidate their props.
   const handleEditUserMessage = useStableHandler(
     (content: string, userMsgIdx: number) => {
+      if (rewindSendingRef.current.has(sessionId.trim())) return;
       const assetNote = extractSessionAssetsXml(content);
-      setDraft(stripFoxxyCodeAttachmentsForUserDisplay(content));
+      const text = stripFoxxyCodeAttachmentsForUserDisplay(content);
+      // The draft to come back to is the one written before the first pencil:
+      // a second pencil only switches the message being edited.
+      if (editingPrevDraftRef.current === null) {
+        editingPrevDraftRef.current = { draft, files: composerFiles };
+      }
+      // An edit resends its own attachments; files attached to the draft it
+      // replaced wait for it in editingPrevDraftRef.
+      setComposerFiles([]);
+      setDraft(text);
       setEditingUserMsgIdx(userMsgIdx);
+      setEditingSnippet(text);
       setEditingAssetNote(assetNote);
       setEditingFiles(parseSessionAssetFiles(content));
     },
   );
-  const handleStopBackgroundTask = useStableHandler((id: string) => {
-    void stopBackgroundTaskById(id);
+  const handleCancelEdit = useStableHandler(() => {
+    if (rewindSendingRef.current.has(sessionId.trim())) return;
+    const prev = editingPrevDraftRef.current;
+    editingPrevDraftRef.current = null;
+    setEditingUserMsgIdx(null);
+    setEditingSnippet("");
+    setEditingAssetNote("");
+    setEditingFiles([]);
+    setDraft(prev?.draft ?? "");
+    setComposerFiles(prev?.files ?? []);
   });
-
   /**
    * Queue the draft for the turn that is running instead of refusing it.
    *
@@ -6999,13 +7930,19 @@ export function App() {
   const handleQueueModeChange = useStableHandler((mode: QueueMode) => {
     setQueueMode(mode);
     void (async () => {
-      const current = await fetchJSON<Record<string, unknown>>("/foxxycode/config", { headers });
+      const current = await fetchJSON<Record<string, unknown>>(
+        "/foxxycode/config",
+        { headers },
+      );
       if (!current.ok || !current.data) return;
       const agent = (current.data.agent ?? {}) as Record<string, unknown>;
       const res = await fetch("/foxxycode/config", {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ ...current.data, agent: { ...agent, queue_mode: mode } }),
+        body: JSON.stringify({
+          ...current.data,
+          agent: { ...agent, queue_mode: mode },
+        }),
       });
       if (res.ok) setConfigEpoch((e) => e + 1);
     })();
@@ -7033,7 +7970,7 @@ export function App() {
           const reader = new FileReader();
           reader.onload = () => resolve({ name: file.name, data_url: reader.result as string });
           reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
+          reader.readAsDataURL(normalizeClipboardImageFile(file));
         })));
         const res = await fetch(
           `/foxxycode/sessions/${encodeURIComponent(sid)}/queue`,
@@ -7142,7 +8079,11 @@ export function App() {
         // edited, ahead of anything typed since. A 404 means the agent read it first,
         // and it is already in the conversation.
         const text = data?.message?.text ?? taken?.text ?? "";
-        if (res.ok && text.trim() && viewedSessionIdRef.current.trim() === sid) {
+        if (
+          res.ok &&
+          text.trim() &&
+          viewedSessionIdRef.current.trim() === sid
+        ) {
           setDraft((current) =>
             current.trim() ? `${text}\n\n${current}` : text,
           );
@@ -7152,7 +8093,11 @@ export function App() {
         const files = (data?.message?.inline_files ?? [])
           .map((f) => fileFromDataUrl(f.data_url ?? "", f.name ?? ""))
           .filter((f): f is File => f !== null);
-        if (res.ok && files.length > 0 && viewedSessionIdRef.current.trim() === sid) {
+        if (
+          res.ok &&
+          files.length > 0 &&
+          viewedSessionIdRef.current.trim() === sid
+        ) {
           setComposerFiles((current) => [...files, ...current]);
         }
       } catch {
@@ -7233,17 +8178,23 @@ export function App() {
     >
       <EnvHealthBanner />
       <NavRail
-        onNewChat={goHome}
+        // A relay has no chat to start: its home is the map, and the brand
+        // leads there as it leads an agent's page to a new chat.
+        onNewChat={atSwarmRoot ? openSwarmFromNav : goHome}
         onOpenHistory={onOpenHistoryFromNav}
         historyOpen={sessionsOpen}
+        historyActiveCount={historyActiveCount}
         showHistory={!atSwarmRoot}
         showScheduler={schedulerHttpLinked === true && !atSwarmRoot}
         onOpenScheduler={openSchedulerFromNav}
         schedulerOpen={schedulerOpen}
+        schedulerActiveCount={schedulerInfo?.runs_active ?? 0}
         showSwarm={isSwarmEnv}
         onOpenSwarm={openSwarmFromNav}
-        swarmOpen={swarmRoute}
-        onOpenDocs={openDocsFromNav}
+        // On a relay the map is the home screen, so its entry stays lit while
+        // the map is what is on screen, whichever address shows it.
+        swarmOpen={swarmRoute || (atSwarmRoot && !settingsRoute && !docsRoute)}
+        {...(localDocs ? { onOpenDocs: openDocsFromNav } : {})}
         docsOpen={docsRoute !== null}
         settingsOpen={settingsRoute}
         onOpenSettings={openSettingsFromNav}
@@ -7256,7 +8207,7 @@ export function App() {
         className={[
           "shell-main",
           sessionsOpen ? "shell-history-open" : "",
-          tasksPanelOpen ? "shell-tasks-open" : "",
+          dockOpen ? "shell-tasks-open" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -7271,9 +8222,16 @@ export function App() {
         <div
           className={`backdrop ${shellBackdropOpen ? "is-open" : ""}`}
           onClick={() => {
-            if (shellBackdropOpen) {
-              closeAllShellDrawers();
-            }
+            if (!shellBackdropOpen) return;
+            // Over the chat a window is all the backdrop covers: closing it
+            // gives the address back to what the dock under it shows.
+            if (chatWindowOpen) {
+              if (filesOpen) closeFilesWindow();
+              else closeEditsWindow();
+              setSessionsOpen(false);
+              setSchedulerOpen(false);
+              setSchedulerEditor(null);
+            } else closeAllShellDrawers();
           }}
           aria-hidden={!shellBackdropOpen}
         />
@@ -7293,7 +8251,8 @@ export function App() {
             <SchedulerJobsDrawer
               open={schedulerOpen}
               selectedJobId={
-                schedulerEditor?.mode === "edit" || schedulerEditor?.mode === "runs"
+                schedulerEditor?.mode === "edit" ||
+                schedulerEditor?.mode === "runs"
                   ? schedulerEditor.jobId
                   : null
               }
@@ -7322,7 +8281,9 @@ export function App() {
               <BackgroundTasksPanel
                 open
                 className="scheduler-runs-dock"
-                title={t("scheduler.runsTitle", { jobId: schedulerEditor.jobId })}
+                title={t("scheduler.runsTitle", {
+                  jobId: parseSchedulerJobRef(schedulerEditor.jobId).id,
+                })}
                 emptyText={t("scheduler.runsEmpty")}
                 focus={schedulerRunsFocus}
                 onFocusHonoured={(seq) =>
@@ -7357,6 +8318,9 @@ export function App() {
               availableModels={llmModelIds}
               defaultModel={llmModel}
               currentCwd={currentSessionCwd}
+              sessionHeaders={workspaceScope(sessionId, chatWorkspace).headers}
+              workspacePath={sessionId.trim() ? chatWorkspace : ""}
+              projectTrust={schedulerInfo?.project_trust || "ask"}
               onClose={closeSchedulerEditor}
               onSaved={(createdId) => {
                 void refreshSchedulerJobs({ silent: true });
@@ -7376,12 +8340,22 @@ export function App() {
         {swarmRoute || (atSwarmRoot && !settingsRoute && !docsRoute) ? (
           <div className="swarm-dock-cluster">
             <SwarmView
-              onOpenNode={(nodePath: string[]) => openSwarmNode(nodePath)}
+              onOpenNode={(nodePath: string[]) =>
+                openSwarmNode(nodePath, undefined, "#/swarm")
+              }
+              onOpenRelay={openSwarmRelay}
+              {...(swarmRelayTarget ? { relay: swarmRelayTarget } : {})}
+              {...(swarmClient
+                ? { client: swarmClient, onOpenLocal: connectLocal }
+                : {})}
               onOpenSession={(s) => openSwarmNode(s.node_path, `#/s/${s.id}`)}
               {...(swarmCurrentNode.length > 0
                 ? { currentNode: swarmCurrentNode }
                 : {})}
-              {...(atSwarmRoot ? { headerSlot: <EnvironmentChip /> } : {})}
+              {...(atSwarmRoot && swarmCurrentNode.length === 0
+                ? { rootCurrent: true }
+                : {})}
+              {...(atSwarmRoot ? {} : { onClose: onCloseSwarm })}
             />
           </div>
         ) : null}
@@ -7401,7 +8375,10 @@ export function App() {
           <div className="settings-dock-cluster">
             <Settings
               onClose={closeToChat}
-              onConfigSaved={() => setConfigEpoch((e) => e + 1)}
+              onConfigSaved={() => {
+                setConfigEpoch((e) => e + 1);
+                void refreshConfiguredRemotes();
+              }}
               initialSection={settingsSection}
               onRestartOnboarding={restartOnboarding}
               // Subagent approvals are keyed by workspace, and spawn_agent
@@ -7409,48 +8386,87 @@ export function App() {
               // is the one the tab must ask about. Falls back to the host
               // project root, which is the cwd an editor plugin launched the
               // server for.
-              workspacePath={workspaceCtx?.path || hostProjectRoot || undefined}
               initialItem={settingsItem}
               activeSessionId={sidebarActiveId}
               onSessionsDeleted={onSessionsDeletedInSettings}
               sessionsScope={sessionsScopeForSettings}
+              // spawn_agent resolves definitions against the session's own
+              // cwd: the viewed session's workspace (or the folder a new chat
+              // picked) is the one the Subagents and Skills tabs list.
+              workspacePath={chatWorkspace || undefined}
               onSessionTagsChanged={(id: string, tags: string[]) =>
                 setSessions((prev) =>
                   prev.map((s) => (s.id === id ? { ...s, tags } : s)),
                 )
               }
+              // On a relay the drawer edits the relay's own deployment.
+              relay={atSwarmRoot}
             />
           </div>
         ) : null}
-        {tasksPanelOpen ? (
-          <BackgroundTasksPanel
-            open
-            focus={
-              tasksFocus && tasksFocus.sid === sessionId.trim()
-                ? tasksFocus
-                : null
+        {dockOpen ? (
+            <BackgroundTasksPanel
+              open
+              focus={
+                tasksFocus && tasksFocus.sid === sessionId.trim()
+                  ? tasksFocus
+                  : null
+              }
+              onFocusHonoured={spendTasksFocus}
+              tasks={backgroundTasks}
+              loadOutput={loadBackgroundTaskOutput}
+              listError={backgroundListError}
+              loading={backgroundListLoading}
+              nowMs={backgroundNowMs}
+              onClose={closeTasksDrawer}
+              onStopTask={stopBackgroundTaskById}
+              onClearFinished={() => {
+                void clearFinishedTasks();
+              }}
+              onOpenSession={openSessionInPlace}
+              onRefresh={() => {
+                void refreshBackgroundTasks({ silent: true });
+              }}
+            />
+        ) : null}
+
+        {/* After the dock, so on the stacked shell, where both are sheets over
+            the chat, the window is the one on top. */}
+        {changesViewerOpen && sessionId.trim() ? (
+          <EditsView
+            key={`edits:${sessionId}:${editsPresentation}:${reviewPath}`}
+            sessionId={sessionId}
+            initialPath={reviewPath}
+            cardReview={useCard}
+            workspacePath={workspaceCtx?.path || ""}
+            onClose={closeEditsWindow}
+          />
+        ) : null}
+        {filesOpen && sessionId.trim() ? (
+          <FilesView
+            key={`${sessionId}:${workspaceCtx?.path || ""}`}
+            sessionId={sessionId}
+            workspacePath={workspaceCtx?.path || ""}
+            initialPath={filePath}
+            initialLine={fileLine}
+            openSeq={fileOpenSeq}
+            toolActivity={finishedToolCalls(transcriptItems)}
+            onNavigate={(path, line) =>
+              setSessionFilesHash(sessionId, path, line)
             }
-            onFocusHonoured={spendTasksFocus}
-            tasks={backgroundTasks}
-            loadOutput={loadBackgroundTaskOutput}
-            listError={backgroundListError}
-            loading={backgroundListLoading}
-            nowMs={backgroundNowMs}
-            onClose={closeTasksDrawer}
-            onStopTask={stopBackgroundTaskById}
-            onOpenSession={openSessionInPlace}
-            onClearFinished={() => {
-              void clearFinishedTasks();
-            }}
-            onRefresh={() => {
-              void refreshBackgroundTasks({ silent: true });
-            }}
+            onClose={closeFilesWindow}
           />
         ) : null}
         {atSwarmRoot ? null : (
           <ChatScreen
             title={currentTitle}
             sessionId={sessionId}
+            onOpenEdits={openEditsWindow}
+            onOpenEditFile={openEditsWindow}
+            onOpenFiles={() =>
+              filesOpen ? closeFilesWindow() : openFilesWindow()
+            }
+            filesOpen={filesOpen}
             backgroundTasks={backgroundTasks}
             onOpenBackgroundTasks={openTasksFromNav}
             onBackgroundTasksChanged={() => {
@@ -7458,8 +8474,6 @@ export function App() {
             }}
             backgroundTasksByToolCallId={backgroundTasksByToolCallId}
             backgroundNowMs={backgroundNowMs}
-            onOpenBackgroundTask={openBackgroundTask}
-            onStopBackgroundTask={handleStopBackgroundTask}
             subagentTranscript={subagentTranscript}
             sessionArchived={viewedArchived}
             unarchiving={unarchiving}
@@ -7470,16 +8484,24 @@ export function App() {
             backgroundTasksOpen={tasksPanelOpen}
             onCloseBackgroundTasks={closeTasksDrawer}
             workspaceCtx={workspaceCtx}
+            workspaceError={workspaceError}
+            chatWorkspacePath={chatWorkspace}
             worktreePref={worktreePref}
             svnFolderPref={svnFolderPref}
             workspaceLocked={items.length > 0}
             onWorkspacePickFolder={(p: string) => void switchWorkspace({ path: p })}
-            onWorkspacePickBranch={(b: string, wt: boolean) =>
-              void switchWorkspace({ branch: b, worktree: wt })
+            onWorkspacePickBranch={(branch, worktree, remoteRef) =>
+              void switchWorkspace({ branch, worktree }, remoteRef)
             }
-            onWorktreeToggle={() => setWorktreePref((v) => !v)}
+            onWorkspaceRefreshBranches={refreshWorkspaceBranches}
+            onWorktreeToggle={() =>
+              setWorktreePref((v) => {
+                writeWorktreePref(!v);
+                return !v;
+              })
+            }
             onWorkspacePickSvnBranch={(b: string, folder: boolean) =>
-              void switchWorkspace({ branch: b, worktree: folder, vcs: "svn" })
+              void switchWorkspace({ branch: b, vcs: "svn", worktree: folder })
             }
             onSvnFolderToggle={() => setSvnFolderPref((v) => !v)}
             sessionLoading={sessionLoading}
@@ -7506,6 +8528,20 @@ export function App() {
             contextPct={contextPct}
             maxContextTokens={maxContextTokens}
             contextBreakdown={contextBreakdown}
+            compactionSettings={{
+              ...compactionSettings,
+              enabled:
+                compactionSettings.enabled &&
+                !subagentTranscript &&
+                !viewedArchived,
+            }}
+            onContextCompacted={() => {
+              const sid = sessionId.trim();
+              if (sid) {
+                void loadMessages(sid, { freshLoad: true });
+                void refreshSessionStats(sid);
+              }
+            }}
             mode={mode}
             modes={[...PROFILE_MODES]}
             {...(llmModelIds.length > 0
@@ -7531,6 +8567,14 @@ export function App() {
             }
             settingsOverrides={settingsOverrides}
             onDraftChange={setDraft}
+            onMentionArtifact={(path: string) =>
+              setDraft((current) => {
+                // The mention grammar needs a quoted path when it carries
+                // whitespace, exactly like the composer's own picker.
+                const mention = /\s/.test(path) ? `@"${path}"` : `@${path}`;
+                return `${current}${current.trim() ? " " : ""}${mention}`;
+              })
+            }
             generating={generating}
             turnActive={turnActivity.get(sessionId)}
             onContextRingOpen={() => {
@@ -7605,6 +8649,23 @@ export function App() {
                 })}
             {...(subagentTranscript ? {} : { onEdit: handleEditUserMessage })}
             {...(editingFiles.length > 0 ? { editingFiles } : {})}
+            {...(!subagentTranscript && editingUserMsgIdx !== null
+              ? {
+                  editingUserMsgIdx,
+                  editingSnippet,
+                  editingBusy: rewindSending.has(sessionId.trim()),
+                  onCancelEdit: handleCancelEdit,
+                }
+              : {})}
+            {...(!subagentTranscript && rewindUndo?.sid === sessionId.trim()
+              ? {
+                  rewindUndoUserMsgIdx: rewindUndo.userMsgIdx,
+                  rewindUndoBanner: rewindUndoDismissed !== rewindUndo.snapshotId,
+                  rewindUndoBusy: rewindUndoBusy || rewindSending.has(rewindUndo.sid),
+                  onUndoEdit: () => void handleUndoEdit(rewindUndo.sid, rewindUndo.snapshotId),
+                  onDismissRewindUndo: () => setRewindUndoDismissed(rewindUndo.snapshotId),
+                }
+              : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
             onPasteChipCaptured={(key, literal) => {
               const m = pasteLiteralsRef.current;
@@ -7625,7 +8686,7 @@ export function App() {
               setSchedulerEditor(null);
               setTasksOpen(false);
               setSessionsOpen(false);
-              setSettingsSectionHash("mcp_servers");
+              setSettingsSectionHash(MCP_SECTION_ID);
             }}
             attachedFiles={composerFiles}
             onAttachedFilesChange={setComposerFiles}
@@ -7653,6 +8714,9 @@ export function App() {
                 void handleRewindSend(textWithAssets, idx);
               } else {
                 setDraft("");
+                // A prompt after the edited turn ends the undo on the server.
+                setRewindUndo(null);
+                setRewindUndoDismissed("");
                 void streamResponses(text, {
                   restoreOnRefusal: true,
                   ...(files ? { files } : {}),

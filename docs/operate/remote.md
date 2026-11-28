@@ -1,6 +1,6 @@
 # Remote mode
 
-A `foxxycode serve` on one machine can be driven from another. The console and `foxxycode acp` take `--remote`, the web UI has an environment chip in its composer, and all three talk to the server's HTTP API: the agent, its tools, its sessions and its permission policy live on the server, while the client renders the transcript and answers the prompts. This page is the user guide; the design record with the reasoning and the parts that were deferred is [Remote control design](../plans/remote-control.md).
+A `foxxycode serve` on one machine can be driven from another. The console and `foxxycode acp` take `--remote`, the web UI has an environment menu at the foot of its rail, and all three talk to the server's HTTP API: the agent, its tools, its sessions and its permission policy live on the server, while the client renders the transcript and answers the prompts. This page is the user guide; the design record with the reasoning and the parts that were deferred is [Remote control design](../plans/remote-control.md).
 
 ## What remote mode is
 
@@ -8,7 +8,7 @@ A `foxxycode serve` on one machine can be driven from another. The console and `
 |---|---|---|
 | console (`foxxycode`, `foxxycode cli`, `foxxycode -p "..."`) | `--remote <target>` | the HTTP API (`http` build tag, `httpserver.enable`, on by default) |
 | editor over ACP (`foxxycode acp`) | `--remote <target>` | the same |
-| web UI | the environment chip above the composer | the same, plus CORS on the server |
+| web UI | the environment menu at the foot of the rail | the same, plus CORS on the server |
 
 With `--remote` the local process keeps no session store, runs no scheduler and no agent loop; every session call is proxied to the server over `/v1/*` and `/foxxycode/*`, the streamed answer comes back over SSE and is translated into the updates the console and the ACP client already understand. Specs: `features/remote_client.feature` and `features/cli_remote.feature`; the live checks are `examples/cli/cli_e2e_remote.py`, `examples/acp/acp_remote.py` and `examples/httpserver/http_e2e_remote.py`.
 
@@ -20,13 +20,16 @@ With `--remote` the local process keeps no session store, runs no scheduler and 
 - a bare **`host:port`**, which gets `http://` in front;
 - a full **`http://` or `https://` URL**, optionally with a path prefix.
 
-The address must be a bare origin: a query string, a fragment or user credentials in the URL are refused. Named remotes hold a name and a URL only:
+The address must be a bare origin: a query string, a fragment or user credentials in the URL are refused. A named remote holds a name, a URL and, when you choose to keep it there, the token to present:
 
 ```yaml
 httpserver:
   remotes:
     - name: nas02
       url: "https://nas02.example:12345"
+    - name: office-relay
+      url: "http://relay.lan:12346"
+      token: "${FOXXYCODE_RELAY_TOKEN}"   # optional, see The token below
 ```
 
 ```bash
@@ -35,7 +38,7 @@ foxxycode --remote 192.168.1.20:12345    # bare host:port, plain http
 foxxycode acp --remote https://nas02.example:12345
 ```
 
-The same `remotes` list is what a server offers in its web UI's environment menu, so the entry does double duty: put it in the config of the machine you type on.
+The same `remotes` list is what a server offers in its web UI's environment menu, so the entry does double duty: put it in the config of the machine you type on. A swarm relay is listed the same way; the menu recognises it and lists the agents behind it ([The environment menu](#the-environment-menu)).
 
 ## The token
 
@@ -43,7 +46,13 @@ On the server, authentication is off until a token is set. `httpserver.auth_toke
 
 A token is what an API client presents. A browser has no field to type one into, which is why a token alone leaves the web UI showing `Unauthorized (401)`; the sign-in form below is the browser's half of the same gate.
 
-On the client, the token comes from `--remote-token` or, when the flag is absent, from `FOXXYCODE_REMOTE_TOKEN`. It is deliberately never read from `config.yaml`, which is why `httpserver.remotes` has no token field. The web UI takes the token in its **+ Add remote...** form and keeps it in the browser only (`localStorage`, per remote).
+On the client, the token is the first of:
+
+- `--remote-token`;
+- the `token` of the `httpserver.remotes` entry the target belongs to: the entry named, the entry whose address it is, or a relay entry the target is a node mount of (`<relay>/swarm/nodes/<name>`, which takes the relay's client token);
+- `FOXXYCODE_REMOTE_TOKEN`.
+
+The entry's token wins over the variable because it is bound to one destination and the variable to none. It is optional, and keeping it in the file is a choice with a cost: every browser that reads this server's configuration (`GET /foxxycode/config`) receives it, as it receives a provider's `api_key`, and so does anyone who can read the file. Write it as a `${ENV}` reference so the secret itself lives in `.env`. Without it, the web UI takes the token in its **Connect to…** form and keeps it in the browser only (`localStorage`, per remote), and the console reads the flag or the variable.
 
 `foxxycode serve` has no TLS of its own, so a token sent to a non-loopback `http://` address travels in clear; the console and `foxxycode acp` print a warning when that is about to happen. Put a TLS-terminating reverse proxy in front of the server, or reach it through an SSH tunnel, which keeps the address on loopback:
 
@@ -92,19 +101,40 @@ httpserver:
   auth_token: "${FOXXYCODE_HTTP_TOKEN}"
   cors:
     enable: true
-    allowed_origins: ["http://localhost:12345", "https://my-ui.example"]   # or ["*"]
+    allow_loopback: true          # the laptop's own foxxycode serve, on any loopback address and port
+    allowed_origins: ["https://my-ui.example"]   # exact origins elsewhere; or ["*"]
   remotes:                       # optional: offered in this server's own UI
     - name: "prod box"
       url: "https://box.example:12345"
 ```
 
-With `cors.enable` on, a preflight from an allowed origin gets `204` with `Access-Control-Allow-Origin` (the origin echoed, or `*` when configured) and `Access-Control-Allow-Headers: Authorization, Content-Type, X-FoxxyCode-Session-ID`; an origin that is not listed gets no CORS headers, which the browser reports as a blocked request. The bearer token still applies to the real request. Because `EventSource` cannot send a header, the two SSE subscription routes, `GET /foxxycode/sessions/{id}/composer-stream` and `GET /foxxycode/events`, also accept `?access_token=`; the bundled UI fetches those streams instead, so its header applies and no token lands in a URL. Reference: [HTTP API](../reference/http-api.md#authentication--cors).
+With `cors.enable` on, a preflight from an allowed origin gets `204` with `Access-Control-Allow-Origin` (the origin echoed, or `*` when configured) and `Access-Control-Allow-Headers: Authorization, Content-Type, X-FoxxyCode-Session-ID`; an origin that is not listed gets no CORS headers, which the browser reports as a blocked request. Three settings say which origins are allowed. `allowed_origins` names them exactly, and `http://localhost:12345`, `http://127.0.0.1:12345` and `http://localhost:5173` are three different origins. `allow_loopback` admits every page served from the browser's own machine - an `http` or `https` origin whose host is `localhost`, a `*.localhost` name, `127.0.0.0/8` or `[::1]`, on any port - which is the laptop case: the web UI comes from the laptop's own `foxxycode serve`, and its port moves between installations; the origin is echoed, never widened to `*`. `"*"` admits any page anywhere, and since the list is read first, a `"*"` in it answers loopback origins with `*` too, whether or not `allow_loopback` is on. The bearer token still applies to the real request whichever of the three admits the page: CORS decides whether the browser shows a page the answer, not whether the server gives one, so `allow_loopback` and `"*"` are only as safe as the token or the sign-in form behind the API - `foxxycode serve` and `foxxycode http` warn at startup and in `--dry-run` when either is on and the server asks for no credential ([Security and trust](security.md#the-http-surface)). A swarm relay has CORS of its own, `swarm.cors`, with the same three keys: a page served elsewhere that talks to a relay needs its origin there, and a node behind the relay is answered by the relay's CORS, never by the node's.
 
-## The environment chip
+![The health alert for a remote that CORS keeps from a page on a loopback address](../assets/remote/env-banner-cors-loopback-dark-1280.png)
 
-The chip sits in the composer's workspace row, next to the folder, branch and worktree chips, and reads **Local** or the name of the active remote. Its menu has an **Environment** section with Local and a **Remote** section with the server's configured `remotes` plus **+ Add remote...** (name, URL, token). Choosing an entry connects at once and reloads the page, so the session list, the models and the defaults are re-read from the chosen backend; the SPA shell always comes from the local origin, so **Local** stays reachable from the chip even when the remote is down.
+*A page served by the laptop's own foxxycode serve: the alert names the exact-origin list and the `allow_loopback` toggle that admits the page on any port*
 
-Each remote shows a status dot probed on menu open with a cross-origin `GET /v1/models`: green when reachable and authorised, red when unreachable, blocked by CORS or unauthorised, amber while probing. The active environment is probed again on load, every 30 seconds and on window focus; when it fails, a banner offers **Switch to Local** rather than leaving an empty screen. The choice and the per-remote tokens live in the browser (`foxxycode_env`, `foxxycode_env_tokens`) and are never written to the server's config; folder recents are kept per environment.
+Because `EventSource` cannot send a header, the two SSE subscription routes, `GET /foxxycode/sessions/{id}/composer-stream` and `GET /foxxycode/events`, also accept `?access_token=`; the bundled UI fetches those streams instead, so its header applies and no token lands in a URL. Reference: [HTTP API](../reference/http-api.md#authentication--cors).
+
+## The environment menu
+
+The environment is the item at the foot of the web UI's rail, below Settings and above Sign out: a laptop while the page drives its own server, two chevrons pointing at each other while it drives a remote, with a dot for whether that host answers, and a tooltip naming **Local** or the active remote. On a tablet or a phone it is one of the top bar's icons and never folds behind **More**. Its menu opens beside the rail (a sheet from the bottom on a narrow screen) and has an **Environment** section with Local and a **Remote** section with the server's configured `remotes` plus **Connect to…** (name, URL, token). The list is read from the page's own server when the menu opens and again whenever that server's configuration is replaced, so a remote added by a settings save or the agent's `config_commit` shows up without reloading the page. An entry without a `name` is shown by the name the remote reports - a relay's name, which is its host name unless `swarm.name` sets one, or an agent's host name - with its address beside it, and by its address alone when it reports nothing. Choosing an entry connects at once and starts the app over on it, so the session list, the models and the defaults are re-read from the chosen backend: between two remotes in place, without reloading the page, and to or from Local with a reload. Choosing the entry the page is already on reads everything again, which is the way back after that remote was down; the SPA shell always comes from the local origin, so **Local** stays reachable from the menu even when the remote is down.
+
+![The environment menu beside the rail with a relay, its agents, and the remotes that cannot be used yet](../assets/env-menu-states-dark-1280.png)
+
+*A relay with its agents listed under it, a relay that wants its token, one that CORS keeps from the page, and one that does not answer*
+
+Each remote is asked on menu open whether it can be used, and a dot says the answer: green when it answers and accepts the token, red when it does not, amber while it is being asked. A red one says why on a line under it:
+
+- **does not answer**: nothing is listening at that address, or the address is wrong;
+- **refuses the token**: an agent wants its `httpserver.auth_token`, a relay its client token (`swarm.auth_token`); for a remote without a token in the configuration, **Enter token** opens the connect form filled in for it;
+- **blocked by CORS**: something answers, but the browser keeps the answer from this page, which is what CORS off (or this origin missing from it) looks like from a browser. The line names this page's origin and the key to add it to: `swarm.cors.allowed_origins` on a relay, `httpserver.cors.allowed_origins` on a foxxycode serve - and, when this page is itself on a loopback address (the laptop's own `foxxycode serve`), the `allow_loopback` toggle that admits it on any port.
+
+A relay is recognised by its public `GET /swarm/info`: it serves no `/v1` of its own, so its model catalog is not what is asked. Its token is checked on `GET /swarm/nodes`, and once it is accepted the menu lists the agents behind it, every hop deep, so a node is one click away rather than behind the relay's map ([Swarm, The UI](swarm.md#the-ui)).
+
+The active environment is asked the same way on load, every 30 seconds and on window focus; when it cannot be used, a banner says which of the three it is, names the setting that fixes it, and offers **Switch to Local** rather than leaving an empty screen. The choice and the per-remote tokens typed into the form live in the browser (`foxxycode_env`, `foxxycode_env_tokens`); a token that comes from the configuration is not copied there. Folder recents are kept per environment, and so is the screen each environment was left on: switching back to Local returns to the conversation you left it in, and a remote opens where you left it or at its home.
+
+![The active relay refuses its token and the banner names swarm.auth_token](../assets/remote/remote-token-banner-dark-1280.png)
 
 ## What runs where
 
@@ -126,7 +156,7 @@ Trust decisions are the server's too. A project MCP server, hooks file or subage
 - A permission mode a remote client switches (`/permissions`, `--permission-mode`, the dialog's session switch) applies to the server's session for every client of it, and lives in the server's memory: a restart of `foxxycode serve` returns the session to `tools.permission_mode`.
 - A dropped connection leaves the server turn, its children and any open prompt running; `/resume` shows the outcome once the turn ends, and an answer to a prompt the server has already withdrawn is ignored. Quitting the console mid-turn waits briefly for the cancel to reach the server.
 - A session is one turn at a time: a second client prompting the same session gets `409` while the first turn holds the lock.
-- The web UI reaches a remote only when that server lists the UI's origin in `cors.allowed_origins`; a red dot with a correct token usually means CORS.
+- The web UI reaches a remote only when that server admits the UI's origin through its `cors` (`swarm.cors` on a relay): the exact origin in `allowed_origins`, or `allow_loopback` for a page served from the laptop's own `foxxycode serve`; the menu says so on the remote's line when that is what stands in the way.
 
 ## Checking a remote from the command line
 
@@ -135,7 +165,7 @@ foxxycode --dry-run --remote nas02
 curl -sS -H "Authorization: Bearer $FOXXYCODE_REMOTE_TOKEN" https://nas02.example:12345/v1/models
 ```
 
-`--dry-run` (on the console and on `foxxycode acp`) runs the config check and then probes what the file points at, the `--remote` target included, and exits with status 1 when a probe fails; the `curl` line is the same request the UI's status dot makes. Server-side, `foxxycode serve --dry-run` reports the listen address it would bind and whether a port is already taken. See [foxxycode serve and the daemon](serve.md).
+`--dry-run` (on the console and on `foxxycode acp`) runs the config check and then probes what the file points at, the `--remote` target included, and exits with status 1 when a probe fails. Each configured remote is probed with the token of its entry; a relay is recognised as one, and a `--remote` that points at a relay's root is refused with the mounts of its agents to use instead (`<relay>/swarm/nodes/<name>`), since a relay drives nothing itself. The `curl` line is the first request the UI's status dot makes of an agent. Server-side, `foxxycode serve --dry-run` reports the listen address it would bind and whether a port is already taken. See [foxxycode serve and the daemon](serve.md).
 
 ## History
 

@@ -60,6 +60,7 @@ Thumbs.db
 /external/ui/styles.css
 /external/ui/app.js
 /external/ui/app.js.map
+/external/ui/chunks/
 .playwright-mcp/
 
 # Config backups written by foxxycode at startup (internal/config WriteBackup)
@@ -82,6 +83,10 @@ NeuralDeskApp/
 # (.zcode/config.json, .zcode/hooks/) is added to git explicitly.
 .zcode/plans/
 .zcode/sessions/
+
+# Kimi Code machine-local workspace settings. The hook and its config fragment
+# under .kimi-code/ are shared and versioned.
+.kimi-code/local.toml
 
 UPSTREAM_SYNC.md	
 codex-main/

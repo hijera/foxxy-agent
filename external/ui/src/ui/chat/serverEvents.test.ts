@@ -216,6 +216,37 @@ test("a message_queue frame reaches its handler with the session and the version
   ]);
 });
 
+// The Edits views read the folder again when this says its changes were
+// discarded, from this window or another.
+test("a session_changes frame reaches its handler with the session", async () => {
+  const settled: string[] = [];
+  const ctl = new AbortController();
+  const fetchImpl = vi.fn(async () =>
+    responseOf(
+      `event: ready\ndata: {"object":"foxxycode.events_ready"}\n\n` +
+        `event: session_changes\ndata: ${JSON.stringify({
+          object: "foxxycode.session_changes",
+          sessionId: "sess_c",
+          at: "2026-09-27T12:00:00Z",
+        })}\n\n`,
+    ),
+  );
+
+  await subscribeServerEvents({
+    onTurnStarted: () => {},
+    onTurnEnded: () => {},
+    onSessionChanges: (sid) => {
+      settled.push(sid);
+      ctl.abort();
+    },
+    signal: ctl.signal,
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+    sleep: async () => {},
+  });
+
+  expect(settled).toEqual(["sess_c"]);
+});
+
 test("a config reload tells the client to re-read what the config decides", async () => {
   let reloads = 0;
   const ctl = new AbortController();
@@ -269,6 +300,34 @@ test("a config reload without a handler is not an error", async () => {
   });
 
   expect(ended).toEqual(["sess_z"]);
+});
+
+test("a question-pending event names the session without carrying question text", async () => {
+  const pending: string[] = [];
+  const ctl = new AbortController();
+  const fetchImpl = vi.fn(async () =>
+    responseOf(
+      `event: session_question_pending\ndata: ${JSON.stringify({
+        object: "foxxycode.session_question_pending",
+        sessionId: "sess_question",
+      })}\n\n` +
+        `event: session_question_pending\ndata: {"object":"foxxycode.session_question_pending"}\n\n`,
+    ),
+  );
+
+  await subscribeServerEvents({
+    onTurnStarted: () => {},
+    onTurnEnded: () => {},
+    onQuestionPending: (sid) => {
+      pending.push(sid);
+      ctl.abort();
+    },
+    signal: ctl.signal,
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+    sleep: async () => {},
+  });
+
+  expect(pending).toEqual(["sess_question"]);
 });
 
 // A background subagent asks after its parent turn ended, so nothing streams the

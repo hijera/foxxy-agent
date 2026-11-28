@@ -22,6 +22,12 @@ Feature: Driving one node through a relay
     When I call "/foxxycode/sessions" on node "nas02" with the client token
     Then the node saw the authorization "Bearer node-secret"
 
+  Scenario: A browser enters a child relay with hop-local credentials
+    Given a child relay "inner" with client token "inner-client" registered under the outer relay
+    When a browser using only the outer client token reads the mounted child relay endpoints
+    Then the mounted child relay identifies itself as "inner"
+    And the child relay saw "Bearer inner-client", not the outer client token
+
   Scenario: A streamed answer arrives chunk by chunk
     When I stream "/v1/responses" from node "nas02" with the client token
     Then I receive the streamed chunks as they are produced
@@ -44,3 +50,18 @@ Feature: Driving one node through a relay
     When a browser at "https://app.example" calls "/foxxycode/sessions" on node "nas02" with the client token
     Then the response comes from the node
     And the response allows the origin "https://app.example" exactly once
+
+  Scenario: A laptop's page on any loopback port hears the relay's answer when the relay allows loopback
+    Given the relay allows loopback origins
+    When a browser at "http://localhost:5173" calls "/foxxycode/sessions" on node "nas02" with the client token
+    Then the response comes from the node
+    And the response allows the origin "http://localhost:5173" exactly once
+    When a browser at "http://127.0.0.1:12345" calls "/foxxycode/sessions" on node "nas02" with the client token
+    Then the response allows the origin "http://127.0.0.1:12345" exactly once
+
+  Scenario: A browser on another origin may revalidate a workspace file through the relay
+    Given the relay allows the browser origin "https://app.example"
+    When a browser at "https://app.example" calls "/foxxycode/sessions/s1/workspace/raw?path_rel=a.txt" on node "nas02" with the client token
+    Then the response comes from the node
+    And the response lets the browser read "ETag, Content-Range, Accept-Ranges, Content-Disposition"
+    And the relay lets a browser send "If-None-Match, Range" on a "HEAD"

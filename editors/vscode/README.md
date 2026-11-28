@@ -13,6 +13,9 @@ The Go source is the **repo root** (this extension lives at `editors/vscode/`); 
 copy. Functionally it is the full peer of the [IntelliJ plugin](../intellij), including native
 inline diffs (Accept / Reject / Revert / Show diff) driven by the foxxycode IDE event stream.
 
+In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
+
+
 ## How it works
 
 ```
@@ -90,6 +93,8 @@ Install the built VSIX via **Extensions: Install from VSIX…** in the Command P
 npm test                # vitest: i18n, binaryResolver, execCapture, portUtil, editEvent, lineFragments, projectRelativePaths, terminalCapturePolicy, prepareBinary, build
 npm run typecheck       # tsc --noEmit
 npm run compile         # esbuild bundle to out/extension.js
+# After npm ci, from the repository root:
+go test ./editors/vscode # Gherkin restart scenarios backed by the extension tests
 ```
 
 ## Using the extension
@@ -115,7 +120,9 @@ the VS Code color theme"**, native inline diffs, auto-apply edits, open-file and
 and the opt-in **terminal clipboard capture** (see below). The UI language is **not** an extension
 setting — it is set once in the FoxxyCode UI (**Settings → General**) and shared across the whole
 app. Toolbar buttons on the webview title bar: Restart, Reload, Open in Browser, Open DevTools,
-Settings. The extension version is shown next to the view name in the sidebar header (and in the
+Settings. **Restart** replaces the shared backend and reconnects both the sidebar and any open
+editor tab to its new address, including a panel hidden during the restart. A tab closed while
+the backend starts is left closed. The extension version is shown next to the view name in the sidebar header (and in the
 editor tab title when opened via **Open Panel**).
 
 ### Attaching files
@@ -182,10 +189,13 @@ When the agent edits a file inside the open workspace:
   with **Accept** / **Reject** / **Show diff** buttons. Accept/Reject posts to
   `/foxxycode/sessions/<id>/permission`; Show diff opens a VS Code diff editor comparing the
   before/after content as virtual documents.
-- **Applied edit**: the file opens with decorations and a notification with **Revert** / **Show
-  diff**. Revert writes the pre-edit content back via a `WorkspaceEdit`.
-- **Auto-apply** (opt-in): proposed edits are accepted automatically; the diff is still shown with
-  a Revert affordance.
+- For applied edits, **Accept** and **Reject** appear as CodeLens actions above each changed
+  block. **Accept** keeps the block and clears its review marker. **Reject** restores only that
+  block, with editor Undo available. **Show diff** opens the full native comparison.
+- **Auto-apply** skips the proposed edit notification. The applied blocks remain available for review.
+
+For a deleted file or a snapshot that differs from the editor, selecting it in **Edits** opens
+its native comparison directly. The VS Code `editor.codeLens` setting controls CodeLens visibility.
 
 Disable inline diffs in Settings (*Show native inline diffs in the editor when the agent edits
 files*) to let the SPA handle edits on its own.

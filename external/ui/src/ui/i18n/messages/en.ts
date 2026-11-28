@@ -1,5 +1,8 @@
 /** English UI strings for the FoxxyCode SPA. Keys use dot notation grouped by area. */
 export const messagesEn: Record<string, string> = {
+  "settings.userAgent.anthropic": "Anthropic/Go (default)",
+  "settings.userAgent.openai": "OpenAI/Go (default)",
+  "settings.userAgent.foxxycode": "Foxxycode/version",
   "messages.svn.card": "Subversion operation",
   "messages.svn.paths": "Paths",
   "messages.svn.target": "Target",
@@ -67,12 +70,22 @@ export const messagesEn: Record<string, string> = {
     "Sign-in is switched on but no account is configured. Run `foxxycode serve set-password` on the server.",
   "auth.signIn.crossSite": "That request did not come from this page.",
   "auth.signIn.failed": "Sign-in failed ({status}).",
+  "auth.signIn.notKept":
+    "The server accepted the sign-in, but this browser did not keep it in this frame, because the page is embedded in another site such as Telegram Web.",
+  "auth.signIn.openInTab": "Open FoxxyCode in a tab of its own",
+  "auth.signIn.telegramNotAdmin":
+    "Only the bot's admins can open FoxxyCode from Telegram.",
+  "auth.signIn.telegramRetry":
+    "Telegram's sign-in did not go through. Close the Mini App and open it again.",
+  "auth.signIn.telegramUnavailable":
+    "This server runs no Telegram bot, so the Mini App cannot open FoxxyCode here.",
   "auth.signOut.action": "Sign out",
   "auth.signOut.tooltipUser": "Sign out ({user})",
 
   "settings.save.saved": "Saved",
   "settings.schema.agent.queue_mode.label": "Queue mode",
-  "settings.schema.agent.queue_mode.desc": "What Enter does with a message written while a turn runs: steer joins the running turn at its next step, after_turn starts a prompt of its own after the answer. Tab sends the other way. Unset, the browser and the console ask on the first such message.",
+  "settings.schema.agent.queue_mode.desc":
+    "What Enter does with a message written while a turn runs: steer joins the running turn at its next step, after_turn starts a prompt of its own after the answer. Tab sends the other way. Unset, the browser and the console ask on the first such message.",
   "mcp.error.load": "Could not load the MCP servers: {message}",
   "nav.ariaLabel": "Nav",
   "nav.useNarrowSidebar": "Use narrow sidebar",
@@ -99,16 +112,21 @@ export const messagesEn: Record<string, string> = {
   "composer.queueSend": "Queue this message",
   "composer.queueLabel": "Queued messages",
   "composer.queueRemove": "Remove from the queue",
-  "composer.queueFull": "The queue is full: wait for the agent to read what is waiting.",
-  "composer.attachReadFailed": "Could not read the attached file {name}, nothing was sent ({reason}).",
+  "composer.queueFull":
+    "The queue is full: wait for the agent to read what is waiting.",
+  "composer.attachReadFailed":
+    "Could not read the attached file {name}, nothing was sent ({reason}).",
   "composer.queueModeSteer": "Steer",
   "composer.queueModeAfterTurn": "After turn",
   "composer.queueChoiceLabel": "Choose the default queue mode",
-  "composer.queueChoiceQuestion": "During a turn, how should {key} send your message?",
+  "composer.queueChoiceQuestion":
+    "During a turn, how should {key} send your message?",
   "composer.queueChoiceSteer": "Steer now",
   "composer.queueChoiceAfterTurn": "After this turn",
-  "composer.queueModeSteerTitle": "Joins the running turn at its next step. Click to send it after the answer instead.",
-  "composer.queueModeAfterTurnTitle": "Starts a prompt of its own after the answer. Click to join the running turn instead.",
+  "composer.queueModeSteerTitle":
+    "Joins the running turn at its next step. Click to send it after the answer instead.",
+  "composer.queueModeAfterTurnTitle":
+    "Starts a prompt of its own after the answer. Click to join the running turn instead.",
   "composer.queueImages.one": "{count} image attached",
   "composer.queueImages.other": "{count} images attached",
   "composer.queueImagesDropped.one":
@@ -120,7 +138,8 @@ export const messagesEn: Record<string, string> = {
     "This chat's turn is running in another FoxxyCode window, and its queue is there. Your message is back in the composer.",
   "composer.attachedFilesAriaLabel": "Attached files",
   "composer.removeAttachment": "Remove {fileName}",
-  "composer.attachUnsupportedModel": "The selected model cannot accept attachments",
+  "composer.attachUnsupportedModel":
+    "The selected model cannot accept attachments",
   "composer.attachFile": "Attach file",
   "composer.enhance": "Enhance prompt",
   "composer.enhanceFailed":
@@ -148,6 +167,15 @@ export const messagesEn: Record<string, string> = {
   "composer.composerOptions": "Composer options",
   "composer.contextUsage": "Context usage",
   "composer.send": "Send",
+  "composer.sendEdit": "Send edit",
+  "composer.editingMessage": "Editing message",
+  "composer.editingHint": "Sending rewinds the conversation to this message",
+  "composer.cancelEdit": "Cancel edit (Esc)",
+  "composer.messageEdited": "Message edited.",
+  "composer.undoEditHint":
+    "Undo restores the conversation as it was; file changes are not reverted",
+  "composer.undoEdit": "Undo",
+  "composer.undoDismiss": "Hide",
   "composer.stopGeneration": "Stop generation",
   "composer.contextTipIdle": "No context usage yet",
   "composer.contextTipMaxContext": "Max context {count}",
@@ -189,12 +217,12 @@ export const messagesEn: Record<string, string> = {
   "composer.env.groupEnvironment": "Environment",
   "composer.env.groupRemote": "Remote",
   "composer.env.localThisOrigin": "Local (this origin)",
-  "composer.env.addFormTitle": "Add a remote",
+  "composer.env.addFormTitle": "Connect to a server",
   "composer.env.namePlaceholder": "name",
   "composer.env.tokenPlaceholder": "bearer token (empty if none)",
   "composer.env.connect": "Connect",
   "composer.env.cancel": "Cancel",
-  "composer.env.addRemote": "+ Add remote…",
+  "composer.env.addRemote": "Connect to…",
 
   "composer.workspace.recent": "Recent",
   "composer.workspace.openFolder": "Open folder…",
@@ -229,8 +257,20 @@ export const messagesEn: Record<string, string> = {
   "composer.folderModal.go": "Go",
   "composer.folderModal.cannotList": "Cannot list {path}",
 
-  "env.banner.unreachable":
-    "Remote {name} is unreachable or unauthorized — check that it is running, that {cors} allows this origin, and that the token is correct.",
+  "env.banner.down":
+    "{name} does not answer. Check that it is running and that its address is right.",
+  "env.banner.unauthorizedAgent":
+    "{name} refuses the token. Enter the token its {agentToken} names for this environment.",
+  "env.banner.unauthorizedRelay":
+    "The relay {name} refuses the token. It takes its client token, {relayToken}.",
+  "env.banner.corsRelay":
+    "{name} answers, but the browser keeps the answer from this page. Add {origin} to {relayCors} on the relay.",
+  "env.banner.corsEither":
+    "{name} answers, but the browser keeps the answer from this page. Add {origin} to {relayCors} if it is a relay, or to {agentCors} if it is a foxxycode serve.",
+  "env.banner.corsRelayLoopback":
+    "{name} answers, but the browser keeps the answer from this page. Add {origin} to {relayCors} on the relay, or set {relayLoopback} to true there: this page is on a loopback address, and that admits it on any port.",
+  "env.banner.corsEitherLoopback":
+    "{name} answers, but the browser keeps the answer from this page. Add {origin} to {relayCors} if it is a relay, or to {agentCors} if it is a foxxycode serve - or set {relayLoopback} / {agentLoopback} to true: this page is on a loopback address, and that admits it on any port.",
   "env.banner.switchLocal": "Switch to Local",
   "env.error.cannotReach":
     "Cannot reach remote {host} — it may be offline or the URL is wrong, or the response was blocked by CORS (enable httpserver.cors on the remote).",
@@ -264,15 +304,15 @@ export const messagesEn: Record<string, string> = {
   "chat.heroVerb.automate": "automate",
   "chat.heroVerb.refactor": "refactor",
   "chat.heroVerb.plan": "plan",
-  "chat.subagentReadOnly.notice":
-    "Read-only transcript of subagent {name}. Prompts go to the parent chat.",
-  "chat.subagentReadOnly.noticeUnnamed":
-    "Read-only subagent transcript. Prompts go to the parent chat.",
+  "chat.subagentReadOnly.notice": "Read-only transcript of subagent {name}.",
+  "chat.subagentReadOnly.noticeUnnamed": "Read-only subagent transcript.",
   "chat.subagentReadOnly.openParent": "Open parent chat",
   "chat.subagentTitle": "Subagent {name}",
   "chat.subagentTitleUnnamed": "Subagent transcript",
   "chat.newChat": "New chat",
   "chat.chatTitleAriaLabel": "Chat title",
+  "chat.views.label": "Views of this chat",
+  "chat.views.filesTitle": "Workspace files ({key})",
   "chat.exportLabel": "Download session",
   "chat.exportPdf": "PDF document",
   "chat.exportDocx": "Word document",
@@ -306,6 +346,9 @@ export const messagesEn: Record<string, string> = {
   "sessions.searchAriaLabel": "Search history by title or first user message",
   "sessions.clearSearch": "Clear search",
   "sessions.empty": "No history yet",
+  "sessions.emptyFilteredStatus": "No chats match the selected status",
+  "sessions.statusSummary": "Status: {status}",
+  "sessions.showActive": "Show active chats",
   "sessions.loadingMore": "Loading...",
   "sessions.permissionRequired": "Permission required",
   "sessions.questionPending": "Question pending",
@@ -414,14 +457,14 @@ export const messagesEn: Record<string, string> = {
   "swarm.state.offline": "offline",
   "swarm.state.noRoute": "no route",
   "swarm.search.placeholder": "Search by task, folder, node or address",
-  "swarm.results.label": "Sessions matching the search",
+  "swarm.results.label": "Search results",
   "swarm.empty.noSwarm": "No swarm here.",
   "swarm.empty.looking": "Looking…",
-  "swarm.empty.noMatches": "No sessions match.",
+  "swarm.empty.noMatches": "Nothing matches the search.",
   "swarm.empty.noNodes": "No nodes have joined yet.",
   "swarm.error.notRelay": "This environment is not a swarm relay.",
   "swarm.error.needsToken":
-    "This relay needs a token. Add it with Connect in the environment menu.",
+    "This relay needs a token. Enter it with Connect to… in the environment menu.",
   "swarm.session.working": "working",
   "swarm.session.waiting": "waiting",
   "usage.resets": "resets {time}",
@@ -457,10 +500,60 @@ export const messagesEn: Record<string, string> = {
   "settings.themePickerLabel": "Theme",
   "settings.themePickerAriaLabel": "Theme",
   "settings.appearanceLabel": "Appearance",
+  "env.ariaLabel": "Environment: {name}",
+  "env.tooltip": "Environment: {name}",
+  "env.local": "Local",
+  "env.localThisOrigin": "Local (this origin)",
+  "env.groupEnvironment": "Environment",
+  "env.groupRemote": "Remote",
+  "env.addFormTitle": "Connect to a server",
+  "env.addRemote": "Connect to…",
+  "env.namePlaceholder": "name",
+  "env.tokenPlaceholder": "bearer token (empty if none)",
+  "env.connect": "Connect",
+  "env.cancel": "Cancel",
+  "env.enterToken": "Enter token",
+  "env.hint.down": "Does not answer.",
+  "env.hint.agentToken":
+    "Refuses the token. It takes the token of its httpserver.auth_token.",
+  "env.hint.relayToken":
+    "The relay refuses the token. It takes its client token, swarm.auth_token.",
+  "env.hint.configToken":
+    "The token of this entry in httpserver.remotes is refused.",
+  "env.hint.cors":
+    "Blocked by CORS. Allow {origin} in swarm.cors.allowed_origins (relay) or httpserver.cors.allowed_origins (foxxycode serve).",
+  "env.hint.corsLoopback":
+    "Blocked by CORS. This page is on a loopback address: set swarm.cors.allow_loopback (relay) or httpserver.cors.allow_loopback (foxxycode serve) to true, or allow {origin} exactly in allowed_origins.",
+  "env.relay": "relay",
+  "env.nodeOffline": "offline",
+  "workspace.detached": "detached",
+  "workspace.worktree": "worktree",
+  "workspace.worktreeActiveTitle": "This session works in a dedicated worktree",
+  "workspace.worktreeInactiveTitle":
+    "Open branch switches in a dedicated worktree",
+  "workspace.recent": "Recent",
+  "workspace.openFolder": "Open folder…",
+  "env.error.remoteUnreachable":
+    "Cannot reach remote {host} — it may be offline or the URL is wrong, or the response was blocked by CORS (enable httpserver.cors on the remote).",
+  "env.error.localNetwork":
+    "Network error sending the message — check that the server is running.",
+  "env.error.remoteUnauthorized":
+    "Unauthorized on remote {host} — check the bearer token for this environment.",
+  "env.error.localUnauthorized": "Unauthorized ({status}).",
+  "env.error.remoteRequestFailed":
+    "Request to remote {host} failed ({status}).",
+  "env.error.requestFailed": "Request failed ({status}).",
   "appearance.languageLabel": "Language",
   "appearance.locale.auto": "Auto",
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
+  "appearance.editsPresentation.label": "Show changes",
+  "appearance.editsPresentation.workspace": "Count above the composer",
+  "appearance.editsPresentation.card":
+    "Changed-files card below the transcript",
+  "appearance.editsStartExpanded": "Open Edits expanded",
+  "appearance.editsStartExpanded.help":
+    "Start in the larger window and show the first file’s diff. By default, file previews are folded.",
   "appearance.effects.label": "Animations and translucency",
   "appearance.effects.description":
     "Bouncing dots, shimmering titles and translucent blurred panels, in every client. In the IntelliJ panel they start switched off: every frame of them is copied into the IDE window, which slows the IDE down, especially without a GPU.",
@@ -573,7 +666,7 @@ export const messagesEn: Record<string, string> = {
   "settings.section.hooks.label": "Hooks",
   "settings.section.mcp_servers.label": "MCP servers",
   "settings.section.skills.label": "Skills",
-  "settings.section.memory.label": "Memory copilot",
+  "settings.section.memory.label": "Memory",
   "settings.section.title.label": "Session title",
   "settings.section.browser.label": "Browser",
   "settings.section.vcs.label": "Git and SVN",
@@ -605,7 +698,7 @@ export const messagesEn: Record<string, string> = {
   "settings.backToList": "Back to list",
   "settings.backToSections": "Back to sections",
   "settings.buildTagMissing":
-    "This build cannot run it: the binary was compiled without the \"{tag}\" build tag, so the tools do not exist in it and the settings below have no effect. Rebuild with that tag (for example make build TAGS=\"http ui browser\") to switch it on.",
+    'This build cannot run it: the binary was compiled without the "{tag}" build tag, so the tools do not exist in it and the settings below have no effect. Rebuild with that tag (for example make build TAGS="http ui browser") to switch it on.',
   "settings.reasoning.levelsFallback": "Reasoning levels",
   "settings.reasoning.fetch": "Fetch reasoning levels",
   "settings.reasoning.fetching": "Fetching…",
@@ -624,7 +717,8 @@ export const messagesEn: Record<string, string> = {
   "settings.add": "Add",
   "settings.showKey": "Show",
   "settings.hideKey": "Hide",
-  "settings.proxy.edit": "Set up the proxy: protocol, host, port, login and password",
+  "settings.proxy.edit":
+    "Set up the proxy: protocol, host, port, login and password",
   "settings.proxy.dialogTitle": "Proxy",
   "settings.proxy.protocol": "Protocol",
   "settings.proxy.scheme.http": "HTTP",
@@ -704,7 +798,8 @@ export const messagesEn: Record<string, string> = {
   "settings.neuralDeepAuth.connected": "Signed in to NeuralDeep ({masked}).",
   "settings.neuralDeepAuth.shadowedByKey":
     "An explicit API key is configured, so requests use it instead of this login. Clear the api_key field to use the login.",
-  "settings.neuralDeepAuth.enterCode": "Enter this one-time code on the NeuralDeep page:",
+  "settings.neuralDeepAuth.enterCode":
+    "Enter this one-time code on the NeuralDeep page:",
   "settings.neuralDeepAuth.openSignInPage": "Open sign-in page",
   "settings.neuralDeepAuth.waiting": "Waiting for confirmation…",
   "settings.neuralDeepAuth.hubClientNotice":
@@ -713,7 +808,8 @@ export const messagesEn: Record<string, string> = {
   "settings.neuralDeepAuth.signOut": "Sign Out",
   "settings.neuralDeepAuth.waitingForHub": "Waiting for NeuralDeep…",
   "settings.neuralDeepAuth.signIn": "Sign In with NeuralDeep",
-  "settings.neuralDeepAuth.enterProviderName": "Enter a provider name before signing in.",
+  "settings.neuralDeepAuth.enterProviderName":
+    "Enter a provider name before signing in.",
 
   "settings.mcp.description.start":
     "Model Context Protocol servers from three levels:",
@@ -752,15 +848,18 @@ export const messagesEn: Record<string, string> = {
   "settings.subagents.desc.start": "Definitions found in this workspace's",
   "settings.subagents.desc.and": "and",
   "settings.subagents.desc.end":
-    "travel with the checkout, so under \"ask\" each one is approved here once for this workspace; rewriting an approved file asks again. Your own files under the FoxxyCode home are never gated.",
+    'travel with the checkout, so under "ask" each one is approved here once for this workspace; rewriting an approved file asks again. Your own files under the FoxxyCode home are never gated.',
   "settings.subagents.policyAppliesAfterSave":
     "The policy above applies once you save; approving a single definition takes effect at once.",
   "settings.subagents.workspace": "Approvals are recorded for",
   "settings.subagents.loading": "Loading definitions…",
-  "settings.subagents.empty": "No subagent definitions are visible from this workspace.",
+  "settings.subagents.empty":
+    "No subagent definitions are visible from this workspace.",
   "settings.subagents.error.load": "Could not load the subagent catalog.",
-  "settings.subagents.pendingHint.one": "{count} definition is waiting for your approval.",
-  "settings.subagents.pendingHint.other": "{count} definitions are waiting for your approval.",
+  "settings.subagents.pendingHint.one":
+    "{count} definition is waiting for your approval.",
+  "settings.subagents.pendingHint.other":
+    "{count} definitions are waiting for your approval.",
   "settings.subagents.descriptionWithheld":
     "Description withheld until you approve this file.",
   "settings.subagents.scope.builtin": "built in",
@@ -768,10 +867,13 @@ export const messagesEn: Record<string, string> = {
   "settings.subagents.scope.project": "from the project",
   "settings.subagents.badge.hidden": "hidden",
   "settings.subagents.badge.needsApproval": "needs approval",
-  "settings.subagents.trust.approveTitle": 'Approve spawning "{name}" in this workspace',
-  "settings.subagents.trust.approvedTitle": "Approved for this workspace (digest {digest})",
+  "settings.subagents.trust.approveTitle":
+    'Approve spawning "{name}" in this workspace',
+  "settings.subagents.trust.approvedTitle":
+    "Approved for this workspace (digest {digest})",
   "settings.subagents.trust.approveAria": "Approve subagent {name}",
-  "settings.subagents.trust.withdrawAria": "Withdraw approval of subagent {name}",
+  "settings.subagents.trust.withdrawAria":
+    "Withdraw approval of subagent {name}",
   "settings.subagents.trust.note.declaredBy": "Declared by",
   "settings.subagents.trust.note.travels":
     ", which travels with the checkout. Approving binds to the file as it stands now:",
@@ -782,9 +884,11 @@ export const messagesEn: Record<string, string> = {
   "settings.subagents.fact.mode": "mode",
   "settings.subagents.fact.modeInherits": "the parent's mode",
   "settings.subagents.fact.permissions": "permissions",
-  "settings.subagents.fact.permissionsInherits": "inherited, never wider than the parent",
+  "settings.subagents.fact.permissionsInherits":
+    "inherited, never wider than the parent",
   "settings.subagents.fact.tools": "tools",
-  "settings.subagents.fact.toolsAll": "everything the spawning session can call",
+  "settings.subagents.fact.toolsAll":
+    "everything the spawning session can call",
   "settings.subagents.fact.denies": "denies",
   "settings.subagents.fact.timeout": "timeout",
   "settings.subagents.fact.timeoutDefault": "the configured default",
@@ -795,9 +899,11 @@ export const messagesEn: Record<string, string> = {
   "settings.subagents.fact.role": "instructions",
   "settings.subagents.fact.digest": "digest",
   "settings.mcp.trust.option.ask": "Ask — approve each project server once",
-  "settings.mcp.trust.option.allow": "Allow — start project servers automatically",
+  "settings.mcp.trust.option.allow":
+    "Allow — start project servers automatically",
   "settings.mcp.trust.option.deny": "Deny — never load project servers",
-  "settings.mcp.trust.approveTitle": 'Approve running "{target}" in this workspace',
+  "settings.mcp.trust.approveTitle":
+    'Approve running "{target}" in this workspace',
   "settings.mcp.trust.approvedTitle":
     "Approved for this workspace ({digest}) — click to withdraw",
   "settings.mcp.trust.approveAria": "Approve MCP server {name}",
@@ -817,6 +923,7 @@ export const messagesEn: Record<string, string> = {
   "settings.mcp.trust.fact.contacts": "contacts",
   "settings.mcp.trust.fact.env": "env",
   "settings.mcp.trust.fact.headers": "headers",
+  "settings.mcp.trust.fact.reads": "reads",
   "settings.mcp.trust.fact.tls": "tls",
   "settings.mcp.trust.factValue.insecure": "certificate verification disabled",
   "settings.mcp.insecureTls.label": "Ignore SSL certificate errors",
@@ -824,7 +931,8 @@ export const messagesEn: Record<string, string> = {
     "Connect without verifying this server's TLS certificate, so a self-signed or expired certificate works. Removes the protection against a man in the middle; use only on trusted networks.",
   "settings.mcp.error.insecureToggle":
     "Couldn't change SSL verification for MCP server {name}.",
-  "settings.mcp.error.projectTrust": "Failed to change the project trust policy.",
+  "settings.mcp.error.projectTrust":
+    "Failed to change the project trust policy.",
   "settings.mcp.error.trust": "Couldn't approve MCP server {name}.",
   "settings.mcp.error.untrust":
     "Couldn't withdraw the approval of MCP server {name}.",
@@ -973,6 +1081,29 @@ export const messagesEn: Record<string, string> = {
   "scheduler.empty": "No jobs yet",
   "scheduler.loading": "Loading…",
   "scheduler.paused": "paused",
+  "scheduler.group.user": "Global",
+  "scheduler.group.userEmpty": "No global jobs",
+  "scheduler.group.thisProject": "This project · {name}",
+  "scheduler.group.project": "Project · {name}",
+  "scheduler.trust.trusted": "Approved",
+  "scheduler.trust.needsApproval": "needs approval",
+  "scheduler.trust.denied": "denied",
+  "scheduler.trust.conflict": "id conflict",
+  "scheduler.trust.invalid": "invalid",
+  "scheduler.trust.review": "Review and approve",
+  "scheduler.trust.reviewAria": "Review and approve project job {jobId}",
+  "scheduler.trust.approveTitle": "Approve this job for this workspace",
+  "scheduler.trust.withdrawTitle": "Withdraw the approval",
+  "scheduler.trust.from": "Project job from {workspace}",
+  "scheduler.trust.reviewNote":
+    "It came with the repository and runs an agent with your permissions on a timer. Approving trusts exactly the file below; any later change needs approving again.",
+  "scheduler.field.scope": "Where the job lives",
+  "scheduler.field.scopeHelp":
+    "Global jobs live in your FoxxyCode home. A project job is saved in the repository (.foxxycode/scheduler) and travels with it; it is approved for you, others approve it themselves.",
+  "scheduler.field.scopeNoSession":
+    "Open a chat in a project to create a project job there.",
+  "scheduler.scope.user": "Global",
+  "scheduler.scope.project": "This project ({name})",
   "scheduler.noDescription": "—",
   "scheduler.noNextRun": "—",
   "scheduler.nextRunFormat": "{datetime} (UTC)",
@@ -992,7 +1123,7 @@ export const messagesEn: Record<string, string> = {
   "scheduler.field.schedulePlaceholder": "0 * * * *",
   "scheduler.field.cwd": "cwd (optional)",
   "scheduler.field.cwdHelp":
-    "Defaults to the agent working directory for this instance.",
+    "Defaults to the agent working directory for this instance; a project job's cwd is relative to its workspace.",
   "scheduler.field.mode": "mode",
   "scheduler.mode.agent": "agent",
   "scheduler.mode.plan": "plan",
@@ -1064,6 +1195,7 @@ export const messagesEn: Record<string, string> = {
   "tool.name.list_dir": "browsing a directory",
   "tool.name.mkdir": "creating a directory",
   "tool.name.touch": "creating a file",
+  "tool.name.worktree_create": "creating a worktree",
   "tool.name.mv": "moving a path",
   "tool.name.rm": "removing a path",
   "tool.name.rmdir": "removing a directory",
@@ -1126,16 +1258,31 @@ export const messagesEn: Record<string, string> = {
   "messages.browserShotCollapse": "Shrink screenshot",
   "messages.browserConsole": "Console output",
   "messages.browser.navigate": "Open page",
+  "messages.browser.navigate_back": "Go back",
+  "messages.browser.navigate_forward": "Go forward",
   "messages.browser.evaluate": "Execute code",
   "messages.browser.screenshot": "Take screenshot",
   "messages.browser.screenshot_done": "Screenshot taken",
   "messages.browser.click": "Click element",
   "messages.browser.fill": "Fill field",
+  "messages.browser.fill_form": "Fill form",
+  "messages.browser.press_key": "Press key",
+  "messages.browser.select_option": "Select option",
   "messages.browser.hover": "Hover over element",
+  "messages.browser.drag": "Drag element",
+  "messages.browser.upload_file": "Attach file",
+  "messages.browser.wait_for": "Wait for page state",
+  "messages.browser.handle_dialog": "Handle dialog",
+  "messages.browser.tabs": "Manage tabs",
+  "messages.browser.resize": "Resize viewport",
   "messages.browser.scroll": "Scroll page",
   "messages.browser.scroll_to": "Scroll to element",
   "messages.browser.read_page": "Read page",
+  "messages.browser.find": "Find elements",
   "messages.browser.page_log": "Page log",
+  "messages.browser.network": "Inspect network",
+  "messages.browser.route": "Control network",
+  "messages.browser.storage_set": "Write storage",
   "messages.browser.inspect": "Inspect page",
   "messages.browser.inspect_storage": "Inspect storage",
   "messages.browser.inspect_timing": "Inspect page load",
@@ -1146,6 +1293,7 @@ export const messagesEn: Record<string, string> = {
   "messages.browser.selector": "Element selector",
   "messages.browser.inputText": "Input text",
   "messages.browser.arguments": "Arguments",
+  "messages.browser.files": "Files",
   "messages.browser.property": "Property",
   "messages.browser.value": "Value",
   "messages.browser.error": "Error",
@@ -1181,6 +1329,9 @@ export const messagesEn: Record<string, string> = {
   "messages.preparingResponse": "Preparing response",
   "messages.attachedFiles": "Attached files",
   "messages.editMessage": "Edit message",
+  "messages.undoEdit": "Undo edit",
+  "messages.undoEditTitle":
+    "Restore the conversation as it was before this edit. File changes are not reverted.",
   "messages.diffView": "Diff view",
   "messages.patchedFile": "Patched file",
   "messages.compactionLabel": "context compacted",
@@ -1237,8 +1388,10 @@ export const messagesEn: Record<string, string> = {
   "prompts.noAnswer": "(no answer)",
   "prompts.skip": "Skip",
   "prompts.continue": "Continue",
-  "prompts.questionInactive": "This question is no longer active. Send a new message to continue.",
-  "prompts.answerSubmitFailed": "Could not send the answer. Your selection is saved; try again.",
+  "prompts.questionInactive":
+    "This question is no longer active. Send a new message to continue.",
+  "prompts.answerSubmitFailed":
+    "Could not send the answer. Your selection is saved; try again.",
   "prompts.otherPlaceholder": "Other…",
   "prompts.otherAriaLabel": "Other, type your answer",
   "prompts.optionsAriaLabel": "Options {index}",
@@ -1334,6 +1487,7 @@ export const messagesEn: Record<string, string> = {
   "app.chatBusyReattached":
     "This chat is still working on the previous request — reopening it. Your message is back in the composer; send it when the turn finishes.",
   "app.stopFailed": "Could not stop generation. Try again.",
+  "app.undoEditFailed": "Could not undo the edit: {error}",
   "app.emptyResponseBody": "Empty response body",
   "app.requestFailed": "Request failed",
   "app.requestFailedWithStatus": "Request failed ({status})",
@@ -1348,8 +1502,6 @@ export const messagesEn: Record<string, string> = {
   "messages.subagentApproval.approve": "Approve",
   "messages.subagentApproval.openSettings": "Open Subagents settings",
   "messages.toolSubagentOpenTranscript": "Open subagent transcript",
-  "messages.toolBgTaskOpen": "Open in Tasks",
-  "messages.toolBgTaskStop": "Stop",
   "tasks.badge.agent": "agent",
   "tasks.agentHeading": "Subagent",
   "tasks.openTranscript": "Show transcript",
@@ -1361,7 +1513,8 @@ export const messagesEn: Record<string, string> = {
     "No background tasks in this chat yet. The agent starts one when a command is slow enough to be worth running detached.",
   "tasks.sectionFinished": "Finished {count}",
   "tasks.clearFinished": "Clear",
-  "tasks.olderOnDisk": "{count} older tasks are kept on disk and not listed here",
+  "tasks.olderOnDisk":
+    "{count} older tasks are kept on disk and not listed here",
   "tasks.backToList": "← Back to tasks",
   "tasks.stopTitle": "Stop task",
   "tasks.stopAriaLabel": "Stop {label}",
@@ -1389,7 +1542,8 @@ export const messagesEn: Record<string, string> = {
   "tasks.chip.awaiting.one": "{count} subagent needs your answer",
   "tasks.chip.awaiting.other": "{count} subagents need your answer",
   "tasks.permission.head": "A detached subagent is waiting for your approval:",
-  "tasks.permission.headNamed": "The subagent \"{name}\" is waiting for your approval:",
+  "tasks.permission.headNamed":
+    'The subagent "{name}" is waiting for your approval:',
   "tasks.chip.ariaLabel": "Open background tasks: {label}",
   "sessions.manage.archive.label": "Archive",
   "sessions.manage.archive.exclude": "Working list",
@@ -1505,7 +1659,7 @@ export const messagesEn: Record<string, string> = {
   // Settings -> Subagents: the definition catalog
   "subagents.catalog.legend": "Definitions",
   "subagents.catalog.description":
-    'Every definition a session in this workspace can spawn: built-ins, your files under ~/.foxxycode/agents, and project files under .foxxycode/agents or .claude/agents. Under "ask", approve a project file for this workspace here or with foxxycode agents trust <name>.',
+    'Every definition a session in this workspace can spawn: the built-ins, your own files under ~/.agents/agents and ~/.foxxycode/agents, and the .agents/agents and .foxxycode/agents files that came with the checkout. Under "ask" a project file runs only once it is approved for this workspace: with its shield here, or with foxxycode agents trust <name> on the machine running foxxycode. Rewriting an approved file asks again.',
   "subagents.catalog.workspace": "Workspace",
   "subagents.catalog.loading": "Loading definitions…",
   "subagents.catalog.empty":
@@ -1519,7 +1673,7 @@ export const messagesEn: Record<string, string> = {
   "subagents.badge.hidden": "hidden",
   "subagents.badge.needsApproval": "needs approval",
   "subagents.badge.needsApprovalTitle":
-    "Spawning it is refused until it is approved for this workspace: foxxycode agents trust {name}",
+    "Spawning it is refused until it is approved for this workspace: the shield, or foxxycode agents trust {name}",
   "subagents.fact.file": "file",
   "subagents.fact.model": "model",
   "subagents.fact.modelInherits": "the parent's model",
@@ -1551,7 +1705,8 @@ export const messagesEn: Record<string, string> = {
   "scheduler.runs": "Runs",
   "scheduler.openRuns": "Open the runs of {jobId}",
   "scheduler.runsTitle": "Runs of {jobId}",
-  "scheduler.runsEmpty": "No runs yet. Run the job now or wait for its schedule.",
+  "scheduler.runsEmpty":
+    "No runs yet. Run the job now or wait for its schedule.",
   "scheduler.runsJobHeading": "Job",
   "scheduler.lastRun.running": "Running",
   "scheduler.field.agent": "agent (optional)",
@@ -1565,6 +1720,94 @@ export const messagesEn: Record<string, string> = {
   "scheduler.permission.acceptEdits": "accept_edits",
   "scheduler.permission.ask": "ask",
   "scheduler.permission.bypass": "bypass",
+
+  "changes.offline": "FoxxyCode is not reachable",
+  "changes.invalidResponse": "Could not read the server response.",
+  "changes.skipped.one": "{count} new file is not shown.",
+  "changes.skipped.other": "{count} new files are not shown.",
+  "changes.discardFileTitle": "Put {name} back as it is in the last commit",
+  "changes.discardFileConfirm": "Discard the changes to {name}?",
+  "changes.discardRestoreMessage":
+    "The file goes back to its last committed content. This cannot be undone.",
+  "changes.discardDeleteMessage":
+    "The file is new since the last commit, so it is deleted. This cannot be undone.",
+  "changes.discardAll": "Discard all",
+  "changes.discardAllTitle":
+    "Put every uncommitted change back as it is in the last commit",
+  "changes.discardAllConfirm": "Discard every uncommitted change?",
+  "changes.discardAllMessage":
+    "Changed files go back to their base version and new files are deleted. Ignored files stay. This cannot be undone.",
+  "changes.discardYes": "Discard",
+  "changes.discardFailed": "Could not discard: {message}",
+  "workspaceBar.editsLabel.one": "Show the edits: {count} file changed",
+  "workspaceBar.editsLabel.other": "Show the edits: {count} files changed",
+  "workspaceBar.label": "Where this chat works",
+  "workspaceBar.branchTitle": "Branch {branch}",
+  "workspaceBar.worktreeTitle": "Worktree {path} on branch {branch}",
+  "files.title": "Files",
+  "files.workspace": "Workspace {path}",
+  "files.openFiles": "Open files",
+  "files.closeTab": "Close {name}",
+  "files.empty.title": "Open files appear here",
+  "files.empty.hint":
+    "Pick a file in the tree, or click a file path in the conversation.",
+  "files.showTree": "Show the file tree",
+  "files.hideTree": "Hide the file tree",
+  "files.expand": "Expand the window",
+  "files.restore": "Restore the window",
+  "files.more": "More actions",
+  "files.copyPath": "Copy path",
+  "files.searching": "Searching…",
+  "files.noMatches": "No file matches",
+  "files.link": "A link: it is not previewed",
+  "files.close": "Close files",
+  "files.search": "Filter files",
+  "files.hidden": "Show hidden files",
+  "files.moreEntries": "Load more files",
+  "files.reload": "Reload",
+  "files.download": "Download",
+  "files.loading": "Loading…",
+  "files.changed": "This file changed. The preview has been refreshed.",
+  "files.binary": "Preview is unavailable. You can download this file.",
+  "files.pdfDownload": "Download this PDF to open it in your PDF viewer.",
+  "files.wrap": "Wrap lines",
+  "files.imageUnavailable":
+    "Image preview is unavailable or exceeds 20 MB. Download it to view the original.",
+  "files.actualSize": "Actual size",
+  "files.fit": "Fit image",
+  "changes.binary": "binary",
+  "changes.binaryBody": "Binary file: no line diff to show.",
+  "changes.truncated": "shortened",
+  "changes.empty": "No uncommitted changes in this folder.",
+  "changes.status.added": "added",
+  "changes.status.modified": "modified",
+  "changes.status.deleted": "deleted",
+  "changes.card.fileCount.one": "{count} file changed",
+  "changes.card.fileCount.other": "{count} files changed",
+  "changes.card.review": "Review",
+  "changes.card.more": "Show {count} more",
+  "changes.review.accept": "Accept",
+  "changes.review.acceptTitle": "Mark this version of the file as reviewed",
+  "changes.review.accepted": "Accepted",
+  "changes.review.reject": "Reject",
+  "changes.review.rejectAddedTitle": "Discard new file {name}",
+  "changes.viewer.title": "Edits",
+  "changes.viewer.close": "Close the edits window",
+  "changes.viewer.expandAll": "Expand all diffs",
+  "changes.viewer.collapseAll": "Collapse all diffs",
+  "changes.viewer.split": "Side by side",
+  "changes.viewer.showFiles": "Show the changed files",
+  "changes.viewer.hideFiles": "Hide the changed files",
+  "changes.viewer.files": "Changed files",
+  "changes.viewer.filterFiles": "Filter changed files",
+  "changes.viewer.copyPath": "Copy path",
+  "changes.viewer.copied": "Path copied",
+  "changes.viewer.fileActions": "File actions for {name}",
+  "changes.viewer.openInIde": "Open in IDE",
+  "changes.viewer.loadingFile": "Loading the diff...",
+  "changes.viewer.noMatches": "No file matches",
+  "changes.viewer.noVcs": "Edits requires a Git or Subversion working copy.",
+
   "tasks.tag.shell": "shell",
   "tasks.tag.agent": "agent",
   "tasks.tag.memory": "memory",
@@ -1596,7 +1839,8 @@ export const messagesEn: Record<string, string> = {
   "composer.mentionSchemeAgent": "Hand the work to a subagent",
   "composer.mentionMore": "{shown} of {total}, type to narrow",
   "nav.docs": "Docs",
-  "composer.docsCommand": "Open the built-in documentation: /docs [page or words]",
+  "composer.docsCommand":
+    "Open the built-in documentation: /docs [page or words]",
   "composer.mentionKindDoc": "docs",
   "composer.mentionSchemeFoxxyCode": "A page of FoxxyCode's documentation",
   "tool.name.foxxycode_docs_search": "searching the documentation",
@@ -1604,7 +1848,8 @@ export const messagesEn: Record<string, string> = {
   "docs.close": "Close the documentation (F1)",
   "docs.anchor.label": "Link to the section {heading}",
   "docs.site.label": "GitHub Pages",
-  "docs.site.title": "The same page on the public site, to share with someone who has no FoxxyCode",
+  "docs.site.title":
+    "The same page on the public site, to share with someone who has no FoxxyCode",
   "docs.lightbox.label": "Image",
   "docs.lightbox.zoomIn": "Zoom in (+)",
   "docs.lightbox.zoomOut": "Zoom out (-)",
@@ -1623,13 +1868,16 @@ export const messagesEn: Record<string, string> = {
   "docs.pager.prev": "Previous",
   "docs.pager.next": "Next",
   "docs.ask.page": "Ask the agent",
-  "docs.ask.pageTitle": "Start a chat with this page, or the section being read, attached",
+  "docs.ask.pageTitle":
+    "Start a chat with this page, or the section being read, attached",
   "docs.ask.selection": "Ask about the selection",
-  "docs.ask.selectionTitle": "Start a chat with the selected text quoted and its section attached",
+  "docs.ask.selectionTitle":
+    "Start a chat with the selected text quoted and its section attached",
   "status.docsSearch": "Searching the documentation",
   "status.docsRead": "Reading the documentation",
   "composer.permission": "Permissions",
-  "composer.permissionTitle": "When tools ask for approval in this session (the configuration's mode: {configured})",
+  "composer.permissionTitle":
+    "When tools ask for approval in this session (the configuration's mode: {configured})",
   "composer.permissionAsk": "Ask first",
   "composer.permissionAcceptEdits": "Accept edits",
   "composer.permissionBypass": "Bypass",
@@ -1672,6 +1920,8 @@ export const messagesEn: Record<string, string> = {
   "status.mcp": "Calling {tool} on the MCP server {server}",
   "sessions.backgroundRunning": "Background tasks running",
   "messages.openAttachmentImage": "Open {fileName} enlarged",
+  "messages.toolImages": "Pictures the call showed the model",
+  "messages.openToolImage": "Open {fileName} enlarged",
   "settings.fieldHint.aria": "About {label}",
   "settings.fieldHint.ariaGeneric": "About this field",
   "settings.section.scheduler.label": "Scheduler",
@@ -1679,14 +1929,15 @@ export const messagesEn: Record<string, string> = {
   "settings.section.logger.label": "Logger",
   "settings.section.logger.desc": "Level, outputs, rotation",
   "settings.section.gateways.label": "Gateways",
-  "settings.section.gateways.desc": "Telegram bot",
+  "settings.section.gateways.desc": "Telegram and Pachca bots",
   "settings.group.agent.turn": "Model and turns",
   "settings.group.agent.retries": "Retries",
   "settings.group.agent.timeouts": "Stream timeouts",
   "settings.group.agent.loop": "Loop guard",
   "settings.group.agent.limits": "Usage limits",
   "settings.group.hooks.main": "Hook settings",
-  "settings.group.hooks.mainDesc": "How hooks run: whether files that came with the checkout may run, how long one hook process may take when its definition gives no timeout, how many times a Stop hook may send the agent back to work, and how much text one hook may hand over.",
+  "settings.group.hooks.mainDesc":
+    "How hooks run: whether files that came with the checkout may run, how long one hook process may take when its definition gives no timeout, how many times a Stop hook may send the agent back to work, and how much text one hook may hand over.",
   "settings.group.compaction.summary": "Summarization",
   "settings.group.tools.permissions": "Permissions",
   "settings.group.memory.model": "Model and storage",
@@ -1696,7 +1947,8 @@ export const messagesEn: Record<string, string> = {
   "settings.group.scheduler.jobs": "Jobs",
   "settings.group.logger.main": "Logger settings",
   "settings.group.sessions.storage": "Storage",
-  "settings.group.sessions.storageDesc": "Where session bundles are stored on the machine running foxxycode.",
+  "settings.group.sessions.storageDesc":
+    "Where session bundles are stored on the machine running foxxycode.",
   "settings.array.backTo": "Back to {list}",
   "settings.item.providers": "Provider settings",
   "settings.item.models": "Model settings",
@@ -1705,34 +1957,45 @@ export const messagesEn: Record<string, string> = {
   "settings.contextWindow.fetch": "Fetch the context window from the provider",
   "settings.contextWindow.reported": "{tokens}, reported by {provider}",
   "settings.contextWindow.default": "{tokens}, the default",
-  "settings.contextWindow.notReported": "{provider} does not report a context window for {id}.",
-  "settings.contextWindow.fetchError": "Couldn't fetch the context window: {error}",
+  "settings.contextWindow.notReported":
+    "{provider} does not report a context window for {id}.",
+  "settings.contextWindow.fetchError":
+    "Couldn't fetch the context window: {error}",
   "settings.providers.group.main": "Provider settings",
   "settings.providers.group.advanced": "Advanced settings",
   "settings.models.group.model": "Model",
   "settings.models.group.generation": "Generation",
   "settings.models.group.reasoning": "Reasoning",
   "settings.providerModels.legend": "Models",
-  "settings.providerModels.needsNameAndType": "Give the provider an id and pick its type to list its models.",
+  "settings.providerModels.needsNameAndType":
+    "Give the provider an id and pick its type to list its models.",
   "settings.providerModels.none": "The provider returned no models.",
   "settings.providerModels.fetchError": "Couldn't fetch models: {error}",
   "settings.providerModels.filterPlaceholder": "Filter models…",
   "settings.providerModels.noMatch": "No model matches the filter.",
   "settings.providerModels.addModel": "Add {id} to Logical models",
-  "settings.providerModels.notAdvertised": "{id} is not advertised by the provider anymore",
+  "settings.providerModels.notAdvertised":
+    "{id} is not advertised by the provider anymore",
   "settings.providerModels.removeModel": "Remove {id} from Logical models",
-  "settings.providerModels.contextWindow.one": "Context window of {tokens} token",
-  "settings.providerModels.contextWindow.other": "Context window of {tokens} tokens",
-  "settings.codexAuth.cliLoginOtherRow": "The Codex CLI login on this server is used by the row {row}. Sign in to give this row an account of its own.",
-  "neuralDeepApiBase.description": "NeuralDeep runs the same API at two deployments: api.neuraldeep.ru serves Russia, api.neuraldeep.tech is the mirror for everywhere else. The choice also decides which hub the sign-in below talks to. The model list below is fetched with the row as it stands in the form.",
-  "settings.neuralDeepAuth.shadowedByEnv": "The {env} environment variable is set on the FoxxyCode server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
+  "settings.providerModels.contextWindow.one":
+    "Context window of {tokens} token",
+  "settings.providerModels.contextWindow.other":
+    "Context window of {tokens} tokens",
+  "settings.codexAuth.cliLoginOtherRow":
+    "The Codex CLI login on this server is used by the row {row}. Sign in to give this row an account of its own.",
+  "neuralDeepApiBase.description":
+    "NeuralDeep runs the same API at two deployments: api.neuraldeep.ru serves Russia, api.neuraldeep.tech is the mirror for everywhere else. The choice also decides which hub the sign-in below talks to. The model list below is fetched with the row as it stands in the form.",
+  "settings.neuralDeepAuth.shadowedByEnv":
+    "The {env} environment variable is set on the FoxxyCode server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
   "subagents.settings.legend": "Subagent settings",
-  "subagents.settings.description": "The rules of the delegation pool: whether definitions that came with the checkout may run, how many runs go at once, how deep spawning nests, and how much time and how many rounds one run gets when its definition and the call leave them out.",
+  "subagents.settings.description":
+    "The rules of the delegation pool: whether definitions that came with the checkout may run, how many runs go at once, how deep spawning nests, and how much time and how many rounds one run gets when its definition and the call leave them out.",
   "subagents.catalog.showDeclared": "Show declared bounds",
   "subagents.catalog.hideDeclared": "Hide declared bounds",
   "sessions.manage.legend": "Session management",
   "sessions.archiveFailed": "The conversation was not archived",
-  "sessions.unarchiveFailed": "The conversation was not taken out of the archive",
+  "sessions.unarchiveFailed":
+    "The conversation was not taken out of the archive",
   "chat.transcriptEarlier.show": "Show earlier messages",
   "chat.transcriptEarlier.loading": "Loading earlier messages…",
   "chat.transcriptEarlier.failed": "Earlier messages did not load.",
@@ -1768,12 +2031,14 @@ export const messagesEn: Record<string, string> = {
   "structuredTool.noTasks": "No background tasks",
   "structuredTool.noLeftovers": "No processes left over from an earlier run",
   "structuredTool.stillRunning": "Still running after a {seconds}s wait",
-  "structuredTool.earlierDropped": "Earlier output was dropped; the full log is in the session bundle",
+  "structuredTool.earlierDropped":
+    "Earlier output was dropped; the full log is in the session bundle",
   "structuredTool.noOutput": "No output yet",
   "structuredTool.stops": "Stops",
   "structuredTool.stopsAfter": "{seconds}s after it started",
   "structuredTool.stopsManually": "when it is stopped",
-  "structuredTool.alreadyRunning": "The server for this folder was already running",
+  "structuredTool.alreadyRunning":
+    "The server for this folder was already running",
   "structuredTool.noDocsHits": "No section matches",
   "structuredTool.docsContents": "Documentation contents",
   "structuredTool.docsLines": "lines {from}-{to} of {total}",
@@ -1796,9 +2061,316 @@ export const messagesEn: Record<string, string> = {
   "structuredTool.emptyDirectory": "Empty folder",
   "structuredTool.kindFile": "file",
   "structuredTool.kindDir": "folder",
-  "skills.install.cliHint": "You can also install skills via npx skills or npx skillsbd - they land in ~/.agents/skills/ and are picked up automatically.",
+  "skills.install.cliHint":
+    "You can also install skills via npx skills or npx skillsbd - they land in ~/.agents/skills/ and are picked up automatically.",
   "skills.switch.enabledTitle": "Enabled - click to disable",
   "skills.switch.disabledTitle": "Disabled - click to enable",
   "skills.switch.disableAria": "Disable {name}",
   "skills.switch.enableAria": "Enable {name}",
+
+  "settings.map.namePlaceholder": "Name",
+  "settings.map.valuePlaceholder": "Value",
+  "settings.map.nameAria": "{label} {n}: name",
+  "settings.map.valueAria": "{label} {n}: value",
+  "settings.schema.tools.http_request.label": "HTTP requests",
+  "settings.schema.tools.http_request.desc":
+    "Policy of the http_request tool, the agent's curl: where it goes without asking and the headers every request sends. Under ask and accept_edits a request asks unless its destination is allowed here or was approved in the session; bypass never asks.",
+  "settings.schema.tools.http_request.allowlist.label": "Allowlist",
+  "settings.schema.tools.http_request.allowlist.desc":
+    'Destinations reached without asking: a host (api.github.com), *.example.com, an origin (http://localhost:8080) or an address prefix (https://api.example.com/v1/); "*" allows all. Covers uploads and an unchecked certificate; a proxy needs its own entry, and a saved response follows the write policy.',
+  "settings.schema.tools.http_request.default_headers.label": "Default headers",
+  "settings.schema.tools.http_request.default_headers.desc":
+    "Headers every request sends unless the call names them itself, such as a browser User-Agent for a site that turns tools away. A call's own headers win, and an empty value leaves a header out. They go to every destination, so keep credentials out unless that is the intent; Host, Content-Type, Content-Length, Transfer-Encoding, the hop-by-hop headers and Proxy-Authorization are refused, and webfetch and the model providers never send these.",
+  "settings.schema.memory.max_note_chars.label": "Note size cap (characters)",
+  "settings.schema.memory.max_note_chars.desc":
+    "Longest body one saved note may have, in characters; 0 means no cap (default 900).",
+  "settings.section.swarm.label": "Swarm relay",
+  "settings.section.swarm.desc": "Address, tokens, CORS, nodes",
+  "settings.secret.keep": "Set. Leave empty to keep it",
+  "settings.secret.unset": "Not set",
+  "settings.secret.listSet.one":
+    "{count} is set and not shown. Values entered here replace it.",
+  "settings.secret.listSet.other":
+    "{count} are set and not shown. Values entered here replace them all.",
+  "settings.schema.swarm.label": "Swarm relay",
+  "settings.schema.swarm.desc":
+    "This relay's deployment: its name and address, the tokens of its clients and nodes, CORS for pages served elsewhere, the nodes it dials itself and the relays it joins. A save rebuilds the relay; a new address takes a restart.",
+  "settings.schema.swarm.name.label": "Name",
+  "settings.schema.swarm.name.desc":
+    "The relay's name on the map and in /swarm/info.",
+  "settings.schema.swarm.host.label": "Listen host",
+  "settings.schema.swarm.host.desc":
+    "Address to bind. 0.0.0.0 listens on every interface. Takes effect on a restart.",
+  "settings.schema.swarm.port.label": "Listen port",
+  "settings.schema.swarm.port.desc": "Port to bind. Takes effect on a restart.",
+  "settings.schema.swarm.auth_token.label": "Client token",
+  "settings.schema.swarm.auth_token.desc":
+    "Bearer token a client presents to use this relay, and every node behind it. A new one signs out every client, this page included: enter it again with Connect to… in the environment menu.",
+  "settings.schema.swarm.pairing_tokens.label": "Pairing tokens",
+  "settings.schema.swarm.pairing_tokens.desc":
+    "Tokens a node presents to join this relay. The list is not shown; tokens entered here replace the ones set.",
+  "settings.schema.swarm.cors.label": "CORS",
+  "settings.schema.swarm.cors.desc":
+    "Pages served from another origin, such as a laptop's foxxycode serve, that may call this relay from the browser.",
+  "settings.schema.swarm.cors.enable.label": "Enable CORS",
+  "settings.schema.swarm.cors.enable.desc":
+    "Answer cross-origin requests from the origins below.",
+  "settings.schema.swarm.cors.allow_loopback.label": "Allow loopback origins",
+  "settings.schema.swarm.cors.allow_loopback.desc":
+    "Also admit any page from the browser's own machine - localhost, *.localhost, 127.0.0.0/8 or [::1] on any port - such as a laptop's foxxycode serve, whatever port it took. The client token still applies.",
+  "settings.schema.swarm.cors.allowed_origins.label": "Allowed origins",
+  "settings.schema.swarm.cors.allowed_origins.desc":
+    "Exact origins, for example http://localhost:12345, or * for any.",
+  "settings.schema.swarm.tls.label": "TLS",
+  "settings.schema.swarm.tls.desc":
+    "Certificate and key the relay serves HTTPS with. Both or neither.",
+  "settings.schema.swarm.tls.cert_file.label": "Certificate file",
+  "settings.schema.swarm.tls.cert_file.desc": "PEM certificate chain.",
+  "settings.schema.swarm.tls.key_file.label": "Key file",
+  "settings.schema.swarm.tls.key_file.desc": "PEM private key.",
+  "settings.schema.swarm.lease_ttl_seconds.label": "Lease TTL (seconds)",
+  "settings.schema.swarm.lease_ttl_seconds.desc":
+    "How long a registration lasts without a refresh; nodes refresh at a third of it.",
+  "settings.schema.swarm.fanout_timeout_seconds.label":
+    "Fan-out timeout (seconds)",
+  "settings.schema.swarm.fanout_timeout_seconds.desc":
+    "How long the aggregated session list and the topology wait for a node.",
+  "settings.schema.swarm.upstreams.label": "Upstreams",
+  "settings.schema.swarm.upstreams.desc":
+    "Nodes this relay dials itself, pinned on the map whether or not they check in.",
+  "settings.schema.swarm.upstreams.name.label": "Name",
+  "settings.schema.swarm.upstreams.name.desc":
+    "Name the node is mounted under: /swarm/nodes/<name>.",
+  "settings.schema.swarm.upstreams.url.label": "URL",
+  "settings.schema.swarm.upstreams.url.desc":
+    "Address the relay dials the node at.",
+  "settings.schema.swarm.upstreams.kind.label": "Kind",
+  "settings.schema.swarm.upstreams.kind.desc":
+    "agent, or relay for a relay chained under this one.",
+  "settings.schema.swarm.upstreams.token.label": "Token",
+  "settings.schema.swarm.upstreams.token.desc":
+    "The node's own bearer token, which the relay presents when it proxies.",
+  "settings.schema.swarm.upstreams.dial.label": "Dialling",
+  "settings.schema.swarm.upstreams.dial.desc":
+    "How the relay reaches the node: an outbound proxy and the certificate check.",
+  "settings.schema.swarm.upstreams.dial.proxy.label": "Proxy",
+  "settings.schema.swarm.upstreams.dial.proxy.desc":
+    "http, https, socks5 or socks5h proxy URL. It may carry a password, so it is not shown.",
+  "settings.schema.swarm.upstreams.dial.ca_file.label": "CA file",
+  "settings.schema.swarm.upstreams.dial.ca_file.desc":
+    "PEM bundle trusted for the node's certificate, besides the system roots.",
+  "settings.schema.swarm.upstreams.dial.insecure_skip_verify.label":
+    "Skip certificate check",
+  "settings.schema.swarm.upstreams.dial.insecure_skip_verify.desc":
+    "For a lab only: every connection is logged as insecure.",
+  "settings.schema.swarm.join.label": "Joins",
+  "settings.schema.swarm.join.desc":
+    "Parent relays this relay registers into, which is how relays chain.",
+  "settings.schema.swarm.join.url.label": "Relay URL",
+  "settings.schema.swarm.join.url.desc":
+    "Parent relay this relay registers into.",
+  "settings.schema.swarm.join.name.label": "Name",
+  "settings.schema.swarm.join.name.desc":
+    "Name this relay registers under; empty takes the host name.",
+  "settings.schema.swarm.join.pairing_token.label": "Pairing token",
+  "settings.schema.swarm.join.pairing_token.desc":
+    "The parent's pairing token.",
+  "settings.schema.swarm.join.advertise_url.label": "Advertise URL",
+  "settings.schema.swarm.join.advertise_url.desc":
+    "Address the parent dials this relay at. Empty dials out: the parent drives this relay back down a tunnel.",
+  "settings.schema.swarm.join.token.label": "Token",
+  "settings.schema.swarm.join.token.desc":
+    "This relay's own client token, which the parent presents when it proxies.",
+  "settings.schema.swarm.join.dial.label": "Dialling",
+  "settings.schema.swarm.join.dial.desc":
+    "How this relay reaches the parent: an outbound proxy and the certificate check.",
+  "settings.schema.swarm.join.dial.proxy.label": "Proxy",
+  "settings.schema.swarm.join.dial.proxy.desc":
+    "http, https, socks5 or socks5h proxy URL. It may carry a password, so it is not shown.",
+  "settings.schema.swarm.join.dial.ca_file.label": "CA file",
+  "settings.schema.swarm.join.dial.ca_file.desc":
+    "PEM bundle trusted for the parent's certificate, besides the system roots.",
+  "settings.schema.swarm.join.dial.insecure_skip_verify.label":
+    "Skip certificate check",
+  "settings.schema.swarm.join.dial.insecure_skip_verify.desc":
+    "For a lab only: every connection is logged as insecure.",
+  "settings.schema.swarm.allow_private_upstreams.label":
+    "Private upstream hosts",
+  "settings.schema.swarm.allow_private_upstreams.desc":
+    "Host names allowed to resolve into private ranges when a node advertises a URL.",
+  "settings.schema.swarm.allow_insecure.label": "Allow without a client token",
+  "settings.schema.swarm.allow_insecure.desc":
+    "Let a relay bound off loopback run without a client token. For a lab only.",
+  "settings.schema.swarm.insecure_open_registration.label": "Open registration",
+  "settings.schema.swarm.insecure_open_registration.desc":
+    "Let any node join without a pairing token. For a lab only.",
+  "settings.schema.compaction.auto_enable.label": "Automatic compaction",
+  "settings.schema.compaction.auto_enable.desc":
+    "Enable the threshold trigger while keeping manual compaction available when off. Defaults to true.",
+  "settings.schema.scheduler.project_trust.label": "Project jobs",
+  "settings.schema.scheduler.project_trust.desc":
+    'Jobs in a workspace\'s .foxxycode/scheduler travel with the checkout. "ask": list them but run nothing until that exact job is approved for this workspace (the shield in the scheduler drawer). "allow": run them like your own jobs. "deny": never run them.',
+  "mcp.error.request": "MCP request failed: {message}",
+  "subagents.fact.spawns": "may spawn",
+  "chat.contextCompactAt": "Compact at {percent}%",
+  "chat.contextCompactNow": "Compact now",
+  "chat.contextCompacting": "Compacting…",
+  "chat.contextCompactError": "Could not compact context",
+  "chat.contextCompactNothing": "Nothing to compact yet",
+  "composer.env.enterToken": "Enter token",
+  "composer.env.hint.down": "Does not answer.",
+  "composer.env.hint.agentToken":
+    "Refuses the token. It takes the token of its httpserver.auth_token.",
+  "composer.env.hint.relayToken":
+    "The relay refuses the token. It takes its client token, swarm.auth_token.",
+  "composer.env.hint.configToken":
+    "The token of this entry in httpserver.remotes is refused.",
+  "composer.env.hint.cors":
+    "Blocked by CORS. Allow {origin} in swarm.cors.allowed_origins (relay) or httpserver.cors.allowed_origins (foxxycode serve).",
+  "composer.env.relay": "relay",
+  "composer.env.nodeOffline": "offline",
+  "swarm.close": "Close the swarm map",
+  "swarm.graph.enterRelay": "Connect to the relay {node}",
+  "swarm.graph.enterClient": "Open the local machine",
+  "swarm.layout.label": "Graph layout",
+  "swarm.layout.tree": "Tree layout",
+  "swarm.layout.graph": "Graph layout",
+  "swarm.viewport.zoomIn": "Zoom in",
+  "swarm.viewport.zoomOut": "Zoom out",
+  "swarm.viewport.fit": "Fit graph",
+  "swarm.tier.client": "this machine",
+  "swarm.results.nodes": "Nodes",
+  "swarm.results.sessions": "Sessions",
+  "settings.mcp.error.load": "Could not load MCP servers: {message}",
+  "settings.mcp.error.request": "MCP request failed: {message}",
+  "settings.subagents.fact.spawns": "may spawn",
+  "chat.footer.github": "GitHub",
+  "nav.activeSessions.one": "{count} active session",
+  "nav.activeSessions.other": "{count} active sessions",
+  "nav.activeRuns.one": "{count} active run",
+  "nav.activeRuns.other": "{count} active runs",
+  "sessions.stateFinished": "Finished",
+  "sessions.stateError": "Last turn ended with an error",
+  "chat.subagentReadOnly.model": "Effective model: {model}",
+  "composer.folderModal.showHidden": "Show hidden",
+  "messages.spawnAgentReasoning": "Reasoning: {reasoning}",
+  "workspace.filterRecent": "Filter recent folders",
+  "workspace.filterBranches": "Filter branches",
+  "workspace.noRecentMatch": "No recent folders match",
+  "workspace.noBranchesMatch": "No branches match",
+  "messages.toolArtifacts": "Shared files",
+  "messages.downloadArtifact": "Download {fileName}",
+  "messages.downloadArtifactButton": "Download",
+  "messages.artifactDownloading": "Downloading…",
+  "messages.artifactUnavailable": "Download unavailable",
+  "messages.openArtifactImage": "Open {fileName}",
+  "messages.artifactActions": "Actions for {fileName}",
+  "messages.artifactMention": "Mention source",
+  "messages.artifactCopyName": "Copy name",
+  "messages.artifactCopyRelative": "Copy relative path",
+  "messages.artifactCopyAbsolute": "Copy absolute path",
+  "messages.artifactReveal": "Reveal on server",
+  "messages.artifactRevealFailed": "Could not reveal the file on the server",
+  "messages.artifactCopyFailed": "Could not copy to clipboard",
+  "messages.artifactRevealUnavailable":
+    "Reveal is unavailable for this remote or headless server",
+  "markdown.figure.mermaid": "Mermaid diagram",
+  "markdown.figure.svg": "SVG image",
+  "markdown.figure.showSource": "Show the source code",
+  "markdown.figure.showPicture": "Show the picture",
+  "markdown.figure.downloadSource": "Download the source (.mmd)",
+  "markdown.figure.downloadSvg": "Download as SVG (.svg)",
+  "markdown.figure.open": "Open the picture",
+  "markdown.figure.rendering": "Drawing…",
+  "markdown.figure.error": "Could not draw the picture: {message}",
+  "markdown.figure.loadError":
+    "Could not load the diagram renderer: reload the page",
+  "markdown.math.label": "Formula",
+  "markdown.math.copySource": "Copy the formula source",
+  "markdown.math.inlineTitle": "{source} (click to copy)",
+  "settings.error.failedToLoad": "Failed to load: {error}",
+  "codexAuth.cliLoginOtherRow":
+    "The Codex CLI login on this server is used by the row {row}. Sign in to give this row an account of its own.",
+  "mcp.discovery.legend": "MCP discovery",
+  "mcp.discovery.projectServersLabel": "Project servers",
+  "mcp.switch.enabledTitle": "Enabled — click to disable",
+  "mcp.switch.disabledTitle": "Disabled — click to enable",
+  "mcp.switch.disableAria": "Disable MCP server {name}",
+  "mcp.switch.enableAria": "Enable MCP server {name}",
+  "mcp.discovery.description":
+    "The project-local ./.foxxycode/mcp.json arrives with the checkout, so the repository — not you — picks the command a session would start. On Ask its servers are neither started nor contacted until you approve that exact declaration for this workspace (shield button in the list below); rewriting an approved entry asks again. Servers you add here are approved by the act of writing them. Entries from ~/.foxxycode/mcp.json are yours and are never gated.",
+  "messages.spawnAgentPrompt": "Agent prompt",
+  "messages.spawnAgentTimeout": "Timeout {seconds}s",
+  "messages.spawnAgentTimeoutHint": "Maximum agent execution time",
+  "workspace.noBranches": "No branches",
+  "workspace.fetchingBranches": "Fetching branches from the remotes…",
+  "workspace.fetchFailed":
+    "Could not refresh the remote branches. The list may be out of date.",
+  "workspace.remoteOnly": "On the remote only",
+  "workspace.remoteOnlyHint":
+    "Not checked out here yet: picking it creates a local branch that tracks the remote one",
+  "mcp.error.saveChanged":
+    "The entry changed in its file since this editor opened. Cancel and open it again to see what it holds now.",
+  "mcp.edit.title": "Edit entry ({origin})",
+  "mcp.edit.aria": "Edit {name}",
+  "mcp.delete.title": "Delete from {origin}",
+  "mcp.delete.aria": "Delete {name}",
+  "mcp.editor.valuesHint":
+    "Env and header values are never shown. {placeholder} keeps the saved value, a new value replaces it, and a key you remove is deleted from the entry.",
+  "subagents.trust.approveTitle": "Approve spawning {name} in this workspace",
+  "subagents.trust.approvedTitle":
+    "Approved for this workspace, click to withdraw",
+  "subagents.trust.approveAria": "Approve subagent {name}",
+  "subagents.trust.withdrawAria": "Withdraw the approval of subagent {name}",
+  "subagents.error.trust": "Could not change the approval of {name}.",
+  "skills.error.sync": "Sync failed",
+  "skills.error.install": "Failed to install {name}",
+  "skills.trust.legend": "Marketplace discovery",
+  "skills.trust.description":
+    "The project's .foxxycode/marketplaces.json arrives with the checkout, so the repository - not you - picks what a sync installs into ~/.foxxycode/skills. On ask its entries are neither synced nor offered until you approve each one for this workspace (the shield in the list below); rewriting an approved entry asks again. Entries you add to the project here are approved as you write them, and ~/.foxxycode/marketplaces.json is yours and never gated. Saved with the rest of the settings.",
+  "skills.sources.legend": "Marketplaces",
+  "skills.sources.add": "Add",
+  "skills.sources.addAria": "Source to add",
+  "skills.sources.scopeAria": "Where to declare it",
+  "skills.sources.scope.global": "Yours (~/.foxxycode)",
+  "skills.sources.scope.local": "This project",
+  "skills.sources.syncAll": "Sync all",
+  "skills.sources.syncAllTitle": "Fetch every source and marketplace in effect",
+  "skills.sources.completed": "Completed",
+  "skills.sources.syncedTitle": "Synced",
+  "skills.sources.syncTitle": "Sync {source}",
+  "skills.sources.heldSyncTitle": "Approve it for this workspace first",
+  "skills.sources.deniedSyncTitle":
+    "Project marketplaces are switched off by skills.project_trust: deny",
+  "skills.sources.scope.noSessionTitle":
+    "Send the first message of a chat in the project to declare a marketplace for it; until then this adds to yours",
+  "skills.sources.syncAria": "Sync this marketplace",
+  "skills.sources.removeTitle": "Remove from {path}",
+  "skills.sources.systemTitle":
+    "Built into FoxxyCode: always in effect, always trusted, not removable",
+  "skills.sources.removeAria": "Remove marketplace",
+  "skills.sources.kind.source": "all plugins",
+  "skills.sources.kind.marketplace": "catalog",
+  "skills.sources.origin.system": "built in",
+  "skills.sources.origin.home": "yours",
+  "skills.sources.origin.project": "from the project",
+  "skills.sources.trust.systemAria":
+    "{source} is built into FoxxyCode and always trusted",
+  "skills.sources.trust.approveTitle":
+    "Approve syncing {source} in this workspace",
+  "skills.sources.trust.approvedTitle":
+    "Approved for this workspace, click to withdraw",
+  "skills.sources.trust.approveAria": "Approve {source} for this workspace",
+  "skills.sources.trust.withdrawAria": "Withdraw the approval of {source}",
+  "skills.sources.note.held":
+    "Declared by {path}, which travels with the checkout, so it is not synced until you approve it for this workspace with the shield.",
+  "skills.sources.note.denied":
+    "Project marketplaces are switched off by skills.project_trust: deny.",
+  "skills.sources.error.load": "Could not load the marketplaces.",
+  "skills.sources.error.add": "Could not add {source}.",
+  "skills.sources.error.remove": "Could not remove {source}.",
+  "skills.sources.error.trust": "Could not change the approval of {source}.",
+  "skills.sources.description":
+    'Where remote skills come from. A source installs every plugin it publishes and keeps them in sync; a catalog (foxxycode plugin marketplace add) installs its plugins one by one. Yours are kept in ~/.foxxycode/marketplaces.json, the project\'s in its .foxxycode/marketplaces.json, which travels with the checkout: under "ask" a project entry is synced only once you approve it with the shield. Everything installs into ~/.foxxycode/skills, and nothing is fetched until you sync. The built-in rpa-skills marketplace is always in effect and always trusted.',
+  "skills.sources.placeholder": "owner/repo  ·  https://…/marketplace.json",
 };

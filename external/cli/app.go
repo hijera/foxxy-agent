@@ -15,6 +15,8 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/tools/shell"
 )
@@ -97,10 +99,20 @@ type App struct {
 	curShell      *shellBox
 	lastShell     *shellBox
 
-	spinner       *tui.Loader
-	stepStatus    liveStatus
-	stepBlocked   string
-	turnActive    bool
+	spinner     *tui.Loader
+	stepStatus  liveStatus
+	stepBlocked string
+	turnActive  bool
+	// mcpConnected of mcpTotal configured MCP servers have answered while
+	// mcpPending (mcp_status.go); mcpReported remembers the servers whose
+	// failure or hold was already said in the visible transcript.
+	mcpConnected int
+	mcpTotal     int
+	mcpPending   bool
+	mcpReported  map[string]bool
+	// mcpGeneration is the dial the shown progress belongs to; an update of
+	// an older dial that arrives late is dropped (mcp_status.go).
+	mcpGeneration uint64
 	turnSessionID string
 	// The running turn's own numbers, which lead the status line (status.go): when it
 	// started, the tokens the model has generated in it (acp.TurnProgressUpdate) and
@@ -466,21 +478,71 @@ func (a *App) refreshFooterModel() {
 }
 
 func (a *App) populateHeader() {
-	var contextFiles []string
-	contextFiles = append(contextFiles, a.config().Instructions.Files...)
 	var skillNames []string
 	rulesCount := 0
-	if st := a.mgr.SessionByID(a.sessionID); st != nil {
+	cfg := a.config()
+	cwd := cfg.Paths.CWD
+	st := a.mgr.SessionByID(a.sessionID)
+	if st != nil {
+		cwd = st.GetCWD()
+	}
+	contextFiles, unreadFiles := standingContextFiles(cfg, cwd)
+	if st != nil {
 		for _, sk := range st.GetSkills() {
 			skillNames = append(skillNames, sk.Name)
 		}
 		rulesCount = len(st.GetRulesCatalog())
 	}
-	var mcpNames []string
-	for _, srv := range a.config().MCPServers {
-		mcpNames = append(mcpNames, srv.Name)
+	a.header.SetSections(contextFiles, unreadFiles, skillNames, rulesCount, a.headerMCPNames())
+	a.seedMCPStatus()
+}
+
+// standingContextFiles lists the documents a session in cwd carries in its
+// prompt - the AGENTS.md and DESIGN.md of the agent home and of the workspace,
+// then the files instructions.files adds, each once (rules.LoadStanding) -
+// and, apart, the entries of instructions.files that name a file the session
+// cannot read, each with the reason (session.UnreadInstructionFiles): a file
+// the session skips would otherwise simply be missing from the list.
+func standingContextFiles(cfg *config.Config, cwd string) (read, unread []string) {
+	home := cfg.Paths.Home
+	standing := rules.LoadStanding(home, cwd, session.ResolveInstructionFiles(cfg.Instructions.Files, cwd, home))
+	for _, doc := range append(standing.Docs, standing.User...) {
+		read = append(read, doc.Label)
 	}
-	a.header.SetSections(contextFiles, skillNames, rulesCount, mcpNames)
+	for _, u := range session.UnreadInstructionFiles(cfg.Instructions.Files, cwd, home) {
+		unread = append(unread, rules.UserDocLabel(cwd, u.Path)+" (not read: "+u.Reason()+")")
+	}
+	return read, unread
+}
+
+// headerMCPNames lists the MCP servers a session in the console's workspace
+// starts: the enabled servers of <home>/mcp.json and the project's
+// .foxxycode/mcp.json that the workspace trust gate lets run.
+func (a *App) headerMCPNames() []string {
+	cfg := a.config()
+	cwd := cfg.Paths.CWD
+	if st := a.mgr.SessionByID(a.sessionID); st != nil {
+		cwd = st.GetCWD()
+	}
+	gate := mcp.NewTrustGate(cfg)
+	var names []string
+	for _, srv := range mcp.ListManagedServersTolerant(cfg, cwd, nil) {
+		if srv.Config.Disabled || gate.Evaluate(cwd, srv) != mcp.TrustStateAllowed {
+			continue
+		}
+		names = append(names, srv.Config.Name)
+	}
+	return names
+}
+
+// initialTurnStatus is the first step of a turn: waiting for the model, or,
+// while the session's configured MCP servers are still connecting, the wait
+// for their tool list that comes before it.
+func (a *App) initialTurnStatus() liveStatus {
+	if a.mcpPending {
+		return newWorkingStatus(statusConnectingMCP, mcpStatusStep)
+	}
+	return newWaitingStatus()
 }
 
 // Run drives the UI loop until quit. The terminal must already be started.
@@ -873,7 +935,7 @@ func (a *App) submitPrompt(text string) {
 // turn at a time and hears a busy session as busy.
 func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.PromptRunOpts, done chan<- error, text string, row tui.Component, images []acp.ImagePartRef) {
 	a.curAssistant = nil
-	a.stepStatus = newWaitingStatus()
+	a.stepStatus = a.initialTurnStatus()
 	a.stepBlocked = ""
 	a.turnStartedAt = time.Now()
 	a.turnTokens = 0
@@ -1344,6 +1406,7 @@ func (a *App) resetTranscript() {
 	a.remoteTurnActive, a.remoteActivityRevision = false, 0
 	a.queue.Reset()
 	a.chat.Clear()
+	a.mcpReported = nil
 	a.plan.SetEntries(nil)
 	a.toolBoxes = map[string]*toolBox{}
 	a.curShell, a.lastShell = nil, nil

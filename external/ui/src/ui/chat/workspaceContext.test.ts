@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   branchChipVisible,
+  branchRows,
   cleanPathInput,
+  firstLine,
   folderChipLabel,
   isSvnFolderCheckoutActive,
   isWorktreeBadgeActive,
@@ -24,7 +26,11 @@ const gitCtx: WorkspaceContext = {
   branches: ["zeta", "main", "feature/login"],
   worktrees: [
     { path: "/repos/foxxycode-agent", branch: "main", main: true },
-    { path: "/home/.foxxycode/worktrees/foxxycode-agent/feature-login", branch: "feature/login", main: false },
+    {
+      path: "/home/.foxxycode/worktrees/foxxycode-agent/feature-login",
+      branch: "feature/login",
+      main: false,
+    },
   ],
 };
 
@@ -49,8 +55,17 @@ describe("workspaceContext helpers", () => {
     expect(folderChipLabel(null)).toBe("workspace");
     expect(folderChipLabel(gitCtx)).toBe("foxxycode-agent");
     expect(
-      folderChipLabel({ ...gitCtx, name: "", path: "/tmp/alpha" }),
-    ).toBe("alpha");
+      folderChipLabel({
+        ...gitCtx,
+        path: "/repos/foxxycode-agent/.foxxycode/worktrees/feature-login",
+        name: "feature-login",
+        is_worktree: true,
+        branch: "feature/login",
+      }),
+    ).toBe("foxxycode-agent");
+    expect(folderChipLabel({ ...gitCtx, name: "", path: "/tmp/alpha" })).toBe(
+      "alpha",
+    );
   });
 
   it("shows the branch chip only inside git repositories", () => {
@@ -68,6 +83,34 @@ describe("workspaceContext helpers", () => {
     ]);
   });
 
+  it("lists remote-only branches among the local ones, current first", () => {
+    expect(
+      branchRows({
+        ...gitCtx,
+        remote_branches: ["alpha", "feature/login", "main/x"],
+      }),
+    ).toEqual([
+      { name: "main", remoteOnly: false },
+      { name: "alpha", remoteOnly: true },
+      { name: "feature/login", remoteOnly: false },
+      { name: "main/x", remoteOnly: true },
+      { name: "zeta", remoteOnly: false },
+    ]);
+    // A detached checkout has no current row to lift.
+    expect(
+      branchRows({ ...gitCtx, branch: "", remote_branches: ["beta"] }).map(
+        (row) => row.name,
+      ),
+    ).toEqual(["beta", "feature/login", "main", "zeta"]);
+  });
+
+  it("keeps the first meaningful line of a reason", () => {
+    expect(firstLine("\n  fatal: no such remote\nsecond")).toBe(
+      "fatal: no such remote",
+    );
+    expect(firstLine(undefined)).toBe("");
+  });
+
   it("finds a non-main worktree for a branch", () => {
     expect(worktreeForBranch(gitCtx, "feature/login")?.path).toBe(
       "/home/.foxxycode/worktrees/foxxycode-agent/feature-login",
@@ -80,7 +123,9 @@ describe("workspaceContext helpers", () => {
     expect(isWorktreeBadgeActive(null, false)).toBe(false);
     expect(isWorktreeBadgeActive(gitCtx, false)).toBe(false);
     expect(isWorktreeBadgeActive(gitCtx, true)).toBe(true);
-    expect(isWorktreeBadgeActive({ ...gitCtx, is_worktree: true }, false)).toBe(true);
+    expect(isWorktreeBadgeActive({ ...gitCtx, is_worktree: true }, false)).toBe(
+      true,
+    );
   });
 
   it("shows the svn chip only inside svn working copies", () => {
@@ -93,15 +138,18 @@ describe("workspaceContext helpers", () => {
     // The same folder is a git repository and an svn branch folder.
     expect(branchChipVisible(svnCtx)).toBe(true);
     expect(svnChipVisible(svnCtx)).toBe(true);
-    expect(svnChipVisible({ ...gitCtx, is_git_repo: false, is_svn_repo: true })).toBe(
-      true,
-    );
+    expect(
+      svnChipVisible({ ...gitCtx, is_git_repo: false, is_svn_repo: true }),
+    ).toBe(true);
   });
 
   it("labels the svn chip from the branch, falling back when the layout is unknown", () => {
     expect(svnBranchLabel(svnCtx, "svn")).toBe("branches/feature-x");
     expect(
-      svnBranchLabel({ ...svnCtx, svn: { available: true, branch: "" } }, "svn"),
+      svnBranchLabel(
+        { ...svnCtx, svn: { available: true, branch: "" } },
+        "svn",
+      ),
     ).toBe("svn");
     expect(svnBranchLabel(null, "svn")).toBe("svn");
   });
@@ -150,8 +198,10 @@ describe("workspaceContext helpers", () => {
   });
 
   it("cleans typed and pasted paths", () => {
-    expect(cleanPathInput('  D:\\work  ')).toBe("D:\\work");
-    expect(cleanPathInput('"D:\\work with spaces"')).toBe("D:\\work with spaces");
+    expect(cleanPathInput("  D:\\work  ")).toBe("D:\\work");
+    expect(cleanPathInput('"D:\\work with spaces"')).toBe(
+      "D:\\work with spaces",
+    );
     expect(cleanPathInput('"')).toBe('"');
     expect(cleanPathInput("")).toBe("");
   });

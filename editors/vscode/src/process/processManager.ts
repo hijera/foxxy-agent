@@ -29,6 +29,14 @@ const WORKSPACE_HEADER = "X-FoxxyCode-Workspace";
 
 type SharedProbe = "ready" | "outdated" | "unavailable";
 
+/** A newer start or an explicit stop superseded this launch. */
+export class StartCancelledError extends Error {
+  constructor() {
+    super("FoxxyCode startup cancelled");
+    this.name = "StartCancelledError";
+  }
+}
+
 /** Owns either the per-workspace `foxxycode http` subprocess or a connection to
  *  the background `foxxycode serve` shared by every editor window. */
 export class ProcessManager {
@@ -36,8 +44,8 @@ export class ProcessManager {
   private _baseUrl: string | null = null;
   private starting: Promise<StartResult> | null = null;
   private sharedAttached = false;
-  /** Rejects the in-flight `startAndWait` when spawn fails or the process exits early. */
-  private startPromiseReject: ((e: Error) => void) | null = null;
+  private launchGeneration = 0;
+  private cancelStart: (() => void) | null = null;
 
   constructor(private readonly opts: ProcessManagerOptions) {}
 
@@ -59,23 +67,40 @@ export class ProcessManager {
   async start(): Promise<StartResult> {
     if (this.isRunning && this._baseUrl) return { baseUrl: this._baseUrl };
     if (this.starting) return this.starting;
-    this.starting = this.startAndWait().finally(() => {
-      this.starting = null;
+    this.stopInternal();
+    const generation = this.launchGeneration;
+    const cancelled = new Promise<never>((_, reject) => {
+      this.cancelStart = () => reject(new StartCancelledError());
     });
-    return this.starting;
+    const pending = Promise.race([this.startAndWait(generation), cancelled]).finally(() => {
+      if (this.starting === pending) {
+        this.starting = null;
+        this.cancelStart = null;
+      }
+    });
+    this.starting = pending;
+    return pending;
   }
 
   async restart(): Promise<StartResult> {
     if (this.starting) return this.starting;
-    this.starting = (this.opts.settings.sharedServer ? this.restartShared() : this.restartOwned()).finally(() => {
-      this.starting = null;
+    if (this.opts.settings.sharedServer) {
+      const pending = this.restartShared().finally(() => {
+        if (this.starting === pending) this.starting = null;
+      });
+      this.starting = pending;
+      return pending;
+    }
+    const pending = this.restartOwned().finally(() => {
+      if (this.starting === pending) this.starting = null;
     });
-    return this.starting;
+    this.starting = pending;
+    return pending;
   }
 
   private async restartOwned(): Promise<StartResult> {
-    this.stop();
-    return this.startAndWait();
+    this.stopInternal();
+    return this.start();
   }
 
   private async restartShared(): Promise<StartResult> {
@@ -91,7 +116,7 @@ export class ProcessManager {
     );
     if (result.stdout.trim()) log?.(`[foxxycode] ${result.stdout.trim()}`);
     this.stopInternal();
-    return this.startShared();
+    return this.start();
   }
 
   private requireBinary(): string {
@@ -101,22 +126,23 @@ export class ProcessManager {
     return binary;
   }
 
-  private async startAndWait(): Promise<StartResult> {
-    this.stopInternal();
-    if (this.opts.settings.sharedServer) return this.startShared();
+  private async startAndWait(generation: number): Promise<StartResult> {
+    if (this.opts.settings.sharedServer) return this.startShared(generation);
 
     const { settings, workspaceRoot, log } = this.opts;
     const binary = this.requireBinary();
-
     const port = await pickFreePort(settings.port);
+    this.assertCurrentLaunch(generation);
     const host = settings.host && settings.host.trim() !== "" ? settings.host.trim() : "127.0.0.1";
     // A fixed port can simply be taken - by another VS Code window (the setting
     // is user-wide while the process is per workspace) or by the previous
     // backend that an extension update is still shutting down.
     if (settings.port >= 1 && settings.port <= 65535 && !(await awaitPortAvailable(port, host))) {
+      this.assertCurrentLaunch(generation);
       log?.(`[foxxycode] fixed port ${host}:${port} is in use`);
       throw new Error(t("process.error.portInUse", String(port)));
     }
+    this.assertCurrentLaunch(generation);
 
     log?.(`[foxxycode] launching ${host}:${port}`);
     this.opts.onLaunching?.(host, port);
@@ -141,8 +167,6 @@ export class ProcessManager {
     const baseUrl = `http://${host}:${port}/`;
 
     return new Promise<StartResult>((resolve, reject) => {
-      this.startPromiseReject = reject;
-
       child.stdout.on("data", (chunk: Buffer) => {
         for (const line of chunk.toString("utf8").split(/\r?\n/)) {
           if (line.length) log?.(`[foxxycode] ${line}`);
@@ -155,34 +179,47 @@ export class ProcessManager {
       });
       child.on("error", (err: Error) => {
         log?.(`[foxxycode] spawn error: ${err.message}`);
-        this.child = null;
-        this._baseUrl = null;
-        this.rejectStartPromise(
-          new Error(`${t("process.error.exitedBeforeReady")} — ${err.message}`),
-        );
+        if (this.child === child) {
+          this.child = null;
+          this._baseUrl = null;
+        }
+        reject(new Error(`${t("process.error.exitedBeforeReady")} — ${err.message}`));
       });
       child.on("exit", (code) => {
         log?.(`[foxxycode] process exited code=${code}`);
-        this.child = null;
-        this._baseUrl = null;
-        if (this.startPromiseReject) {
-          this.rejectStartPromise(new Error(t("process.error.exitedBeforeReady")));
+        // A stopped backend may exit after its replacement has already spawned.
+        // Its callback owns only its own launch, never the replacement's state.
+        if (this.child === child) {
+          this.child = null;
+          this._baseUrl = null;
         }
+        reject(new Error(t("process.error.exitedBeforeReady")));
       });
 
-      void this.waitForReady(baseUrl)
+      void this.waitForReady(baseUrl, child, generation)
         .then(() => {
-          this.startPromiseReject = null;
+          this.assertLiveChild(child, generation);
           this._baseUrl = baseUrl;
           resolve({ baseUrl });
         })
         .catch((e: Error) => {
-          this.rejectStartPromise(e);
+          if (this.child === child) {
+            this.child = null;
+            this._baseUrl = null;
+            if (!child.killed) {
+              try {
+                child.kill();
+              } catch {
+                // Preserve the startup failure if termination also fails.
+              }
+            }
+          }
+          reject(e);
         });
     });
   }
 
-  private async startShared(): Promise<StartResult> {
+  private async startShared(generation: number): Promise<StartResult> {
     const { settings, workspaceRoot, log } = this.opts;
     const binary = this.requireBinary();
     const host = settings.host.trim() || "127.0.0.1";
@@ -191,70 +228,88 @@ export class ProcessManager {
     this.sharedAttached = true;
     this.opts.onLaunching?.(host, port);
 
-    const initial = await probeSharedServer(baseUrl);
-    if (initial === "outdated") throw new Error(t("process.error.sharedOutdated"));
-    if (initial === "ready") {
-      this._baseUrl = baseUrl;
-      log?.(`[foxxycode] attached to shared server ${host}:${port}`);
-      return { baseUrl };
-    }
-
-    const args = ["serve", "--daemon", "-H", host, "-P", String(port)];
-    if (workspaceRoot) args.push("--cwd", workspaceRoot);
-    if (settings.home.trim()) args.push("--home", settings.home.trim());
-    args.push(`--plan-no-self-run=${settings.planNoSelfRun ? "true" : "false"}`);
-    if (settings.extraArgs.trim()) args.push(...splitArgs(settings.extraArgs));
-
-    log?.(`[foxxycode] launching shared ${binary} ${args.join(" ")}`);
-    const launched = await execCapture(
-      binary,
-      args,
-      30_000,
-      withProxyEnv(process.env, this.opts.proxyEnv ?? {}),
-    );
-    if (launched.stdout.trim()) log?.(`[foxxycode] ${launched.stdout.trim()}`);
     try {
-      await this.waitForReady(baseUrl, true);
+      const initial = await probeSharedServer(baseUrl);
+      this.assertCurrentLaunch(generation);
+      if (initial === "outdated") throw new Error(t("process.error.sharedOutdated"));
+      if (initial === "ready") {
+        this._baseUrl = baseUrl;
+        log?.(`[foxxycode] attached to shared server ${host}:${port}`);
+        return { baseUrl };
+      }
+
+      const args = ["serve", "--daemon", "-H", host, "-P", String(port)];
+      if (workspaceRoot) args.push("--cwd", workspaceRoot);
+      if (settings.home.trim()) args.push("--home", settings.home.trim());
+      args.push(`--plan-no-self-run=${settings.planNoSelfRun ? "true" : "false"}`);
+      if (settings.extraArgs.trim()) args.push(...splitArgs(settings.extraArgs));
+
+      log?.(`[foxxycode] launching shared ${binary} ${args.join(" ")}`);
+      const launched = await execCapture(
+        binary,
+        args,
+        30_000,
+        withProxyEnv(process.env, this.opts.proxyEnv ?? {}),
+      );
+      this.assertCurrentLaunch(generation);
+      if (launched.stdout.trim()) log?.(`[foxxycode] ${launched.stdout.trim()}`);
+      await this.waitForSharedReady(baseUrl, generation);
       this._baseUrl = baseUrl;
       return { baseUrl };
     } catch (e) {
-      this.sharedAttached = false;
-      this._baseUrl = null;
-      const detail = launched.stdout.trim();
-      if (detail) throw new Error(`${(e as Error).message}\n\n${detail}`);
+      if (generation === this.launchGeneration) {
+        this.sharedAttached = false;
+        this._baseUrl = null;
+      }
       throw e;
     }
   }
 
-  private async waitForReady(baseUrl: string, shared = false): Promise<void> {
+  private async waitForSharedReady(baseUrl: string, generation: number): Promise<void> {
     const deadline = Date.now() + 30_000;
     let lastError = "timeout";
     while (Date.now() < deadline) {
-      if (!shared && !this.isRunning) {
-        throw new Error(t("process.error.exitedBeforeReady"));
-      }
+      this.assertCurrentLaunch(generation);
+      const probe = await probeSharedServer(baseUrl);
+      this.assertCurrentLaunch(generation);
+      if (probe === "ready") return;
+      if (probe === "outdated") throw new Error(t("process.error.sharedOutdated"));
+      await sleep(300);
+    }
+    throw new Error(t("process.error.notReady", lastError));
+  }
+
+  /** Polls `GET /v1/models` until 2xx-4xx (server accepting requests), 30s deadline. */
+  private async waitForReady(baseUrl: string, child: ChildProcess, generation: number): Promise<void> {
+    const probe = baseUrl + "v1/models";
+    const deadline = Date.now() + 30_000;
+    let lastError = "timeout";
+    while (Date.now() < deadline) {
+      this.assertLiveChild(child, generation);
       try {
-        if (shared) {
-          const probe = await probeSharedServer(baseUrl);
-          if (probe === "ready") return;
-          if (probe === "outdated") throw new Error(t("process.error.sharedOutdated"));
-        } else {
-          const res = await httpGet(baseUrl + "v1/models", 1500);
-          if (res.status >= 200 && res.status <= 499) return;
+        const res = await httpGet(probe, 1500);
+        if (res.status >= 200 && res.status <= 499) {
+          this.assertLiveChild(child, generation);
+          return;
         }
       } catch (e) {
+        this.assertCurrentLaunch(generation);
         lastError = (e as Error).message ?? String(e);
-        if (shared && lastError === t("process.error.sharedOutdated")) throw e;
       }
       await sleep(300);
     }
     throw new Error(t("process.error.notReady", lastError));
   }
 
-  private rejectStartPromise(err: Error): void {
-    const rej = this.startPromiseReject;
-    this.startPromiseReject = null;
-    rej?.(err);
+  private assertCurrentLaunch(generation: number): void {
+    if (generation !== this.launchGeneration) throw new StartCancelledError();
+  }
+
+  private assertLiveChild(child: ChildProcess, generation: number): void {
+    this.assertCurrentLaunch(generation);
+    if (this.child !== child || child.killed || child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(t("process.error.exitedBeforeReady"));
+    }
   }
 
   stop(): void {
@@ -264,6 +319,11 @@ export class ProcessManager {
   private stopInternal(): void {
     const shared = this.sharedAttached;
     this.sharedAttached = false;
+    this.launchGeneration++;
+    const cancel = this.cancelStart;
+    this.cancelStart = null;
+    this.starting = null;
+    cancel?.();
     const c = this.child;
     this.child = null;
     this._baseUrl = null;

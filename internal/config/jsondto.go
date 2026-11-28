@@ -16,7 +16,6 @@ type ConfigJSON struct {
 	Instructions InstructionsJSON `json:"instructions,omitempty"`
 	Skills       SkillsJSON       `json:"skills,omitempty"`
 	Rules        RulesJSON        `json:"rules,omitempty"`
-	MCPServers   []MCPServerJSON  `json:"mcp_servers,omitempty"`
 	MCP          MCPJSON          `json:"mcp,omitempty"`
 	Tools        ToolsJSON        `json:"tools,omitempty"`
 	Subagents    SubagentsJSON    `json:"subagents,omitempty"`
@@ -60,11 +59,12 @@ type SVNJSON struct {
 // BrowserJSON mirrors BrowserConfig for JSON APIs. Headless is a pointer so an unset
 // value round-trips as "use default" (true) rather than an explicit false.
 type BrowserJSON struct {
-	Screenshots    *bool  `json:"screenshots,omitempty"`
-	Enabled        bool   `json:"enable,omitempty"`
-	Headless       *bool  `json:"headless,omitempty"`
-	ExecutablePath string `json:"executable_path,omitempty"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	ScreenshotSettings *BrowserScreenshotSettings `json:"screenshot_settings,omitempty"`
+	Screenshots        *bool                      `json:"screenshots,omitempty"`
+	Enabled            bool                       `json:"enable,omitempty"`
+	Headless           *bool                      `json:"headless,omitempty"`
+	ExecutablePath     string                     `json:"executable_path,omitempty"`
+	TimeoutSeconds     int                        `json:"timeout_seconds,omitempty"`
 }
 
 // UIJSON mirrors UIConfig for JSON APIs.
@@ -80,6 +80,20 @@ type UIJSON struct {
 // GatewaysJSON mirrors GatewayConfig for JSON APIs.
 type GatewaysJSON struct {
 	Telegram TelegramGatewayJSON `json:"telegram,omitempty"`
+	Pachca   PachcaGatewayJSON   `json:"pachca,omitempty"`
+}
+
+// PachcaGatewayJSON mirrors PachcaGatewayConfig.
+type PachcaGatewayJSON struct {
+	Enabled             bool                    `json:"enable,omitempty"`
+	Token               string                  `json:"token,omitempty"`
+	Proxy               string                  `json:"proxy,omitempty"`
+	PollIntervalSeconds int                     `json:"poll_interval_seconds,omitempty"`
+	Admins              []int64                 `json:"admins,omitempty"`
+	DefaultAccess       string                  `json:"default_access,omitempty"`
+	DefaultIsolation    string                  `json:"default_isolation,omitempty"`
+	UserGroups          []TelegramUserGroupJSON `json:"user_groups,omitempty"`
+	Chats               []TelegramChatJSON      `json:"chats,omitempty"`
 }
 
 // TelegramGatewayJSON mirrors TelegramGatewayConfig.
@@ -93,6 +107,13 @@ type TelegramGatewayJSON struct {
 	DefaultIsolation string                  `json:"default_isolation,omitempty"`
 	UserGroups       []TelegramUserGroupJSON `json:"user_groups,omitempty"`
 	Chats            []TelegramChatJSON      `json:"chats,omitempty"`
+	MiniApp          TelegramMiniAppJSON     `json:"mini_app"`
+}
+
+// TelegramMiniAppJSON mirrors TelegramMiniAppConfig.
+type TelegramMiniAppJSON struct {
+	URL        string `json:"url,omitempty"`
+	MenuButton *bool  `json:"menu_button,omitempty"`
 }
 
 // TelegramUserGroupJSON mirrors TelegramUserGroup.
@@ -119,6 +140,7 @@ type ProviderJSON struct {
 	Name          string `json:"name"`
 	Type          string `json:"type"`
 	APIBase       string `json:"api_base,omitempty"`
+	UserAgent     string `json:"user_agent,omitempty"`
 	APIKey        string `json:"api_key,omitempty"`
 	APIKeyCommand string `json:"api_key_command,omitempty"`
 	Proxy         string `json:"proxy,omitempty"`
@@ -136,11 +158,13 @@ type ModelJSON struct {
 	Temperature      float64 `json:"temperature"`
 	MaxContextTokens int     `json:"max_context_tokens,omitempty"`
 	Multimodal       bool    `json:"multimodal,omitempty"`
+	MaxScreenshots   *int    `json:"max_screenshots,omitempty"`
 	// ReasoningLevels keeps the unset/explicit distinction of ModelEntry.ReasoningLevels:
 	// an omitted key auto-detects, an explicit [] hides the reasoning selector. A plain
 	// slice would collapse both into "absent" on the way out to the settings UI.
-	ReasoningLevels  *[]string `json:"reasoning_levels,omitempty"`
-	ReasoningDefault string    `json:"reasoning_default,omitempty"`
+	ReasoningLevels   *[]string `json:"reasoning_levels,omitempty"`
+	ReasoningDefault  string    `json:"reasoning_default,omitempty"`
+	AllowReasoningOff bool      `json:"allow_reasoning_off,omitempty"`
 	// Stream keeps the unset/explicit distinction of ModelEntry.Stream: a settings
 	// round trip must not turn an omitted key into an explicit false.
 	Stream *bool `json:"stream,omitempty"`
@@ -148,33 +172,35 @@ type ModelJSON struct {
 
 // AgentJSON mirrors Agent for JSON APIs. Pointer fields keep the unset/explicit
 // distinction where an explicit 0 means something different from "unset": the
-// loop-guard counters, llm_retry_max (0 disables retries), and
+// max_turns (0 disables the cap), loop-guard counters, llm_retry_max (0 disables retries), and
 // llm_first_token_timeout_ms (0 disables the silence guard).
 type AgentJSON struct {
-	QueueMode                  string `json:"queue_mode,omitempty"`
-	Model                      string `json:"model"`
-	MaxTurns                   int    `json:"max_turns,omitempty"`
-	LLMRetryMax                *int   `json:"llm_retry_max,omitempty"`
-	LLMRetryBaseMS             int    `json:"llm_retry_base_ms,omitempty"`
-	LLMMinIntervalMS           int    `json:"llm_min_interval_ms,omitempty"`
-	LLMFirstTokenTimeoutMS     *int   `json:"llm_first_token_timeout_ms,omitempty"`
-	LLMStreamIdleTimeoutMS     *int   `json:"llm_stream_idle_timeout_ms,omitempty"`
-	LLMStallRetry              *bool  `json:"llm_stall_retry,omitempty"`
-	LLMStallRetryDelaysMS      []int  `json:"llm_stall_retry_delays_ms,omitempty"`
-	LLMStallRetryMaxWaitMS     *int   `json:"llm_stall_retry_max_wait_ms,omitempty"`
-	LLMContinue                *bool  `json:"llm_continue,omitempty"`
-	LLMContinueMax             *int   `json:"llm_continue_max,omitempty"`
-	LLMContinueStallDelaysMS   []int  `json:"llm_continue_stall_delays_ms,omitempty"`
-	LLMContinueErrorDelaysMS   []int  `json:"llm_continue_error_delays_ms,omitempty"`
-	LLMContinueRetryAfterMaxMS *int   `json:"llm_continue_retry_after_max_ms,omitempty"`
-	LoopGuard                  *bool  `json:"loop_guard,omitempty"`
-	LoopToolRepeatLimit        *int   `json:"loop_tool_repeat_limit,omitempty"`
-	LoopStreamRepeatCycles     *int   `json:"loop_stream_repeat_cycles,omitempty"`
-	LoopToolCycleRepeats       *int   `json:"loop_tool_cycle_repeats,omitempty"`
-	LoopStuckAction            string `json:"loop_stuck_action,omitempty"`
-	LoopNudgeMax               *int   `json:"loop_nudge_max,omitempty"`
-	WaitForLimitReset          bool   `json:"wait_for_limit_reset,omitempty"`
-	WaitForLimitResetMaxMS     *int   `json:"wait_for_limit_reset_max_ms,omitempty"`
+	QueueMode                     string `json:"queue_mode,omitempty"`
+	Model                         string `json:"model"`
+	MaxTurns                      *int   `json:"max_turns,omitempty"`
+	LLMRetryMax                   *int   `json:"llm_retry_max,omitempty"`
+	LLMRetryBaseMS                int    `json:"llm_retry_base_ms,omitempty"`
+	LLMMinIntervalMS              int    `json:"llm_min_interval_ms,omitempty"`
+	LLMFirstTokenTimeoutMS        *int   `json:"llm_first_token_timeout_ms,omitempty"`
+	LLMStreamIdleTimeoutMS        *int   `json:"llm_stream_idle_timeout_ms,omitempty"`
+	LLMStallRetry                 *bool  `json:"llm_stall_retry,omitempty"`
+	LLMStallRetryDelaysMS         []int  `json:"llm_stall_retry_delays_ms,omitempty"`
+	LLMStallRetryMaxWaitMS        *int   `json:"llm_stall_retry_max_wait_ms,omitempty"`
+	LLMContinue                   *bool  `json:"llm_continue,omitempty"`
+	LLMContinueMax                *int   `json:"llm_continue_max,omitempty"`
+	LLMContinueBackgroundMax      *int   `json:"llm_continue_background_max,omitempty"`
+	LLMContinueBackgroundDelaysMS []int  `json:"llm_continue_background_delays_ms,omitempty"`
+	LLMContinueStallDelaysMS      []int  `json:"llm_continue_stall_delays_ms,omitempty"`
+	LLMContinueErrorDelaysMS      []int  `json:"llm_continue_error_delays_ms,omitempty"`
+	LLMContinueRetryAfterMaxMS    *int   `json:"llm_continue_retry_after_max_ms,omitempty"`
+	LoopGuard                     *bool  `json:"loop_guard,omitempty"`
+	LoopToolRepeatLimit           *int   `json:"loop_tool_repeat_limit,omitempty"`
+	LoopStreamRepeatCycles        *int   `json:"loop_stream_repeat_cycles,omitempty"`
+	LoopToolCycleRepeats          *int   `json:"loop_tool_cycle_repeats,omitempty"`
+	LoopStuckAction               string `json:"loop_stuck_action,omitempty"`
+	LoopNudgeMax                  *int   `json:"loop_nudge_max,omitempty"`
+	WaitForLimitReset             bool   `json:"wait_for_limit_reset,omitempty"`
+	WaitForLimitResetMaxMS        *int   `json:"wait_for_limit_reset_max_ms,omitempty"`
 }
 
 // PromptsJSON mirrors Prompts for JSON APIs.
@@ -196,7 +222,7 @@ type PerProviderPromptsJSON struct {
 // SkillsJSON mirrors Skills for JSON APIs.
 type SkillsJSON struct {
 	Dirs          []string `json:"dirs,omitempty"`
-	Sources       []string `json:"sources,omitempty"`
+	ProjectTrust  string   `json:"project_trust,omitempty"`
 	AutoDiscovery *bool    `json:"auto_discovery,omitempty"`
 }
 
@@ -206,35 +232,10 @@ type RulesJSON struct {
 	Systems      []string `json:"systems,omitempty"`
 }
 
-// MCPServerJSON mirrors MCPServerConfig for JSON APIs.
-type MCPServerJSON struct {
-	Type               string           `json:"type,omitempty"`
-	Name               string           `json:"name"`
-	Command            string           `json:"command,omitempty"`
-	Args               []string         `json:"args,omitempty"`
-	Env                []EnvVarJSON     `json:"env,omitempty"`
-	URL                string           `json:"url,omitempty"`
-	Headers            []HTTPHeaderJSON `json:"headers,omitempty"`
-	InsecureSkipVerify bool             `json:"insecure_skip_verify,omitempty"`
-	Disabled           bool             `json:"disabled,omitempty"`
-	DisabledTools      []string         `json:"disabled_tools,omitempty"`
-}
-
-// EnvVarJSON mirrors EnvVarConfig.
-type EnvVarJSON struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// HTTPHeaderJSON mirrors HTTPHeaderConfig.
-type HTTPHeaderJSON struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
 // MCPJSON mirrors MCP for JSON APIs.
 type MCPJSON struct {
-	ProjectTrust string `json:"project_trust,omitempty"`
+	ProjectTrust       string `json:"project_trust,omitempty"`
+	IdleTimeoutSeconds *int   `json:"idle_timeout_seconds,omitempty"`
 }
 
 // ToolsJSON mirrors Tools for JSON APIs.
@@ -268,9 +269,12 @@ type ToolWebSearchJSON struct {
 	BraveAPIKey          string   `json:"brave_api_key,omitempty"`
 }
 
-// ToolHTTPRequestJSON mirrors ToolHTTPRequest for JSON APIs.
+// ToolHTTPRequestJSON mirrors ToolHTTPRequest for JSON APIs. DefaultHeaders
+// travels both ways, like brave_api_key: the settings screen edits the headers,
+// and config_get is what keeps their values from the model.
 type ToolHTTPRequestJSON struct {
-	Allowlist []string `json:"allowlist,omitempty"`
+	Allowlist      []string          `json:"allowlist,omitempty"`
+	DefaultHeaders map[string]string `json:"default_headers,omitempty"`
 }
 
 // ToolBackgroundJSON mirrors ToolBackground for JSON APIs.
@@ -343,6 +347,7 @@ type MemoryJSON struct {
 	PersistMaxTurns          int    `json:"persist_max_turns,omitempty"`
 	CopilotMaxTokens         int    `json:"copilot_max_tokens,omitempty"`
 	MaxSearchHits            int    `json:"max_search_hits,omitempty"`
+	MaxNoteChars             *int   `json:"max_note_chars,omitempty"`
 	AdditionalPrompt         string `json:"additional_prompt,omitempty"`
 	AdditionalPromptMaxChars int    `json:"additional_prompt_max_chars,omitempty"`
 	// FallbackModels rides the DTO so a settings save keeps it: upstream left it
@@ -356,6 +361,7 @@ type MemoryJSON struct {
 type CompactionJSON struct {
 	Engine           string `json:"engine,omitempty"`
 	Enabled          *bool  `json:"enable,omitempty"`
+	AutoEnabled      *bool  `json:"auto_enable,omitempty"`
 	Model            string `json:"model,omitempty"`
 	ThresholdPercent int    `json:"threshold_percent,omitempty"`
 	KeepRecentTurns  *int   `json:"keep_recent_turns,omitempty"`
@@ -435,13 +441,18 @@ type HTTPLoginJSON struct {
 // HTTPCORSJSON mirrors HTTPCORSConfig.
 type HTTPCORSJSON struct {
 	Enabled        bool     `json:"enable,omitempty"`
+	AllowLoopback  bool     `json:"allow_loopback,omitempty"`
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 }
 
-// HTTPRemoteJSON mirrors HTTPRemote.
+// HTTPRemoteJSON mirrors HTTPRemote. Token travels both ways, like a provider's
+// api_key: it is a credential for another server that the page itself presents
+// when it switches to that remote, not one that grants access to this server,
+// which is what the write-only fields are. config_get still redacts it.
 type HTTPRemoteJSON struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Token string `json:"token,omitempty"`
 }
 
 // SwarmJSON mirrors SwarmConfig. Every credential is write-only: reading the
@@ -529,10 +540,10 @@ type HooksJSON struct {
 // SchedulerJSON mirrors SchedulerConfig.
 type SchedulerJSON struct {
 	Enabled        bool   `json:"enable,omitempty"`
-	Dir            string `json:"dir,omitempty"`
 	MaxQueue       int    `json:"max_queue,omitempty"`
 	Timeout        string `json:"timeout,omitempty"`
 	RetainSessions int    `json:"retain_sessions,omitempty"`
+	ProjectTrust   string `json:"project_trust,omitempty"`
 }
 
 // ConfigToJSONDTO copies a loaded Config into ConfigJSON (for GET /foxxycode/config).
@@ -553,34 +564,37 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		// the DTO its own copies so a caller mutating one side cannot leak into
 		// the other, as the other pointer-typed sections already do.
 		mj.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
+		mj.MaxScreenshots = cloneIntPtr(m.MaxScreenshots)
 		mj.Stream = cloneBoolPtr(m.Stream)
 		out.Models = append(out.Models, mj)
 	}
 	out.Agent = AgentJSON{
-		QueueMode:                  c.Agent.QueueMode,
-		Model:                      c.Agent.Model,
-		MaxTurns:                   c.Agent.MaxTurns,
-		LLMRetryMax:                c.Agent.LLMRetryMax,
-		LLMRetryBaseMS:             c.Agent.LLMRetryBaseMS,
-		LLMMinIntervalMS:           c.Agent.LLMMinIntervalMS,
-		LLMFirstTokenTimeoutMS:     c.Agent.LLMFirstTokenTimeoutMS,
-		LLMStreamIdleTimeoutMS:     c.Agent.LLMStreamIdleTimeoutMS,
-		LLMStallRetry:              c.Agent.LLMStallRetry,
-		LLMStallRetryDelaysMS:      append([]int(nil), c.Agent.LLMStallRetryDelaysMS...),
-		LLMStallRetryMaxWaitMS:     c.Agent.LLMStallRetryMaxWaitMS,
-		LLMContinue:                c.Agent.LLMContinue,
-		LLMContinueMax:             c.Agent.LLMContinueMax,
-		LLMContinueStallDelaysMS:   append([]int(nil), c.Agent.LLMContinueStallDelaysMS...),
-		LLMContinueErrorDelaysMS:   append([]int(nil), c.Agent.LLMContinueErrorDelaysMS...),
-		LLMContinueRetryAfterMaxMS: c.Agent.LLMContinueRetryAfterMaxMS,
-		LoopGuard:                  c.Agent.LoopGuard,
-		LoopToolRepeatLimit:        c.Agent.LoopToolRepeatLimit,
-		LoopStreamRepeatCycles:     c.Agent.LoopStreamRepeatCycles,
-		LoopToolCycleRepeats:       c.Agent.LoopToolCycleRepeats,
-		LoopStuckAction:            c.Agent.LoopStuckAction,
-		LoopNudgeMax:               c.Agent.LoopNudgeMax,
-		WaitForLimitReset:          c.Agent.WaitForLimitReset,
-		WaitForLimitResetMaxMS:     cloneIntPtr(c.Agent.WaitForLimitResetMaxMS),
+		QueueMode:                     c.Agent.QueueMode,
+		Model:                         c.Agent.Model,
+		MaxTurns:                      intPtr(c.Agent.MaxTurns),
+		LLMRetryMax:                   c.Agent.LLMRetryMax,
+		LLMRetryBaseMS:                c.Agent.LLMRetryBaseMS,
+		LLMMinIntervalMS:              c.Agent.LLMMinIntervalMS,
+		LLMFirstTokenTimeoutMS:        c.Agent.LLMFirstTokenTimeoutMS,
+		LLMStreamIdleTimeoutMS:        c.Agent.LLMStreamIdleTimeoutMS,
+		LLMStallRetry:                 c.Agent.LLMStallRetry,
+		LLMStallRetryDelaysMS:         append([]int(nil), c.Agent.LLMStallRetryDelaysMS...),
+		LLMStallRetryMaxWaitMS:        c.Agent.LLMStallRetryMaxWaitMS,
+		LLMContinue:                   c.Agent.LLMContinue,
+		LLMContinueMax:                c.Agent.LLMContinueMax,
+		LLMContinueBackgroundMax:      c.Agent.LLMContinueBackgroundMax,
+		LLMContinueBackgroundDelaysMS: append([]int(nil), c.Agent.LLMContinueBackgroundDelaysMS...),
+		LLMContinueStallDelaysMS:      append([]int(nil), c.Agent.LLMContinueStallDelaysMS...),
+		LLMContinueErrorDelaysMS:      append([]int(nil), c.Agent.LLMContinueErrorDelaysMS...),
+		LLMContinueRetryAfterMaxMS:    c.Agent.LLMContinueRetryAfterMaxMS,
+		LoopGuard:                     c.Agent.LoopGuard,
+		LoopToolRepeatLimit:           c.Agent.LoopToolRepeatLimit,
+		LoopStreamRepeatCycles:        c.Agent.LoopStreamRepeatCycles,
+		LoopToolCycleRepeats:          c.Agent.LoopToolCycleRepeats,
+		LoopStuckAction:               c.Agent.LoopStuckAction,
+		LoopNudgeMax:                  c.Agent.LoopNudgeMax,
+		WaitForLimitReset:             c.Agent.WaitForLimitReset,
+		WaitForLimitResetMaxMS:        cloneIntPtr(c.Agent.WaitForLimitResetMaxMS),
 	}
 	out.Prompts = PromptsJSON{
 		DocsPrompt: c.Prompts.DocsPrompt,
@@ -592,30 +606,14 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 	out.Instructions = InstructionsJSON{Files: append([]string(nil), c.Instructions.Files...)}
 	out.Skills = SkillsJSON{
 		Dirs:          append([]string(nil), c.Skills.Dirs...),
-		Sources:       append([]string(nil), c.Skills.Sources...),
+		ProjectTrust:  c.Skills.ProjectTrust,
 		AutoDiscovery: c.Skills.AutoDiscovery,
 	}
 	out.Rules = RulesJSON{
 		AutoDiscover: cloneBoolPtr(c.Rules.AutoDiscover),
 		Systems:      append([]string(nil), c.Rules.Systems...),
 	}
-	for _, s := range c.MCPServers {
-		mj := MCPServerJSON{
-			Type: s.Type, Name: s.Name, Command: s.Command,
-			Args: append([]string(nil), s.Args...), URL: s.URL,
-			InsecureSkipVerify: s.InsecureSkipVerify,
-			Disabled:           s.Disabled,
-			DisabledTools:      append([]string(nil), s.DisabledTools...),
-		}
-		for _, e := range s.Env {
-			mj.Env = append(mj.Env, EnvVarJSON(e))
-		}
-		for _, h := range s.Headers {
-			mj.Headers = append(mj.Headers, HTTPHeaderJSON(h))
-		}
-		out.MCPServers = append(out.MCPServers, mj)
-	}
-	out.MCP = MCPJSON{ProjectTrust: c.MCP.ResolvedProjectTrust()}
+	out.MCP = MCPJSON{ProjectTrust: c.MCP.ResolvedProjectTrust(), IdleTimeoutSeconds: cloneIntPtr(c.MCP.IdleTimeoutSeconds)}
 	out.Tools = ToolsJSON{
 		PermissionMode:           c.Tools.ResolvedPermMode(),
 		CommandAllowlist:         append([]string(nil), c.Tools.CommandAllowlist...),
@@ -643,7 +641,8 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 			PublicHost: c.Tools.PreviewServer.PublicHost,
 		},
 		HTTPRequest: ToolHTTPRequestJSON{
-			Allowlist: append([]string(nil), c.Tools.HTTPRequest.Allowlist...),
+			Allowlist:      append([]string(nil), c.Tools.HTTPRequest.Allowlist...),
+			DefaultHeaders: cloneStringMap(c.Tools.HTTPRequest.DefaultHeaders),
 		},
 	}
 	out.Logger = LoggerJSON{
@@ -660,10 +659,12 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		WaitSeconds: cloneIntPtr(c.Memory.WaitSeconds), TimeoutSeconds: c.Memory.TimeoutSeconds, KeepRuns: cloneIntPtr(c.Memory.KeepRuns),
 		RecallMaxTurns: c.Memory.RecallMaxTurns, PersistMaxTurns: c.Memory.PersistMaxTurns,
 		CopilotMaxTokens: c.Memory.CopilotMaxTokens, MaxSearchHits: c.Memory.MaxSearchHits,
+		MaxNoteChars:     cloneIntPtr(c.Memory.MaxNoteChars),
 		AdditionalPrompt: c.Memory.AdditionalPrompt, AdditionalPromptMaxChars: c.Memory.AdditionalPromptMaxChars,
 	}
 	out.Compaction = CompactionJSON{
 		Engine: c.Compaction.Engine, Enabled: c.Compaction.Enabled, Model: c.Compaction.Model,
+		AutoEnabled:      cloneBoolPtr(c.Compaction.AutoEnabled),
 		ThresholdPercent: c.Compaction.ThresholdPercent, KeepRecentTurns: c.Compaction.KeepRecentTurns,
 		MaxTokens:      c.Compaction.MaxTokens,
 		FallbackModels: append([]string(nil), c.Compaction.FallbackModels...),
@@ -712,6 +713,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		LoginConfigured: c.HTTPServer.Login.HasAccount() && !c.HTTPServer.Login.IsExplicitlyDisabled(),
 		CORS: HTTPCORSJSON{
 			Enabled:        c.HTTPServer.CORS.Enabled,
+			AllowLoopback:  c.HTTPServer.CORS.AllowLoopback,
 			AllowedOrigins: append([]string(nil), c.HTTPServer.CORS.AllowedOrigins...),
 		},
 	}
@@ -730,6 +732,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		AllowPrivateUpstreams:    append([]string(nil), c.Swarm.AllowPrivateUpstreams...),
 		CORS: HTTPCORSJSON{
 			Enabled:        c.Swarm.CORS.Enabled,
+			AllowLoopback:  c.Swarm.CORS.AllowLoopback,
 			AllowedOrigins: append([]string(nil), c.Swarm.CORS.AllowedOrigins...),
 		},
 		TLS:                  SwarmTLSJSON{CertFile: c.Swarm.TLS.CertFile, KeyFile: c.Swarm.TLS.KeyFile},
@@ -753,8 +756,9 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		})
 	}
 	out.Scheduler = SchedulerJSON{
-		Enabled: c.Scheduler.Enabled, Dir: c.Scheduler.Dir, MaxQueue: c.Scheduler.MaxQueue,
+		Enabled: c.Scheduler.Enabled, MaxQueue: c.Scheduler.MaxQueue,
 		Timeout: c.Scheduler.Timeout, RetainSessions: c.Scheduler.RetainSessions,
+		ProjectTrust: c.Scheduler.ProjectTrust,
 	}
 	out.Subagents = SubagentsJSON{
 		Enabled:               cloneBoolPtr(c.Subagents.Enabled),
@@ -779,6 +783,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		Admins:           append([]int64(nil), tg.Admins...),
 		DefaultAccess:    string(tg.DefaultAccess),
 		DefaultIsolation: string(tg.DefaultIsolation),
+		MiniApp:          TelegramMiniAppJSON{URL: tg.MiniApp.URL, MenuButton: cloneBoolPtr(tg.MiniApp.MenuButton)},
 	}
 	for _, g := range tg.UserGroups {
 		tgJSON.UserGroups = append(tgJSON.UserGroups, TelegramUserGroupJSON{
@@ -790,15 +795,25 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 			ChatID: ch.ChatID, Isolation: string(ch.Isolation), Access: string(ch.Access),
 		})
 	}
-	out.Gateways = GatewaysJSON{Telegram: tgJSON}
+	pc := c.Gateways.Pachca
+	pcJSON := PachcaGatewayJSON{
+		Enabled: pc.Enabled, Token: pc.Token, Proxy: pc.Proxy, PollIntervalSeconds: pc.PollIntervalSeconds,
+		Admins:           append([]int64(nil), pc.Admins...),
+		DefaultAccess:    string(pc.DefaultAccess),
+		DefaultIsolation: string(pc.DefaultIsolation),
+		UserGroups:       userGroupsToJSON(pc.UserGroups),
+		Chats:            chatsToJSON(pc.Chats),
+	}
+	out.Gateways = GatewaysJSON{Telegram: tgJSON, Pachca: pcJSON}
 	out.UI = UIJSON{
 		Enabled: c.UI.Enabled, Locale: c.UI.Locale,
 		SendMode: c.UI.SendMode, StatusLine: c.UI.StatusLine,
 		Effects: c.UI.Effects,
 	}
 	out.Browser = BrowserJSON{
-		Screenshots: cloneBoolPtr(c.Browser.Screenshots),
-		Enabled:     c.Browser.Enabled, Headless: c.Browser.Headless,
+		ScreenshotSettings: cloneBrowserScreenshotSettings(c.Browser.ScreenshotSettings),
+		Screenshots:        cloneBoolPtr(c.Browser.Screenshots),
+		Enabled:            c.Browser.Enabled, Headless: c.Browser.Headless,
 		ExecutablePath: c.Browser.ExecutablePath, TimeoutSeconds: c.Browser.TimeoutSeconds,
 	}
 	out.VCS = VCSJSON{SVN: SVNJSON{
@@ -853,34 +868,40 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	for _, m := range j.Models {
 		me := ModelEntry(m)
 		me.ReasoningLevels = cloneStringsPtr(m.ReasoningLevels)
+		me.MaxScreenshots = cloneIntPtr(m.MaxScreenshots)
 		me.Stream = cloneBoolPtr(m.Stream)
 		cfg.Models = append(cfg.Models, me)
 	}
 	cfg.Agent = Agent{
-		QueueMode:                  j.Agent.QueueMode,
-		Model:                      j.Agent.Model,
-		MaxTurns:                   j.Agent.MaxTurns,
-		LLMRetryMax:                j.Agent.LLMRetryMax,
-		LLMRetryBaseMS:             j.Agent.LLMRetryBaseMS,
-		LLMMinIntervalMS:           j.Agent.LLMMinIntervalMS,
-		LLMFirstTokenTimeoutMS:     j.Agent.LLMFirstTokenTimeoutMS,
-		LLMStreamIdleTimeoutMS:     j.Agent.LLMStreamIdleTimeoutMS,
-		LLMStallRetry:              j.Agent.LLMStallRetry,
-		LLMStallRetryDelaysMS:      append([]int(nil), j.Agent.LLMStallRetryDelaysMS...),
-		LLMStallRetryMaxWaitMS:     j.Agent.LLMStallRetryMaxWaitMS,
-		LLMContinue:                j.Agent.LLMContinue,
-		LLMContinueMax:             j.Agent.LLMContinueMax,
-		LLMContinueStallDelaysMS:   append([]int(nil), j.Agent.LLMContinueStallDelaysMS...),
-		LLMContinueErrorDelaysMS:   append([]int(nil), j.Agent.LLMContinueErrorDelaysMS...),
-		LLMContinueRetryAfterMaxMS: j.Agent.LLMContinueRetryAfterMaxMS,
-		LoopGuard:                  j.Agent.LoopGuard,
-		LoopToolRepeatLimit:        j.Agent.LoopToolRepeatLimit,
-		LoopStreamRepeatCycles:     j.Agent.LoopStreamRepeatCycles,
-		LoopToolCycleRepeats:       j.Agent.LoopToolCycleRepeats,
-		LoopStuckAction:            j.Agent.LoopStuckAction,
-		LoopNudgeMax:               j.Agent.LoopNudgeMax,
-		WaitForLimitReset:          j.Agent.WaitForLimitReset,
-		WaitForLimitResetMaxMS:     cloneIntPtr(j.Agent.WaitForLimitResetMaxMS),
+		QueueMode:                     j.Agent.QueueMode,
+		Model:                         j.Agent.Model,
+		LLMRetryMax:                   j.Agent.LLMRetryMax,
+		LLMRetryBaseMS:                j.Agent.LLMRetryBaseMS,
+		LLMMinIntervalMS:              j.Agent.LLMMinIntervalMS,
+		LLMFirstTokenTimeoutMS:        j.Agent.LLMFirstTokenTimeoutMS,
+		LLMStreamIdleTimeoutMS:        j.Agent.LLMStreamIdleTimeoutMS,
+		LLMStallRetry:                 j.Agent.LLMStallRetry,
+		LLMStallRetryDelaysMS:         append([]int(nil), j.Agent.LLMStallRetryDelaysMS...),
+		LLMStallRetryMaxWaitMS:        j.Agent.LLMStallRetryMaxWaitMS,
+		LLMContinue:                   j.Agent.LLMContinue,
+		LLMContinueMax:                j.Agent.LLMContinueMax,
+		LLMContinueBackgroundMax:      j.Agent.LLMContinueBackgroundMax,
+		LLMContinueBackgroundDelaysMS: append([]int(nil), j.Agent.LLMContinueBackgroundDelaysMS...),
+		LLMContinueStallDelaysMS:      append([]int(nil), j.Agent.LLMContinueStallDelaysMS...),
+		LLMContinueErrorDelaysMS:      append([]int(nil), j.Agent.LLMContinueErrorDelaysMS...),
+		LLMContinueRetryAfterMaxMS:    j.Agent.LLMContinueRetryAfterMaxMS,
+		LoopGuard:                     j.Agent.LoopGuard,
+		LoopToolRepeatLimit:           j.Agent.LoopToolRepeatLimit,
+		LoopStreamRepeatCycles:        j.Agent.LoopStreamRepeatCycles,
+		LoopToolCycleRepeats:          j.Agent.LoopToolCycleRepeats,
+		LoopStuckAction:               j.Agent.LoopStuckAction,
+		LoopNudgeMax:                  j.Agent.LoopNudgeMax,
+		WaitForLimitReset:             j.Agent.WaitForLimitReset,
+		WaitForLimitResetMaxMS:        cloneIntPtr(j.Agent.WaitForLimitResetMaxMS),
+	}
+	if j.Agent.MaxTurns != nil {
+		cfg.Agent.MaxTurns = *j.Agent.MaxTurns
+		cfg.Agent.maxTurnsSet = true
 	}
 	cfg.Prompts = Prompts{
 		DocsPrompt: j.Prompts.DocsPrompt,
@@ -892,30 +913,14 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	cfg.Instructions = Instructions{Files: append([]string(nil), j.Instructions.Files...)}
 	cfg.Skills = Skills{
 		Dirs:          append([]string(nil), j.Skills.Dirs...),
-		Sources:       append([]string(nil), j.Skills.Sources...),
+		ProjectTrust:  j.Skills.ProjectTrust,
 		AutoDiscovery: j.Skills.AutoDiscovery,
 	}
 	cfg.Rules = Rules{
 		AutoDiscover: cloneBoolPtr(j.Rules.AutoDiscover),
 		Systems:      append([]string(nil), j.Rules.Systems...),
 	}
-	for _, s := range j.MCPServers {
-		mc := MCPServerConfig{
-			Type: s.Type, Name: s.Name, Command: s.Command,
-			Args: append([]string(nil), s.Args...), URL: s.URL,
-			InsecureSkipVerify: s.InsecureSkipVerify,
-			Disabled:           s.Disabled,
-			DisabledTools:      append([]string(nil), s.DisabledTools...),
-		}
-		for _, e := range s.Env {
-			mc.Env = append(mc.Env, EnvVarConfig(e))
-		}
-		for _, h := range s.Headers {
-			mc.Headers = append(mc.Headers, HTTPHeaderConfig(h))
-		}
-		cfg.MCPServers = append(cfg.MCPServers, mc)
-	}
-	cfg.MCP = MCP{ProjectTrust: j.MCP.ProjectTrust}
+	cfg.MCP = MCP{ProjectTrust: j.MCP.ProjectTrust, IdleTimeoutSeconds: cloneIntPtr(j.MCP.IdleTimeoutSeconds)}
 	cfg.Tools = Tools{
 		PermissionMode:           j.Tools.PermissionMode,
 		CommandAllowlist:         append([]string(nil), j.Tools.CommandAllowlist...),
@@ -943,7 +948,8 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 			PublicHost: j.Tools.PreviewServer.PublicHost,
 		},
 		HTTPRequest: ToolHTTPRequest{
-			Allowlist: append([]string(nil), j.Tools.HTTPRequest.Allowlist...),
+			Allowlist:      append([]string(nil), j.Tools.HTTPRequest.Allowlist...),
+			DefaultHeaders: cloneStringMap(j.Tools.HTTPRequest.DefaultHeaders),
 		},
 	}
 	cfg.Logger = Logger{
@@ -962,10 +968,12 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		WaitSeconds: cloneIntPtr(j.Memory.WaitSeconds), TimeoutSeconds: j.Memory.TimeoutSeconds, KeepRuns: cloneIntPtr(j.Memory.KeepRuns),
 		RecallMaxTurns: j.Memory.RecallMaxTurns, PersistMaxTurns: j.Memory.PersistMaxTurns,
 		CopilotMaxTokens: j.Memory.CopilotMaxTokens, MaxSearchHits: j.Memory.MaxSearchHits,
+		MaxNoteChars:     cloneIntPtr(j.Memory.MaxNoteChars),
 		AdditionalPrompt: j.Memory.AdditionalPrompt, AdditionalPromptMaxChars: j.Memory.AdditionalPromptMaxChars,
 	}
 	cfg.Compaction = CompactionConfig{
 		Engine: j.Compaction.Engine, Enabled: j.Compaction.Enabled, Model: j.Compaction.Model,
+		AutoEnabled:      cloneBoolPtr(j.Compaction.AutoEnabled),
 		ThresholdPercent: j.Compaction.ThresholdPercent, KeepRecentTurns: j.Compaction.KeepRecentTurns,
 		MaxTokens:      j.Compaction.MaxTokens,
 		FallbackModels: append([]string(nil), j.Compaction.FallbackModels...),
@@ -1009,6 +1017,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		AllowInsecure:     j.HTTPServer.AllowInsecure,
 		CORS: HTTPCORSConfig{
 			Enabled:        j.HTTPServer.CORS.Enabled,
+			AllowLoopback:  j.HTTPServer.CORS.AllowLoopback,
 			AllowedOrigins: append([]string(nil), j.HTTPServer.CORS.AllowedOrigins...),
 		},
 	}
@@ -1027,6 +1036,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		AllowPrivateUpstreams:    append([]string(nil), j.Swarm.AllowPrivateUpstreams...),
 		CORS: HTTPCORSConfig{
 			Enabled:        j.Swarm.CORS.Enabled,
+			AllowLoopback:  j.Swarm.CORS.AllowLoopback,
 			AllowedOrigins: append([]string(nil), j.Swarm.CORS.AllowedOrigins...),
 		},
 		TLS:                  SwarmTLSConfig{CertFile: j.Swarm.TLS.CertFile, KeyFile: j.Swarm.TLS.KeyFile},
@@ -1048,8 +1058,9 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		})
 	}
 	cfg.Scheduler = SchedulerConfig{
-		Enabled: j.Scheduler.Enabled, Dir: j.Scheduler.Dir, MaxQueue: j.Scheduler.MaxQueue,
+		Enabled: j.Scheduler.Enabled, MaxQueue: j.Scheduler.MaxQueue,
 		Timeout: j.Scheduler.Timeout, RetainSessions: j.Scheduler.RetainSessions,
+		ProjectTrust: j.Scheduler.ProjectTrust,
 	}
 	cfg.Subagents = Subagents{
 		Enabled:               cloneBoolPtr(j.Subagents.Enabled),
@@ -1074,6 +1085,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		Admins:           append([]int64(nil), jt.Admins...),
 		DefaultAccess:    AccessLevel(jt.DefaultAccess),
 		DefaultIsolation: IsolationMode(jt.DefaultIsolation),
+		MiniApp:          TelegramMiniAppConfig{URL: jt.MiniApp.URL, MenuButton: cloneBoolPtr(jt.MiniApp.MenuButton)},
 	}
 	for _, g := range jt.UserGroups {
 		tg.UserGroups = append(tg.UserGroups, TelegramUserGroup{
@@ -1085,15 +1097,25 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 			ChatID: ch.ChatID, Isolation: IsolationMode(ch.Isolation), Access: AccessLevel(ch.Access),
 		})
 	}
-	cfg.Gateways = GatewayConfig{Telegram: tg}
+	jp := j.Gateways.Pachca
+	pc := PachcaGatewayConfig{
+		Enabled: jp.Enabled, Token: jp.Token, Proxy: jp.Proxy, PollIntervalSeconds: jp.PollIntervalSeconds,
+		Admins:           append([]int64(nil), jp.Admins...),
+		DefaultAccess:    AccessLevel(jp.DefaultAccess),
+		DefaultIsolation: IsolationMode(jp.DefaultIsolation),
+		UserGroups:       userGroupsFromJSON(jp.UserGroups),
+		Chats:            chatsFromJSON(jp.Chats),
+	}
+	cfg.Gateways = GatewayConfig{Telegram: tg, Pachca: pc}
 	cfg.UI = UIConfig{
 		Enabled: j.UI.Enabled, Locale: j.UI.Locale,
 		SendMode: j.UI.SendMode, StatusLine: j.UI.StatusLine,
 		Effects: j.UI.Effects,
 	}
 	cfg.Browser = BrowserConfig{
-		Screenshots: cloneBoolPtr(j.Browser.Screenshots),
-		Enabled:     j.Browser.Enabled, Headless: j.Browser.Headless,
+		ScreenshotSettings: cloneBrowserScreenshotSettings(j.Browser.ScreenshotSettings),
+		Screenshots:        cloneBoolPtr(j.Browser.Screenshots),
+		Enabled:            j.Browser.Enabled, Headless: j.Browser.Headless,
 		ExecutablePath: j.Browser.ExecutablePath, TimeoutSeconds: j.Browser.TimeoutSeconds,
 	}
 	cfg.VCS = VCSConfig{SVN: SVNConfig{
@@ -1101,6 +1123,38 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		TimeoutSeconds: j.VCS.SVN.TimeoutSeconds, BranchLookup: j.VCS.SVN.BranchLookup,
 	}}
 	return cfg
+}
+
+func userGroupsToJSON(groups []GatewayUserGroup) []TelegramUserGroupJSON {
+	var out []TelegramUserGroupJSON
+	for _, g := range groups {
+		out = append(out, TelegramUserGroupJSON{Name: g.Name, UserIDs: append([]int64(nil), g.UserIDs...)})
+	}
+	return out
+}
+
+func chatsToJSON(chats []GatewayChatConfig) []TelegramChatJSON {
+	var out []TelegramChatJSON
+	for _, ch := range chats {
+		out = append(out, TelegramChatJSON{ChatID: ch.ChatID, Isolation: string(ch.Isolation), Access: string(ch.Access)})
+	}
+	return out
+}
+
+func userGroupsFromJSON(groups []TelegramUserGroupJSON) []GatewayUserGroup {
+	var out []GatewayUserGroup
+	for _, g := range groups {
+		out = append(out, GatewayUserGroup{Name: g.Name, UserIDs: append([]int64(nil), g.UserIDs...)})
+	}
+	return out
+}
+
+func chatsFromJSON(chats []TelegramChatJSON) []GatewayChatConfig {
+	var out []GatewayChatConfig
+	for _, ch := range chats {
+		out = append(out, GatewayChatConfig{ChatID: ch.ChatID, Isolation: IsolationMode(ch.Isolation), Access: AccessLevel(ch.Access)})
+	}
+	return out
 }
 
 // ParseAndValidateConfigJSON unmarshals JSON into ConfigJSON, maps to Config, applies defaults and validates.
@@ -1212,6 +1266,7 @@ func escapeYAMLSecrets(cfg *Config) *Config {
 		}
 	}
 	out.Gateways.Telegram.Proxy = escapeYAMLDollar(cfg.Gateways.Telegram.Proxy)
+	out.Gateways.Pachca.Proxy = escapeYAMLDollar(cfg.Gateways.Pachca.Proxy)
 	// An argon2id hash is "$argon2id$v=19$m=...", which the load-time expansion
 	// would otherwise read as a row of empty environment references and hand
 	// back as rubble. Doubling the signs here is what makes the hash a literal,

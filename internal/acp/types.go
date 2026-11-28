@@ -388,12 +388,14 @@ type SessionSettings struct {
 }
 
 // SessionSettingsUpdate announces a change of a session's settings with the
-// whole snapshot, and a one-line notice of what the change was.
+// whole snapshot, and a one-line notice when the agent made the change itself.
 type SessionSettingsUpdate struct {
 	SessionUpdate string          `json:"sessionUpdate"` // "session_settings"
 	Settings      SessionSettings `json:"settings"`
-	// Notice says what changed, for a surface that shows it ("Model:
-	// qwen3.8-27b for the next 2 turns"); empty for a plain resend.
+	// Notice says what the agent changed itself - its switch_model call, a
+	// skill's frontmatter - for a surface that shows it ("Model: qwen3.8-27b
+	// for this session"); empty for a plain resend and for a change the
+	// operator made, which the surface's selectors show already.
 	Notice string `json:"notice,omitempty"`
 	// Source names who asked for the change.
 	Source string `json:"source,omitempty"`
@@ -523,10 +525,11 @@ type ConfigOptionUpdate struct {
 
 // TokenUsageUpdate reports token consumption for the current turn.
 type TokenUsageUpdate struct {
-	SessionUpdate string `json:"sessionUpdate"` // "token_usage"
-	InputTokens   int    `json:"inputTokens"`
-	OutputTokens  int    `json:"outputTokens"`
-	TotalTokens   int    `json:"totalTokens"`
+	SessionUpdate     string `json:"sessionUpdate"` // "token_usage"
+	InputTokens       int    `json:"inputTokens"`
+	OutputTokens      int    `json:"outputTokens"`
+	TotalTokens       int    `json:"totalTokens"`
+	CachedInputTokens int    `json:"cachedInputTokens,omitempty"`
 }
 
 // TurnProgressUpdate reports how far the running turn has come: when it was
@@ -557,8 +560,8 @@ type UsageUpdate struct {
 	Size          int    `json:"size"`
 }
 
-// CompactionUpdate marks the start or completion of an automatic context-compaction pass, where
-// older turns are summarized to keep the conversation within the model's context window.
+// CompactionUpdate marks a summary during session replay. Older servers also
+// used this shape for live OpenCode compaction updates.
 type CompactionUpdate struct {
 	SessionUpdate   string `json:"sessionUpdate"` // "compaction"
 	Phase           string `json:"phase"`         // "start" | "done"

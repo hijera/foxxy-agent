@@ -10,7 +10,7 @@ Before you tell the user that a UI change is complete or merge-ready:
 
 1. Run **`npm run test:layout`** in **`external/ui`** after **`npm ci`**. The test starts Vite on a free loopback port, requires readiness within **10 seconds**, checks **390px** and **1280px** viewports in headless Chrome/Chromium, and always stops both Vite and the browser. The browser phase has a **20-second** deadline and the outer Go test timeout is **45 seconds**, leaving cleanup headroom.
 2. The test opens **`/layout-scroll-check.html`** and compares **`getBoundingClientRect()`** edges for **`.chat-header`**, **`.messages-inner`** first child, and **`.composer-card`**. Left and right must match within **1px**.
-3. For feature-specific visual or interactive changes, also use Playwright MCP (or the repo browser tools) against **`/`** on a running FoxxyCode HTTP instance. Keep every navigation/evaluation bounded by the browser tool timeout; do not leave an unmonitored background Vite process.
+3. For feature-specific visual or interactive changes, also use Playwright MCP (or the repo browser tools) against **`/`** on a running FoxxyCode HTTP instance. For a Vite-only check choose a free port (for example **`PORT=5201`**), start **`npx vite --host localhost --port "$PORT"`**, and open **`http://localhost:$PORT/layout-scroll-check.html`** and **`http://localhost:$PORT/`** at **390px** and **1280px**. Keep every navigation/evaluation bounded by the browser tool timeout; do not leave an unmonitored background Vite process.
 4. If anything is off, fix CSS and re-check before reporting done.
 
 This is required for changes to **`external/ui/src/styles.css`**, **`ChatScreen`**, **`Composer`**, or nav layout.
@@ -43,8 +43,20 @@ back (**`DESIGN.md`**, *Chevron*). jsdom has no layout, so vitest cannot see whe
 change touches the chevron, the rows it sits on or the type around them, run
 **`external/ui/scripts/chevron-align-check.mjs`** against a **`vite`** dev server (setup in
 **`docs/surfaces/web-ui.md`**, *Checking the fold chevron against its label*): it measures the
-chevron's ink centre against the label's on a transcript row and on the Tasks drawer toggle, and
+chevron's ink centre against the label's on a transcript row and on the Tasks panel toggle, and
 fails past **1px**.
+
+## The composer caret
+
+The composer's textarea keeps the caret and paints its glyphs transparent; the mirror under it
+draws the draft (**`DESIGN.md`**, *Composer mirror and caret sync*). Whether the two put a glyph on
+the same pixel is a layout fact, and page zoom or a screen density moves it: a classic scrollbar
+keeps its device pixels and scroll offsets turn fractional. When the change touches the composer's
+field, its mirror, its padding or its type, run **`external/ui/scripts/composer-caret-check.mjs`**
+(**`npm run check:caret`**) against a **`vite`** dev server (setup in **`docs/surfaces/web-ui.md`**,
+*Checking the composer caret at every zoom*): it compares the textarea's glyphs with the mirror's at
+device scale factors 1 to 3 and page zoom 110% to 175%, scrolled and changed under an open page,
+and fails on any pixel that differs.
 
 ## A long transcript
 
@@ -58,3 +70,35 @@ opens a 3306-message session under CPU throttling, scrolls it without a jump, ed
 older page, runs a turn in a second browser, reads through a swarm relay, and fails past a budget.
 Run it once more with **`FOXXYCODE_ENGINE=webkit`** when the change touches scroll anchoring: WebKit does
 not anchor scrolling, so there the window's own correction is all that keeps the reader's row still.
+
+## The views of a chat
+
+The view buttons of the chat header, the dock beside the chat and the Files window are
+placement, focus and media through a relay, none of which jsdom can see. When the change
+touches **`chat/ChatHeader.tsx`**, the dock, **`files/`**, the files routes or the swarm
+mount, run **`external/ui/scripts/files-check.mjs`** against a binary built with
+**`TAGS="http ui swarm"`** (setup in **`docs/surfaces/web-ui.md`**, *Checking the views of a
+chat through a swarm relay*): it drives the menu, the dock and the window through an
+authenticated relay, plays a sound from its signed address through the relay, and measures
+the buttons and the window at every tier of the grid in English and in Russian. Run it once more with
+**`FOXXYCODE_ENGINE=webkit`** when the change touches the window's layout.
+
+## The shared file cards
+
+The card of a shared file is `overflow: hidden`, so its actions menu is portalled to the document
+and placed from the trigger, and the trigger is placed from the extension badge's own numbers
+(**`DESIGN.md`**, *Shared file cards*). Whether a menu can be seen and reached is a layout fact jsdom
+cannot answer: while the menu sat inside the card, a click on the trigger drew nothing and every
+vitest still passed. When the change touches **`messages/ToolArtifactCards.tsx`** or the card's
+styles, run **`external/ui/scripts/artifact-card-check.mjs`** (**`npm run check:artifacts`**)
+against a **`vite`** dev server (setup in **`docs/surfaces/web-ui.md`**, *Checking the shared file
+cards*): it measures the cards, the trigger against the badge and the open menu on desktops and on
+emulated phones driven by taps, down to 320px, and fails past **1px**.
+
+## Capture isolation and redaction
+
+- Captures use a temporary browser-context page, never the operator's main tab, and close it afterward.
+- Navigate the capture page through localhost to avoid host-specific zoom. Set the viewport explicitly and blur focus unless focus is what the screenshot documents.
+- Screenshot stands use isolated `HOME` and `FOXXYCODE_HOME` with neutral fixtures.
+- Before pushing, inspect every PNG for skill names, hosts, tokens, usernames, and personal paths.
+- Screenshots for English pages and pull requests are taken with `?lang=en`, so the browser's locale does not decide the language of the capture.

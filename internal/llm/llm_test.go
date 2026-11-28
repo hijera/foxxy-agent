@@ -28,7 +28,7 @@ func TestWrappedStreamCancelIsCanceled(t *testing.T) {
 // ImageParts is serialised as an array of content parts (text + image_url)
 // rather than a plain string.
 func TestOpenAIMultimodalMessageContentParts(t *testing.T) {
-	p := newOpenAIProvider("gpt-4o", "key", "", nil, 1024, 0.0, "")
+	p := newOpenAIProvider("gpt-4o", "key", "", nil, 1024, 0.0, "", "")
 	msgs := []Message{
 		{Role: RoleUser, Content: "describe this", ImageParts: []ImagePart{
 			{DataURL: "data:image/png;base64,abc123", Name: "test.png"},
@@ -196,13 +196,15 @@ func streamStubProvider(t *testing.T, sse string) (*openAIProvider, func()) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, sse)
 	}))
-	return newOpenAIProvider("qwen3-1.7b", "", srv.URL, nil, 0, 0, ""), srv.Close
+	return newOpenAIProvider("qwen3-1.7b", "", srv.URL, nil, 0, 0, "", ""), srv.Close
 }
 
-// TestOpenAIStreamUndecodableFrameFails verifies that a malformed non-empty
-// data frame after valid chunks aborts the stream with the offending payload
-// preserved: silently skipping it would return a truncated response as
-// success.
+// TestOpenAIStreamUndecodableFrameFails verifies that a data frame whose JSON
+// ends early, between valid chunks, aborts the stream with the offending
+// payload preserved: silently skipping it would return a truncated response as
+// success. Such a frame is a cut inside the event (issue #384): the text before
+// it is kept next to a truncation error, the frames after it are not read, and
+// no success is made up.
 func TestOpenAIStreamUndecodableFrameFails(t *testing.T) {
 	p, done := streamStubProvider(t,
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n"+
@@ -211,12 +213,18 @@ func TestOpenAIStreamUndecodableFrameFails(t *testing.T) {
 			"data: [DONE]\n\n")
 	defer done()
 
-	_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
 	if err == nil {
 		t.Fatal("Stream must fail on a malformed non-empty data frame")
 	}
 	if !strings.Contains(err.Error(), "undecodable SSE frame") || !strings.Contains(err.Error(), `{"choices":[{"index":0,"delta":{"content":`) {
 		t.Errorf("error %q must name the undecodable frame and carry its payload", err)
+	}
+	if !IsStreamTruncated(err) {
+		t.Errorf("err = %v, want a stream truncation", err)
+	}
+	if resp == nil || resp.Content != "Hel" || resp.StopReason != "" {
+		t.Errorf("resp = %+v, want the text before the cut frame, %q, and no stop reason", resp, "Hel")
 	}
 }
 
@@ -280,8 +288,9 @@ func TestOpenAIStreamedErrorRetryClassification(t *testing.T) {
 }
 
 // TestSSEScannerFrameAssembly pins the lenient scanner's frame handling:
-// SSE-spec behaviors (CRLF, multi-line data join, comments, leading BOM) and
-// the llama.cpp dialect ("error:" field, unterminated final frame).
+// SSE-spec behaviors (CRLF, multi-line data join, comments, leading BOM, the
+// event name of each frame) and the llama.cpp dialect ("error:" field,
+// unterminated final frame).
 func TestSSEScannerFrameAssembly(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -309,6 +318,9 @@ func TestSSEScannerFrameAssembly(t *testing.T) {
 		{"field without colon or value is harmless",
 			"data\n\ndata: x\n\n",
 			[]sseFrame{{data: []byte("\n")}, {data: []byte("x\n")}}},
+		{"event name rides with its frame only",
+			"event: response.created\ndata: x\n\nevent: keepalive\n\n: keep-alive\n\ndata: y\n\n",
+			[]sseFrame{{event: "response.created", data: []byte("x\n")}, {data: []byte("y\n")}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -317,6 +329,7 @@ func TestSSEScannerFrameAssembly(t *testing.T) {
 			for sc.Next() {
 				f := sc.Frame()
 				got = append(got, sseFrame{
+					event:   f.event,
 					data:    append([]byte(nil), f.data...),
 					errData: append([]byte(nil), f.errData...),
 				})
@@ -328,9 +341,9 @@ func TestSSEScannerFrameAssembly(t *testing.T) {
 				t.Fatalf("frames = %d, want %d (%q)", len(got), len(tc.want), got)
 			}
 			for i := range got {
-				if string(got[i].data) != string(tc.want[i].data) || string(got[i].errData) != string(tc.want[i].errData) {
-					t.Errorf("frame %d = {data:%q err:%q}, want {data:%q err:%q}",
-						i, got[i].data, got[i].errData, tc.want[i].data, tc.want[i].errData)
+				if got[i].event != tc.want[i].event || string(got[i].data) != string(tc.want[i].data) || string(got[i].errData) != string(tc.want[i].errData) {
+					t.Errorf("frame %d = {event:%q data:%q err:%q}, want {event:%q data:%q err:%q}",
+						i, got[i].event, got[i].data, got[i].errData, tc.want[i].event, tc.want[i].data, tc.want[i].errData)
 				}
 			}
 		})
@@ -356,17 +369,25 @@ func TestStreamErrorSnippetRuneBoundary(t *testing.T) {
 }
 
 // TestOpenAIStreamAllFramesUndecodable verifies that a stream yielding no
-// decodable chunk fails with the offending frame preserved in the error.
+// decodable chunk fails with the offending frame preserved in the error. The
+// frame's JSON stops short, so it is a truncation before any output: nothing to
+// keep, and the request is worth a retry.
 func TestOpenAIStreamAllFramesUndecodable(t *testing.T) {
 	p, done := streamStubProvider(t, "data: {\"choices\":[{\"index\n\n"+"data: [DONE]\n\n")
 	defer done()
 
-	_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
 	if err == nil {
 		t.Fatal("Stream must fail when no frame decodes")
 	}
 	if !strings.Contains(err.Error(), `{"choices":[{"index`) {
 		t.Errorf("error %q must include the undecodable frame payload", err)
+	}
+	if !IsStreamTruncated(err) || !isRetryableLLMError(err) {
+		t.Errorf("err = %v, want a stream truncation that is retried before any output", err)
+	}
+	if resp != nil {
+		t.Errorf("resp = %+v, want none: nothing was delivered", resp)
 	}
 }
 
@@ -401,7 +422,7 @@ func TestOpenAIStreamCancelKeepsPartial(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
-	p := newOpenAIProvider("qwen3-1.7b", "", srv.URL, nil, 0, 0, "")
+	p := newOpenAIProvider("qwen3-1.7b", "", srv.URL, nil, 0, 0, "", "")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -423,7 +444,7 @@ func TestOpenAIStreamCancelKeepsPartial(t *testing.T) {
 // TestOpenAITextOnlyMessageIsString verifies that a user Message without
 // ImageParts still results in a plain string content field.
 func TestOpenAITextOnlyMessageIsString(t *testing.T) {
-	p := newOpenAIProvider("gpt-4o", "key", "", nil, 1024, 0.0, "")
+	p := newOpenAIProvider("gpt-4o", "key", "", nil, 1024, 0.0, "", "")
 	msgs := []Message{
 		{Role: RoleUser, Content: "hello"},
 	}
@@ -634,7 +655,7 @@ func anthropicStreamStub(t *testing.T, sse string) (*anthropicProvider, func()) 
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, sse)
 	}))
-	return newAnthropicProvider("test-model", "k", srv.URL, nil, 0, 0, ""), srv.Close
+	return newAnthropicProvider("test-model", "k", srv.URL, nil, 0, 0, "", ""), srv.Close
 }
 
 const anthropicStreamPrefix = "event: message_start\n" +
@@ -682,6 +703,79 @@ func TestAnthropicStreamWithTerminalEventSucceeds(t *testing.T) {
 	}
 	if resp == nil || resp.Content != "Paris" || resp.StopReason != "end_turn" {
 		t.Fatalf("resp = %+v, want complete end_turn with %q", resp, "Paris")
+	}
+}
+
+func TestAnthropicStreamIncludesCacheInInputUsage(t *testing.T) {
+	prefix := strings.Replace(anthropicStreamPrefix,
+		`"input_tokens":3,"output_tokens":0`,
+		`"input_tokens":3,"cache_creation_input_tokens":7,"cache_read_input_tokens":11,"output_tokens":0`, 1)
+	p, done := anthropicStreamStub(t, prefix+
+		"event: content_block_stop\n"+
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+		"event: message_delta\n"+
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":5}}\n\n"+
+		"event: message_stop\n"+
+		"data: {\"type\":\"message_stop\"}\n\n")
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.InputTokens != 21 || resp.OutputTokens != 5 || resp.CachedInputTokens != 11 {
+		t.Fatalf("usage = in %d out %d cached %d, want 21/5/11", resp.InputTokens, resp.OutputTokens, resp.CachedInputTokens)
+	}
+}
+
+func TestAnthropicStreamUsesFinalInputUsageWhenProvided(t *testing.T) {
+	prefix := strings.Replace(anthropicStreamPrefix,
+		`"input_tokens":3,"output_tokens":0`,
+		`"input_tokens":3,"cache_creation_input_tokens":7,"cache_read_input_tokens":11,"output_tokens":0`, 1)
+	p, done := anthropicStreamStub(t, prefix+
+		"event: content_block_stop\n"+
+		"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+		"event: message_delta\n"+
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":20,\"output_tokens\":5}}\n\n"+
+		"event: message_stop\n"+
+		"data: {\"type\":\"message_stop\"}\n\n")
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.InputTokens != 24 || resp.OutputTokens != 5 || resp.CachedInputTokens != 20 {
+		t.Fatalf("final usage = in %d out %d cached %d, want 24/5/20", resp.InputTokens, resp.OutputTokens, resp.CachedInputTokens)
+	}
+}
+
+// An Anthropic-compatible gateway may fill the input counters of the final
+// message_delta with zeros. No prompt has zero input, so the counters of
+// message_start stay.
+func TestAnthropicStreamKeepsStartUsageWhenFinalInputIsZero(t *testing.T) {
+	prefix := strings.Replace(anthropicStreamPrefix,
+		`"input_tokens":3,"output_tokens":0`,
+		`"input_tokens":3,"cache_creation_input_tokens":7,"cache_read_input_tokens":11,"output_tokens":0`, 1)
+	for name, deltaUsage := range map[string]string{
+		"input only":   `{"input_tokens":0,"output_tokens":5}`,
+		"all counters": `{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, done := anthropicStreamStub(t, prefix+
+				"event: content_block_stop\n"+
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+				"event: message_delta\n"+
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":"+deltaUsage+"}\n\n"+
+				"event: message_stop\n"+
+				"data: {\"type\":\"message_stop\"}\n\n")
+			defer done()
+			resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.InputTokens != 21 || resp.OutputTokens != 5 || resp.CachedInputTokens != 11 {
+				t.Fatalf("usage = in %d out %d cached %d, want 21/5/11", resp.InputTokens, resp.OutputTokens, resp.CachedInputTokens)
+			}
+		})
 	}
 }
 

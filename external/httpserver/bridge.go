@@ -46,10 +46,12 @@ type Sender struct {
 	// asksPermission makes a relay sender ask a permission prompt the way an
 	// interactive one does, questions aside: the woken turn's sender
 	// (NewWakeRelaySender).
-	asksPermission bool
+	asksPermission  bool
+	questionPending func(sessionID string, pending bool)
 	// lastWrite stamps the most recent frame so the idle keepalive knows whether the
 	// stream has gone quiet. Guarded by mu, like every other write to w.
 	lastWrite time.Time
+	usage     completionUsage
 }
 
 // idleKeepaliveInterval is how long a streaming response may stay silent before a
@@ -195,11 +197,36 @@ func (s *Sender) SetCWD(cwd string) {
 	s.cwd = strings.TrimSpace(cwd)
 }
 
+// SetQuestionPendingCallback installs an optional notification for the lifetime of
+// interactive question waits. The callback is called once after a wait is registered
+// and once after it is unregistered; it carries no question data.
+func (s *Sender) SetQuestionPendingCallback(callback func(sessionID string, pending bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.questionPending = callback
+}
+
+func (s *Sender) notifyQuestionPending(sessionID string, pending bool) {
+	s.mu.Lock()
+	callback := s.questionPending
+	s.mu.Unlock()
+	if callback != nil {
+		callback(sessionID, pending)
+	}
+}
+
 func wireBridgeSession(bridge *Sender, st *session.State) {
 	if bridge != nil && st != nil {
 		bridge.SetSessionDir(st.GetPersistedSessionDir())
 		bridge.SetCWD(st.GetCWD())
 	}
+}
+
+func (s *Server) configureSender(bridge *Sender) *Sender {
+	if bridge != nil {
+		bridge.SetQuestionPendingCallback(s.publishQuestionPending)
+	}
+	return bridge
 }
 
 // SendSessionUpdate forwards agent chunks to SSE when streaming.
@@ -209,6 +236,13 @@ func (s *Sender) SendSessionUpdate(sessionID string, update interface{}) error {
 	if u, ok := update.(acp.FileEditUpdate); ok {
 		s.broadcastEditApplied(sessionID, u)
 		return nil
+	}
+	if u, ok := update.(acp.TokenUsageUpdate); ok {
+		s.mu.Lock()
+		s.usage.input = u.InputTokens
+		s.usage.output = u.OutputTokens
+		s.usage.cached = u.CachedInputTokens
+		s.mu.Unlock()
 	}
 	if !s.emit || s.w == nil {
 		return nil
@@ -272,6 +306,16 @@ func (s *Sender) broadcastEditApplied(sessionID string, u acp.FileEditUpdate) {
 		Before:     u.Before,
 		After:      u.After,
 	})
+}
+
+// CompletionUsage is the OpenAI usage object of the JSON answer.
+// fork(cumulative-turn-usage): token usage updates carry cumulative counters
+// for the turn, so the latest one wins here and the snapshots never add up.
+func (s *Sender) CompletionUsage() map[string]interface{} {
+	s.mu.Lock()
+	usage := s.usage
+	s.mu.Unlock()
+	return usage.openAI()
 }
 
 func (s *Sender) forwardTextChunk(u acp.MessageChunkUpdate) error {
@@ -468,7 +512,15 @@ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 	}
 	s.broadcastEditProposed(sid, tcid, toolName, argsJSON)
 	if err := s.writeNamedEventJSON("permission", params); err != nil {
-		return nil, err
+		if _, merr := json.Marshal(params); merr != nil {
+			// A marshal failure means the prompt never left the process;
+			// waiting for an answer nobody saw would only hang the turn.
+			return nil, err
+		}
+		// A dead client socket is not fatal: the frame still reached the
+		// composer relay through the tee, the answer arrives through POST
+		// /foxxycode/sessions/{id}/permission on a connection of its own, and a
+		// watcher can pick the prompt up there.
 	}
 	select {
 	case res := <-ch:
@@ -519,9 +571,20 @@ func (s *Sender) RequestQuestion(ctx context.Context, params acp.QuestionRequest
 	}
 	params.SessionID, params.RequestID = sid, rid
 	ch := registerQuestionWait(params)
-	defer unregisterQuestionWait(sid, rid)
+	s.notifyQuestionPending(sid, true)
+	defer func() {
+		unregisterQuestionWait(sid, rid)
+		s.notifyQuestionPending(sid, false)
+	}()
 	if err := s.writeNamedEventJSON("question", params); err != nil {
-		return nil, err
+		if _, merr := json.Marshal(params); merr != nil {
+			// Same rule as in RequestPermission: only a payload that never
+			// existed as an event aborts the wait.
+			return nil, err
+		}
+		// A dead client socket must not fail the question: the frame still
+		// reached the composer relay through the tee, and the answer arrives
+		// through POST /foxxycode/sessions/{id}/question, not through this stream.
 	}
 	select {
 	case res := <-ch:

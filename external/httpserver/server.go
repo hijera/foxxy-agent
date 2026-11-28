@@ -5,6 +5,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/autocomplete"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/configapi"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/logger"
 	"github.com/hijera/foxxycode-agent/internal/platform"
@@ -38,9 +40,10 @@ var errInvalidSessionHeader = errors.New("invalid X-FoxxyCode-Session-ID")
 
 // Server serves OpenAI-compatible HTTP endpoints.
 type Server struct {
-	cfgAt atomic.Pointer[config.Config]
-	mgr   *session.Manager
-	log   *slog.Logger
+	workspaceMediaKey string
+	cfgAt             atomic.Pointer[config.Config]
+	mgr               *session.Manager
+	log               *slog.Logger
 	// logLevel backs the process logger's slog.LevelVar so PUT /foxxycode/config can
 	// flip verbosity at runtime (debug.enable forces debug level). Nil when the server
 	// was constructed by a caller that did not hand one in (tests).
@@ -80,6 +83,13 @@ type Server struct {
 	// than to a configuration, so saving settings from the page - which reloads
 	// the config but keeps this process - never signs anybody out.
 	sessions *webauth.SessionStore
+	// tgSessions holds the browsers a Telegram admin opened as the bot's Mini
+	// App (auth_telegram.go), and tgReplay the launches already used. The
+	// replay set lives in this process only: a restart forgets it, so a
+	// launch captured inside its one-hour window could sign in again until
+	// the window closes.
+	tgSessions *webauth.SessionStore
+	tgReplay   webauth.ReplayGuard
 	// loginThrottle slows repeated wrong passwords per source address.
 	loginThrottle *webauth.Throttle
 	// trustLoopback makes a direct loopback client pass the sign-in form; only
@@ -87,15 +97,15 @@ type Server struct {
 	trustLoopback atomic.Bool
 	// served remembers the configurations GET /foxxycode/config handed out, so a
 	// PUT is measured against what its client read (config_revisions.go).
-	served *servedConfigs
+	served *configapi.Revisions
 
 	slashMu    sync.Mutex
 	slashCache map[string]slashListCacheEntry
 
-	// mcpProbeCache holds probed MCP tool inventories for /foxxycode/mcp (keyed
-	// by server name, invalidated on config fingerprint change or edit).
+	// mcpProbeCache holds /foxxycode/mcp inventories by origin, resolved pool key,
+	// and canonical workspace, so same-named project declarations do not leak.
 	mcpProbeMu    sync.Mutex
-	mcpProbeCache map[string]mcpProbeEntry
+	mcpProbeCache map[mcpProbeKey]mcpProbeEntry
 
 	composerRelayMu  sync.Mutex
 	composerRelays   map[string]*composerStreamRelay
@@ -183,6 +193,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		lv = logLevel[0]
 	}
 	s := &Server{
+		workspaceMediaKey:    rand.Text(),
 		mgr:                  mgr,
 		log:                  log,
 		logLevel:             lv,
@@ -199,8 +210,9 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		neuralDeepAuthLogins: make(map[string]*codexAuthLoginAttempt),
 		events:               newServerEventsHub(),
 		streamTickets:        newStreamTicketStore(),
-		served:               newServedConfigs(),
+		served:               configapi.NewRevisions(),
 		sessions:             webauth.NewSessionStore(),
+		tgSessions:           webauth.NewSessionStore(),
 		loginThrottle:        &webauth.Throttle{},
 	}
 	s.cfgAt.Store(cfg)
@@ -218,6 +230,13 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		// settings screen, the agent's config_commit tool, the console - so
 		// following it is how the handlers see an edit no matter who made it.
 		s.removeConfigObserver = mgr.AddConfigObserver(s.ReplaceConfig)
+		// A configuration the manager installed after cfg was read and before
+		// the observer above was registered was announced to nobody here, and
+		// is not announced again. Catch up with it, unless the observer has
+		// already stored a newer one.
+		if cur := mgr.Cfg(); cur != nil && cur != cfg {
+			s.cfgAt.CompareAndSwap(cfg, cur)
+		}
 	}
 	// A fresh server means this process intends to serve again, so reopen the
 	// task pool a previous Drain closed. Who wakes the agent when a task ends
@@ -322,6 +341,7 @@ func defaultProviderFromAgentModel(cfg *config.Config) (llm.Provider, error) {
 		Model:         rm.Model,
 		APIKey:        rm.APIKey,
 		BaseURL:       rm.BaseURL,
+		UserAgent:     rm.UserAgent,
 		ProxyURL:      rm.ProxyURL,
 		AuthPath:      rm.AuthPath,
 		NoCLILogin:    rm.NoCLILogin,
@@ -353,6 +373,7 @@ func defaultMakeLLMFromYAML(cfg *config.Config, yamlSel string, opts llm.Request
 		Model:             rm.Model,
 		APIKey:            rm.APIKey,
 		BaseURL:           rm.BaseURL,
+		UserAgent:         rm.UserAgent,
 		ProxyURL:          rm.ProxyURL,
 		AuthPath:          rm.AuthPath,
 		NoCLILogin:        rm.NoCLILogin,
@@ -449,7 +470,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				OwnedBy:          ent.ProviderName(),
 				MaxContextTokens: s.contextWindowFor(cfg, mid),
 				Multimodal:       ent.Multimodal,
-				ReasoningLevels:  cfg.ReasoningLevelsFor(ent),
+				ReasoningLevels:  cfg.ReasoningChoicesFor(ent),
 				ReasoningDefault: cfg.DefaultReasoningLevelFor(ent),
 				Default:          defaultModel != "" && mid == defaultModel,
 			})
@@ -701,12 +722,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			// The caller reads the strict OpenAI contract; the relay keeps the
 			// whole foxxycode stream for whoever watches this turn.
 			client := newOpenAIStreamFilter(w, model, req.includeUsage())
-			bridge = NewSender(s.activeCfg(), &teeSSEWriter{ResponseWriter: client, relay: rel}, true, model)
+			bridge = s.configureSender(NewSender(s.activeCfg(), &teeSSEWriter{ResponseWriter: client, relay: rel}, true, model))
 		} else {
 			bridge = NewRelaySender(s.activeCfg(), rel, model)
 		}
 		wireBridgeSession(bridge, st)
-		promptOpts := &session.PromptRunOpts{SkipTurnLock: true}
+		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, SurfaceSystemPrompt: surfacePromptFromHTTP(req.Metadata)}
 		// A model configured with stream: false emits nothing until its whole answer is
 		// generated, so the stream has to announce it is still alive by itself.
 		stopKeepalive := bridge.StartIdleKeepalive()
@@ -776,6 +797,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				"finish_reason": "stop",
 			}},
 		}
+		if usage := bridge.CompletionUsage(); usage != nil {
+			resp["usage"] = usage
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 		return
@@ -783,7 +807,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	if req.Stream {
 		writeSSEHeaders(w)
-		bridge = NewSender(s.activeCfg(), newOpenAIStreamFilter(w, model, req.includeUsage()), true, model)
+		bridge = s.configureSender(NewSender(s.activeCfg(), newOpenAIStreamFilter(w, model, req.includeUsage()), true, model))
 	} else {
 		bridge = NewSender(s.activeCfg(), nil, false, model)
 	}
@@ -862,6 +886,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		"model":    model,
 		"metadata": meta,
 		"choices":  []map[string]interface{}{{"index": 0, "message": message, "finish_reason": finish}},
+	}
+	if usage := completionUsageFromResponse(directRes).openAI(); usage != nil {
+		resp["usage"] = usage
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -1314,12 +1341,12 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		defer s.endComposerRelay(sid, rel)
 		if body.Stream {
 			writeSSEHeaders(w)
-			bridge = NewSender(s.activeCfg(), &teeSSEWriter{ResponseWriter: w, relay: rel}, true, model)
+			bridge = s.configureSender(NewSender(s.activeCfg(), &teeSSEWriter{ResponseWriter: w, relay: rel}, true, model))
 		} else {
 			bridge = NewRelaySender(s.activeCfg(), rel, model)
 		}
 		wireBridgeSession(bridge, st)
-		promptOpts := &session.PromptRunOpts{SkipTurnLock: true}
+		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, SurfaceSystemPrompt: surfacePromptFromHTTP(body.Metadata)}
 		promptParams := acp.SessionPromptParams{
 			SessionID: sid,
 			Prompt:    promptBlocks,
@@ -1405,7 +1432,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 
 	if body.Stream {
 		writeSSEHeaders(w)
-		bridge = NewSender(s.activeCfg(), w, true, model)
+		bridge = s.configureSender(NewSender(s.activeCfg(), w, true, model))
 	} else {
 		bridge = NewSender(s.activeCfg(), nil, false, model)
 	}

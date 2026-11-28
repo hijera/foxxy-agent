@@ -12,6 +12,9 @@ nothing is re-implemented natively.
 The `foxxycode` binary is **built from source and bundled with the plugin** — no download step. The Go
 source is the **repo root** (this plugin lives at `editors/intellij/`); there is no nested copy.
 
+In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
+
+
 ## How it works
 
 ```
@@ -26,6 +29,9 @@ IDE windows ──tool windows──▶ JBCefBrowser ──http──▶ foxxyco
 - Each window passes its own project root as `?cwd=…`. Sessions, last-session restore, IDE context and
   native diff events remain scoped to that project on the shared server.
 - With the setting off, the plugin starts one `foxxycode http` per open project on a free port, as before.
+- In per-project mode, enable **Settings | Tools | FoxxyCode | Stop the process when the FoxxyCode tab
+  is closed** to stop that backend when the tool window is closed or hidden and restart it on reopening.
+  This is off by default. Closing interrupts running turns and background tasks; saved sessions remain.
 - The bundled binary is a **full-feature build** (`http ui scheduler memory`), produced by the
   `foxxycodeGoBuild_*` Gradle tasks from the repo root.
 
@@ -114,6 +120,10 @@ The first time you open the **FoxxyCode** tool window, a multi-step welcome wiza
    shows the embedded UI.
 2. In the UI's **Settings**, set a provider API key (or define `OPENAI_API_KEY` in the environment
    before launching the IDE), then chat, schedule jobs, browse skills, use plan mode, etc.
+
+### Review changes in the editor
+
+Applied edits appear with native editor inlays above each changed block. The inlays use compact buttons with a checkmark for Accept and an undo arrow for Reject, tinted for the active editor color scheme. Hovering over a button highlights it and shows a hand cursor. **Accept** keeps the block and clears its review marker. **Reject** restores that block through a normal editor command, with Undo available. **Show diff** opens the full native comparison. A deleted file or a snapshot that differs from the editor opens directly in the comparison when selected in **Edits**. A proposed edit still asks for permission to run the tool.
 
 Reconfigure anytime in **Settings | Tools | FoxxyCode**: optional binary path override (leave empty to
 use the bundled foxxycode), **Share one backend across all IntelliJ and VS Code windows**, host, port

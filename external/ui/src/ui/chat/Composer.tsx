@@ -1,4 +1,5 @@
 import { composerAutoFocusAllowed } from "./composerFocus";
+import { normalizeClipboardImageFile } from "./clipboardImageFile";
 import {
   useCallback,
   useEffect,
@@ -8,13 +9,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import type { TokenUsage } from "./types";
-import { WorkspaceChips } from "./WorkspaceChips";
+import { WorkspaceBar } from "./WorkspaceBar";
+import { useT } from "../i18n/I18nProvider";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { PaperclipIcon } from "../components/PaperclipIcon";
 import { useEscapeCloses } from "../components/useEscapeCloses";
-import type { WorkspaceContext } from "./workspaceContext";
+import type {
+  WorkspaceBranchFetch,
+  WorkspaceContext,
+} from "./workspaceContext";
 import {
   ContextBreakdownPopover,
   type ContextBreakdown,
@@ -42,6 +48,7 @@ import { parseDroppedPaths } from "../skills/parseDroppedPaths";
 import { subscribeFileMention } from "../skills/fileMentionBus";
 import {
   draftExtendsFailedSlashPrefix,
+  inMarkdownFenceBeforeCaret,
   slashMenuDraftAtCaret,
 } from "../skills/draftSlash";
 import {
@@ -87,17 +94,36 @@ import { parseDocsCommand } from "../docs/docsCommand";
 import {
   filterLlmModels,
   groupLlmModelsByVendor,
+  orderLlmModels,
   shouldGroupLlmModels,
   shouldShowLlmFilter,
 } from "./llmModelMenu";
 import { fileTypeIcon } from "../messages/fileTypeIcon";
-import { useT } from "../i18n/I18nProvider";
 import { getLocale } from "../i18n/i18n";
 import {
   getSendMode,
   onSendModeChange,
   DEFAULT_SEND_MODE,
 } from "../i18n/sendModeConfig";
+import { applyWorkspaceQuery, workspaceScope } from "./workspaceScope";
+
+function expandCodeFenceAtCaret(
+  value: string,
+  start: number,
+  end: number,
+): { text: string; caret: number } | null {
+  if (start !== end) return null;
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  const lineEndAt = value.indexOf("\n", start);
+  const lineEnd = lineEndAt < 0 ? value.length : lineEndAt;
+  const line = value.slice(lineStart, lineEnd);
+  if (line.trim() !== "```") return null;
+  const indent = line.match(/^[ \t]*/)?.[0] ?? "";
+  return {
+    text: `${value.slice(0, lineEnd)}\n\n${indent}\`\`\`${value.slice(lineEnd)}`,
+    caret: lineEnd + 1,
+  };
+}
 
 /** Extension for a clipboard image, so a pasted file gets a usable name. */
 function imageExtFromMime(mime: string): string {
@@ -132,7 +158,11 @@ function renamePastedImages(files: File[], seq: { n: number }): File[] {
   return files.map((f) => {
     seq.n += 1;
     const ext = imageExtFromMime(f.type);
-    return new File([f], `pasted-${seq.n}.${ext}`, { type: f.type });
+    // The same inference the send path applies: a clipboard that omitted the
+    // MIME type still gets a live chip preview from the deterministic name.
+    return normalizeClipboardImageFile(
+      new File([f], `pasted-${seq.n}.${ext}`, { type: f.type }),
+    );
   });
 }
 
@@ -164,7 +194,10 @@ function useImageObjectUrl(file: File): string {
 function AttachedFileChip({
   file,
   disabled,
-  onRemove, tip, removeLabel, icon,
+  onRemove,
+  tip,
+  removeLabel,
+  icon,
 }: {
   file: File;
   disabled: boolean;
@@ -249,9 +282,13 @@ function AttachedFileChip({
   );
 }
 
-function fmtBytes(n: number, t: (key: string, params?: Record<string, string | number>) => string): string {
+function fmtBytes(
+  n: number,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
   if (n < 1024) return t("composer.bytesB", { n });
-  if (n < 1024 * 1024) return t("composer.bytesKB", { n: (n / 1024).toFixed(1) });
+  if (n < 1024 * 1024)
+    return t("composer.bytesKB", { n: (n / 1024).toFixed(1) });
   return t("composer.bytesMB", { n: (n / (1024 * 1024)).toFixed(1) });
 }
 
@@ -284,8 +321,17 @@ export type QueueMode = "steer" | "after_turn";
  * list is published to every client on every change of the queue. The bytes
  * come back only to the client that takes the message back.
  */
-export type QueuedImage = { name?: string; mimeType?: string; sizeBytes?: number };
-export type QueuedMessage = { id: string; text: string; mode?: QueueMode; imageParts?: QueuedImage[] };
+export type QueuedImage = {
+  name?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+};
+export type QueuedMessage = {
+  id: string;
+  text: string;
+  mode?: QueueMode;
+  imageParts?: QueuedImage[];
+};
 
 /** The mode a queued message goes in when Tab sends it instead of Enter. */
 export function oppositeQueueMode(mode: QueueMode): QueueMode {
@@ -318,6 +364,14 @@ type PickerFloatRect = {
  * a menu opens so its items are not clipped by the viewport edge.
  */
 const MENU_HEIGHT_ESTIMATE = 260;
+
+// Outline treatment per session mode (styles.css .composer-tab.mode-*); anything
+// unknown falls back to the agent look.
+const MODE_TAB_CLASS: Record<string, string> = {
+  agent: "mode-agent",
+  plan: "mode-plan",
+  ask: "mode-ask",
+};
 
 /**
  * pickMenuDir chooses whether an anchored composer menu opens downward or upward
@@ -377,6 +431,17 @@ export function Composer(props: {
   onLlmReasoningChange?: (level: string) => void;
   /** Files carried over from the message being edited — shown as read-only chips. */
   editingFiles?: { name: string; mimeType: string }[];
+  /**
+   * A sent message is loaded into the field for an edit: a banner above the
+   * card names it, the send button says it sends the edit, and Escape or the
+   * banner's cross calls onCancel (which puts back the draft it replaced).
+   */
+  editingMessage?: { snippet: string; onCancel: () => void; busy?: boolean };
+  /**
+   * The last edit can still be taken back: the banner slot offers Undo. An
+   * edit in progress wins the slot.
+   */
+  rewindUndo?: { onUndo: () => void; onDismiss: () => void; busy?: boolean };
   /** Pristine home (no session). Ring stays empty; tooltip does not imply usage. */
   contextIdle?: boolean;
   tokenUsage?: TokenUsage | null;
@@ -385,6 +450,10 @@ export function Composer(props: {
   contextPct?: number;
   maxContextTokens?: number;
   contextBreakdown?: ContextBreakdown | null;
+  compactionSettings?:
+    | { enabled: boolean; autoEnabled: boolean; threshold: number }
+    | undefined;
+  onContextCompacted?: (() => void) | undefined;
   /** Fired when the user opens the context breakdown popover (refresh stats). */
   onContextRingOpen?: () => void;
   /** Known skill names from the catalog — chips confirmed `/name` tokens in the mirror overlay. */
@@ -425,15 +494,34 @@ export function Composer(props: {
   onCancelQueued?: (id: string) => void;
   /** Workspace context chips (folder / branch / worktree) above the field. */
   workspaceCtx?: WorkspaceContext | null;
+  /**
+   * The folder the chat runs in: the session's workspace, or before the first
+   * message the folder picked on the start screen. Sent as cwd with every
+   * cwd-scoped request (slash commands, mentions, the file a mention names),
+   * next to the session header, so a new chat lists what its folder holds.
+   */
+  workspacePath?: string;
   worktreePref?: boolean;
   svnFolderPref?: boolean;
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
   onWorkspacePickFolder?: (path: string) => void;
-  onWorkspacePickBranch?: (branch: string, worktree: boolean) => void;
+  onWorkspacePickBranch?: (
+    branch: string,
+    worktree: boolean,
+    remoteRef?: string,
+  ) => void;
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
+  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  onWorkspaceRefreshBranches?:
+    | (() => Promise<WorkspaceBranchFetch | null>)
+    | undefined;
+  /** A plate joined to the top edge of the card (the plate of a running chat,
+   *  naming where it works): under the queue and the banners, flush with the
+   *  card. Without one, a chat that has not started gets the plate of picks. */
+  cardTop?: ReactNode;
 }) {
   const { t, tp } = useT();
   const [attachHint, setAttachHint] = useState("");
@@ -456,10 +544,11 @@ export function Composer(props: {
   const llmChipRef = useRef<HTMLButtonElement | null>(null);
   const reasoningChipRef = useRef<HTMLButtonElement | null>(null);
   const permissionChipRef = useRef<HTMLButtonElement | null>(null);
+  const [dragOverCard, setDragOverCard] = useState(false);
   const pastedSeqRef = useRef({ n: 0 });
-  const [menuOpen, setMenuOpen] = useState<"mode" | "llm" | "reasoning" | "permission" | null>(
-    null,
-  );
+  const [menuOpen, setMenuOpen] = useState<
+    "mode" | "llm" | "reasoning" | "permission" | null
+  >(null);
   /** Screen rect of the open trigger, so the portaled menu (frosted glass over chat) can anchor to it. */
   const [menuAnchorRect, setMenuAnchorRect] = useState<DOMRect | null>(null);
   /** Direction the anchored menu opens, chosen from available space when it opens. */
@@ -476,6 +565,7 @@ export function Composer(props: {
   const composerFieldWrapRef = useRef<HTMLDivElement | null>(null);
   const composerCardRef = useRef<HTMLDivElement | null>(null);
   const contextHostRef = useRef<HTMLDivElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
   const mirrorInnerRef = useRef<HTMLDivElement | null>(null);
   // Falls back to local state so the component still works standalone (tests, embeds).
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
@@ -484,7 +574,9 @@ export function Composer(props: {
   const setAttachedFiles = useCallback(
     (next: File[] | ((prev: File[]) => File[])) => {
       const resolve = (prev: File[]) =>
-        typeof next === "function" ? (next as (p: File[]) => File[])(prev) : next;
+        typeof next === "function"
+          ? (next as (p: File[]) => File[])(prev)
+          : next;
       if (onAttachedFilesChange) {
         onAttachedFilesChange(resolve(props.attachedFiles ?? []));
         return;
@@ -502,7 +594,9 @@ export function Composer(props: {
    * key it was sent with is remembered: a message sent with Tab still goes in
    * the other mode once the answer is in, as it does in the console.
    */
-  const [queueChoice, setQueueChoice] = useState<{ alternate: boolean } | null>(null);
+  const [queueChoice, setQueueChoice] = useState<{ alternate: boolean } | null>(
+    null,
+  );
   /**
    * Whether the first-use question is already answered. A double click on one
    * of its two buttons would otherwise queue the draft twice: the draft is
@@ -560,31 +654,49 @@ export function Composer(props: {
     if (arg === null) return false;
     props.onDocsCommand(arg);
     return true;
-  }, [props.onMCPCommand, props.onDocsCommand, props.value, sendableAttachedFiles.length]);
-  const queueDraft = useCallback((mode?: QueueMode, alternate = false) => {
-    if (runLocalCommandFromDraft()) {
-      return;
-    }
-    const txt = props.value.trim();
-    if ((!txt && sendableAttachedFiles.length === 0) || !props.onQueue) {
-      return;
-    }
-    // This very draft is already on its way to the queue (queuedDraftTextRef).
-    if (queuedDraftTextRef.current !== null && queuedDraftTextRef.current === txt) {
-      return;
-    }
-    const chosen = mode ?? props.queueMode;
-    if (!chosen) {
-      queueChoiceAnsweredRef.current = false;
-      setQueueChoice({ alternate });
-      return;
-    }
-    setQueueChoice(null);
-    const files = [...sendableAttachedFiles];
-    if (files.length > 0) setAttachedFiles([]);
-    queuedDraftTextRef.current = txt;
-    props.onQueue(txt, chosen, files);
-  }, [props.value, props.onQueue, props.queueMode, runLocalCommandFromDraft, sendableAttachedFiles, setAttachedFiles]);
+  }, [
+    props.onMCPCommand,
+    props.onDocsCommand,
+    props.value,
+    sendableAttachedFiles.length,
+  ]);
+  const queueDraft = useCallback(
+    (mode?: QueueMode, alternate = false) => {
+      if (runLocalCommandFromDraft()) {
+        return;
+      }
+      const txt = props.value.trim();
+      if ((!txt && sendableAttachedFiles.length === 0) || !props.onQueue) {
+        return;
+      }
+      // This very draft is already on its way to the queue (queuedDraftTextRef).
+      if (
+        queuedDraftTextRef.current !== null &&
+        queuedDraftTextRef.current === txt
+      ) {
+        return;
+      }
+      const chosen = mode ?? props.queueMode;
+      if (!chosen) {
+        queueChoiceAnsweredRef.current = false;
+        setQueueChoice({ alternate });
+        return;
+      }
+      setQueueChoice(null);
+      const files = [...sendableAttachedFiles];
+      if (files.length > 0) setAttachedFiles([]);
+      queuedDraftTextRef.current = txt;
+      props.onQueue(txt, chosen, files);
+    },
+    [
+      props.value,
+      props.onQueue,
+      props.queueMode,
+      runLocalCommandFromDraft,
+      sendableAttachedFiles,
+      setAttachedFiles,
+    ],
+  );
   /** The answer to the first-use question: it is Enter's mode from now on. */
   const chooseQueueMode = (mode: QueueMode) => {
     if (queueChoiceAnsweredRef.current) {
@@ -605,7 +717,6 @@ export function Composer(props: {
   }, [t]);
   /** True while a file drag hovers the composer field (drop-target highlight). */
   const [dropActive, setDropActive] = useState(false);
-  const [composerScrollTop, setComposerScrollTop] = useState(0);
   /** True while an enhance-prompt request is in flight (spins the wand, disables re-entry). */
   const [enhancing, setEnhancing] = useState(false);
   /** Last enhance failure, shown above the composer bar. Cleared on retry or manual edit. */
@@ -771,7 +882,10 @@ export function Composer(props: {
     if (argDraft.kind === "flag") {
       return COMPACT_FLAGS.filter((f) => f.startsWith(argDraft.prefix));
     }
-    return filterLlmModels(props.llmModels ?? [], argDraft.prefix);
+    return filterLlmModels(
+      orderLlmModels(props.llmModels ?? []),
+      argDraft.prefix,
+    );
   }, [argDraft, props.llmModels]);
   const argOpen =
     argDraft.open &&
@@ -801,7 +915,9 @@ export function Composer(props: {
     }
     const el =
       composerCardRef.current ??
-      document.querySelector<HTMLElement>(".composer-wrap-docked .composer-card");
+      document.querySelector<HTMLElement>(
+        ".composer-wrap-docked .composer-card",
+      );
     if (!el) {
       setSheetBottomPx(null);
       return;
@@ -827,14 +943,18 @@ export function Composer(props: {
       return;
     }
     if (typeof window !== "undefined") {
-      setPickerUseSheet(window.matchMedia(shellStackMaxWidthMediaQuery).matches);
+      setPickerUseSheet(
+        window.matchMedia(shellStackMaxWidthMediaQuery).matches,
+      );
     }
     measureSheetBottom();
     window.addEventListener("resize", measureSheetBottom);
     window.addEventListener("scroll", measureSheetBottom, { passive: true });
     const card =
       composerCardRef.current ??
-      document.querySelector<HTMLElement>(".composer-wrap-docked .composer-card");
+      document.querySelector<HTMLElement>(
+        ".composer-wrap-docked .composer-card",
+      );
     const ro =
       typeof ResizeObserver !== "undefined" && card
         ? new ResizeObserver(() => measureSheetBottom())
@@ -866,7 +986,9 @@ export function Composer(props: {
       return;
     }
     const useSheet = window.matchMedia(shellStackMaxWidthMediaQuery).matches;
-    const el = useSheet ? composerCardRef.current : composerFieldWrapRef.current;
+    const el = useSheet
+      ? composerCardRef.current
+      : composerFieldWrapRef.current;
     if (!el) {
       setPickerFloatRect(null);
       return;
@@ -889,7 +1011,10 @@ export function Composer(props: {
     const rail = useSheet
       ? document.querySelector<HTMLElement>(".rail-column")
       : null;
-    const top = Math.max(viewportTop, rail?.getBoundingClientRect().bottom ?? 0);
+    const top = Math.max(
+      viewportTop,
+      rail?.getBoundingClientRect().bottom ?? 0,
+    );
     const maxH = Math.max(
       0,
       Math.min(
@@ -953,12 +1078,7 @@ export function Composer(props: {
         msgEl?.removeEventListener("scroll", onMsgs);
       }
     };
-  }, [
-    pickerOpen,
-    pickerUseSheet,
-    measurePickerFloat,
-    props.isEmpty,
-  ]);
+  }, [pickerOpen, pickerUseSheet, measurePickerFloat, props.isEmpty]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -1021,13 +1141,10 @@ export function Composer(props: {
       if (prefix) {
         sp.set("prefix", prefix);
       }
-      const headers: Record<string, string> = {};
-      const sid = (props.sessionId || "").trim();
-      if (sid) {
-        headers["X-FoxxyCode-Session-ID"] = sid;
-      }
+      const scope = workspaceScope(props.sessionId, props.workspacePath);
+      applyWorkspaceQuery(sp, scope);
       const res = await fetch(`/foxxycode/slash-commands?${sp.toString()}`, {
-        headers,
+        headers: scope.headers,
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
@@ -1037,17 +1154,37 @@ export function Composer(props: {
         has_more: boolean;
         page: number;
       };
-      if (page === 1 && props.onDocsCommand && "docs".startsWith(prefix.toLowerCase()) &&
-          !body.items?.some((row) => row.name === "docs")) {
-        body.items = [...(body.items || []), { name: "docs", description: t("composer.docsCommand") }];
+      if (
+        page === 1 &&
+        props.onDocsCommand &&
+        "docs".startsWith(prefix.toLowerCase()) &&
+        !body.items?.some((row) => row.name === "docs")
+      ) {
+        body.items = [
+          ...(body.items || []),
+          { name: "docs", description: t("composer.docsCommand") },
+        ];
       }
-      if (page === 1 && props.onMCPCommand && "mcp".startsWith(prefix.toLowerCase()) &&
-          !body.items?.some((row) => row.name === "mcp")) {
-        body.items = [...(body.items || []), { name: "mcp", description: t("composer.mcpCommand") }];
+      if (
+        page === 1 &&
+        props.onMCPCommand &&
+        "mcp".startsWith(prefix.toLowerCase()) &&
+        !body.items?.some((row) => row.name === "mcp")
+      ) {
+        body.items = [
+          ...(body.items || []),
+          { name: "mcp", description: t("composer.mcpCommand") },
+        ];
       }
       return body;
     },
-    [props.sessionId, props.onDocsCommand, props.onMCPCommand, t],
+    [
+      props.sessionId,
+      props.workspacePath,
+      props.onDocsCommand,
+      props.onMCPCommand,
+      t,
+    ],
   );
 
   const fetchMentions = useCallback(
@@ -1059,20 +1196,17 @@ export function Composer(props: {
       if (refresh) {
         sp.set("refresh", "1");
       }
-      const headers: Record<string, string> = {};
-      const sid = (props.sessionId || "").trim();
-      if (sid) {
-        headers["X-FoxxyCode-Session-ID"] = sid;
-      }
+      const scope = workspaceScope(props.sessionId, props.workspacePath);
+      applyWorkspaceQuery(sp, scope);
       const res = await fetch(`/foxxycode/mentions?${sp.toString()}`, {
-        headers,
+        headers: scope.headers,
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       return (await res.json()) as MentionSearchBody;
     },
-    [props.sessionId],
+    [props.sessionId, props.workspacePath],
   );
 
   /** Clears the range panel; the composer text is left exactly as typed. */
@@ -1084,13 +1218,26 @@ export function Composer(props: {
     setAtRangeFile(null);
   }, []);
 
-  // A session switch changes the workspace behind every path: drop the loaded
-  // preview and any read still in flight, so the panel never shows another
-  // session's file. The next keystroke in the suffix fetches afresh.
+  // A session switch, or another folder picked before the session exists,
+  // changes the workspace behind every path and every skill: drop the loaded
+  // preview, the open pickers and any answer still in flight, so nothing of the
+  // previous workspace is shown. A prefix that matched nothing there may match
+  // here, so the remembered no-match is forgotten too. The next keystroke
+  // fetches afresh.
   useEffect(() => {
     closeAtRangePicker();
     setAtRangeSuppressed(null);
-  }, [props.sessionId, closeAtRangePicker]);
+    slashFetchGenRef.current++;
+    atFetchGenRef.current++;
+    setSlashOpen(false);
+    setSlashReplace(null);
+    setSlashNoMatch(null);
+    setSlashLoading(false);
+    setAtOpen(false);
+    setAtReplace(null);
+    setAtNoMatch(null);
+    setAtLoading(false);
+  }, [props.sessionId, props.workspacePath, closeAtRangePicker]);
 
   /**
    * Loads the mentioned file once per path. A path that does not resolve simply
@@ -1106,13 +1253,10 @@ export function Composer(props: {
       const gen = ++atRangeFetchGenRef.current;
       try {
         const sp = new URLSearchParams({ path_rel: pathRel });
-        const headers: Record<string, string> = {};
-        const sid = (props.sessionId || "").trim();
-        if (sid) {
-          headers["X-FoxxyCode-Session-ID"] = sid;
-        }
+        const scope = workspaceScope(props.sessionId, props.workspacePath);
+        applyWorkspaceQuery(sp, scope);
         const res = await fetch(`/foxxycode/workspace/file?${sp.toString()}`, {
-          headers,
+          headers: scope.headers,
         });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
@@ -1137,7 +1281,7 @@ export function Composer(props: {
         }
       }
     },
-    [props.sessionId],
+    [props.sessionId, props.workspacePath],
   );
 
   const enhancePrompt = useCallback(async () => {
@@ -1192,7 +1336,13 @@ export function Composer(props: {
       setEnhancing(false);
       requestAnimationFrame(() => taRef.current?.focus());
     }
-  }, [enhancing, props.generating, props.value, props.sessionId, props.onChange]);
+  }, [
+    enhancing,
+    props.generating,
+    props.value,
+    props.sessionId,
+    props.onChange,
+  ]);
 
   const updateSlashMenu = useCallback(
     (value: string, caret: number) => {
@@ -1271,7 +1421,9 @@ export function Composer(props: {
           if (gen !== slashFetchGenRef.current) {
             return;
           }
-          setSlashErr(e instanceof Error ? e.message : t("composer.requestFailed"));
+          setSlashErr(
+            e instanceof Error ? e.message : t("composer.requestFailed"),
+          );
           setSlashItems([]);
           setSlashHasMore(false);
           setSlashNoMatch(null);
@@ -1329,7 +1481,10 @@ export function Composer(props: {
       // IDE terminals for the @terminal menu section (best-effort, additive to
       // the workspace-file rows so the file-search path is unaffected).
       refreshTerminals();
-      const termRows: MentionRow[] = terminalPickerRows(draft.prefix, terminalRefs).map((row) => ({
+      const termRows: MentionRow[] = terminalPickerRows(
+        draft.prefix,
+        terminalRefs,
+      ).map((row) => ({
         kind: "terminal",
         insert: `@${row.path_rel}`,
         label: row.path_rel,
@@ -1456,7 +1611,14 @@ export function Composer(props: {
       };
       void run(0);
     },
-    [fetchMentions, atNoMatch, props.sessionId, refreshTerminals, terminalRefs, t],
+    [
+      fetchMentions,
+      atNoMatch,
+      props.sessionId,
+      refreshTerminals,
+      terminalRefs,
+      t,
+    ],
   );
 
   // Re-evaluate the open @ menu once the IDE terminal list arrives so the
@@ -1584,7 +1746,7 @@ export function Composer(props: {
   useEffect(() => {
     mentionCheckGenRef.current++;
     setMentionMarks(new Map());
-  }, [props.sessionId]);
+  }, [props.sessionId, props.workspacePath]);
   useEffect(() => {
     const text = props.value;
     const gen = ++mentionCheckGenRef.current;
@@ -1592,16 +1754,14 @@ export function Composer(props: {
       return;
     }
     const timer = window.setTimeout(() => {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      const sid = (props.sessionId || "").trim();
-      if (sid) {
-        headers["X-FoxxyCode-Session-ID"] = sid;
-      }
-      fetch("/foxxycode/mentions/check", {
+      const scope = workspaceScope(props.sessionId, props.workspacePath);
+      const query = applyWorkspaceQuery(
+        new URLSearchParams(),
+        scope,
+      ).toString();
+      fetch(`/foxxycode/mentions/check${query ? `?${query}` : ""}`, {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json", ...scope.headers },
         body: JSON.stringify({ text }),
       })
         .then(async (res) => {
@@ -1618,7 +1778,9 @@ export function Composer(props: {
           for (const m of body.mentions || []) {
             next.set(m.token, { typed: m.typed ?? "", kind: m.kind ?? "" });
           }
-          for (const match of props.value.matchAll(/(?:^|\s)(@terminal(?::[^\s]+)?)(?=\s|$)/g)) {
+          for (const match of props.value.matchAll(
+            /(?:^|\s)(@terminal(?::[^\s]+)?)(?=\s|$)/g,
+          )) {
             const token = match[1];
             if (token) next.set(token, { typed: token, kind: "terminal" });
           }
@@ -1630,9 +1792,10 @@ export function Composer(props: {
         });
     }, MENTION_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [props.value, props.sessionId]);
+  }, [props.value, props.sessionId, props.workspacePath]);
 
   const maskComposerText = props.value.length > 0;
+  const codeFenceEditing = inMarkdownFenceBeforeCaret(props.value, caretPos);
   const composerSegments = useMemo(
     () =>
       segmentComposerMirrorSpans(
@@ -1661,21 +1824,38 @@ export function Composer(props: {
     setCaretPos(el.selectionStart ?? el.value.length);
   }, [props.value]);
 
+  // The mirror scrolls itself rather than being moved by a transform: two
+  // scroll containers snap a fractional offset (a zoomed page's scrollTop,
+  // 214 CSS px at 125% is 267.5 device px) to the same device pixel, a
+  // translated layer does not, and the lines then stand half a pixel apart.
+  const syncMirrorScroll = useCallback(() => {
+    const ta = taRef.current;
+    const mirror = mirrorRef.current;
+    if (ta && mirror) {
+      mirror.scrollTop = ta.scrollTop;
+    }
+  }, []);
+
   const adjustMirrorToTextarea = useCallback(() => {
     const ta = taRef.current;
+    const mirror = mirrorRef.current;
     const inner = mirrorInnerRef.current;
-    if (!ta || !inner) {
+    if (!ta || !mirror || !inner) {
       return;
     }
-    const sw = Math.max(0, ta.offsetWidth - ta.clientWidth);
-    inner.style.paddingRight = `${16 + sw}px`;
-    inner.style.minHeight = `${Math.max(ta.clientHeight, ta.scrollHeight)}px`;
-    setComposerScrollTop(ta.scrollTop);
-  }, []);
+    // The inline-block textarea leaves the stack a few pixels taller than
+    // itself, and a mirror filling the stack showed the next line there
+    // while the field had already clipped it. Its own height, to the
+    // fraction (131.5px for five rows), keeps the two clipped alike.
+    mirror.style.height = getComputedStyle(ta).height;
+    // Room below the text so the mirror can always scroll as far as the
+    // field does.
+    inner.style.minHeight = `${ta.scrollHeight + mirror.clientHeight}px`;
+    syncMirrorScroll();
+  }, [syncMirrorScroll]);
 
   useLayoutEffect(() => {
     if (!maskComposerText) {
-      setComposerScrollTop(0);
       return;
     }
     adjustMirrorToTextarea();
@@ -1691,15 +1871,37 @@ export function Composer(props: {
     }
     const ro = new ResizeObserver(() => adjustMirrorToTextarea());
     ro.observe(ta);
-    return () => ro.disconnect();
+    // A page zoom or a window moved to a screen of another density lays the
+    // text out again - a classic scrollbar keeps its device pixels, glyphs
+    // are hinted for the new scale - without the field changing its size in
+    // CSS pixels, which is all the observer reports. The textarea then
+    // wraps and scrolls anew and the mirror has to follow it.
+    window.addEventListener("resize", adjustMirrorToTextarea);
+    let density: MediaQueryList | null = null;
+    const onDensity = () => {
+      adjustMirrorToTextarea();
+      watchDensity();
+    };
+    const watchDensity = () => {
+      density?.removeEventListener("change", onDensity);
+      density =
+        typeof window.matchMedia === "function"
+          ? window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+          : null;
+      density?.addEventListener("change", onDensity);
+    };
+    watchDensity();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", adjustMirrorToTextarea);
+      density?.removeEventListener("change", onDensity);
+    };
   }, [maskComposerText, adjustMirrorToTextarea]);
 
   function syncComposerScroll() {
-    const ta = taRef.current;
-    if (!ta || !maskComposerText) {
-      return;
+    if (maskComposerText) {
+      syncMirrorScroll();
     }
-    setComposerScrollTop(ta.scrollTop);
   }
 
   // A settings command whose value the composer already has a control for
@@ -1718,7 +1920,8 @@ export function Composer(props: {
       case "reasoning":
       case "effort":
         return reasoningChipRef.current
-          ? () => toggleMenu("reasoning", reasoningChipRef.current as HTMLElement)
+          ? () =>
+              toggleMenu("reasoning", reasoningChipRef.current as HTMLElement)
           : null;
       case "permissions":
         return props.onPermissionModeChange && permissionChipRef.current
@@ -1859,7 +2062,7 @@ export function Composer(props: {
       const mention = /\s/.test(rel) ? `@"${rel}"` : `@${rel}`;
       const el = taRef.current;
       const value = el ? el.value : props.value;
-      const caret = el ? el.selectionStart ?? value.length : value.length;
+      const caret = el ? (el.selectionStart ?? value.length) : value.length;
       const before = value.slice(0, caret);
       const after = value.slice(caret);
       const lead = before !== "" && !/\s$/.test(before) ? " " : "";
@@ -1882,7 +2085,10 @@ export function Composer(props: {
 
   // IntelliJ pushes an already-relative path via window.foxxycodeUi.insertFileMention
   // → the file-mention bus. Subscribe once; insertFileMention is stable enough.
-  useEffect(() => subscribeFileMention((rel) => insertFileMention(rel)), [insertFileMention]);
+  useEffect(
+    () => subscribeFileMention((rel) => insertFileMention(rel)),
+    [insertFileMention],
+  );
 
   /**
    * Inserts text at the live caret, preferring `execCommand("insertText")` so
@@ -1944,7 +2150,9 @@ export function Composer(props: {
         );
       }
       const el = taRef.current;
-      const before = el ? el.value.slice(0, el.selectionStart ?? el.value.length) : "";
+      const before = el
+        ? el.value.slice(0, el.selectionStart ?? el.value.length)
+        : "";
       const lead = before !== "" && !/\s$/.test(before) ? " " : "";
       insertAtLiveCaret(`${lead}${token} `);
     },
@@ -2078,6 +2286,7 @@ export function Composer(props: {
 
   /** Trims and sends. Dropped files already carry their full path in the draft. */
   const handleSend = useCallback(() => {
+    if (props.editingMessage?.busy) return;
     if (runLocalCommandFromDraft()) return;
     if (props.generating) {
       // A turn is running: what the operator wrote joins the queue the turn reads
@@ -2101,6 +2310,7 @@ export function Composer(props: {
     }
   }, [
     props.generating,
+    props.editingMessage?.busy,
     props.value,
     props.onSend,
     queueDraft,
@@ -2192,14 +2402,21 @@ export function Composer(props: {
         setSlashPage(nextPage);
         setSlashHasMore(!!body.has_more);
       } catch (e) {
-        setSlashErr(e instanceof Error ? e.message : t("composer.requestFailed"));
+        setSlashErr(
+          e instanceof Error ? e.message : t("composer.requestFailed"),
+        );
       } finally {
         setSlashLoading(false);
       }
     })();
   };
 
-  const llmList = props.llmModels ?? [];
+  // One order for everything the menu does with the list - the rows, the
+  // groups and the row Enter picks - so what is picked is what is seen first.
+  const llmList = useMemo(
+    () => orderLlmModels(props.llmModels ?? []),
+    [props.llmModels],
+  );
   const showLlm = llmList.length > 0;
   const llmVal = (props.llmModel || "").trim();
   // Filter input appears once the backend list is long; vendor grouping kicks
@@ -2233,7 +2450,8 @@ export function Composer(props: {
   }
 
   const reasoningLevels = props.llmReasoningLevels ?? [];
-  const showReasoning = reasoningLevels.length > 0 && !!props.onLlmReasoningChange;
+  const showReasoning =
+    reasoningLevels.length > 0 && !!props.onLlmReasoningChange;
   const reasoningVal = (props.llmReasoning || "").trim();
   const reasoningLabel = reasoningVal
     ? reasoningLevelLabel(reasoningVal)
@@ -2325,6 +2543,9 @@ export function Composer(props: {
   }
   // Escape closes the selector menu that is open, with or without its filter.
   useEscapeCloses(menuOpen !== null, closeMenu);
+  // Escape closes the slash, @, range and argument pickers wherever the focus
+  // is: a tap on the sheet's title, or Telegram Web's Back, leaves it on body.
+  useEscapeCloses(pickerOpen, dismissSlashAtPickers);
 
   function toggleMenu(
     type: "mode" | "llm" | "reasoning" | "permission",
@@ -2341,16 +2562,25 @@ export function Composer(props: {
     }
   }
   const tip = contextIdle
-    ? [t("composer.contextTipIdle"), t("composer.contextTipMaxContext", { count: fmtInt(maxCtx) })].join("\n")
+    ? [
+        t("composer.contextTipIdle"),
+        t("composer.contextTipMaxContext", { count: fmtInt(maxCtx) }),
+      ].join("\n")
     : [
         t("composer.contextTipUsed", {
           percent: typeof pct === "number" ? pct.toFixed(1) : "0.0",
         }),
         usage
           ? [
-              t("composer.contextTipInput", { count: fmtInt(usage.inputTokens) }),
-              t("composer.contextTipOutput", { count: fmtInt(usage.outputTokens) }),
-              t("composer.contextTipTotal", { count: fmtInt(usage.totalTokens) }),
+              t("composer.contextTipInput", {
+                count: fmtInt(usage.inputTokens),
+              }),
+              t("composer.contextTipOutput", {
+                count: fmtInt(usage.outputTokens),
+              }),
+              t("composer.contextTipTotal", {
+                count: fmtInt(usage.totalTokens),
+              }),
             ].join("\n")
           : "",
         t("composer.contextTipMaxContext", { count: fmtInt(maxCtx) }),
@@ -2363,6 +2593,18 @@ export function Composer(props: {
     ? Math.min(Math.max(slashActive, 0), slashRows.length - 1)
     : 0;
   useEffect(() => setSlashActive(0), [slashPrefix, slashOpen]);
+  // A draft emptied from outside - sent, queued, or run as a browser command -
+  // fires no change event on the textarea, so the pickers would keep the menu
+  // opened on the old draft over the empty composer. Nothing is left to
+  // complete, so they close.
+  useEffect(() => {
+    if (props.value === "" && pickerOpen) {
+      dismissSlashAtPickers();
+    }
+    // Only the draft moving matters: the pickers opening on a non-empty draft
+    // must not re-run this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.value]);
 
   const slashMenuChrome = (
     <>
@@ -2395,7 +2637,9 @@ export function Composer(props: {
                 }}
               >
                 <span className="slash-row-name">/{row.name}</span>
-                {row.hint ? <span className="slash-row-hint">{row.hint}</span> : null}
+                {row.hint ? (
+                  <span className="slash-row-hint">{row.hint}</span>
+                ) : null}
                 <span className="slash-row-desc">{row.description}</span>
               </button>
             </li>
@@ -2566,9 +2810,7 @@ export function Composer(props: {
                   onClick={() => applyAtChoice(row)}
                 >
                   <span className="slash-row-line">
-                    <span
-                      className={`mention-kind mention-kind--${row.kind}`}
-                    >
+                    <span className={`mention-kind mention-kind--${row.kind}`}>
                       {mentionKindLabel(row.kind)}
                     </span>
                     <span className="slash-row-name">
@@ -2765,6 +3007,55 @@ export function Composer(props: {
         : t("composer.slashCommandsAriaLabel");
   const pickerRole = atRangeOpen ? "group" : "listbox";
 
+  // The plate over the card: the one a running chat hands in (cardTop), or,
+  // before the chat starts, the folder, branch and worktree as picks on it.
+  const plate: ReactNode =
+    props.cardTop ??
+    (props.workspaceCtx &&
+    props.onWorkspacePickFolder &&
+    !props.workspaceLocked ? (
+      <WorkspaceBar
+        context={props.workspaceCtx}
+        pick={{
+          worktreePref: props.worktreePref ?? false,
+          onPickFolder: props.onWorkspacePickFolder,
+          svnFolderPref: props.svnFolderPref ?? false,
+          onPickSvnBranch: props.onWorkspacePickSvnBranch ?? (() => {}),
+          onSvnFolderToggle: props.onSvnFolderToggle ?? (() => {}),
+          onPickBranch: props.onWorkspacePickBranch ?? (() => {}),
+          onWorktreeToggle: props.onWorktreeToggle ?? (() => {}),
+          onRefreshBranches: props.onWorkspaceRefreshBranches,
+          opensUp: !props.isEmpty,
+        }}
+      />
+    ) : null);
+
+  const enhanceButton = (
+    <button
+      type="button"
+      className="composer-enhance-btn"
+      aria-label={t("composer.enhance")}
+      title={t("composer.enhance")}
+      data-testid="composer-enhance-btn"
+      disabled={enhancing || props.generating || idleSendDisabled}
+      onClick={() => void enhancePrompt()}
+    >
+      <svg
+        className={
+          enhancing
+            ? "composer-enhance-icon is-spinning"
+            : "composer-enhance-icon"
+        }
+        viewBox="0 0 16 16"
+        fill="currentColor"
+        width="12"
+        height="12"
+        aria-hidden="true"
+      >
+        <path d="M9.5 1l.7 1.8L12 3.5l-1.8.7L9.5 6l-.7-1.8L7 3.5l1.8-.7L9.5 1zM3.2 5.6l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2L1.5 7.3l1.2-.5.5-1.2zM8.9 6.6a1 1 0 011.5 0l.9.9a1 1 0 010 1.5l-5.3 5.3a1 1 0 01-1.5 0l-.9-.9a1 1 0 010-1.5l5.3-5.3zm.8 1.5l-4.6 4.6.5.5 4.6-4.6-.5-.5z" />
+      </svg>
+    </button>
+  );
   return (
     <>
       <footer
@@ -2809,10 +3100,21 @@ export function Composer(props: {
                   type="button"
                   className="composer-queue-mode"
                   data-testid={`composer-queue-mode-${q.id}`}
-                  title={q.mode === "after_turn" ? t("composer.queueModeAfterTurnTitle") : t("composer.queueModeSteerTitle")}
-                  onClick={() => props.onSetQueuedMode?.(q.id, oppositeQueueMode(q.mode ?? "steer"))}
+                  title={
+                    q.mode === "after_turn"
+                      ? t("composer.queueModeAfterTurnTitle")
+                      : t("composer.queueModeSteerTitle")
+                  }
+                  onClick={() =>
+                    props.onSetQueuedMode?.(
+                      q.id,
+                      oppositeQueueMode(q.mode ?? "steer"),
+                    )
+                  }
                 >
-                  {q.mode === "after_turn" ? t("composer.queueModeAfterTurn") : t("composer.queueModeSteer")}
+                  {q.mode === "after_turn"
+                    ? t("composer.queueModeAfterTurn")
+                    : t("composer.queueModeSteer")}
                 </button>
                 <button
                   type="button"
@@ -2829,59 +3131,175 @@ export function Composer(props: {
           </ul>
         ) : null}
         {queueChoice ? (
-          <div className="composer-queue-choice" role="group" aria-label={t("composer.queueChoiceLabel")} data-testid="composer-queue-choice">
-            <span>{t("composer.queueChoiceQuestion", { key: sendMode === "ctrl_enter" ? "Ctrl+Enter" : sendMode === "off" ? t("composer.queueThisMessage") : "Enter" })}</span>
-            <button type="button" onClick={() => chooseQueueMode("steer")}>{t("composer.queueChoiceSteer")}</button>
-            <button type="button" onClick={() => chooseQueueMode("after_turn")}>{t("composer.queueChoiceAfterTurn")}</button>
-          </div>
-        ) : null}
-        <div className="composer-card" ref={composerCardRef}>
-          <div className="composer-context-row">
-            <div className="composer-context-scroll">
-            {props.workspaceCtx !== undefined && props.onWorkspacePickFolder ? (
-              <WorkspaceChips
-                context={props.workspaceCtx ?? null}
-                worktreePref={props.worktreePref ?? false}
-                svnFolderPref={props.svnFolderPref ?? false}
-                onPickFolder={props.onWorkspacePickFolder}
-                onPickBranch={props.onWorkspacePickBranch ?? (() => {})}
-                onWorktreeToggle={props.onWorktreeToggle ?? (() => {})}
-                onPickSvnBranch={props.onWorkspacePickSvnBranch ?? (() => {})}
-                onSvnFolderToggle={props.onSvnFolderToggle ?? (() => {})}
-                opensUp={!props.isEmpty}
-                locked={props.workspaceLocked ?? false}
-              />
-            ) : null}
-            </div>
-            <button
-              type="button"
-              className="composer-enhance-btn"
-              aria-label={t("composer.enhance")}
-              title={t("composer.enhance")}
-              data-testid="composer-enhance-btn"
-              disabled={enhancing || props.generating || idleSendDisabled}
-              onClick={() => void enhancePrompt()}
-            >
-              <svg
-                className={enhancing ? "composer-enhance-icon is-spinning" : "composer-enhance-icon"}
-                viewBox="0 0 16 16"
-                fill="currentColor"
-                width="12"
-                height="12"
-                aria-hidden="true"
-              >
-                <path d="M9.5 1l.7 1.8L12 3.5l-1.8.7L9.5 6l-.7-1.8L7 3.5l1.8-.7L9.5 1zM3.2 5.6l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2L1.5 7.3l1.2-.5.5-1.2zM8.9 6.6a1 1 0 011.5 0l.9.9a1 1 0 010 1.5l-5.3 5.3a1 1 0 01-1.5 0l-.9-.9a1 1 0 010-1.5l5.3-5.3zm.8 1.5l-4.6 4.6.5.5 4.6-4.6-.5-.5z" />
-              </svg>
+          <div
+            className="composer-queue-choice"
+            role="group"
+            aria-label={t("composer.queueChoiceLabel")}
+            data-testid="composer-queue-choice"
+          >
+            <span>
+              {t("composer.queueChoiceQuestion", {
+                key:
+                  sendMode === "ctrl_enter"
+                    ? "Ctrl+Enter"
+                    : sendMode === "off"
+                      ? t("composer.queueThisMessage")
+                      : "Enter",
+              })}
+            </span>
+            <button type="button" onClick={() => chooseQueueMode("steer")}>
+              {t("composer.queueChoiceSteer")}
+            </button>
+            <button type="button" onClick={() => chooseQueueMode("after_turn")}>
+              {t("composer.queueChoiceAfterTurn")}
             </button>
           </div>
-          {(props.editingFiles && props.editingFiles.length > 0) || attachedFiles.length > 0 ? (
-            <div className="composer-attachments" aria-label={t("composer.attachedFilesAriaLabel")}>
+        ) : null}
+        {props.editingMessage ? (
+          <div
+            className="composer-edit-banner"
+            role="status"
+            data-testid="composer-edit-banner"
+          >
+            <span className="composer-edit-banner-icon" aria-hidden="true">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+              </svg>
+            </span>
+            <span className="composer-edit-banner-body">
+              <span className="composer-edit-banner-title">
+                {t("composer.editingMessage")}
+              </span>
+              <span
+                className="composer-edit-banner-snippet"
+                title={props.editingMessage.snippet}
+              >
+                {props.editingMessage.snippet}
+              </span>
+              <span className="composer-edit-banner-hint">
+                {t("composer.editingHint")}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="sessions-close composer-queue-remove composer-edit-cancel"
+              data-testid="composer-edit-cancel"
+              aria-label={t("composer.cancelEdit")}
+              title={t("composer.cancelEdit")}
+              disabled={props.editingMessage.busy === true}
+              onClick={() => props.editingMessage?.onCancel()}
+            >
+              ×
+            </button>
+          </div>
+        ) : props.rewindUndo ? (
+          <div
+            className="composer-edit-banner composer-edit-banner--done"
+            role="status"
+            data-testid="composer-undo-banner"
+          >
+            <span className="composer-edit-banner-body">
+              <span className="composer-edit-banner-title">
+                {t("composer.messageEdited")}
+              </span>
+              <span className="composer-edit-banner-hint">
+                {t("composer.undoEditHint")}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="composer-queue-mode composer-undo-edit"
+              data-testid="composer-undo-edit"
+              disabled={props.rewindUndo.busy === true}
+              onClick={() => props.rewindUndo?.onUndo()}
+            >
+              {t("composer.undoEdit")}
+            </button>
+            <button
+              type="button"
+              className="sessions-close composer-queue-remove"
+              data-testid="composer-undo-dismiss"
+              aria-label={t("composer.undoDismiss")}
+              title={t("composer.undoDismiss")}
+              onClick={() => props.rewindUndo?.onDismiss()}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+        {plate}
+        <div
+          className={[
+            "composer-card",
+            dragOverCard ? "composer-card--dragover" : "",
+            plate ? "composer-card--joined" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          ref={composerCardRef}
+          onDragOver={(ev) => {
+            const dt = ev.dataTransfer;
+            if (!dt || !Array.from(dt.types || []).includes("Files")) {
+              return;
+            }
+            ev.preventDefault();
+            setDragOverCard(true);
+          }}
+          onDragLeave={(ev) => {
+            const to = ev.relatedTarget;
+            if (to instanceof Node && ev.currentTarget.contains(to)) {
+              return;
+            }
+            setDragOverCard(false);
+          }}
+          onDrop={(ev) => {
+            const files = ev.dataTransfer
+              ? Array.from(ev.dataTransfer.files || [])
+              : [];
+            if (files.length === 0) {
+              return;
+            }
+            ev.preventDefault();
+            setDragOverCard(false);
+            if (!props.llmModelMultimodal) {
+              showAttachHint();
+              return;
+            }
+            setAttachedFiles((prev) => [...prev, ...files]);
+          }}
+        >
+          {(props.editingFiles && props.editingFiles.length > 0) ||
+          attachedFiles.length > 0 ? (
+            <div
+              className="composer-attachments"
+              aria-label={t("composer.attachedFilesAriaLabel")}
+            >
               {(props.editingFiles || []).map((f, idx) => {
                 const { svg } = fileTypeIcon(f.mimeType, f.name);
                 return (
-                  <span key={`ef-${idx}`} className="composer-attachment-chip composer-attachment-chip--locked" title={f.name}>
-                    <span className="composer-attachment-chip-icon" aria-hidden="true">{svg}</span>
-                    <span className="composer-attachment-chip-name">{f.name}</span>
+                  <span
+                    key={`ef-${idx}`}
+                    className="composer-attachment-chip composer-attachment-chip--locked"
+                    title={f.name}
+                  >
+                    <span
+                      className="composer-attachment-chip-icon"
+                      aria-hidden="true"
+                    >
+                      {svg}
+                    </span>
+                    <span className="composer-attachment-chip-name">
+                      {f.name}
+                    </span>
                   </span>
                 );
               })}
@@ -2896,7 +3314,7 @@ export function Composer(props: {
                   : t("composer.attachUnsupportedModel");
                 return (
                   <AttachedFileChip
-                    key={idx}
+                    key={`${f.name}:${f.size}:${f.lastModified}:${idx}`}
                     file={f}
                     disabled={!attachmentSendingEnabled}
                     tip={tip}
@@ -2905,7 +3323,9 @@ export function Composer(props: {
                     })}
                     icon={svg}
                     onRemove={() =>
-                      setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))
+                      setAttachedFiles((prev) =>
+                        prev.filter((_, i) => i !== idx),
+                      )
                     }
                   />
                 );
@@ -2921,22 +3341,20 @@ export function Composer(props: {
               {attachHint}
             </p>
           ) : null}
-          <div
-            className={
-              dropActive
-                ? "composer-field-wrap composer-drop-active"
-                : "composer-field-wrap"
-            }
-            ref={composerFieldWrapRef}
-          >
-            <div className="composer-stack">
+          <div className="composer-field-wrap" ref={composerFieldWrapRef}>
+            {/* The wand stands in the field's top right corner, so the field
+                starts at the top of the card; the text keeps clear of it. */}
+            {enhanceButton}
+            <div
+              className={`composer-stack${codeFenceEditing ? " composer-code-editing" : ""}`}
+            >
               {maskComposerText ? (
-                <div className="composer-mirror" aria-hidden="true">
-                  <div
-                    ref={mirrorInnerRef}
-                    className="composer-mirror-inner"
-                    style={{ transform: `translateY(-${composerScrollTop}px)` }}
-                  >
+                <div
+                  ref={mirrorRef}
+                  className="composer-mirror"
+                  aria-hidden="true"
+                >
+                  <div ref={mirrorInnerRef} className="composer-mirror-inner">
                     {composerSegments.map((seg, idx) =>
                       seg.type === "text" ? (
                         <span key={idx}>{seg.value}</span>
@@ -2978,6 +3396,7 @@ export function Composer(props: {
                 }
                 autoComplete="off"
                 value={props.value}
+                readOnly={props.editingMessage?.busy === true}
                 onChange={(ev) => {
                   const v = ev.target.value;
                   const caret = ev.target.selectionStart ?? v.length;
@@ -3090,6 +3509,22 @@ export function Composer(props: {
                     dismissSlashAtPickers();
                     return;
                   }
+                  // Escape leaves an edit the way the banner's cross does,
+                  // once no picker or popover above claimed it.
+                  if (
+                    ev.key === "Escape" &&
+                    props.editingMessage &&
+                    !ev.repeat &&
+                    !ev.shiftKey &&
+                    !ev.altKey &&
+                    !ev.ctrlKey &&
+                    !ev.metaKey
+                  ) {
+                    ev.preventDefault();
+                    if (!props.editingMessage.busy)
+                      props.editingMessage.onCancel();
+                    return;
+                  }
                   if (argOpen && argItems.length > 0) {
                     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
                       ev.preventDefault();
@@ -3154,7 +3589,12 @@ export function Composer(props: {
                     }
                     return;
                   }
-                  if (ev.key === "Tab" && slashOpen && slashItems.length > 0 && !props.generating) {
+                  if (
+                    ev.key === "Tab" &&
+                    slashOpen &&
+                    slashItems.length > 0 &&
+                    !props.generating
+                  ) {
                     ev.preventDefault();
                     const row0 = slashRows[slashActiveIdx];
                     if (row0) {
@@ -3205,7 +3645,12 @@ export function Composer(props: {
                     !ev.metaKey
                   ) {
                     ev.preventDefault();
-                    queueDraft(props.queueMode ? oppositeQueueMode(props.queueMode) : undefined, true);
+                    queueDraft(
+                      props.queueMode
+                        ? oppositeQueueMode(props.queueMode)
+                        : undefined,
+                      true,
+                    );
                     return;
                   }
                   const enterAction = composerEnterAction(
@@ -3227,7 +3672,9 @@ export function Composer(props: {
                     const el = ev.currentTarget;
                     const start = el.selectionStart ?? props.value.length;
                     const end = el.selectionEnd ?? start;
-                    const next = insertNewline(props.value, start, end);
+                    const next =
+                      expandCodeFenceAtCaret(props.value, start, end) ??
+                      insertNewline(props.value, start, end);
                     setCaretPos(next.caret);
                     preEnhanceRef.current = null;
                     setEnhanceErr(null);
@@ -3252,7 +3699,6 @@ export function Composer(props: {
             </div>
           </div>
 
-
           {enhanceErr ? (
             <div
               className="composer-enhance-err"
@@ -3264,7 +3710,10 @@ export function Composer(props: {
           ) : null}
 
           <div className="composer-bar">
-            <div className="composer-tabs" aria-label={t("composer.composerOptions")}>
+            <div
+              className="composer-tabs"
+              aria-label={t("composer.composerOptions")}
+            >
               {props.llmModelMultimodal ? (
                 <>
                   <input
@@ -3421,7 +3870,10 @@ export function Composer(props: {
               >
                 <ContextUsageRing fill01={pct01} />
                 {!contextPopoverOpen && !contextTipSuppressed ? (
-                  <span className="rail-tip composer-context-tip" role="tooltip">
+                  <span
+                    className="rail-tip composer-context-tip"
+                    role="tooltip"
+                  >
                     {tip}
                   </span>
                 ) : null}
@@ -3444,9 +3896,14 @@ export function Composer(props: {
                     ? t("composer.queueSend")
                     : props.generating
                       ? t("composer.stopGeneration")
-                      : t("composer.send")
+                      : props.editingMessage
+                        ? t("composer.sendEdit")
+                        : t("composer.send")
                 }
-                disabled={!props.generating && idleSendDisabled}
+                disabled={
+                  props.editingMessage?.busy ||
+                  (!props.generating && idleSendDisabled)
+                }
                 onClick={() => {
                   if (queueArmed) {
                     queueDraft();
@@ -3465,7 +3922,12 @@ export function Composer(props: {
                   </span>
                 ) : (
                   <span className="composer-send-glyph" aria-hidden="true">
-                    <svg viewBox="0 0 12 12" fill="currentColor" width="17" height="17">
+                    <svg
+                      viewBox="0 0 12 12"
+                      fill="currentColor"
+                      width="17"
+                      height="17"
+                    >
                       <path d="M2 0L11 6L2 12Z" />
                     </svg>
                   </span>
@@ -3487,6 +3949,11 @@ export function Composer(props: {
           contextPct={pct}
           maxContextTokens={maxCtx}
           breakdown={props.contextBreakdown}
+          sessionId={props.sessionId}
+          compactAvailable={props.compactionSettings?.enabled}
+          compactAutoEnabled={props.compactionSettings?.autoEnabled}
+          compactThreshold={props.compactionSettings?.threshold}
+          onCompacted={props.onContextCompacted}
           usage={props.providerUsage ?? null}
           modelId={llmVal || ""}
         />
@@ -3511,15 +3978,14 @@ export function Composer(props: {
                   menuUseSheet || !menuAnchorRect
                     ? undefined
                     : modeMenuDirClass === "opens-up"
-                    ? {
-                        left: menuAnchorRect.left,
-                        bottom:
-                          window.innerHeight - menuAnchorRect.top + 8,
-                      }
-                    : {
-                        left: menuAnchorRect.left,
-                        top: menuAnchorRect.bottom + 8,
-                      }
+                      ? {
+                          left: menuAnchorRect.left,
+                          bottom: window.innerHeight - menuAnchorRect.top + 8,
+                        }
+                      : {
+                          left: menuAnchorRect.left,
+                          top: menuAnchorRect.bottom + 8,
+                        }
                 }
               >
                 {menuOpen === "mode"
@@ -3591,11 +4057,16 @@ export function Composer(props: {
                           className="mode-menu-empty"
                           data-testid="model-menu-empty"
                         >
-                          {t("composer.noModelsMatch", { query: llmQuery.trim() })}
+                          {t("composer.noModelsMatch", {
+                            query: llmQuery.trim(),
+                          })}
                         </div>
                       ) : llmGrouped ? (
                         llmGroups.map((g) => (
-                          <div key={g.vendor || "_"} className="mode-menu-group">
+                          <div
+                            key={g.vendor || "_"}
+                            className="mode-menu-group"
+                          >
                             <div className="mode-menu-group-label">
                               {g.vendor || t("composer.vendorOther")}
                             </div>
