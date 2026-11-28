@@ -428,22 +428,30 @@ changes from coddy-agent before a manual port into FoxxyCode. It needs Python
 root; use `--repo <checkout>` before the subcommand to inspect another checkout.
 
 ```bash
-python scripts/upstream.py scan --from <upstream-base-sha> --to <upstream-target-sha>
+python scripts/upstream.py state
+python scripts/upstream.py status
+python scripts/upstream.py scan --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
 python scripts/upstream.py preview --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
-python scripts/upstream.py wave --from <upstream-base-sha> --to <upstream-target-sha>
+python scripts/upstream.py wave --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
 python scripts/upstream.py overlap --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
+python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HEAD
 python scripts/upstream.py apply --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD --dry-run
 python scripts/upstream.py check --base <fork-base-sha>
 python scripts/upstream.py rebrand-check --base <fork-base-sha>
 python scripts/upstream.py verify --base <fork-base-sha>
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected
+python scripts/upstream.py resume --worktree <fork-worktree>
+python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.json
 python scripts/upstream.py ledger-check
 ```
 
-Fetch upstream explicitly before scanning a remote ref. `scan`, `wave`,
-`overlap`, `check`, `rebrand-check`, `verify` and `ledger-check` are read-only
-apart from an optional output report. `preview` can also write an explicitly
-requested artifact bundle, `apply` writes the working tree, and `verify --run`
-executes `go test`. The helper never fetches, stages, commits or pushes. `scan`
+Fetch upstream explicitly before scanning a remote ref. `state`, `status`, `scan`,
+`wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`, `resume` and
+`ledger-check` are read-only apart from an optional output report. `preview` can also
+write an explicitly requested artifact bundle, `apply` writes the working tree,
+`verify --run` and `verify-wave --run` execute their plans, and `close-wave` writes its
+ledger/state after verification. `close-wave --draft` writes only a new JSON draft.
+The helper never fetches, stages, commits or pushes. `scan`
 requires an explicit ancestor range and records full commit IDs. Its candidate
 list includes merge commits (first-parent diffs), so related entries can overlap.
 It retains paths touched by intermediate commits even if a later commit reverts
@@ -516,6 +524,33 @@ and record structure only: it does not fetch or verify commit existence,
 ancestry, or behavior. Edit the ledger after verifying the port, then run the
 validator. The helper never advances a synchronization checkpoint automatically.
 
+### Pin and inspect a synchronization campaign
+
+The versioned `upstream-state.yaml` pins the last full upstream checkpoint, its fork
+evidence commit, the requested target and any selective ports. It is deliberately
+separate from `ports.yaml`: state answers where the campaign is, while the ledger
+records the reviewed decision for every source commit. A selective port never advances
+the full checkpoint.
+
+```bash
+python scripts/upstream.py state
+python scripts/upstream.py status
+python scripts/upstream.py status --worktree <fork-worktree>
+```
+
+`state` validates the upstream ancestor range and checks that the checkpoint's fork
+commit belongs to the selected fork history. `status` additionally reads the ledger,
+lists unreviewed/open commits in the target range and reports open backlog outside it.
+Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
+commands are read-only and execute no tests.
+
+By default state and ledger files come from the working tree. `--fork-base <ref>` on
+`state`, `scan` or `wave` reads the applicable state, registry and default ledger from
+that committed fork revision; `--ledger-ref <ref>` overrides only the ledger. `--state`
+and `--ledger` select other paths. These committed reads exclude uncommitted edits.
+Path policy is deliberately read from the working tree and its path is reported, so a
+dry run can review a proposed policy before committing it.
+
 ### Preview normalized three-way merges
 
 ```bash
@@ -587,7 +622,9 @@ or prove that a fork policy survived.
 ### Plan waves
 
 ```bash
-python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --max-commits 60 --max-tags 5
+python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-commits 60 --max-tags 5
+python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-files 150 --max-divergences 4
+python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-conflict-blocks 100
 ```
 
 A range of several hundred commits is not reviewable as one net patch. `wave`
@@ -603,9 +640,17 @@ not split that group, so every reported range can be passed directly to `preview
 Each wave reports its tags, commit and merge counts, changed-file count,
 divergence registry entries it contacts and how many commits the ledger has not
 reviewed yet. `pull_requests` groups `Merge pull request #N` commits with their
-constituent commits, which makes the overlap between a merge and its branch
-explicit: do not port both. The plan is a scheduling aid only; it does not
-fetch, apply, record or verify anything.
+constituent commits and recognizes a squash commit ending in `(#N)` as one PR. This
+makes the overlap between a merge and its branch explicit: do not port both.
+
+`--max-files`, `--max-conflict-blocks` and `--max-divergences` add cost-based cuts at
+safe release checkpoints. File and line costs use the net range and exclude paths that
+`upstream-policy.yaml` marks `cost: false`, plus recognized media. Conflict blocks are
+measured by the same normalized three-way merge as `preview`, so requesting that budget
+is more expensive and requires a committed fork base. A single oversized PR is not split
+artificially: it receives `over_budget: true` and a warning. Without these options the
+planner retains its commit/tag behavior and does not run merge previews. The plan is a
+scheduling aid only; it does not fetch, apply, record or verify anything.
 
 ### Compare against the fork
 
@@ -624,6 +669,25 @@ rebranded while fork text is only normalized for line endings.
 `identical` means the bytes match after mechanical normalization, not that the
 port was reviewed. Use it to drop already absorbed files from the review list,
 not as evidence.
+
+### Assess equivalence upstream-first
+
+```bash
+python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HEAD
+```
+
+The default response to a similar fork feature is `adapt_upstream`: take the upstream
+implementation with the minimum intentional fork modifications and adapt its tests.
+Do not skip the source merely because FoxxyCode already has a comparable feature. This
+keeps future ports close to upstream and avoids preserving accidental divergences.
+
+`identical_upstream` is the strict exceptional case. Every implementation and test file
+changed by the commit must match after the repository's normal branding and line-ending
+normalization, including deletions and executable modes. Binary, non-UTF-8, structural or
+different content prevents that recommendation. Editorial files are reported separately
+and do not decide code identity. The report suggests `ported` only for this case and
+`adapted` otherwise. It never writes the ledger, retires a divergence or replaces the
+required behavioral tests.
 
 ### Apply clean merges
 
@@ -650,8 +714,21 @@ A skipped removal keeps its source as a blocker for dependent writes. The full
 plan is checked before any writes, and every applied row records the proposed
 executable mode. Report destinations are checked before modifying the checkout.
 
+`upstream-policy.yaml` adds a second gate after the textual merge. Its ordered rules use
+repository-relative globs; the last matching rule wins. `manual`, `generated` and `skip`
+dispositions are never written, even when Git reports a clean merge. `generated` paths
+are rebuilt from adapted sources, while `manual` paths need explicit review. Rules can
+set `cost: false` to keep generated/media/editorial paths out of wave budgets without
+allowing their application. `--policy <file>` selects another manifest.
+
+Every matched divergence registry site or `fork(...)` marker also blocks automatic
+application of that file. The preview and apply reports name the IDs and policy reasons.
+`--include <glob>` and repeatable `--exclude <glob>` narrow the selected paths; they
+cannot override a policy or divergence skip. `--dry-run` reports the identical gate
+decisions without writing.
+
 Applying is still a mechanical step: review semantic values, compatibility
-aliases and provenance afterwards, and run `rebrand-check`, `verify` and the
+aliases and provenance afterwards, and run `rebrand-check`, `verify-wave` and the
 regression gates before recording the port.
 
 ### Gate leftover branding
@@ -703,6 +780,58 @@ passed. A successful run that matched no tests is `no_tests`, which is not
 validation. The command does not fetch, and it never accepts a port on its own:
 run the full regression and the lint gates before recording.
 
+### Verify a whole wave
+
+A prepared worktree carries enough provenance to build a verification plan from its
+manifest and scan report:
+
+```bash
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level guards
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run --output verification.json
+```
+
+- `guards` runs registry integrity and the contacted behavioral guards.
+- `affected` adds the touched Go packages with shipped build tags, SPA tests and rebuild,
+  documentation, schema, Windows, editor and upstream-helper checks as applicable.
+- `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
+  the named guards and adds the applicable profile checks. Only a passed `full` report
+  can close a wave.
+
+The default guard commands are inferred from registry test names. The versioned
+`upstream-guards.yaml` can replace an individual inferred command when its real runner,
+build tags or platform cannot be inferred:
+
+```yaml
+version: 1
+guards:
+  - id: composer-send-mode
+    commands:
+      - command: [go, test, ./internal/config, -run, '^TestUIConfigSendModeValidate$', -count=1]
+        reason: Exercise the configured shortcut through its real package.
+        platforms: [windows, linux]
+        timeout_seconds: 600
+```
+
+`cwd` is repository-relative. `platforms` accepts `windows`, `linux` and `darwin`;
+a command for another platform is an explicit non-applicable `skipped`, not an executed
+test. `timeout_seconds` bounds execution. Commands are argv arrays and run directly,
+without a shell. `failed`, `no_tests`, `unavailable` and `timeout` never count as passes.
+An empty guard list keeps the registry-derived defaults.
+
+To distinguish a regression from an existing failure, run the same level on the prepared
+fork base before editing and keep its JSON, then compare it after the port:
+
+```bash
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --output baseline.json
+# Port and commit the wave, then:
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --baseline-report baseline.json --output compared.json
+```
+
+The comparison classifies new, pre-existing and fixed failures by command and cwd.
+Pre-existing failures remain failures in the current result; they never make a full
+report eligible for closure.
+
 ### Prepare a worktree and patches
 
 ```bash
@@ -734,6 +863,52 @@ patch is applied automatically. A bundle write failure leaves the new worktree
 and branch in place and reports their location, rather than deleting possible
 work. Git's ordinary worktree lifecycle applies; preserve any needed bundle
 before removing the worktree.
+
+### Resume and close a wave
+
+`resume` locates the existing manifest under the prepared worktree's private Git
+directory and reports its pinned range, preview, dirty state, pending ledger entries and
+next commands. It creates no branch or worktree and never reapplies a patch:
+
+```bash
+python scripts/upstream.py resume --worktree <fork-worktree>
+python scripts/upstream.py status --worktree <fork-worktree>
+```
+
+Generate a decision draft from the manifest after reviewing the range:
+
+```bash
+python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.json
+```
+
+The draft contains every constituent and merge commit. Non-automatic entries have an
+empty status and must be filled. A redundant merge whose constituents all belong to the
+range receives a `skipped` proposal. At closure, such a merge can also be generated
+automatically when every constituent has a completed decision. No other missing or open
+entry is accepted.
+
+After committing the port and producing a passed full verification report for that exact
+`HEAD`, close the wave:
+
+```bash
+python scripts/upstream.py --repo <fork-worktree> close-wave \
+  --decisions reviewed.json --verification verification.json --dry-run
+python scripts/upstream.py --repo <fork-worktree> close-wave \
+  --decisions reviewed.json --verification verification.json
+```
+
+Closure requires a clean tracked tree, matching manifest/state/range, evidence commits
+in the current fork ancestry and no `partial` or `deferred` decision in the range. The
+verification report must have `result: passed`, `level: full`, the current `fork_head`
+and only passed or explicitly non-applicable platform commands. Untracked review and
+report files are allowed; tracked uncommitted changes are not. `close-wave` consumes the
+evidence but does not rerun it.
+
+The ledger is written first and the state checkpoint second. If the state write fails,
+the checkpoint deliberately stays behind; the error reports this so the operator can
+fix the state and close again rather than falsely claiming completion. `--update` is
+required to replace an existing different decision. `--fork-commit` can attach result
+evidence to automatically generated redundant-merge records.
 
 ### Record a reviewed result
 

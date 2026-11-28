@@ -102,3 +102,56 @@ class WaveTests(GitRepoCase):
             self.assertFalse(covered & actual)
             covered.update(actual)
         self.assertEqual(covered, set(self.git("rev-list", self.base + "..HEAD").splitlines()))
+
+    def test_wave_recognizes_a_squash_pull_request(self):
+        self.write("feature.txt", "feature\n")
+        self.commit("feat: one squash commit (#77)")
+        self.git("tag", "v-squash")
+        report = json.loads(self.wave("--max-commits", "50").stdout)
+        squash = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(report["waves"][0]["pull_requests"], [
+            {"number": 77, "merge": squash, "commits": [squash], "squash": True}])
+
+    def test_wave_cost_excludes_generated_media_and_flags_an_oversized_pr(self):
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['docs/assets/**']
+    reason: Recapture real fork media.
+    cost: false
+""")
+        self.commit("policy")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("one.txt", "one\n")
+        self.write("two.txt", "two\n")
+        self.write("docs/assets/upstream.png", "not really an image\n")
+        self.commit("feat: oversized squash (#78)")
+        self.git("tag", "v-large")
+        report = json.loads(self.wave("--max-commits", "50", "--max-files", "1").stdout)
+        wave = report["waves"][0]
+        self.assertEqual(wave["cost"]["files"], 3)
+        self.assertEqual(wave["cost"]["review_files"], 2)
+        self.assertEqual(wave["cost"]["changed_lines"], 2)
+        self.assertTrue(wave["over_budget"])
+        self.assertTrue(any("cannot be split" in warning for warning in report["warnings"]))
+
+    def test_wave_measures_conflicts_against_the_selected_fork_ref(self):
+        self.write("internal/agent/old name.go", "upstream\n")
+        self.commit("upstream change")
+        self.git("tag", "v-conflict")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write("internal/agent/old name.go", "fork\n")
+        self.commit("fork change")
+        fork = self.git("rev-parse", "HEAD").strip()
+        report = json.loads(self.run_script(
+            "wave", "--from", self.base, "--to", target, "--fork-base", fork,
+            "--max-conflict-blocks", "1", "--format", "json").stdout)
+        self.assertEqual(report["waves"][0]["cost"]["conflict_blocks"], 1)
+        self.assertIn("keep-budget", report["waves"][0]["cost"]["divergences"])
+
+    def test_wave_rejects_nonpositive_cost_budgets(self):
+        self.tagged(1)
+        self.wave("--max-files", "0", expected=2)
+        self.wave("--max-conflict-blocks", "0", expected=2)
+        self.wave("--max-divergences", "0", expected=2)

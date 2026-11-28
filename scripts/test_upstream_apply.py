@@ -187,3 +187,35 @@ class ApplyTests(GitRepoCase):
                                  {"elsewhere": "local_edits", "entry/child.txt": "path_conflict"})
                 self.assertEqual((self.root / "entry").read_text(), "local edits\n")
                 self.assertFalse((self.root / "elsewhere").exists())
+
+    def test_apply_skips_a_clean_divergence_site(self):
+        base, target = self.history("old\ncontext\nlast\n", "upstream\ncontext\nlast\n",
+                                    "old\ncontext\nfork\n", "internal/agent/old name.go")
+        before = (self.root / "internal/agent/old name.go").read_bytes()
+        report = json.loads(self.apply(base, target, "--dry-run").stdout)
+        self.assertEqual(report["applied"], [])
+        self.assertEqual(report["skipped"][0]["reason"], "divergence")
+        self.assertEqual(report["skipped"][0]["divergences"], ["keep-budget"])
+        self.assertEqual((self.root / "internal/agent/old name.go").read_bytes(), before)
+
+    def test_apply_path_policy_cannot_be_overridden_by_include(self):
+        base, target = self.history("Coddy old\n", "Coddy upstream\n", "FoxxyCode old\n")
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['cmd/foxxycode/**']
+    reason: Review this contract by hand.
+""")
+        report = json.loads(self.apply(base, target, "--dry-run", "--include", "cmd/**").stdout)
+        self.assertEqual(report["applied"], [])
+        self.assertEqual(report["skipped"][0]["reason"], "policy_manual")
+        self.assertEqual(report["skipped"][0]["policy"]["reason"], "Review this contract by hand.")
+
+    def test_apply_include_and_exclude_only_narrow_the_selection(self):
+        base, target = self.history("Coddy old\n", "Coddy upstream\n", "FoxxyCode old\n")
+        included = json.loads(self.apply(base, target, "--dry-run", "--include", "cmd/foxxycode/**").stdout)
+        self.assertEqual(len(included["applied"]), 1)
+        excluded = json.loads(self.apply(base, target, "--dry-run", "--exclude", "cmd/**").stdout)
+        self.assertEqual(excluded["applied"], [])
+        self.assertEqual(excluded["skipped"][0]["reason"], "not_selected")
+        self.assertEqual((self.root / "cmd/foxxycode/file.txt").read_text(), "FoxxyCode old\n")

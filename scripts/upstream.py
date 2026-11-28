@@ -10,16 +10,21 @@ import re
 import subprocess
 import sys
 
-from upstream_ledger import OPEN_STATUSES, load_ledger
+from upstream_ledger import OPEN_STATUSES, ledger_from_text, load_ledger
 from upstream_ledger import STATUSES
+from upstream_state import DEFAULT_STATE, load_state, public_state, state_from_text
 from upstream_actions import prepare, record, record_batch
-from upstream_apply import apply_markdown, apply_preview
+from upstream_apply import annotate_preview, apply_markdown, apply_preview
 from upstream_branding import BRAND_REPLACEMENTS, MODULE_REPLACEMENTS, REPOSITORY_REPLACEMENTS, fork_path
+from upstream_campaign import campaign_markdown, close_wave, resume_report, status_from_state
+from upstream_equivalence import build_equivalence, equivalence_markdown
 from upstream_overlap import build_overlap, overlap_markdown
+from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
 from upstream_wave import build_waves, wave_markdown
+from upstream_wave_verify import build_wave_verification, wave_verification_markdown
 
 
 REGISTRY = ".cursor/rules/upstream-divergences.mdc"
@@ -50,6 +55,79 @@ def blob(repo: Path, rev: str, path: str) -> str:
     if result.returncode:
         return ""
     return result.stdout.decode("utf-8", errors="replace")
+
+
+def ledger_for(repo: Path, args, fork_ref: str | None = None) -> dict:
+    requested = getattr(args, "ledger", None) or Path("ports.yaml")
+    ref = getattr(args, "ledger_ref", None) or fork_ref
+    if ref is None:
+        path = requested if requested.is_absolute() else repo / requested
+        required = getattr(args, "ledger", None) is not None or args.command == "ledger-check"
+        return load_ledger(path, required=required)
+    if requested.is_absolute() or ".." in requested.parts:
+        raise PortError("A ledger read from a Git ref needs a relative path inside the repository")
+    resolved = resolve(repo, ref)
+    text = blob(repo, resolved, requested.as_posix())
+    if not text:
+        if getattr(args, "ledger", None) is not None or getattr(args, "ledger_ref", None) is not None:
+            raise PortError(f"Cannot read ledger {requested.as_posix()} at {ref}")
+        return {"path": f"{resolved}:{requested.as_posix()}", "present": False, "ports": []}
+    return ledger_from_text(text, f"{resolved}:{requested.as_posix()}")
+
+
+def state_for(repo: Path, args, fork_ref: str | None = None, required: bool = True) -> dict:
+    requested = getattr(args, "state", None) or Path(DEFAULT_STATE)
+    ref = getattr(args, "state_ref", None) or fork_ref
+    if ref is None:
+        path = requested if requested.is_absolute() else repo / requested
+        return load_state(path, required=required)
+    if requested.is_absolute() or ".." in requested.parts:
+        raise PortError("A state read from a Git ref needs a relative path inside the repository")
+    resolved = resolve(repo, ref)
+    text = blob(repo, resolved, requested.as_posix())
+    if not text:
+        if required:
+            raise PortError(f"Cannot read state {requested.as_posix()} at {ref}")
+        return {"path": f"{resolved}:{requested.as_posix()}", "present": False}
+    return state_from_text(text, f"{resolved}:{requested.as_posix()}")
+
+
+def policy_for(repo: Path, args) -> dict:
+    requested = getattr(args, "policy", None) or Path(DEFAULT_POLICY)
+    path = requested if requested.is_absolute() else repo / requested
+    return load_policy(path, required=getattr(args, "policy", None) is not None)
+
+
+def make_wave_cost(repo: Path, fork_ref: str, policy: dict, measure_conflicts: bool):
+    media_suffixes = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".icns"}
+    cache = {}
+
+    def review_path(path: str) -> bool:
+        return not path.lower().endswith(tuple(media_suffixes)) and disposition(policy, fork_path(path))["cost"]
+
+    def cost(base: str, target: str) -> dict:
+        if (base, target) in cache:
+            return cache[(base, target)]
+        delta = changes(repo, base, target)
+        files = paths_in(delta)
+        review_files = {path for path in files if review_path(path)}
+        changed_lines = 0
+        for line in git(repo, "diff", "--numstat", "-M", "--no-ext-diff", "--no-textconv",
+                        base, target, "--").splitlines():
+            fields = line.split("\t", 2)
+            if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit() and review_path(fields[2]):
+                changed_lines += int(fields[0]) + int(fields[1])
+        matched, _ = risks(repo, sorted(files | {fork_path(path) for path in files}), base, target, fork_ref)
+        conflicts = None
+        if measure_conflicts:
+            preview, _ = build_preview(repo, base, target, fork_ref, git, changes, fork_path)
+            conflicts = sum(row["conflicts"] for row in preview["files"] if review_path(row["fork_path"]))
+        result = {"files": len(files), "review_files": len(review_files), "changed_lines": changed_lines,
+                  "conflict_blocks": conflicts, "divergences": [entry["id"] for entry in matched]}
+        cache[(base, target)] = result
+        return result
+
+    return cost
 
 
 def local_text(repo: Path, path: str) -> str:
@@ -171,10 +249,10 @@ def obligations(files: list[str]) -> list[str]:
 
 
 def build_report(repo: Path, args: argparse.Namespace) -> dict:
-    ledger_path = args.ledger or Path("ports.yaml")
-    if not ledger_path.is_absolute():
-        ledger_path = repo / ledger_path
-    ledger = load_ledger(ledger_path, required=args.ledger is not None or args.command == "ledger-check")
+    fork_ref = getattr(args, "fork_ref", None)
+    if fork_ref is None and getattr(args, "fork_base", None):
+        fork_ref = resolve(repo, args.fork_base)
+    ledger = ledger_for(repo, args, fork_ref)
     if args.command == "ledger-check":
         return {"command": args.command, "ledger": ledger, "entries": len(ledger["ports"])}
     recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
@@ -214,7 +292,6 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
                 if fork_path(path) != path]
     fork_files = sorted({fork_path(path) for path in ordered_files})
     review_files = sorted(files | set(fork_files))
-    fork_ref = getattr(args, "fork_ref", None)
     divergences, warnings = risks(repo, review_files, base, target, fork_ref)
     warnings.insert(0, warning)
     if not ledger["present"]:
@@ -237,7 +314,49 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
             "tests_executed": False}
 
 
+def state_report(repo: Path, args) -> dict:
+    fork_ref = getattr(args, "fork_base", None)
+    fork_head = resolve(repo, fork_ref or "HEAD")
+    state = state_for(repo, args, fork_head if fork_ref else None, required=True)
+    base = resolve(repo, state["checkpoint"]["upstream_sha"])
+    target = resolve(repo, state["target"]["upstream_sha"])
+    if base != state["checkpoint"]["upstream_sha"] or target != state["target"]["upstream_sha"]:
+        raise PortError("State refs must name the pinned full upstream commits")
+    git(repo, "merge-base", "--is-ancestor", base, target)
+    git(repo, "merge-base", "--is-ancestor", state["checkpoint"]["fork_commit"], fork_head)
+    for entry in state.get("selective_ports", []):
+        resolve(repo, entry["upstream_sha"])
+        for commit in entry["fork_commits"]:
+            resolve(repo, commit)
+            git(repo, "merge-base", "--is-ancestor", commit, fork_head)
+    return {"schema_version": 1, "command": "state", "state": public_state(state),
+            "state_path": state["path"], "fork_head": fork_head,
+            "base": base, "target": target, "complete": base == target,
+            "remaining_commits": len(git(repo, "rev-list", f"{base}..{target}").splitlines()),
+            "tests_executed": False, "warnings": ["State is a pinned plan, not proof that a port is complete."]}
+
+
+def state_markdown(report: dict) -> str:
+    state = report["state"]
+    lines = ["# Upstream synchronization state", "",
+             f"Checkpoint: `{state['checkpoint']['tag']}` (`{report['base']}`)",
+             f"Target: `{state['target']['tag']}` (`{report['target']}`)",
+             f"Fork HEAD: `{report['fork_head']}`",
+             f"Remaining upstream commits: `{report['remaining_commits']}`",
+             f"Complete: `{str(report['complete']).lower()}`", "",
+             "Selective ports do not advance the full checkpoint.", ""]
+    for entry in state.get("selective_ports", []):
+        lines.append(f"- `{entry['upstream_sha']}`: {entry['reason']}")
+    return "\n".join(lines) + "\n"
+
+
 def markdown(report: dict) -> str:
+    if report["command"] == "state":
+        return state_markdown(report)
+    if report["command"] in {"status", "resume", "close-wave"}:
+        return campaign_markdown(report)
+    if report["command"] == "equivalence":
+        return equivalence_markdown(report)
     if report["command"] == "preview":
         return preview_markdown(report)
     if report["command"] == "apply":
@@ -250,6 +369,8 @@ def markdown(report: dict) -> str:
         return rebrand_markdown(report)
     if report["command"] == "verify":
         return verify_markdown(report)
+    if report["command"] == "verify-wave":
+        return wave_verification_markdown(report)
     if report["command"] in {"prepare", "record"}:
         return "```json\n" + json.dumps(report, ensure_ascii=False, indent=2) + "\n```\n"
     if report["command"] == "ledger-check":
@@ -297,6 +418,27 @@ def main() -> int:
     scan = commands.add_parser("scan", help="Inventory an explicit upstream range without fetching or applying it")
     scan.add_argument("--from", dest="from_ref", required=True)
     scan.add_argument("--to", default="upstream/main")
+    scan.add_argument("--fork-base", help="Read the fork registry and default ledger from this committed ref")
+    state_command = commands.add_parser("state", help="Show the pinned full-sync checkpoint and target")
+    state_command.add_argument("--fork-base", help="Fork ref used to read state and validate its checkpoint")
+    state_command.add_argument("--state", type=Path, help="State path (default: upstream-state.yaml)")
+    status_command = commands.add_parser("status", help="Show full-sync and ledger progress, optionally for a prepared wave")
+    status_command.add_argument("--fork-base", help="Fork ref used to read state and validate its checkpoint")
+    status_command.add_argument("--state", type=Path, help="State path (default: upstream-state.yaml)")
+    status_command.add_argument("--worktree", type=Path, help="Also inspect this prepared worktree")
+    status_command.add_argument("--manifest", type=Path, help="Explicit wave manifest for the worktree")
+    resume = commands.add_parser("resume", help="Read an existing prepared wave without creating anything")
+    resume.add_argument("--worktree", type=Path, help="Prepared worktree (default: --repo)")
+    resume.add_argument("--manifest", type=Path, help="Explicit manifest path")
+    close = commands.add_parser("close-wave", help="Record a reviewed wave and advance its checkpoint after full verification")
+    close.add_argument("--worktree", type=Path, help="Prepared worktree (default: --repo)")
+    close.add_argument("--manifest", type=Path, help="Explicit manifest path")
+    close.add_argument("--state", type=Path, help="State path (default: upstream-state.yaml)")
+    close.add_argument("--decisions", type=Path, help="Reviewed JSON ledger decisions")
+    close.add_argument("--verification", type=Path, help="Passed full verify-wave JSON report")
+    close.add_argument("--draft", type=Path, help="Create a new decision draft instead of closing the wave")
+    close.add_argument("--fork-commit", action="append", default=[], help="Evidence for automatic redundant-merge records")
+    close.add_argument("--update", action="store_true", help="Allow complete replacement of existing decisions")
     preview = commands.add_parser("preview", help="Preview normalized three-way merges of committed blobs; never applies results")
     preview.add_argument("--from", dest="from_ref", required=True)
     preview.add_argument("--to", default="upstream/main")
@@ -307,15 +449,27 @@ def main() -> int:
     apply_command.add_argument("--to", default="upstream/main")
     apply_command.add_argument("--fork-base", default="HEAD")
     apply_command.add_argument("--dry-run", action="store_true")
+    for command in (preview, apply_command):
+        command.add_argument("--policy", type=Path, help="Path policy for manual/generated/skip dispositions")
+    apply_command.add_argument("--include", action="append", default=[], help="Glob to select paths; repeatable")
+    apply_command.add_argument("--exclude", action="append", default=[], help="Glob to leave out; repeatable")
     overlap = commands.add_parser("overlap", help="Report which net-range files already match the fork")
     overlap.add_argument("--from", dest="from_ref", required=True)
     overlap.add_argument("--to", default="upstream/main")
     overlap.add_argument("--fork-base", default="HEAD")
+    equivalence = commands.add_parser("equivalence", help="Recommend upstream adaptation or strict 1:1 equivalence for one commit")
+    equivalence.add_argument("--commit", required=True, help="Upstream commit to compare against its first parent")
+    equivalence.add_argument("--fork-base", default="HEAD")
     wave = commands.add_parser("wave", help="Partition an upstream range into reviewable waves at release boundaries")
     wave.add_argument("--from", dest="from_ref", required=True)
     wave.add_argument("--to", default="upstream/main")
+    wave.add_argument("--fork-base", help="Read the fork registry and default ledger from this committed ref")
     wave.add_argument("--max-commits", type=int, default=60, help="Cut at a release tag once a wave reaches this many commits")
     wave.add_argument("--max-tags", type=int, default=5, help="Cut at a release tag once a wave covers this many tags")
+    wave.add_argument("--max-files", type=int, help="Prefer a release cut before the net changed-file budget is exceeded")
+    wave.add_argument("--max-conflict-blocks", type=int, help="Measure and budget textual conflict blocks")
+    wave.add_argument("--max-divergences", type=int, help="Prefer a release cut before this many divergence IDs are contacted")
+    wave.add_argument("--policy", type=Path, help="Path policy used for review-cost classification")
     rebrand = commands.add_parser("rebrand-check", help="Flag leftover upstream branding; exit 1 on structural errors")
     rebrand.add_argument("--base", dest="from_ref", help="Scan the files changed since this fork revision")
     rebrand.add_argument("--all", action="store_true", help="Scan every tracked file")
@@ -324,20 +478,32 @@ def main() -> int:
     verify = commands.add_parser("verify", help="Plan guard tests for a port review; --run executes them")
     verify.add_argument("--base", required=True)
     verify.add_argument("--run", action="store_true", help="Execute the planned go test commands")
+    verify_wave = commands.add_parser("verify-wave", help="Plan or execute guards, affected checks or the full wave gate")
+    verify_wave.add_argument("--worktree", type=Path, help="Prepared worktree (default: --repo)")
+    verify_wave.add_argument("--manifest", type=Path, help="Explicit manifest path")
+    verify_wave.add_argument("--level", choices=("guards", "affected", "full"), default="affected")
+    verify_wave.add_argument("--guards", type=Path, help="Explicit guard command manifest")
+    verify_wave.add_argument("--baseline-report", type=Path, help="Earlier verify-wave JSON for the same range")
+    verify_wave.add_argument("--run", action="store_true", help="Execute the plan; otherwise only report it")
     check = commands.add_parser("check", help="Plan review and checks for changes since a fork base; does not run tests")
     check.add_argument("--base", required=True)
     ledger_check = commands.add_parser("ledger-check", help="Validate ledger structure without fetching or verifying commits")
-    for command in (scan, check, ledger_check, preview, apply_command, overlap, wave, rebrand, verify):
+    for command in (scan, check, ledger_check, preview, apply_command, overlap, equivalence, wave, rebrand, verify,
+                    verify_wave, state_command, status_command, resume, close):
         command.add_argument("--format", choices=("markdown", "json"), default="markdown")
         command.add_argument("--output", type=Path, help="Create a UTF-8 report; refuse to overwrite an existing file")
-    for command in (scan, check, ledger_check):
+    for command in (scan, check, ledger_check, wave, status_command):
         command.add_argument("--ledger", type=Path, help="Ledger path relative to the inspected repository (default: ports.yaml)")
+        command.add_argument("--ledger-ref", help="Read the ledger from this Git ref instead of the working tree")
+    close.add_argument("--ledger", type=Path, help="Ledger path relative to the prepared worktree")
+    close.add_argument("--dry-run", action="store_true")
     prep = commands.add_parser("prepare", help="Create a new worktree and save original/adapted review patches; never applies them")
     prep.add_argument("--wave", required=True)
     prep.add_argument("--from", dest="from_ref", required=True)
     prep.add_argument("--to", default="upstream/main")
     prep.add_argument("--fork-base", default="HEAD")
     prep.add_argument("--worktree", type=Path, required=True)
+    prep.add_argument("--policy", type=Path, help="Path policy embedded in the preview bundle")
     rec = commands.add_parser("record", help="Atomically record reviewed commits in an existing ledger")
     rec.add_argument("--batch", type=Path, help="JSON array of ledger entries to record in one atomic write")
     rec.add_argument("--upstream-commit")
@@ -356,38 +522,75 @@ def main() -> int:
         repo = Path(git(args.repo.resolve(), "rev-parse", "--show-toplevel").strip()).resolve()
         if getattr(args, "output", None):
             args.output = bundle_path(repo, args.output.absolute(), git, "Report")
-        if args.command in {"preview", "apply", "overlap"}:
+        if args.command == "state":
+            report = state_report(repo, args)
+        elif args.command == "status":
+            report = state_report(repo, args)
+            fork_ref = resolve(repo, args.fork_base) if args.fork_base else None
+            report = status_from_state(repo, report, ledger_for(repo, args, fork_ref), args, git)
+        elif args.command == "resume":
+            report = resume_report(repo, args, git)
+        elif args.command == "close-wave":
+            if not args.draft and (not args.decisions or not args.verification):
+                raise PortError("close-wave needs --decisions and --verification, or --draft")
+            report = close_wave(repo, args, git, resolve)
+        elif args.command in {"preview", "apply", "overlap"}:
             base, target, fork = (resolve(repo, ref) for ref in (args.from_ref, args.to, args.fork_base))
             try:
                 git(repo, "merge-base", "--is-ancestor", base, target)
             except PortError as exc:
                 raise PortError("--from must be an ancestor of --to; choose an explicit upstream range.") from exc
+            if args.command in {"apply", "preview"}:
+                delta = changes(repo, base, target)
+                files = paths_in(delta)
+                review_files = sorted(files | {fork_path(path) for path in files})
+                divergences, review_warnings = risks(repo, review_files, base, target, fork)
+                path_policy = policy_for(repo, args)
             if args.command == "apply":
-                report = apply_preview(repo, base, target, fork, git, changes, fork_path, dry_run=args.dry_run)
+                report = apply_preview(repo, base, target, fork, git, changes, fork_path, dry_run=args.dry_run,
+                                       policy=path_policy, divergences=divergences,
+                                       include=args.include, exclude=args.exclude, review_warnings=review_warnings)
             elif args.command == "overlap":
                 report = build_overlap(repo, base, target, fork, changes, fork_path)
             else:
                 destination = bundle_path(repo, args.bundle, git) if args.bundle else None
                 report, artifacts = build_preview(repo, base, target, fork, git, changes, fork_path)
+                annotate_preview(report, path_policy, divergences)
+                report["policy"] = path_policy["path"]
+                report["warnings"].extend(review_warnings)
                 if destination:
                     write_bundle(destination, report, artifacts)
                 else:
                     for row in report["files"]:
                         row.pop("artifacts")
+        elif args.command == "equivalence":
+            commit, fork = resolve(repo, args.commit), resolve(repo, args.fork_base)
+            report = build_equivalence(repo, commit, fork, git, changes, fork_path)
         elif args.command == "wave":
             base, target = (resolve(repo, ref) for ref in (args.from_ref, args.to))
             try:
                 git(repo, "merge-base", "--is-ancestor", base, target)
             except PortError as exc:
                 raise PortError("--from must be an ancestor of --to; choose an explicit upstream range.") from exc
-            ledger = load_ledger(repo / "ports.yaml")
+            ledger_fork = resolve(repo, args.fork_base) if args.fork_base else None
+            ledger = ledger_for(repo, args, ledger_fork)
             recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
+            cost_based = any(value is not None for value in
+                             (args.max_files, args.max_conflict_blocks, args.max_divergences))
+            cost_fork = ledger_fork or (resolve(repo, "HEAD") if cost_based else None)
+            path_policy = policy_for(repo, args)
+            cost_for = make_wave_cost(repo, cost_fork, path_policy,
+                                      args.max_conflict_blocks is not None) if cost_based else None
             report = build_waves(repo, base, target, args.max_commits, args.max_tags, git, changes,
-                                 paths_in, risks, recorded)
+                                 paths_in, risks, recorded, cost_fork,
+                                 args.max_files, args.max_conflict_blocks, args.max_divergences, cost_for)
+            report["policy"] = path_policy["path"]
         elif args.command == "rebrand-check":
             report, status = rebrand_check(repo, args)
         elif args.command == "verify":
             report, status = verify_checks(repo, args)
+        elif args.command == "verify-wave":
+            report, status = build_wave_verification(repo, args, git)
         elif args.command == "prepare":
             report = prepare(repo, args, git, resolve, build_report, markdown, BRAND_REPLACEMENTS, fork_path, changes)
         elif args.command == "record":

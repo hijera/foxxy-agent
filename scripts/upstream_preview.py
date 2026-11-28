@@ -222,6 +222,10 @@ def preview_markdown(report: dict) -> str:
     for row in report["files"]:
         lines.append(f"- {json.dumps(row['path'], ensure_ascii=False)} -> "
                      f"{json.dumps(row['fork_path'], ensure_ascii=False)}: {row['status']} ({row['conflicts']} blocks)")
+        if row.get("divergences"):
+            lines.append("  Divergences: " + ", ".join(row["divergences"]))
+        if row.get("policy") and row["policy"]["action"] != "clean":
+            lines.append(f"  Policy: {row['policy']['action']}: {row['policy']['reason']}")
         if "old_path" in row:
             lines.append("  Renamed from: " + json.dumps(row["old_path"], ensure_ascii=False))
         if row.get("blocking_paths"):

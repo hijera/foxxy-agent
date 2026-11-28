@@ -10,6 +10,8 @@ import tempfile
 
 from upstream_ledger import load_ledger, validate_ledger
 from upstream_branding import content_replacements
+from upstream_apply import annotate_preview
+from upstream_policy import DEFAULT_POLICY, load_policy
 from upstream_preview import build_preview, check_mappings, tree, write_bundle
 
 
@@ -92,6 +94,12 @@ def prepare(repo: Path, args, git, resolve, build_report, markdown, replacements
     if args.dry_run:
         return result
     preview, artifacts = build_preview(repo, report["base"], report["target"], fork_base, git, changes, fork_path)
+    policy_path = args.policy or Path(DEFAULT_POLICY)
+    if not policy_path.is_absolute():
+        policy_path = repo / policy_path
+    policy = load_policy(policy_path, required=args.policy is not None)
+    annotate_preview(preview, policy, report["divergences"])
+    preview["policy"] = policy["path"]
     git(repo, "worktree", "add", "-b", branch, "--", str(worktree), fork_base)
     try:
         git_dir = Path(git(worktree, "rev-parse", "--absolute-git-dir").strip())
@@ -194,9 +202,9 @@ def record(repo: Path, args, git, resolve) -> dict:
     return result
 
 
-def record_batch(repo: Path, args, git, resolve) -> dict:
-    path = ledger_path(repo, args.ledger)
-    source = args.batch if args.batch.is_absolute() else repo / args.batch
+def read_batch_entries(repo: Path, source: Path, git, resolve) -> list[dict]:
+    if not source.is_absolute():
+        source = repo / source
     try:
         raw = json.loads(source.read_text(encoding="utf-8"))
     except OSError as exc:
@@ -219,6 +227,11 @@ def record_batch(repo: Path, args, git, resolve) -> dict:
                 raise ValueError(f"Batch entry {number}: {key} must be an array of strings")
         entries.append(build_entry(repo, item["upstream_sha"], item["status"], item["fork_commits"],
                                    item["reason"], item["remaining"], git, resolve))
+    return entries
+
+
+def record_entries(repo: Path, args, git, resolve, entries: list[dict]) -> dict:
+    path = ledger_path(repo, args.ledger)
     ledger = load_ledger(path, required=True)
     document = {key: value for key, value in ledger.items() if key not in {"path", "present"}}
     document["ports"] = merge_entries(document, entries, args.update)
@@ -230,3 +243,7 @@ def record_batch(repo: Path, args, git, resolve) -> dict:
         return result
     write_ledger(path, document)
     return result
+
+
+def record_batch(repo: Path, args, git, resolve) -> dict:
+    return record_entries(repo, args, git, resolve, read_batch_entries(repo, args.batch, git, resolve))

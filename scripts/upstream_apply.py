@@ -3,6 +3,7 @@
 import json
 import os
 
+from upstream_policy import disposition, glob_match
 from upstream_preview import build_preview, classify_path_conflicts, tree
 
 
@@ -10,11 +11,32 @@ from upstream_preview import build_preview, classify_path_conflicts, tree
 APPLYABLE = {"clean", "add_clean", "delete_clean", "add_add_equal"}
 
 
+def annotate_preview(report: dict, policy: dict, divergences: list[dict]) -> None:
+    for row in report["files"]:
+        paths = {row["path"], row["fork_path"], row["ours_path"]}
+        if "old_path" in row:
+            paths.add(row["old_path"])
+        row["divergences"] = [entry["id"] for entry in divergences if paths.intersection(entry["matched_files"])]
+        row["policy"] = disposition(policy, row["fork_path"])
+
+
+def selected_path(row: dict, include: list[str], exclude: list[str]) -> bool:
+    paths = {row["path"], row["fork_path"], row["ours_path"]}
+    if include and not any(glob_match(pattern, path) for pattern in include for path in paths):
+        return False
+    return not any(glob_match(pattern, path) for pattern in exclude for path in paths)
+
+
 def apply_preview(repo, base: str, target: str, fork: str, git, changes, fork_path,
-                  dry_run: bool = False) -> dict:
+                  dry_run: bool = False, policy: dict | None = None, divergences: list[dict] | None = None,
+                  include: list[str] | None = None, exclude: list[str] | None = None,
+                  review_warnings: list[str] | None = None) -> dict:
     if fork != git(repo, "rev-parse", "HEAD").strip():
         raise ValueError("apply requires --fork-base to match the checkout's current HEAD")
     report, artifacts = build_preview(repo, base, target, fork, git, changes, fork_path)
+    annotate_preview(report, policy or {"rules": []}, divergences or [])
+    include = include or []
+    exclude = exclude or []
     warnings = [
         "Writes the working tree only: nothing is staged, committed or pushed.",
         "Clean dispositions are mechanical candidates; review semantic values,"
@@ -22,7 +44,9 @@ def apply_preview(repo, base: str, target: str, fork: str, git, changes, fork_pa
         "Conflicted and structural rows are skipped for manual review, never"
         " written with conflict markers.",
         "Skipped paths with uncommitted local edits are left untouched.",
-    ]
+        "Path policy and every matched fork divergence gate application even when the textual merge is clean.",
+        "Include/exclude filters select paths only; they never override a manual, generated or divergence skip.",
+    ] + (review_warnings or [])
     if dry_run:
         warnings.insert(0, "Dry run: the checkout was not modified.")
     applied, skipped, ready = [], [], []
@@ -31,8 +55,18 @@ def apply_preview(repo, base: str, target: str, fork: str, git, changes, fork_pa
         sources = [destination]
         if "old_path" in row:
             sources.append(fork_path(row["old_path"]))
+        if not selected_path(row, include, exclude):
+            skipped.append({"path": destination, "reason": "not_selected"})
+            continue
         if row["status"] not in APPLYABLE:
             skipped.append({"path": destination, "reason": row["status"]})
+            continue
+        if row["divergences"]:
+            skipped.append({"path": destination, "reason": "divergence", "divergences": row["divergences"]})
+            continue
+        if row["policy"]["action"] != "clean":
+            skipped.append({"path": destination, "reason": "policy_" + row["policy"]["action"],
+                            "policy": row["policy"]})
             continue
         if any((repo / path).resolve() != repo / path or (repo / path).is_symlink()
                for path in sources):
@@ -81,6 +115,8 @@ def apply_preview(repo, base: str, target: str, fork: str, git, changes, fork_pa
         counts[key] = counts.get(key, 0) + 1
     return {"schema_version": 1, "command": "apply", "dry_run": dry_run,
             "base": base, "target": target, "fork_head": fork,
+            "include": include, "exclude": exclude, "policy": (policy or {}).get("path"),
+            "divergences": sorted({ident for row in report["files"] for ident in row["divergences"]}),
             "applied": applied, "skipped": skipped,
             "counts": dict(sorted(counts.items())), "tests_executed": False,
             "warnings": warnings}
@@ -109,7 +145,12 @@ def apply_markdown(report: dict) -> str:
         lines.append("None.")
     lines.extend(["", "## Skipped", ""])
     for item in report["skipped"]:
-        lines.append(f"- {json.dumps(item['path'], ensure_ascii=False)}: {item['reason']}")
+        detail = ""
+        if item.get("divergences"):
+            detail = " (" + ", ".join(item["divergences"]) + ")"
+        elif item.get("policy"):
+            detail = " (" + item["policy"]["reason"] + ")"
+        lines.append(f"- {json.dumps(item['path'], ensure_ascii=False)}: {item['reason']}{detail}")
     if not report["skipped"]:
         lines.append("None.")
     return "\n".join(lines) + "\n"

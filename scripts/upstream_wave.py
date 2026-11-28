@@ -5,6 +5,7 @@ import re
 from upstream_ledger import OPEN_STATUSES
 
 PULL_REQUEST = re.compile(r"Merge pull request #(\d+)")
+SQUASH_PULL_REQUEST = re.compile(r"\(#(\d+)\)\s*$")
 
 
 def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
@@ -36,6 +37,33 @@ def plan_cuts(ordered: list[str], boundaries: set[str], max_commits: int, max_ta
     return cuts, orphan_cut
 
 
+def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints: set[str],
+                   base: str, max_commits: int, max_tags: int, max_files: int | None,
+                   max_conflict_blocks: int | None, max_divergences: int | None, cost_for):
+    cuts, costs, start, boundary_count, orphan_cut = [], {}, 0, 0, False
+    wave_from = base
+    for index, item in enumerate(ordered):
+        sha = item["sha"]
+        if sha in checkpoints and sha in tags:
+            boundary_count += 1
+        span = index - start + 1
+        cut = sha in checkpoints and sha in tags and (span >= max_commits or boundary_count >= max_tags)
+        if not cut and sha in checkpoints and span > max_commits * 2:
+            cut, orphan_cut = True, True
+        if sha in checkpoints:
+            cost = cost_for(wave_from, sha)
+            costs[(wave_from, sha)] = cost
+            cut = cut or (
+                max_files is not None and cost["review_files"] >= max_files or
+                max_conflict_blocks is not None and cost["conflict_blocks"] >= max_conflict_blocks or
+                max_divergences is not None and len(cost["divergences"]) >= max_divergences)
+        if cut or index == len(ordered) - 1:
+            cuts.append(index)
+            start, boundary_count = index + 1, 0
+            wave_from = sha
+    return cuts, costs, orphan_cut
+
+
 def checkpoint_order(commits: list[dict], base: str, target: str) -> tuple[list[dict], set[str]]:
     """Keep merged branches with their first-parent checkpoint, so ranges tile."""
     by_sha = {item["sha"]: item for item in commits}
@@ -65,9 +93,14 @@ def checkpoint_order(commits: list[dict], base: str, target: str) -> tuple[list[
 
 
 def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, git, changes,
-                paths_in, risks, recorded: dict) -> dict:
-    if max_commits < 1 or max_tags < 1:
-        raise ValueError("--max-commits and --max-tags must be positive")
+                paths_in, risks, recorded: dict, fork_ref: str | None = None,
+                max_files: int | None = None, max_conflict_blocks: int | None = None,
+                max_divergences: int | None = None, cost_for=None) -> dict:
+    budgets = (max_files, max_conflict_blocks, max_divergences)
+    if max_commits < 1 or max_tags < 1 or any(value is not None and value < 1 for value in budgets):
+        raise ValueError("All wave budgets must be positive")
+    if any(value is not None for value in budgets) and cost_for is None:
+        raise ValueError("Cost-based waves need a cost calculator")
     # Git separates commits with a newline on top of the format's own NULs.
     packed = [field.lstrip("\n") for field in git(
         repo, "log", "--reverse", "--topo-order", "--format=%H%x00%s%x00%P%x00",
@@ -77,13 +110,23 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
     ordered, checkpoints = checkpoint_order(ordered, base, target)
     shas = {item["sha"] for item in ordered}
     tags = tags_in(repo, git, shas)
-    cuts, orphan_cut = plan_cuts([item["sha"] for item in ordered], set(tags), max_commits, max_tags, checkpoints)
+    cost_based = any(value is not None for value in budgets)
+    if cost_based:
+        cuts, costs, orphan_cut = plan_cost_cuts(
+            ordered, tags, checkpoints, base, max_commits, max_tags, max_files,
+            max_conflict_blocks, max_divergences, cost_for)
+    else:
+        cuts, orphan_cut = plan_cuts([item["sha"] for item in ordered], set(tags), max_commits, max_tags, checkpoints)
+        costs = {}
     warnings = [
         "Waves are planning aids: they do not fetch, apply, record or verify anything.",
         "Cut points prefer release tag boundaries so a wave can be reported as one upstream checkpoint.",
         "A merge commit and its constituent commits can describe the same change; do not port both.",
         "Commit counts are not porting effort; read the divergence and ledger columns before scheduling.",
+        "Squash commits ending in (#N) are treated as one PR each, just like a merge and its constituents.",
     ]
+    if cost_based:
+        warnings.append("Cost budgets close at the next safe checkpoint; a single oversized PR remains intact and is flagged.")
     if orphan_cut:
         warnings.append("Some wave was cut without a release tag boundary; name its checkpoint manually.")
     waves, start = [], 0
@@ -95,7 +138,7 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
         files = set()
         for item in changes(repo, wave_from, wave_to):
             files.update(paths_in([item]))
-        matched, _ = risks(repo, sorted(files), wave_from, wave_to, None)
+        matched, _ = risks(repo, sorted(files), wave_from, wave_to, fork_ref)
         merges = [item for item in window if len(item["parents"]) > 1]
         pull_requests = []
         for merge in merges:
@@ -106,20 +149,38 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
                                                  ).splitlines() if line]
             pull_requests.append({"number": int(number.group(1)), "merge": merge["sha"],
                                   "commits": constituents})
+        for item in window:
+            if len(item["parents"]) <= 1 and (number := SQUASH_PULL_REQUEST.search(item["subject"])):
+                pull_requests.append({"number": int(number.group(1)), "merge": item["sha"],
+                                      "commits": [item["sha"]], "squash": True})
+        cost = costs.get((wave_from, wave_to))
+        if cost_based and cost is None:
+            cost = cost_for(wave_from, wave_to)
+            costs[(wave_from, wave_to)] = cost
+        over_budget = bool(cost and (
+            max_files is not None and cost["review_files"] > max_files or
+            max_conflict_blocks is not None and cost["conflict_blocks"] > max_conflict_blocks or
+            max_divergences is not None and len(cost["divergences"]) > max_divergences))
         waves.append({
             "index": len(waves) + 1, "from": wave_from, "to": wave_to,
             "tags": sorted({name for item in window for name in tags.get(item["sha"], [])}),
             "commits": len(window), "merges": len(merges),
             "first_subject": window[0]["subject"], "last_subject": window[-1]["subject"],
             "files": len(files), "divergences": [entry["id"] for entry in matched],
+            "cost": cost, "over_budget": over_budget,
             "unreviewed": sum(1 for item in window
                               if item["sha"] not in recorded
                               or recorded[item["sha"]].get("status") in OPEN_STATUSES),
             "pull_requests": pull_requests,
             "shas": [item["sha"] for item in window],
         })
+    for wave in waves:
+        if wave["over_budget"]:
+            warnings.append(f"Wave {wave['index']} exceeds a cost budget but cannot be split at another safe release checkpoint.")
     return {"schema_version": 1, "command": "wave", "base": base, "target": target,
             "max_commits": max_commits, "max_tags": max_tags,
+            "budgets": {"files": max_files, "conflict_blocks": max_conflict_blocks,
+                        "divergences": max_divergences},
             "waves": waves,
             "totals": {"waves": len(waves), "commits": len(ordered),
                        "files": len({path for item in changes(repo, base, target)
@@ -144,6 +205,11 @@ def wave_markdown(report: dict) -> str:
         lines.append(f"- Tags: {', '.join(wave['tags']) or 'none'}")
         lines.append(f"- Commits: {wave['commits']} ({wave['merges']} merges);"
                      f" files: {wave['files']}; unreviewed: {wave['unreviewed']}")
+        if wave.get("cost"):
+            cost = wave["cost"]
+            lines.append(f"- Cost: {cost['review_files']} review files; {cost['changed_lines']} changed lines; "
+                         f"{cost['conflict_blocks'] if cost['conflict_blocks'] is not None else 'not measured'} "
+                         f"conflict blocks; over budget: {str(wave['over_budget']).lower()}")
         lines.append(f"- First: {wave['first_subject']}")
         lines.append(f"- Last: {wave['last_subject']}")
         if wave["pull_requests"]:

@@ -1,0 +1,162 @@
+"""End-to-end state, resume and evidence-gated wave closure."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from test_upstream import GitRepoCase, SCRIPT
+
+
+class CampaignTests(GitRepoCase):
+    def at(self, root, *args, expected=0):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--repo", str(root), *args],
+                                capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, expected, result.stderr)
+        return result
+
+    def state_and_ledger(self, target):
+        self.write("ports.yaml", "version: 1\nupstream: example\nports: []\n")
+        self.write("upstream-state.yaml", f"""version: 1
+upstream: example
+checkpoint:
+  upstream_sha: {self.base}
+  tag: v-base
+  fork_commit: {target}
+target:
+  upstream_sha: {target}
+  tag: v-target
+selective_ports: []
+""")
+
+    def prepare_wave(self, target, name="test"):
+        fork_base = self.git("rev-parse", "HEAD").strip()
+        result = json.loads(self.run_script(
+            "prepare", "--wave", name, "--from", self.base, "--to", target,
+            "--fork-base", fork_base, "--worktree", "wave", "--format", "json").stdout)
+        return self.root / "wave", result, fork_base
+
+    def verification(self, root, base, target, head):
+        (root / "verification.json").write_text(json.dumps({
+            "command": "verify-wave", "level": "full", "tests_executed": True,
+            "result": "passed", "base": base, "target": target, "fork_head": head,
+            "commands": [{"command": ["make", "test"], "status": "passed"}],
+        }), encoding="utf-8")
+
+    def fill_draft(self, root, fork_commit):
+        path = root / "reviewed.json"
+        entries = json.loads(path.read_text())
+        for entry in entries:
+            if not entry["status"]:
+                entry.update({"status": "adapted", "fork_commits": [fork_commit],
+                              "reason": "Upstream implementation and adapted tests reviewed.", "remaining": []})
+        path.write_text(json.dumps(entries), encoding="utf-8")
+
+    def test_status_resume_draft_and_close_wave(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, prepared, _ = self.prepare_wave(target)
+        status = json.loads(self.run_script("status", "--worktree", "wave", "--format", "json").stdout)
+        self.assertEqual(status["unreviewed_or_open"], 1)
+        self.assertEqual(status["wave"]["remaining_commits"], 1)
+        before = self.git("status", "--porcelain")
+        resumed = json.loads(self.run_script("resume", "--worktree", "wave", "--format", "json").stdout)
+        self.assertEqual(resumed["base"], self.base)
+        self.assertEqual(resumed["target"], target)
+        self.assertEqual(len(resumed["next_commands"]), 3)
+        self.assertEqual(self.git("status", "--porcelain"), before)
+        draft = json.loads(self.at(wave, "close-wave", "--draft", "reviewed.json", "--format", "json").stdout)
+        self.assertTrue(Path(draft["draft"]).is_file())
+        (wave / "ported.txt").write_text("ported\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wave), "add", "ported.txt"], check=True)
+        subprocess.run(["git", "-C", str(wave), "commit", "-qm", "ported wave"], check=True)
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.verification(wave, self.base, target, head)
+        self.fill_draft(wave, head)
+        dry = json.loads(self.at(
+            wave, "close-wave", "--decisions", "reviewed.json", "--verification", "verification.json",
+            "--dry-run", "--format", "json").stdout)
+        self.assertEqual(dry["changed"], 1)
+        self.assertIn("upstream_sha: " + self.base, (wave / "upstream-state.yaml").read_text())
+        closed = json.loads(self.at(
+            wave, "close-wave", "--decisions", "reviewed.json", "--verification", "verification.json",
+            "--format", "json").stdout)
+        self.assertEqual(closed["verification_result"], "passed")
+        self.assertFalse(closed["tests_executed"])
+        state = (wave / "upstream-state.yaml").read_text()
+        self.assertIn("upstream_sha: " + target, state)
+        self.assertIn("fork_commit: " + head, state)
+        complete = json.loads(self.at(wave, "status", "--format", "json").stdout)
+        self.assertTrue(complete["complete"])
+        self.assertEqual(complete["unreviewed_or_open"], 0)
+
+    def test_close_wave_refuses_an_unfinished_draft_without_writes(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.verification(wave, self.base, target, head)
+        ledger_before = (wave / "ports.yaml").read_bytes()
+        state_before = (wave / "upstream-state.yaml").read_bytes()
+        result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                         "--verification", "verification.json", expected=2)
+        self.assertIn("Fill every draft status", result.stderr)
+        self.assertEqual((wave / "ports.yaml").read_bytes(), ledger_before)
+        self.assertEqual((wave / "upstream-state.yaml").read_bytes(), state_before)
+
+    def test_close_wave_rejects_verification_from_another_head(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.fill_draft(wave, head)
+        self.verification(wave, self.base, target, self.base)
+        result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                         "--verification", "verification.json", expected=2)
+        self.assertIn("current HEAD", result.stderr)
+
+    def test_close_wave_automatically_records_a_redundant_merge(self):
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.write("trunk.txt", "trunk\n")
+        self.commit("trunk change")
+        self.git("checkout", "-qb", "feature")
+        self.write("feature.txt", "feature\n")
+        self.commit("feature change")
+        self.git("checkout", "-q", trunk)
+        self.git("merge", "--no-ff", "-m", "Merge pull request #4 from test/feature", "feature")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        (wave / "ported.txt").write_text("ported\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(wave), "add", "ported.txt"], check=True)
+        subprocess.run(["git", "-C", str(wave), "commit", "-qm", "ported wave"], check=True)
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.fill_draft(wave, head)
+        decision_path = wave / "reviewed.json"
+        decisions = json.loads(decision_path.read_text())
+        decision_path.write_text(json.dumps([entry for entry in decisions if entry["upstream_sha"] != target]))
+        self.verification(wave, self.base, target, head)
+        closed = json.loads(self.at(
+            wave, "close-wave", "--decisions", "reviewed.json", "--verification", "verification.json",
+            "--dry-run", "--format", "json").stdout)
+        self.assertEqual(closed["changed"], 3)
+        automatic = next(entry for entry in closed["entries"] if entry["upstream_sha"] == target)
+        self.assertEqual(automatic["status"], "skipped")
+        self.assertIn("Redundant merge", automatic["reason"])

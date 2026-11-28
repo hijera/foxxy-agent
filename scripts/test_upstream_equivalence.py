@@ -1,0 +1,52 @@
+"""Upstream-first equivalence recommendations."""
+
+import json
+
+from test_upstream import GitRepoCase
+
+
+class EquivalenceTests(GitRepoCase):
+    def upstream_and_fork(self):
+        self.write("cmd/coddy/feature.go", "package coddy\n\nfunc Value() string { return \"Coddy old\" }\n")
+        self.write("cmd/coddy/feature_test.go", "package coddy\n\n// TestValue checks Coddy old.\n")
+        self.write("docs/features/example.md", "old documentation\n")
+        self.commit("source base")
+        source_base = self.git("rev-parse", "HEAD").strip()
+        self.write("cmd/coddy/feature.go", "package coddy\n\nfunc Value() string { return \"Coddy upstream\" }\n")
+        self.write("cmd/coddy/feature_test.go", "package coddy\n\n// TestValue checks Coddy upstream.\n")
+        self.write("docs/features/example.md", "upstream documentation\n")
+        self.commit("feat: upstream behavior (#9)")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", source_base)
+        self.git("mv", "cmd/coddy", "cmd/foxxycode")
+        for name in ("feature.go", "feature_test.go"):
+            path = self.root / "cmd/foxxycode" / name
+            content = path.read_text().replace("coddy", "foxxycode").replace("Coddy", "FoxxyCode")
+            path.write_text(content.replace("old", "upstream"))
+        self.commit("fork equivalent")
+        return target, self.git("rev-parse", "HEAD").strip()
+
+    def test_equivalence_requires_the_whole_code_and_test_set_to_match(self):
+        target, fork = self.upstream_and_fork()
+        report = json.loads(self.run_script(
+            "equivalence", "--commit", target, "--fork-base", fork, "--format", "json").stdout)
+        self.assertTrue(report["identical"])
+        self.assertEqual(report["recommendation"], "identical_upstream")
+        self.assertEqual(report["suggested_status"], "ported")
+        self.assertEqual(len(report["implementation_files"]), 1)
+        self.assertEqual(len(report["test_files"]), 1)
+        self.assertEqual(report["editorial_files"][0]["status"], "differs")
+        self.assertFalse(report["tests_executed"])
+
+    def test_equivalence_defaults_to_adapting_upstream_and_its_tests(self):
+        target, fork = self.upstream_and_fork()
+        path = self.root / "cmd/foxxycode/feature.go"
+        path.write_text(path.read_text() + "\nfunc ForkOnly() {}\n")
+        self.commit("fork extension")
+        report = json.loads(self.run_script(
+            "equivalence", "--commit", target, "--fork-base", "HEAD", "--format", "json").stdout)
+        self.assertFalse(report["identical"])
+        self.assertEqual(report["recommendation"], "adapt_upstream")
+        self.assertEqual(report["suggested_status"], "adapted")
+        self.assertIn("adapt its tests", report["rationale"])
+        self.assertEqual(report["test_files"][0]["status"], "identical")
