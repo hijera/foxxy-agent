@@ -45,6 +45,7 @@ export function Combobox(props: {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [selectionRevision, setSelectionRevision] = useState(0);
   const [highlight, setHighlight] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -68,7 +69,7 @@ export function Combobox(props: {
     }
     // `value` is deliberately absent: a copy that arrives while the field is
     // focused (a settings reload) must not re-select the text under the caret.
-  }, [props.showOptionLabel, focused, typed]);
+  }, [props.showOptionLabel, focused, typed, selectionRevision]);
 
   const filtered = useMemo(() => {
     if (!typed) {
@@ -100,6 +101,9 @@ export function Combobox(props: {
 
   const pick = (o: ComboOption) => {
     onChange(o.value);
+    if (props.showOptionLabel && focused) {
+      setSelectionRevision((revision) => revision + 1);
+    }
     setTyped(false);
     setOpen(false);
     setHighlight(-1);
