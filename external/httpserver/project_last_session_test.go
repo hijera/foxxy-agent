@@ -262,8 +262,8 @@ func TestProjectLastSessionWithoutProjectStore(t *testing.T) {
 }
 
 func TestProjectLastSessionPersistsAcrossRestart(t *testing.T) {
-	// The IDE plugins bind a fresh random port on every launch, so the record
-	// must come back from ~/.foxxycode/projects.json, not browser storage.
+	// The record must come back from ~/.foxxycode/projects.json, independently
+	// of the browser's origin and profile.
 	f := newLastSessionServer(t)
 	home := t.TempDir()
 	f.attachStoreAt(t, home, f.project)

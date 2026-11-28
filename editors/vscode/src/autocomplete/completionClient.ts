@@ -15,13 +15,22 @@ function join(baseUrl: string, path: string): string {
   return (baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`) + path;
 }
 
+function workspaceHeaders(workspaceRoot: string | undefined): Record<string, string> | undefined {
+  return workspaceRoot ? { "X-FoxxyCode-Workspace": workspaceRoot } : undefined;
+}
+
 /** Reads the client-facing settings; null when the backend is unreachable or answers badly. */
 export async function fetchClientConfig(
   baseUrl: string,
   timeoutMs = 3000,
+  workspaceRoot?: string,
 ): Promise<AutocompleteClientConfig | null> {
   try {
-    const res = await httpGet(join(baseUrl, "foxxycode/completion/config"), timeoutMs);
+    const res = await httpGet(
+      join(baseUrl, "foxxycode/completion/config"),
+      timeoutMs,
+      workspaceHeaders(workspaceRoot),
+    );
     if (res.status !== 200) return null;
     return parseClientConfig(res.body);
   } catch {
@@ -32,10 +41,11 @@ export async function fetchClientConfig(
 /** Reports what happened to a suggestion (shown, accepted, dismissed, cache_hit). Fire-and-forget:
  *  the counters behind GET /foxxycode/completion/stats are diagnostics, never something the
  *  editor waits on. */
-export function sendFeedback(baseUrl: string, event: string): void {
+export function sendFeedback(baseUrl: string, event: string, workspaceRoot?: string): void {
   void httpPost(join(baseUrl, "foxxycode/completion/feedback"), {
     body: JSON.stringify({ event }),
     timeoutMs: 2000,
+    headers: workspaceHeaders(workspaceRoot),
   }).catch(() => undefined);
 }
 
@@ -69,12 +79,14 @@ export async function fetchCompletion(
   req: CompletionRequest,
   timeoutMs: number,
   signal: AbortSignal,
+  workspaceRoot?: string,
 ): Promise<CompletionResult> {
   try {
     const res = await httpPost(join(baseUrl, "foxxycode/completion"), {
       body: JSON.stringify(req),
       timeoutMs,
       signal,
+      headers: workspaceHeaders(workspaceRoot),
     });
     if (res.status === 429) {
       return { text: "", pauseMs: retryAfterSeconds(res.retryAfter) * 1000 };

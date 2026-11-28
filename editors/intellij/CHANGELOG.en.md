@@ -9,6 +9,9 @@
 
 ## Unreleased — 2026-10-30
 
+**One backend for every editor window.**
+The new **Share one backend across all IntelliJ and VS Code windows** setting, on by default, connects every IntelliJ and VS Code window to one background `foxxycode serve` instead of launching a process per project. Each window keeps its own project, sessions, editor and terminal context, and diff events. Closing a window leaves the shared server running; disabling the setting restores a separate `foxxycode http` per project.
+
 **Complete answers after the stream ends.**
 When a proxy or the embedded browser delivers the end-of-stream marker without a trailing blank line, the chat no longer starts a needless recovery or replaces the displayed answer with an older disk copy. Long answers keep their ending in the panel.
 

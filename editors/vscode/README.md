@@ -2,10 +2,11 @@
 
 Run the full **foxxycode-agent** inside VS Code.
 
-The extension launches `foxxycode http` scoped to the current workspace and embeds the **complete
-foxxycode web UI** in a webview: chat, sessions/history, scheduler, settings (API keys), skills
-browser, plan mode, model & reasoning selection, and memory. All of that already exists in the
-foxxycode SPA, so nothing is re-implemented natively.
+The extension connects to a shared `foxxycode serve` by default (or launches `foxxycode http` scoped to
+the current workspace when **Shared Server** is off) and embeds the **complete foxxycode web UI** in a
+webview: chat, sessions/history, scheduler, settings (API keys), skills browser, plan mode, model &
+reasoning selection, and memory. All of that already exists in the foxxycode SPA, so nothing is
+re-implemented natively.
 
 The `foxxycode` binary is **built from source and bundled with the extension** — no download step.
 The Go source is the **repo root** (this extension lives at `editors/vscode/`); there is no nested
@@ -15,15 +16,19 @@ inline diffs (Accept / Reject / Revert / Show diff) driven by the foxxycode IDE 
 ## How it works
 
 ```
-VS Code  ──webview (iframe)──▶  foxxycode SPA  ──http──▶  foxxycode http  (one process per workspace)
-                                                              --cwd  = workspace root
-                                                              --home = ~/.foxxycode (shared config & history)
-VS Code  ──SSE GET /foxxycode/ide/events──▶                  foxxycode http
-VS Code  ──POST /foxxycode/sessions/<id>/permission──▶       foxxycode http
+VS Code windows ──webviews──▶ foxxycode SPA ──http──▶ foxxycode serve (shared mode)
+   window A: ?cwd=/work/one                            127.0.0.1:12345
+   window B: ?cwd=/work/two                            --home = ~/.foxxycode (shared config & history)
+VS Code  ──SSE GET /foxxycode/ide/events?cwd=…──▶      foxxycode serve
+VS Code  ──POST /foxxycode/sessions/<id>/permission──▶ foxxycode serve
 ```
 
-- One `foxxycode http` process per workspace, on a free localhost port, with `--cwd` set to the
-  workspace root so the agent works on the open project.
+- With **Shared Server** on (the default), the first window starts `foxxycode serve --daemon` on
+  `127.0.0.1:12345`; later windows and the IntelliJ plugin attach to it. Closing a window leaves it
+  running. Use `foxxycode serve stop` to stop it explicitly.
+- Each window passes its own workspace root as `?cwd=…`. Sessions, last-session restore, IDE context and
+  native diff events remain scoped to that workspace on the shared server.
+- With the setting off, the extension starts one `foxxycode http` per workspace on a free port, as before.
 - The bundled binary is a **full-feature build** (`http ui scheduler memory`), cross-compiled from
   the repo root by `scripts/prepare-binary.mjs`.
 - The extension subscribes to `GET /foxxycode/ide/events` and renders each agent file edit in the
@@ -102,8 +107,10 @@ On first activation the extension opens the **Get started with FoxxyCode** walkt
 Reconfigure anytime in **Settings → Extensions → FoxxyCode**: optional binary path override (leave
 empty to use the bundled foxxycode; the **Verify binary** link under it, or **FoxxyCode: Verify
 Binary** in the Command Palette, runs the binary and reports its version and whether it is a full
-build), host, port (0 = auto; a fixed port that is already taken is reported as such instead of a
-generic start failure), FoxxyCode home, extra `foxxycode http` args, **"Match FoxxyCode UI theme to
+build), **Shared Server** (one backend for all IntelliJ and VS Code windows), host, port (shared mode:
+0 = 12345; otherwise 0 = auto; a fixed port that is already taken is reported as such instead of a
+generic start failure), FoxxyCode home, extra `foxxycode serve` args in shared mode (or `foxxycode http`
+args otherwise), **"Match FoxxyCode UI theme to
 the VS Code color theme"**, native inline diffs, auto-apply edits, open-file and terminal tracking,
 and the opt-in **terminal clipboard capture** (see below). The UI language is **not** an extension
 setting — it is set once in the FoxxyCode UI (**Settings → General**) and shared across the whole
@@ -190,10 +197,9 @@ channel (View → Output → FoxxyCode). If the UI goes blank, run **FoxxyCode: 
 inspect the embedded webview; uncaught JS errors in the SPA also surface as a red overlay at the
 bottom of the panel.
 
-- **"Port N is already in use by another process"** — `foxxycode.port` is fixed and something
-  else (another VS Code window, a backend from a previous extension version still shutting down)
-  holds it. The extension waits up to 3 s for it to free up before giving up. Free the port or set
-  it back to 0 (auto).
+- **"Port N is already in use by another process"** — in per-workspace mode `foxxycode.port` is fixed
+  and something else holds it. Free the port or set it back to 0 (auto). In shared mode a compatible
+  FoxxyCode server is reused; an older one must first be stopped with `foxxycode serve stop`.
 - **FoxxyCode: Verify Binary** — checks that the binary in use (the override, or the bundled one)
   runs and is a full `http ui` build; the result is also written to the output channel.
 

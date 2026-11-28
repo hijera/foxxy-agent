@@ -77,7 +77,7 @@ func (s *Server) listSkillSummariesCached(cwdAbs string) ([]skills.SkillSummary,
 func (s *Server) resolveSessionCWD(w http.ResponseWriter, r *http.Request) (string, bool) {
 	sid := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID"))
 	if sid == "" {
-		cwd, err := session.EffectiveSessionCWD("", s.sessionDefaultCWD())
+		cwd, err := session.EffectiveSessionCWD("", s.requestDefaultCWD(r))
 		if err != nil {
 			http.Error(w, `{"error":{"message":"invalid default cwd"}}`, http.StatusInternalServerError)
 			return "", false

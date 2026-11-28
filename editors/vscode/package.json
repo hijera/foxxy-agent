@@ -470,6 +470,11 @@
           "default": "",
           "markdownDescription": "%cfg.binaryPath.description%"
         },
+        "foxxycode.sharedServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.sharedServer.description%"
+        },
         "foxxycode.host": {
           "type": "string",
           "default": "127.0.0.1",

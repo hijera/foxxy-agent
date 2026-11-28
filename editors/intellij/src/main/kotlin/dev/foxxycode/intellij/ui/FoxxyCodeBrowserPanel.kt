@@ -53,6 +53,8 @@ import org.cef.handler.CefLoadHandlerAdapter
 import java.awt.BorderLayout
 import java.awt.datatransfer.DataFlavor
 import java.io.File
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.Vector
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -172,6 +174,9 @@ class FoxxyCodeBrowserPanel(private val project: Project) : JPanel(BorderLayout(
         // look (data-embed="intellij" on <html>; see docs/contributing/intellij-embedding.md).
         var finalUrl = if (themeParam.contains("embed=")) themeParam
         else themeParam + (if (themeParam.contains("?")) "&" else "?") + "embed=intellij"
+        project.basePath?.let {
+            finalUrl += "&cwd=" + URLEncoder.encode(it, StandardCharsets.UTF_8.name())
+        }
         finalUrl = appendLangParam(finalUrl)
         currentUrl = finalUrl
         if (!JBCefApp.isSupported()) {

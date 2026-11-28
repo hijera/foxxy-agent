@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// PlanNoSelfRunFlagName is the CLI flag (on `foxxycode acp` / `foxxycode http`) that
+// PlanNoSelfRunFlagName is the CLI flag (on `foxxycode acp` / `http` / `serve`) that
 // overrides tools.plan_no_self_run. Editor plugins pass it so their panels default to
 // the guarded behaviour while standalone runs keep the config value.
 const PlanNoSelfRunFlagName = "plan-no-self-run"

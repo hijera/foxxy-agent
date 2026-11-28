@@ -4,7 +4,7 @@ FoxxyCode reaches an editor two ways. The IntelliJ plugin and the VS Code extens
 
 ## The IntelliJ and VS Code plugins
 
-The plugin (`editors/intellij`, every IntelliJ-based IDE from 2022.2) and the extension (`editors/vscode`) bundle the `foxxycode` binary, so an editor panel needs no separate install; both are attached to every [GitHub Release](https://github.com/hijera/foxxy-agent/releases). Each starts one `foxxycode http` for the open project on a free loopback port, with `--cwd` set to the project root and the shared `~/.foxxycode` as its home, and embeds the [web UI](web-ui.md) in a tool window (JCEF) or a webview. Everything the web UI does is there - sessions and History, modes and models, settings, skills, the scheduler - plus what only an editor can give it:
+The plugin (`editors/intellij`, every IntelliJ-based IDE from 2022.2) and the extension (`editors/vscode`) bundle the `foxxycode` binary, so an editor panel needs no separate install; both are attached to every [GitHub Release](https://github.com/hijera/foxxy-agent/releases). By default, **Shared Server** is on: the first panel starts `foxxycode serve --daemon` on `127.0.0.1:12345`, and every other IntelliJ or VS Code window attaches to it. Closing a window does not stop the shared backend; **Restart** in a panel restarts it for every window. Stop it explicitly with `foxxycode serve stop` (pass `--home` when the plugin uses a custom home). Turn the setting off to restore one `foxxycode http` per workspace on a free loopback port. Both modes embed the [web UI](web-ui.md) in a tool window (JCEF) or a webview. Everything the web UI does is there - sessions and History, modes and models, settings, skills, the scheduler - plus what only an editor can give it:
 
 - the open files and the active editor, sent to the agent with every prompt (`<foxxycode_ide_context>`), and the output of the IDE terminals behind `@terminal`;
 - files dragged from the project tree into the composer as `@` mentions; in IntelliJ, dropping a directory inserts `@path/` with the trailing slash that marks it as a directory;
@@ -17,7 +17,9 @@ In IntelliJ, **Suggest Code at Caret** is available from the editor context menu
 
 *The directory mention keeps its trailing slash in the embedded composer.*
 
-The panel talks to its own loopback server, so it shares sessions with the console and the browser through the home directory, not through the network. Build and packaging are in [editors/intellij/README.md](../../editors/intellij/README.md) and [editors/vscode/README.md](../../editors/vscode/README.md); how the JCEF panel hosts the SPA is in [Embedding the UI in IntelliJ](../contributing/intellij-embedding.md).
+Each window adds **`?cwd=<project-root>`** to its SPA URL. The SPA forwards that workspace as **`X-FoxxyCode-Workspace`**, so three windows can work in three different projects on one backend: new sessions, History filters, last-session restore, skills and MCP catalogs, editor and terminal context, copy classification and native diff events all stay scoped to the window's project. Opening another window does not change the server's global current project.
+
+The panel talks to its loopback server and shares config and history through the home directory. Build and packaging are in [editors/intellij/README.md](../../editors/intellij/README.md) and [editors/vscode/README.md](../../editors/vscode/README.md); how the JCEF panel hosts the SPA is in [Embedding the UI in IntelliJ](../contributing/intellij-embedding.md).
 
 ## ACP
 

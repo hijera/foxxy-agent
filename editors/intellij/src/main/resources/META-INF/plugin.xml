@@ -6,8 +6,9 @@
     <description><![CDATA[
         <p>Run the full <b>FoxxyCode</b> agent inside any JetBrains IDE (IntelliJ IDEA, PhpStorm,
         WebStorm, PyCharm, GoLand, etc.).</p>
-        <p>The plugin launches the <code>foxxycode http</code> process scoped to the current project
-        and embeds the complete FoxxyCode web UI in a tool window via JCEF: chat, sessions/history,
+        <p>The plugin connects every editor window to a shared <code>foxxycode serve</code> backend
+        (or launches <code>foxxycode http</code> per project with Shared Server off) and embeds the
+        complete FoxxyCode web UI in a tool window via JCEF: chat, sessions/history,
         scheduler, settings (API keys), skills browser, plan mode, model &amp; reasoning selection,
         and memory.</p>
         <p>The <code>foxxycode</code> binary is built from source and bundled with the plugin — no

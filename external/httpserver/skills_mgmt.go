@@ -216,7 +216,7 @@ func (s *Server) foxxycodeSkillsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if err := skills.DeleteSkill(s.activeCfg(), s.sessionDefaultCWD(), name); err != nil {
+	if err := skills.DeleteSkill(s.activeCfg(), s.requestDefaultCWD(r), name); err != nil {
 		body, _ := json.Marshal(map[string]interface{}{"error": map[string]string{"message": err.Error()}})
 		http.Error(w, string(body), http.StatusBadRequest)
 		return
@@ -255,7 +255,7 @@ func (s *Server) foxxycodeSkillsAvailableGet(w http.ResponseWriter, r *http.Requ
 		http.NotFound(w, r)
 		return
 	}
-	items, err := skills.AvailablePlugins(r.Context(), s.activeCfg(), s.sessionDefaultCWD())
+	items, err := skills.AvailablePlugins(r.Context(), s.activeCfg(), s.requestDefaultCWD(r))
 	if err != nil {
 		body, _ := json.Marshal(map[string]interface{}{"error": map[string]string{"message": err.Error()}})
 		http.Error(w, string(body), http.StatusInternalServerError)

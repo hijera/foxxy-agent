@@ -44,7 +44,7 @@ export class IdeDiffService {
   startIfNeeded(baseUrl: string): void {
     if (this.client && this.clientBase === baseUrl) return;
     this.client?.stop();
-    const c = new IdeEventClient(baseUrl, (ev) => this.onEvent(ev));
+    const c = new IdeEventClient(baseUrl, (ev) => this.onEvent(ev), this.workspaceRoot);
     this.client = c;
     this.clientBase = baseUrl;
     c.start();

@@ -1,11 +1,6 @@
-// Package ideenv holds a process-global snapshot of the IDE editor state
-// (open tabs + active file) reported by IDE extensions over HTTP.
-//
-// There is one foxxycode process per workspace, so a single package-level
-// snapshot is sufficient. The HTTP layer writes it when an editor reports a
-// change; internal/agent reads it when assembling a turn's user message so the
-// model knows which files the user is actively viewing (mirroring the
-// environment context other coding agents inject each turn).
+// Package ideenv holds IDE editor snapshots (open tabs + active file), keyed by
+// workspace so one server can host several editor windows without mixing their
+// context. Calls without a workspace use the legacy default bucket.
 package ideenv
 
 import (
@@ -13,15 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/internal/idehost/scope"
 	"github.com/hijera/foxxycode-agent/internal/textutil"
 )
 
-// maxSelectionBytes caps the stored selection text; the tail is kept,
-// mirroring internal/ideterm output capping.
 const maxSelectionBytes = 16 * 1024
 
-// Selection is the current editor text selection: absolute file path, 1-based
-// inclusive line range, and the selected text.
 type Selection struct {
 	File      string
 	StartLine int
@@ -29,28 +21,27 @@ type Selection struct {
 	Text      string
 }
 
-// Snapshot is the latest editor state reported by an IDE client.
 type Snapshot struct {
-	// OpenFiles lists the absolute paths of the open editor tabs.
-	OpenFiles []string
-	// ActiveFile is the absolute path of the focused editor, or "" when none.
+	OpenFiles  []string
 	ActiveFile string
-	// Selection is the current text selection, or nil when none.
-	Selection *Selection
-	// At is the time the snapshot was last set (UTC).
-	At time.Time
+	Selection  *Selection
+	At         time.Time
 }
 
 var (
 	mu      sync.RWMutex
-	current Snapshot
+	current = map[string]Snapshot{}
 )
 
-// Set stores the latest editor snapshot. Blank paths are dropped and the
-// open-files slice is copied defensively so later mutation by the caller does
-// not race with readers. A selection with a blank file, invalid line range, or
-// blank text is dropped; selection text is capped at maxSelectionBytes.
-func Set(openFiles []string, activeFile string, sel *Selection) {
+func bucket(cwd []string) string {
+	if len(cwd) == 0 {
+		return ""
+	}
+	return scope.Key(cwd[0])
+}
+
+// Set stores the latest editor snapshot for the optional workspace.
+func Set(openFiles []string, activeFile string, sel *Selection, cwd ...string) {
 	cleaned := make([]string, 0, len(openFiles))
 	for _, f := range openFiles {
 		if f = strings.TrimSpace(f); f != "" {
@@ -58,7 +49,7 @@ func Set(openFiles []string, activeFile string, sel *Selection) {
 		}
 	}
 	mu.Lock()
-	current = Snapshot{
+	current[bucket(cwd)] = Snapshot{
 		OpenFiles:  cleaned,
 		ActiveFile: strings.TrimSpace(activeFile),
 		Selection:  cleanSelection(sel),
@@ -78,24 +69,34 @@ func cleanSelection(sel *Selection) *Selection {
 	return &Selection{File: file, StartLine: sel.StartLine, EndLine: sel.EndLine, Text: textutil.TailBytes(sel.Text, maxSelectionBytes)}
 }
 
-// Get returns a copy of the latest editor snapshot. The zero snapshot (no
-// OpenFiles, empty ActiveFile) is returned when no IDE has reported state.
-func Get() Snapshot {
+// Get returns a copy of the latest editor snapshot for the optional workspace.
+func Get(cwd ...string) Snapshot {
 	mu.RLock()
 	defer mu.RUnlock()
-	cp := make([]string, len(current.OpenFiles))
-	copy(cp, current.OpenFiles)
+	key := bucket(cwd)
+	snap, ok := current[key]
+	if !ok && key != "" {
+		snap = current[""]
+	}
+	cp := make([]string, len(snap.OpenFiles))
+	copy(cp, snap.OpenFiles)
 	var sel *Selection
-	if current.Selection != nil {
-		s := *current.Selection
+	if snap.Selection != nil {
+		s := *snap.Selection
 		sel = &s
 	}
-	return Snapshot{OpenFiles: cp, ActiveFile: current.ActiveFile, Selection: sel, At: current.At}
+	return Snapshot{OpenFiles: cp, ActiveFile: snap.ActiveFile, Selection: sel, At: snap.At}
 }
 
-// Reset clears the stored snapshot. Intended for tests.
+// Reset clears every snapshot. Intended for tests.
 func Reset() {
 	mu.Lock()
-	current = Snapshot{}
+	current = map[string]Snapshot{}
+	mu.Unlock()
+}
+
+func ResetWorkspace(cwd string) {
+	mu.Lock()
+	delete(current, scope.Key(cwd))
 	mu.Unlock()
 }

@@ -123,6 +123,17 @@ func (e *ErrAlreadyRunning) Error() string {
 // terminal that started it reported success. Waiting for the record turns that
 // into a failure the operator sees, with the log to read.
 func StartDetached(opts DaemonOptions) (Record, error) {
+	if err := os.MkdirAll(opts.Home, 0o700); err != nil {
+		return Record{}, fmt.Errorf("create the agent home: %w", err)
+	}
+	// Editor windows can ask for their shared backend at the same moment. Keep
+	// the check and the launch under one cross-process lock so only the first
+	// starts a dispatcher; the rest attach to that one.
+	unlock, err := platform.LockFile(filepath.Join(opts.Home, "serve-start.lock"))
+	if err != nil {
+		return Record{}, err
+	}
+	defer unlock()
 	if existing, err := ReadRecord(opts.Home); err == nil && existing.Running() {
 		return Record{}, &ErrAlreadyRunning{Record: existing}
 	}

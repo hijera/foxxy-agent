@@ -333,3 +333,18 @@ func assertMCPJSONContains(t *testing.T, path, name string, want bool) {
 		t.Fatalf("%s contains %q = %v, want %v", path, name, got, want)
 	}
 }
+
+func TestMCPProbeCacheSeparatesWorkspaces(t *testing.T) {
+	s := &Server{mcpProbeCache: map[string]mcpProbeEntry{}}
+	one := mcpProbeCacheKey(t.TempDir(), "same")
+	two := mcpProbeCacheKey(t.TempDir(), "same")
+	if one == two {
+		t.Fatal("same server name in different workspaces shares a cache key")
+	}
+	s.mcpProbeCache[one] = mcpProbeEntry{}
+	s.mcpProbeCache[two] = mcpProbeEntry{}
+	s.invalidateMCPProbe("same")
+	if len(s.mcpProbeCache) != 0 {
+		t.Fatalf("invalidation left %d entries", len(s.mcpProbeCache))
+	}
+}

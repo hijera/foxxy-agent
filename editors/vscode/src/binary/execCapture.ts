@@ -10,12 +10,13 @@ export function execCapture(
   cmd: string,
   args: string[],
   timeoutMs: number = 10_000,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
     execFile(
       cmd,
       args,
-      { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
+      { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, encoding: "utf8", env },
       (err, stdout, stderr) => {
         const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
         if (e && (e.killed || typeof e.code === "string")) {

@@ -93,13 +93,18 @@ func mcpFingerprint(srv config.MCPServerConfig, cwd string) string {
 // change or when refresh is forced. The probe runs through the trust gate, so
 // listing servers never starts a project command the operator has not
 // approved.
+func mcpProbeCacheKey(cwd, name string) string {
+	return cwd + "\x00" + name
+}
+
 func (s *Server) probeMCPServer(ctx context.Context, gate *mcp.TrustGate, srv mcp.ManagedServer, cwd string, refresh bool) ([]mcp.ToolInfo, string) {
 	fp := mcpFingerprint(srv.Config, cwd)
+	cacheKey := mcpProbeCacheKey(cwd, srv.Config.Name)
 	s.mcpProbeMu.Lock()
 	if s.mcpProbeCache == nil {
 		s.mcpProbeCache = make(map[string]mcpProbeEntry)
 	}
-	entry, ok := s.mcpProbeCache[srv.Config.Name]
+	entry, ok := s.mcpProbeCache[cacheKey]
 	s.mcpProbeMu.Unlock()
 	if ok && !refresh && entry.fingerprint == fp {
 		return entry.tools, entry.err
@@ -113,21 +118,25 @@ func (s *Server) probeMCPServer(ctx context.Context, gate *mcp.TrustGate, srv mc
 		entry.err = err.Error()
 	}
 	s.mcpProbeMu.Lock()
-	s.mcpProbeCache[srv.Config.Name] = entry
+	s.mcpProbeCache[cacheKey] = entry
 	s.mcpProbeMu.Unlock()
 	return entry.tools, entry.err
 }
 
 func (s *Server) invalidateMCPProbe(name string) {
 	s.mcpProbeMu.Lock()
-	delete(s.mcpProbeCache, name)
+	for key := range s.mcpProbeCache {
+		if strings.HasSuffix(key, "\x00"+name) {
+			delete(s.mcpProbeCache, key)
+		}
+	}
 	s.mcpProbeMu.Unlock()
 }
 
 // foxxycodeMCPGet lists merged MCP servers with tools and per-tool switches.
 // ?refresh=1 re-probes every enabled stdio server.
 func (s *Server) foxxycodeMCPGet(w http.ResponseWriter, r *http.Request) {
-	cwd := s.sessionDefaultCWD()
+	cwd := s.requestDefaultCWD(r)
 	servers, err := mcp.ListManagedServers(s.activeCfg(), cwd)
 	if err != nil {
 		writeFoxxyCodeMCPErr(w, http.StatusInternalServerError, err.Error())
@@ -247,7 +256,7 @@ func mcpSourcePath(cfg *config.Config, cwd, origin string) string {
 // in one step.
 func (s *Server) foxxycodeMCPServerTrust(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	cwd := s.sessionDefaultCWD()
+	cwd := s.requestDefaultCWD(r)
 	var body struct {
 		Fingerprint string `json:"fingerprint"`
 	}
@@ -291,7 +300,7 @@ func (s *Server) foxxycodeMCPServerTrust(w http.ResponseWriter, r *http.Request)
 // already connected clients, new sessions do not start the server again.
 func (s *Server) foxxycodeMCPServerUntrust(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	cwd := s.sessionDefaultCWD()
+	cwd := s.requestDefaultCWD(r)
 	removed, err := mcp.NewTrustGate(s.activeCfg()).Revoke(cwd, name)
 	if err != nil {
 		writeFoxxyCodeMCPErr(w, http.StatusInternalServerError, err.Error())
@@ -334,7 +343,7 @@ func (s *Server) foxxycodeMCPProjectTrust(w http.ResponseWriter, r *http.Request
 func (s *Server) foxxycodeMCPServerToggle(disable bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
-		if err := mcp.SetServerDisabled(s.activeCfg(), s.sessionDefaultCWD(), name, disable); err != nil {
+		if err := mcp.SetServerDisabled(s.activeCfg(), s.requestDefaultCWD(r), name, disable); err != nil {
 			writeFoxxyCodeMCPErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -356,7 +365,7 @@ func (s *Server) foxxycodeMCPToolToggle(disable bool) http.HandlerFunc {
 			writeFoxxyCodeMCPErr(w, http.StatusBadRequest, "missing tool name")
 			return
 		}
-		if err := mcp.SetToolDisabled(s.activeCfg(), s.sessionDefaultCWD(), name, tool, disable); err != nil {
+		if err := mcp.SetToolDisabled(s.activeCfg(), s.requestDefaultCWD(r), name, tool, disable); err != nil {
 			writeFoxxyCodeMCPErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -390,7 +399,7 @@ func (s *Server) foxxycodeMCPServerPut(w http.ResponseWriter, r *http.Request) {
 		writeFoxxyCodeMCPErr(w, http.StatusBadRequest, "either command or url is required")
 		return
 	}
-	if err := mcp.UpsertServer(s.activeCfg(), s.sessionDefaultCWD(), name, scope, entry); err != nil {
+	if err := mcp.UpsertServer(s.activeCfg(), s.requestDefaultCWD(r), name, scope, entry); err != nil {
 		writeFoxxyCodeMCPErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -408,7 +417,7 @@ func (s *Server) foxxycodeMCPServerPut(w http.ResponseWriter, r *http.Request) {
 // refused (edit Settings instead).
 func (s *Server) foxxycodeMCPServerDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if err := mcp.DeleteServer(s.activeCfg(), s.sessionDefaultCWD(), name); err != nil {
+	if err := mcp.DeleteServer(s.activeCfg(), s.requestDefaultCWD(r), name); err != nil {
 		writeFoxxyCodeMCPErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

@@ -152,6 +152,7 @@ _foxxycode() {
                         '--gateway[run the messenger gateway]' \
                         '--swarm[run the swarm relay]' \
                         '--scheduler[run the cron scheduler]' \
+                        '--plan-no-self-run[forbid the model from leaving plan mode itself]' \
                         '--swarm-host[bind address for the relay]:host:' \
                         '--swarm-port[listen port for the relay]:port:' \
                         '--swarm-auth-token[bearer token clients present to the relay]:token:' \

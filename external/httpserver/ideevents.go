@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/idehost"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 type ideEvent = idehost.Event
@@ -21,6 +23,10 @@ func (s *Server) foxxycodeIdeEvents(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
+	}
+	scope := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if scope == "" {
+		scope = s.requestDefaultCWD(r)
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -44,6 +50,9 @@ func (s *Server) foxxycodeIdeEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case ev := <-ch:
+			if !s.ideEventInWorkspace(ev, scope) {
+				continue
+			}
 			line, err := json.Marshal(ev)
 			if err != nil {
 				continue
@@ -59,4 +68,19 @@ func (s *Server) foxxycodeIdeEvents(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+func (s *Server) ideEventInWorkspace(ev ideEvent, scope string) bool {
+	if strings.TrimSpace(scope) == "" || strings.TrimSpace(ev.SessionID) == "" {
+		return true
+	}
+	if st := s.mgr.SessionByID(ev.SessionID); st != nil {
+		return session.CWDInScope(st.GetCWD(), scope)
+	}
+	if fs := s.mgr.FileStore(); fs != nil {
+		if meta, err := fs.ReadMeta(ev.SessionID); err == nil {
+			return session.CWDInScope(meta.CWD, scope)
+		}
+	}
+	return false
 }

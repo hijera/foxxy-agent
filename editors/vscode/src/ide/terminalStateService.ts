@@ -62,7 +62,10 @@ export class TerminalStateService {
   /** Re-entrancy guard for the clipboard round-trip. */
   private capturing = false;
 
-  constructor(private readonly log?: (line: string) => void) {}
+  constructor(
+    private readonly workspaceRoot: string | undefined,
+    private readonly log?: (line: string) => void,
+  ) {}
 
   /** Starts (or, after a server restart on a new port, re-points) reporting. */
   startIfNeeded(baseUrl: string): void {
@@ -275,7 +278,10 @@ export class TerminalStateService {
 
     const url = `${this.baseUrl.replace(/\/$/, "")}/foxxycode/ide/terminal-state`;
     try {
-      await httpPost(url, { body: terminalStateRequestBody(snap) });
+      await httpPost(url, {
+        body: terminalStateRequestBody(snap),
+        headers: this.workspaceRoot ? { "X-FoxxyCode-Workspace": this.workspaceRoot } : undefined,
+      });
     } catch (e) {
       this.log?.(`[foxxycode] terminal-state post failed: ${(e as Error).message ?? String(e)}`);
     }

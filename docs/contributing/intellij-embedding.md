@@ -281,14 +281,15 @@ http://127.0.0.1:<port>/?theme=dark&lang=ru&embed=vscode
 A plugin does **not** need to track sessions or build a `#/s/<sessionId>` URL.
 Loading the bare route in embed mode is enough: the SPA calls
 `GET /foxxycode/project/last-session` and navigates to the session the user
-last had open in the project the backend was started for (`--cwd`), recording
-each new one with `PUT /foxxycode/project/last-session`. An explicit hash in
-the URL still wins, so deep links keep working.
+last had open in the window's project, recording each new one with
+`PUT /foxxycode/project/last-session`. The host passes that project in the
+`cwd` query parameter and the SPA forwards it as `X-FoxxyCode-Workspace`, so
+windows with different projects can share one backend. An explicit hash in the
+URL still wins, so deep links keep working.
 
-The record is stored server-side, per project, in `~/.foxxycode/projects.json`.
-That matters because plugins bind the backend to a **fresh random port** on
-every IDE launch: `localStorage`/`sessionStorage` are keyed by origin and would
-be empty each time. It also means a host-side reload that drops the fragment
+The record is stored server-side, per project, in `~/.foxxycode/projects.json`,
+independently of the port and browser profile. It also means a host-side reload
+that drops the fragment
 (for example the VS Code panel re-rendering its HTML on a theme change) lands
 back on the same session rather than on a new chat.
 
@@ -307,7 +308,8 @@ npm i playwright@1.24 && npx playwright install chromium
 ## Embedding the UI in a VS Code extension (webview)
 
 The VS Code extension at `editors/vscode/` follows the same contract: bundle a full-feature
-`foxxycode` binary, start `foxxycode http --cwd <workspace>` on a free port, and embed the SPA.
+`foxxycode` binary, attach to the shared `foxxycode serve` (or start
+`foxxycode http --cwd <workspace>` with Shared Server off), and embed the SPA.
 Differences from the IntelliJ embedding:
 
 - **Host element:** VS Code webviews load external URLs only via an `<iframe>` inside the webview

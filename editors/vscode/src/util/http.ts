@@ -9,9 +9,13 @@ export interface HttpResponse {
 
 /** Minimal GET helper with a connect/read timeout. Used for readiness probing
  *  and the `/v1/models` check; not for SSE streaming (see ideEventClient.ts). */
-export function httpGet(url: string, timeoutMs: number): Promise<HttpResponse> {
+export function httpGet(
+  url: string,
+  timeoutMs: number,
+  headers: Record<string, string> = {},
+): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
+    const req = http.get(url, { headers }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
@@ -34,6 +38,7 @@ export interface PostOptions {
   /** Aborts the request in flight. Inline completion uses it so the next keystroke drops the
    *  socket, which ends the backend's request context and the upstream LLM call with it. */
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 /** Fire-and-forget POST helper. Used for the `/foxxycode/sessions/<id>/permission` call. */
@@ -48,6 +53,7 @@ export function httpPost(url: string, opts: PostOptions): Promise<HttpResponse> 
         path: parsed.pathname + parsed.search,
         signal: opts.signal,
         headers: {
+          ...opts.headers,
           "Content-Type": opts.contentType ?? "application/json",
           "Content-Length": Buffer.byteLength(opts.body),
         },

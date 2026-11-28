@@ -144,6 +144,7 @@ class FoxxyCodeTerminalContextService(private val project: Project) : Disposable
             conn.readTimeout = 5000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
+            project.basePath?.let { conn.setRequestProperty("X-FoxxyCode-Workspace", it) }
             OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
             conn.responseCode // trigger the request
             conn.disconnect()

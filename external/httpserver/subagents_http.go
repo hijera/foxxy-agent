@@ -35,10 +35,10 @@ func (s *Server) registerSubagentRoutes() {
 // a workspace the runtime never consults. A relative path is refused because
 // trust receipts are keyed by canonical absolute workspaces and a path relative
 // to the server process would approve the wrong checkout.
-func (s *Server) subagentWorkspaceCWD(raw string) (string, error) {
+func (s *Server) subagentWorkspaceCWD(r *http.Request, raw string) (string, error) {
 	cwd := strings.TrimSpace(raw)
 	if cwd == "" {
-		cwd = s.sessionDefaultCWD()
+		cwd = s.requestDefaultCWD(r)
 	}
 	if !filepath.IsAbs(cwd) {
 		return "", fmt.Errorf("cwd must be an absolute path")
@@ -101,7 +101,7 @@ func writeSubagentsError(w http.ResponseWriter, code int, msg string) {
 // from the workspace (built-ins, user scope, project scope under the current
 // policy), sorted by name, with its trust state for that workspace.
 func (s *Server) foxxycodeSubagentsList(w http.ResponseWriter, r *http.Request) {
-	cwd, err := s.subagentWorkspaceCWD(r.URL.Query().Get("cwd"))
+	cwd, err := s.subagentWorkspaceCWD(r, r.URL.Query().Get("cwd"))
 	if err != nil {
 		writeSubagentsError(w, http.StatusBadRequest, err.Error())
 		return
@@ -131,7 +131,7 @@ func (s *Server) resolveSubagentTrustTarget(w http.ResponseWriter, r *http.Reque
 		writeSubagentsError(w, http.StatusBadRequest, "invalid JSON")
 		return subagentCatalog{}, nil, false
 	}
-	cwd, err := s.subagentWorkspaceCWD(body.CWD)
+	cwd, err := s.subagentWorkspaceCWD(r, body.CWD)
 	if err != nil {
 		writeSubagentsError(w, http.StatusBadRequest, err.Error())
 		return subagentCatalog{}, nil, false

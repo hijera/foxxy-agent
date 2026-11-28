@@ -51,9 +51,9 @@ object CompletionClient {
     )
 
     /** Reads the client-facing settings; null when the backend is unreachable or answers badly. */
-    fun fetchConfig(baseUrl: String, timeoutMs: Int = 3000): AutocompleteClientConfig? {
+    fun fetchConfig(baseUrl: String, timeoutMs: Int = 3000, workspaceRoot: String? = null): AutocompleteClientConfig? {
         return try {
-            val conn = open(baseUrl, "foxxycode/completion/config", timeoutMs)
+            val conn = open(baseUrl, "foxxycode/completion/config", timeoutMs, workspaceRoot)
             conn.requestMethod = "GET"
             val body = conn.readBody() ?: return null
             AutocompleteClientConfig.parse(body)
@@ -78,7 +78,7 @@ object CompletionClient {
      * covers every failure too: a suggestion that cannot be fetched is simply not drawn, never an
      * error the user has to dismiss mid-typing.
      */
-    fun fetchCompletion(baseUrl: String, req: Request, timeoutMs: Int, inFlight: InFlight): String? {
+    fun fetchCompletion(baseUrl: String, req: Request, timeoutMs: Int, inFlight: InFlight, workspaceRoot: String? = null): String? {
         val body = JsonObject().apply {
             addProperty("prefix", req.prefix)
             addProperty("suffix", req.suffix)
@@ -87,7 +87,7 @@ object CompletionClient {
         }.toString()
 
         return try {
-            val conn = open(baseUrl, "foxxycode/completion", timeoutMs)
+            val conn = open(baseUrl, "foxxycode/completion", timeoutMs, workspaceRoot)
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
@@ -117,9 +117,9 @@ object CompletionClient {
      * Reports what happened to a suggestion (shown, accepted, dismissed, cache_hit). Failures are
      * ignored: the counters are diagnostics, never something the editor should stall on.
      */
-    fun sendFeedback(baseUrl: String, event: String) {
+    fun sendFeedback(baseUrl: String, event: String, workspaceRoot: String? = null) {
         try {
-            val conn = open(baseUrl, "foxxycode/completion/feedback", FEEDBACK_TIMEOUT_MS)
+            val conn = open(baseUrl, "foxxycode/completion/feedback", FEEDBACK_TIMEOUT_MS, workspaceRoot)
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
@@ -132,9 +132,10 @@ object CompletionClient {
         }
     }
 
-    private fun open(baseUrl: String, path: String, timeoutMs: Int): HttpURLConnection {
+    private fun open(baseUrl: String, path: String, timeoutMs: Int, workspaceRoot: String?): HttpURLConnection {
         val base = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
         val conn = URI.create(base + path).toURL().openConnection() as HttpURLConnection
+        workspaceRoot?.let { conn.setRequestProperty("X-FoxxyCode-Workspace", it) }
         conn.connectTimeout = CONNECT_TIMEOUT_MS
         conn.readTimeout = timeoutMs
         return conn

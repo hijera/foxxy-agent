@@ -914,13 +914,13 @@ func (s *Server) resolveSession(ctx context.Context, r *http.Request) (st *sessi
 		if err := session.ValidateFolderSessionID(sid); err != nil {
 			return nil, "", false, errInvalidSessionHeader
 		}
-		st2, err := s.mgr.EnsureHTTPSession(ctx, sid, s.sessionDefaultCWD())
+		st2, err := s.mgr.EnsureHTTPSession(ctx, sid, s.requestDefaultCWD(r))
 		if err != nil {
 			return nil, "", false, err
 		}
 		return st2, sid, false, nil
 	}
-	res, err := s.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: s.sessionDefaultCWD()})
+	res, err := s.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: s.requestDefaultCWD(r)})
 	if err != nil {
 		return nil, "", false, err
 	}

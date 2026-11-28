@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets
  */
 class FoxxyCodeIdeEventClient(
     private val baseUrl: String,
+    private val workspaceRoot: String?,
     private val onEvent: (FoxxyCodeEditEvent) -> Unit,
 ) {
     private val log = logger<FoxxyCodeIdeEventClient>()
@@ -45,7 +46,8 @@ class FoxxyCodeIdeEventClient(
 
     private fun eventsUrl(): String {
         val base = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
-        return base + "foxxycode/ide/events"
+        val scope = workspaceRoot?.let { "?cwd=" + java.net.URLEncoder.encode(it, StandardCharsets.UTF_8.name()) } ?: ""
+        return base + "foxxycode/ide/events" + scope
     }
 
     private fun loop() {

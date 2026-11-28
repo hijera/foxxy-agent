@@ -388,6 +388,15 @@ with
 to drive a remote
 .B foxxycode serve
 server instead of a local agent.
+.TP
+.B \-\-plan\-no\-self\-run
+Forbid the model from leaving plan mode itself; overrides
+.BR tools.plan_no_self_run .
+Accepted by
+.BR acp ", " http " and " serve .
+Editor plugins pass it to the shared
+.B serve
+backend as well.
 .SH SELF\-UPDATE
 .B foxxycode update
 downloads the release assets published on GitHub, verifies them against the

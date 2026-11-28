@@ -41,6 +41,6 @@ func (s *Server) foxxycodeIdeCopyBufferPost(w http.ResponseWriter, r *http.Reque
 		EndLine:      body.EndLine,
 		TerminalName: body.TerminalName,
 		Text:         body.Text,
-	})
+	}, s.requestIDECWD(r))
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -85,12 +85,13 @@ func (s *Server) foxxycodeCompletionPost(w http.ResponseWriter, r *http.Request)
 		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
 		return
 	}
+	cwd := s.requestDefaultCWD(r)
 	result, err := s.autocomplete.Complete(r.Context(), s.activeCfg(), body, autocomplete.Options{
 		Log: s.log, ProviderFactory: s.agentProviderFactory,
 		RelatedFiles: func(current string, limit int) []llm.FIMFile {
-			return autocomplete.RelatedFiles(s.defaultCWD, current, limit, ideenv.Get().OpenFiles)
+			return autocomplete.RelatedFiles(cwd, current, limit, ideenv.Get(cwd).OpenFiles)
 		},
-		DisplayPath: func(path string) string { return autocomplete.DisplayPath(s.defaultCWD, path) },
+		DisplayPath: func(path string) string { return autocomplete.DisplayPath(cwd, path) },
 	})
 	if err != nil {
 		switch {

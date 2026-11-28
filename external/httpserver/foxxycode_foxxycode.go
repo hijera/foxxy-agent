@@ -820,7 +820,7 @@ func (s *Server) foxxycodeEnsureLoaded(w http.ResponseWriter, r *http.Request, i
 		return nil
 	}
 	load := func() (*session.State, error) {
-		return s.mgr.LoadPersistedSession(r.Context(), id, s.sessionDefaultCWD())
+		return s.mgr.LoadPersistedSession(r.Context(), id, s.requestDefaultCWD(r))
 	}
 	return foxxycodeMustSession(w, s.mgr, id, load)
 }

@@ -101,3 +101,14 @@ func TestNormalize(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestWorkspaceRingsAreIndependent(t *testing.T) {
+	idecopy.Reset()
+	one, two := t.TempDir(), t.TempDir()
+	idecopy.Offer(idecopy.Candidate{Kind: idecopy.KindFile, PathAbs: "/one/a.go", Text: "same copied text"}, one)
+	idecopy.Offer(idecopy.Candidate{Kind: idecopy.KindFile, PathAbs: "/two/b.go", Text: "same copied text"}, two)
+	got, ok := idecopy.MatchFile("same copied text", two)
+	if !ok || got.PathAbs != "/two/b.go" {
+		t.Fatalf("second workspace match = %+v, %v", got, ok)
+	}
+}

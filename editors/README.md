@@ -4,18 +4,23 @@ Thin editor clients that embed the **foxxycode** agent's web UI. Both follow the
 build tooling and the bundled binaries are shared in spirit:
 
 ```
-editor  ──webview/tool window──▶  foxxycode web UI  ──http──▶  foxxycode http   (one process per workspace)
-                                                             --cwd  = workspace/project root
-                                                             --home = ~/.foxxycode (shared config & history)
+editor windows ──webviews/tool windows──▶ foxxycode web UI ──http──▶ foxxycode serve (shared mode)
+     window A: ?cwd=/work/one                                        127.0.0.1:12345
+     window B: ?cwd=/work/two                                        --home = ~/.foxxycode
 ```
 
 Each client:
 
 1. Ships a **full-feature** `foxxycode` binary (`http ui scheduler memory`) bundled per desktop target,
    cross-compiled from the repo root (`./cmd/foxxycode/`).
-2. Resolves the binary for the running OS/arch, starts `foxxycode http` on a free localhost port with
-   `--cwd` set to the open project, and points an embedded browser at it.
-3. Re-uses the entire foxxycode SPA — nothing is re-implemented natively.
+2. Resolves the binary for the running OS/arch. With **Shared Server** on (the default), it attaches to
+   `foxxycode serve` on `127.0.0.1:12345`, starting the background daemon if needed; closing an editor
+   window leaves the shared daemon running. With the setting off, it starts a separate `foxxycode http`
+   on a free port instead.
+3. Adds `?cwd=<project-root>` to the SPA URL. The SPA forwards it as `X-FoxxyCode-Workspace`, so sessions,
+   last-session restore, project catalogs, IDE state and diff events stay with their own window even on
+   the shared backend.
+4. Re-uses the entire foxxycode SPA — nothing is re-implemented natively.
 
 ## Clients
 

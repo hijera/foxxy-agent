@@ -64,10 +64,11 @@ func (s *Server) writeProjectDTO(w http.ResponseWriter) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"object":        "foxxycode.project",
-		"path":          path,
-		"source":        source,
-		"native_picker": s.folderPicker != nil,
+		"object":           "foxxycode.project",
+		"path":             path,
+		"source":           source,
+		"native_picker":    s.folderPicker != nil,
+		"workspace_header": WorkspaceHeader,
 	})
 }
 
@@ -128,8 +129,8 @@ func (s *Server) foxxycodeProjectsRecentGet(w http.ResponseWriter, r *http.Reque
 // the current project. The id is validated against the store on the way out:
 // a deleted session, or one that has since moved to another project, would
 // otherwise route the SPA to an empty chat with no error.
-func (s *Server) writeLastSessionDTO(w http.ResponseWriter) {
-	scope := s.sessionDefaultCWD()
+func (s *Server) writeLastSessionDTO(w http.ResponseWriter, r *http.Request) {
+	scope := s.requestDefaultCWD(r)
 	id := ""
 	if s.projects != nil {
 		id = strings.TrimSpace(s.projects.LastSession(scope))
@@ -166,7 +167,7 @@ func (s *Server) lastSessionUsable(id, scope string) bool {
 }
 
 func (s *Server) foxxycodeProjectLastSessionGet(w http.ResponseWriter, r *http.Request) {
-	s.writeLastSessionDTO(w)
+	s.writeLastSessionDTO(w, r)
 }
 
 func (s *Server) foxxycodeProjectLastSessionPut(w http.ResponseWriter, r *http.Request) {
@@ -189,11 +190,11 @@ func (s *Server) foxxycodeProjectLastSessionPut(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	if err := s.projects.SetLastSession(s.sessionDefaultCWD(), id); err != nil {
+	if err := s.projects.SetLastSession(s.requestDefaultCWD(r), id); err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
 		return
 	}
-	s.writeLastSessionDTO(w)
+	s.writeLastSessionDTO(w, r)
 }
 
 func (s *Server) foxxycodeProjectPickFolder(w http.ResponseWriter, r *http.Request) {

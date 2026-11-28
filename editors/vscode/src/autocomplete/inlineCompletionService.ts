@@ -46,7 +46,10 @@ export class InlineCompletionService {
   /** Automatic requests stay off until this time after the provider rate-limited us. */
   private pausedUntil = 0;
 
-  constructor(private readonly log?: (line: string) => void) {}
+  constructor(
+    private readonly workspaceRoot: string | undefined,
+    private readonly log?: (line: string) => void,
+  ) {}
 
   /** Starts (or, after a server restart on a new port, re-points) inline completion. */
   startIfNeeded(baseUrl: string): void {
@@ -85,12 +88,12 @@ export class InlineCompletionService {
   }
 
   private report(event: string): void {
-    if (this.baseUrl) sendFeedback(this.baseUrl, event);
+    if (this.baseUrl) sendFeedback(this.baseUrl, event, this.workspaceRoot);
   }
 
   private async refreshConfig(): Promise<void> {
     if (!this.baseUrl) return;
-    const fetched = await fetchClientConfig(this.baseUrl);
+    const fetched = await fetchClientConfig(this.baseUrl, 3000, this.workspaceRoot);
     if (!fetched) return;
     if (fetched.enabled !== this.config.enabled || fetched.trigger !== this.config.trigger) {
       this.log?.(
@@ -163,6 +166,7 @@ export class InlineCompletionService {
         },
         cfg.timeoutMs,
         controller.signal,
+        this.workspaceRoot,
       );
     } finally {
       cancelSub.dispose();

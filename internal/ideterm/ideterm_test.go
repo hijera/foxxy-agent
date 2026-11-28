@@ -58,3 +58,17 @@ func TestZeroSnapshot(t *testing.T) {
 		t.Fatalf("expected empty snapshot, got %+v", got)
 	}
 }
+
+func TestWorkspaceSnapshotsAreIndependent(t *testing.T) {
+	t.Cleanup(Reset)
+	one, two := t.TempDir(), t.TempDir()
+	Set([]Terminal{{Name: "one", Output: "first"}}, one)
+	Set([]Terminal{{Name: "two", Output: "second"}}, two)
+	got := Get(two)
+	if len(got.Terminals) != 1 || got.Terminals[0].Name != "two" || got.Terminals[0].Output != "second" {
+		t.Fatalf("second workspace snapshot = %+v", got)
+	}
+	if other := Get(one); len(other.Terminals) != 1 || other.Terminals[0].Name != "one" {
+		t.Fatalf("first workspace snapshot = %+v", other)
+	}
+}

@@ -23,6 +23,7 @@ import javax.swing.JPanel
  */
 class FoxxyCodeConfigurable : Configurable {
     private val pathField = TextFieldWithBrowseButton()
+    private val sharedServerCheckBox = JBCheckBox()
     private val hostField = JBTextField()
     private val portField = JBTextField()
     private val homeField = TextFieldWithBrowseButton()
@@ -68,6 +69,8 @@ class FoxxyCodeConfigurable : Configurable {
             .addComponent(actions)
             .addComponent(statusLabel)
             .addSeparator()
+            .addComponent(sharedServerCheckBox)
+            .addSeparator()
             .addLabeledComponent(FoxxyCodeBundle.message("settings.label.host"), hostField)
             .addLabeledComponent(FoxxyCodeBundle.message("settings.label.port"), portField)
             .addLabeledComponent(FoxxyCodeBundle.message("settings.label.home"), homeField)
@@ -110,6 +113,7 @@ class FoxxyCodeConfigurable : Configurable {
     override fun isModified(): Boolean {
         val s = settings
         return pathField.text.trim() != s.binaryPath ||
+            sharedServerCheckBox.isSelected != s.sharedServer ||
             hostField.text.trim() != s.host ||
             (portField.text.trim().toIntOrNull() ?: 0) != s.fixedPort ||
             homeField.text.trim() != s.foxxycodeHome ||
@@ -125,6 +129,7 @@ class FoxxyCodeConfigurable : Configurable {
     override fun apply() {
         val s = settings
         s.binaryPath = pathField.text.trim()
+        s.sharedServer = sharedServerCheckBox.isSelected
         s.host = hostField.text.trim().ifBlank { "127.0.0.1" }
         s.fixedPort = (portField.text.trim().toIntOrNull() ?: 0).coerceIn(0, 65535)
         s.foxxycodeHome = homeField.text.trim()
@@ -142,6 +147,8 @@ class FoxxyCodeConfigurable : Configurable {
     override fun reset() {
         val s = settings
         pathField.text = s.binaryPath
+        sharedServerCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.sharedServer")
+        sharedServerCheckBox.isSelected = s.sharedServer
         hostField.text = s.host
         portField.text = s.fixedPort.toString()
         homeField.text = s.foxxycodeHome
