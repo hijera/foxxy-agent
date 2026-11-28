@@ -157,7 +157,17 @@ type tab struct {
 type dialogResponse struct {
 	accept     bool
 	promptText string
+	// tabID is the tab that was current when the answer was armed: a dialog
+	// belongs to the page that opens it, and ten calls later on another site it
+	// is not the dialog the model meant.
+	tabID target.ID
+	// armedAt bounds the arm, so an answer nobody triggered is not waiting for
+	// an unrelated dialog minutes later.
+	armedAt time.Time
 }
+
+// dialogArmTTL is how long an armed dialog answer stays valid.
+const dialogArmTTL = 2 * time.Minute
 
 // routeMock serves a canned response for every request whose URL contains substr.
 type routeMock struct {
@@ -467,14 +477,16 @@ func (b *Browser) adoptBrowserWideState(stale *Browser) {
 	mocks := stale.mocks
 	fetchOn := stale.fetchOn
 	offline := stale.offline
-	dialog := stale.dialogNext
 	stale.mu.Unlock()
 
 	b.mu.Lock()
 	b.mocks = mocks
 	b.fetchOn = fetchOn
 	b.offline = offline
-	b.dialogNext = dialog
+	// An armed dialog answer is not carried: it names the tab that was current
+	// in the browser that died, and that nav event is gone with it. Re-arming is
+	// one call, and honouring a stale arm on a fresh page would be worse.
+	b.dialogNext = nil
 	b.mu.Unlock()
 
 	if fetchOn {
@@ -502,9 +514,6 @@ func (b *Browser) adoptBrowserWideState(stale *Browser) {
 	}
 	if offline {
 		carried = append(carried, "offline emulation")
-	}
-	if dialog != nil {
-		carried = append(carried, "the armed dialog answer")
 	}
 	if len(carried) == 0 {
 		b.addPageLog("[browser] relaunched after the previous browser process exited")
@@ -695,7 +704,9 @@ func (b *Browser) selectTab(id target.ID) error {
 // armDialog stores the one-shot answer for the next JavaScript dialog.
 func (b *Browser) armDialog(accept bool, promptText string) {
 	b.mu.Lock()
-	b.dialogNext = &dialogResponse{accept: accept, promptText: promptText}
+	b.dialogNext = &dialogResponse{
+		accept: accept, promptText: promptText, tabID: b.currentID, armedAt: time.Now(),
+	}
 	b.mu.Unlock()
 }
 
@@ -705,9 +716,25 @@ func (b *Browser) armDialog(accept bool, promptText string) {
 // accepted, because silently refusing to leave a page would make navigation
 // fail with no visible cause. Either way the page log records what happened.
 func (b *Browser) resolveDialog(ctx context.Context, e *page.EventJavascriptDialogOpening) {
+	tabID := ""
+	if c := chromedp.FromContext(ctx); c != nil && c.Target != nil {
+		tabID = string(c.Target.TargetID)
+	}
 	b.mu.Lock()
 	resp := b.dialogNext
-	b.dialogNext = nil
+	switch {
+	case resp == nil:
+	case time.Since(resp.armedAt) > dialogArmTTL:
+		// Nobody triggered the dialog while the answer was still meant for it.
+		b.dialogNext = nil
+		resp = nil
+	case resp.tabID != "" && tabID != "" && string(resp.tabID) != tabID:
+		// Another tab opened this dialog: keep the answer for the one it was
+		// armed on rather than spending it here.
+		resp = nil
+	default:
+		b.dialogNext = nil
+	}
 	b.mu.Unlock()
 
 	accept := e.Type == page.DialogTypeBeforeunload

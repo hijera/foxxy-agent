@@ -1,11 +1,20 @@
 import { getLocale } from "./i18n";
 import { schemaEnumLabelRu, schemaTextRu } from "./messages/schema.ru";
 
+/**
+ * English labels for enum tokens that read better than the raw value. Keyed by
+ * `<dotted field path>.<token>`, never by the token alone: a token is generic
+ * (`keep`, `latest`) and the same spelling in another section must not inherit a
+ * label about screenshots. The Russian overlay stays token-keyed, which is how the
+ * schema-ru map has always worked.
+ */
 const schemaEnumLabelEn: Record<string, string> = {
-  keep: "Keep screenshots in context",
-  latest: "Remove intermediate screenshots",
-  replace_old: "Replace old screenshots with descriptions",
-  separate_session: "Process screenshots in a separate session",
+  "browser.screenshot_settings.mode.keep": "Keep screenshots in context",
+  "browser.screenshot_settings.mode.latest": "Remove intermediate screenshots",
+  "browser.screenshot_settings.mode.replace_old":
+    "Replace old screenshots with descriptions",
+  "browser.screenshot_settings.mode.separate_session":
+    "Process screenshots in a separate session",
 };
 
 /**
@@ -26,11 +35,16 @@ export function tSchemaText(text: string | undefined | null): string {
 
 /**
  * Human-readable label for an enum token. The token stays the config value; this
- * only affects how the option is shown in a dropdown. Falls back to the token.
+ * only affects how the option is shown in a dropdown. `fieldPath` is the dotted
+ * path of the field in the settings document, which scopes a label to its own
+ * enum. Falls back to the token.
  */
-export function tSchemaEnumLabel(token: string): string {
+export function tSchemaEnumLabel(token: string, fieldPath?: string): string {
+  const scoped = fieldPath
+    ? schemaEnumLabelEn[`${fieldPath}.${token}`]
+    : undefined;
   if (getLocale() === "ru") {
-    return schemaEnumLabelRu[token] ?? schemaEnumLabelEn[token] ?? token;
+    return schemaEnumLabelRu[token] ?? scoped ?? token;
   }
-  return schemaEnumLabelEn[token] ?? token;
+  return scoped ?? token;
 }

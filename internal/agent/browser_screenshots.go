@@ -36,7 +36,9 @@ func addBrowserScreenshots(messages []llm.Message, shots []browserScreenshot) []
 
 func (a *Agent) fitBrowserScreenshots(ctx context.Context, transport llmTransport, messages []llm.Message) {
 	settings := a.cfg.Browser.ScreenshotPolicy()
-	limit := settings.MaxScreenshots
+	// The budget belongs to the model that receives the request, so a model
+	// switch during the turn is honoured. No entry or no value means no cap.
+	limit := 0
 	if model := a.cfg.FindModelEntry(transport.model); model != nil && model.MaxScreenshots != nil {
 		limit = *model.MaxScreenshots
 	}
@@ -93,6 +95,14 @@ func browserImageEvictions(messages []llm.Message, mode string, limit int) []int
 		keep = 0
 	case config.BrowserScreenshotLatest:
 		keep = min(keep, 1)
+	case config.BrowserScreenshotReplace:
+		// Without a budget there is no "recent set" to weigh, and leaving the
+		// images alone would make the mode do nothing at all. Fall back to the
+		// literal reading: the newest frame stays an image, every older one
+		// becomes its description.
+		if limit <= 0 {
+			keep = min(keep, 1)
+		}
 	}
 	if limit > 0 {
 		keep = min(keep, max(0, limit-userImages))
@@ -194,9 +204,10 @@ func reduceBrowserImagesAfterRejection(messages []llm.Message) bool {
 			indices = append(indices, idx)
 		}
 	}
-	if len(indices) > 1 {
-		indices = indices[:len(indices)-1]
-	}
+	// Halve the frames and keep the newest half: the provider only said the
+	// count was too high, so dropping every frame but one throws away evidence
+	// the request did not have to lose.
+	indices = indices[:len(indices)-len(indices)/2]
 	for _, idx := range indices {
 		messages[idx].ImageParts = nil
 		messages[idx].Content = "Browser screenshot omitted after the provider rejected the image count. Use the tool result and page diagnostics."

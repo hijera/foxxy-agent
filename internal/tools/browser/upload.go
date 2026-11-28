@@ -95,6 +95,12 @@ func (m *Manager) executeUploadFile(_ context.Context, argsJSON string, env *too
 		if info.IsDir() {
 			return fmt.Sprintf("error: %q is a directory, not a file", p), nil
 		}
+		// The permission card names the path that was typed, so resolve a
+		// symlink first: a repository file pointing at ~/.ssh/id_rsa must not
+		// upload the secret under an innocent name the operator approved.
+		if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != p {
+			p = resolved
+		}
 		files = append(files, p)
 	}
 	if len(files) == 0 {

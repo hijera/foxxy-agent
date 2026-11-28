@@ -281,7 +281,7 @@ func UISchemaMap() map[string]interface{} {
 			"When true, the model accepts image or file inputs in addition to text. The UI will offer file attachment for messages sent with this model, and read shows it the picture in a PNG, JPEG, GIF or WebP file."),
 		"max_screenshots": map[string]interface{}{
 			"type": "integer", "title": "Maximum screenshots per request",
-			"description": "User image attachments also count. Zero disables the limit. Leave blank to inherit any legacy browser limit.",
+			"description": "User image attachments also count. Zero disables the limit. Leave blank to send every screenshot the selected mode keeps.",
 			"minimum":     0, "default": nil,
 		},
 		"reasoning_levels": map[string]interface{}{

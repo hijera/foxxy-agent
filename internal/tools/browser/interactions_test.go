@@ -159,9 +159,16 @@ func TestWaitForHonorsCancellation(t *testing.T) {
 		m := newTestManager(t)
 		env := testEnv(t, "wait-cancel")
 		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
+		// Cancel while the wait is already running: cancelling before the call
+		// only exercises the cheap early return, and a wait that stopped
+		// listening to ctx mid-flight would stay green.
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			cancel()
+		}()
 		started := time.Now()
 		res, err := m.executeWaitFor(ctx, argsJSON, env)
+		cancel()
 		m.closeSession("wait-cancel")
 		if err != nil {
 			t.Fatalf("wait_for cancellation: %v", err)
@@ -169,7 +176,7 @@ func TestWaitForHonorsCancellation(t *testing.T) {
 		if !strings.Contains(res, context.Canceled.Error()) {
 			t.Errorf("wait_for after cancellation = %q, want context cancellation", res)
 		}
-		if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
 			t.Errorf("cancelled wait_for took %v", elapsed)
 		}
 	}

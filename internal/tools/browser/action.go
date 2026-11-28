@@ -96,6 +96,10 @@ func finishAction(b *Browser, env *tooling.Env, action string, options screensho
 		// Say so once per action rather than leaving the model to wonder why it
 		// never sees the page; evaluate and the page log are how it reads state here.
 		sb.WriteString("screenshot: disabled (browser.screenshots is false)\n")
+	case !capture && strings.TrimSpace(options.ScreenshotPrompt) != "":
+		// A visual check without a capture cannot be answered, and silence here
+		// reads to the model as an image it may still rely on.
+		sb.WriteString("screenshot: not captured (screenshot_prompt needs screenshot: true when captures are on request)\n")
 	}
 	if logs := b.drainPageLog(); len(logs) > 0 {
 		sb.WriteString("page log:\n")

@@ -94,10 +94,12 @@ func TestBrowserRestartsAfterCachedChromeExits(t *testing.T) {
 	}
 }
 
-// TestRelaunchCarriesMocksOfflineAndDialog covers the state a crashed Chrome
-// would take with it: without adoption the mocked endpoints start answering
-// for real and the model reads the app as broken.
-func TestRelaunchCarriesMocksOfflineAndDialog(t *testing.T) {
+// TestRelaunchCarriesMocksAndOffline covers the state a crashed Chrome would
+// take with it: without adoption the mocked endpoints start answering for real
+// and the model reads the app as broken. An armed dialog answer is deliberately
+// not carried: it names the tab that was current in the browser that died, and
+// honouring it on a fresh page could answer a dialog nobody armed.
+func TestRelaunchCarriesMocksAndOffline(t *testing.T) {
 	m := newTestManager(t)
 	env := testEnv(t, "relaunch-state")
 	original, err := m.open(env)
@@ -139,8 +141,8 @@ func TestRelaunchCarriesMocksOfflineAndDialog(t *testing.T) {
 	reopened.mu.Lock()
 	mocks, fetchOn, offline, dialog := len(reopened.mocks), reopened.fetchOn, reopened.offline, reopened.dialogNext != nil
 	reopened.mu.Unlock()
-	if mocks != 1 || !fetchOn || !offline || !dialog {
-		t.Fatalf("relaunched browser state: mocks=%d fetchOn=%v offline=%v dialog=%v, want 1/true/true/true",
+	if mocks != 1 || !fetchOn || !offline || dialog {
+		t.Fatalf("relaunched browser state: mocks=%d fetchOn=%v offline=%v dialog=%v, want 1/true/true/false",
 			mocks, fetchOn, offline, dialog)
 	}
 

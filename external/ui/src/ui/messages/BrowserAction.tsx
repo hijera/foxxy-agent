@@ -179,6 +179,9 @@ export function BrowserAction(props: {
   delete extraArgs.screenshot;
   delete extraArgs.screenshot_prompt;
   if (operation === "navigate") delete extraArgs.url;
+  if (operation === "navigate_back" || operation === "navigate_forward") {
+    delete extraArgs.direction;
+  }
   if (operation === "evaluate") delete extraArgs.expression;
   if (operation === "fill") delete extraArgs.text;
   if (operation === "upload_file") {

@@ -14,6 +14,9 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
+// routeMockBodyMax bounds the canned body a mock keeps in memory and serves.
+const routeMockBodyMax = 1 << 20
+
 // RouteTool mocks network responses and toggles offline emulation. It is how the
 // agent tests a frontend against an API state the real backend will not produce
 // on demand: an error, an empty list, a slow feature flag.
@@ -107,6 +110,12 @@ func routeMockAdd(b *Browser, args routeArgs) (string, error) {
 	contentType := strings.TrimSpace(args.ContentType)
 	if contentType == "" {
 		contentType = "application/json"
+	}
+	if strings.ContainsAny(contentType, "\r\n") {
+		return "error: content_type must be a single header value without line breaks", nil
+	}
+	if len(args.Body) > routeMockBodyMax {
+		return fmt.Sprintf("error: body is %d bytes; a mock body is limited to %d", len(args.Body), routeMockBodyMax), nil
 	}
 
 	b.mu.Lock()

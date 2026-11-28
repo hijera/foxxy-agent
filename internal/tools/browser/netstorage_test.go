@@ -74,15 +74,20 @@ func TestRouteMockServesACannedResponse(t *testing.T) {
 	}
 
 	runTool(t, "unroute", m.executeRoute, `{"action":"unroute"}`, env)
-	navigateTo(t, m, env, srv.URL+"/api/data")
-	// With the mock gone the real 500 is back; the page log reports it.
+	navRes := navigateTo(t, m, env, srv.URL+"/api/data")
+	// With the mock gone the real 500 is back; the page log reports it. The
+	// navigate result may already have drained the line, so both are read.
 	logRes, _ := m.executePageLog(context.Background(), "{}", env)
-	if !strings.Contains(logRes, "500") {
-		t.Errorf("after unroute the real 500 was not observed:\n%s", logRes)
+	if !strings.Contains(navRes+logRes, "500") {
+		t.Errorf("after unroute the real 500 was not observed:\n%s\n%s", navRes, logRes)
 	}
 }
 
-func TestRouteMockConcurrentPausedRequests(t *testing.T) {
+// TestRouteMockConcurrentPausedRequestsDoesNotRace holds the mock slice against
+// concurrent readers and writers: resolvePaused runs on the CDP message-loop
+// goroutine while routeMockAdd runs on the model's. It asserts no more than the
+// absence of a race, since neither side has a page to observe.
+func TestRouteMockConcurrentPausedRequestsDoesNotRace(t *testing.T) {
 	b := &Browser{mocks: []routeMock{{substr: "/api/", status: 200, contentType: "application/json"}}}
 	event := &fetch.EventRequestPaused{Request: &network.Request{URL: "http://example.test/api/data"}}
 	var wg sync.WaitGroup

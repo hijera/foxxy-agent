@@ -492,7 +492,7 @@ function SchemaField(props: {
           showOptionLabel
           options={schema.enum.map((opt) => ({
             value: String(opt),
-            label: tSchemaEnumLabel(String(opt)),
+            label: tSchemaEnumLabel(String(opt), path),
           }))}
           onChange={(raw) => {
             const match = schema.enum!.find((x) => String(x) === raw);

@@ -61,6 +61,9 @@ func (m *Manager) executeClick(_ context.Context, argsJSON string, env *tooling.
 	if sel == "" && (args.X == nil || args.Y == nil) {
 		return "error: selector (or both x and y) is required", nil
 	}
+	if args.X != nil && args.Y != nil && (*args.X < 0 || *args.Y < 0) {
+		return fmt.Sprintf("error: coordinates must not be negative (got %.0f,%.0f); they are viewport pixels", *args.X, *args.Y), nil
+	}
 	b, err := m.open(env)
 	if err != nil {
 		return fmt.Sprintf("error: %v", err), nil

@@ -76,7 +76,12 @@ const fillFieldScript = `(function(spec){
     el.checked = spec.value === "true" || spec.value === "1" || spec.value === "on";
   } else if ("value" in el) {
     el.focus();
-    el.value = spec.value;
+    // Assign through the prototype's setter: a plain el.value assignment is
+    // swallowed by React's value tracker, and its onChange handler would never
+    // run even though the events below fire.
+    var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    var setter = Object.getOwnPropertyDescriptor(proto, "value");
+    if (setter && setter.set) setter.set.call(el, spec.value); else el.value = spec.value;
   } else if (el.isContentEditable) {
     el.focus();
     el.textContent = spec.value;

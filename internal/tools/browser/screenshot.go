@@ -19,7 +19,7 @@ func (m *Manager) ScreenshotTool() *tooling.Tool {
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
-					"screenshot_prompt": screenshotPromptProperty(),
+					"screenshot_prompt": screenshotPromptProperty(false),
 				},
 			},
 		},

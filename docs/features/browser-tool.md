@@ -126,7 +126,7 @@ inspection in the transcript.
 |---|---|
 | Keep screenshots in context (`keep`, default) | The browser screenshots captured so far in the current turn, up to the configured budget. Beyond the budget, the oldest images are omitted from the request. |
 | Remove intermediate screenshots (`latest`) | The latest screenshot and model-written descriptions of the earlier screenshots it replaced. |
-| Replace old screenshots with descriptions (`replace_old`) | Recent screenshots up to the budget. When another frame would exceed it, the model describes the oldest frame and its description takes the place of the image. |
+| Replace old screenshots with descriptions (`replace_old`) | Recent screenshots up to the budget. When another frame would exceed it, the model describes the oldest frame and its description takes the place of the image. Without a budget the newest frame stays an image and every older frame becomes its description. |
 | Process screenshots in a separate session (`separate_session`) | A text report from a tool-free subagent. The child receives one screenshot and its visual check prompt, then returns a description and the result of the check. This mode needs enabled subagents and an available slot. |
 
 Set **Maximum screenshots per request** in **Settings → Logical models → your
@@ -144,9 +144,9 @@ models:
 
 ![Logical model settings showing a screenshot budget of four](../assets/browser-tool/model-screenshot-budget-dark-1280.png)
 
-Zero disables the local limit for that model. A blank field inherits
-`browser.screenshot_settings.max_screenshots` from older configurations if
-present. Otherwise the local limit is disabled.
+Zero disables the limit for that model, so every screenshot the chosen mode
+keeps reaches the request. A blank field sets no limit at all: the budget is a
+property of the model, and there is no browser-wide fallback.
 
 If the provider reports an image-count error before returning any output, the
 agent retries the model request with fewer browser screenshots. Completed browser

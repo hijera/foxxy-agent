@@ -108,7 +108,7 @@
           "max_screenshots": {
             "type": ["integer", "null"],
             "minimum": 0,
-            "description": "Per-request image budget for browser screenshot delivery with this model. User images reserve their slots first. Zero disables the cap. Omit or set null to inherit the legacy browser-wide limit, if configured."
+            "description": "Per-request image budget for browser screenshot delivery with this model. User images reserve their slots first. Zero disables the cap. Omit or set null to send every screenshot the mode keeps."
           },
           "reasoning_levels": {
             "type": "array",
@@ -2017,12 +2017,6 @@
               "enum": ["keep", "latest", "replace_old", "separate_session"],
               "description": "Keep screenshots in context, replace all but the latest with descriptions, replace old screenshots when the limit is reached, or send each screenshot to a separate child session.",
               "default": "keep"
-            },
-            "max_screenshots": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "Legacy browser-wide image budget for models without models[].max_screenshots. Use models[].max_screenshots to set a limit for each model.",
-              "default": 0
             },
             "model_decides": {
               "type": "boolean",

@@ -14,6 +14,9 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
+// selectOptionListMax bounds the option listing a single call returns.
+const selectOptionListMax = 100
+
 // SelectOptionTool works native <select> elements: lists their options and picks
 // one, dispatching the input/change events an app listens to. SetValue-style
 // fills cannot enumerate options or match by visible label.
@@ -136,12 +139,21 @@ func (m *Manager) executeSelectOption(_ context.Context, argsJSON string, env *t
 		fmt.Fprintf(&sb, "error: %s; ", res.Error)
 	}
 	fmt.Fprintf(&sb, "options of %s (%d):\n", sel, len(res.Options))
-	for _, o := range res.Options {
+	// A <select> can carry thousands of options; the listing is a menu, not a
+	// dump, so it stops where read_page and find stop.
+	listed := res.Options
+	if len(listed) > selectOptionListMax {
+		listed = listed[:selectOptionListMax]
+	}
+	for _, o := range listed {
 		mark := " "
 		if o.Selected {
 			mark = "*"
 		}
 		fmt.Fprintf(&sb, "%s value=%q label=%q\n", mark, o.Value, o.Label)
+	}
+	if len(listed) < len(res.Options) {
+		fmt.Fprintf(&sb, "(+%d more; call again with value or label to pick one)\n", len(res.Options)-len(listed))
 	}
 	sb.WriteString("(* = currently selected; call again with value or label to pick)")
 	return sb.String(), nil

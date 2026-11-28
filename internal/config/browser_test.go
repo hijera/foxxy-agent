@@ -39,7 +39,7 @@ func TestBrowserJSONRoundTrip(t *testing.T) {
 		ExecutablePath: "/usr/bin/chromium",
 		TimeoutSeconds: 45,
 		ScreenshotSettings: &config.BrowserScreenshotSettings{
-			Mode: config.BrowserScreenshotReplace, MaxScreenshots: 4, ModelDecides: true,
+			Mode: config.BrowserScreenshotReplace, ModelDecides: true,
 		},
 	}
 	cfg := &config.Config{Browser: src}

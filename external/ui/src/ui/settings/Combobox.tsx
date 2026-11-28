@@ -58,13 +58,17 @@ export function Combobox(props: {
   // the label text and commit "label + character" as the value. Whenever the
   // label appears with the focus on the field - focus, a selection that keeps
   // focus, Escape - the whole label is selected, so the first character
-  // replaces it and the filter starts from the typed text alone. A click that
-  // places the caret is the default action and wins over this selection.
+  // replaces it and the filter starts from the typed text alone. The selection
+  // runs in a passive effect, so it also covers a click that focused the field
+  // in the same gesture: the pointer's caret placement is undone and the first
+  // keystroke replaces the label rather than editing it.
   useEffect(() => {
     if (props.showOptionLabel && focused && !typed) {
       inputRef.current?.select();
     }
-  }, [props.showOptionLabel, focused, typed, value]);
+    // `value` is deliberately absent: a copy that arrives while the field is
+    // focused (a settings reload) must not re-select the text under the caret.
+  }, [props.showOptionLabel, focused, typed]);
 
   const filtered = useMemo(() => {
     if (!typed) {

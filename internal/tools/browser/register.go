@@ -20,18 +20,30 @@ func RegisterBuiltins(add func(*tooling.Tool), cfg *config.Config) {
 		m.NavigateTool(), m.NavigateBackTool(), m.ClickTool(), m.FillTool(),
 		m.FillFormTool(), m.PressKeyTool(), m.SelectOptionTool(), m.HoverTool(),
 		m.ScrollTool(), m.DragTool(), m.UploadFileTool(), m.WaitForTool(),
-		m.TabsTool(), m.ResizeTool(),
+		m.ResizeTool(),
 	} {
-		schema := tool.Definition.InputSchema.(map[string]interface{})
-		properties := schema["properties"].(map[string]interface{})
+		schema, ok := tool.Definition.InputSchema.(map[string]interface{})
+		if !ok {
+			add(tool)
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]interface{})
+		if !ok {
+			add(tool)
+			continue
+		}
+		modelDecides := bc.ScreenshotPolicy().ModelDecides
 		description := "Capture a screenshot after the action. Omit to use automatic capture."
-		if bc.ScreenshotPolicy().ModelDecides {
+		if modelDecides {
 			description = "Capture a screenshot only when you need visual evidence. Set true to capture; omission runs the action without a screenshot."
 		}
 		properties["screenshot"] = map[string]interface{}{"type": "boolean", "description": description}
-		properties["screenshot_prompt"] = screenshotPromptProperty()
+		properties["screenshot_prompt"] = screenshotPromptProperty(modelDecides)
 		add(tool)
 	}
+	// The tabs tool lists, opens, selects and closes: only opening a page can
+	// capture, so it does not advertise a capture switch it would ignore.
+	add(m.TabsTool())
 	add(m.HandleDialogTool())
 	add(m.ScreenshotTool())
 	add(m.PageLogTool())
@@ -45,9 +57,13 @@ func RegisterBuiltins(add func(*tooling.Tool), cfg *config.Config) {
 	add(m.CloseTool())
 }
 
-func screenshotPromptProperty() map[string]interface{} {
+func screenshotPromptProperty(modelDecides bool) map[string]interface{} {
+	description := "Optional question to answer from the screenshot, such as whether a dialog fits in the viewport."
+	if modelDecides {
+		description += " Capture happens only when screenshot is true."
+	}
 	return map[string]interface{}{
-		"type": "string", "description": "Optional question to answer from the screenshot, such as whether a dialog fits in the viewport.",
+		"type": "string", "description": description,
 	}
 }
 

@@ -105,20 +105,34 @@ func (b *Browser) renderTabList() (string, error) {
 }
 
 func (m *Manager) tabsNew(b *Browser, rawURL string, env *tooling.Env, options screenshotOptions) (string, error) {
+	b.mu.Lock()
+	previous := b.currentID
+	b.mu.Unlock()
 	id, err := b.newTab()
 	if err != nil {
 		return fmt.Sprintf("error: new tab: %v", err), nil
 	}
+	// A failure below must not leave the model with an empty tab it did not ask
+	// for, nor shift the numbering of the tabs it already knew.
+	abandon := func() {
+		_ = b.closeTab(id)
+		if previous != "" && previous != id {
+			_ = b.selectTab(previous)
+		}
+	}
 	if err := b.selectTab(id); err != nil {
+		abandon()
 		return fmt.Sprintf("error: switch to new tab: %v", err), nil
 	}
 	desc := "opened a new tab"
 	if strings.TrimSpace(rawURL) != "" {
 		targetURL, err := validateNavigateURL(rawURL)
 		if err != nil {
+			abandon()
 			return fmt.Sprintf("error: %v", err), nil
 		}
 		if err := b.run(chromedp.Navigate(targetURL)); err != nil {
+			abandon()
 			return fmt.Sprintf("error: navigate new tab to %s: %v", targetURL, err), nil
 		}
 		desc = "opened a new tab at " + targetURL

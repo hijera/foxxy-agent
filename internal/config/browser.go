@@ -11,10 +11,13 @@ const (
 
 // BrowserScreenshotSettings controls capture decisions and delivery to the model.
 type BrowserScreenshotSettings struct {
+	// Mode is how screenshots reach the model (keep, latest, replace_old,
+	// separate_session). Empty means keep.
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
-	// MaxScreenshots is the legacy fallback for models with no explicit limit.
-	MaxScreenshots int  `yaml:"max_screenshots,omitempty" json:"max_screenshots,omitempty"`
-	ModelDecides   bool `yaml:"model_decides,omitempty" json:"model_decides,omitempty"`
+	// ModelDecides captures only when a browser call asks for a screenshot.
+	// The per-request image budget lives on the model entry
+	// (models[].max_screenshots), not here.
+	ModelDecides bool `yaml:"model_decides,omitempty" json:"model_decides,omitempty"`
 }
 
 // BrowserDefaultTimeoutSeconds is the default per-action timeout for the interactive
@@ -88,9 +91,6 @@ func (c *BrowserConfig) ApplyDefaults() {
 // Validate checks screenshot settings. Timeouts are normalised in ApplyDefaults.
 func (c *BrowserConfig) Validate() error {
 	settings := c.ScreenshotPolicy()
-	if settings.MaxScreenshots < 0 {
-		return fmt.Errorf("browser.screenshot_settings.max_screenshots must be non-negative")
-	}
 	switch settings.Mode {
 	case "", BrowserScreenshotKeep, BrowserScreenshotLatest, BrowserScreenshotReplace, BrowserScreenshotSubagent:
 	default:

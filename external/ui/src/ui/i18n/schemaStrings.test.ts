@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { initLocale } from "./i18n";
+import { setLocale } from "./i18n";
 import { tSchemaEnumLabel } from "./schemaStrings";
 
 import uiSchema from "./__fixtures__/ui-schema.json";
@@ -72,21 +72,31 @@ describe("schema Russian overlay coverage", () => {
 });
 
 describe("schema enum labels in English", () => {
+  const modePath = "browser.screenshot_settings.mode";
+
+  afterEach(() => {
+    // A failed assertion must not leave the locale behind for the tests after it.
+    setLocale("en");
+  });
+
   it("gives the screenshot modes their English labels and keeps the token for the rest", () => {
-    initLocale("en");
-    expect(tSchemaEnumLabel("keep")).toBe("Keep screenshots in context");
-    expect(tSchemaEnumLabel("latest")).toBe("Remove intermediate screenshots");
-    expect(tSchemaEnumLabel("replace_old")).toBe(
+    expect(tSchemaEnumLabel("keep", modePath)).toBe(
+      "Keep screenshots in context",
+    );
+    expect(tSchemaEnumLabel("latest", modePath)).toBe(
+      "Remove intermediate screenshots",
+    );
+    expect(tSchemaEnumLabel("replace_old", modePath)).toBe(
       "Replace old screenshots with descriptions",
     );
-    expect(tSchemaEnumLabel("separate_session")).toBe(
+    expect(tSchemaEnumLabel("separate_session", modePath)).toBe(
       "Process screenshots in a separate session",
     );
-    // Tokens without an English label fall back to the token itself.
-    expect(tSchemaEnumLabel("debug")).toBe("debug");
+    // A label belongs to its own field: the same token elsewhere stays a token.
+    expect(tSchemaEnumLabel("keep", "agent.mode")).toBe("keep");
+    expect(tSchemaEnumLabel("debug", modePath)).toBe("debug");
     // And the Russian overlay wins over the English label when it exists.
-    initLocale("ru");
-    expect(tSchemaEnumLabel("keep")).toBe(schemaEnumLabelRu["keep"]);
-    initLocale("en");
+    setLocale("ru");
+    expect(tSchemaEnumLabel("keep", modePath)).toBe(schemaEnumLabelRu["keep"]);
   });
 });

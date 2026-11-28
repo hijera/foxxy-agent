@@ -14,6 +14,8 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tools"
 )
 
+func intPtr(value int) *int { return &value }
+
 func TestBrowserScreenshotEvictions(t *testing.T) {
 	shot := llm.ImagePart{DataURL: "data:image/png;base64,AA=="}
 	messages := []llm.Message{
@@ -30,6 +32,7 @@ func TestBrowserScreenshotEvictions(t *testing.T) {
 	}{
 		{"keep existing behavior", "", 0, nil},
 		{"keep only newest", config.BrowserScreenshotLatest, 0, []int{1}},
+		{"replace old without a budget keeps the newest", config.BrowserScreenshotReplace, 0, []int{1}},
 		{"below limit", config.BrowserScreenshotReplace, 3, nil},
 		{"attachment occupies one slot", config.BrowserScreenshotReplace, 2, []int{1}},
 		{"attachments fill budget", config.BrowserScreenshotLatest, 1, []int{1, 3}},
@@ -60,26 +63,30 @@ func (p *screenshotDescriptionProvider) Complete(_ context.Context, messages []l
 
 func TestBrowserScreenshotReplacementDescribesEachEvictedImageOnce(t *testing.T) {
 	for _, tc := range []struct {
-		mode string
-		max  int
-		want []string
+		name  string
+		mode  string
+		limit *int
+		want  []string
 	}{
-		{config.BrowserScreenshotLatest, 0, []string{"first.png", "second.png"}},
-		{config.BrowserScreenshotReplace, 2, []string{"first.png"}},
+		{"latest", config.BrowserScreenshotLatest, nil, []string{"first.png", "second.png"}},
+		{"replace old within a budget", config.BrowserScreenshotReplace, intPtr(2), []string{"first.png"}},
+		{"replace old without a budget", config.BrowserScreenshotReplace, nil, []string{"first.png", "second.png"}},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			cfg := &config.Config{Browser: config.BrowserConfig{
-				ScreenshotSettings: &config.BrowserScreenshotSettings{Mode: tc.mode, MaxScreenshots: tc.max},
-			}}
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{
+				Models:  []config.ModelEntry{{Model: "fake/vision", MaxScreenshots: tc.limit}},
+				Browser: config.BrowserConfig{ScreenshotSettings: &config.BrowserScreenshotSettings{Mode: tc.mode}},
+			}
 			a := NewAgent(cfg, &session.State{ID: "sess_browser_replace", CWD: t.TempDir()}, resumePermissionSender{}, nil)
 			provider := &screenshotDescriptionProvider{}
+			transport := llmTransport{provider: provider, model: "fake/vision"}
 			var messages []llm.Message
 			for _, name := range []string{"first.png", "second.png", "third.png"} {
 				part := llm.ImagePart{DataURL: "data:image/png;base64,AA==", Name: name}
 				messages = addBrowserScreenshots(messages, []browserScreenshot{{part: part}})
-				a.fitBrowserScreenshots(t.Context(), llmTransport{provider: provider}, messages)
+				a.fitBrowserScreenshots(t.Context(), transport, messages)
 			}
-			a.fitBrowserScreenshots(t.Context(), llmTransport{provider: provider}, messages)
+			a.fitBrowserScreenshots(t.Context(), transport, messages)
 			if !reflect.DeepEqual(provider.names, tc.want) {
 				t.Fatalf("described images = %v, want %v", provider.names, tc.want)
 			}
@@ -201,26 +208,25 @@ func (p *screenshotBudgetProvider) Stream(ctx context.Context, messages []llm.Me
 }
 
 func TestBrowserScreenshotBudgetFollowsRequestModel(t *testing.T) {
-	legacy, limit, unlimited := 1, 2, 0
+	start, limit, unlimited := 1, 2, 0
 	for _, tc := range []struct {
 		name  string
 		limit *int
 		want  []string
 	}{
-		{"model limit overrides legacy", &limit, []string{"second.png", "third.png"}},
-		{"zero disables legacy limit", &unlimited, []string{"first.png", "second.png", "third.png"}},
-		{"unset inherits legacy limit", nil, []string{"third.png"}},
+		{"next model's limit applies", &limit, []string{"second.png", "third.png"}},
+		{"zero disables the cap", &unlimited, []string{"first.png", "second.png", "third.png"}},
+		{"unset keeps every screenshot", nil, []string{"first.png", "second.png", "third.png"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &session.State{ID: "sess_shot_models", CWD: t.TempDir(), Mode: session.ModeAgent}
 			cfg := &config.Config{
 				Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
 				Models: []config.ModelEntry{
-					{Model: "fake/start", MaxTokens: 100, MaxScreenshots: &legacy},
+					{Model: "fake/start", MaxTokens: 100, MaxScreenshots: &start},
 					{Model: "fake/next", MaxTokens: 100, MaxScreenshots: tc.limit},
 				},
-				Agent:   config.Agent{Model: "fake/start"},
-				Browser: config.BrowserConfig{ScreenshotSettings: &config.BrowserScreenshotSettings{MaxScreenshots: legacy}},
+				Agent: config.Agent{Model: "fake/start"},
 			}
 			a := NewAgent(cfg, st, resumePermissionSender{}, nil)
 			provider := &screenshotBudgetProvider{toolThenDoneProvider: toolThenDoneProvider{toolName: "fake_browser_shots"}}
