@@ -412,6 +412,21 @@ func TestServerStopReasonAndCancelledMetaWin(t *testing.T) {
 	}
 }
 
+func TestGoalInterruptionIsIndependentOfTheQueuedAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: foxxycode_meta\ndata: {\"metadata\":{\"stop_reason\":\"end_turn\",\"goal_interruption_stop_reason\":\"max_turns\",\"goal_interruption_reason\":\"Stopped after 3 steps.\",\"goal_interruption_queue_allowed\":\"true\"}}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	res, err := promptOnce(t, srv, &collectSender{})
+	if err != nil || res.StopReason != acp.StopReasonEndTurn {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+	if got := res.GoalInterruption; got == nil || got.StopReason != acp.StopReasonMaxTurns || got.Reason != "Stopped after 3 steps." || !got.CanContinueQueue {
+		t.Fatalf("interruption = %+v", got)
+	}
+}
+
 func TestAStaleCancelDoesNotPoisonTheNextTurn(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/cancel") {

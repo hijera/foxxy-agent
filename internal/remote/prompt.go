@@ -51,10 +51,13 @@ type chunkFrame struct {
 // metaFrame is the foxxycode_meta event payload emitted right before [DONE].
 type metaFrame struct {
 	Metadata struct {
-		Model      string `json:"model"`
-		APIModel   string `json:"api_model"`
-		StopReason string `json:"stop_reason"`
-		StopNotice string `json:"stop_notice"`
+		Model                 string         `json:"model"`
+		APIModel              string         `json:"api_model"`
+		StopReason            string         `json:"stop_reason"`
+		StopNotice            string         `json:"stop_notice"`
+		GoalInterruptedStop   acp.StopReason `json:"goal_interruption_stop_reason"`
+		GoalInterruptedReason string         `json:"goal_interruption_reason"`
+		GoalInterruptedQueue  string         `json:"goal_interruption_queue_allowed"`
 	} `json:"metadata"`
 }
 
@@ -172,7 +175,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if turn.stopReason != "" {
 			stop = acp.StopReason(turn.stopReason)
 		}
-		return &acp.SessionPromptResult{StopReason: stop, StopNotice: turn.stopNotice}, nil
+		return &acp.SessionPromptResult{StopReason: stop, StopNotice: turn.stopNotice, GoalInterruption: turn.goalInterruption}, nil
 	case cancelled:
 		// HandleSessionCancel already asked the server to stop the turn.
 		return &acp.SessionPromptResult{StopReason: acp.StopReasonCancelled}, nil
@@ -212,7 +215,8 @@ type turnStream struct {
 	turnErr    string
 	stopReason string
 	// stopNotice is why the turn stopped before its answer (foxxycode_meta stop_notice).
-	stopNotice string
+	stopNotice       string
+	goalInterruption *acp.GoalInterruption
 
 	// follow marks a turn this client did not start (follow.go). Its
 	// permission prompts are asked aside, without holding up the stream: a
@@ -343,6 +347,13 @@ func (t *turnStream) onFrame(f sseFrame) error {
 			}
 			if meta.Metadata.StopNotice != "" {
 				t.stopNotice = meta.Metadata.StopNotice
+			}
+			if meta.Metadata.GoalInterruptedReason != "" {
+				t.goalInterruption = &acp.GoalInterruption{
+					StopReason:       meta.Metadata.GoalInterruptedStop,
+					Reason:           meta.Metadata.GoalInterruptedReason,
+					CanContinueQueue: meta.Metadata.GoalInterruptedQueue == "true",
+				}
 			}
 		}
 	case "error":

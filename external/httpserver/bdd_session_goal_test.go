@@ -30,15 +30,16 @@ import (
 )
 
 type goalHTTPState struct {
-	root   string
-	ts     *httptest.Server
-	srv    *Server
-	mgr    *session.Manager
-	sid    string
-	stream string
-	goalID string
-	checks int
-	mu     sync.Mutex
+	root      string
+	ts        *httptest.Server
+	srv       *Server
+	mgr       *session.Manager
+	sid       string
+	stream    string
+	goalID    string
+	checks    int
+	interrupt bool
+	mu        sync.Mutex
 }
 
 func (s *goalHTTPState) close() {
@@ -59,15 +60,23 @@ func (s *goalHTTPState) server() error {
 	}
 	factory := func(llm.ProviderInput) (llm.Provider, error) { return cannedSummaryProvider{}, nil }
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
+		if s.interrupt {
+			st.SetTurnStopNotice("the worker reached its step limit")
+			return string(acp.StopReasonMaxTurns), nil
+		}
 		ag := agent.NewAgent(cfg, st, snd, slog.Default())
 		ag.SetProviderFactory(factory)
 		return ag.Run(ctx, prompt)
 	}
 	s.mgr = session.NewManager(cfg, noopSender{}, runner, slog.Default(), s.root, &session.FileStore{Root: s.root + "/sessions"})
-	s.mgr.SetGoalJudge(func(context.Context, *config.Config, *session.State, session.GoalCheckRequest) (session.GoalCheckResult, error) {
+	s.mgr.SetGoalJudge(func(_ context.Context, _ *config.Config, st *session.State, _ session.GoalCheckRequest) (session.GoalCheckResult, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.checks++
+		if s.interrupt {
+			_, _, err := s.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil)
+			return session.GoalCheckResult{Verdict: session.GoalVerdictMet}, err
+		}
 		if s.checks == 1 {
 			return session.GoalCheckResult{Verdict: session.GoalVerdictNotMet, Reason: "no fix yet", Remaining: []string{"ship the fix"}}, nil
 		}
@@ -82,6 +91,33 @@ func (s *goalHTTPState) server() error {
 	}
 	s.sid = res.SessionID
 	return nil
+}
+
+func (s *goalHTTPState) serverWithInterruptedGoal() error {
+	s.interrupt = true
+	return s.server()
+}
+
+func (s *goalHTTPState) streamCarriesInterruption() error {
+	for _, frame := range strings.Split(s.stream, "\n\n") {
+		data, ok := strings.CutPrefix(frame, "event: foxxycode_meta\ndata: ")
+		if !ok {
+			continue
+		}
+		var result struct {
+			Metadata map[string]string `json:"metadata"`
+		}
+		if err := json.Unmarshal([]byte(data), &result); err != nil {
+			return err
+		}
+		m := result.Metadata
+		if m["stop_reason"] != "end_turn" || m["goal_interruption_stop_reason"] != "max_turns" ||
+			m["goal_interruption_reason"] != "the worker reached its step limit" || m["goal_interruption_queue_allowed"] != "true" {
+			return fmt.Errorf("unexpected terminal metadata: %v", m)
+		}
+		return nil
+	}
+	return fmt.Errorf("no terminal metadata in the stream")
 }
 
 func (s *goalHTTPState) sendStreamed(prompt string) error {
@@ -273,6 +309,8 @@ func TestSessionGoalHTTPFeature(t *testing.T) {
 				return ctx, err
 			})
 			sc.Step(`^a FoxxyCode server whose supervisor finds the goal met on its second check$`, s.server)
+			sc.Step(`^a FoxxyCode server that queues a pause during the check of a stopped goal turn$`, s.serverWithInterruptedGoal)
+			sc.Step(`^the stream reports the worker interruption and that the queue could continue$`, s.streamCarriesInterruption)
 			sc.Step(`^the browser sends "([^"]*)" as a streamed prompt$`, s.sendStreamed)
 			sc.Step(`^the stream carries the goal kickoff and the goal updates$`, s.streamCarriesGoal)
 			sc.Step(`^the goal route reports the goal complete after one continuation$`, s.completeAfterOne)

@@ -1698,7 +1698,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
-	stopReason, _, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd)
+	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd)
 	if err != nil {
 		state.TakeTurnStopNotice()
 		state.takeGoalCommandNotice()
@@ -1721,6 +1721,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// later batch cannot answer with an earlier command's notice and an
 	// erroring batch cannot leave one for the next prompt.
 	goalNotice := state.takeGoalCommandNotice()
+	interruption := run.interruption
 
 	// The ReAct loop reads the queue between its own steps, which is where a
 	// follow-up is meant to land. What it cannot catch is the last moment of
@@ -1743,7 +1744,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// raising the shared one.
 	var followUps, afterTurns int
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
-	for (stopReason == string(acp.StopReasonEndTurn) || stopReason == string(acp.StopReasonMaxTokens)) && turnCtx.Err() == nil {
+	for run.allowsQueue() && turnCtx.Err() == nil {
 		queued, more := state.TakeQueuedMessagesOrClose()
 		if !more {
 			break
@@ -1815,14 +1816,16 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
-		var goalHandled bool
-		stopReason, goalHandled, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd)
+		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd)
+		if run.interruption != nil {
+			interruption = run.interruption
+		}
 		state.ClearNextPromptQueued()
 		// The run ended before its prompt entered the conversation - a Stop that
 		// landed first, a hook that refused the text - and the check is the
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
-		unread := !goalHandled && state.MessagesRev() == rev
+		unread := !run.handledGoal && state.MessagesRev() == rev
 		if unread {
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
@@ -1861,7 +1864,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}
 
-	res := &acp.SessionPromptResult{StopReason: acp.StopReason(stopReason)}
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), GoalInterruption: interruption}
 	if goalNotice != "" {
 		res.SettingsNotice = goalNotice
 	}
@@ -1876,6 +1879,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (fork(stop-notice-transcript)), so it is handed to the caller only, not
 	// written to the UI log a second time.
 	res.StopNotice = state.TakeTurnStopNotice()
+	if res.StopNotice == "" && interruption != nil {
+		res.StopNotice = interruption.Reason
+	}
 	return res, nil
 }
 

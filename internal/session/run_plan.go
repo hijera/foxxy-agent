@@ -97,7 +97,7 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		return nil, err
 	}
 	MarkTurnRan(ctx)
-	stopReason, _, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{})
+	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			outcome = ActivityOutcomeCanceled
@@ -106,7 +106,13 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		}
 		return nil, err
 	}
-	return &acp.SessionPromptResult{StopReason: acp.StopReason(stopReason)}, nil
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), GoalInterruption: run.interruption}
+	if run.interruption != nil {
+		// The plan runner does not drain follow-ups in this admission.
+		run.interruption.CanContinueQueue = false
+		res.StopNotice = run.interruption.Reason
+	}
+	return res, nil
 }
 
 // RunPlanSlugFromPromptMeta reads foxxycode.dev/runPlanSlug from session/prompt _meta.

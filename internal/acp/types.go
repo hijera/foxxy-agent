@@ -253,6 +253,9 @@ type ImagePartRef struct {
 // SessionPromptResult is the response to session/prompt.
 type SessionPromptResult struct {
 	StopReason StopReason `json:"stopReason"`
+	// GoalInterruption reports a worker stop superseded while its goal was
+	// being checked. A later queued answer has its own StopReason.
+	GoalInterruption *GoalInterruption `json:"goalInterruption,omitempty"`
 
 	// StopNotice says, in words for the user, why a turn that ended with
 	// max_turns or max_tokens stopped before its answer (in-process callers
@@ -265,6 +268,14 @@ type SessionPromptResult struct {
 	// turn ran, and this is the answer (in-process callers only, never
 	// serialised; a client over the wire got it as an agent message chunk).
 	SettingsNotice string `json:"-"`
+}
+
+// GoalInterruption describes the interrupted step and the supervisor's queue
+// decision at that boundary.
+type GoalInterruption struct {
+	StopReason       StopReason `json:"stopReason"`
+	Reason           string     `json:"reason"`
+	CanContinueQueue bool       `json:"canContinueQueue"`
 }
 
 // StopReason describes why a prompt turn ended.
