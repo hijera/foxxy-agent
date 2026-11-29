@@ -10,6 +10,10 @@
 
 ## Unreleased — 2026-11-29
 
+**Upstream port tracker.** `UPSTREAM_SYNC.md` now holds the current checkpoint, the steps for the next port, and the rules for preserving FoxxyCode's differences from upstream. Detailed port reports and test results are in `docs/plans/upstream-sync-history.md`.
+
+## 0.3.60 — 2026-11-29
+
 **Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it. Other sessions can continue during shutdown.
 
 ## 0.3.59 — 2026-11-29
