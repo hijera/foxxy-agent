@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/plans"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -71,6 +72,50 @@ func TestRunPlanDoesNotSetTodo(t *testing.T) {
 	}
 	if state.GetMode() != string(session.ModeAgent) {
 		t.Fatalf("mode: %s", state.GetMode())
+	}
+}
+
+// The notice of how a plan run ended leaves with its result - the implicit
+// goal's "Supervisor stopped: ..." included - and cannot reach the metadata of
+// the next prompt.
+func TestRunPlanCarriesTheSupervisorStopNotice(t *testing.T) {
+	cfg := testConfig()
+	cfg.Supervisor.Enable = true
+	cfg.Supervisor.MaxContinuations = intp(0)
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, st *session.State, _ []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
+		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
+	}, slog.Default(), t.TempDir(), store)
+	mgr.SetGoalJudge(func(context.Context, *config.Config, *session.State, session.GoalCheckRequest) (session.GoalCheckResult, error) {
+		return session.GoalCheckResult{Verdict: session.GoalVerdictNotMet, Reason: "open"}, nil
+	})
+	ctx := context.Background()
+	created, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.SessionID
+	state := mgr.SessionByID(id)
+	dir, err := store.EnsureLayout(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plans.Write(dir, "run-me", plans.DefaultContent("run-me", "Run me")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := mgr.RunPlan(ctx, id, "run-me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StopReason != acp.StopReasonRefused {
+		t.Fatalf("StopReason = %q, want %q", res.StopReason, acp.StopReasonRefused)
+	}
+	if !strings.HasPrefix(res.StopNotice, "Supervisor stopped") {
+		t.Fatalf("StopNotice = %q, want the supervisor's stop notice", res.StopNotice)
+	}
+	if left := state.TakeTurnStopNotice(); left != "" {
+		t.Fatalf("the notice leaked past the plan run to the next prompt: %q", left)
 	}
 }
 

@@ -106,7 +106,12 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		}
 		return nil, err
 	}
-	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason)}
+	// The notice of any ending leaves with the result - the implicit goal's
+	// "Supervisor stopped: ..." included - so it cannot reach the metadata of
+	// the next prompt. This is the take the prompt path does at its own
+	// boundary (manager.go), and the reason of an interruption fills in when
+	// there is no notice to take.
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), StopNotice: state.TakeTurnStopNotice()}
 	if run.interruption != nil {
 		// The plan runner does not drain follow-ups in this admission, so the
 		// decision reported here is the plan's own: there is no queue to
@@ -115,7 +120,9 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		interruption := *run.interruption
 		interruption.CanContinueQueue = false
 		res.GoalInterruption = &interruption
-		res.StopNotice = interruption.Reason
+		if res.StopNotice == "" {
+			res.StopNotice = interruption.Reason
+		}
 	}
 	return res, nil
 }
