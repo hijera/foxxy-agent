@@ -5,6 +5,7 @@ package browser
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 
@@ -109,5 +110,41 @@ func TestLaunchRecordsTheChromeProcess(t *testing.T) {
 	}
 	if b.chromePID == os.Getpid() {
 		t.Fatal("chromePID is this process, not the browser")
+	}
+}
+
+// A session restart closes its browser and launches the next one on the same
+// profile directory with no pause in between. close asks Chrome to exit through
+// DevTools so the profile is written by the time it returns: a browser killed
+// mid-write leaves the directory held (Windows) or half-written, and the launch
+// that follows is what trips over it.
+func TestCloseLeavesTheProfileReadyForTheNextLaunch(t *testing.T) {
+	newTestManager(t)
+
+	profile := profileDirFor(t.TempDir())
+	first, err := launch(testBrowserConfig(), profile)
+	if err != nil {
+		t.Fatalf("first launch: %v", err)
+	}
+	if err := first.run(chromedp.Navigate("data:text/html,<title>closed</title>")); err != nil {
+		t.Fatalf("navigate before close: %v", err)
+	}
+
+	started := time.Now()
+	first.close()
+	if elapsed := time.Since(started); elapsed >= browserExitGrace {
+		t.Errorf("close() took %v: the graceful shutdown ran out its budget instead of finishing", elapsed)
+	}
+
+	// Straight away, with no pause: this is the sequence a session restart runs.
+	second, err := launch(testBrowserConfig(), profile)
+	if err != nil {
+		t.Fatalf("launch on the profile close() released: %v", err)
+	}
+	defer second.close()
+
+	var title string
+	if err := second.run(chromedp.Title(&title)); err != nil {
+		t.Fatalf("run in the reopened browser: %v", err)
 	}
 }

@@ -21,8 +21,6 @@ Use `/compact --reasoning` to choose the model's reasoning level for the current
 **Installing skills and plugins.**
 Install skill sources and marketplace plugins without a system Git installation or write access to the system temporary directory.
 
-## 0.3.58 — 2026-11-28
-
 **Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it.
 
 ## 0.3.58 — 2026-11-28

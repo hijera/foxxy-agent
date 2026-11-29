@@ -522,7 +522,8 @@ func (b *Browser) adoptBrowserWideState(stale *Browser) {
 	b.addPageLog("[browser] relaunched after the previous browser process exited; re-applied " + strings.Join(carried, ", "))
 }
 
-// browserExitGrace bounds how long close waits for Chrome's children to follow
+// browserExitGrace bounds both waits of close: how long a connected browser gets
+// to shut itself down through DevTools, and how long its children get to follow
 // it out. They go on their own within a few hundred milliseconds even on a busy
 // machine, so this is the point at which one of them is stuck rather than slow.
 const browserExitGrace = 5 * time.Second
