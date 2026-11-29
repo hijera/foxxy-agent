@@ -1731,8 +1731,9 @@ export function App() {
   const modeEditSeqRef = useRef(0);
   // A Mode pick this tab PATCHed to its session and the server has not answered
   // yet, per session. While one is in flight, no settings snapshot may move the
-  // Mode back over the pick: the write's answer mirrors through
-  // applySessionSettings and settles the chip and the version together.
+  // Mode back over the pick: the chip already holds the pick, and the write's
+  // answer settles through applySessionSettings the version every slower read
+  // is compared against.
   const modeWritesInFlightRef = useRef(new Map<string, number>());
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
@@ -3980,14 +3981,6 @@ export function App() {
     rebase?: boolean;
   };
 
-  /**
-   * Reads a session's transcript into its live window. A session opens on
-   * its newest page (and so does a fresh load: a rewind, a switch); every
-   * later read re-reads the live window it holds, from the same message, so
-   * the server list and the local one start together and the positional
-   * merges line up. Older pages never take part: they sit above the live
-   * window in `olderTranscript` (issue #338).
-   */
   /** Apply the settings carried by any messages read of the viewed session. */
   function mirrorSettingsRead(
     sid: string,
@@ -4045,6 +4038,14 @@ export function App() {
     }
   }
 
+  /**
+   * Reads a session's transcript into its live window. A session opens on
+   * its newest page (and so does a fresh load: a rewind, a switch); every
+   * later read re-reads the live window it holds, from the same message, so
+   * the server list and the local one start together and the positional
+   * merges line up. Older pages never take part: they sit above the live
+   * window in `olderTranscript` (issue #338).
+   */
   async function loadMessages(
     idOverride?: string,
     opts?: LoadMessagesOpts,
@@ -7046,7 +7047,8 @@ export function App() {
     setSettingsOverrides(snap.overrides);
     // A Mode pick of this tab is being written to the session right now: that
     // pick is the newest truth, and a snapshot that raced with the write would
-    // silently undo it (the write's answer settles the chip in its own turn).
+    // silently undo it (the chip already holds the pick; the write's answer
+    // settles the version a slower read is compared against).
     if (snap.mode && !modeWritesInFlightRef.current.get(snap.sessionId)) {
       setMode(snap.mode);
     }
