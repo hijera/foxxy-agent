@@ -413,17 +413,49 @@ func TestServerStopReasonAndCancelledMetaWin(t *testing.T) {
 }
 
 func TestGoalInterruptionIsIndependentOfTheQueuedAnswer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("event: foxxycode_meta\ndata: {\"metadata\":{\"stop_reason\":\"end_turn\",\"goal_interruption_stop_reason\":\"max_turns\",\"goal_interruption_reason\":\"Stopped after 3 steps.\",\"goal_interruption_queue_allowed\":\"true\"}}\n\ndata: [DONE]\n\n"))
-	}))
-	defer srv.Close()
-	res, err := promptOnce(t, srv, &collectSender{})
-	if err != nil || res.StopReason != acp.StopReasonEndTurn {
-		t.Fatalf("result = %+v, err = %v", res, err)
-	}
-	if got := res.GoalInterruption; got == nil || got.StopReason != acp.StopReasonMaxTurns || got.Reason != "Stopped after 3 steps." || !got.CanContinueQueue {
-		t.Fatalf("interruption = %+v", got)
+	for _, tc := range []struct {
+		name             string
+		interrupted      string
+		stop             acp.StopReason
+		reason           string
+		canContinueQueue bool
+	}{
+		{
+			name:             "queue allowed",
+			interrupted:      `"goal_interruption_stop_reason":"max_turns","goal_interruption_reason":"Stopped after 3 steps.","goal_interruption_queue_allowed":"true"`,
+			stop:             acp.StopReasonMaxTurns,
+			reason:           "Stopped after 3 steps.",
+			canContinueQueue: true,
+		},
+		{
+			name:             "queue forbidden",
+			interrupted:      `"goal_interruption_stop_reason":"max_turns","goal_interruption_reason":"Stopped after 3 steps.","goal_interruption_queue_allowed":"false"`,
+			stop:             acp.StopReasonMaxTurns,
+			reason:           "Stopped after 3 steps.",
+			canContinueQueue: false,
+		},
+		{
+			name:             "without a reason",
+			interrupted:      `"goal_interruption_stop_reason":"max_turns","goal_interruption_queue_allowed":"true"`,
+			stop:             acp.StopReasonMaxTurns,
+			canContinueQueue: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "event: foxxycode_meta\ndata: {\"metadata\":{\"stop_reason\":\"end_turn\",%s}}\n\ndata: [DONE]\n\n", tc.interrupted)
+			}))
+			defer srv.Close()
+			res, err := promptOnce(t, srv, &collectSender{})
+			if err != nil || res.StopReason != acp.StopReasonEndTurn {
+				t.Fatalf("result = %+v, err = %v", res, err)
+			}
+			got := res.GoalInterruption
+			if got == nil || got.StopReason != tc.stop || got.Reason != tc.reason || got.CanContinueQueue != tc.canContinueQueue {
+				t.Fatalf("interruption = %+v, want stop %q, reason %q, queue allowed %t", got, tc.stop, tc.reason, tc.canContinueQueue)
+			}
+		})
 	}
 }
 

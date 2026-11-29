@@ -1734,6 +1734,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// An ordinary answer or an output cap can continue either queue mode:
 	// unread steering is answered before any deferred prompt. Other endings
 	// (Stop, the step cap, a refusal or an error) leave deferred work waiting.
+	// The exception is a goal turn the supervisor cut while its check was
+	// superseded: the reported GoalInterruption carries the queue decision,
+	// and when it allows the queue, the deferred prompts run after it - the
+	// reason it was cut rides in the interruption, not in the stop reason.
 	// The run count is
 	// bounded for the same reason the ReAct loop is: each continuation is a
 	// fresh Agent.Run with its own budget, so without a cap one admission

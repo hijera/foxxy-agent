@@ -348,7 +348,7 @@ func (t *turnStream) onFrame(f sseFrame) error {
 			if meta.Metadata.StopNotice != "" {
 				t.stopNotice = meta.Metadata.StopNotice
 			}
-			if meta.Metadata.GoalInterruptedReason != "" {
+			if meta.Metadata.GoalInterruptedStop != "" || meta.Metadata.GoalInterruptedReason != "" {
 				t.goalInterruption = &acp.GoalInterruption{
 					StopReason:       meta.Metadata.GoalInterruptedStop,
 					Reason:           meta.Metadata.GoalInterruptedReason,
