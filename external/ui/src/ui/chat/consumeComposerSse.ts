@@ -257,13 +257,72 @@ export async function consumeComposerSseReader(
   } = p;
 
       // Chronological transcript model: tool_call rows are appended in arrival
-      // order, and the assistant bubble "rotates" — once a tool lands after the
-      // bubble has text, the next delta starts a fresh bubble below that row.
+      // order, and the assistant bubble "rotates" — once a tool call, a wake
+      // row or a queued user row lands after the bubble has text, the next
+      // delta starts a fresh bubble below that row.
       // Reasoning stays attached to the answer it belongs to instead of splitting
       // the answer's text around a late reasoning delta.
       let currentAssistantId = assistantId;
       let currentAssistantHasContent = false;
       let pendingBubbleRotation = false;
+
+      /**
+       * Rows that close the bubble they land after: a tool call, a wake, a
+       * queued follow-up. Everything else — reasoning, a plan card pinned to
+       * the turn's end — is filed under the bubble it belongs to.
+       */
+      const rowRotatesAssistantBubble = (type: TranscriptItem["type"]) =>
+        type === "tool_call" ||
+        type === "user_message" ||
+        type === "background_wake";
+
+      /**
+       * The bubble of a turn this stream resumed — a mid-turn reconnect, a
+       * reloaded page — already stands in the transcript, under the id the
+       * previous reader gave it. It is adopted before the next delta decides
+       * where to land, or the answer splits around the late reasoning row the
+       * way a second bubble always splits it, and only the transcript reload
+       * that merges the persisted message repairs it. Once only: a bubble this
+       * reader rotated away from must not be re-adopted just because the new
+       * one has not been created yet. applyStreamItems runs its fn synchronously
+       * (App.applyStreamItemsForSession), so the state taken here is in effect
+       * for the calls that follow.
+       */
+      let resumeAdopted = false;
+      const adoptResumedAssistant = (prev: TranscriptItem[]): TranscriptItem[] => {
+        if (resumeAdopted) return prev;
+        resumeAdopted = true;
+        if (
+          prev.some(
+            (it) => it.type === "assistant_message" && it.id === currentAssistantId,
+          )
+        ) {
+          return prev;
+        }
+        // The open bubble of the turn still running: the last assistant row
+        // below the last row that opens a turn (a user message or a wake).
+        let turnStart = -1;
+        for (let i = prev.length - 1; i >= 0; i--) {
+          const t = prev[i]?.type;
+          if (t === "user_message" || t === "background_wake") {
+            turnStart = i;
+            break;
+          }
+        }
+        for (let i = prev.length - 1; i > turnStart; i--) {
+          const it = prev[i];
+          if (!it || it.type !== "assistant_message") continue;
+          currentAssistantId = it.id;
+          currentAssistantHasContent = it.content.length > 0;
+          // Rows landed after the bubble while no reader was watching; the
+          // next text starts below them, as it would have live.
+          pendingBubbleRotation =
+            currentAssistantHasContent &&
+            prev.slice(i + 1).some((r) => rowRotatesAssistantBubble(r.type));
+          return prev;
+        }
+        return prev;
+      };
 
       const toolQueue: Array<
         Partial<Extract<TranscriptItem, { type: "tool_call" }>> & {
@@ -448,6 +507,8 @@ export async function consumeComposerSseReader(
       const appendAssistantContent = (c: string) => {
         // Land any queued tool rows first so they keep their arrival position.
         if (toolQueue.length > 0) flushToolQueue();
+        // Before the landing decisions below read the bubble state.
+        if (!resumeAdopted) applyStreamItems(adoptResumedAssistant);
         if (
           !/\S/.test(c) &&
           (pendingBubbleRotation || !currentAssistantHasContent)
@@ -490,6 +551,8 @@ export async function consumeComposerSseReader(
         // Queued tool rows came first in the stream; they land before a new
         // reasoning row does, not after it.
         flushToolQueue();
+        // Before the insert below reads the bubble state.
+        if (!resumeAdopted) applyStreamItems(adoptResumedAssistant);
         applyStreamItems((prev) => {
           const known = prev.some(
             (it) => it.type === "thinking" && it.id === id,
@@ -560,6 +623,447 @@ export async function consumeComposerSseReader(
       let lastEventId = "";
       let desynced = false;
       let streamHalted = false;
+      /**
+       * One frame of the stream, whether it came out of a read or was left
+       * in the tail buffer without its blank line - the shape a reconnect
+       * replay leaves behind. One handler for both loops: the tail used to
+       * hold a shorter copy of the dispatch and silently dropped every event
+       * type it had no branch for (usage_update, token_usage, compaction,
+       * llm_retry, mcp_phase, turn_progress, provider_usage, ...).
+       */
+      const handleStreamFrame = async (
+        ev: ReturnType<typeof parseSSEBlocks>[number],
+      ): Promise<"continue" | "break"> => {
+        frameAt =
+          typeof ev.ageMs === "number" ? Date.now() - ev.ageMs : null;
+        if (ev.id) {
+          lastEventId = ev.id;
+        }
+        if (ev.data === "[DONE]") {
+          sawDone = true;
+          return "break";
+        }
+
+        // The relay trimmed frames this client never received, so what follows would
+        // render with a hole in it. Reporting it lets the caller reload the transcript.
+        if (ev.event === "desync") {
+          desynced = true;
+          return "continue";
+        }
+
+        // A failed turn - and the relay's "there is nothing to watch" answer -
+        // arrives as a NAMED error event, so it never reaches the unnamed-data
+        // branch below. Left unhandled, the reader just keeps looping.
+        if (ev.event === "error") {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(ev.data);
+          } catch {
+            return "continue";
+          }
+          streamErrorMessage =
+            namedErrorEventMessage(parsed) ?? t("app.requestFailed");
+          streamErrorCode = openAIStreamErrorCode(parsed);
+          streamHalted = true;
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          return "break";
+        }
+
+        if (!ev.event) {
+          let delta: unknown;
+          try {
+            delta = JSON.parse(ev.data);
+          } catch {
+            return "continue";
+          }
+          const sseErr = openAIStreamErrorMessage(delta);
+          if (sseErr) {
+            streamErrorMessage = sseErr;
+            streamErrorCode = openAIStreamErrorCode(delta);
+            streamHalted = true;
+            try {
+              await reader.cancel();
+            } catch {
+              // ignore
+            }
+            return "break";
+          }
+          const d = delta as {
+            choices?: Array<{
+              delta?: { content?: unknown; reasoning_content?: unknown };
+            }>;
+          };
+          try {
+            const contentDelta = d.choices?.[0]?.delta?.content;
+            const c = typeof contentDelta === "string" ? contentDelta : "";
+            const rRaw = d.choices?.[0]?.delta?.reasoning_content || "";
+            const r = typeof rRaw === "string" ? rRaw : "";
+            if (r) {
+              appendThinking(r);
+            }
+            if (c) {
+              if (/\S/.test(c)) {
+                finishThinking();
+              }
+              appendAssistantContent(c);
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "token_usage") {
+          try {
+            const u = JSON.parse(ev.data) as TokenUsage;
+            const merged: TokenUsage = {
+              inputTokens:
+                tokenBaselineRef.current.input + (u.inputTokens || 0),
+              outputTokens:
+                tokenBaselineRef.current.output + (u.outputTokens || 0),
+              totalTokens:
+                tokenBaselineRef.current.total + (u.totalTokens || 0),
+            };
+            setTokenUsage(merged);
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "foxxycode_meta") {
+          try {
+            const raw = JSON.parse(ev.data) as {
+              metadata?: { settings_only?: unknown };
+            };
+            if (String(raw.metadata?.settings_only) === "true") {
+              onSettingsOnly?.();
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "turn_progress") {
+          try {
+            const progress = turnProgressFromFrame(
+              JSON.parse(ev.data),
+              ev.ageMs,
+              Date.now(),
+            );
+            if (progress) {
+              onTurnProgress?.(progress);
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "usage_update") {
+          try {
+            const raw = JSON.parse(ev.data) as ContextUsageUpdate;
+            const used = Number(raw.used);
+            const size = Number(raw.size);
+            if (
+              Number.isFinite(used) &&
+              used >= 0 &&
+              Number.isFinite(size) &&
+              size > 0
+            ) {
+              setContextUsage({ used, size });
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "mode") {
+          const modeId = sessionModeFromEvent(ev.data);
+          if (modeId) {
+            onModeChanged?.(modeId);
+          }
+          return "continue";
+        }
+
+        if (ev.event === "mcp_phase") {
+          try {
+            const payload = JSON.parse(ev.data) as { phase?: string };
+            onMcpConnecting?.(payload.phase === "connecting");
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "llm_retry") {
+          try {
+            const payload = JSON.parse(ev.data) as { phase?: string };
+            // "waiting" is a pause before replaying a call that delivered
+            // nothing; "continuing" is a turn parked behind a half-written
+            // answer. Both mean nothing is arriving, which is what the status
+            // line reports - and the second is the one the operator sees most,
+            // because the bubble stays on screen through it.
+            //
+            // Only "resumed" takes the label away. "retrying" says the next
+            // attempt went out, not that anything came back, and an attempt can
+            // hang for its whole request timeout - clearing on it made the label
+            // blink out while the turn was still parked.
+            if (payload.phase === "resumed") {
+              onLlmRetrying?.(false);
+            } else if (
+              payload.phase === "waiting" ||
+              payload.phase === "continuing"
+            ) {
+              onLlmRetrying?.(true);
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "provider_usage") {
+          // Reserved on this stream today (the events stream carries the
+          // snapshot between turns); a frame that does arrive is applied.
+          try {
+            const raw = JSON.parse(ev.data) as ProviderUsage;
+            if (raw && typeof raw.provider === "string") {
+              onProviderUsage?.(raw);
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "compaction") {
+          try {
+            const payload = JSON.parse(ev.data) as Record<string, unknown>;
+            onCompaction?.(payload);
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "plan") {
+          const slug = designPlanSlugFromEvent(ev.data);
+          if (slug) {
+            onDesignPlan?.(slug);
+          }
+          return "continue";
+        }
+
+        // A turn nobody typed opens with the wake: an item that shows
+        // nothing but opens the turn where the user's message would stand,
+        // before anything the turn says.
+        if (ev.event === "background_wake") {
+          const wake = backgroundWakeItem(ev.data, newId("wake"));
+          if (wake) {
+            applyStreamItems((prev) => [...prev, wake]);
+            markRowAppendedAfterAssistant();
+          }
+          return "continue";
+        }
+
+        // A queued follow-up the agent has just read enters the conversation
+        // here, where it was read - not at the end, where a transcript reload
+        // would otherwise be the first place it appears.
+        if (ev.event === "user_message") {
+          const item = queuedUserMessageItem(ev.data, newId("u"), new Date().toISOString());
+          if (item) {
+            appendQueuedUserMessage(item);
+          }
+          return "continue";
+        }
+
+        if (ev.event === "session_settings") {
+          const parsed = sessionSettingsEventOf(ev.data);
+          if (parsed) {
+            onSessionSettings?.(parsed);
+          }
+          return "continue";
+        }
+
+        if (ev.event === "message_queue") {
+          try {
+            const raw = JSON.parse(ev.data) as {
+              messages?: unknown;
+              version?: unknown;
+            };
+            const rows = Array.isArray(raw.messages) ? raw.messages : [];
+            onMessageQueue?.({
+              messages: rows
+                .map((r) => r as QueuedMessageEvt)
+                .filter(
+                  (r) =>
+                    r && typeof r.id === "string" && typeof r.text === "string",
+                ),
+              version: typeof raw.version === "number" ? raw.version : 0,
+            });
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "memory_run") {
+          try {
+            const raw = JSON.parse(ev.data) as MemoryRunEvt;
+            applyStreamItems((prev) =>
+              applyMemoryRunToItems(prev, {
+                status: String(raw.status || ""),
+                ...(raw.taskId ? { taskId: String(raw.taskId) } : {}),
+                ...(raw.childSessionId
+                  ? { childSessionId: String(raw.childSessionId) }
+                  : {}),
+                ...(raw.taskStatus
+                  ? { taskStatus: String(raw.taskStatus) }
+                  : {}),
+                ...(typeof raw.durationMs === "number"
+                  ? { durationMs: raw.durationMs }
+                  : {}),
+                ...(typeof raw.delivered === "boolean"
+                  ? { delivered: raw.delivered }
+                  : {}),
+                ...(raw.reason ? { reason: String(raw.reason) } : {}),
+              }),
+            );
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+        if (ev.event === "permission") {
+          try {
+            // tool_call rows are batched to the next animation frame. A
+            // permission event for that tool can arrive in the same SSE
+            // chunk, so publish the queued tool first and give the prompt a
+            // real transcript anchor.
+            flushToolQueue();
+            const raw = JSON.parse(ev.data) as Record<string, unknown>;
+            onPermission?.(raw);
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "question") {
+          try {
+            flushToolQueue();
+            const raw = JSON.parse(ev.data) as Record<string, unknown>;
+            onQuestion?.(raw);
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "tool_call") {
+          try {
+            finishThinking();
+            // New action row: later assistant text starts a new bubble below it.
+            markRowAppendedAfterAssistant();
+            const t = JSON.parse(ev.data) as ToolCallUpdate;
+            const now = eventNow();
+            const patch: Partial<
+              Extract<TranscriptItem, { type: "tool_call" }>
+            > & { toolCallId: string } = {
+              toolCallId: t.toolCallId,
+              status: (t.status as any) || "pending",
+              startedAtMs: now,
+            };
+            if (t.title !== undefined) patch.title = t.title;
+            if (t.kind !== undefined) patch.kind = t.kind;
+            toolQueue.push(patch);
+            scheduleToolFlush();
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+
+        if (ev.event === "tool_call_update") {
+          try {
+            const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
+            const status = (u.status as any) || "in_progress";
+            const text0 = u.content?.[0]?.content?.text || "";
+            const now = eventNow();
+            if (status === "in_progress" && text0) {
+              // Streamed arguments. The row's start stays the tool_call
+              // frame's: an update that carried startedAtMs would slide the
+              // clock on every args frame and on every replay of one.
+              toolQueue.push({
+                toolCallId: u.toolCallId,
+                status,
+                argsText: text0,
+              });
+              scheduleToolFlush();
+            } else if (
+              (status === "completed" ||
+                status === "failed" ||
+                status === "cancelled") &&
+              text0
+            ) {
+              const trunc = toolSseShowsTruncatedPreview(u);
+              const todoPlan = todoPlanFromToolStatus(u);
+              const images = imagesFromToolStatus(u);
+              const artifacts = artifactsFromToolStatus(u);
+              toolQueue.push({
+                toolCallId: u.toolCallId,
+                status,
+                resultText: text0,
+                finishedAtMs: now,
+                ...(trunc ? { resultWasTruncated: true as const } : {}),
+                ...(todoPlan !== undefined ? { todoPlan } : {}),
+                ...(images !== undefined ? { images } : {}),
+                ...(artifacts !== undefined ? { artifacts } : {}),
+              });
+              scheduleToolFlush();
+            } else {
+              if (
+                status === "completed" ||
+                status === "failed" ||
+                status === "cancelled"
+              ) {
+                const images = imagesFromToolStatus(u);
+                const artifacts = artifactsFromToolStatus(u);
+                toolQueue.push({
+                  toolCallId: u.toolCallId,
+                  status,
+                  finishedAtMs: now,
+                  ...(images !== undefined ? { images } : {}),
+                  ...(artifacts !== undefined ? { artifacts } : {}),
+                });
+              } else {
+                // Any other update - a "pending" progress ping (streamed file
+                // arguments carry _meta.foxxycode.toolInputProgress, throttled
+                // to 5Hz) or a bare status change - carries no start either:
+                // only the tool_call frame dates the row, or the clock slides
+                // on every frame, including one a reconnect replays.
+                toolQueue.push({
+                  toolCallId: u.toolCallId,
+                  status,
+                });
+              }
+              scheduleToolFlush();
+            }
+          } catch {
+            // ignore
+          }
+          return "continue";
+        }
+        return "continue";
+      };
+
       while (true) {
         const step = await reader.read();
         if (step.done) {
@@ -570,436 +1074,7 @@ export async function consumeComposerSseReader(
           carry,
         );
         for (const ev of events) {
-          frameAt =
-            typeof ev.ageMs === "number" ? Date.now() - ev.ageMs : null;
-          if (ev.id) {
-            lastEventId = ev.id;
-          }
-          if (ev.data === "[DONE]") {
-            sawDone = true;
-            break;
-          }
-
-          // The relay trimmed frames this client never received, so what follows would
-          // render with a hole in it. Reporting it lets the caller reload the transcript.
-          if (ev.event === "desync") {
-            desynced = true;
-            continue;
-          }
-
-          // A failed turn - and the relay's "there is nothing to watch" answer -
-          // arrives as a NAMED error event, so it never reaches the unnamed-data
-          // branch below. Left unhandled, the reader just keeps looping.
-          if (ev.event === "error") {
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(ev.data);
-            } catch {
-              continue;
-            }
-            streamErrorMessage =
-              namedErrorEventMessage(parsed) ?? t("app.requestFailed");
-            streamErrorCode = openAIStreamErrorCode(parsed);
-            streamHalted = true;
-            try {
-              await reader.cancel();
-            } catch {
-              // ignore
-            }
-            break;
-          }
-
-          if (!ev.event) {
-            let delta: unknown;
-            try {
-              delta = JSON.parse(ev.data);
-            } catch {
-              continue;
-            }
-            const sseErr = openAIStreamErrorMessage(delta);
-            if (sseErr) {
-              streamErrorMessage = sseErr;
-              streamErrorCode = openAIStreamErrorCode(delta);
-              streamHalted = true;
-              try {
-                await reader.cancel();
-              } catch {
-                // ignore
-              }
-              break;
-            }
-            const d = delta as {
-              choices?: Array<{
-                delta?: { content?: unknown; reasoning_content?: unknown };
-              }>;
-            };
-            try {
-              const contentDelta = d.choices?.[0]?.delta?.content;
-              const c = typeof contentDelta === "string" ? contentDelta : "";
-              const rRaw = d.choices?.[0]?.delta?.reasoning_content || "";
-              const r = typeof rRaw === "string" ? rRaw : "";
-              if (r) {
-                appendThinking(r);
-              }
-              if (c) {
-                if (/\S/.test(c)) {
-                  finishThinking();
-                }
-                appendAssistantContent(c);
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "token_usage") {
-            try {
-              const u = JSON.parse(ev.data) as TokenUsage;
-              const merged: TokenUsage = {
-                inputTokens:
-                  tokenBaselineRef.current.input + (u.inputTokens || 0),
-                outputTokens:
-                  tokenBaselineRef.current.output + (u.outputTokens || 0),
-                totalTokens:
-                  tokenBaselineRef.current.total + (u.totalTokens || 0),
-              };
-              setTokenUsage(merged);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "foxxycode_meta") {
-            try {
-              const raw = JSON.parse(ev.data) as {
-                metadata?: { settings_only?: unknown };
-              };
-              if (String(raw.metadata?.settings_only) === "true") {
-                onSettingsOnly?.();
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "turn_progress") {
-            try {
-              const progress = turnProgressFromFrame(
-                JSON.parse(ev.data),
-                ev.ageMs,
-                Date.now(),
-              );
-              if (progress) {
-                onTurnProgress?.(progress);
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "usage_update") {
-            try {
-              const raw = JSON.parse(ev.data) as ContextUsageUpdate;
-              const used = Number(raw.used);
-              const size = Number(raw.size);
-              if (
-                Number.isFinite(used) &&
-                used >= 0 &&
-                Number.isFinite(size) &&
-                size > 0
-              ) {
-                setContextUsage({ used, size });
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "mode") {
-            const modeId = sessionModeFromEvent(ev.data);
-            if (modeId) {
-              onModeChanged?.(modeId);
-            }
-            continue;
-          }
-
-          if (ev.event === "mcp_phase") {
-            try {
-              const payload = JSON.parse(ev.data) as { phase?: string };
-              onMcpConnecting?.(payload.phase === "connecting");
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "llm_retry") {
-            try {
-              const payload = JSON.parse(ev.data) as { phase?: string };
-              // "waiting" is a pause before replaying a call that delivered
-              // nothing; "continuing" is a turn parked behind a half-written
-              // answer. Both mean nothing is arriving, which is what the status
-              // line reports - and the second is the one the operator sees most,
-              // because the bubble stays on screen through it.
-              //
-              // Only "resumed" takes the label away. "retrying" says the next
-              // attempt went out, not that anything came back, and an attempt can
-              // hang for its whole request timeout - clearing on it made the label
-              // blink out while the turn was still parked.
-              if (payload.phase === "resumed") {
-                onLlmRetrying?.(false);
-              } else if (
-                payload.phase === "waiting" ||
-                payload.phase === "continuing"
-              ) {
-                onLlmRetrying?.(true);
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "provider_usage") {
-            // Reserved on this stream today (the events stream carries the
-            // snapshot between turns); a frame that does arrive is applied.
-            try {
-              const raw = JSON.parse(ev.data) as ProviderUsage;
-              if (raw && typeof raw.provider === "string") {
-                onProviderUsage?.(raw);
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "compaction") {
-            try {
-              const payload = JSON.parse(ev.data) as Record<string, unknown>;
-              onCompaction?.(payload);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "plan") {
-            const slug = designPlanSlugFromEvent(ev.data);
-            if (slug) {
-              onDesignPlan?.(slug);
-            }
-            continue;
-          }
-
-          // A turn nobody typed opens with the wake: an item that shows
-          // nothing but opens the turn where the user's message would stand,
-          // before anything the turn says.
-          if (ev.event === "background_wake") {
-            const wake = backgroundWakeItem(ev.data, newId("wake"));
-            if (wake) {
-              applyStreamItems((prev) => [...prev, wake]);
-              markRowAppendedAfterAssistant();
-            }
-            continue;
-          }
-
-          // A queued follow-up the agent has just read enters the conversation
-          // here, where it was read - not at the end, where a transcript reload
-          // would otherwise be the first place it appears.
-          if (ev.event === "user_message") {
-            const item = queuedUserMessageItem(ev.data, newId("u"), new Date().toISOString());
-            if (item) {
-              appendQueuedUserMessage(item);
-            }
-            continue;
-          }
-
-          if (ev.event === "session_settings") {
-            const parsed = sessionSettingsEventOf(ev.data);
-            if (parsed) {
-              onSessionSettings?.(parsed);
-            }
-            continue;
-          }
-
-          if (ev.event === "message_queue") {
-            try {
-              const raw = JSON.parse(ev.data) as {
-                messages?: unknown;
-                version?: unknown;
-              };
-              const rows = Array.isArray(raw.messages) ? raw.messages : [];
-              onMessageQueue?.({
-                messages: rows
-                  .map((r) => r as QueuedMessageEvt)
-                  .filter(
-                    (r) =>
-                      r && typeof r.id === "string" && typeof r.text === "string",
-                  ),
-                version: typeof raw.version === "number" ? raw.version : 0,
-              });
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "memory_run") {
-            try {
-              const raw = JSON.parse(ev.data) as MemoryRunEvt;
-              applyStreamItems((prev) =>
-                applyMemoryRunToItems(prev, {
-                  status: String(raw.status || ""),
-                  ...(raw.taskId ? { taskId: String(raw.taskId) } : {}),
-                  ...(raw.childSessionId
-                    ? { childSessionId: String(raw.childSessionId) }
-                    : {}),
-                  ...(raw.taskStatus
-                    ? { taskStatus: String(raw.taskStatus) }
-                    : {}),
-                  ...(typeof raw.durationMs === "number"
-                    ? { durationMs: raw.durationMs }
-                    : {}),
-                  ...(typeof raw.delivered === "boolean"
-                    ? { delivered: raw.delivered }
-                    : {}),
-                  ...(raw.reason ? { reason: String(raw.reason) } : {}),
-                }),
-              );
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          if (ev.event === "permission") {
-            try {
-              // tool_call rows are batched to the next animation frame. A
-              // permission event for that tool can arrive in the same SSE
-              // chunk, so publish the queued tool first and give the prompt a
-              // real transcript anchor.
-              flushToolQueue();
-              const raw = JSON.parse(ev.data) as Record<string, unknown>;
-              onPermission?.(raw);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "question") {
-            try {
-              flushToolQueue();
-              const raw = JSON.parse(ev.data) as Record<string, unknown>;
-              onQuestion?.(raw);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "tool_call") {
-            try {
-              finishThinking();
-              // New action row: later assistant text starts a new bubble below it.
-              markRowAppendedAfterAssistant();
-              const t = JSON.parse(ev.data) as ToolCallUpdate;
-              const now = eventNow();
-              const patch: Partial<
-                Extract<TranscriptItem, { type: "tool_call" }>
-              > & { toolCallId: string } = {
-                toolCallId: t.toolCallId,
-                status: (t.status as any) || "pending",
-                startedAtMs: now,
-              };
-              if (t.title !== undefined) patch.title = t.title;
-              if (t.kind !== undefined) patch.kind = t.kind;
-              toolQueue.push(patch);
-              scheduleToolFlush();
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "tool_call_update") {
-            try {
-              const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
-              const status = (u.status as any) || "in_progress";
-              const text0 = u.content?.[0]?.content?.text || "";
-              const now = eventNow();
-              if (status === "in_progress" && text0) {
-                toolQueue.push({
-                  toolCallId: u.toolCallId,
-                  status,
-                  argsText: text0,
-                  startedAtMs: now,
-                });
-                scheduleToolFlush();
-              } else if (
-                (status === "completed" ||
-                  status === "failed" ||
-                  status === "cancelled") &&
-                text0
-              ) {
-                const trunc = toolSseShowsTruncatedPreview(u);
-                const todoPlan = todoPlanFromToolStatus(u);
-                const images = imagesFromToolStatus(u);
-                const artifacts = artifactsFromToolStatus(u);
-                toolQueue.push({
-                  toolCallId: u.toolCallId,
-                  status,
-                  resultText: text0,
-                  finishedAtMs: now,
-                  ...(trunc ? { resultWasTruncated: true as const } : {}),
-                  ...(todoPlan !== undefined ? { todoPlan } : {}),
-                  ...(images !== undefined ? { images } : {}),
-                  ...(artifacts !== undefined ? { artifacts } : {}),
-                });
-                scheduleToolFlush();
-              } else {
-                if (
-                  status === "completed" ||
-                  status === "failed" ||
-                  status === "cancelled"
-                ) {
-                  const images = imagesFromToolStatus(u);
-                  const artifacts = artifactsFromToolStatus(u);
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                    finishedAtMs: now,
-                    ...(images !== undefined ? { images } : {}),
-                    ...(artifacts !== undefined ? { artifacts } : {}),
-                  });
-                } else if (status === "pending") {
-                  // A pending update is a progress ping (streamed file
-                  // arguments carry _meta.foxxycode.toolInputProgress), not a
-                  // state change: throttled to 5Hz, it must not reset the
-                  // row's startedAtMs on every frame.
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                  });
-                } else {
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                    startedAtMs: now,
-                  });
-                }
-                scheduleToolFlush();
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
+          if ((await handleStreamFrame(ev)) === "break") break;
         }
         if (streamHalted) {
           break;
@@ -1020,279 +1095,7 @@ export async function consumeComposerSseReader(
       if (carry.buf.trim()) {
         const tailEvents = parseSSEBlocks("\n\n", carry);
         for (const ev of tailEvents) {
-          frameAt =
-            typeof ev.ageMs === "number" ? Date.now() - ev.ageMs : null;
-          if (ev.id) {
-            lastEventId = ev.id;
-          }
-          if (ev.data === "[DONE]") {
-            sawDone = true;
-            break;
-          }
-          if (ev.event === "desync") {
-            desynced = true;
-            continue;
-          }
-          if (ev.event === "error") {
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(ev.data);
-            } catch {
-              continue;
-            }
-            streamErrorMessage =
-              namedErrorEventMessage(parsed) ?? t("app.requestFailed");
-            streamErrorCode = openAIStreamErrorCode(parsed);
-            break;
-          }
-          if (!ev.event) {
-            let delta: unknown;
-            try {
-              delta = JSON.parse(ev.data);
-            } catch {
-              continue;
-            }
-            const sseErr = openAIStreamErrorMessage(delta);
-            if (sseErr) {
-              streamErrorMessage = sseErr;
-              streamErrorCode = openAIStreamErrorCode(delta);
-              break;
-            }
-            const d = delta as {
-              choices?: Array<{
-                delta?: { content?: unknown; reasoning_content?: unknown };
-              }>;
-            };
-            try {
-              const contentDelta = d.choices?.[0]?.delta?.content;
-              const c = typeof contentDelta === "string" ? contentDelta : "";
-              const rRaw = d.choices?.[0]?.delta?.reasoning_content || "";
-              const r = typeof rRaw === "string" ? rRaw : "";
-              if (r) {
-                appendThinking(r);
-              }
-              if (c) {
-                if (/\S/.test(c)) {
-                  finishThinking();
-                }
-                appendAssistantContent(c);
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          // A turn nobody typed opens with the wake: an item that shows
-          // nothing but opens the turn where the user's message would stand,
-          // before anything the turn says.
-          if (ev.event === "background_wake") {
-            const wake = backgroundWakeItem(ev.data, newId("wake"));
-            if (wake) {
-              applyStreamItems((prev) => [...prev, wake]);
-              markRowAppendedAfterAssistant();
-            }
-            continue;
-          }
-
-          // A queued follow-up the agent has just read enters the conversation
-          // here, where it was read - not at the end, where a transcript reload
-          // would otherwise be the first place it appears.
-          if (ev.event === "user_message") {
-            const item = queuedUserMessageItem(ev.data, newId("u"), new Date().toISOString());
-            if (item) {
-              appendQueuedUserMessage(item);
-            }
-            continue;
-          }
-
-          if (ev.event === "session_settings") {
-            const parsed = sessionSettingsEventOf(ev.data);
-            if (parsed) {
-              onSessionSettings?.(parsed);
-            }
-            continue;
-          }
-
-          if (ev.event === "message_queue") {
-            try {
-              const raw = JSON.parse(ev.data) as {
-                messages?: unknown;
-                version?: unknown;
-              };
-              const rows = Array.isArray(raw.messages) ? raw.messages : [];
-              onMessageQueue?.({
-                messages: rows
-                  .map((r) => r as QueuedMessageEvt)
-                  .filter(
-                    (r) =>
-                      r && typeof r.id === "string" && typeof r.text === "string",
-                  ),
-                version: typeof raw.version === "number" ? raw.version : 0,
-              });
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-
-          if (ev.event === "memory_run") {
-            try {
-              const raw = JSON.parse(ev.data) as MemoryRunEvt;
-              applyStreamItems((prev) =>
-                applyMemoryRunToItems(prev, {
-                  status: String(raw.status || ""),
-                  ...(raw.taskId ? { taskId: String(raw.taskId) } : {}),
-                  ...(raw.childSessionId
-                    ? { childSessionId: String(raw.childSessionId) }
-                    : {}),
-                  ...(raw.taskStatus
-                    ? { taskStatus: String(raw.taskStatus) }
-                    : {}),
-                  ...(typeof raw.durationMs === "number"
-                    ? { durationMs: raw.durationMs }
-                    : {}),
-                  ...(typeof raw.delivered === "boolean"
-                    ? { delivered: raw.delivered }
-                    : {}),
-                  ...(raw.reason ? { reason: String(raw.reason) } : {}),
-                }),
-              );
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          if (ev.event === "plan") {
-            const slug = designPlanSlugFromEvent(ev.data);
-            if (slug) {
-              onDesignPlan?.(slug);
-            }
-            continue;
-          }
-          if (ev.event === "mode") {
-            const modeId = sessionModeFromEvent(ev.data);
-            if (modeId) {
-              onModeChanged?.(modeId);
-            }
-            continue;
-          }
-          if (ev.event === "permission") {
-            try {
-              flushToolQueue();
-              const raw = JSON.parse(ev.data) as Record<string, unknown>;
-              onPermission?.(raw);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          if (ev.event === "question") {
-            try {
-              flushToolQueue();
-              const raw = JSON.parse(ev.data) as Record<string, unknown>;
-              onQuestion?.(raw);
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          if (ev.event === "tool_call") {
-            try {
-              finishThinking();
-              // New action row: later assistant text starts a new bubble below it.
-              markRowAppendedAfterAssistant();
-              const t = JSON.parse(ev.data) as ToolCallUpdate;
-              const now = eventNow();
-              const patch: Partial<
-                Extract<TranscriptItem, { type: "tool_call" }>
-              > & { toolCallId: string } = {
-                toolCallId: t.toolCallId,
-                status: (t.status as any) || "pending",
-                startedAtMs: now,
-              };
-              if (t.title !== undefined) patch.title = t.title;
-              if (t.kind !== undefined) patch.kind = t.kind;
-              toolQueue.push(patch);
-              scheduleToolFlush();
-            } catch {
-              // ignore
-            }
-            continue;
-          }
-          if (ev.event === "tool_call_update") {
-            try {
-              const u = JSON.parse(ev.data) as ToolCallStatusUpdate;
-              const status = (u.status as any) || "in_progress";
-              const text0 = u.content?.[0]?.content?.text || "";
-              const now = eventNow();
-              if (status === "in_progress" && text0) {
-                toolQueue.push({
-                  toolCallId: u.toolCallId,
-                  status,
-                  argsText: text0,
-                  startedAtMs: now,
-                });
-                scheduleToolFlush();
-              } else if (
-                (status === "completed" ||
-                  status === "failed" ||
-                  status === "cancelled") &&
-                text0
-              ) {
-                const trunc = toolSseShowsTruncatedPreview(u);
-                const todoPlan = todoPlanFromToolStatus(u);
-                const images = imagesFromToolStatus(u);
-                const artifacts = artifactsFromToolStatus(u);
-                toolQueue.push({
-                  toolCallId: u.toolCallId,
-                  status,
-                  resultText: text0,
-                  finishedAtMs: now,
-                  ...(trunc ? { resultWasTruncated: true as const } : {}),
-                  ...(todoPlan !== undefined ? { todoPlan } : {}),
-                  ...(images !== undefined ? { images } : {}),
-                  ...(artifacts !== undefined ? { artifacts } : {}),
-                });
-                scheduleToolFlush();
-              } else {
-                if (
-                  status === "completed" ||
-                  status === "failed" ||
-                  status === "cancelled"
-                ) {
-                  const images = imagesFromToolStatus(u);
-                  const artifacts = artifactsFromToolStatus(u);
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                    finishedAtMs: now,
-                    ...(images !== undefined ? { images } : {}),
-                    ...(artifacts !== undefined ? { artifacts } : {}),
-                  });
-                } else if (status === "pending") {
-                  // A pending update is a progress ping (streamed file
-                  // arguments carry _meta.foxxycode.toolInputProgress), not a
-                  // state change: throttled to 5Hz, it must not reset the
-                  // row's startedAtMs on every frame - including a ping the
-                  // tail buffer replays after a reconnect.
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                  });
-                } else {
-                  toolQueue.push({
-                    toolCallId: u.toolCallId,
-                    status,
-                    startedAtMs: now,
-                  });
-                }
-                scheduleToolFlush();
-              }
-            } catch {
-              // ignore
-            }
-            continue;
-          }
+          if ((await handleStreamFrame(ev)) === "break") break;
         }
       }
 

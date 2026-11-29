@@ -6,7 +6,12 @@ import {
 } from "./consumeComposerSse";
 import type { TranscriptItem } from "./types";
 
-afterEach(() => vi.unstubAllGlobals());
+// restoreAllMocks too: a test that dies before its own vi.restoreAllMocks()
+// must not leave Date.now pinned for every test after it.
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function mockReader(text: string): ReadableStreamDefaultReader<Uint8Array> {
   const chunks = [new TextEncoder().encode(text)];
@@ -269,7 +274,11 @@ test("replayed frames are dated when they happened, not when they arrived", asyn
   const call = items.find((it) => it.type === "tool_call");
   expect(thinking?.type === "thinking" && thinking.startedAtMs).toBe(now - 30000);
   expect(thinking?.type === "thinking" && thinking.durationMs).toBe(18000);
-  expect(call?.type === "tool_call" && call.durationMs).toBe(5000);
+  // The call ran from its tool_call frame (age 12000) to its completion (age
+  // 4000). The arguments update in between does not move the start - it only
+  // streamed the call's input.
+  expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
+  expect(call?.type === "tool_call" && call.durationMs).toBe(8000);
 });
 
 // Tool rows wait for an animation frame so a burst of updates costs one render.

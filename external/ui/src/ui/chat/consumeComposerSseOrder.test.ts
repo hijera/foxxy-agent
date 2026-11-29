@@ -1,9 +1,13 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   consumeComposerSseReader,
   type ContextUsageUpdate,
 } from "./consumeComposerSse";
 import type { TranscriptItem } from "./types";
+
+// A test that dies before its own vi.restoreAllMocks() must not leave Date.now
+// pinned for every test after it.
+afterEach(() => vi.restoreAllMocks());
 
 function readerFromChunks(
   chunks: string[],
@@ -21,14 +25,22 @@ function readerFromChunks(
   }).getReader();
 }
 
-function harness(reader: ReadableStreamDefaultReader<Uint8Array>) {
-  let items: TranscriptItem[] = [];
+function harness(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  resume?: {
+    /** The transcript a re-attach starts from: the turn is already on screen. */
+    items: TranscriptItem[];
+    /** The fresh id the re-attach mints; the resumed bubble keeps its own. */
+    assistantId: string;
+  },
+) {
+  let items: TranscriptItem[] = resume ? [...resume.items] : [];
   const contextUsage: ContextUsageUpdate[] = [];
   return {
     reader,
     dec: new TextDecoder(),
     carry: { buf: "" },
-    assistantId: "a1",
+    assistantId: resume?.assistantId ?? "a1",
     applyStreamItems: (fn: (prev: TranscriptItem[]) => TranscriptItem[]) => {
       items = fn(items);
     },
@@ -67,6 +79,20 @@ describe("consumeComposerSseReader context usage", () => {
     await consumeComposerSseReader(p);
 
     expect(p.getContextUsage()).toEqual([]);
+  });
+
+  // The last frame never gets its blank line, so only the tail flush at the end
+  // of the stream parses it - the shape a reconnect replay leaves behind. It
+  // must reach the same handlers the read loop uses, not fall through a shorter
+  // copy of the dispatch.
+  it("applies an event left in the tail buffer without its blank line", async () => {
+    seq = 0;
+    const p = harness(
+      readerFromChunks([text("Done."), usageUpdate(42000, 200000).replace(/\n\n$/, "")]),
+    );
+    await consumeComposerSseReader(p);
+
+    expect(p.getContextUsage()).toEqual([{ used: 42000, size: 200000 }]);
   });
 });
 
@@ -134,6 +160,97 @@ describe("consumeComposerSseReader chronological ordering", () => {
       "thinking",
       "assistant_message",
     ]);
+    expect(items[3]).toMatchObject({
+      content: "and finishes below the action.",
+    });
+  });
+
+  // A re-attach (a mid-turn reconnect, a reloaded page) runs a fresh reader
+  // against a transcript that already shows the turn's open bubble, under the
+  // id a previous reader gave it. The answer must keep going into that bubble.
+  it("keeps a resumed answer whole when late reasoning lands after a reconnect", async () => {
+    seq = 100;
+    const p = harness(
+      readerFromChunks([
+        reasoning("a late thought"),
+        text("and finishes on the same line."),
+        DONE,
+      ]),
+      {
+        assistantId: "a2",
+        items: [
+          {
+            id: "u1",
+            type: "user_message",
+            content: "Question?",
+            createdAtUtc: "2026-11-28T00:00:00Z",
+          },
+          {
+            id: "a1",
+            type: "assistant_message",
+            content: "The answer starts ",
+            streaming: true,
+          },
+        ],
+      },
+    );
+    await consumeComposerSseReader(p);
+
+    const items = p.getItems();
+    expect(items.map((x) => x.type)).toEqual([
+      "user_message",
+      "thinking",
+      "assistant_message",
+    ]);
+    expect(items[2]).toMatchObject({
+      content: "The answer starts and finishes on the same line.",
+    });
+  });
+
+  // The rows that landed after the resumed bubble before its reader was
+  // watching still rotate it: the next text goes below them, not above.
+  it("rotates the resumed bubble when rows landed after it", async () => {
+    seq = 100;
+    const p = harness(
+      readerFromChunks([text("and finishes below the action."), DONE]),
+      {
+        assistantId: "a2",
+        items: [
+          {
+            id: "u1",
+            type: "user_message",
+            content: "Question?",
+            createdAtUtc: "2026-11-28T00:00:00Z",
+          },
+          {
+            id: "a1",
+            type: "assistant_message",
+            content: "The answer starts ",
+            streaming: true,
+          },
+          {
+            id: "t1",
+            type: "tool_call",
+            toolCallId: "call_1",
+            title: "edit",
+            status: "completed",
+          },
+        ],
+      },
+    );
+    await consumeComposerSseReader(p);
+
+    const items = p.getItems();
+    expect(items.map((x) => x.type)).toEqual([
+      "user_message",
+      "assistant_message",
+      "tool_call",
+      "assistant_message",
+    ]);
+    expect(items[1]).toMatchObject({
+      content: "The answer starts ",
+      streaming: false,
+    });
     expect(items[3]).toMatchObject({
       content: "and finishes below the action.",
     });
@@ -223,12 +340,48 @@ describe("consumeComposerSseReader tool row timing", () => {
       ]),
     );
     const res = await consumeComposerSseReader(p);
-    vi.restoreAllMocks();
     // Callers drain the RAF-batched tool queue once the stream ends (see App.tsx).
     res.flushToolQueue();
 
     const call = p.getItems().find((x) => x.type === "tool_call");
     expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
     expect(call?.type === "tool_call" && call.status).toBe("pending");
+  });
+
+  // Only the tool_call frame dates the row's start. An update that carried
+  // startedAtMs would slide the clock on every streamed-arguments frame and on
+  // every replay: the row's duration collapsed toward zero.
+  it("keeps the row's start across in_progress argument frames and their replay", async () => {
+    seq = 0;
+    const now = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = harness(
+      readerFromChunks([
+        `age: 12000\nevent: tool_call\ndata: ${JSON.stringify({
+          toolCallId: "call_1",
+          title: "edit",
+          status: "pending",
+        })}\n\n`,
+        `age: 5000\nevent: tool_call_update\ndata: ${JSON.stringify({
+          toolCallId: "call_1",
+          status: "in_progress",
+          content: [{ type: "text", content: { type: "text", text: "args" } }],
+        })}\n\n`,
+        `age: 0\nevent: tool_call_update\ndata: ${JSON.stringify({
+          toolCallId: "call_1",
+          status: "completed",
+          content: [{ type: "text", content: { type: "text", text: "result" } }],
+        })}`,
+      ]),
+    );
+    const res = await consumeComposerSseReader(p);
+    // Callers drain the RAF-batched tool queue once the stream ends (see App.tsx).
+    res.flushToolQueue();
+
+    const call = p.getItems().find((x) => x.type === "tool_call");
+    expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
+    expect(call?.type === "tool_call" && call.finishedAtMs).toBe(now);
+    expect(call?.type === "tool_call" && call.durationMs).toBe(12000);
+    expect(call?.type === "tool_call" && call.status).toBe("completed");
   });
 });

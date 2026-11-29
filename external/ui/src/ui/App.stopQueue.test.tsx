@@ -926,8 +926,12 @@ test("attaching with since_rev keeps the steps the loaded transcript already sho
   await act(async () => {
     backend.relays[0]!.stream.text("Step two arrives live");
   });
-  expect(screen.getByText("Step two arrives live")).toBeInTheDocument();
-  expect(screen.getByText("Step one is persisted already")).toBeInTheDocument();
+  // The continuation is appended to the answer the loaded transcript already
+  // shows - one bubble, the shape a reload that merges the persisted messages
+  // renders - instead of a second bubble beside its own first half.
+  expect(
+    screen.getByText("Step one is persisted alreadyStep two arrives live"),
+  ).toBeInTheDocument();
 });
 
 // Without a revision the relay replays the turn from its start, and the persisted

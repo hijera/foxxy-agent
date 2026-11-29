@@ -13,6 +13,12 @@
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
 
+**An answer no longer splits after a reconnect.**
+When the stream drops or the panel reloads mid-answer, the continuation is appended to the same message instead of opening a new one. Frames the tail buffer flushes after a cut are no longer dropped.
+
+**A tool row's duration no longer collapses to zero.**
+Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
+
 ## 0.3.54 — 2026-11-20
 
 **Coddy compaction.** The Coddy 1.2.72 engine replaces OpenCode and can also summarize short chats on demand. Existing OpenCode configurations switch automatically and show a migration notice at startup or in `--test-config`. Existing summaries and chat history are preserved.
