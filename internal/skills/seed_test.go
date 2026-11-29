@@ -7,14 +7,19 @@ package skills_test
 // copy that declares no version.
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 )
 
@@ -36,7 +41,7 @@ func deliveryHome(t *testing.T, withConfig bool) *config.Config {
 		}
 		return cfg
 	}
-	if err := os.WriteFile(paths.ConfigPath, []byte("skills:\n  sources: []\n"), 0o644); err != nil {
+	if err := os.WriteFile(paths.ConfigPath, []byte("skills:\n  auto_discovery: true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadWithPaths(paths)
@@ -180,27 +185,36 @@ func TestDeliveryDoesNotCreateAConfigFile(t *testing.T) {
 	}
 	// A home with no config file still has the marketplace: it is a system
 	// source, not something the file has to name.
-	if len(skills.ListSources(cfg)) == 0 {
+	if len(skills.ListSources(cfg, "")) == 0 {
 		t.Fatal("a home without a config file has no marketplace in effect")
 	}
 }
 
-// The system marketplace is in effect beside skills.sources, is not duplicated
-// when a config happens to name it too, and cannot be taken out of either.
+// declareHome makes <home>/marketplaces.json declare sources.
+func declareHome(t *testing.T, cfg *config.Config, sources ...string) {
+	t.Helper()
+	if err := config.WriteMarketplacesFile(config.GlobalMarketplacesPath(cfg.Paths.Home), config.MarketplacesFile{Sources: sources}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The system marketplace is in effect beside the marketplaces.json files, is
+// not duplicated when a file happens to name it too (in another spelling
+// either), and cannot be taken out of either.
 func TestSystemSourceIsListedAndUndeletable(t *testing.T) {
 	cfg := deliveryHome(t, true)
-	cfg.Skills.Sources = []string{"someone/else", config.SystemSkillsSource}
+	declareHome(t, cfg, "someone/else", "https://github.com/"+config.SystemSkillsSource)
 
-	got := skills.ListSources(cfg)
+	got := skills.ListSources(cfg, "")
 	want := []string{config.SystemSkillsSource, "someone/else"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("sources: want %v, got %v", want, got)
 	}
 
-	if _, err := skills.RemoveSource(cfg, config.SystemSkillsSource); err == nil {
+	if _, err := skills.RemoveSource(cfg, "", config.SystemSkillsSource, ""); err == nil {
 		t.Fatal("removing the system marketplace was allowed")
 	}
-	if added, err := skills.AddSource(cfg, config.SystemSkillsSource); err != nil || added {
+	if added, err := skills.AddSource(cfg, "", config.SystemSkillsSource, skills.ScopeGlobal); err != nil || added {
 		t.Fatalf("adding the system marketplace should be a no-op, got added=%v err=%v", added, err)
 	}
 }
@@ -287,8 +301,22 @@ func TestDeliveryRecoversAnInterruptedReplacement(t *testing.T) {
 	managed := cfg.Skills.ManagedDir(cfg.Paths.Home)
 
 	// What a kill mid-swap leaves: the skill renamed to a pid-tagged backup.
+	// The pid decides whether recovery believes the owner is gone: it skips a
+	// backup whose pid names a live process, so a hardcoded pid gambled on the
+	// machine - on a freshly booted Windows runner a small pid named a live
+	// system process, recovery skipped the backup and the delivery read the
+	// gap as a deletion (the failure the Windows CI job caught). Run a process
+	// to death and use its pid: genuinely allocated once, then gone.
+	dead := exec.Command(os.Args[0], "-test.run=^$")
+	if err := dead.Run(); err != nil {
+		t.Fatalf("run a helper process to death: %v", err)
+	}
+	if platform.ProcessAlive(dead.Process.Pid, time.Time{}) {
+		t.Fatalf("helper pid %d still reads as alive; recovery would read the backup as owned", dead.Process.Pid)
+	}
 	live := filepath.Join(managed, "rpa-feat")
-	if err := os.Rename(live, filepath.Join(managed, ".bak-rpa-feat-4242")); err != nil {
+	backup := fmt.Sprintf(".bak-rpa-feat-%d", dead.Process.Pid)
+	if err := os.Rename(live, filepath.Join(managed, backup)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -298,34 +326,39 @@ func TestDeliveryRecoversAnInterruptedReplacement(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(live, "SKILL.md")); err != nil {
 		t.Fatalf("the interrupted replacement was not recovered: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(managed, ".bak-rpa-feat-4242")); err == nil {
+	if _, err := os.Stat(filepath.Join(managed, backup)); err == nil {
 		t.Fatal("the backup was left behind after recovery")
 	}
 }
 
-// A config that also names the system marketplace carries a redundant entry.
-// Removing it takes the entry out of the file and says the marketplace stays.
+// A marketplaces.json that also names the system marketplace carries a
+// redundant entry. Removing it takes the entry out of the file and says the
+// marketplace stays.
 func TestRemovingARedundantConfigEntryClearsTheFile(t *testing.T) {
 	cfg := deliveryHome(t, true)
-	if _, err := skills.AddSource(cfg, "someone/else"); err != nil {
-		t.Fatal(err)
-	}
-	cfg.Skills.Sources = append(cfg.Skills.Sources, config.SystemSkillsSource)
+	declareHome(t, cfg, "someone/else", config.SystemSkillsSource)
 
-	_, err := skills.RemoveSource(cfg, config.SystemSkillsSource)
-	if err == nil || !strings.Contains(err.Error(), "stays in effect") {
+	// The answer is a notice, not a failure: the entry is gone, and the
+	// marketplace stays in effect.
+	_, err := skills.RemoveSource(cfg, "", config.SystemSkillsSource, "")
+	var notice skills.RemovalNotice
+	if !errors.As(err, &notice) || !strings.Contains(notice.Msg, "stays in effect") {
 		t.Fatalf("expected the answer to say the marketplace stays, got %v", err)
 	}
-	for _, s := range cfg.Skills.Sources {
+	file, err := config.ReadMarketplacesFile(config.GlobalMarketplacesPath(cfg.Paths.Home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range file.Sources {
 		if strings.EqualFold(s, config.SystemSkillsSource) {
-			t.Fatalf("the redundant entry is still in skills.sources: %v", cfg.Skills.Sources)
+			t.Fatalf("the redundant entry is still in marketplaces.json: %v", file.Sources)
 		}
 	}
 	// The marketplace is in effect all the same, and the other source survived.
-	if !strings.EqualFold(skills.ListSources(cfg)[0], config.SystemSkillsSource) {
-		t.Fatalf("the system marketplace left the listing: %v", skills.ListSources(cfg))
+	if !strings.EqualFold(skills.ListSources(cfg, "")[0], config.SystemSkillsSource) {
+		t.Fatalf("the system marketplace left the listing: %v", skills.ListSources(cfg, ""))
 	}
-	if !strings.Contains(strings.Join(skills.ListSources(cfg), " "), "someone/else") {
-		t.Fatalf("an unrelated source was dropped: %v", skills.ListSources(cfg))
+	if !strings.Contains(strings.Join(skills.ListSources(cfg, ""), " "), "someone/else") {
+		t.Fatalf("an unrelated source was dropped: %v", skills.ListSources(cfg, ""))
 	}
 }

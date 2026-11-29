@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/agent"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/httpx"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
@@ -67,17 +69,22 @@ func Serve(ctx context.Context, opts Options) error {
 		s.AttachBackgroundWaker()
 	}
 
-	tokenOn := len(opts.Cfg.HTTPServer.EffectiveAuthTokens()) > 0 || len(opts.ExtraAuthTokens) > 0
+	// From here on the server's own configuration is the one to read: New
+	// caught up with any replacement the manager made after opts.Cfg was
+	// taken, which the warnings and the relays joined below have to see too.
+	cfg := s.activeCfg()
+	tokenOn := len(cfg.HTTPServer.EffectiveAuthTokens()) > 0 || len(opts.ExtraAuthTokens) > 0
 	loginOn := s.loginPolicyNow().enabled
 	authOn := tokenOn || loginOn
 	effHost, _, _ := net.SplitHostPort(opts.ListenAddr)
-	if !authOn && !opts.Cfg.HTTPServer.AllowInsecure && !isLoopbackHost(effHost) {
+	if !authOn && !cfg.HTTPServer.AllowInsecure && !isLoopbackHost(effHost) {
 		log.Warn("HTTP API is reachable without authentication",
 			"addr", opts.ListenAddr,
 			"hint", "sign-in for the browser: `foxxycode serve set-password`, or "+LoginUserEnvVar+" / "+LoginPasswordEnvVar+"; "+
 				"a token for API clients: httpserver.auth_token / --auth-token / "+TokenEnvVar+"; "+
 				"httpserver.allow_insecure: true silences this")
 	}
+	warnOpenCORS(log, &cfg.HTTPServer, opts.ListenAddr, authOn)
 	// The two credentials are not interchangeable: a browser signs in at the
 	// form, and everything that is not a browser - `foxxycode --remote`, `foxxycode acp
 	// --remote`, a swarm relay reaching this node, the Python harnesses - still
@@ -92,7 +99,7 @@ func Serve(ctx context.Context, opts Options) error {
 	// Joining a relay is what makes this agent reachable from a swarm. It runs
 	// alongside the listener rather than before it, because the relay may dial
 	// straight back and should find the API already up.
-	stopSwarm := startSwarmJoins(ctx, opts.Cfg, opts.Home, s.Handler(), log)
+	stopSwarm := startSwarmJoins(ctx, cfg, opts.Home, s.Handler(), log)
 	defer stopSwarm()
 
 	srv := httpx.NewServer(opts.ListenAddr, s.Handler())
@@ -123,4 +130,16 @@ func Serve(ctx context.Context, opts Options) error {
 		}
 		return err
 	}
+}
+
+// warnOpenCORS applies to both HTTP entrypoints, including loopback listeners.
+func warnOpenCORS(log *slog.Logger, cfg *config.HTTPServerConfig, addr string, authOn bool) {
+	if authOn || cfg.AllowInsecure || !cfg.CORS.OpenToUnlistedOrigins() {
+		return
+	}
+	log.Warn("CORS admits pages nobody listed and the API asks for no credential",
+		"addr", addr,
+		"hint", "httpserver.cors.allow_loopback or allowed_origins: [\"*\"] is only as safe as the credential behind the API: "+
+			"set a token (httpserver.auth_token / --auth-token / "+TokenEnvVar+") or run `foxxycode serve set-password`; "+
+			"httpserver.allow_insecure: true silences this")
 }

@@ -3,6 +3,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -30,6 +31,12 @@ type ImagePart struct {
 	// ThumbnailPath is the absolute path of the persisted, bounded PNG preview
 	// used by transcript clients. Providers never receive this file directly.
 	ThumbnailPath string `json:"thumbnail_path,omitempty"`
+	// MIMEType and Size describe the picture a part carries. A picture a tool
+	// call showed the model is kept as its file (FilePath) with no DataURL,
+	// and the agent builds the data URL from that file when a request goes
+	// out, so the history holds no second, base64 copy of it.
+	MIMEType string `json:"mime_type,omitempty"`
+	Size     int    `json:"size,omitempty"`
 }
 
 // Message is a single turn in a conversation.
@@ -40,7 +47,12 @@ type Message struct {
 	// supported for RoleUser; ignored on other roles and by providers that do
 	// not support vision.
 	ImageParts []ImagePart `json:"image_parts,omitempty"`
-	Reasoning  string      `json:"reasoning,omitempty"`
+	// Artifacts are downloadable session-owned files published by a completed
+	// share_file call. They are metadata only and never provider prompt content.
+	Artifacts []Artifact `json:"artifacts,omitempty"`
+	// BrowserScreenshot marks a synthetic live message for screenshot budgeting.
+	BrowserScreenshot bool   `json:"-"`
+	Reasoning         string `json:"reasoning,omitempty"`
 	// ReasoningSignature is the provider signature for the reasoning block (Anthropic extended
 	// thinking). It is replayed unmodified with the exact Reasoning text on later requests when
 	// thinking is enabled and the turn has tool calls; otherwise the Anthropic API rejects it.
@@ -50,14 +62,21 @@ type Message struct {
 	ReasoningDurationMs int64      `json:"reasoning_duration_ms,omitempty"`
 	ToolCalls           []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID          string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	// Rules, on a RoleTool message, are the project rules the call brought
+	// into play for the first time, rendered as the model reads them after
+	// Content. They are kept apart from the output, which every surface shows
+	// and the result eviction replaces, and are joined to it only in what the
+	// provider is sent; written once with the result, they replay byte for
+	// byte on every later request.
+	Rules string `json:"rules,omitempty"`
 	// Model is the YAML models[].model selector used to generate this assistant message (HTTP/FoxxyCode), if set.
 	Model string `json:"model,omitempty"`
 	// CreatedAt is RFC3339 timestamp in UTC when the message was appended to history (UI and FoxxyCode REST).
 	CreatedAt string `json:"created_at,omitempty"`
 	// PlanDocument holds a persisted design plan snapshot for the bundled UI (excluded from LLM prompts).
 	PlanDocument *PlanDocumentSnapshot `json:"plan_document,omitempty"`
-	// Compacted marks a message that was superseded by a compaction summary. It stays in the
-	// persisted transcript (and UI/replay) but is excluded from the payload sent to the model.
+	// Compacted is a legacy OpenCode transcript flag for a message superseded
+	// by a summary. Keep decoding it so archived rows stay out of model requests.
 	Compacted bool `json:"compacted,omitempty"`
 	// CompactionSummary marks the synthetic message holding a concise summary of earlier turns
 	// produced by auto-compaction. Unlike Compacted messages, it IS sent to the model.
@@ -71,6 +90,21 @@ type Message struct {
 	// finished notify_on_finish task started a turn with (excluded from what
 	// the provider is sent; the Content still is).
 	BackgroundWake *BackgroundWake `json:"background_wake,omitempty"`
+	// GoalTurn marks a user-role message no person typed: the one the session
+	// supervisor opened a goal turn with - the kickoff of a new goal, a
+	// continuation after a check found work left, a recovery after a stalled
+	// or failed turn. Surfaces show a one-line row instead of the text, which
+	// the model reads like any other user message.
+	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
+}
+
+type Artifact struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	SHA256             string `json:"sha256"`
+	Size               int64  `json:"size"`
+	SourcePath         string `json:"source_path,omitempty"`
+	SourceRelativePath string `json:"source_relative_path,omitempty"`
 }
 
 // PlanDocumentSnapshot is a persisted design plan row in the session transcript.
@@ -92,6 +126,27 @@ type ToolCall struct {
 	InputJSON string `json:"input"` // raw JSON arguments
 }
 
+// WholeToolCalls keeps the calls whose arguments arrived as a complete JSON
+// value. fork(cut-keeps-complete-calls): a stream cut mid-answer may still have
+// delivered whole calls - those are the step the model finished asking for and
+// they run next to the error, while a call whose JSON was cut mid-write must
+// never run: replaying an invalid call is worse than losing it. Empty
+// arguments cannot be told from arguments that never started, so the call is
+// dropped; a model that means "no arguments" sends {}.
+func WholeToolCalls(in []ToolCall) []ToolCall {
+	var out []ToolCall
+	for _, tc := range in {
+		if strings.TrimSpace(tc.ID) == "" || strings.TrimSpace(tc.Name) == "" {
+			continue
+		}
+		if !json.Valid([]byte(tc.InputJSON)) {
+			continue
+		}
+		out = append(out, tc)
+	}
+	return out
+}
+
 // ToolDefinition describes a tool available to the LLM.
 type ToolDefinition struct {
 	Name        string      `json:"name"`
@@ -110,7 +165,9 @@ type Response struct {
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
-	// InputTokens and OutputTokens are for usage tracking.
+	// InputTokens and OutputTokens are for usage tracking. InputTokens is the
+	// whole prompt, like OpenAI prompt_tokens: a provider that reports cache
+	// reads and cache writes apart from the rest (Anthropic, Devin) adds them in.
 	InputTokens  int
 	OutputTokens int
 	// CachedInputTokens is the part of InputTokens the provider served from its
@@ -134,9 +191,13 @@ type StreamChunk struct {
 	// ToolCallDelta carries only an argument fragment, never an executable call.
 	ToolCallDelta *ToolCall
 	ToolCallNamed *ToolCall
-	StopReason    string
-	InputTokens   int
-	OutputTokens  int
+	// Attempt is the 1-based request attempt that produced this chunk, assigned
+	// by the resilience wrapper. Consumers accumulating argument previews reset
+	// them when it changes; zero means the provider was not wrapped.
+	Attempt      int
+	StopReason   string
+	InputTokens  int
+	OutputTokens int
 	// Progress marks a frame that advanced generation without delivering anything
 	// to the caller: a tool call's argument fragment, a thinking-block signature,
 	// a usage-only frame. It exists so a mid-stream stall watchdog can tell "the
@@ -161,12 +222,13 @@ type ProviderInput struct {
 	// diagnostic only: every error the provider returns is prefixed with it
 	// and the address it reached, so a user running several providers can
 	// tell which entry of their config failed. Empty leaves errors bare.
-	Name     string
-	Type     string
-	Model    string
-	APIKey   string
-	BaseURL  string
-	ProxyURL string
+	Name      string
+	Type      string
+	Model     string
+	APIKey    string
+	BaseURL   string
+	UserAgent string
+	ProxyURL  string
 	// AuthPath is the FoxxyCode-managed OAuth credential file for providers that use
 	// browser sign-in instead of an API key.
 	AuthPath string
@@ -285,15 +347,15 @@ func NewProvider(p ProviderInput) (Provider, error) {
 	var inner Provider
 	switch p.Type {
 	case "openai":
-		op := newOpenAIProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort).withTuning(p)
+		op := newOpenAIProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent).withTuning(p)
 		op.tempSet = p.TemperatureSet
 		inner = op
 	case "anthropic":
-		ap := newAnthropicProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort).withTuning(p)
+		ap := newAnthropicProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent).withTuning(p)
 		ap.tempSet = p.TemperatureSet
 		inner = ap
 	case "neuraldeep":
-		op := newOpenAIProvider(p.Model, neuralDeepEffectiveKey(p.APIKey, p.AuthPath), providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort).withTuning(p)
+		op := newOpenAIProvider(p.Model, neuralDeepEffectiveKey(p.APIKey, p.AuthPath), providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "").withTuning(p)
 		op.tempSet = p.TemperatureSet
 		inner = op
 	case "codex":

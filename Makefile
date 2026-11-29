@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race print-test-tag-sets print-full-tags print-lint-tags-no-ui test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check
+.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -8,8 +8,9 @@
 #     ui       embedded SPA for GET / (combine with http); runs npm ui-build first
 #     scheduler       cron scheduler daemon and tools (see external/scheduler/)
 #     memory          long-term memory copilot and /foxxycode memory REST (see external/memory/)
-#     gateway.telegram  Telegram bot gateway only (foxxycode gateway; see external/gateway/)
-#     gateway         all messenger gateways, currently Telegram (superset of gateway.telegram)
+#     gateway.telegram  Telegram bot gateway only (foxxycode serve; see external/gateway/)
+#     gateway.pachca  Pachca bot gateway only (foxxycode serve; see external/gateway/pachca/)
+#     gateway         all messenger gateways: Telegram and Pachca (superset of both)
 #     cli      interactive console TUI (bare `foxxycode` on a terminal; see external/cli/)
 #     swarm           stateless relay that aggregates nodes (`foxxycode serve`; see external/swarm/)
 #     desktop         Windows WebView2 desktop shell (foxxycode desktop; combine with http ui)
@@ -117,6 +118,32 @@ ui-typecheck:
 build:
 	@mkdir -p $(BUILD_DIR)
 	go build $(GO_TAGS_FLAG) -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/foxxycode/
+
+# ---- Android (Termux) ----
+#
+# The Android build is linked with cgo by the NDK against Bionic, for arm64 and
+# x86_64: a position-independent executable naming the Android system linker
+# as its interpreter, which is the one shape Termux can start where it runs
+# programs as `/system/bin/linker64 <path>` (Android 10 and later for a Termux
+# that targets them, the Google Play build). The static GOOS=linux binary is
+# refused there with `has unexpected e_type: 2`. Bionic gives the binary the
+# system's resolver and its own arguments; a build without cgo gets neither,
+# and internal/platform/android_nocgo.go stops it. scripts/android-cc.sh finds
+# the NDK (ANDROID_NDK_HOME, or the newest one in the SDK). TAGS works as for
+# `build`. See docs/getting-started/android.md.
+ANDROID_ARCHS ?= arm64 amd64
+
+ifneq ($(and $(findstring http,$(TAGS)),$(findstring ui,$(TAGS))),)
+android: ui-build
+endif
+
+android:
+	@mkdir -p $(BUILD_DIR)
+	@set -e; for arch in $(ANDROID_ARCHS); do \
+		cc=$$(scripts/android-cc.sh $$arch); \
+		echo "GOOS=android GOARCH=$$arch CGO_ENABLED=1 CC=$$cc go build -o $(BUILD_DIR)/foxxycode-android-$$arch"; \
+		GOOS=android GOARCH=$$arch CGO_ENABLED=1 CC=$$cc go build $(GO_TAGS_FLAG) -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/foxxycode-android-$$arch ./cmd/foxxycode/; \
+	done
 
 # Print the same version string embedded by `make build` (for manual go build -ldflags).
 print-version:
@@ -238,6 +265,12 @@ skills-vendor:
 skills-vendor-check:
 	scripts/vendor-bundled-skills.sh --check
 
+# Test every repository adapter that attaches Cursor rules to another host.
+test-agent-rules:
+	python -m unittest -v scripts/test_agent_rule_adapters.py
+	python -m unittest discover -s .kimi-code/tests -v
+	$(MAKE) test-opencode-rules
+
 # Test the project plugin that attaches Cursor rules to OpenCode sessions.
 test-opencode-rules:
 	node --test .opencode/tests/project-rules.test.js
@@ -305,17 +338,24 @@ TEST_TAG_SETS := \
 	http,scheduler,memory \
 	http,scheduler,ui \
 	http,scheduler,ui,memory \
+	http,scheduler,ui,memory,cli \
+	gateway.telegram \
+	gateway.pachca \
+	gateway \
+	http,scheduler,ui,memory,cli,gateway \
+	http,scheduler,ui,memory,cli,swarm \
 	$(FULL_TAGS_CSV)
 
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
 # the one gate a change is expected to pass before it leaves this machine.
-test: test-opencode-rules ui-build ui-test
+test: test-agent-rules ui-build ui-test
 	go test -tags=$(FULL_TAGS_CSV) ./...
 
-# Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run it
-# locally only when a build-tag boundary moved and one combination is not enough.
-test-matrix: test-opencode-rules ui-build
+# Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run
+# it locally only when a build-tag boundary moved and one combination is not
+# enough.
+test-matrix: test-agent-rules ui-build ui-test
 	go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
 		echo "go test -tags=$$tags ./..."; \
@@ -331,6 +371,71 @@ test-race:
 
 print-test-tag-sets:
 	@printf '[""'; for tags in $(TEST_TAG_SETS); do printf ',"%s"' "$$tags"; done; printf ']\n'
+
+# The prompt-cache group: what every request sends the provider, held byte for
+# byte between the steps and the turns of a session - the system message, the
+# history prefix, the rules and where they ride. Its specs are the
+# features/prompt_cache_*.feature files and its tests are named TestPromptCache*,
+# so a new one joins the group by its name. It is part of `make test`; run it on
+# its own when a change touches the system prompt, the rules, the history or the
+# send boundary.
+test-cache:
+	go test -count=1 -run '^TestPromptCache' ./...
+
+# The performance group: the benchmarks (Benchmark*, in the perf_test.go files),
+# which `make test` never runs. They time the work a turn repeats - rules
+# discovery, the look for the rules a tool call brings in, the send boundary -
+# and report what a session of a real project costs the context as metrics
+# (system-tokens, request-tokens, duplicate-rules). BENCH narrows them to a
+# regexp, BENCHTIME sets how long each one runs.
+BENCH ?= .
+BENCHTIME ?= 1s
+test-perf:
+	go test -run '^$$' -bench '$(BENCH)' -benchtime $(BENCHTIME) -benchmem ./...
+
+# AppSec gate (issue #374): trivy (dependency vulnerabilities, secrets;
+# misconfig report-only), semgrep (SAST) and govulncheck (Go vulnerabilities
+# the code reaches, the pinned toolchain's standard library included) over the
+# checkout. One script is the only scanner invocation — CI's security.yaml
+# calls `make security`, so local runs and the pipeline share versions, flags
+# and thresholds. A binary on PATH is used when present; otherwise the pinned
+# docker image runs (SEC_DOCKER=0 forbids the fallback). Reports and the
+# severity summary land in dist/security/. SEC_FAIL_TRIVY (default CRITICAL,
+# vuln+secret only), SEC_FAIL_SEMGREP (default off — report only until the
+# backlog shrinks) and SEC_FAIL_GOVULNCHECK (default symbol: a vulnerable
+# function the code calls) set the gate. govulncheck builds with every shipped
+# tag but ui, whose embedded assets a fresh checkout does not hold. Guide:
+# docs/contributing/security-scanning.md.
+security:
+	GOVULNCHECK_TAGS=$(LINT_TAGS_NO_UI_CSV) scripts/security-scan.sh
+
+sec-trivy:
+	SEC_SCANNERS=trivy scripts/security-scan.sh
+
+sec-semgrep:
+	SEC_SCANNERS=semgrep scripts/security-scan.sh
+
+sec-govulncheck:
+	SEC_SCANNERS=govulncheck GOVULNCHECK_TAGS=$(LINT_TAGS_NO_UI_CSV) scripts/security-scan.sh
+
+# Same scans with the gate off: findings never fail this target, operational
+# errors (missing tool, dead docker, crashed scan) still do.
+sec-report:
+	SEC_FAIL_TRIVY=off SEC_FAIL_SEMGREP=off SEC_FAIL_GOVULNCHECK=off \
+		GOVULNCHECK_TAGS=$(LINT_TAGS_NO_UI_CSV) scripts/security-scan.sh
+
+# Console startup timings: the first frame timed in a real pty (pexpect + pyte,
+# examples/cli/requirements.txt), with an empty, a real and a synthetic skill
+# set and a source that never answers. Not a CI gate: the numbers are read by
+# a person (docs/plans/console-mcp-startup.md keeps the ones a change cited).
+# bench-cli-startup-real runs the same on a private copy of the operator's
+# own ~/.foxxycode, MCP servers included, and reports when every one settled.
+BENCH_RUNS ?= 5
+bench-cli-startup: $(BINARY)
+	python3 examples/cli/bench_tui_startup.py --bin main=$(BINARY) --runs $(BENCH_RUNS) --out $(BUILD_DIR)/bench-cli-startup.json
+
+bench-cli-startup-real: $(BINARY)
+	python3 examples/cli/bench_tui_real.py --bin main=$(BINARY) --runs $(BENCH_RUNS) --out $(BUILD_DIR)/bench-cli-startup-real.json
 
 # Type-check the Windows build without a Windows machine.
 #
@@ -363,6 +468,17 @@ check-windows:
 	GOOS=windows go vet -tags=swarm ./...
 	GOOS=windows go vet -tags=http,swarm ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
+
+# Type-check the Android build without a device, test files included.
+#
+# internal/platform has files only GOOS=android compiles - android_init.go and
+# the cgo guard - so the host suite and linter never see them, the way
+# check-windows covers the Windows half. The build is cgo, so this needs the
+# NDK too. The ui tag is left out for the same reason as there.
+check-android:
+	GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC=$$(scripts/android-cc.sh arm64) go vet ./...
+	GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC=$$(scripts/android-cc.sh arm64) go vet -tags=$(LINT_TAGS_NO_UI_CSV) ./...
+	GOOS=android GOARCH=amd64 CGO_ENABLED=1 CC=$$(scripts/android-cc.sh amd64) go vet -tags=$(LINT_TAGS_NO_UI_CSV) ./...
 
 # Clean build artifacts.
 clean:
@@ -409,8 +525,8 @@ lint-windows: ui-build
 # Bypass a single commit with: git commit --no-verify
 hooks:
 	git config core.hooksPath .githooks
-	@echo "Enabled .githooks — 'git commit' now runs the linter (scripts/checks.sh)."
-	@echo "Add tests with FOXXYCODE_HOOK_TESTS=fast|full|matrix; skip lint with FOXXYCODE_HOOK_LINT=0; bypass once with --no-verify."
+	@echo "Enabled .githooks — 'git commit' now runs the linter and Prettier over the staged SPA files (scripts/checks.sh)."
+	@echo "Add tests with FOXXYCODE_HOOK_TESTS=fast|full|matrix; skip lint with FOXXYCODE_HOOK_LINT=0, Prettier with FOXXYCODE_HOOK_FORMAT=0; bypass once with --no-verify."
 
 # ---- Editor plugins ----
 # Build the JetBrains plugin from the repo root. Requires Go, Node/npm, and a JDK 17 on PATH.

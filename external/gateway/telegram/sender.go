@@ -34,6 +34,7 @@ type Sender struct {
 	bot     *tgbotapi.BotAPI
 	chatID  int64
 	replyTo int // original user message ID; zeroed after first send
+	askedID int // the user message the turn answers, kept after replyTo is spent
 
 	log *slog.Logger
 
@@ -42,6 +43,14 @@ type Sender struct {
 	// asks is where a subagent's permission request waits for a tap; nil
 	// (a sender built outside a bot) refuses such a request instead.
 	asks *chatPermissions
+
+	// refuseApprovals is set for the turn of somebody who is not the bot's
+	// admin: every permission request is refused, the agent's own included.
+	refuseApprovals bool
+
+	// pictures is the chat's session, whose saved copies of the pictures its
+	// agent was shown are sent into the chat (pictures.go); nil sends none.
+	pictures pictureSession
 
 	mu          sync.Mutex
 	responseBuf strings.Builder      // LLM text only — sent in Flush()
@@ -61,7 +70,7 @@ type richConfig struct {
 }
 
 func newSender(bot *tgbotapi.BotAPI, chatID int64, replyTo int, log *slog.Logger, rich richConfig) *Sender {
-	return &Sender{bot: bot, chatID: chatID, replyTo: replyTo, log: log, rich: rich,
+	return &Sender{bot: bot, chatID: chatID, replyTo: replyTo, askedID: replyTo, log: log, rich: rich,
 		toolByID: make(map[string]*toolCall)}
 }
 
@@ -99,7 +108,7 @@ func toolResultText(items []acp.ToolCallResultItem) string {
 }
 
 // SendSessionUpdate handles streaming events from the agent.
-func (s *Sender) SendSessionUpdate(_ string, update interface{}) error {
+func (s *Sender) SendSessionUpdate(sessionID string, update interface{}) error {
 	switch u := update.(type) {
 
 	case acp.BackgroundWakeUpdate:
@@ -111,8 +120,45 @@ func (s *Sender) SendSessionUpdate(_ string, update interface{}) error {
 			s.log.Warn("telegram: wake note not delivered", "err", err, "chat", s.chatID)
 		}
 
+	case acp.GoalTurnUpdate:
+		// The supervisor starts another turn of the goal: the answer so far
+		// is final, and the next turn's opens below a note saying why.
+		s.mu.Lock()
+		pending := s.responseBuf.Len() > 0 || s.liveID != 0
+		s.mu.Unlock()
+		if pending {
+			s.Flush()
+		}
+		msg := tgbotapi.NewMessage(s.chatID, "🎯 "+session.GoalTurnNote(u))
+		if _, err := s.bot.Send(msg); err != nil {
+			s.log.Warn("telegram: goal turn note not delivered", "err", err, "chat", s.chatID)
+		}
+
+	case acp.SessionGoalUpdate:
+		// How the goal ended - complete, blocked with the supervisor's
+		// question, paused, out of budget - is a message of its own, after
+		// the answer it follows.
+		if note := session.GoalEndNote(u); note != "" {
+			s.mu.Lock()
+			pending := s.responseBuf.Len() > 0 || s.liveID != 0
+			s.mu.Unlock()
+			if pending {
+				s.Flush()
+			}
+			msg := tgbotapi.NewMessage(s.chatID, "🎯 "+note)
+			if _, err := s.bot.Send(msg); err != nil {
+				s.log.Warn("telegram: goal note not delivered", "err", err, "chat", s.chatID)
+			}
+		}
+
 	case acp.MessageChunkUpdate:
 		if u.Content.Type != acp.ContentTypeText {
+			return nil
+		}
+		// A message the operator queued from another client, announced where
+		// the turn read it or where its own prompt starts: it is not part of
+		// the answer this chat is sent.
+		if u.SessionUpdate == acp.UpdateTypeUserMessageChunk {
 			return nil
 		}
 		s.mu.Lock()
@@ -182,6 +228,9 @@ func (s *Sender) SendSessionUpdate(_ string, update interface{}) error {
 			}
 		}
 		s.mu.Unlock()
+		if u.Status == "completed" {
+			s.sendPictures(sessionID, session.ToolImagesFromMeta(u.Meta))
+		}
 	}
 	return nil
 }
@@ -240,6 +289,9 @@ func (s *Sender) streamDraft(llmText, toolName string) {
 // behalf but asked about in the chat, with buttons, and the tap decides
 // (permission.go). A sender with nowhere to ask refuses it instead.
 func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
+	if s.refuseApprovals {
+		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
+	}
 	stamped := strings.TrimSpace(params.EffectivePermissionMode)
 	if stamped == "" || stamped == "bypass" {
 		return &acp.PermissionResult{Outcome: "allow", OptionID: "allow"}, nil

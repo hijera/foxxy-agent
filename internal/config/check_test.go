@@ -118,6 +118,34 @@ func TestCheckLegacyEnabledIsAWarning(t *testing.T) {
 	}
 }
 
+func TestLoadOpenCodeCompactionMigratesAndWarns(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	body := []byte("compaction:\n  engine: ' OpenCode '\n  max_tokens: 2048\n")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cfg, err := LoadFromCLI(CLIPaths{Home: home, Config: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cfg.Compaction; c.Engine != CompactionEngineCoddy || c.ThresholdPercent != 85 {
+		t.Fatalf("expected Coddy with the previous trigger, got %+v", c)
+	}
+	if msg := logs.String(); !strings.Contains(msg, "OpenCode compaction engine has been replaced by the more advanced Coddy engine") {
+		t.Fatalf("missing migration notice: %s", msg)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("loading changed the original config: %q, err = %v", got, err)
+	}
+}
+
 func TestCheckLegacyEnabledBesideTheSwitchIsIgnored(t *testing.T) {
 	rep := checkYAML(t, withModeline("scheduler:\n  enable: true\n  enabled: false\n"))
 	if !rep.Valid() {
@@ -126,6 +154,42 @@ func TestCheckLegacyEnabledBesideTheSwitchIsIgnored(t *testing.T) {
 	warns := warningsOf(rep)
 	if len(warns) != 1 || warns[0].Line != 4 || !strings.Contains(warns[0].Message, "wins") {
 		t.Fatalf("want one warning on the enabled line saying enable wins, got %+v", rep.Findings)
+	}
+}
+
+// A key that moved out of config.yaml is a warning saying where it went,
+// not an unknown key: the next start moves it there, and -t writes nothing.
+func TestCheckWarnsAboutAKeyThatMovedOut(t *testing.T) {
+	body := withModeline("mcp_servers:\n  - name: files\n    command: npx\n")
+	rep := checkYAML(t, body)
+	if errs := errorsOf(rep); len(errs) != 0 {
+		t.Fatalf("a moved key must not be an error: %+v", errs)
+	}
+	warns := warningsOf(rep)
+	if len(warns) != 1 || warns[0].Path != "mcp_servers" || warns[0].Line != 2 {
+		t.Fatalf("want one warning at mcp_servers on line 2, got %+v", rep.Findings)
+	}
+	if !strings.Contains(warns[0].Fix, "mcp.json") {
+		t.Errorf("fix %q does not say where the servers live now", warns[0].Fix)
+	}
+	if got, err := os.ReadFile(rep.File); err != nil || string(got) != body {
+		t.Fatalf("the check rewrote the file: %q, %v", got, err)
+	}
+
+	sources := checkYAML(t, withModeline("skills:\n  sources:\n    - owner/repo\n"))
+	if errs := errorsOf(sources); len(errs) != 0 {
+		t.Fatalf("skills.sources must not be an error: %+v", errs)
+	}
+	if w := warningsOf(sources); len(w) != 1 || w[0].Path != "skills.sources" || !strings.Contains(w[0].Fix, "marketplaces.json") {
+		t.Fatalf("want one warning at skills.sources naming marketplaces.json, got %+v", sources.Findings)
+	}
+
+	sched := checkYAML(t, withModeline("scheduler:\n  dir: /srv/jobs\n"))
+	if errs := errorsOf(sched); len(errs) != 0 {
+		t.Fatalf("scheduler.dir must not be an error: %+v", errs)
+	}
+	if w := warningsOf(sched); len(w) != 1 || w[0].Path != "scheduler.dir" || !strings.Contains(w[0].Fix, ".foxxycode/scheduler") {
+		t.Fatalf("want one warning at scheduler.dir naming the fixed folders, got %+v", sched.Findings)
 	}
 }
 
@@ -215,7 +279,7 @@ func TestCheckWrongTypeExplainsTheFix(t *testing.T) {
 	t.Run("word for a number", func(t *testing.T) {
 		rep := checkYAML(t, withModeline("agent:\n  max_turns: many\n"))
 		f := onlyError(t, rep)
-		if !strings.Contains(f.Fix, "max_turns: 0") {
+		if !strings.Contains(f.Fix, "max_turns: 165") {
 			t.Errorf("fix %q should show the schema default as an example", f.Fix)
 		}
 	})
@@ -727,5 +791,26 @@ func TestCheckWarnsWhenTheMemoryAddendumIsCut(t *testing.T) {
 		if strings.Contains(f.Message, "memory.additional_prompt") {
 			t.Fatalf("a text within the cap was reported: %+v", f)
 		}
+	}
+}
+
+// A header name carries hyphens, and a refused default header is still
+// reported on its own line with the doc of the map it sits in.
+func TestCheckRefusedDefaultHeaderPointsAtTheHeader(t *testing.T) {
+	rep := checkYAML(t, withModeline(`tools:
+  http_request:
+    default_headers:
+      User-Agent: probe/2
+      Content-Type: application/json
+`))
+	f := onlyError(t, rep)
+	if !strings.Contains(f.Message, "default_headers.Content-Type") {
+		t.Errorf("message %q", f.Message)
+	}
+	if f.Line != 6 {
+		t.Errorf("line %d, want 6 (the Content-Type header)", f.Line)
+	}
+	if !strings.Contains(f.Doc, "every http_request call sends") {
+		t.Errorf("doc %q, want the description of default_headers", f.Doc)
 	}
 }

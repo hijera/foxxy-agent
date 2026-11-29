@@ -9,9 +9,12 @@ the [configuration reference](../reference/config.md) and the per-surface guides
 
 The subsystems share more than the manager. A background task the agent started wakes it
 when it ends (`notify_on_finish`, on by default) whichever subsystems run: the process owns the
-waker, and hands each woken turn to the Telegram chat bound to the session, else to the
+waker, and hands each woken turn to the Telegram or Pachca chat bound to the session, else to the
 HTTP server, else runs it through the manager itself
-([Background tasks](../features/background-tasks.md#under-foxxycode-serve)).
+([Background tasks](../features/background-tasks.md#under-foxxycode-serve)). The MCP servers are
+shared the same way: the servers of the global configuration start with the process and
+serve every session of every subsystem, subagents and scheduled runs included, and a
+project's servers run once per workspace ([MCP](../features/mcp.md#shared-servers)).
 
 This page is about keeping that process running and keeping it current.
 
@@ -245,6 +248,33 @@ that way rather than as they were typed.
 `stop` stops the worker first and gives it up to 30 seconds to finish what it is doing,
 so a turn that is still generating is not cut off mid-sentence.
 
+## Checking the configuration first
+
+```bash
+foxxycode serve -t            # or --test-config; --home and --config pick the file as for a start
+```
+
+The flag checks the file this command would load against the published JSON Schema and the
+loader's rules, prints every problem with its line and how to fix it, and exits with status 1
+when there are errors. Nothing starts and nothing is written, so it belongs in a deploy script
+right before `foxxycode serve restart`. The report format and what counts as a warning are
+described in [config.md](../getting-started/configuration.md#checking-the-file-from-the-command-line).
+
+```bash
+foxxycode serve --dry-run     # the same check, then probe what the file points at
+```
+
+`--dry-run` runs that check and then, when the file is clean, probes the world it describes:
+the subsystems the configuration and the typed flags enable (a surface this binary was not
+built with is reported, not started), the listen addresses they would bind (a port another
+process holds is named together with the line that set it), every provider's model list,
+the configured models against it, the executables of stdio MCP servers, the Telegram bot
+token against the Bot API, the Pachca bot token and its scopes against Pachca, the relays in `swarm.join` and the upstreams a relay mounts, and
+the directories and files the configuration names. Exit status 1 when a probe fails. Alone
+it prints only the problems and one status line; `foxxycode serve --dry-run --test-config` prints
+the config check report and every probe. The report and its rules are described in
+[config.md](../getting-started/configuration.md#dry-run-probing-what-the-file-points-at).
+
 ## Picking up a configuration change
 
 The running process watches the file it loaded. A change made **outside** it lands the
@@ -261,12 +291,19 @@ What happens next depends on what moved:
 | Change | Effect |
 |--------|--------|
 | models, providers, skills, permissions, most settings | the live configuration is swapped; `GET /foxxycode/events` carries `config_reloaded` and open clients re-read (see [the SPA notes](../surfaces/web-ui.md)) |
-| the Telegram token, the scheduler's directory or timeout | that subsystem alone is rebuilt in place |
-| a subsystem's `enable` | it is started or stopped |
+| the Telegram or the Pachca token (each bot is rebuilt alone, the other keeps running), the scheduler's directory or timeout, a relay's `swarm` settings other than its address | that subsystem alone is rebuilt in place |
+| a subsystem's `enable` | it is started, on the address the new configuration gives it, or stopped |
+| `mcp.project_trust` | every live session reconnects its configured MCP servers under the new policy; moved to `deny`, the project servers stop |
+| `mcp.idle_timeout_seconds` | a server that goes unheld from then on waits the new time before it stops |
 | a listen address (`httpserver.host` / `port`, `swarm.host` / `port`) | under a dispatcher the process restarts on the new address; in the foreground it is logged as needing a restart |
 
-Everything else a surface reads once when it is constructed - the relay's own
-credentials and TLS, the `swarm.join` registrations - still needs a restart you ask for,
+The MCP servers are not in `config.yaml`: the process watches `~/.foxxycode/mcp.json` the same
+way, and an edit of it starts a server added or switched on, stops one removed or switched
+off once no session holds it, and starts one whose declaration changed from the new one,
+while the others keep their processes ([MCP](../features/mcp.md#edits-made-outside-foxxycode)).
+
+Everything else a surface reads once when it is constructed - such as the `swarm.join`
+registrations the HTTP server of a node makes - still needs a restart you ask for,
 `foxxycode serve restart` or Ctrl-C and up again. Only the address is picked up on its own,
 because it is the one an operator changes from the screen that the address is serving.
 
@@ -293,6 +330,15 @@ logs that a restart is due and keeps the old listener. The unit `foxxycode serve
 sets that variable, plus `SuccessExitStatus=75` and `RestartForceExitStatus=75`, so the
 restart is not recorded as a failure. A unit or a supervisor of your own needs the
 variable too.
+
+A process started as a swarm relay alone opens no session store, so the HTTP server, the
+gateway and the scheduler - the surfaces that run agent turns - cannot start in it; a
+reload that turns one of them on asks for a fresh process the same way, or says a restart
+is due. A change that needs a fresh process is weighed before anything in it is applied:
+it goes through the pre-flight a fresh process runs, and one that pre-flight would refuse,
+such as a surface this binary was built without, is refused whole. Nothing is stopped,
+started or rebuilt, the log names the reason, and the process is not restarted into a
+configuration nothing can start.
 
 ## Which form to use
 

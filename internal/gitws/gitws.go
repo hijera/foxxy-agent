@@ -1,13 +1,21 @@
 // Package gitws inspects and manipulates git working copies for
-// per-session workspace switching (folder, branch, worktree).
+// per-session workspace switching (folder, branch, worktree) and the Edits
+// view of a chat.
+//
+// Every operation drives the git binary when it is on PATH and falls back to
+// a built-in implementation on go-git when it is not (builtin.go,
+// builtin_changes.go), chosen per call by GitAvailable. The built-in one has
+// no rename detection and cannot open a linked worktree (ErrNeedsGitBinary).
 package gitws
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/platform"
 )
@@ -24,6 +32,7 @@ type Info struct {
 	Path       string     `json:"path"`
 	IsGitRepo  bool       `json:"is_git_repo"`
 	RepoRoot   string     `json:"repo_root,omitempty"`
+	BaseBranch string     `json:"base_branch,omitempty"`
 	Branch     string     `json:"branch,omitempty"`
 	Branches   []string   `json:"branches,omitempty"`
 	IsWorktree bool       `json:"is_worktree"`
@@ -36,10 +45,38 @@ func GitAvailable() bool {
 	return err == nil
 }
 
+// CheckoutRoot reports the root of the working copy containing dir, including
+// a linked worktree's own root.
+func CheckoutRoot(dir string) string {
+	if GitAvailable() {
+		root, _ := runGit(dir, "rev-parse", "--show-toplevel")
+		return root
+	}
+	repo, err := openRepo(dir)
+	if err != nil {
+		return ""
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return ""
+	}
+	return wt.Filesystem.Root()
+}
+
+// gitTimeout bounds one git invocation. Remote operations (clone, fetch) run
+// while the caller may hold a lock, so a stalled host must not hold it forever.
+const gitTimeout = 3 * time.Minute
+
 func runGit(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// A credential prompt has no terminal to answer it in a server or a
+	// console-less run; fail instead of waiting on stdin.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	platform.HideConsoleWindow(cmd)
+	platform.AdaptCommand(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -48,11 +85,8 @@ func runGit(dir string, args ...string) (string, error) {
 }
 
 // Clone shallow-clones url into dest. When ref is non-empty it clones that
-// branch or tag. dest must not already exist.
+// branch or tag. dest must not exist or be an empty directory.
 func Clone(url, ref, dest string) error {
-	if !GitAvailable() {
-		return fmt.Errorf("git binary not found on PATH")
-	}
 	url = strings.TrimSpace(url)
 	if url == "" {
 		return fmt.Errorf("empty clone url")
@@ -65,6 +99,9 @@ func Clone(url, ref, dest string) error {
 	ref = strings.TrimSpace(ref)
 	if strings.HasPrefix(ref, "-") {
 		return fmt.Errorf("refusing ref that looks like an option: %q", ref)
+	}
+	if !GitAvailable() {
+		return builtinClone(url, ref, dest)
 	}
 	// Disable the ext:: transport (arbitrary command execution via clone URL).
 	args := []string{"-c", "protocol.ext.allow=never", "clone", "--depth", "1"}
@@ -81,21 +118,21 @@ func Clone(url, ref, dest string) error {
 // Pull fast-forwards the working copy at dir. Used to refresh an existing clone.
 func Pull(dir string) error {
 	if !GitAvailable() {
-		return fmt.Errorf("git binary not found on PATH")
+		return builtinPull(dir)
 	}
 	_, err := runGit(dir, "pull", "--ff-only")
 	return err
 }
 
 // Describe inspects dir. It never fails on plain folders: a non-repo dir
-// (or a missing git binary) yields Info{IsGitRepo: false}.
+// yields Info{IsGitRepo: false}.
 func Describe(dir string) Info {
 	info := Info{Path: dir}
 	if abs, err := filepath.Abs(dir); err == nil {
 		info.Path = abs
 	}
 	if !GitAvailable() {
-		return info
+		return builtinDescribe(info)
 	}
 	toplevel, err := runGit(info.Path, "rev-parse", "--show-toplevel")
 	if err != nil || toplevel == "" {
@@ -111,6 +148,7 @@ func Describe(dir string) Info {
 	}
 
 	info.Worktrees = listWorktrees(info.Path)
+	info.BaseBranch = defaultBranch(info.Path)
 	if len(info.Worktrees) > 0 {
 		info.RepoRoot = info.Worktrees[0].Path
 		info.IsWorktree = !samePath(toplevel, info.RepoRoot)
@@ -118,6 +156,41 @@ func Describe(dir string) Info {
 		info.RepoRoot = toplevel
 	}
 	return info
+}
+
+// defaultBranch reads the local origin/HEAD without contacting the remote.
+func defaultBranch(dir string) string {
+	ref, err := runGit(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(ref, "origin/")
+}
+
+// MainCheckoutRoot identifies the main checkout of the repository dir sits
+// in: the directory holding the .git, which is the main checkout for a plain
+// repo and for a linked worktree alike. Layouts where the git directory is
+// not named .git - a submodule keeps it at <super>/.git/modules/<name>, and
+// `git init --separate-git-dir` puts it anywhere - answer with dir's own
+// checkout instead: `git worktree list` cannot be trusted there, since it
+// reports the git directory as the main worktree. A plain directory or an
+// unavailable git binary yields an empty string.
+func MainCheckoutRoot(dir string) string {
+	if !GitAvailable() {
+		return builtinMainCheckoutRoot(dir)
+	}
+	common, err := runGit(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || common == "" {
+		return ""
+	}
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	toplevel, err := runGit(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	return toplevel
 }
 
 // listWorktrees parses `git worktree list --porcelain`; the first entry is
@@ -161,7 +234,26 @@ func Checkout(dir, branch string) error {
 	if strings.TrimSpace(branch) == "" {
 		return fmt.Errorf("empty branch name")
 	}
-	_, err := runGit(dir, "checkout", branch)
+	// A name beginning with "-" is read by git as an option (--orphan=x moves
+	// HEAD), and a name that is also a file in the tree is read as a path to
+	// restore, which discards the uncommitted edits in it. Only a name that is
+	// an existing local branch is switched to.
+	if strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("refusing branch name that looks like an option: %q", branch)
+	}
+	if !GitAvailable() {
+		return builtinCheckout(dir, branch)
+	}
+	if _, err := runGit(dir, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid branch name %q: %w", branch, err)
+	}
+	// A local branch, or one only origin has: git switch creates the local
+	// branch from the remote-tracking one, as checkout always did.
+	if !refExists(dir, "refs/heads/"+branch) && !refExists(dir, "refs/remotes/origin/"+branch) {
+		return fmt.Errorf("no branch %q", branch)
+	}
+	// switch takes a branch and nothing else: it never reads the name as a path.
+	_, err := runGit(dir, "switch", branch)
 	return err
 }
 
@@ -203,6 +295,14 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 	if dirName == "" {
 		return "", false, fmt.Errorf("branch name has no usable directory name: %q", branch)
 	}
+	// The built-in backend has no `git worktree add`; it says so before
+	// creating anything on disk rather than half-building a tree.
+	if !GitAvailable() {
+		return "", false, fmt.Errorf("open a worktree for %q: %w", branch, ErrNeedsGitBinary)
+	}
+	if _, err := runGit(repoDir, "check-ref-format", "--branch", branch); err != nil {
+		return "", false, fmt.Errorf("invalid branch name %q: %w", branch, err)
+	}
 	// The tree belongs to the main checkout even when we were handed a linked
 	// worktree. An empty listing means git could not describe the repository at
 	// all; stop here rather than guess a root and leave the worktrees folder
@@ -219,10 +319,145 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 		return "", false, fmt.Errorf("cannot locate the main checkout of %s", repoDir)
 	}
 	root := WorktreesRoot(mainRoot)
+	// `.foxxycode` is repository content, so a checkout can ship it - or the
+	// worktrees folder under it - as a symlink aimed anywhere. Resolve what
+	// already exists and refuse to write outside the checkout the worktree
+	// belongs to, before the reuse loop's ignore-file repair or MkdirAll
+	// below follow one.
+	if err := checkWorktreesRoot(mainRoot, root); err != nil {
+		return "", false, err
+	}
+	// Refusing the default branch and branches tracking it is a local
+	// decision whenever origin/HEAD is already resolved; it must not wait on
+	// the network. A base git has not resolved yet is checked again after
+	// the fetch below.
+	raw := branch
+	if err := refuseDefaultBranch(repoDir, raw, defaultBranch(repoDir)); err != nil {
+		return "", false, err
+	}
+	// A remote branch picked by its remote-tracking name (upstream/fix/x), or
+	// by its name alone when only a remote has it, stands for the local
+	// branch fix/x, created tracking it when there is none; the checks apply
+	// to that local name.
+	target, dirName, err := resolveWorktreeBranch(repoDir, raw)
+	if err != nil {
+		return "", false, err
+	}
+	branch = target.Branch
+	// Reusing an existing worktree needs no origin at all: keep the fast
+	// path offline-capable.
+	if path, found, err := reuseWorktree(list, root, branch); found || err != nil {
+		return path, false, err
+	}
 
+	if _, err := runGit(repoDir, "fetch", "origin"); err != nil {
+		return "", false, fmt.Errorf("refresh origin before creating a worktree: %w", err)
+	}
+	if _, err := runGit(repoDir, "remote", "set-head", "origin", "-a"); err != nil {
+		return "", false, fmt.Errorf("resolve origin/HEAD: %w", err)
+	}
+	// A remote-tracking name the first look could not resolve - a branch
+	// pushed since the last fetch, or one of a remote other than origin that
+	// was never fetched - is looked up again once its remote is fetched, and
+	// refused when the remote does not have it: creating a local branch called
+	// origin/<name> at the default branch is never what was asked for.
+	if remote, _, ok := splitRemoteName(listRemotes(repoDir), raw); ok && target.Remote == "" && target.Branch == raw && !refExists(repoDir, "refs/heads/"+raw) {
+		if remote != "origin" {
+			if _, err := runGit(repoDir, "fetch", "--", remote); err != nil {
+				return "", false, fmt.Errorf("refresh %s before creating a worktree: %w", remote, err)
+			}
+		}
+		if target, dirName, err = resolveWorktreeBranch(repoDir, raw); err != nil {
+			return "", false, err
+		}
+		if target.Branch == raw {
+			return "", false, fmt.Errorf("no branch %q on remote %s", strings.TrimPrefix(raw, remote+"/"), remote)
+		}
+		branch = target.Branch
+		if path, found, err := reuseWorktree(list, root, branch); found || err != nil {
+			return path, false, err
+		}
+	}
+	base := defaultBranch(repoDir)
+	if base == "" {
+		return "", false, fmt.Errorf("origin/HEAD does not name a default branch")
+	}
+	// The default branch may have moved with the fetch, or been unknown
+	// locally before it.
+	if err := refuseDefaultBranch(repoDir, branch, base); err != nil {
+		return "", false, err
+	}
+	fastForwardBase(repoDir, mainRoot, base, list)
+
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", false, fmt.Errorf("worktrees root: %w", err)
+	}
+	// The same containment check as above, on the directories MkdirAll
+	// actually produced.
+	if !isInside(mainRoot, root) {
+		return "", false, fmt.Errorf("worktrees root %s resolves outside %s", root, mainRoot)
+	}
+	if err := writeWorktreesIgnore(root); err != nil {
+		return "", false, err
+	}
+	path := filepath.Join(root, dirName)
+	args := []string{"worktree", "add"}
+	switch {
+	case target.Remote != "":
+		// Keep the chosen remote, even if a local branch appeared during the
+		// fetch. Git will refuse to create a branch whose name is now taken.
+		args = append(args, "--track", "-b", branch, "--", path, target.upstreamRef())
+	case refExists(repoDir, "refs/heads/"+branch):
+		// A local branch is reused at its own tip; it is not rebased onto
+		// the fetched default branch.
+		args = append(args, "--", path, branch)
+	case refExists(repoDir, "refs/remotes/origin/"+branch):
+		// The branch exists on origin but has no local tip: materialize it
+		// instead of silently redefining it at origin/<base>.
+		args = append(args, "--track", "-b", branch, "--", path, "origin/"+branch)
+	default:
+		args = append(args, "--no-track", "-b", branch)
+		args = append(args, "--", path, "origin/"+base)
+	}
+	if _, err := runGit(repoDir, args...); err != nil {
+		return "", false, err
+	}
+	return path, true, nil
+}
+
+// resolveWorktreeBranch resolves the branch a worktree is asked for (see
+// ResolveBranch) and checks the local name it comes to: not the default
+// branch, a usable folder name, a valid branch name.
+func resolveWorktreeBranch(repoDir, name string) (BranchTarget, string, error) {
+	target, err := ResolveBranch(repoDir, name)
+	if err != nil {
+		return BranchTarget{}, "", err
+	}
+	dirName := BranchDirName(target.Branch)
+	if target.Branch == name {
+		return target, dirName, nil
+	}
+	if err := refuseDefaultBranch(repoDir, target.Branch, defaultBranch(repoDir)); err != nil {
+		return BranchTarget{}, "", err
+	}
+	if dirName == "" {
+		return BranchTarget{}, "", fmt.Errorf("branch name has no usable directory name: %q", target.Branch)
+	}
+	if _, err := runGit(repoDir, "check-ref-format", "--branch", target.Branch); err != nil {
+		return BranchTarget{}, "", fmt.Errorf("invalid branch name %q: %w", target.Branch, err)
+	}
+	return target, dirName, nil
+}
+
+// reuseWorktree finds the worktree already holding branch. The main checkout
+// holding it is an error: a worktree cannot check out the same branch.
+func reuseWorktree(list []Worktree, root, branch string) (string, bool, error) {
 	for _, wt := range list {
 		if wt.Branch != branch {
 			continue
+		}
+		if wt.Main {
+			return "", false, fmt.Errorf("branch %q is checked out in the main checkout; switch it away before creating a worktree", branch)
 		}
 		// One of ours that lost its ignore file - `git clean -xdf` deletes the
 		// file and keeps the worktrees - would stay visible in git status
@@ -232,26 +467,84 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 				return "", false, err
 			}
 		}
-		return wt.Path, false, nil
+		return wt.Path, true, nil
 	}
+	return "", false, nil
+}
 
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", false, fmt.Errorf("worktrees root: %w", err)
+// refuseDefaultBranch rejects the default branch itself and local branches
+// that track it. An empty base means origin/HEAD is not resolved yet and
+// nothing can be proven here; the caller checks again after fetching.
+func refuseDefaultBranch(repoDir, branch, base string) error {
+	if base == "" {
+		return nil
 	}
-	// `.foxxycode` is repository content, so a checkout can ship it as a symlink
-	// aimed anywhere, and every call above follows one. Resolve what we ended
-	// up with and refuse to put a worktree outside the checkout it belongs to.
-	if !isInside(mainRoot, root) {
-		return "", false, fmt.Errorf("worktrees root %s resolves outside %s", root, mainRoot)
+	if branch == base || branch == "origin/"+base {
+		return fmt.Errorf("worktrees require a feature branch; %q is the default branch", branch)
 	}
-	if err := writeWorktreesIgnore(root); err != nil {
-		return "", false, err
+	if upstream, _ := runGit(repoDir, "for-each-ref", "--format=%(upstream:short)", "refs/heads/"+branch); upstream == "origin/"+base {
+		return fmt.Errorf("branch %q tracks the default branch origin/%s", branch, base)
 	}
-	path := filepath.Join(root, dirName)
-	if _, err := runGit(repoDir, "worktree", "add", "--", path, branch); err != nil {
-		return "", false, err
+	return nil
+}
+
+// checkWorktreesRoot verifies that every component of root below mainRoot
+// that already exists resolves inside mainRoot. `.foxxycode` and `worktrees`
+// are repository content a checkout can ship as symlinks aimed anywhere;
+// a dangling symlink (existing entry that does not resolve) is refused too,
+// so MkdirAll never creates directories outside the checkout.
+func checkWorktreesRoot(mainRoot, root string) error {
+	for _, dir := range []string{filepath.Join(mainRoot, ".foxxycode"), root} {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			if _, statErr := os.Lstat(dir); statErr != nil {
+				continue // nothing there; MkdirAll creates real directories
+			}
+			return fmt.Errorf("worktrees root %s does not resolve: %w", dir, err)
+		}
+		if !isInside(mainRoot, resolved) {
+			return fmt.Errorf("worktrees root %s resolves outside %s", dir, mainRoot)
+		}
 	}
-	return path, true, nil
+	return nil
+}
+
+// refExists reports whether ref resolves to a commit.
+func refExists(repoDir, ref string) bool {
+	_, err := runGit(repoDir, "show-ref", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+// fastForwardBase advances a local default branch only when its old commit is
+// an ancestor of origin's and no checked-out copy would be changed behind its
+// worktree. A dirty main checkout is left alone; the new branch still uses the
+// fetched remote commit.
+func fastForwardBase(repoDir, mainRoot, base string, list []Worktree) {
+	old, err := runGit(repoDir, "rev-parse", "refs/heads/"+base)
+	if err != nil {
+		return
+	}
+	next, err := runGit(repoDir, "rev-parse", "refs/remotes/origin/"+base)
+	if err != nil || old == next {
+		return
+	}
+	if _, err := runGit(repoDir, "merge-base", "--is-ancestor", old, next); err != nil {
+		return
+	}
+	for _, wt := range list {
+		if wt.Branch != base {
+			continue
+		}
+		if !wt.Main {
+			return
+		}
+		if status, err := runGit(mainRoot, "status", "--porcelain"); err != nil || status != "" {
+			return
+		}
+		_, _ = runGit(mainRoot, "merge", "--ff-only", "origin/"+base)
+		return
+	}
+	_, _ = runGit(repoDir, "update-ref", "refs/heads/"+base, next, old)
 }
 
 // writeWorktreesIgnore keeps the worktrees root out of the main checkout's

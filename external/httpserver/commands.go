@@ -177,6 +177,8 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 		return loop.Run(ctx, prompt)
 	}
 	mgr = session.NewManager(cfg, ref, runner, log, paths.CWD, store)
+	// Standalone HTTP gets the same workspace verification as serve and ACP.
+	mgr.SetGoalVerifier(agent.NewGoalVerifier(mgr, log))
 	if pid := strings.TrimSpace(params.SessionID); pid != "" {
 		if err := session.ValidateFolderSessionID(pid); err != nil {
 			_ = logCloser.Close()
@@ -227,6 +229,7 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 					"httpserver.allow_insecure: true silences this")
 		}
 	}
+	warnOpenCORS(log, &cfg.HTTPServer, listenAddr, authOn)
 
 	if ps, err := project.Open(paths.Home); err != nil {
 		log.Warn("project store unavailable", "error", err)
@@ -243,6 +246,9 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 		s.AttachProjectStore(ps)
 	}
 	s.SetFolderPicker(params.FolderPicker)
+	// Standalone HTTP has the same process-wide MCP lifetime as serve, ACP and
+	// the console: globals start before the listener and stay until Shutdown.
+	mgr.StartGlobalMCPServers()
 	httpSrv := &http.Server{Addr: listenAddr, Handler: s.Handler()}
 	if cfg.SchedulerEffectiveEnabled() {
 		scheduler.Start(context.Background(), scheduler.Options{
@@ -373,6 +379,9 @@ func (st *StartedHTTP) Shutdown(ctx context.Context) error {
 	if st.Server != nil {
 		st.Server.Drain()
 	}
+	if st.Manager != nil {
+		st.Manager.CloseMCP()
+	}
 	if st.LogCloser != nil {
 		return st.LogCloser()
 	}
@@ -453,9 +462,15 @@ func Run(args []string, deps CommandDeps) error {
 		return dryrun.RunAndReport(out, params.CLI, *testConfig,
 			func(c *config.Config) error { return applyStartOverrides(c, params) },
 			func(prep *dryrun.Prepared) (dryrun.Request, error) {
+				cfg := &prep.Cfg.HTTPServer
+				// Preparing the config loads <home>/.env with the usual precedence.
+				tokenOn := params.AuthToken != "" || len(cfg.EffectiveAuthTokens()) > 0 || strings.TrimSpace(os.Getenv(TokenEnvVar)) != ""
+				envAccount := strings.TrimSpace(os.Getenv(LoginUserEnvVar)) != "" && os.Getenv(LoginPasswordEnvVar) != ""
+				loginOn := !cfg.Login.IsExplicitlyDisabled() && (cfg.Login.HasAccount() || envAccount)
 				return dryrun.Request{
 					Surface:   dryrun.SurfaceHTTP,
 					Listeners: []dryrun.Listener{{Path: "httpserver", Addr: listenAddress(prep.Cfg, params)}},
+					WebUIOpen: !cfg.AllowInsecure && !tokenOn && !loginOn,
 				}, nil
 			})
 	}

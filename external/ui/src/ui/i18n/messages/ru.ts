@@ -30,6 +30,10 @@ export const messagesRu: Record<string, string> = {
   "workspaceTool.emptyPlan": "Список задач пуст",
   "workspaceTool.emptyResult": "Пустой результат",
   "workspaceTool.noMatches": "Совпадений нет",
+  "common.cancel": "Отмена",
+  "settings.userAgent.anthropic": "Anthropic/Go (по умолчанию)",
+  "settings.userAgent.openai": "OpenAI/Go (по умолчанию)",
+  "settings.userAgent.foxxycode": "Foxxycode/версия",
   "messages.svn.card": "Операция Subversion",
   "messages.svn.paths": "Пути",
   "messages.svn.target": "Объект",
@@ -95,9 +99,23 @@ export const messagesRu: Record<string, string> = {
     "Вход включён, но учётная запись не настроена. Выполните `foxxycode serve set-password` на сервере.",
   "auth.signIn.crossSite": "Запрос пришёл не с этой страницы.",
   "auth.signIn.failed": "Войти не удалось ({status}).",
+  "auth.signIn.notKept":
+    "Сервер принял вход, но браузер не сохранил его в этом фрейме, потому что страница встроена в другой сайт, например в Telegram Web.",
+  "auth.signIn.openInTab": "Открыть FoxxyCode в отдельной вкладке",
+  "auth.signIn.telegramNotAdmin":
+    "Открыть FoxxyCode из Telegram могут только админы бота.",
+  "auth.signIn.telegramRetry":
+    "Вход через Telegram не прошёл. Закройте Mini App и откройте заново.",
+  "auth.signIn.telegramUnavailable":
+    "На этом сервере нет бота Telegram, поэтому Mini App не может открыть FoxxyCode.",
   "auth.signOut.action": "Выйти",
   "auth.signOut.tooltipUser": "Выйти ({user})",
 
+  "settings.save.saved": "Сохранено",
+  "settings.schema.agent.queue_mode.label": "Режим очереди",
+  "settings.schema.agent.queue_mode.desc":
+    "Определяет, что делает Enter с сообщением, написанным во время хода. В режиме steer сообщение встраивается в текущий ход на ближайшем шаге, в режиме after_turn запускает отдельный промпт после ответа. Tab отправляет в другом режиме. Если режим не задан, браузер и консоль спросят при первом таком сообщении.",
+  "mcp.error.load": "Не удалось загрузить серверы MCP: {message}",
   "nav.ariaLabel": "Навигация",
   "nav.useNarrowSidebar": "Узкая боковая панель",
   "nav.useWideSidebar": "Широкая боковая панель",
@@ -123,8 +141,33 @@ export const messagesRu: Record<string, string> = {
   "composer.queueSend": "Поставить сообщение в очередь",
   "composer.queueLabel": "Сообщения в очереди",
   "composer.queueRemove": "Убрать из очереди",
-  "composer.queueFull": "Очередь заполнена: дождитесь, пока агент прочитает то, что уже стоит.",
-  "composer.attachReadFailed": "Не удалось прочитать вложенный файл {name}, сообщение не отправлено ({reason}).",
+  "composer.queueFull":
+    "Очередь заполнена: дождитесь, пока агент прочитает то, что уже стоит.",
+  "composer.attachReadFailed":
+    "Не удалось прочитать вложенный файл {name}, сообщение не отправлено ({reason}).",
+  "composer.queueModeSteer": "В текущий ход",
+  "composer.queueModeAfterTurn": "После хода",
+  "composer.queueChoiceLabel": "Режим очереди по умолчанию",
+  "composer.queueChoiceQuestion":
+    "Как отправлять сообщения во время работы с помощью {key}?",
+  "composer.queueChoiceSteer": "В текущий ход",
+  "composer.queueChoiceAfterTurn": "После этого хода",
+  "composer.queueModeSteerTitle":
+    "Попадёт в текущий ход на ближайшем шаге. Нажмите, чтобы отправить после ответа.",
+  "composer.queueModeAfterTurnTitle":
+    "Запустит отдельный промпт после ответа. Нажмите, чтобы отправить в текущий ход.",
+  "composer.queueImages.one": "{count} картинка во вложении",
+  "composer.queueImages.few": "{count} картинки во вложении",
+  "composer.queueImages.many": "{count} картинок во вложении",
+  "composer.queueImages.other": "{count} картинки во вложении",
+  "composer.queueImagesDropped.one":
+    "{count} вложение не встало в очередь: выбранная модель не читает изображения.",
+  "composer.queueImagesDropped.few":
+    "{count} вложения не встали в очередь: выбранная модель не читает изображения.",
+  "composer.queueImagesDropped.many":
+    "{count} вложений не встало в очередь: выбранная модель не читает изображения.",
+  "composer.queueImagesDropped.other":
+    "{count} вложения не встали в очередь: выбранная модель не читает изображения.",
   "composer.queueFailed": "Не удалось поставить сообщение в очередь.",
   "composer.queueBusyElsewhere":
     "Ход этого чата выполняется в другом окне FoxxyCode, и его очередь там. Сообщение возвращено в поле ввода.",
@@ -156,6 +199,15 @@ export const messagesRu: Record<string, string> = {
   "composer.composerOptions": "Параметры композера",
   "composer.contextUsage": "Использование контекста",
   "composer.send": "Отправить",
+  "composer.sendEdit": "Отправить правку",
+  "composer.editingMessage": "Правка сообщения",
+  "composer.editingHint": "При отправке разговор откатится к этому сообщению",
+  "composer.cancelEdit": "Отменить правку (Esc)",
+  "composer.messageEdited": "Сообщение изменено.",
+  "composer.undoEditHint":
+    "Отмена вернёт разговор как был, изменения в файлах не откатываются",
+  "composer.undoEdit": "Отменить",
+  "composer.undoDismiss": "Скрыть",
   "composer.stopGeneration": "Остановить генерацию",
   "composer.contextTipIdle": "Контекст пока не используется",
   "composer.contextTipMaxContext": "Макс. контекст {count}",
@@ -179,6 +231,7 @@ export const messagesRu: Record<string, string> = {
   "composer.closePicker": "Закрыть выбор",
   "composer.slashCommandsAriaLabel": "Команды со слэшем",
   "composer.workspaceFilesAriaLabel": "Файлы проекта",
+  "composer.mcpCommand": "Открыть настройки MCP-серверов",
   "composer.atRangeTitle": "Строки файла",
   "composer.atRangeAriaLabel": "Выбор диапазона строк",
   "composer.atRangeHint": "Введите 21-31 или выделите строки мышью",
@@ -196,18 +249,18 @@ export const messagesRu: Record<string, string> = {
   "composer.env.groupEnvironment": "Окружение",
   "composer.env.groupRemote": "Удалённые",
   "composer.env.localThisOrigin": "Локальное (этот origin)",
-  "composer.env.addFormTitle": "Добавить удалённое",
+  "composer.env.addFormTitle": "Подключиться к серверу",
   "composer.env.namePlaceholder": "название",
   "composer.env.tokenPlaceholder": "bearer-токен (пусто, если не нужен)",
-  "composer.env.connect": "Подключить",
+  "composer.env.connect": "Подключиться",
   "composer.env.cancel": "Отмена",
-  "composer.env.addRemote": "+ Добавить удалённое…",
+  "composer.env.addRemote": "Подключиться к…",
 
   "composer.workspace.recent": "Недавние",
   "composer.workspace.openFolder": "Открыть папку…",
   "composer.workspace.noBranches": "Веток нет",
   "composer.workspace.worktree": "worktree",
-  "composer.workspace.detached": "detached",
+  "composer.workspace.detached": "отсоединённая",
   "composer.workspace.worktreeSessionTitle":
     "Эта сессия работает в отдельном worktree",
   "composer.workspace.worktreeToggleTitle":
@@ -236,8 +289,20 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.go": "Перейти",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",
 
-  "env.banner.unreachable":
-    "Удалённое окружение {name} недоступно или не авторизовано — проверьте, что оно запущено, что {cors} разрешает этот origin и что токен верный.",
+  "env.banner.down":
+    "{name} не отвечает. Проверьте, что сервер запущен и адрес указан верно.",
+  "env.banner.unauthorizedAgent":
+    "{name} не принимает токен. Укажите для этого окружения токен из его {agentToken}.",
+  "env.banner.unauthorizedRelay":
+    "Релей {name} не принимает токен. Ему нужен клиентский токен из {relayToken}.",
+  "env.banner.corsRelay":
+    "{name} отвечает, но браузер не отдаёт ответ этой странице. Добавьте {origin} в {relayCors} на релее.",
+  "env.banner.corsEither":
+    "{name} отвечает, но браузер не отдаёт ответ этой странице. Добавьте {origin} в {relayCors}, если это релей, или в {agentCors}, если это foxxycode serve.",
+  "env.banner.corsRelayLoopback":
+    "{name} отвечает, но браузер не отдаёт ответ этой странице. Добавьте {origin} в {relayCors} на релее или включите там {relayLoopback}: эта страница открыта с loopback-адреса, и так она будет допущена с любого порта.",
+  "env.banner.corsEitherLoopback":
+    "{name} отвечает, но браузер не отдаёт ответ этой странице. Добавьте {origin} в {relayCors}, если это релей, или в {agentCors}, если это foxxycode serve, — либо включите {relayLoopback} / {agentLoopback}: эта страница открыта с loopback-адреса, и так она будет допущена с любого порта.",
   "env.banner.switchLocal": "Переключиться на локальное",
   "env.error.cannotReach":
     "Не удалось связаться с удалённым {host} — возможно, оно выключено или указан неверный URL, либо ответ заблокирован CORS (включите httpserver.cors на удалённой стороне).",
@@ -272,14 +337,16 @@ export const messagesRu: Record<string, string> = {
   "chat.heroVerb.refactor": "рефакторить",
   "chat.heroVerb.plan": "спланировать",
   "chat.subagentReadOnly.notice":
-    "Транскрипт субагента {name} доступен только для чтения. Запросы отправляются в родительский чат.",
+    "Только для чтения: транскрипт субагента {name}.",
   "chat.subagentReadOnly.noticeUnnamed":
-    "Транскрипт субагента доступен только для чтения. Запросы отправляются в родительский чат.",
+    "Только для чтения: транскрипт субагента.",
   "chat.subagentReadOnly.openParent": "Открыть родительский чат",
   "chat.subagentTitle": "Субагент {name}",
   "chat.subagentTitleUnnamed": "Транскрипт субагента",
   "chat.newChat": "Новый чат",
   "chat.chatTitleAriaLabel": "Заголовок чата",
+  "chat.views.label": "Панели этого чата",
+  "chat.views.filesTitle": "Файлы рабочей папки ({key})",
   "chat.exportLabel": "Скачать сессию",
   "chat.exportPdf": "PDF-документ",
   "chat.exportDocx": "Документ Word",
@@ -314,6 +381,9 @@ export const messagesRu: Record<string, string> = {
     "Поиск в истории по заголовку или первому сообщению",
   "sessions.clearSearch": "Очистить поиск",
   "sessions.empty": "История пуста",
+  "sessions.emptyFilteredStatus": "Нет чатов с выбранным статусом",
+  "sessions.statusSummary": "Статус: {status}",
+  "sessions.showActive": "Показать активные чаты",
   "sessions.loadingMore": "Загрузка…",
   "sessions.permissionRequired": "Требуется разрешение",
   "sessions.questionPending": "Ожидается ответ",
@@ -444,14 +514,14 @@ export const messagesRu: Record<string, string> = {
   "swarm.state.offline": "не в сети",
   "swarm.state.noRoute": "нет маршрута",
   "swarm.search.placeholder": "Поиск по задаче, папке, узлу или адресу",
-  "swarm.results.label": "Найденные сессии",
+  "swarm.results.label": "Результаты поиска",
   "swarm.empty.noSwarm": "Роя здесь нет.",
   "swarm.empty.looking": "Загрузка…",
-  "swarm.empty.noMatches": "Подходящих сессий нет.",
+  "swarm.empty.noMatches": "Ничего не найдено.",
   "swarm.empty.noNodes": "Ни один узел ещё не подключился.",
   "swarm.error.notRelay": "Это окружение не релей роя.",
   "swarm.error.needsToken":
-    'Релею нужен токен. Добавьте его кнопкой "Подключить" в меню окружения.',
+    'Релею нужен токен. Введите его в меню окружения, пункт "Подключиться к…".',
   "swarm.session.working": "работает",
   "swarm.session.waiting": "ожидает",
   "usage.resets": "сброс {time}",
@@ -490,10 +560,58 @@ export const messagesRu: Record<string, string> = {
   "settings.themePickerLabel": "Тема",
   "settings.themePickerAriaLabel": "Тема",
   "settings.appearanceLabel": "Оформление",
+  "env.ariaLabel": "Окружение: {name}",
+  "env.tooltip": "Окружение: {name}",
+  "env.local": "Локальное",
+  "env.localThisOrigin": "Локальное (этот origin)",
+  "env.groupEnvironment": "Окружение",
+  "env.groupRemote": "Удалённые",
+  "env.addFormTitle": "Подключиться к серверу",
+  "env.addRemote": "Подключиться к…",
+  "env.namePlaceholder": "название",
+  "env.tokenPlaceholder": "bearer-токен (пусто, если не нужен)",
+  "env.connect": "Подключиться",
+  "env.cancel": "Отмена",
+  "env.enterToken": "Ввести токен",
+  "env.hint.down": "Не отвечает.",
+  "env.hint.agentToken":
+    "Не принимает токен. Нужен токен из его httpserver.auth_token.",
+  "env.hint.relayToken":
+    "Релей не принимает токен. Нужен его клиентский токен из swarm.auth_token.",
+  "env.hint.configToken": "Токен этой записи в httpserver.remotes не принят.",
+  "env.hint.cors":
+    "Ответ заблокирован CORS. Разрешите {origin} в swarm.cors.allowed_origins (релей) или httpserver.cors.allowed_origins (foxxycode serve).",
+  "env.hint.corsLoopback":
+    "Ответ заблокирован CORS. Эта страница открыта с loopback-адреса: включите swarm.cors.allow_loopback (релей) или httpserver.cors.allow_loopback (foxxycode serve) либо разрешите {origin} точно в allowed_origins.",
+  "env.relay": "релей",
+  "env.nodeOffline": "не в сети",
+  "workspace.detached": "отсоединённая",
+  "workspace.worktree": "worktree",
+  "workspace.worktreeActiveTitle": "Эта сессия работает в отдельном worktree",
+  "workspace.worktreeInactiveTitle":
+    "Переход на другую ветку откроется в отдельном worktree",
+  "workspace.recent": "Недавние",
+  "workspace.openFolder": "Открыть папку…",
+  "env.error.remoteUnreachable":
+    "Не удаётся подключиться к удалённому {host} — возможно, он выключен, URL неверный или ответ заблокирован CORS (включите httpserver.cors на удалённом сервере).",
+  "env.error.localNetwork":
+    "Ошибка сети при отправке сообщения — проверьте, что сервер запущен.",
+  "env.error.remoteUnauthorized":
+    "Нет авторизации на удалённом {host} — проверьте bearer-токен для этого окружения.",
+  "env.error.localUnauthorized": "Нет авторизации ({status}).",
+  "env.error.remoteRequestFailed":
+    "Запрос к удалённому {host} не выполнен ({status}).",
+  "env.error.requestFailed": "Запрос не выполнен ({status}).",
   "appearance.languageLabel": "Язык",
   "appearance.locale.auto": "Авто",
   "appearance.locale.en": "English",
   "appearance.locale.ru": "Русский",
+  "appearance.editsPresentation.label": "Показ правок",
+  "appearance.editsPresentation.workspace": "Счётчик над полем ввода",
+  "appearance.editsPresentation.card": "Карточка файлов под перепиской",
+  "appearance.editsStartExpanded": "Открывать окно правок развёрнутым",
+  "appearance.editsStartExpanded.help":
+    "При открытии увеличивает окно и показывает дифф первого файла. По умолчанию предпросмотры свёрнуты.",
   "appearance.effects.label": "Анимации и прозрачность",
   "appearance.effects.description":
     "Прыгающие точки, переливы заголовков и полупрозрачные панели с размытием, во всех клиентах. В панели IntelliJ по умолчанию выключены: там каждый их кадр копируется в окно IDE и тормозит её, особенно без GPU.",
@@ -506,8 +624,12 @@ export const messagesRu: Record<string, string> = {
   "settings.statusLine.off": "Скрывать",
   "onboarding.provider.neuraldeep.label": "NeuralDeep",
   "onboarding.provider.neuraldeep.description":
-    "Российский AI-хаб — модели через api.neuraldeep.ru",
-  "onboarding.openHub": "Открыть hub.neuraldeep.ru",
+    "AI-хаб — neuraldeep.ru или neuraldeep.tech",
+  "onboarding.neuralDeepAuth.fieldLabel": "или войдите в NeuralDeep",
+  "onboarding.neuralDeepAuth.description":
+    "Ключ вводить не обязательно: войдите под учёткой хаба NeuralDeep, и хаб выдаст персональный ключ для FoxxyCode. Модель по умолчанию бесплатного тарифа уже подставлена ниже, а пикер моделей подтянет каталог вашего тарифа с этим входом.",
+  "onboarding.neuralDeepDomain": "Домен NeuralDeep",
+  "onboarding.openHub": "Открыть {domain}",
   "onboarding.title": "Выберите провайдера",
   "onboarding.lead":
     "Подключите LLM-бэкенд, чтобы начать общение. Другие провайдеры можно добавить позже в настройках.",
@@ -598,12 +720,12 @@ export const messagesRu: Record<string, string> = {
   "settings.section.agent.label": "Цикл ReAct",
   "settings.section.compaction.label": "Сжатие контекста",
   "settings.section.autocomplete.label": "Автодополнение",
-  "settings.section.tools.label": "Инструменты",
+  "settings.section.tools.label": "Инструменты и разрешения",
   "settings.section.subagents.label": "Субагенты",
   "settings.section.hooks.label": "Хуки",
   "settings.section.mcp_servers.label": "MCP-серверы",
   "settings.section.skills.label": "Навыки",
-  "settings.section.memory.label": "Копайлот памяти",
+  "settings.section.memory.label": "Память",
   "settings.section.title.label": "Заголовок сессии",
   "settings.section.browser.label": "Браузер",
   "settings.section.vcs.label": "Git и SVN",
@@ -635,7 +757,7 @@ export const messagesRu: Record<string, string> = {
   "settings.backToList": "К списку",
   "settings.backToSections": "К разделам",
   "settings.buildTagMissing":
-    "В этой сборке не заработает: бинарь собран без тега «{tag}», инструментов в нём просто нет, и настройки ниже ни на что не влияют. Пересоберите с этим тегом (например make build TAGS=\"http ui browser\"), чтобы включить.",
+    'В этой сборке не заработает: бинарь собран без тега «{tag}», инструментов в нём просто нет, и настройки ниже ни на что не влияют. Пересоберите с этим тегом (например make build TAGS="http ui browser"), чтобы включить.',
   "settings.reasoning.levelsFallback": "Уровни рассуждений",
   "settings.reasoning.fetch": "Получить уровни ризонинга",
   "settings.reasoning.fetching": "Получение уровней ризонинга…",
@@ -654,7 +776,8 @@ export const messagesRu: Record<string, string> = {
   "settings.add": "Добавить",
   "settings.showKey": "Показать",
   "settings.hideKey": "Скрыть",
-  "settings.proxy.edit": "Настроить прокси: протокол, хост, порт, логин и пароль",
+  "settings.proxy.edit":
+    "Настроить прокси: протокол, хост, порт, логин и пароль",
   "settings.proxy.dialogTitle": "Прокси",
   "settings.proxy.protocol": "Протокол",
   "settings.proxy.scheme.http": "HTTP",
@@ -723,7 +846,8 @@ export const messagesRu: Record<string, string> = {
     "api.neuraldeep.tech — зеркало для остального мира",
   "settings.neuralDeepApiBase.unknown":
     "Сохранённый api_base {value} не является эндпоинтом NeuralDeep, поэтому запросы пойдут на {fallback}. Выберите эндпоинт, чтобы заменить его.",
-  "settings.neuralDeepAuth.error.signInFailed": "Не удалось войти в NeuralDeep.",
+  "settings.neuralDeepAuth.error.signInFailed":
+    "Не удалось войти в NeuralDeep.",
   "settings.neuralDeepAuth.error.incompleteResponse":
     "Хаб вернул неполный ответ входа.",
   "settings.neuralDeepAuth.hubMismatch":
@@ -734,7 +858,8 @@ export const messagesRu: Record<string, string> = {
   "settings.neuralDeepAuth.connected": "Выполнен вход в NeuralDeep ({masked}).",
   "settings.neuralDeepAuth.shadowedByKey":
     "Задан явный API-ключ, поэтому запросы используют его, а не этот вход. Очистите поле api_key, чтобы использовать вход.",
-  "settings.neuralDeepAuth.enterCode": "Введите этот одноразовый код на странице NeuralDeep:",
+  "settings.neuralDeepAuth.enterCode":
+    "Введите этот одноразовый код на странице NeuralDeep:",
   "settings.neuralDeepAuth.openSignInPage": "Открыть страницу входа",
   "settings.neuralDeepAuth.waiting": "Ожидание подтверждения…",
   "settings.neuralDeepAuth.hubClientNotice":
@@ -743,7 +868,8 @@ export const messagesRu: Record<string, string> = {
   "settings.neuralDeepAuth.signOut": "Выйти",
   "settings.neuralDeepAuth.waitingForHub": "Ожидание NeuralDeep…",
   "settings.neuralDeepAuth.signIn": "Войти через NeuralDeep",
-  "settings.neuralDeepAuth.enterProviderName": "Введите имя провайдера перед входом.",
+  "settings.neuralDeepAuth.enterProviderName":
+    "Введите имя провайдера перед входом.",
 
   "settings.mcp.description.start":
     "Серверы Model Context Protocol из трёх уровней:",
@@ -776,7 +902,8 @@ export const messagesRu: Record<string, string> = {
   "settings.mcp.discovery.desc.afterAsk":
     "его серверы не запускаются и к ним не обращаются, пока вы не одобрите именно это объявление для этой рабочей папки (кнопка-щит в списке ниже); правка одобренной записи спрашивает заново. Серверы, добавленные здесь, одобрены самим фактом ввода. Записи из",
   "settings.mcp.discovery.desc.and": "и",
-  "settings.mcp.discovery.desc.end": "принадлежат вам и через гейт не проходят.",
+  "settings.mcp.discovery.desc.end":
+    "принадлежат вам и через гейт не проходят.",
   "settings.mcp.discovery.label": "Серверы проекта",
   "settings.subagents.legend": "Определения",
   "settings.subagents.desc.start": "Определения из",
@@ -787,23 +914,31 @@ export const messagesRu: Record<string, string> = {
     "Политика выше применяется после сохранения; одобрение отдельного определения срабатывает сразу.",
   "settings.subagents.workspace": "Одобрения записываются для",
   "settings.subagents.loading": "Загружаем определения…",
-  "settings.subagents.empty": "Из этой рабочей папки не видно ни одного определения субагента.",
+  "settings.subagents.empty":
+    "Из этой рабочей папки не видно ни одного определения субагента.",
   "settings.subagents.error.load": "Не удалось загрузить каталог субагентов.",
-  "settings.subagents.pendingHint.one": "{count} определение ждёт вашего одобрения.",
-  "settings.subagents.pendingHint.few": "{count} определения ждут вашего одобрения.",
-  "settings.subagents.pendingHint.many": "{count} определений ждут вашего одобрения.",
-  "settings.subagents.pendingHint.other": "{count} определения ждут вашего одобрения.",
-  "settings.subagents.descriptionWithheld": "Описание скрыто, пока вы не одобрите этот файл.",
+  "settings.subagents.pendingHint.one":
+    "{count} определение ждёт вашего одобрения.",
+  "settings.subagents.pendingHint.few":
+    "{count} определения ждут вашего одобрения.",
+  "settings.subagents.pendingHint.many":
+    "{count} определений ждут вашего одобрения.",
+  "settings.subagents.pendingHint.other":
+    "{count} определения ждут вашего одобрения.",
+  "settings.subagents.descriptionWithheld":
+    "Описание скрыто, пока вы не одобрите этот файл.",
   "settings.subagents.scope.builtin": "встроенный",
   "settings.subagents.scope.user": "ваш",
   "settings.subagents.scope.project": "из проекта",
   "settings.subagents.badge.hidden": "скрытый",
   "settings.subagents.badge.needsApproval": "нужно одобрение",
-  "settings.subagents.trust.approveTitle": "Одобрить запуск «{name}» в этой рабочей папке",
+  "settings.subagents.trust.approveTitle":
+    "Одобрить запуск «{name}» в этой рабочей папке",
   "settings.subagents.trust.approvedTitle":
     "Одобрено для этой рабочей папки ({digest}) — нажмите, чтобы отозвать",
   "settings.subagents.trust.approveAria": "Одобрить субагента {name}",
-  "settings.subagents.trust.withdrawAria": "Отозвать одобрение субагента {name}",
+  "settings.subagents.trust.withdrawAria":
+    "Отозвать одобрение субагента {name}",
   "settings.subagents.trust.note.declaredBy": "Объявлен в",
   "settings.subagents.trust.note.travels":
     ", и этот файл приходит вместе с чекаутом. Одобрение привязывается к его нынешнему содержимому:",
@@ -814,7 +949,8 @@ export const messagesRu: Record<string, string> = {
   "settings.subagents.fact.mode": "режим",
   "settings.subagents.fact.modeInherits": "режим родителя",
   "settings.subagents.fact.permissions": "разрешения",
-  "settings.subagents.fact.permissionsInherits": "наследуются, не шире родительских",
+  "settings.subagents.fact.permissionsInherits":
+    "наследуются, не шире родительских",
   "settings.subagents.fact.tools": "инструменты",
   "settings.subagents.fact.toolsAll": "всё, что доступно запустившей сессии",
   "settings.subagents.fact.denies": "запрещает",
@@ -853,6 +989,7 @@ export const messagesRu: Record<string, string> = {
   "settings.mcp.trust.fact.contacts": "обращается к",
   "settings.mcp.trust.fact.env": "окружение",
   "settings.mcp.trust.fact.headers": "заголовки",
+  "settings.mcp.trust.fact.reads": "читает",
   "settings.mcp.trust.fact.tls": "tls",
   "settings.mcp.trust.factValue.insecure": "проверка сертификата отключена",
   "settings.mcp.insecureTls.label": "Игнорировать проверку SSL",
@@ -1011,6 +1148,30 @@ export const messagesRu: Record<string, string> = {
   "scheduler.empty": "Задач пока нет",
   "scheduler.loading": "Загрузка…",
   "scheduler.paused": "на паузе",
+  "scheduler.group.user": "Общие",
+  "scheduler.group.userEmpty": "Общих заданий нет",
+  "scheduler.group.thisProject": "Этот проект · {name}",
+  "scheduler.group.project": "Проект · {name}",
+  "scheduler.trust.trusted": "Одобрено",
+  "scheduler.trust.needsApproval": "ждёт одобрения",
+  "scheduler.trust.denied": "запрещено",
+  "scheduler.trust.conflict": "конфликт id",
+  "scheduler.trust.invalid": "ошибка",
+  "scheduler.trust.review": "Проверить и одобрить",
+  "scheduler.trust.reviewAria":
+    "Проверить и одобрить проектное задание {jobId}",
+  "scheduler.trust.approveTitle": "Одобрить задание для этой папки",
+  "scheduler.trust.withdrawTitle": "Отозвать одобрение",
+  "scheduler.trust.from": "Проектное задание из {workspace}",
+  "scheduler.trust.reviewNote":
+    "Оно пришло с репозиторием и по расписанию запускает агента с вашими правами. Одобрение относится ровно к файлу ниже; любое изменение потребует одобрить его снова.",
+  "scheduler.field.scope": "Где хранится задание",
+  "scheduler.field.scopeHelp":
+    "Общие задания лежат в домашней папке FoxxyCode. Проектное задание сохраняется в репозитории (.foxxycode/scheduler) и переезжает вместе с ним; для вас оно одобрено, остальные одобряют его сами.",
+  "scheduler.field.scopeNoSession":
+    "Откройте чат в проекте, чтобы создать в нём проектное задание.",
+  "scheduler.scope.user": "Общее",
+  "scheduler.scope.project": "Этот проект ({name})",
   "scheduler.noDescription": "—",
   "scheduler.noNextRun": "—",
   "scheduler.nextRunFormat": "{datetime} (UTC)",
@@ -1030,7 +1191,7 @@ export const messagesRu: Record<string, string> = {
   "scheduler.field.schedulePlaceholder": "0 * * * *",
   "scheduler.field.cwd": "cwd (необязательно)",
   "scheduler.field.cwdHelp":
-    "По умолчанию — рабочая директория агента для этого экземпляра.",
+    "По умолчанию рабочая директория агента этого экземпляра; у проектного задания cwd задаётся относительно его рабочей папки.",
   "scheduler.field.mode": "mode",
   "scheduler.mode.agent": "agent",
   "scheduler.mode.plan": "plan",
@@ -1050,7 +1211,8 @@ export const messagesRu: Record<string, string> = {
   "scheduler.cron.empty": "Введите cron-выражение (5 полей, UTC).",
   "scheduler.cron.invalid": "Некорректное cron-выражение",
   "scheduler.confirmDelete": "Удалить задачу планировщика «{jobId}»?",
-  "scheduler.confirmDeleteBody": "Задача и её расписание будут удалены навсегда.",
+  "scheduler.confirmDeleteBody":
+    "Задача и её расписание будут удалены навсегда.",
   "scheduler.pause": "Пауза",
   "scheduler.resume": "Возобновить",
   "scheduler.delete": "Удалить",
@@ -1100,6 +1262,7 @@ export const messagesRu: Record<string, string> = {
   "tool.name.list_dir": "смотрю каталог",
   "tool.name.mkdir": "создаю каталог",
   "tool.name.touch": "создаю файл",
+  "tool.name.worktree_create": "создаю worktree",
   "tool.name.mv": "перемещаю",
   "tool.name.rm": "удаляю",
   "tool.name.rmdir": "удаляю каталог",
@@ -1144,11 +1307,13 @@ export const messagesRu: Record<string, string> = {
   "tool.name.foxxycode_scheduler_job_patch": "правлю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_replace": "заменяю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_delete": "удаляю задачу планировщика",
-  "tool.name.foxxycode_scheduler_job_pause": "приостанавливаю задачу планировщика",
+  "tool.name.foxxycode_scheduler_job_pause":
+    "приостанавливаю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_resume": "возобновляю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_cancel": "отменяю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_run": "запускаю задачу планировщика",
-  "tool.name.foxxycode_scheduler_job_runs": "смотрю запуски задачи планировщика",
+  "tool.name.foxxycode_scheduler_job_runs":
+    "смотрю запуски задачи планировщика",
 
   "toolAction.running": "Выполняется\u2026",
   "toolAction.done": "Готово",
@@ -1162,16 +1327,31 @@ export const messagesRu: Record<string, string> = {
   "messages.browserShotCollapse": "Уменьшить скриншот",
   "messages.browserConsole": "Вывод консоли",
   "messages.browser.navigate": "Открыть страницу",
+  "messages.browser.navigate_back": "Перейти назад",
+  "messages.browser.navigate_forward": "Перейти вперёд",
   "messages.browser.evaluate": "Выполнить код",
   "messages.browser.screenshot": "Снять скриншот",
   "messages.browser.screenshot_done": "Снят скриншот",
   "messages.browser.click": "Нажать на элемент",
   "messages.browser.fill": "Заполнить поле",
+  "messages.browser.fill_form": "Заполнить форму",
+  "messages.browser.press_key": "Нажать клавишу",
+  "messages.browser.select_option": "Выбрать вариант",
   "messages.browser.hover": "Навести указатель",
+  "messages.browser.drag": "Перетащить элемент",
+  "messages.browser.upload_file": "Прикрепить файл",
+  "messages.browser.wait_for": "Дождаться состояния страницы",
+  "messages.browser.handle_dialog": "Обработать диалог",
+  "messages.browser.tabs": "Управлять вкладками",
+  "messages.browser.resize": "Изменить размер области просмотра",
   "messages.browser.scroll": "Прокрутить страницу",
   "messages.browser.scroll_to": "Прокрутить к элементу",
   "messages.browser.read_page": "Прочитать страницу",
+  "messages.browser.find": "Найти элементы",
   "messages.browser.page_log": "Журнал страницы",
+  "messages.browser.network": "Проверить сеть",
+  "messages.browser.route": "Управлять сетью",
+  "messages.browser.storage_set": "Изменить хранилище",
   "messages.browser.inspect": "Проверить страницу",
   "messages.browser.inspect_storage": "Проверить хранилища",
   "messages.browser.inspect_timing": "Проверить загрузку",
@@ -1182,6 +1362,7 @@ export const messagesRu: Record<string, string> = {
   "messages.browser.selector": "Селектор элемента",
   "messages.browser.inputText": "Вводимый текст",
   "messages.browser.arguments": "Параметры",
+  "messages.browser.files": "Файлы",
   "messages.browser.property": "Свойство",
   "messages.browser.value": "Значение",
   "messages.browser.error": "Ошибка",
@@ -1217,6 +1398,9 @@ export const messagesRu: Record<string, string> = {
   "messages.preparingResponse": "Подготовка ответа",
   "messages.attachedFiles": "Прикреплённые файлы",
   "messages.editMessage": "Редактировать сообщение",
+  "messages.undoEdit": "Отменить правку",
+  "messages.undoEditTitle":
+    "Вернуть разговор к виду до этой правки. Изменения в файлах не откатываются.",
   "messages.diffView": "Просмотр diff",
   "messages.patchedFile": "Изменённый файл",
   "messages.compactionLabel": "контекст сжат",
@@ -1272,8 +1456,10 @@ export const messagesRu: Record<string, string> = {
   "prompts.noAnswer": "(нет ответа)",
   "prompts.skip": "Пропустить",
   "prompts.continue": "Продолжить",
-  "prompts.questionInactive": "Этот вопрос больше не активен. Отправьте новое сообщение, чтобы продолжить.",
-  "prompts.answerSubmitFailed": "Не удалось отправить ответ. Выбор сохранён; попробуйте ещё раз.",
+  "prompts.questionInactive":
+    "Этот вопрос больше не активен. Отправьте новое сообщение, чтобы продолжить.",
+  "prompts.answerSubmitFailed":
+    "Не удалось отправить ответ. Выбор сохранён; попробуйте ещё раз.",
   "prompts.otherPlaceholder": "Другое…",
   "prompts.otherAriaLabel": "Другое, введите ответ",
   "prompts.optionsAriaLabel": "Варианты {index}",
@@ -1369,7 +1555,8 @@ export const messagesRu: Record<string, string> = {
   "app.confirmDeleteDraftBody":
     "Этот чат ни разу не отправлялся, на сервере ничего не сохранено.",
   "app.confirmDeleteChat": "Удалить чат?",
-  "app.confirmDeleteChatBody": "Чат и всё его содержимое будут удалены навсегда.",
+  "app.confirmDeleteChatBody":
+    "Чат и всё его содержимое будут удалены навсегда.",
   "app.delete": "Удалить",
   "app.requestInterrupted":
     "Предыдущий запрос был прерван. Проверьте сохранённый результат и отправьте новое сообщение, чтобы продолжить.",
@@ -1378,6 +1565,7 @@ export const messagesRu: Record<string, string> = {
   "app.chatBusyReattached":
     "Этот чат ещё выполняет прошлый запрос — открываю его. Сообщение вернулось в поле ввода, отправьте его, когда запрос завершится.",
   "app.stopFailed": "Не удалось остановить генерацию. Попробуйте ещё раз.",
+  "app.undoEditFailed": "Не удалось отменить правку: {error}",
   "app.emptyResponseBody": "Пустое тело ответа",
   "app.requestFailed": "Ошибка запроса",
   "app.requestFailedWithStatus": "Ошибка запроса ({status})",
@@ -1392,8 +1580,6 @@ export const messagesRu: Record<string, string> = {
   "messages.subagentApproval.approve": "Одобрить",
   "messages.subagentApproval.openSettings": "Открыть настройки субагентов",
   "messages.toolSubagentOpenTranscript": "Открыть транскрипт субагента",
-  "messages.toolBgTaskOpen": "Открыть в задачах",
-  "messages.toolBgTaskStop": "Остановить",
   "tasks.badge.agent": "агент",
   "tasks.agentHeading": "Субагент",
   "tasks.openTranscript": "Показать транскрипт",
@@ -1405,8 +1591,7 @@ export const messagesRu: Record<string, string> = {
     "В этом чате ещё нет фоновых задач. Агент запускает их, когда команда достаточно долгая, чтобы выполнять её отдельно.",
   "tasks.sectionFinished": "Завершённых: {count}",
   "tasks.clearFinished": "Очистить",
-  "tasks.olderOnDisk":
-    "Ещё задач на диске: {count} — они не показаны в списке",
+  "tasks.olderOnDisk": "Ещё задач на диске: {count} — они не показаны в списке",
   "tasks.backToList": "← К списку задач",
   "tasks.stopTitle": "Остановить задачу",
   "tasks.stopAriaLabel": "Остановить {label}",
@@ -1560,7 +1745,7 @@ export const messagesRu: Record<string, string> = {
   // Настройки -> Субагенты: каталог определений
   "subagents.catalog.legend": "Определения",
   "subagents.catalog.description":
-    'Все определения, которые может запустить сессия этого рабочего пространства: встроенные, ваши файлы в ~/.foxxycode/agents и файлы проекта в .foxxycode/agents или .claude/agents. При значении "ask" одобрите проектный файл здесь или командой foxxycode agents trust <name>.',
+    'Все определения, которые может запустить сессия этого рабочего пространства, это встроенные, ваши файлы в ~/.agents/agents и ~/.foxxycode/agents и файлы .agents/agents и .foxxycode/agents, пришедшие вместе с чекаутом. При значении "ask" проектный файл запускается только после одобрения для этого рабочего пространства щитом здесь или командой foxxycode agents trust <name> на машине, где работает foxxycode. Изменённый одобренный файл потребует одобрения снова.',
   "subagents.catalog.workspace": "Рабочее пространство",
   "subagents.catalog.loading": "Загрузка определений…",
   "subagents.catalog.empty":
@@ -1574,7 +1759,7 @@ export const messagesRu: Record<string, string> = {
   "subagents.badge.hidden": "скрытый",
   "subagents.badge.needsApproval": "нужно одобрение",
   "subagents.badge.needsApprovalTitle":
-    "Запуск отклоняется, пока определение не одобрено для этого рабочего пространства: foxxycode agents trust {name}",
+    "Запуск отклоняется, пока определение не одобрено для этого рабочего пространства щитом или командой foxxycode agents trust {name}",
   "subagents.fact.file": "файл",
   "subagents.fact.model": "модель",
   "subagents.fact.modelInherits": "модель родителя",
@@ -1604,7 +1789,8 @@ export const messagesRu: Record<string, string> = {
   "scheduler.runs": "Запуски",
   "scheduler.openRuns": "Открыть запуски задачи {jobId}",
   "scheduler.runsTitle": "Запуски задачи {jobId}",
-  "scheduler.runsEmpty": "Запусков ещё не было. Запустите задачу сейчас или дождитесь расписания.",
+  "scheduler.runsEmpty":
+    "Запусков ещё не было. Запустите задачу сейчас или дождитесь расписания.",
   "scheduler.runsJobHeading": "Задача",
   "scheduler.lastRun.running": "Выполняется",
   "scheduler.field.agent": "agent (необязательно)",
@@ -1618,6 +1804,102 @@ export const messagesRu: Record<string, string> = {
   "scheduler.permission.acceptEdits": "accept_edits",
   "scheduler.permission.ask": "ask",
   "scheduler.permission.bypass": "bypass",
+
+  "changes.offline": "FoxxyCode недоступен",
+  "changes.invalidResponse": "Не удалось прочитать ответ сервера.",
+  "changes.skipped.one": "{count} новый файл не показан.",
+  "changes.skipped.few": "{count} новых файла не показаны.",
+  "changes.skipped.many": "{count} новых файлов не показаны.",
+  "changes.skipped.other": "{count} нового файла не показаны.",
+  "changes.discardFileTitle": "Вернуть {name} к последнему коммиту",
+  "changes.discardFileConfirm": "Отменить правки в {name}?",
+  "changes.discardRestoreMessage":
+    "Файл вернётся к содержимому последнего коммита. Это нельзя отменить.",
+  "changes.discardDeleteMessage":
+    "Файла не было в последнем коммите, поэтому он будет удалён. Это нельзя отменить.",
+  "changes.discardAll": "Отменить все",
+  "changes.discardAllTitle":
+    "Вернуть все незакоммиченные правки к последнему коммиту",
+  "changes.discardAllConfirm": "Отменить все незакоммиченные правки?",
+  "changes.discardAllMessage":
+    "Изменённые файлы вернутся к базовой версии, а новые файлы будут удалены. Игнорируемые файлы останутся. Это нельзя отменить.",
+  "changes.discardYes": "Отменить правки",
+  "changes.discardFailed": "Не удалось отменить правки: {message}",
+  "workspaceBar.editsLabel.one": "Показать правки: изменён {count} файл",
+  "workspaceBar.editsLabel.few": "Показать правки: изменено {count} файла",
+  "workspaceBar.editsLabel.many": "Показать правки: изменено {count} файлов",
+  "workspaceBar.editsLabel.other": "Показать правки: изменено {count} файла",
+  "workspaceBar.label": "Где работает этот чат",
+  "workspaceBar.branchTitle": "Ветка {branch}",
+  "workspaceBar.worktreeTitle": "Worktree {path} на ветке {branch}",
+  "files.title": "Файлы",
+  "files.workspace": "Рабочая папка {path}",
+  "files.openFiles": "Открытые файлы",
+  "files.closeTab": "Закрыть {name}",
+  "files.empty.title": "Здесь появятся открытые файлы",
+  "files.empty.hint":
+    "Выберите файл в дереве или нажмите на путь к файлу в разговоре.",
+  "files.showTree": "Показать дерево файлов",
+  "files.hideTree": "Скрыть дерево файлов",
+  "files.expand": "Развернуть окно",
+  "files.restore": "Вернуть размер окна",
+  "files.more": "Ещё",
+  "files.copyPath": "Скопировать путь",
+  "files.searching": "Поиск…",
+  "files.noMatches": "Нет подходящих файлов",
+  "files.link": "Ссылка: её содержимое не показывается",
+  "files.close": "Закрыть файлы",
+  "files.search": "Фильтр файлов",
+  "files.hidden": "Показывать скрытые файлы",
+  "files.moreEntries": "Загрузить ещё файлы",
+  "files.reload": "Перечитать",
+  "files.download": "Скачать",
+  "files.loading": "Загрузка…",
+  "files.changed": "Файл изменился. Превью обновлено.",
+  "files.binary": "Превью недоступно. Файл можно скачать.",
+  "files.pdfDownload":
+    "Скачайте PDF, чтобы открыть его в программе для просмотра.",
+  "files.wrap": "Перенос строк",
+  "files.imageUnavailable":
+    "Превью изображения недоступно или превышает 20 МБ. Скачайте оригинал.",
+  "files.actualSize": "Исходный размер",
+  "files.fit": "Вписать изображение",
+  "changes.binary": "бинарный",
+  "changes.binaryBody": "Бинарный файл: построчного диффа нет.",
+  "changes.truncated": "сокращён",
+  "changes.empty": "Незакоммиченных правок в этой папке нет.",
+  "changes.status.added": "добавлен",
+  "changes.status.modified": "изменён",
+  "changes.status.deleted": "удалён",
+  "changes.card.fileCount.one": "Изменён {count} файл",
+  "changes.card.fileCount.few": "Изменено {count} файла",
+  "changes.card.fileCount.many": "Изменено {count} файлов",
+  "changes.card.fileCount.other": "Изменено {count} файла",
+  "changes.card.review": "Просмотреть",
+  "changes.card.more": "Показать ещё {count}",
+  "changes.review.accept": "Принять",
+  "changes.review.acceptTitle": "Отметить эту версию файла как проверенную",
+  "changes.review.accepted": "Принято",
+  "changes.review.reject": "Отклонить",
+  "changes.review.rejectAddedTitle": "Удалить новый файл {name}",
+  "changes.viewer.title": "Правки",
+  "changes.viewer.close": "Закрыть окно правок",
+  "changes.viewer.expandAll": "Развернуть все различия",
+  "changes.viewer.collapseAll": "Свернуть все различия",
+  "changes.viewer.split": "В две колонки",
+  "changes.viewer.showFiles": "Показать изменённые файлы",
+  "changes.viewer.hideFiles": "Скрыть изменённые файлы",
+  "changes.viewer.files": "Изменённые файлы",
+  "changes.viewer.filterFiles": "Фильтр изменённых файлов",
+  "changes.viewer.copyPath": "Скопировать путь",
+  "changes.viewer.copied": "Путь скопирован",
+  "changes.viewer.fileActions": "Действия с файлом {name}",
+  "changes.viewer.openInIde": "Посмотреть в IDE",
+  "changes.viewer.loadingFile": "Загрузка различий...",
+  "changes.viewer.noMatches": "Нет подходящих файлов",
+  "changes.viewer.noVcs":
+    "Для просмотра правок нужна рабочая копия Git или Subversion.",
+
   "tasks.tag.shell": "shell",
   "tasks.tag.agent": "агент",
   "tasks.tag.memory": "память",
@@ -1653,7 +1935,8 @@ export const messagesRu: Record<string, string> = {
   "composer.mentionSchemeAgent": "Передать работу субагенту",
   "composer.mentionMore": "{shown} из {total}, уточните запрос",
   "nav.docs": "Документация",
-  "composer.docsCommand": "Открыть встроенную документацию: /docs [страница или слова]",
+  "composer.docsCommand":
+    "Открыть встроенную документацию: /docs [страница или слова]",
   "composer.mentionKindDoc": "документация",
   "composer.mentionSchemeFoxxyCode": "Страница документации FoxxyCode",
   "tool.name.foxxycode_docs_search": "ищу в документации",
@@ -1661,7 +1944,8 @@ export const messagesRu: Record<string, string> = {
   "docs.close": "Закрыть документацию (F1)",
   "docs.anchor.label": "Ссылка на раздел {heading}",
   "docs.site.label": "GitHub Pages",
-  "docs.site.title": "Та же страница на публичном сайте, чтобы поделиться с тем, у кого нет FoxxyCode",
+  "docs.site.title":
+    "Та же страница на публичном сайте, чтобы поделиться с тем, у кого нет FoxxyCode",
   "docs.lightbox.label": "Изображение",
   "docs.lightbox.zoomIn": "Увеличить (+)",
   "docs.lightbox.zoomOut": "Уменьшить (-)",
@@ -1673,25 +1957,30 @@ export const messagesRu: Record<string, string> = {
   "docs.error": "Не удалось загрузить документацию: {message}",
   "docs.search.placeholder": "Поиск по документации",
   "docs.search.label": "Результаты поиска",
-  "docs.search.empty": "Ничего не нашлось, попробуйте другие или более короткие слова",
+  "docs.search.empty":
+    "Ничего не нашлось, попробуйте другие или более короткие слова",
   "docs.toc.label": "Содержание",
   "docs.outline.label": "На этой странице",
   "docs.pager.label": "Предыдущая и следующая страница",
   "docs.pager.prev": "Назад",
   "docs.pager.next": "Далее",
   "docs.ask.page": "Спросить агента",
-  "docs.ask.pageTitle": "Начать чат, приложив эту страницу или раздел, который сейчас читаете",
+  "docs.ask.pageTitle":
+    "Начать чат, приложив эту страницу или раздел, который сейчас читаете",
   "docs.ask.selection": "Спросить о выделенном",
-  "docs.ask.selectionTitle": "Начать чат с цитатой выделенного текста и его разделом",
+  "docs.ask.selectionTitle":
+    "Начать чат с цитатой выделенного текста и его разделом",
   "status.docsSearch": "Ищу в документации",
   "status.docsRead": "Читаю документацию",
   "composer.permission": "Разрешения",
-  "composer.permissionTitle": "Когда инструменты спрашивают одобрение в этой сессии (режим конфигурации: {configured})",
+  "composer.permissionTitle":
+    "Когда инструменты спрашивают одобрение в этой сессии (режим конфигурации: {configured})",
   "composer.permissionAsk": "Спрашивать",
   "composer.permissionAcceptEdits": "Правки без вопросов",
   "composer.permissionBypass": "Без вопросов",
   "composer.permissionAskHint": "Спрашивать перед командами и записью файлов",
-  "composer.permissionAcceptEditsHint": "Запись файлов без вопросов, команды спрашивают",
+  "composer.permissionAcceptEditsHint":
+    "Запись файлов без вопросов, команды спрашивают",
   "composer.permissionBypassHint": "Ничего не спрашивать",
   "composer.overridesTitle": "Изменено на ближайшие ходы:\n{list}",
   "composer.overrideThisTurn": "{value} на этот ход",
@@ -1730,6 +2019,8 @@ export const messagesRu: Record<string, string> = {
   "tasks.openTranscriptAria": "Показать транскрипт запуска {label}",
   "sessions.backgroundRunning": "Идут фоновые задачи",
   "messages.openAttachmentImage": "Открыть {fileName} крупнее",
+  "messages.toolImages": "Картинки, которые вызов показал модели",
+  "messages.openToolImage": "Открыть {fileName} крупнее",
   "composer.openAttachmentImage": "Открыть {fileName} крупнее",
   "settings.fieldHint.aria": "Пояснение: {label}",
   "settings.fieldHint.ariaGeneric": "Пояснение к полю",
@@ -1738,14 +2029,15 @@ export const messagesRu: Record<string, string> = {
   "settings.section.logger.label": "Логирование",
   "settings.section.logger.desc": "Уровень, приёмники, ротация",
   "settings.section.gateways.label": "Шлюзы",
-  "settings.section.gateways.desc": "Бот Telegram",
+  "settings.section.gateways.desc": "Боты Telegram и Пачки",
   "settings.group.agent.turn": "Модель и ходы",
   "settings.group.agent.retries": "Повторы",
   "settings.group.agent.timeouts": "Таймауты потока",
   "settings.group.agent.loop": "Защита от зацикливания",
   "settings.group.agent.limits": "Лимиты использования",
   "settings.group.hooks.main": "Настройки хуков",
-  "settings.group.hooks.mainDesc": "Как выполняются хуки, то есть можно ли запускать файлы, пришедшие с чекаутом, сколько может длиться один процесс хука без своего таймаута, сколько раз хук Stop может вернуть агента к работе и сколько текста может передать один хук.",
+  "settings.group.hooks.mainDesc":
+    "Как выполняются хуки, то есть можно ли запускать файлы, пришедшие с чекаутом, сколько может длиться один процесс хука без своего таймаута, сколько раз хук Stop может вернуть агента к работе и сколько текста может передать один хук.",
   "settings.group.compaction.summary": "Суммаризация",
   "settings.group.tools.permissions": "Разрешения",
   "settings.group.memory.model": "Модель и хранилище",
@@ -1755,7 +2047,8 @@ export const messagesRu: Record<string, string> = {
   "settings.group.scheduler.jobs": "Задания",
   "settings.group.logger.main": "Настройки логирования",
   "settings.group.sessions.storage": "Хранилище",
-  "settings.group.sessions.storageDesc": "Где на машине с foxxycode хранятся бандлы сессий.",
+  "settings.group.sessions.storageDesc":
+    "Где на машине с foxxycode хранятся бандлы сессий.",
   "settings.array.backTo": "Назад: {list}",
   "settings.item.providers": "Настройки провайдера",
   "settings.item.models": "Настройки модели",
@@ -1764,31 +2057,41 @@ export const messagesRu: Record<string, string> = {
   "settings.contextWindow.fetch": "Запросить окно контекста у провайдера",
   "settings.contextWindow.reported": "{tokens}, по данным {provider}",
   "settings.contextWindow.default": "{tokens}, по умолчанию",
-  "settings.contextWindow.notReported": "{provider} не сообщает окно контекста для {id}.",
-  "settings.contextWindow.fetchError": "Не удалось получить окно контекста: {error}",
+  "settings.contextWindow.notReported":
+    "{provider} не сообщает окно контекста для {id}.",
+  "settings.contextWindow.fetchError":
+    "Не удалось получить окно контекста: {error}",
   "settings.providers.group.main": "Настройки провайдера",
   "settings.providers.group.advanced": "Расширенные настройки",
   "settings.models.group.model": "Модель",
   "settings.models.group.generation": "Генерация",
   "settings.models.group.reasoning": "Рассуждение",
   "settings.providerModels.legend": "Модели",
-  "settings.providerModels.needsNameAndType": "Укажите ID и тип провайдера, чтобы получить список его моделей.",
+  "settings.providerModels.needsNameAndType":
+    "Укажите ID и тип провайдера, чтобы получить список его моделей.",
   "settings.providerModels.none": "Провайдер не вернул моделей.",
   "settings.providerModels.fetchError": "Не удалось получить модели: {error}",
   "settings.providerModels.filterPlaceholder": "Фильтр моделей…",
   "settings.providerModels.noMatch": "Под фильтр не подходит ни одна модель.",
   "settings.providerModels.addModel": "Добавить {id} в логические модели",
-  "settings.providerModels.notAdvertised": "{id} больше не отдаётся провайдером",
+  "settings.providerModels.notAdvertised":
+    "{id} больше не отдаётся провайдером",
   "settings.providerModels.removeModel": "Убрать {id} из логических моделей",
   "settings.providerModels.contextWindow.one": "Окно контекста {tokens} токен",
   "settings.providerModels.contextWindow.few": "Окно контекста {tokens} токена",
-  "settings.providerModels.contextWindow.many": "Окно контекста {tokens} токенов",
-  "settings.providerModels.contextWindow.other": "Окно контекста {tokens} токена",
-  "settings.codexAuth.cliLoginOtherRow": "Вход Codex CLI на этом сервере закреплён за строкой {row}. Войдите, чтобы у этой строки был свой аккаунт.",
-  "neuralDeepApiBase.description": "NeuralDeep держит одно и то же API в двух развёртываниях: api.neuraldeep.ru обслуживает Россию, а api.neuraldeep.tech служит зеркалом для остальных стран. Выбор определяет и хаб, через который идёт вход ниже. Список моделей ниже запрашивается с настройками из этой формы, сохранять перед этим не нужно.",
-  "settings.neuralDeepAuth.shadowedByEnv": "На сервере FoxxyCode задана переменная окружения {env}, поэтому запросы используют её, а не этот вход. Уберите её или дайте провайдеру имя, для которого переменная не задана.",
+  "settings.providerModels.contextWindow.many":
+    "Окно контекста {tokens} токенов",
+  "settings.providerModels.contextWindow.other":
+    "Окно контекста {tokens} токена",
+  "settings.codexAuth.cliLoginOtherRow":
+    "Вход Codex CLI на этом сервере закреплён за строкой {row}. Войдите, чтобы у этой строки был свой аккаунт.",
+  "neuralDeepApiBase.description":
+    "NeuralDeep держит одно и то же API в двух развёртываниях: api.neuraldeep.ru обслуживает Россию, а api.neuraldeep.tech служит зеркалом для остальных стран. Выбор определяет и хаб, через который идёт вход ниже. Список моделей ниже запрашивается с настройками из этой формы, сохранять перед этим не нужно.",
+  "settings.neuralDeepAuth.shadowedByEnv":
+    "На сервере FoxxyCode задана переменная окружения {env}, поэтому запросы используют её, а не этот вход. Уберите её или дайте провайдеру имя, для которого переменная не задана.",
   "subagents.settings.legend": "Настройки субагентов",
-  "subagents.settings.description": "Правила пула делегирования, то есть можно ли запускать определения, пришедшие с чекаутом, сколько запусков идёт одновременно, насколько глубоко они вкладываются и сколько времени и итераций получает один запуск, если ни определение, ни вызов их не задают.",
+  "subagents.settings.description":
+    "Правила пула делегирования, то есть можно ли запускать определения, пришедшие с чекаутом, сколько запусков идёт одновременно, насколько глубоко они вкладываются и сколько времени и итераций получает один запуск, если ни определение, ни вызов их не задают.",
   "subagents.catalog.showDeclared": "Показать заявленные ограничения",
   "subagents.catalog.hideDeclared": "Скрыть заявленные ограничения",
   "sessions.manage.legend": "Управление сессиями",
@@ -1814,7 +2117,8 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.tls": "Сертификат TLS",
   "structuredTool.tlsNotVerified": "не проверяется",
   "structuredTool.redirects": "Редиректы",
-  "structuredTool.redirectsFollowed": "выполняются в пределах того же источника",
+  "structuredTool.redirectsFollowed":
+    "выполняются в пределах того же источника",
   "structuredTool.responseHeaders": "Заголовки ответа",
   "structuredTool.outputFile": "Сохранено в",
   "structuredTool.status": "Ответ",
@@ -1831,7 +2135,8 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.noTasks": "Фоновых задач нет",
   "structuredTool.noLeftovers": "Процессов от прошлого запуска не осталось",
   "structuredTool.stillRunning": "Ещё выполняется после ожидания {seconds} с",
-  "structuredTool.earlierDropped": "Начало вывода отброшено, полный лог лежит в бандле сессии",
+  "structuredTool.earlierDropped":
+    "Начало вывода отброшено, полный лог лежит в бандле сессии",
   "structuredTool.noOutput": "Вывода пока нет",
   "structuredTool.stops": "Остановка",
   "structuredTool.stopsAfter": "через {seconds} с после запуска",
@@ -1859,9 +2164,434 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.emptyDirectory": "Пустая папка",
   "structuredTool.kindFile": "файл",
   "structuredTool.kindDir": "папка",
-  "skills.install.cliHint": "Скилы можно также установить через npx skills или npx skillsbd — они попадают в ~/.agents/skills/ и подхватываются автоматически.",
+  "skills.install.cliHint":
+    "Скилы можно также установить через npx skills или npx skillsbd — они попадают в ~/.agents/skills/ и подхватываются автоматически.",
   "skills.switch.enabledTitle": "Включён - нажмите, чтобы отключить",
   "skills.switch.disabledTitle": "Отключён - нажмите, чтобы включить",
   "skills.switch.disableAria": "Отключить {name}",
   "skills.switch.enableAria": "Включить {name}",
+
+  "settings.map.namePlaceholder": "Имя",
+  "settings.map.valuePlaceholder": "Значение",
+  "settings.map.nameAria": "{label} {n}, имя",
+  "settings.map.valueAria": "{label} {n}, значение",
+  "settings.schema.tools.http_request.label": "HTTP-запросы",
+  "settings.schema.tools.http_request.desc":
+    "Политика инструмента http_request, curl агента. Здесь задано, куда запрос идёт без вопроса и какие заголовки несёт каждый запрос. В режимах ask и accept_edits запрос спрашивает разрешение, если адрес не разрешён здесь и не одобрен в сессии, а bypass не спрашивает никогда.",
+  "settings.schema.tools.http_request.allowlist.label": "Белый список адресов",
+  "settings.schema.tools.http_request.allowlist.desc":
+    'Адреса, куда запрос идёт без вопроса. Хост (api.github.com), *.example.com, origin (http://localhost:8080) или префикс адреса (https://api.example.com/v1/), а "*" разрешает всё. Запись покрывает и загрузку файлов, и непроверенный сертификат. Прокси нужна своя запись, а сохранение ответа в файл следует политике записи.',
+  "settings.schema.tools.http_request.default_headers.label":
+    "Заголовки по умолчанию",
+  "settings.schema.tools.http_request.default_headers.desc":
+    "Заголовки, которые уходят с каждым запросом, если вызов не задал их сам. Например, браузерный User-Agent для сайта, который не отдаёт файлы инструментам. Заголовки вызова важнее, пустое значение убирает заголовок. Они уходят на любой адрес, поэтому учётные данные здесь уместны только намеренно. Host, Content-Type, Content-Length, Transfer-Encoding, hop-by-hop заголовки и Proxy-Authorization не принимаются, а webfetch и провайдеры моделей эти заголовки не отправляют.",
+  "settings.schema.memory.max_note_chars.label":
+    "Предел размера заметки (символы)",
+  "settings.schema.memory.max_note_chars.desc":
+    "Наибольшая длина тела одной сохраняемой заметки в символах; 0 без предела (по умолчанию 900).",
+  "settings.section.swarm.label": "Релей роя",
+  "settings.section.swarm.desc": "Адрес, токены, CORS, узлы",
+  "settings.secret.keep": "Задан. Оставьте пустым, чтобы не менять",
+  "settings.secret.unset": "Не задан",
+  "settings.secret.listSet.one":
+    "Задан {count} токен, он не показывается. Введённые здесь значения заменят его.",
+  "settings.secret.listSet.few":
+    "Задано {count} токена, они не показываются. Введённые здесь значения заменят их все.",
+  "settings.secret.listSet.many":
+    "Задано {count} токенов, они не показываются. Введённые здесь значения заменят их все.",
+  "settings.secret.listSet.other":
+    "Задано {count} токена, они не показываются. Введённые здесь значения заменят их все.",
+  "settings.schema.swarm.label": "Релей роя",
+  "settings.schema.swarm.desc":
+    "Развёртывание этого релея. Имя и адрес, токены клиентов и узлов, CORS для страниц с других адресов, узлы, до которых релей дозванивается сам, и релеи, к которым он присоединяется. Сохранение пересобирает релей, новый адрес вступает в силу после перезапуска.",
+  "settings.schema.swarm.name.label": "Имя",
+  "settings.schema.swarm.name.desc": "Имя релея на карте и в /swarm/info.",
+  "settings.schema.swarm.host.label": "Адрес прослушивания",
+  "settings.schema.swarm.host.desc":
+    "Адрес для привязки, 0.0.0.0 слушает на всех интерфейсах. Вступает в силу после перезапуска.",
+  "settings.schema.swarm.port.label": "Порт",
+  "settings.schema.swarm.port.desc":
+    "Порт для привязки. Вступает в силу после перезапуска.",
+  "settings.schema.swarm.auth_token.label": "Клиентский токен",
+  "settings.schema.swarm.auth_token.desc":
+    'Bearer-токен, который клиент предъявляет, чтобы пользоваться релеем и всеми узлами за ним. Новый токен отключает всех клиентов, эту страницу тоже, после сохранения введите его заново в меню окружения, пункт "Подключиться к…".',
+  "settings.schema.swarm.pairing_tokens.label": "Токены присоединения",
+  "settings.schema.swarm.pairing_tokens.desc":
+    "Токены, с которыми узел присоединяется к релею. Список не показывается, введённые здесь токены заменяют заданные.",
+  "settings.schema.swarm.cors.label": "CORS",
+  "settings.schema.swarm.cors.desc":
+    "Страницы с других адресов, например foxxycode serve на ноутбуке, которым можно обращаться к релею из браузера.",
+  "settings.schema.swarm.cors.enable.label": "Включить CORS",
+  "settings.schema.swarm.cors.enable.desc":
+    "Отвечать на кросс-доменные запросы с адресов ниже.",
+  "settings.schema.swarm.cors.allow_loopback.label":
+    "Разрешить loopback-origin",
+  "settings.schema.swarm.cors.allow_loopback.desc":
+    "Также допускать любую страницу с машины самого браузера — localhost, *.localhost, 127.0.0.0/8 или [::1] на любом порту, например foxxycode serve на ноутбуке, какой бы порт он ни занял. Клиентский токен по-прежнему обязателен.",
+  "settings.schema.swarm.cors.allowed_origins.label": "Разрешённые origin",
+  "settings.schema.swarm.cors.allowed_origins.desc":
+    "Точные origin, например http://localhost:12345, или * для любого.",
+  "settings.schema.swarm.tls.label": "TLS",
+  "settings.schema.swarm.tls.desc":
+    "Сертификат и ключ, с которыми релей отвечает по HTTPS. Нужны оба или ни одного.",
+  "settings.schema.swarm.tls.cert_file.label": "Файл сертификата",
+  "settings.schema.swarm.tls.cert_file.desc": "Цепочка сертификатов в PEM.",
+  "settings.schema.swarm.tls.key_file.label": "Файл ключа",
+  "settings.schema.swarm.tls.key_file.desc": "Закрытый ключ в PEM.",
+  "settings.schema.swarm.lease_ttl_seconds.label": "Срок аренды (секунды)",
+  "settings.schema.swarm.lease_ttl_seconds.desc":
+    "Сколько живёт регистрация без обновления, узлы обновляют её на трети срока.",
+  "settings.schema.swarm.fanout_timeout_seconds.label":
+    "Ожидание узлов (секунды)",
+  "settings.schema.swarm.fanout_timeout_seconds.desc":
+    "Сколько общий список сессий и топология ждут ответа узла.",
+  "settings.schema.swarm.upstreams.label": "Узлы релея",
+  "settings.schema.swarm.upstreams.desc":
+    "Узлы, до которых релей дозванивается сам. Они закреплены на карте, отмечаются они или нет.",
+  "settings.schema.swarm.upstreams.name.label": "Имя",
+  "settings.schema.swarm.upstreams.name.desc":
+    "Имя, под которым узел смонтирован, /swarm/nodes/<name>.",
+  "settings.schema.swarm.upstreams.url.label": "URL",
+  "settings.schema.swarm.upstreams.url.desc":
+    "Адрес, по которому релей обращается к узлу.",
+  "settings.schema.swarm.upstreams.kind.label": "Вид",
+  "settings.schema.swarm.upstreams.kind.desc":
+    "agent или relay для релея, подключённого под этим.",
+  "settings.schema.swarm.upstreams.token.label": "Токен",
+  "settings.schema.swarm.upstreams.token.desc":
+    "Собственный bearer-токен узла, который релей предъявляет, проксируя запросы.",
+  "settings.schema.swarm.upstreams.dial.label": "Подключение",
+  "settings.schema.swarm.upstreams.dial.desc":
+    "Как релей добирается до узла, исходящий прокси и проверка сертификата.",
+  "settings.schema.swarm.upstreams.dial.proxy.label": "Прокси",
+  "settings.schema.swarm.upstreams.dial.proxy.desc":
+    "URL прокси http, https, socks5 или socks5h. В нём может быть пароль, поэтому он не показывается.",
+  "settings.schema.swarm.upstreams.dial.ca_file.label": "Файл CA",
+  "settings.schema.swarm.upstreams.dial.ca_file.desc":
+    "Набор сертификатов в PEM, которому доверяют для сертификата узла вдобавок к системным.",
+  "settings.schema.swarm.upstreams.dial.insecure_skip_verify.label":
+    "Не проверять сертификат",
+  "settings.schema.swarm.upstreams.dial.insecure_skip_verify.desc":
+    "Только для стенда, каждое такое соединение пишется в журнал как небезопасное.",
+  "settings.schema.swarm.join.label": "Родительские релеи",
+  "settings.schema.swarm.join.desc":
+    "Релеи, в которых регистрируется этот релей. Так релеи выстраиваются в цепочку.",
+  "settings.schema.swarm.join.url.label": "URL релея",
+  "settings.schema.swarm.join.url.desc":
+    "Родительский релей, в котором регистрируется этот.",
+  "settings.schema.swarm.join.name.label": "Имя",
+  "settings.schema.swarm.join.name.desc":
+    "Имя, под которым регистрируется этот релей. Пустое берёт имя хоста.",
+  "settings.schema.swarm.join.pairing_token.label": "Токен присоединения",
+  "settings.schema.swarm.join.pairing_token.desc":
+    "Токен присоединения родительского релея.",
+  "settings.schema.swarm.join.advertise_url.label": "Адрес для родителя",
+  "settings.schema.swarm.join.advertise_url.desc":
+    "Адрес, по которому родитель обращается к этому релею. Пустой означает исходящее подключение, и родитель управляет релеем через туннель.",
+  "settings.schema.swarm.join.token.label": "Токен",
+  "settings.schema.swarm.join.token.desc":
+    "Собственный клиентский токен этого релея, который предъявляет родитель, проксируя запросы.",
+  "settings.schema.swarm.join.dial.label": "Подключение",
+  "settings.schema.swarm.join.dial.desc":
+    "Как этот релей добирается до родителя, исходящий прокси и проверка сертификата.",
+  "settings.schema.swarm.join.dial.proxy.label": "Прокси",
+  "settings.schema.swarm.join.dial.proxy.desc":
+    "URL прокси http, https, socks5 или socks5h. В нём может быть пароль, поэтому он не показывается.",
+  "settings.schema.swarm.join.dial.ca_file.label": "Файл CA",
+  "settings.schema.swarm.join.dial.ca_file.desc":
+    "Набор сертификатов в PEM, которому доверяют для сертификата родителя вдобавок к системным.",
+  "settings.schema.swarm.join.dial.insecure_skip_verify.label":
+    "Не проверять сертификат",
+  "settings.schema.swarm.join.dial.insecure_skip_verify.desc":
+    "Только для стенда, каждое такое соединение пишется в журнал как небезопасное.",
+  "settings.schema.swarm.allow_private_upstreams.label": "Частные адреса узлов",
+  "settings.schema.swarm.allow_private_upstreams.desc":
+    "Имена хостов, которым можно указывать на частные диапазоны адресов, когда узел сообщает свой URL.",
+  "settings.schema.swarm.allow_insecure.label":
+    "Работать без клиентского токена",
+  "settings.schema.swarm.allow_insecure.desc":
+    "Разрешить релею на внешнем адресе работать без клиентского токена. Только для стенда.",
+  "settings.schema.swarm.insecure_open_registration.label":
+    "Открытая регистрация",
+  "settings.schema.swarm.insecure_open_registration.desc":
+    "Разрешить любому узлу присоединяться без токена присоединения. Только для стенда.",
+  "settings.schema.compaction.auto_enable.label": "Автоматическое сжатие",
+  "settings.schema.compaction.auto_enable.desc":
+    "Включает сжатие по порогу. При выключении ручное сжатие остаётся доступным. По умолчанию включено.",
+  "settings.schema.scheduler.project_trust.label": "Проектные задания",
+  "settings.schema.scheduler.project_trust.desc":
+    'Задания в .foxxycode/scheduler рабочей папки приходят вместе с checkout. "ask": показывать их, но не запускать, пока задание не одобрено для этой папки (щит в панели планировщика). "allow": запускать как свои. "deny": никогда не запускать.',
+  "mcp.error.request": "Ошибка запроса MCP: {message}",
+  "subagents.fact.spawns": "порождает",
+  "chat.contextCompactAt": "Сжимать при {percent}%",
+  "chat.contextCompactNow": "Сжать сейчас",
+  "chat.contextCompacting": "Сжимаю…",
+  "chat.contextCompactError": "Не удалось сжать контекст",
+  "chat.contextCompactNothing": "Сжимать пока нечего",
+  "composer.env.enterToken": "Ввести токен",
+  "composer.env.hint.down": "Не отвечает.",
+  "composer.env.hint.agentToken":
+    "Не принимает токен. Нужен токен из его httpserver.auth_token.",
+  "composer.env.hint.relayToken":
+    "Релей не принимает токен. Нужен его клиентский токен из swarm.auth_token.",
+  "composer.env.hint.configToken":
+    "Токен этой записи в httpserver.remotes не принят.",
+  "composer.env.hint.cors":
+    "Ответ заблокирован CORS. Разрешите {origin} в swarm.cors.allowed_origins (релей) или httpserver.cors.allowed_origins (foxxycode serve).",
+  "composer.env.relay": "релей",
+  "composer.env.nodeOffline": "не в сети",
+  "swarm.close": "Закрыть карту роя",
+  "swarm.graph.enterRelay": "Подключиться к релею {node}",
+  "swarm.graph.enterClient": "Открыть локальную машину",
+  "swarm.layout.label": "Раскладка графа",
+  "swarm.layout.tree": "Древовидная раскладка",
+  "swarm.layout.graph": "Графовая раскладка",
+  "swarm.viewport.zoomIn": "Увеличить",
+  "swarm.viewport.zoomOut": "Уменьшить",
+  "swarm.viewport.fit": "Показать граф целиком",
+  "swarm.tier.client": "эта машина",
+  "swarm.results.nodes": "Узлы",
+  "swarm.results.sessions": "Сессии",
+  "settings.mcp.error.load": "Не удалось загрузить серверы MCP: {message}",
+  "settings.mcp.error.request": "Ошибка запроса MCP: {message}",
+  "settings.subagents.fact.spawns": "может запускать",
+  "chat.footer.github": "GitHub",
+  "nav.activeSessions.one": "{count} активная сессия",
+  "nav.activeSessions.few": "{count} активные сессии",
+  "nav.activeSessions.many": "{count} активных сессий",
+  "nav.activeSessions.other": "{count} активной сессии",
+  "nav.activeRuns.one": "{count} активный запуск",
+  "nav.activeRuns.few": "{count} активных запуска",
+  "nav.activeRuns.many": "{count} активных запусков",
+  "nav.activeRuns.other": "{count} активного запуска",
+  "sessions.stateFinished": "Завершена",
+  "sessions.stateError": "Последний ход завершился ошибкой",
+  "chat.subagentReadOnly.model": "Используемая модель: {model}",
+  "composer.folderModal.showHidden": "Скрытые",
+  "messages.spawnAgentReasoning": "Уровень рассуждения: {reasoning}",
+  "workspace.filterRecent": "Фильтровать недавние папки",
+  "workspace.filterBranches": "Фильтровать ветки",
+  "workspace.noRecentMatch": "Недавних папок нет",
+  "workspace.noBranchesMatch": "Подходящих веток нет",
+  "messages.toolArtifacts": "Переданные файлы",
+  "messages.openArtifactImage": "Открыть {fileName}",
+  "messages.artifactActions": "Действия для {fileName}",
+  "messages.artifactMention": "Упомянуть источник",
+  "messages.artifactCopyName": "Копировать имя",
+  "messages.artifactCopyRelative": "Копировать относительный путь",
+  "messages.artifactCopyAbsolute": "Копировать абсолютный путь",
+  "messages.artifactReveal": "Показать на сервере",
+  "messages.artifactRevealFailed": "Не удалось показать файл на сервере",
+  "messages.artifactCopyFailed": "Не удалось скопировать в буфер обмена",
+  "messages.artifactRevealUnavailable":
+    "Показ на удалённом сервере или сервере без интерфейса недоступен",
+  "messages.downloadArtifact": "Скачать {fileName}",
+  "messages.downloadArtifactButton": "Скачать",
+  "messages.artifactDownloading": "Скачивание…",
+  "messages.artifactUnavailable": "Скачивание недоступно",
+  "markdown.figure.mermaid": "Диаграмма Mermaid",
+  "markdown.figure.svg": "Изображение SVG",
+  "markdown.figure.showSource": "Показать исходный код",
+  "markdown.figure.showPicture": "Показать картинку",
+  "markdown.figure.downloadSource": "Скачать исходник (.mmd)",
+  "markdown.figure.downloadSvg": "Скачать как SVG (.svg)",
+  "markdown.figure.open": "Открыть картинку",
+  "markdown.figure.rendering": "Рисую…",
+  "markdown.figure.error": "Не удалось нарисовать картинку: {message}",
+  "markdown.figure.loadError":
+    "Не удалось загрузить отрисовщик диаграмм, перезагрузите страницу",
+  "markdown.math.label": "Формула",
+  "markdown.math.copySource": "Скопировать исходник формулы",
+  "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
+  "settings.error.failedToLoad": "Не удалось загрузить: {error}",
+  "codexAuth.cliLoginOtherRow":
+    "Вход Codex CLI на этом сервере закреплён за строкой {row}. Войдите, чтобы у этой строки был свой аккаунт.",
+  "mcp.discovery.legend": "Обнаружение MCP",
+  "mcp.discovery.projectServersLabel": "Проектные серверы",
+  "mcp.switch.enabledTitle": "Включён — нажмите, чтобы отключить",
+  "mcp.switch.disabledTitle": "Отключён — нажмите, чтобы включить",
+  "mcp.switch.disableAria": "Отключить MCP-сервер {name}",
+  "mcp.switch.enableAria": "Включить MCP-сервер {name}",
+  "mcp.discovery.description":
+    'Проектный ./.foxxycode/mcp.json приходит вместе с чекаутом, поэтому команду, которую запустит сессия, выбирает репозиторий, а не вы. В режиме "Спрашивать" его серверы не запускаются и не опрашиваются, пока вы не одобрите именно это объявление для данного рабочего пространства (кнопка-щит в списке ниже); изменение одобренной записи снова потребует одобрения. Серверы, добавленные здесь, одобряются самим фактом записи. Записи из ~/.foxxycode/mcp.json ваши и никогда не блокируются.',
+  "messages.spawnAgentPrompt": "Промпт агента",
+  "messages.spawnAgentTimeout": "Таймаут {seconds} с",
+  "messages.spawnAgentTimeoutHint": "Максимальное время работы агента",
+  "workspace.noBranches": "Веток нет",
+  "workspace.fetchingBranches": "Получаю ветки с удалённых репозиториев…",
+  "workspace.fetchFailed":
+    "Не удалось обновить ветки с удалённых репозиториев. Список может быть устаревшим.",
+  "workspace.remoteOnly": "Только на удалённом репозитории",
+  "workspace.remoteOnlyHint":
+    "Локально этой ветки ещё нет: при выборе будет создана локальная ветка, которая отслеживает удалённую",
+  "mcp.error.saveChanged":
+    "Запись изменилась в файле после открытия редактора. Закройте его и откройте запись снова, чтобы увидеть, что в ней сейчас.",
+  "mcp.edit.title": "Изменить запись ({origin})",
+  "mcp.edit.aria": "Изменить {name}",
+  "mcp.delete.title": "Удалить из {origin}",
+  "mcp.delete.aria": "Удалить {name}",
+  "mcp.editor.valuesHint":
+    "Значения env и заголовков не показываются. {placeholder} оставляет сохранённое значение, новое значение заменяет его, а убранный ключ удаляется из записи.",
+  "subagents.trust.approveTitle":
+    "Разрешить запуск {name} в этом рабочем пространстве",
+  "subagents.trust.approvedTitle":
+    "Одобрено для этого рабочего пространства, нажмите, чтобы отозвать",
+  "subagents.trust.approveAria": "Одобрить субагента {name}",
+  "subagents.trust.withdrawAria": "Отозвать одобрение субагента {name}",
+  "subagents.error.trust": "Не удалось изменить одобрение {name}.",
+  "skills.error.sync": "Не удалось синхронизировать",
+  "skills.error.install": "Не удалось установить {name}",
+  "skills.trust.legend": "Обнаружение маркетплейсов",
+  "skills.trust.description":
+    "Проектный .foxxycode/marketplaces.json приходит вместе с чекаутом, поэтому то, что синхронизация установит в ~/.foxxycode/skills, выбирает репозиторий, а не вы. При значении ask его записи не синхронизируются и не предлагаются к установке, пока вы не одобрите каждую для этого рабочего пространства (щит в списке ниже); изменение одобренной записи снова потребует одобрения. Записи, которые вы добавляете в проект здесь, одобряются самим фактом записи, а ~/.foxxycode/marketplaces.json ваш и никогда не блокируется. Сохраняется вместе с остальными настройками.",
+  "skills.sources.legend": "Маркетплейсы",
+  "skills.sources.add": "Добавить",
+  "skills.sources.addAria": "Источник для добавления",
+  "skills.sources.scopeAria": "Где объявить",
+  "skills.sources.scope.global": "Ваш (~/.foxxycode)",
+  "skills.sources.scope.local": "Этот проект",
+  "skills.sources.syncAll": "Синхронизировать все",
+  "skills.sources.syncAllTitle":
+    "Получить все действующие источники и маркетплейсы",
+  "skills.sources.completed": "Готово",
+  "skills.sources.syncedTitle": "Синхронизировано",
+  "skills.sources.syncTitle": "Синхронизировать {source}",
+  "skills.sources.heldSyncTitle":
+    "Сначала одобрите его для этого рабочего пространства",
+  "skills.sources.deniedSyncTitle":
+    "Маркетплейсы проектов выключены настройкой skills.project_trust: deny",
+  "skills.sources.scope.noSessionTitle":
+    "Чтобы объявить маркетплейс для проекта, отправьте первое сообщение чата в этом проекте; до этого запись добавляется к вашим",
+  "skills.sources.syncAria": "Синхронизировать этот маркетплейс",
+  "skills.sources.removeTitle": "Удалить из {path}",
+  "skills.sources.systemTitle":
+    "Встроен в FoxxyCode, всегда действует, всегда доверенный и не удаляется",
+  "skills.sources.removeAria": "Удалить маркетплейс",
+  "skills.sources.kind.source": "все плагины",
+  "skills.sources.kind.marketplace": "каталог",
+  "skills.sources.origin.system": "встроенный",
+  "skills.sources.origin.home": "ваш",
+  "skills.sources.origin.project": "из проекта",
+  "skills.sources.trust.systemAria":
+    "{source} встроен в FoxxyCode и всегда доверенный",
+  "skills.sources.trust.approveTitle":
+    "Разрешить синхронизацию {source} в этом рабочем пространстве",
+  "skills.sources.trust.approvedTitle":
+    "Одобрено для этого рабочего пространства, нажмите, чтобы отозвать",
+  "skills.sources.trust.approveAria":
+    "Одобрить {source} для этого рабочего пространства",
+  "skills.sources.trust.withdrawAria": "Отозвать одобрение {source}",
+  "skills.sources.note.held":
+    "Объявлено в {path}; этот файл приходит вместе с чекаутом, поэтому запись не синхронизируется, пока вы не одобрите её щитом для этого рабочего пространства.",
+  "skills.sources.note.denied":
+    "Маркетплейсы проекта отключены настройкой skills.project_trust со значением deny.",
+  "skills.sources.error.load": "Не удалось загрузить маркетплейсы.",
+  "skills.sources.error.add": "Не удалось добавить {source}.",
+  "skills.sources.error.remove": "Не удалось удалить {source}.",
+  "skills.sources.error.trust": "Не удалось изменить одобрение {source}.",
+  "skills.sources.description":
+    'Откуда берутся удалённые скилы. Источник ставит все плагины, которые публикует, и держит их в актуальном виде, каталог (foxxycode plugin marketplace add) ставит плагины по одному. Ваши записи хранятся в ~/.foxxycode/marketplaces.json, записи проекта в его .foxxycode/marketplaces.json, который приходит вместе с чекаутом, и при значении "ask" запись проекта синхронизируется только после одобрения щитом. Всё ставится в ~/.foxxycode/skills, и ничего не запрашивается до синхронизации. Встроенный маркетплейс rpa-skills действует всегда и всегда доверенный.',
+  "skills.sources.placeholder": "owner/repo  ·  https://…/marketplace.json",
+
+  "settings.section.supervisor.label": "Цель сессии",
+  "settings.section.supervisor.desc": "Проверки цели, бюджеты, сторож",
+  "settings.group.supervisor.checks": "Проверки цели",
+  "settings.group.supervisor.watchdog": "Сторож",
+  "settings.schema.supervisor.enable.label": "Проверять каждый ход",
+  "settings.schema.supervisor.enable.desc":
+    "Сверять обычные ходы с последним запросом и без /goal. Цель сессии проверяется независимо от этого переключателя.",
+  "settings.schema.supervisor.model.label": "Модель надзора",
+  "settings.schema.supervisor.model.desc":
+    "Настроенная модель, которая проверяет работу. Пустое поле берёт модель сессии, и тогда она оценивает саму себя; модель другого семейства судит лучше.",
+  "settings.schema.supervisor.verify.label": "Подтверждать перед закрытием",
+  "settings.schema.supervisor.verify.desc":
+    "Прежде чем закрыть цель, субагент с инструментами только на чтение открывает рабочую папку и подтверждает каждое требование, которое проверка сочла выполненным.",
+  "settings.schema.supervisor.max_continuations.label": "Максимум продолжений",
+  "settings.schema.supervisor.max_continuations.desc":
+    "Сколько автоматических ходов может занять одна цель, прежде чем она остановится по лимиту.",
+  "settings.schema.supervisor.token_budget.label": "Бюджет токенов",
+  "settings.schema.supervisor.token_budget.desc":
+    "Некэшированные входные и выходные токены на одну цель. 0 снимает ограничение.",
+  "settings.schema.supervisor.stall_seconds.label": "Простой, сек",
+  "settings.schema.supervisor.stall_seconds.desc":
+    "Тишина, после которой ход цели прерывается; ожидание разрешения, работающий инструмент и фоновые задачи не учитываются. 0 отключает сторож простоя.",
+  "settings.schema.supervisor.max_nudges.label": "Максимум восстановлений",
+  "settings.schema.supervisor.max_nudges.desc":
+    "Ходы восстановления после зависания, зацикливания инструментов или сбойного хода.",
+  "settings.schema.supervisor.loop_repeat.label": "Повтор операций",
+  "settings.schema.supervisor.loop_repeat.desc":
+    "Сколько раз может повториться цикл одинаковых вызовов инструментов с одинаковым результатом. 0 отключает поиск циклов.",
+  "composer.commandArgSummaryReasoningTitle": "Уровень рассуждений сводки",
+  "composer.commandArgSummaryReasoningFlagDesc":
+    "Уровень рассуждений, с которым пишется сводка",
+  "composer.commandArgReasoningTitle": "Уровень рассуждений проверки",
+  "composer.commandArgGoalModelsTitle": "Модель, которая проверяет цель",
+  "composer.commandArgReasoningFlagDesc":
+    "Уровень рассуждений, с которым проверяется цель",
+  "composer.commandArgGoalModelFlagDesc": "Модель, которая проверяет эту цель",
+  "goal.title": "Цель",
+  "goal.close": "Закрыть цель",
+  "goal.chipLabel": "Цель: {status}",
+  "goal.status.active": "в работе",
+  "goal.status.paused": "на паузе",
+  "goal.status.blocked": "ждёт вас",
+  "goal.status.complete": "выполнена",
+  "goal.status.limited": "бюджет исчерпан",
+  "goal.verdict.met": "Выполнена",
+  "goal.verdict.notMet": "Пока не выполнена",
+  "goal.verdict.needsUser": "Нужно ваше решение",
+  "goal.verdict.impossible": "Невыполнима",
+  "goal.verified": "проверено",
+  "goal.lastCheck": "Последняя проверка",
+  "goal.remainingTitle": "Осталось сделать",
+  "goal.checklist": "Чек-лист",
+  "goal.item.met": "Выполнено",
+  "goal.item.notMet": "Не выполнено",
+  "goal.item.unverified": "Не проверено",
+  "goal.item.evidenceHint": "Показать подтверждение",
+  "goal.continuations": "Продолжения",
+  "goal.checks": "Проверки",
+  "goal.checkedBy": "Проверяет",
+  "goal.checkerDefault": "модель сессии",
+  "goal.reasoning": "Рассуждения",
+  "goal.reasoningDefault": "по умолчанию",
+  "goal.activeTime": "Время работы",
+  "goal.tokens": "Токены",
+  "goal.ofLimit": "{value} из {limit}",
+  "goal.tokensUsed.one": "{shown} токен",
+  "goal.tokensUsed.few": "{shown} токена",
+  "goal.tokensUsed.many": "{shown} токенов",
+  "goal.tokensUsed.other": "{shown} токена",
+  "goal.pause": "Пауза",
+  "goal.resume": "Продолжить",
+  "goal.edit": "Изменить",
+  "goal.clear": "Сбросить",
+  "goal.clearConfirm.title": "Сбросить цель?",
+  "goal.clearConfirm.message":
+    "Надзор перестанет проверять и продолжать работу в этом чате. Уже сделанное останется.",
+  "goal.error.pause": "Не удалось поставить цель на паузу",
+  "goal.error.clear": "Не удалось сбросить цель",
+  "goal.empty":
+    "Цель не задана. С целью агент работает, пока проверка не подтвердит, что она достигнута.",
+  "goal.objective": "Что нужно сделать",
+  "goal.objectivePlaceholder":
+    "Опишите результат и как понять, что он достигнут",
+  "goal.objectiveCount": "{count} / {max}",
+  "goal.objectiveTooLong": "Цель длиннее {max} символов",
+  "goal.save": "Сохранить и начать",
+  "goal.set": "Поставить цель",
+  "goal.saveHint": "Сохранение заменит цель, и работа над ней начнётся сразу.",
+  "goal.setHint": "Агент сразу начнёт над ней работать.",
+  "goal.waitsForTurn":
+    "Продолжить или поставить цель можно, когда закончится текущий ход.",
+  "goal.turn.kickoff": "Цель поставлена: {objective}",
+  "goal.turn.resume": "Работа над целью продолжена: {objective}",
+  "goal.turn.continue": "Продолжение по цели {index} из {limit}",
+  "goal.turn.recover": "Восстановление по цели {index} из {limit}",
+  "goal.turn.wrapup": "Бюджет цели исчерпан, подвожу итоги",
+  "goal.turn.withReason": "{head}: {reason}",
+  "goal.turn.remaining.one": "остался {count} пункт",
+  "goal.turn.remaining.few": "осталось {count} пункта",
+  "goal.turn.remaining.many": "осталось {count} пунктов",
+  "goal.turn.remaining.other": "осталось {count} пункта",
 };

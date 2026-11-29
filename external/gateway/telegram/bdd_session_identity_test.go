@@ -3,7 +3,7 @@
 package telegram
 
 // Godog harness for features/gateway_session_identity.feature: drives a chat
-// message through the real handler against the fake Bot API (internal/tgfake)
+// message through the real handler against the fake Bot API (tgfake)
 // and a scripted agent, and asserts on the session id, on the prompt the agent
 // was handed and on the text that reached the chat. No LLM and no network
 // beyond the local httptest server.
@@ -19,11 +19,11 @@ import (
 
 	"github.com/cucumber/godog"
 
+	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/logger"
 	"github.com/hijera/foxxycode-agent/internal/session"
-	"github.com/hijera/foxxycode-agent/internal/tgfake"
 )
 
 const (
@@ -49,6 +49,8 @@ type scriptedRunner struct {
 	// surfaces records the system prompt block each turn was given, so the
 	// spec can assert the gateway spoke for itself without a real model.
 	surfaces []string
+	// restricted records whether each turn came with a restriction.
+	restricted []bool
 }
 
 func newScriptedRunner() *scriptedRunner {
@@ -85,6 +87,7 @@ func (r *scriptedRunner) HandleSessionPromptWithSender(_ context.Context, params
 		surface = opts.SurfaceSystemPrompt
 	}
 	r.surfaces = append(r.surfaces, surface)
+	r.restricted = append(r.restricted, opts != nil && opts.Restriction != nil)
 	answer, notice := r.answer, r.stopNotice
 	r.mu.Unlock()
 

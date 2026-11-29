@@ -36,19 +36,23 @@ type nodeRecord struct {
 }
 
 type mountFeatureState struct {
-	relay  *httptest.Server
-	srv    *Server
-	node   *httptest.Server
-	client string
-	pair   string
+	relay    *httptest.Server
+	srv      *Server
+	node     *httptest.Server
+	child    *httptest.Server
+	childSrv *Server
+	client   string
+	pair     string
 
-	mu   sync.Mutex
-	seen []nodeRecord
+	mu        sync.Mutex
+	seen      []nodeRecord
+	childSeen []nodeRecord
 
-	status int
-	body   []byte
-	header http.Header
-	chunks []string
+	status         int
+	body           []byte
+	header         http.Header
+	chunks         []string
+	childResponses map[string][]byte
 	// nodeCORS makes the node answer with CORS headers of its own.
 	nodeCORS bool
 	// delivered carries the client's word that the chunk the node just wrote
@@ -69,12 +73,22 @@ func (s *mountFeatureState) reset() {
 		s.node.Close()
 		s.node = nil
 	}
+	if s.child != nil {
+		s.child.Close()
+		s.child = nil
+	}
+	if s.childSrv != nil {
+		s.childSrv.Close()
+		s.childSrv = nil
+	}
 	s.mu.Lock()
 	s.seen = nil
+	s.childSeen = nil
 	s.stalled = false
 	s.mu.Unlock()
 	s.status, s.body, s.chunks, s.streamErr = 0, nil, nil, nil
 	s.header, s.nodeCORS = nil, false
+	s.childResponses = nil
 }
 
 // awaitDelivery blocks the node until the client reports the chunk it just
@@ -197,6 +211,84 @@ func (s *mountFeatureState) anAgentNode(name string) error {
 	return err
 }
 
+func (s *mountFeatureState) aChildRelay(name, clientToken string) error {
+	cfg := &config.Config{}
+	cfg.Swarm.Host = "127.0.0.1"
+	cfg.Swarm.Name = name
+	cfg.Swarm.AuthToken = clientToken
+	childSrv, err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		return err
+	}
+	s.childSrv = childSrv
+	s.child = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.childSeen = append(s.childSeen, nodeRecord{Path: r.URL.Path, Auth: r.Header.Get("Authorization")})
+		s.mu.Unlock()
+		childSrv.Handler().ServeHTTP(w, r)
+	}))
+
+	_, err = s.srv.registry.Register(swarmdto.RegisterRequest{
+		Name:         name,
+		Kind:         swarmdto.KindRelay,
+		Transport:    swarmdto.TransportDirect,
+		AdvertiseURL: s.child.URL,
+		InstanceUUID: "uuid-" + name,
+		Token:        clientToken,
+		Version:      "test",
+	})
+	return err
+}
+
+func (s *mountFeatureState) browserReadsChildRelayEndpoints() error {
+	s.childResponses = make(map[string][]byte, 2)
+	for _, path := range []string{"/swarm/info", "/swarm/topology"} {
+		if err := s.callWithClientToken(path, "inner"); err != nil {
+			return err
+		}
+		if s.status != http.StatusOK {
+			return fmt.Errorf("GET %s returned %d: %s", path, s.status, s.body)
+		}
+		s.childResponses[path] = append([]byte(nil), s.body...)
+	}
+	return nil
+}
+
+func (s *mountFeatureState) mountedChildIdentifiesItself(name string) error {
+	var info swarmdto.Info
+	if err := json.Unmarshal(s.childResponses["/swarm/info"], &info); err != nil {
+		return fmt.Errorf("decode child info: %w", err)
+	}
+	if info.Name != name {
+		return fmt.Errorf("child info name = %q, want %q", info.Name, name)
+	}
+	var topology Topology
+	if err := json.Unmarshal(s.childResponses["/swarm/topology"], &topology); err != nil {
+		return fmt.Errorf("decode child topology: %w", err)
+	}
+	if topology.Root.Name != name {
+		return fmt.Errorf("child topology root = %q, want %q", topology.Root.Name, name)
+	}
+	return nil
+}
+
+func (s *mountFeatureState) childSawCredential(want string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.childSeen) != 2 {
+		return fmt.Errorf("child saw %d requests, want 2", len(s.childSeen))
+	}
+	for _, rec := range s.childSeen {
+		if rec.Auth != want {
+			return fmt.Errorf("child saw authorization %q on %s, want %q", rec.Auth, rec.Path, want)
+		}
+		if rec.Auth == "Bearer "+s.client {
+			return fmt.Errorf("outer client token crossed the child boundary on %s", rec.Path)
+		}
+	}
+	return nil
+}
+
 func (s *mountFeatureState) callOnNode(path, node, bearer string) error {
 	req, err := http.NewRequest(http.MethodGet, s.relay.URL+swarmdto.MountPath+node+path, nil)
 	if err != nil {
@@ -220,6 +312,14 @@ func (s *mountFeatureState) callOnNode(path, node, bearer string) error {
 func (s *mountFeatureState) relayAllowsOrigin(origin string) error {
 	s.srv.cfg.Swarm.CORS.Enabled = true
 	s.srv.cfg.Swarm.CORS.AllowedOrigins = []string{origin}
+	return nil
+}
+
+// relayAllowsLoopbackOrigins is the laptop case: the page comes from the
+// browser's own machine, on whatever port its foxxycode serve took.
+func (s *mountFeatureState) relayAllowsLoopbackOrigins() error {
+	s.srv.cfg.Swarm.CORS.Enabled = true
+	s.srv.cfg.Swarm.CORS.AllowLoopback = true
 	return nil
 }
 
@@ -259,6 +359,45 @@ func (s *mountFeatureState) responseAllowsOriginOnce(origin string) error {
 		if n := len(s.header.Values(name)); n != 1 {
 			return fmt.Errorf("%s is sent %d times, want once", name, n)
 		}
+	}
+	return nil
+}
+
+// The Files window reads these back from a workspace file; across origins a
+// browser hides every response header the answer does not expose.
+func (s *mountFeatureState) responseExposes(list string) error {
+	exposed := strings.ToLower(s.header.Get("Access-Control-Expose-Headers"))
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.ToLower(strings.TrimSpace(name)); !strings.Contains(exposed, name) {
+			return fmt.Errorf("Access-Control-Expose-Headers = %q, missing %s", exposed, name)
+		}
+	}
+	return nil
+}
+
+// relayPreflightAllows sends the preflight a browser sends before a request
+// with those headers, the way the Files window revalidates a file.
+func (s *mountFeatureState) relayPreflightAllows(list, method string) error {
+	req, err := http.NewRequest(http.MethodOptions, s.relay.URL+swarmdto.MountPath+"nas02/foxxycode/sessions/s1/workspace/raw", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Origin", s.header.Get("Access-Control-Allow-Origin"))
+	req.Header.Set("Access-Control-Request-Method", method)
+	req.Header.Set("Access-Control-Request-Headers", strings.ToLower(strings.ReplaceAll(list, " ", "")))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	allowed := strings.ToLower(res.Header.Get("Access-Control-Allow-Headers"))
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.ToLower(strings.TrimSpace(name)); !strings.Contains(allowed, name) {
+			return fmt.Errorf("preflight allows headers %q, missing %s", allowed, name)
+		}
+	}
+	if !strings.Contains(res.Header.Get("Access-Control-Allow-Methods"), method) {
+		return fmt.Errorf("preflight allows methods %q, missing %s", res.Header.Get("Access-Control-Allow-Methods"), method)
 	}
 	return nil
 }
@@ -413,6 +552,7 @@ func TestSwarmMountFeature(t *testing.T) {
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
 			ctx.Step(`^a swarm relay with pairing token "([^"]*)" and client token "([^"]*)"$`, st.aRelay)
 			ctx.Step(`^an agent node "([^"]*)" that reports what it receives$`, st.anAgentNode)
+			ctx.Step(`^a child relay "([^"]*)" with client token "([^"]*)" registered under the outer relay$`, st.aChildRelay)
 			ctx.Step(`^I call "([^"]*)" on node "([^"]*)" with the client token$`, st.callWithClientToken)
 			ctx.Step(`^I call "([^"]*)" on node "([^"]*)" without any credential$`, st.callWithoutCredential)
 			ctx.Step(`^I stream "([^"]*)" from node "([^"]*)" with the client token$`, st.streamFromNode)
@@ -425,9 +565,15 @@ func TestSwarmMountFeature(t *testing.T) {
 			ctx.Step(`^the error names the node "([^"]*)"$`, st.errorNamesNode)
 			ctx.Step(`^the request is rejected as unauthorized$`, st.rejectedUnauthorized)
 			ctx.Step(`^the relay allows the browser origin "([^"]*)"$`, st.relayAllowsOrigin)
+			ctx.Step(`^the relay allows loopback origins$`, st.relayAllowsLoopbackOrigins)
 			ctx.Step(`^the node answers with CORS headers of its own$`, st.nodeAnswersWithCORS)
 			ctx.Step(`^a browser at "([^"]*)" calls "([^"]*)" on node "([^"]*)" with the client token$`, st.browserCallsOnNode)
 			ctx.Step(`^the response allows the origin "([^"]*)" exactly once$`, st.responseAllowsOriginOnce)
+			ctx.Step(`^the response lets the browser read "([^"]*)"$`, st.responseExposes)
+			ctx.Step(`^the relay lets a browser send "([^"]*)" on a "([^"]*)"$`, st.relayPreflightAllows)
+			ctx.Step(`^a browser using only the outer client token reads the mounted child relay endpoints$`, st.browserReadsChildRelayEndpoints)
+			ctx.Step(`^the mounted child relay identifies itself as "([^"]*)"$`, st.mountedChildIdentifiesItself)
+			ctx.Step(`^the child relay saw "([^"]*)", not the outer client token$`, st.childSawCredential)
 			ctx.After(func(ctx context.Context, sc *godog.Scenario, err error) (context.Context, error) {
 				st.reset()
 				return ctx, nil
@@ -466,6 +612,62 @@ func TestMountDoesNotLendANodesCORSPolicyToTheRelay(t *testing.T) {
 	for name := range st.header {
 		if strings.HasPrefix(strings.ToLower(name), "access-control-") {
 			t.Fatalf("the relay passed the node's %s through with its own CORS switched off", name)
+		}
+	}
+}
+
+// A relay chained under this one is reached through a mount like any node, and
+// the mount carries /foxxycode/* - but the settings of that relay decide who joins
+// it, and a client of this relay is not its operator (issue #401). Reading them
+// goes through; changing them is refused here.
+func TestMountRefusesToChangeTheSettingsOfARelayBehindIt(t *testing.T) {
+	st := &mountFeatureState{}
+	defer st.reset()
+	if err := st.aRelay("pair-secret", "client-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.anAgentNode("worker"); err != nil {
+		t.Fatal(err)
+	}
+	// A relay registered under this one; the fake node answers for it too.
+	if _, err := st.srv.registry.Register(swarmdto.RegisterRequest{
+		Name: "inner", Kind: swarmdto.KindRelay, Transport: swarmdto.TransportDirect,
+		AdvertiseURL: st.node.URL, InstanceUUID: "uuid-inner", Token: "inner-secret", Version: "test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, node, path string) int {
+		req, err := http.NewRequest(method, st.relay.URL+swarmdto.MountPath+node+path, strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+st.client)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	for _, c := range []struct {
+		method, node, path string
+		want               int
+	}{
+		{http.MethodGet, "inner", "/foxxycode/config", http.StatusOK},
+		{http.MethodGet, "inner", "/foxxycode/config/schema", http.StatusOK},
+		{http.MethodPut, "inner", "/foxxycode/config", http.StatusForbidden},
+		{http.MethodPost, "inner", "/foxxycode/config/validate", http.StatusForbidden},
+		// The node decodes the path it routes on, so an escaped letter names
+		// the same route and is refused the same way.
+		{http.MethodPut, "inner", "/foxxycode/%63onfig", http.StatusForbidden},
+		{http.MethodPost, "inner", "/foxxycode/config/%76alidate", http.StatusForbidden},
+		// An escaped letter in the prefix is no route a mount carries at all.
+		{http.MethodPut, "inner", "/%63oddy/config", http.StatusNotFound},
+		// An agent's settings are its API like the rest of it.
+		{http.MethodPut, "worker", "/foxxycode/config", http.StatusOK},
+	} {
+		if got := send(c.method, c.node, c.path); got != c.want {
+			t.Errorf("%s %s%s through the mount = %d, want %d", c.method, c.node, c.path, got, c.want)
 		}
 	}
 }

@@ -17,7 +17,7 @@ The Permission column uses the classes the gate in `internal/agent/react.go` app
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `read` | Read text with an optional 1-based line range, or list a directory; shared encoding detection supports UTF-16 and legacy code pages, while binary files are refused with type and size | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | agent, plan, docs, ask, debug |
+| `read` | Read text with an optional 1-based line range, or list a directory; shared encoding detection supports UTF-16 and legacy code pages, and PNG, JPEG, GIF and WebP pictures are sent to multimodal models ([Images](../features/images.md)); other binary files are refused with type and size | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | agent, plan, docs, ask, debug |
 | `keep_result` | Mark a page already read or a grep result as useful so result eviction keeps it ([Context compaction](../features/compaction.md#result-eviction)) | `path`, `offset`, `limit`, `pattern` | none | agent, plan, docs, ask, debug |
 | `glob` | Find files by glob pattern, newest first, at most 100 paths | `pattern`, `path` | none | agent, plan, docs, ask, debug |
 | `grep` | Regular-expression search over file contents | `pattern`, `path`, `glob`, `case_sensitive`, `max_results`, `keep` | none | agent, plan, docs, ask, debug |
@@ -46,7 +46,9 @@ The `background_*` tools are registered only while `tools.background` is enabled
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `run_command` | Run a shell command in the workspace through the host shell; `background: true` returns a task id and wakes the agent on completion by default where available. A foreground command that outlives its timeout is handed to the pool and also wakes on completion by default; `notify_on_finish: false` disables either wake | `command`, `permission_rationale`, `timeout_seconds`, `background`, `notify_on_finish`, `expected_seconds` | command | agent, plan, debug |
+| `share_file` | Copy one regular, non-symlink file from the workspace into the current persisted session as an immutable downloadable artifact. The copy is content-addressed, capped at 25 MiB (100 MiB per session), and does not enter model prompt content or transcript exports. It is unavailable to subagents. | `path` | always | agent |
+| `run_command` | Run a shell command in the workspace through the host shell; `background: true` returns a task id and wakes the agent on completion by default where available. A foreground command that outlives its timeout is handed to the pool and also wakes on completion by default; `notify_on_finish: false` disables either wake | `command`, `cwd`, `permission_rationale`, `timeout_seconds`, `background`, `notify_on_finish`, `expected_seconds` | command | agent, plan, debug |
+| `worktree_create` | Fetch origin, create or reuse a [feature worktree](../features/worktrees.md), and move the session into it; a `branch` written as `<remote>/<name>` opens the local `<name>` tracking that remote branch | `branch` | always | agent, debug |
 | `background_list` | List the session's background tasks with status, elapsed time and estimate | none | none | agent, plan, debug |
 | `background_output` | Return the captured stdout and stderr of a task | `task_id`, `tail_lines` | none | agent, plan, debug |
 | `background_wait` | Wait for a task to finish, bounded by a default and a maximum | `task_id`, `timeout_seconds` | none | agent, plan, debug |
@@ -67,15 +69,33 @@ The `background_*` tools are registered only while `tools.background` is enabled
 
 The interactive browser drives a real Chrome or Chromium through chromedp and hands screenshots back to the model ([Browser tool](../features/browser-tool.md)). The tools exist only in a binary built with the `browser` tag and are registered while `browser.enable` is on (`internal/tools/browser`); a session gets its own browser process, closed with the session or by `foxxycode_browser_close`.
 
+Actions that can capture a screenshot accept optional `screenshot` and
+`screenshot_prompt` arguments. See [Working with screenshots](../features/browser-tool.md#working-with-screenshots)
+for capture defaults, visual checks and how the request budget is applied.
+
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
 | `foxxycode_browser_navigate` | Open a URL; returns the resolved URL, console output and a screenshot | `url` | always | agent, debug |
-| `foxxycode_browser_click` | Click the first element matching a CSS selector | `selector` | always | agent, debug |
+| `foxxycode_browser_click` | Click an element or a viewport point | `selector` or `x`, `y` | always | agent, debug |
+| `foxxycode_browser_navigate_back` | Move through the current tab's history | `direction` | always | agent, debug |
+| `foxxycode_browser_fill_form` | Fill inputs, textareas, selects and checkboxes in one action | `fields` | always | agent, debug |
+| `foxxycode_browser_press_key` | Send real key events, including modifiers | `key`, `selector` | always | agent, debug |
+| `foxxycode_browser_select_option` | List options or select one by value or visible label | `selector`, `value`, `label` | always | agent, debug |
+| `foxxycode_browser_drag` | Drag with mouse events between elements or coordinates | `from_selector` or `from_x`, `from_y`; `to_selector` or `to_x`, `to_y` | always | agent, debug |
+| `foxxycode_browser_upload_file` | Attach local files to a file input | `selector`, `path` or `paths` | always | agent, debug |
+| `foxxycode_browser_wait_for` | Wait for text, its disappearance, a selector or a delay | `text`, `gone_text`, `selector`, `seconds` | none | agent, debug |
+| `foxxycode_browser_handle_dialog` | Arm a one-shot response before triggering a dialog | `accept`, `prompt_text` | always | agent, debug |
+| `foxxycode_browser_tabs` | List, open, select or close tabs | `action`, `tab`, `url` | always | agent, debug |
+| `foxxycode_browser_resize` | Change the viewport size or reset it with zero dimensions | `width`, `height` | always | agent, debug |
+| `foxxycode_browser_find` | Find matching lines in the text page outline | `query` | none | agent, debug |
+| `foxxycode_browser_network` | List requests or read a response body | `what`, `filter`, `id` | none | agent, debug |
+| `foxxycode_browser_route` | Mock responses, remove or list mocks, toggle offline mode | `action`, `url_substring`, `status`, `content_type`, `body` | always | agent, debug |
+| `foxxycode_browser_storage_set` | Set, delete or clear localStorage, sessionStorage or cookies | `scope`, `action`, `key`, `value` | always | agent, debug |
 | `foxxycode_browser_fill` | Replace the value of an input or textarea matching a selector | `selector`, `text` | always | agent, debug |
 | `foxxycode_browser_hover` | Move the mouse over an element, revealing hover menus and tooltips | `selector` | always | agent, debug |
 | `foxxycode_browser_scroll` | Scroll an element into view or the window by pixel offsets | `selector`, `x`, `y` | always | agent, debug |
 | `foxxycode_browser_evaluate` | Evaluate a JavaScript expression in the page and return its JSON result | `expression` | always | agent, debug |
-| `foxxycode_browser_screenshot` | Capture the current page | none | none | agent, debug |
+| `foxxycode_browser_screenshot` | Capture the current page | `screenshot_prompt` | none | agent, debug |
 | `foxxycode_browser_read_page` | Outline the page as one line per element with a selector to act on it, no screenshot | `interactive_only` | none | agent, debug |
 | `foxxycode_browser_inspect` | Report storage and cookies, load timing or memory without touching the page | `what` | none | agent, debug |
 | `foxxycode_browser_page_log` | Console output, uncaught exceptions and failed network responses since the last report | none | none | agent, debug |
@@ -103,7 +123,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 
 `websearch` asks the engines named in `tools.websearch.engines` (Brave then Bing by default) and reports each one's outcome next to the results, so an engine that answered a challenge page is named rather than counted as nothing found; a search where every engine was turned away fails instead of returning an empty list. Which engines exist, how the relevance gate discards an unrelated result set, and how to point it at your own SearXNG: [Web search](../features/web-search.md).
 
-`http_request` is the tool for everything else over HTTP: APIs, services on localhost, uploads and downloads. It refuses no address, which is why it is gated; `webfetch` shares its client and differs in the SSRF guard, the fixed `GET` and the Markdown conversion ([HTTP requests](../features/http-requests.md#webfetch-on-the-same-client)).
+`http_request` is the tool for everything else over HTTP: APIs, services on localhost, uploads and downloads. It refuses no address, which is why it is gated; `webfetch` shares its client and differs in the SSRF guard, the fixed `GET` and the Markdown conversion ([HTTP requests](../features/http-requests.md#webfetch-on-the-same-client)). Headers the operator wants on every request, such as a browser `User-Agent`, go into `tools.http_request.default_headers`, which only `http_request` sends and a call's own `headers` override ([Default headers](../features/http-requests.md#default-headers)).
 
 ## Interaction, skills and subagents
 
@@ -116,7 +136,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 | `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask |
 | `foxxycode_docs_search` | Search FoxxyCode's own documentation, built into the binary, with BM25 over the sections ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit` | none | agent, plan, ask |
 | `foxxycode_docs_read` | Read a page or a section of that documentation, or its contents without a page; long pages come in parts | `page`, `offset` | none | agent, plan, ask |
-| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish` | none itself; the child's own calls prompt through the parent | agent, plan (the child of a plan-mode parent stays in plan mode); hidden in ask, at `subagents.max_depth` and where no runtime exists, such as a scheduled run |
+| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | none itself; the child's own calls prompt through the parent | agent, plan (the child of a plan-mode parent stays in plan mode); hidden in ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
 | `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, plan, ask; never offered to a subagent |
 
 ## Todo checklist
@@ -173,20 +193,20 @@ Staged edits to the live `config.yaml` ([config.yaml reference](../reference/con
 
 ## Scheduler
 
-Compiled in with the `scheduler` tag and registered only while the scheduler is enabled (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` is the file basename under `scheduler.dir`; the job fields are those of the frontmatter ([Scheduler](../operate/scheduler.md#tools-when-scheduler-is-enabled)). Agent mode only.
+Compiled in with the `scheduler` tag and registered only while the scheduler is enabled (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` is the file basename; every per-job tool takes `scope`, `user` (default, `${FOXXYCODE_HOME}/scheduler`) or `project` (`<session cwd>/.foxxycode/scheduler`, a job that runs only once the operator approved it; no tool approves one); the job fields are those of the frontmatter ([Scheduler](../operate/scheduler.md#tools-when-scheduler-is-enabled)). Agent mode only.
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `foxxycode_scheduler_jobs_list` | List every job file | `include_body` | none | agent, debug |
-| `foxxycode_scheduler_job_get` | Load one job | `job_id` | none | agent, debug |
-| `foxxycode_scheduler_job_runs` | List the persisted runs of a job with their session ids | `job_id`, `limit` | none | agent, debug |
-| `foxxycode_scheduler_job_create` | Create a job file | `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `body` | always | agent, debug |
-| `foxxycode_scheduler_job_replace` | Replace every field of a job | `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `body` | always | agent, debug |
-| `foxxycode_scheduler_job_patch` | Change only the given fields, optionally renaming the job | `job_id`, `new_job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `body` | always | agent, debug |
-| `foxxycode_scheduler_job_pause`, `foxxycode_scheduler_job_resume` | Set or clear `paused` | `job_id` | always | agent, debug |
-| `foxxycode_scheduler_job_delete` | Delete a job and its `.state` and `.lock` sidecars when idle | `job_id` | always | agent, debug |
-| `foxxycode_scheduler_job_run` | Trigger one asynchronous run now | `job_id` | always | agent, debug |
-| `foxxycode_scheduler_job_cancel` | Cancel the active run of a job | `job_id` | always | agent, debug |
+| `foxxycode_scheduler_jobs_list` | List the user jobs and the project jobs of the session's workspace and of the workspaces the scheduler runs, each with its scope and trust | `include_body` | none | agent, debug |
+| `foxxycode_scheduler_job_get` | Load one job | `scope`, `job_id` | none | agent, debug |
+| `foxxycode_scheduler_job_runs` | List the runs of a job, newest first: the task under the job session, the run session that holds the transcript, trigger, status and timing | `scope`, `job_id`, `limit` | none | agent, debug |
+| `foxxycode_scheduler_job_create` | Create a job file | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_replace` | Replace every field of a job | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_patch` | Change only the given fields, optionally renaming the job | `scope`, `job_id`, `new_job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_pause`, `foxxycode_scheduler_job_resume` | Set or clear `paused` | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_delete` | Delete a job, its `.state` sidecar and its run history when no run is in flight | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_run` | Start one run now, as a background agent task under the job session; answers with the task and the run session | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_cancel` | Stop the run of a job that is in flight | `scope`, `job_id` | always | agent, debug |
 
 ## Memory subagent
 

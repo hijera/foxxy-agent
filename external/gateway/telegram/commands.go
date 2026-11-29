@@ -170,7 +170,9 @@ func formatContextBreakdown(bd *session.ContextBreakdown, sessionID string) stri
 // ── Callback query handler ────────────────────────────────────────────────────
 
 func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgbotapi.CallbackQuery) {
-	// Always acknowledge immediately to dismiss the loading spinner.
+	// Always acknowledge immediately to dismiss the loading spinner. This is
+	// the query's only answer: Telegram takes one per query, so whatever goes
+	// wrong later is said in the chat (replyToTap, showMCPFailure).
 	_, _ = bot.Request(tgbotapi.NewCallback(cbq.ID, ""))
 
 	b.log.Debug("telegram: update", "kind", "callback", "id", cbq.ID, "data", cbq.Data)
@@ -203,6 +205,14 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 		return
 	}
 
+	// The MCP switches change the whole agent's configuration, and in a
+	// group the model and the session are everybody's: both are the admins'.
+	if (action == callbackActionMCP || action == callbackActionResume || (isGroup && action == callbackActionModel)) && !b.cfg.IsAdmin(userID) {
+		b.log.Debug("telegram: callback refused", "reason", "admin-only", "action", action, "user", userID, "chat", chatID)
+		b.replyToTap(bot, cbq, adminOnlyNote)
+		return
+	}
+
 	isolation := access.EffectiveIsolation(chatID, b.cfg)
 	if isGroup && isolation == config.IsolationAdmin && !b.cfg.IsAdmin(userID) {
 		b.log.Debug("telegram: callback ignored", "reason", "admin-only chat", "user", userID, "chat", chatID)
@@ -217,6 +227,10 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 		b.handleResumeCallback(ctx, bot, cbq, key, payload)
 		return
 	}
+	if action == callbackActionMCP {
+		b.handleMCPCallback(ctx, bot, cbq, payload)
+		return
+	}
 
 	// The keyboard outlives the process that sent it: a chat keeps showing the
 	// buttons long after a restart, and a tap then addresses a session that is
@@ -225,7 +239,7 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 	st, err := b.ensureSession(ctx, key)
 	if err != nil {
 		b.log.Warn("telegram: callback session", "err", err, "user", userID, "chat", chatID)
-		_, _ = bot.Request(tgbotapi.NewCallbackWithAlert(cbq.ID, "❌ Session error: "+err.Error()))
+		b.replyToTap(bot, cbq, "❌ Session error: "+err.Error())
 		return
 	}
 	sessionID := st.GetID()
@@ -235,7 +249,7 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 		model, ok := resolveModelCallback(b.runner.Cfg().Models, payload)
 		if !ok {
 			b.log.Warn("telegram: callback model unknown", "payload", payload, "session", sessionID)
-			_, _ = bot.Request(tgbotapi.NewCallbackWithAlert(cbq.ID, "❌ That model is no longer configured."))
+			b.replyToTap(bot, cbq, "❌ That model is no longer configured.")
 			return
 		}
 		value = model
@@ -254,10 +268,18 @@ func (b *Bot) handleCallback(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgb
 	}
 }
 
+// replyToTap tells the chat why a tap did nothing, as a reply to the message
+// whose button was pressed. It cannot be an alert on the callback query:
+// handleCallback answered the query as the tap arrived, and Telegram refuses a
+// second answer, so the person would see nothing at all.
+func (b *Bot) replyToTap(bot *tgbotapi.BotAPI, cbq *tgbotapi.CallbackQuery, text string) {
+	b.reply(bot, cbq.Message.Chat.ID, cbq.Message.MessageID, text)
+}
+
 // knownCallbackAction reports whether action names a keyboard this bot sends.
 func knownCallbackAction(action string) bool {
 	switch action {
-	case callbackActionModel, callbackActionResume:
+	case callbackActionModel, callbackActionResume, callbackActionMCP:
 		return true
 	}
 	return false
@@ -271,24 +293,63 @@ func (b *Bot) applyModel(ctx context.Context, bot *tgbotapi.BotAPI, cbq *tgbotap
 	})
 	if err != nil {
 		b.log.Warn("telegram: set model", "err", err, "session", sessionID, "model", newModel)
-		_, _ = bot.Request(tgbotapi.NewCallbackWithAlert(cbq.ID, "❌ "+err.Error()))
+		b.replyToTap(bot, cbq, "❌ "+err.Error())
 		return
 	}
 	b.log.Info("telegram: model applied", "session", sessionID, "model", newModel)
-	// The gateway is a surface of its own: the model the operator picked here
-	// is what the next fresh chat session starts on.
-	b.store.SetLastModel(newModel)
+	// The gateway is a surface of its own: the model an admin picked here is
+	// what the next fresh chat session starts on. Anybody else's pick stays
+	// in their own session.
+	if b.cfg.IsAdmin(cbq.From.ID) {
+		b.store.SetLastModel(newModel)
+	}
 	cfg := b.runner.Cfg()
+	kb := buildModelKeyboard(cfg.Models, newModel)
+	// A tap on the model the menu already marks current leaves nothing to
+	// show, and Telegram refuses an edit that changes nothing ("message is
+	// not modified"). The menu's text names the same model as its tick.
+	if cbq.Message.ReplyMarkup != nil && sameInlineKeyboard(*cbq.Message.ReplyMarkup, kb) {
+		b.log.Debug("telegram: model menu already current", "session", sessionID, "model", newModel)
+		return
+	}
 	edit := tgbotapi.NewEditMessageTextAndMarkup(
 		cbq.Message.Chat.ID,
 		cbq.Message.MessageID,
 		modelMenuText(newModel),
-		buildModelKeyboard(cfg.Models, newModel),
+		kb,
 	)
 	edit.ParseMode = tgbotapi.ModeMarkdown
 	if _, err := bot.Request(edit); err != nil {
 		b.log.Debug("telegram: edit model message", "err", err)
 	}
+}
+
+// sameInlineKeyboard reports whether two inline keyboards show the same
+// buttons with the same payloads, row by row.
+func sameInlineKeyboard(a, b tgbotapi.InlineKeyboardMarkup) bool {
+	if len(a.InlineKeyboard) != len(b.InlineKeyboard) {
+		return false
+	}
+	for i := range a.InlineKeyboard {
+		ra, rb := a.InlineKeyboard[i], b.InlineKeyboard[i]
+		if len(ra) != len(rb) {
+			return false
+		}
+		for j := range ra {
+			if ra[j].Text != rb[j].Text || deref(ra[j].CallbackData) != deref(rb[j].CallbackData) ||
+				deref(ra[j].URL) != deref(rb[j].URL) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────

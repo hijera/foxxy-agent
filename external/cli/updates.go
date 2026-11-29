@@ -29,6 +29,10 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			a.turnActive = false
 			a.turnStartedAt = time.Time{}
 			a.turnTokens = 0
+			// A goal command that changed nothing (already paused, no goal
+			// to clear) leaves no notice of its own to answer for.
+			a.goalEchoes = nil
+			a.goalQueueEchoes = nil
 			a.stopSpinner()
 			// What the turn left running is what the footer names from here on.
 			a.refreshTasks()
@@ -38,7 +42,11 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				if a.remoteURL != "" {
 					a.refreshRemoteControls()
 				} else {
-					a.queue.SetRows(nil)
+					if a.mgr == nil {
+						a.queue.SetRows(nil)
+					} else if rows, err := a.mgr.QueuedTurnMessages(a.sessionID); err == nil {
+						a.setQueueRows(session.QueuedMessagesWire(rows))
+					}
 				}
 			}
 			a.stopUsageResume()
@@ -63,8 +71,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// screen and joins that turn's queue, the way it would have had the
 			// activity update arrived first. A refused queue restores the draft.
 			a.chat.RemoveChild(u.row)
+			if u.menuAttempt > 0 {
+				a.enqueuePromptParts(u.text, session.QueueModeAfterTurn, false, nil, u.menuAttempt)
+				return
+			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueuePrompt(u.text)
+			a.enqueuePromptParts(u.text, session.QueueModeSteer, false, u.images, 0)
 			return
 		}
 		if u.woken && errors.Is(u.err, session.ErrSessionTurnBusy) {
@@ -76,6 +88,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		} else if u.stop == "cancelled" {
 			a.appendStatus(roleDim, "Operation aborted")
 		}
+		a.flushPromptsAfterTurn()
 		return
 	case wakeTurn:
 		// A finished background task asks for a turn nobody typed; the
@@ -126,6 +139,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 	case sessionResumed:
 		a.switching = false
 		a.adoptSession(u.id, u.modes, u.opts)
+		if u.settings != nil {
+			a.adoptSettingsSnapshot(*u.settings)
+		}
+		if u.goal != nil {
+			a.adoptGoalSnapshot(*u.goal)
+		}
 		a.populateHeader()
 		a.refreshFooterModel()
 		a.foot.SetSession("", a.modeID)
@@ -192,6 +211,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		if u.Revision >= a.remoteActivityRevision {
 			a.remoteActivityRevision = u.Revision
 			a.remoteTurnActive = u.TurnActive
+			a.flushPromptsAfterTurn()
 		}
 	case remote.FollowUpdate:
 		a.applyFollow(u)
@@ -248,8 +268,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		}
 		a.plan.SetEntries(entries)
 	case acp.TokenUsageUpdate:
+		// fork(cumulative-turn-usage): the counters are cumulative for the turn;
+		// the footer folds the growth over the previous figure, never the sum
+		// of the snapshots.
 		a.foot.AddTokens(u.InputTokens, u.OutputTokens)
 	case acp.TurnProgressUpdate:
+		a.foot.StartTurn(u.StartedAt)
 		a.applyTurnProgress(u)
 	case acp.UsageUpdate:
 		percent := 0.0
@@ -281,13 +305,25 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 	case acp.SessionSettingsUpdate:
 		// A change of the session's settings, whoever made it: a command
 		// here, the web UI, an editor, the permission dialog, the model's
-		// own switch_model. The notice says what changed.
+		// own switch_model. The footer follows every one; only a change the
+		// agent made itself comes with a notice, the one line printed.
 		a.applySettingsSnapshot(u.Settings)
 		if notice := strings.TrimSpace(u.Notice); notice != "" {
 			a.appendStatus(roleDim, notice)
 		}
 	case settingsApplied:
 		a.applySettingsSnapshot(u.settings)
+	case acp.SessionGoalUpdate:
+		// A change of the session goal, whoever made it: a command here, the
+		// goal menu, the supervisor checking or continuing, another surface.
+		// The footer follows every one; the notice is printed once.
+		a.applyGoalUpdate(u)
+	case acp.GoalTurnUpdate:
+		// A turn the supervisor started, live or replayed: a row instead of
+		// the instruction message the model reads.
+		a.applyGoalTurn(u)
+	case session.MCPConnectUpdate:
+		a.applyMCPConnect(u)
 	case acp.AvailableCommandsUpdate:
 		a.refreshServerCommands(u.AvailableCommands)
 	case acp.LLMRetryUpdate:
@@ -351,9 +387,13 @@ func memoryRunLine(u acp.MemoryRunUpdate) string {
 func (a *App) applyMessageChunk(u acp.MessageChunkUpdate) {
 	switch u.SessionUpdate {
 	case "user_message_chunk":
-		// Replay path: render as a user block (live submissions echo locally).
-		if u.Content.Text != "" {
-			a.chat.AddChild(newUserMessage(a.theme, u.Content.Text))
+		// A replayed message, a queued one the turn has just read, or a
+		// deferred one that starts a prompt of its own (live submissions echo
+		// locally). The content is the message as the model got it: what a
+		// person reads is the text with its attachments collapsed to the
+		// mentions that brought them.
+		if text := session.UserMessageDisplayText(u.Content.Text); text != "" {
+			a.chat.AddChild(newUserMessage(a.theme, text))
 			a.curAssistant = nil
 		}
 		return

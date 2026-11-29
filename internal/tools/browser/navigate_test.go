@@ -5,9 +5,12 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,18 +18,55 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
-// newTestManager builds a headless Manager, skipping the test if no Chrome/Chromium
-// is installed in the environment (so the browser-tagged suite stays green on hosts
-// without a browser).
+func testBrowserConfig() *config.BrowserConfig {
+	return &config.BrowserConfig{
+		Enabled:        true,
+		ExecutablePath: strings.TrimSpace(os.Getenv("FOXXYCODE_UI_BROWSER")),
+	}
+}
+
+func TestLaunchUsesExplicitTestExecutable(t *testing.T) {
+	const name = "missing-foxxycode-test-chrome"
+	t.Setenv("FOXXYCODE_UI_BROWSER", filepath.Join(t.TempDir(), name))
+	b, err := launch(testBrowserConfig(), "")
+	if err == nil {
+		b.close()
+		t.Fatal("launch fell back to an auto-detected executable")
+	}
+	if !strings.Contains(err.Error(), name) {
+		t.Fatalf("launch error = %v, want the explicit executable name", err)
+	}
+}
+
+// newTestManager builds a headless Manager, skipping the test on hosts without
+// an auto-detected browser. An explicitly configured browser must work.
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	m := NewManager(&config.BrowserConfig{Enabled: true})
+	m := NewManager(testBrowserConfig())
 	b, err := launch(m.cfg, "")
 	if err != nil {
-		t.Skipf("no browser available: %v", err)
+		// Only a machine without a browser may skip: every other launch failure
+		// (a broken allocator flag, an unusable profile, runtime.Enable) would
+		// otherwise hide the whole browser suite behind a green skip.
+		if m.cfg.ExecutablePath == "" && missingBrowserBinary(err) {
+			t.Skipf("no browser available: %v", err)
+		}
+		t.Fatalf("launch browser: %v", err)
 	}
 	b.close()
 	return m
+}
+
+// missingBrowserBinary reports whether err means chromedp found no Chrome or
+// Chromium to start. chromedp wraps some failures into its own string error type,
+// which carries no cause, so the wording of exec.LookPath is the only signal.
+func missingBrowserBinary(err error) bool {
+	if errors.Is(err, exec.ErrNotFound) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "executable file not found") ||
+		strings.Contains(message, "no such file or directory") && strings.Contains(message, "chrome")
 }
 
 func TestValidateNavigateURL(t *testing.T) {

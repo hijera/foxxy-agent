@@ -13,11 +13,23 @@
           "title": "Continue a cut answer",
           "type": "boolean"
         },
+        "llm_continue_background_delays_ms": {
+          "default": [5000, 20000, 80000, 120000, 120000],
+          "description": "Pauses for delegated and scheduled runs; default 5000, 20000, 80000, 120000, 120000 ms. The last entry repeats.",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Background continuation delays ms",
+          "type": "array"
+        },
+        "llm_continue_background_max": {
+          "default": 5,
+          "description": "Continuations per delegated or scheduled run; default 5, zero disables. Memory children use the interactive limit.",
+          "title": "Background continuation limit",
+          "type": "integer"
+        },
         "llm_continue_error_delays_ms": {
-          "default": [
-            5000,
-            20000
-          ],
+          "default": [5000, 20000],
           "description": "Pause before each continuation after a provider failure cut the answer (a 5xx, a dropped stream), in milliseconds. The last entry repeats.",
           "items": {
             "type": "integer"
@@ -38,9 +50,7 @@
           "type": "integer"
         },
         "llm_continue_stall_delays_ms": {
-          "default": [
-            0
-          ],
+          "default": [0],
           "description": "Pause before each continuation after a stall, in milliseconds. The last entry repeats; the default 0 carries on at once, because the guard has already waited out the silence.",
           "items": {
             "type": "integer"
@@ -78,11 +88,7 @@
           "type": "boolean"
         },
         "llm_stall_retry_delays_ms": {
-          "default": [
-            60000,
-            180000,
-            300000
-          ],
+          "default": [60000, 180000, 300000],
           "description": "Pause before each retry, in milliseconds. The last entry repeats for every later attempt, so 60000, 180000, 300000 means one minute, then three, then five minutes forever.",
           "items": {
             "type": "integer"
@@ -109,7 +115,7 @@
           "type": "boolean"
         },
         "loop_nudge_max": {
-          "default": 2,
+          "default": 1,
           "description": "How many times one turn may be nudged back on track before the loop guard stops it.",
           "title": "Loop nudge max",
           "type": "integer"
@@ -123,10 +129,7 @@
         "loop_stuck_action": {
           "default": "quarantine",
           "description": "What the guard does once a tool loop has survived every nudge. \"quarantine\" (default) blocks the looping calls for the rest of the turn and lets it continue to a real answer; \"stop\" ends the turn with a notice.",
-          "enum": [
-            "quarantine",
-            "stop"
-          ],
+          "enum": ["quarantine", "stop"],
           "title": "Loop stuck action",
           "type": "string"
         },
@@ -137,13 +140,14 @@
           "type": "integer"
         },
         "loop_tool_repeat_limit": {
-          "default": 3,
-          "description": "Consecutive identical tool calls before the loop guard steps in (0 disables the check).",
+          "default": 2,
+          "description": "Consecutive identical tool calls across successive ReAct responses before the loop guard steps in. Duplicates within one response count once; 0 disables the check.",
           "title": "Loop tool repeat limit",
           "type": "integer"
         },
         "max_turns": {
-          "description": "Cap on ReAct iterations (LLM calls plus tool rounds) for one user request; 0 means no limit.",
+          "default": 165,
+          "description": "Cap on ReAct iterations (LLM calls plus tool rounds) for one user request. Defaults to 165; explicit 0 disables the cap.",
           "title": "Max turns",
           "type": "integer"
         },
@@ -151,6 +155,12 @@
           "default": "openai/gpt-5.6-terra",
           "description": "Logical model id from the models list used when the client omits a model.",
           "title": "Default model",
+          "type": "string"
+        },
+        "queue_mode": {
+          "description": "Preferred action for Enter while a turn runs. Choose steer for the next ReAct step or after_turn for a new turn after the answer.",
+          "enum": ["steer", "after_turn"],
+          "title": "Queue mode",
           "type": "string"
         },
         "wait_for_limit_reset": {
@@ -169,6 +179,7 @@
       "type": "object",
       "x-foxxycode-property-order": [
         "model",
+        "queue_mode",
         "max_turns",
         "llm_retry_max",
         "llm_retry_base_ms",
@@ -180,6 +191,8 @@
         "llm_stall_retry_max_wait_ms",
         "llm_continue",
         "llm_continue_max",
+        "llm_continue_background_max",
+        "llm_continue_background_delays_ms",
         "llm_continue_stall_delays_ms",
         "llm_continue_error_delays_ms",
         "llm_continue_retry_after_max_ms",
@@ -230,11 +243,7 @@
         "mode": {
           "default": "auto",
           "description": "How the hole in the code reaches the model. \"auto\" uses native fill-in-the-middle tokens through a raw completion when the model family (Qwen-Coder, DeepSeek-Coder, CodeLlama, StarCoder, Codestral) and provider allow it, and a chat prompt otherwise. \"chat\" always sends a chat prompt. \"fim\" always sends FIM tokens and reports an error when that is not possible.",
-          "enum": [
-            "auto",
-            "chat",
-            "fim"
-          ],
+          "enum": ["auto", "chat", "fim"],
           "title": "Prompt mode",
           "type": "string"
         },
@@ -269,10 +278,7 @@
         "trigger": {
           "default": "auto",
           "description": "When to ask the model. \"auto\" suggests while you type, after the debounce pause. \"manual\" suggests only when you press the editor shortcut.",
-          "enum": [
-            "auto",
-            "manual"
-          ],
+          "enum": ["auto", "manual"],
           "title": "Trigger",
           "type": "string"
         }
@@ -314,6 +320,26 @@
           "title": "Headless",
           "type": "boolean"
         },
+        "screenshot_settings": {
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "default": "keep",
+              "description": "Choose which screenshots reach the model. Replacing older screenshots can reduce prompt cache reuse. A separate session runs one visual check per screenshot.",
+              "enum": ["keep", "latest", "replace_old", "separate_session"],
+              "title": "Screenshot handling mode",
+              "type": "string"
+            },
+            "model_decides": {
+              "description": "Capture when the model asks for a screenshot. Omit a capture on other browser actions.",
+              "title": "Take screenshots at the model's discretion",
+              "type": "boolean"
+            }
+          },
+          "title": "Working with screenshots",
+          "type": "object",
+          "x-foxxycode-property-order": ["mode", "model_decides"]
+        },
         "screenshots": {
           "default": true,
           "description": "Capture a screenshot after each action and show it to the model. Enabled by default. Turn it off to drive the browser text-only: actions still report the URL and the page log, and the read-page and evaluate tools read the page as text.",
@@ -334,7 +360,8 @@
         "headless",
         "screenshots",
         "executable_path",
-        "timeout_seconds"
+        "timeout_seconds",
+        "screenshot_settings"
       ],
       "x-foxxycode-requires-build-tag": "browser"
     },
@@ -342,21 +369,16 @@
       "additionalProperties": false,
       "description": "Summarize older turns when the conversation approaches the model context window.",
       "properties": {
-        "enable": {
-          "default": true,
-          "description": "Turns on auto-compaction; only fires near the context window.",
-          "title": "Enabled",
+        "auto_enable": {
+          "description": "Enable the threshold trigger while keeping manual compaction available when off. Defaults to true.",
+          "title": "Automatic compaction",
           "type": "boolean"
         },
-        "engine": {
-          "default": "coddy",
-          "description": "Which compaction implementation to use. \"coddy\" (default) keeps a summary row and replays only the window after it. \"opencode\" flags older turns and filters them from the payload. Both answer /compact, the compact endpoint and the model's compact_context tool, fold a long history in passes and walk the fallback models.",
-          "enum": [
-            "coddy",
-            "opencode"
-          ],
-          "title": "Compaction engine",
-          "type": "string"
+        "enable": {
+          "default": true,
+          "description": "Master switch for manual and automatic compaction. Defaults to true.",
+          "title": "Enabled",
+          "type": "boolean"
         },
         "fallback_models": {
           "default": [],
@@ -371,12 +393,6 @@
           "default": 2,
           "description": "Most recent user turns preserved verbatim (default 2). With no more turns than that, automatic compaction keeps only the prompt being answered and the manual command keeps none.",
           "title": "Keep recent turns",
-          "type": "integer"
-        },
-        "max_tokens": {
-          "default": 4096,
-          "description": "Completion token cap for the summary generation (opencode engine only).",
-          "title": "Summary max tokens",
           "type": "integer"
         },
         "model": {
@@ -420,7 +436,7 @@
         },
         "threshold_percent": {
           "default": 80,
-          "description": "Trigger at this percent of the model context window: its max_context_tokens, else the window its provider reports, else 128000. Default 80 (coddy) / 85 (opencode).",
+          "description": "Trigger at this percent of the model context window: its max_context_tokens, else the window its provider reports, else 128000. Default 80.",
           "title": "Threshold percent",
           "type": "integer"
         }
@@ -428,13 +444,12 @@
       "title": "Automatic context compaction",
       "type": "object",
       "x-foxxycode-property-order": [
-        "engine",
         "enable",
+        "auto_enable",
         "model",
         "fallback_models",
         "threshold_percent",
         "keep_recent_turns",
-        "max_tokens",
         "result_eviction"
       ]
     },
@@ -456,15 +471,132 @@
       },
       "title": "Debug",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "enable",
-        "capture_llm"
-      ]
+      "x-foxxycode-property-order": ["enable", "capture_llm"]
     },
     "gateways": {
       "additionalProperties": false,
-      "description": "Telegram bot gateway (requires the gateway or gateway.telegram build tag).",
+      "description": "Telegram and Pachca bots (require the gateway build tag, or gateway.telegram / gateway.pachca for one of them).",
       "properties": {
+        "pachca": {
+          "additionalProperties": false,
+          "description": "Pachca integration bot settings.",
+          "properties": {
+            "admins": {
+              "default": [],
+              "description": "Pachca user IDs with elevated rights; admins always pass access checks.",
+              "items": {
+                "type": "integer"
+              },
+              "title": "Admins",
+              "type": "array"
+            },
+            "chats": {
+              "default": [],
+              "description": "Override isolation and access for specific chats.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "access": {
+                    "description": "Per-chat access override: all, admins, or group:\u003cname\u003e.",
+                    "title": "Access",
+                    "type": "string"
+                  },
+                  "chat_id": {
+                    "description": "Pachca chat id: a conversation, a channel, a direct chat or a thread's own chat.",
+                    "title": "Chat ID",
+                    "type": "integer"
+                  },
+                  "isolation": {
+                    "description": "Per-chat session isolation override.",
+                    "enum": ["individual", "shared", "admin"],
+                    "title": "Isolation",
+                    "type": "string"
+                  }
+                },
+                "required": ["chat_id"],
+                "type": "object",
+                "x-foxxycode-property-order": ["chat_id", "isolation", "access"]
+              },
+              "title": "Per-chat overrides",
+              "type": "array"
+            },
+            "default_access": {
+              "default": "all",
+              "description": "Fallback access level for chats without an override: all, admins, or group:\u003cname\u003e.",
+              "title": "Default access",
+              "type": "string"
+            },
+            "default_isolation": {
+              "default": "individual",
+              "description": "Fallback session isolation for group chats.",
+              "enum": ["individual", "shared", "admin"],
+              "title": "Default isolation",
+              "type": "string"
+            },
+            "enable": {
+              "description": "Run the Pachca bot (requires the gateway or gateway.pachca build tag).",
+              "title": "Enabled",
+              "type": "boolean"
+            },
+            "poll_interval_seconds": {
+              "default": 2,
+              "description": "How often the bot reads its events history, 1 to 60 seconds (default 2).",
+              "title": "Poll interval, seconds",
+              "type": "integer"
+            },
+            "proxy": {
+              "description": "Optional proxy for the Pachca API requests: http:// or https:// for an HTTP proxy, socks5:// or socks5h:// for SOCKS5. A URL here replaces the system proxy for the bot. Left empty, the bot follows the system proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY); none connects directly.",
+              "title": "Proxy URL",
+              "type": "string"
+            },
+            "token": {
+              "default": "${PACHCA_BOT_TOKEN}",
+              "description": "The access token of a Pachca integration bot. Optional here: leave empty to read it from the PACHCA_BOT_TOKEN environment variable (e.g. via .env). Secret: when set it is stored in config.yaml and shown in full.",
+              "title": "Bot token",
+              "type": "string"
+            },
+            "user_groups": {
+              "default": [],
+              "description": "Named sets of user IDs referenced by access as group:\u003cname\u003e.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "description": "Name referenced by access as group:\u003cname\u003e.",
+                    "title": "Group name",
+                    "type": "string"
+                  },
+                  "user_ids": {
+                    "description": "Pachca user IDs that belong to this group.",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "title": "User IDs",
+                    "type": "array"
+                  }
+                },
+                "required": ["name"],
+                "type": "object",
+                "x-foxxycode-property-order": ["name", "user_ids"]
+              },
+              "title": "User groups",
+              "type": "array"
+            }
+          },
+          "title": "Pachca",
+          "type": "object",
+          "x-foxxycode-property-order": [
+            "enable",
+            "token",
+            "proxy",
+            "poll_interval_seconds",
+            "admins",
+            "default_access",
+            "default_isolation",
+            "user_groups",
+            "chats"
+          ]
+        },
         "telegram": {
           "additionalProperties": false,
           "description": "Telegram bot adapter settings.",
@@ -496,24 +628,14 @@
                   },
                   "isolation": {
                     "description": "Per-chat session isolation override.",
-                    "enum": [
-                      "individual",
-                      "shared",
-                      "admin"
-                    ],
+                    "enum": ["individual", "shared", "admin"],
                     "title": "Isolation",
                     "type": "string"
                   }
                 },
-                "required": [
-                  "chat_id"
-                ],
+                "required": ["chat_id"],
                 "type": "object",
-                "x-foxxycode-property-order": [
-                  "chat_id",
-                  "isolation",
-                  "access"
-                ]
+                "x-foxxycode-property-order": ["chat_id", "isolation", "access"]
               },
               "title": "Per-chat overrides",
               "type": "array"
@@ -527,11 +649,7 @@
             "default_isolation": {
               "default": "individual",
               "description": "Fallback session isolation for group chats.",
-              "enum": [
-                "individual",
-                "shared",
-                "admin"
-              ],
+              "enum": ["individual", "shared", "admin"],
               "title": "Default isolation",
               "type": "string"
             },
@@ -539,6 +657,25 @@
               "description": "Run the Telegram bot (requires the gateway or gateway.telegram build tag).",
               "title": "Enabled",
               "type": "boolean"
+            },
+            "mini_app": {
+              "additionalProperties": false,
+              "description": "Open this web UI as the bot's Telegram Mini App: the menu button and /app open it on the chat's own conversation. Telegram opens Mini Apps over https only: publish the web UI behind a TLS proxy and keep sign-in on.",
+              "properties": {
+                "menu_button": {
+                  "description": "Make the bot's menu button open the web UI. Turned off, with the address emptied or while the web UI asks for no sign-in, the bot puts back the button it replaced, as long as that button still opens the address the bot set.",
+                  "title": "Menu button",
+                  "type": "boolean"
+                },
+                "url": {
+                  "description": "The public https address the web UI is served at, for example https://foxxycode.example.com/. No fragment. Empty: the bot offers no Mini App and leaves a menu button set in @BotFather alone.",
+                  "title": "Web UI address",
+                  "type": "string"
+                }
+              },
+              "title": "Mini App",
+              "type": "object",
+              "x-foxxycode-property-order": ["url", "menu_button"]
             },
             "proxy": {
               "description": "Optional HTTP, HTTPS, SOCKS5 or SOCKS5h proxy URL for Telegram. Leave empty to follow the environment or operating system proxy. The Ignore system proxy switch connects directly.",
@@ -578,14 +715,9 @@
                     "type": "array"
                   }
                 },
-                "required": [
-                  "name"
-                ],
+                "required": ["name"],
                 "type": "object",
-                "x-foxxycode-property-order": [
-                  "name",
-                  "user_ids"
-                ]
+                "x-foxxycode-property-order": ["name", "user_ids"]
               },
               "title": "User groups",
               "type": "array"
@@ -602,15 +734,14 @@
             "default_access",
             "default_isolation",
             "user_groups",
-            "chats"
+            "chats",
+            "mini_app"
           ]
         }
       },
       "title": "Messenger gateways",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "telegram"
-      ]
+      "x-foxxycode-property-order": ["telegram", "pachca"]
     },
     "hooks": {
       "additionalProperties": false,
@@ -651,11 +782,7 @@
         "project_trust": {
           "default": "ask",
           "description": "Hook files found inside the workspace travel with the checkout. \"ask\": list them but run nothing until the file is approved for this workspace on the machine running foxxycode (foxxycode hooks trust there, or POST /foxxycode/hooks/trust). \"allow\": treat them like your own file. \"deny\": never read them.",
-          "enum": [
-            "ask",
-            "allow",
-            "deny"
-          ],
+          "enum": ["ask", "allow", "deny"],
           "title": "Project hooks",
           "type": "string"
         },
@@ -679,14 +806,11 @@
     },
     "instructions": {
       "additionalProperties": false,
-      "description": "Files read from the session working directory and appended to the system prompt as project instructions (AGENTS.md-compatible).",
+      "description": "Files you add to the system prompt as project instructions, after the AGENTS.md and DESIGN.md of the agent home, of the session folder and of the folders a tool enters, which are always read.",
       "properties": {
         "files": {
-          "default": [
-            "AGENTS.md",
-            "DESIGN.md"
-          ],
-          "description": "Instruction files, read in the order listed. ${FOXXYCODE_HOME}, ${CWD} and a leading ~ expand; an absolute entry is read as it stands, a relative one resolves against the session CWD. Defaults to [\"AGENTS.md\", \"DESIGN.md\"]; the agent home has its own pair, read ahead of this list whenever it exists.",
+          "default": [],
+          "description": "Extra instruction files, appended after the AGENTS.md and DESIGN.md documents in the order listed; empty by default. ${FOXXYCODE_HOME}, ${CWD} and a leading ~ expand; an absolute entry is read as it stands, a relative one resolves against the session CWD. A file the prompt already carries is not read twice.",
           "items": {
             "type": "string"
           },
@@ -696,9 +820,7 @@
       },
       "title": "Instructions",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "files"
-      ]
+      "x-foxxycode-property-order": ["files"]
     },
     "logger": {
       "additionalProperties": false,
@@ -712,37 +834,22 @@
         "format": {
           "default": "text",
           "description": "text for human logs; json for structured logs.",
-          "enum": [
-            "text",
-            "json"
-          ],
+          "enum": ["text", "json"],
           "title": "Format",
           "type": "string"
         },
         "level": {
           "default": "info",
           "description": "Minimum severity written to configured outputs.",
-          "enum": [
-            "debug",
-            "info",
-            "warn",
-            "error",
-            "warning"
-          ],
+          "enum": ["debug", "info", "warn", "error", "warning"],
           "title": "Level",
           "type": "string"
         },
         "outputs": {
-          "default": [
-            "stderr"
-          ],
+          "default": ["stderr"],
           "description": "Where log lines are written.",
           "items": {
-            "enum": [
-              "stdout",
-              "stderr",
-              "file"
-            ],
+            "enum": ["stdout", "stderr", "file"],
             "type": "string"
           },
           "title": "Outputs",
@@ -765,10 +872,7 @@
           },
           "title": "Rotation",
           "type": "object",
-          "x-foxxycode-property-order": [
-            "max_size_mb",
-            "max_files"
-          ]
+          "x-foxxycode-property-order": ["max_size_mb", "max_files"]
         }
       },
       "title": "Logger",
@@ -780,129 +884,6 @@
         "format",
         "rotation"
       ]
-    },
-    "mcp_servers": {
-      "default": [],
-      "description": "Model Context Protocol servers started or contacted for new sessions.",
-      "items": {
-        "additionalProperties": false,
-        "properties": {
-          "args": {
-            "description": "Argv passed after command for stdio MCP servers. ${CWD} expands to the session cwd.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Arguments",
-            "type": "array"
-          },
-          "command": {
-            "description": "Executable for stdio transport (leave empty when using http url). ${CWD} expands to the session cwd.",
-            "title": "Command",
-            "type": "string"
-          },
-          "disabled": {
-            "description": "Skip connecting this server without removing its definition.",
-            "title": "Disabled",
-            "type": "boolean"
-          },
-          "disabled_tools": {
-            "description": "Tool names of this server hidden from the agent.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Disabled tools",
-            "type": "array"
-          },
-          "env": {
-            "description": "Extra environment variables for the stdio child process. ${CWD} in a value expands to the session cwd.",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "name": {
-                  "description": "Environment variable name passed to the MCP process.",
-                  "title": "Variable name",
-                  "type": "string"
-                },
-                "value": {
-                  "description": "Variable value.",
-                  "title": "Value",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "value"
-              ],
-              "type": "object"
-            },
-            "title": "Environment",
-            "type": "array"
-          },
-          "headers": {
-            "description": "Optional headers sent with MCP HTTP requests. ${CWD} in a value expands to the session cwd.",
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "name": {
-                  "description": "HTTP header name for MCP HTTP transports.",
-                  "title": "Header name",
-                  "type": "string"
-                },
-                "value": {
-                  "description": "HTTP header value.",
-                  "title": "Header value",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "value"
-              ],
-              "type": "object"
-            },
-            "title": "HTTP headers",
-            "type": "array"
-          },
-          "insecure_skip_verify": {
-            "description": "Connect to this http/sse server without verifying its TLS certificate, so a self-signed or expired certificate works. Removes the protection against a man in the middle; use only on trusted networks.",
-            "title": "Ignore SSL certificate errors",
-            "type": "boolean"
-          },
-          "name": {
-            "description": "Stable id referenced by the agent; must be unique in this list.",
-            "title": "Server name",
-            "type": "string"
-          },
-          "type": {
-            "description": "stdio runs a local command; http speaks streamable HTTP to the url (with legacy-SSE fallback); sse forces the legacy HTTP+SSE transport.",
-            "title": "Server type",
-            "type": "string"
-          },
-          "url": {
-            "description": "HTTP(S) endpoint when type selects an HTTP-based MCP server. ${CWD} expands to the session cwd.",
-            "title": "MCP URL",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "x-foxxycode-property-order": [
-          "type",
-          "name",
-          "command",
-          "args",
-          "env",
-          "url",
-          "headers",
-          "insecure_skip_verify",
-          "disabled",
-          "disabled_tools"
-        ]
-      },
-      "title": "MCP servers",
-      "type": "array"
     },
     "memory": {
       "additionalProperties": false,
@@ -945,8 +926,14 @@
         },
         "keep_runs": {
           "default": 20,
-          "description": "Finished memory runs kept in the Tasks drawer per session, task record and child transcript alike; 0 keeps all (default 20).",
+          "description": "Finished memory runs kept in the Tasks panel per session, task record and child transcript alike; 0 keeps all (default 20).",
           "title": "Runs kept per session",
+          "type": "integer"
+        },
+        "max_note_chars": {
+          "default": 900,
+          "description": "Longest body one saved note may have, in characters; 0 means no cap (default 900).",
+          "title": "Note size cap (characters)",
           "type": "integer"
         },
         "max_search_hits": {
@@ -985,7 +972,7 @@
           "type": "integer"
         }
       },
-      "title": "Memory copilot",
+      "title": "Memory",
       "type": "object",
       "x-foxxycode-property-order": [
         "enable",
@@ -999,6 +986,7 @@
         "persist_max_turns",
         "copilot_max_tokens",
         "max_search_hits",
+        "max_note_chars",
         "additional_prompt",
         "additional_prompt_max_chars"
       ]
@@ -1015,9 +1003,22 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "allow_reasoning_off": {
+            "default": false,
+            "description": "Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically.",
+            "title": "Allow disabling reasoning",
+            "type": "boolean"
+          },
           "max_context_tokens": {
             "description": "The model's context window: what the composer context ring and automatic compaction measure against. 0 reads it from the provider's model listing when it reports one, else 128000.",
             "title": "Context window (tokens)",
+            "type": "integer"
+          },
+          "max_screenshots": {
+            "default": null,
+            "description": "User image attachments also count. Zero disables the limit. Leave blank to send every screenshot the selected mode keeps.",
+            "minimum": 0,
+            "title": "Maximum screenshots per request",
             "type": "integer"
           },
           "max_tokens": {
@@ -1033,7 +1034,7 @@
             "type": "string"
           },
           "multimodal": {
-            "description": "When true, the model accepts image or file inputs in addition to text. The UI will offer file attachment for messages sent with this model.",
+            "description": "When true, the model accepts image or file inputs in addition to text. The UI will offer file attachment for messages sent with this model, and read shows it the picture in a PNG, JPEG, GIF or WebP file.",
             "title": "Multimodal",
             "type": "boolean"
           },
@@ -1063,9 +1064,7 @@
             "type": "number"
           }
         },
-        "required": [
-          "model"
-        ],
+        "required": ["model"],
         "type": "object",
         "x-foxxycode-property-order": [
           "model",
@@ -1073,9 +1072,11 @@
           "temperature",
           "max_context_tokens",
           "multimodal",
+          "max_screenshots",
           "stream",
           "reasoning_levels",
-          "reasoning_default"
+          "reasoning_default",
+          "allow_reasoning_off"
         ]
       },
       "title": "Logical models",
@@ -1115,9 +1116,7 @@
           },
           "title": "Per-provider prompts",
           "type": "object",
-          "x-foxxycode-property-order": [
-            "enable"
-          ]
+          "x-foxxycode-property-order": ["enable"]
         },
         "plan_prompt": {
           "default": "plan.md",
@@ -1185,13 +1184,7 @@
           "type": {
             "default": "openai",
             "description": "Wire protocol for this provider entry.",
-            "enum": [
-              "openai",
-              "anthropic",
-              "neuraldeep",
-              "codex",
-              "devin"
-            ],
+            "enum": ["openai", "anthropic", "neuraldeep", "codex", "devin"],
             "title": "Provider type",
             "type": "string"
           },
@@ -1200,17 +1193,22 @@
             "description": "Show the account usage of this NeuralDeep, Codex or Devin provider here, in the console footer and in /usage, reading its usage endpoint for it. Off hides the panel and stops those reads for this row.",
             "title": "Usage limits panel",
             "type": "boolean"
+          },
+          "user_agent": {
+            "default": "",
+            "description": "Client identity for OpenAI-compatible and Anthropic-compatible requests. The provider SDK is the default (OpenAI/Go or Anthropic/Go); Foxxycode uses the running application version.",
+            "enum": ["", "openai", "anthropic", "foxxycode"],
+            "title": "User-Agent",
+            "type": "string"
           }
         },
-        "required": [
-          "name",
-          "type"
-        ],
+        "required": ["name", "type"],
         "type": "object",
         "x-foxxycode-property-order": [
           "name",
           "type",
           "api_base",
+          "user_agent",
           "api_key",
           "api_key_command",
           "proxy",
@@ -1225,12 +1223,6 @@
       "additionalProperties": false,
       "description": "Cron-style scheduled jobs (requires scheduler build tag). A run is a background agent task under the job's own session, the job's run history.",
       "properties": {
-        "dir": {
-          "default": "${FOXXYCODE_HOME}/scheduler",
-          "description": "Directory of job markdown definitions.",
-          "title": "Jobs directory",
-          "type": "string"
-        },
         "enable": {
           "description": "When true, this process may run the scheduler daemon and REST.",
           "title": "Enabled",
@@ -1241,6 +1233,13 @@
           "description": "Runs in flight across all jobs at once; a due slot past the cap is skipped, a manual run refused.",
           "title": "Max queue",
           "type": "integer"
+        },
+        "project_trust": {
+          "default": "ask",
+          "description": "Jobs in a workspace's .foxxycode/scheduler travel with the checkout. \"ask\": list them but run nothing until that exact job is approved for this workspace (the shield in the scheduler drawer). \"allow\": run them like your own jobs. \"deny\": never run them.",
+          "enum": ["ask", "allow", "deny"],
+          "title": "Project jobs",
+          "type": "string"
         },
         "retain_sessions": {
           "default": 5,
@@ -1259,7 +1258,7 @@
       "type": "object",
       "x-foxxycode-property-order": [
         "enable",
-        "dir",
+        "project_trust",
         "max_queue",
         "timeout",
         "retain_sessions"
@@ -1277,9 +1276,7 @@
       },
       "title": "Sessions",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "dir"
-      ]
+      "x-foxxycode-property-order": ["dir"]
     },
     "skills": {
       "additionalProperties": false,
@@ -1292,35 +1289,25 @@
           "type": "boolean"
         },
         "dirs": {
-          "default": [
-            "~/.agents/skills",
-            "${FOXXYCODE_HOME}/skills",
-            "${CWD}/.foxxycode/skills"
-          ],
-          "description": "Search paths for skills. Defaults: ~/.agents/skills (global, shared with npx skills / npx skillsbd), ${FOXXYCODE_HOME}/skills (foxxycode-specific), ${CWD}/.foxxycode/skills (project-local). ${FOXXYCODE_HOME} expands when the file is loaded; ${CWD} stays in the entry and expands per session against that session's workspace.",
+          "default": [],
+          "description": "Extra skill directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/skills (shared with every agent, npx skills and npx skillsbd install there), the project's .agents/skills, ${FOXXYCODE_HOME}/skills (FoxxyCode's own and installed skills), the project's .foxxycode/skills; then these entries in their order. A skill found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session's workspace (the folder a new chat picked included).",
           "items": {
             "type": "string"
           },
           "title": "Skill directories",
           "type": "array"
         },
-        "sources": {
-          "default": [],
-          "description": "Remote skill sources to install from: GitHub owner/repo[@ref], a git URL, or an http(s) URL to an agents-standard marketplace.json. Fetched on demand via Sync (never automatically) into the managed skills dir. EvilFreelancer/rpa-skills, the marketplace the bundled rpa-* skills are published from, is always in effect as a system source and is not part of this list.",
-          "items": {
-            "type": "string"
-          },
-          "title": "Remote skill sources",
-          "type": "array"
+        "project_trust": {
+          "default": "ask",
+          "description": "The project's .foxxycode/marketplaces.json travels with the checkout. \"ask\": leave its sources and marketplaces out of every sync until each entry is approved for this workspace (the shield of the marketplaces list, or foxxycode plugin marketplace trust). \"allow\": treat them like your own ~/.foxxycode/marketplaces.json. \"deny\": never use them; they are listed as switched off. What they install goes to ${FOXXYCODE_HOME}/skills; the project's skill folders are not affected.",
+          "enum": ["ask", "allow", "deny"],
+          "title": "Project marketplaces",
+          "type": "string"
         }
       },
       "title": "Skills",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "dirs",
-        "sources",
-        "auto_discovery"
-      ]
+      "x-foxxycode-property-order": ["dirs", "project_trust", "auto_discovery"]
     },
     "subagents": {
       "additionalProperties": false,
@@ -1333,12 +1320,8 @@
           "type": "integer"
         },
         "dirs": {
-          "default": [
-            "${FOXXYCODE_HOME}/agents",
-            "${CWD}/.claude/agents",
-            "${CWD}/.foxxycode/agents"
-          ],
-          "description": "Lowest priority first; later entries override earlier ones by name. ${FOXXYCODE_HOME} and ${CWD} expand. Directories inside the workspace are project scope and follow the trust policy.",
+          "default": [],
+          "description": "Extra definition directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/agents, the project's .agents/agents, ${FOXXYCODE_HOME}/agents, the project's .foxxycode/agents; then these entries in their order. A definition found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session's workspace. Directories inside the workspace are project scope and follow the trust policy.",
           "items": {
             "type": "string"
           },
@@ -1370,12 +1353,8 @@
         },
         "project_trust": {
           "default": "ask",
-          "description": "Definitions found inside the workspace travel with the checkout. \"ask\": load them but refuse to spawn one until it is approved for this workspace on the machine running foxxycode (foxxycode agents trust there, or POST /foxxycode/subagents/{name}/trust). \"allow\": treat them like your own files. \"deny\": never read them.",
-          "enum": [
-            "ask",
-            "allow",
-            "deny"
-          ],
+          "description": "Definitions found inside the workspace travel with the checkout. \"ask\": load them but refuse to spawn one until it is approved for this workspace (the shield of its row in Definitions, foxxycode agents trust on the machine running foxxycode, or POST /foxxycode/subagents/{name}/trust). \"allow\": treat them like your own files. \"deny\": never read them.",
+          "enum": ["ask", "allow", "deny"],
           "title": "Project definitions",
           "type": "string"
         }
@@ -1390,6 +1369,70 @@
         "max_depth",
         "default_timeout_seconds",
         "max_turns"
+      ]
+    },
+    "supervisor": {
+      "additionalProperties": false,
+      "description": "Checks goals with a second model and watches for stalled or looping turns.",
+      "properties": {
+        "enable": {
+          "description": "Check ordinary turns against the latest request even when no /goal is set. A session goal is checked regardless of this switch.",
+          "title": "Check every turn",
+          "type": "boolean"
+        },
+        "loop_repeat": {
+          "default": 3,
+          "description": "How many times a repeating cycle of identical tool operations may come round. 0 disables loop detection.",
+          "title": "Loop repeat",
+          "type": "integer"
+        },
+        "max_continuations": {
+          "default": 10,
+          "description": "Automatic follow-up turns one goal may use before it stops as limited.",
+          "title": "Max continuations",
+          "type": "integer"
+        },
+        "max_nudges": {
+          "default": 2,
+          "description": "Recovery turns after a stall, a tool loop or a failed turn.",
+          "title": "Max nudges",
+          "type": "integer"
+        },
+        "model": {
+          "description": "Configured model that checks the work. Empty uses the session model, which then grades its own work; a model of another family is the better judge.",
+          "title": "Supervisor model",
+          "type": "string"
+        },
+        "stall_seconds": {
+          "default": 300,
+          "description": "Silence before goal recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one extra interval. 0 disables stall detection.",
+          "title": "Stall seconds",
+          "type": "integer"
+        },
+        "token_budget": {
+          "default": 0,
+          "description": "Uncached input plus output tokens one goal may spend. 0 means no cap.",
+          "title": "Token budget",
+          "type": "integer"
+        },
+        "verify": {
+          "default": true,
+          "description": "Before a goal is closed, a read-only subagent opens the workspace and confirms every requirement the check found met.",
+          "title": "Verify before closing",
+          "type": "boolean"
+        }
+      },
+      "title": "Session supervisor",
+      "type": "object",
+      "x-foxxycode-property-order": [
+        "enable",
+        "model",
+        "verify",
+        "max_continuations",
+        "token_budget",
+        "stall_seconds",
+        "max_nudges",
+        "loop_repeat"
       ]
     },
     "title": {
@@ -1416,11 +1459,7 @@
       },
       "title": "Automatic session title",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "enable",
-        "model",
-        "max_tokens"
-      ]
+      "x-foxxycode-property-order": ["enable", "model", "max_tokens"]
     },
     "tools": {
       "additionalProperties": false,
@@ -1477,7 +1516,7 @@
         },
         "http_request": {
           "additionalProperties": false,
-          "description": "Policy of the http_request tool, the agent's curl. Under ask and accept_edits a request asks unless its destination is allowed here or was approved in the session; bypass never asks.",
+          "description": "Policy of the http_request tool, the agent's curl: where it goes without asking and the headers every request sends. Under ask and accept_edits a request asks unless its destination is allowed here or was approved in the session; bypass never asks.",
           "properties": {
             "allowlist": {
               "default": [],
@@ -1487,13 +1526,19 @@
               },
               "title": "Allowlist",
               "type": "array"
+            },
+            "default_headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Headers every request sends unless the call names them itself, such as a browser User-Agent for a site that turns tools away. A call's own headers win, and an empty value leaves a header out. They go to every destination, so keep credentials out unless that is the intent; Host, Content-Type, Content-Length, Transfer-Encoding, the hop-by-hop headers and Proxy-Authorization are refused, and webfetch and the model providers never send these.",
+              "title": "Default headers",
+              "type": "object"
             }
           },
           "title": "HTTP requests",
           "type": "object",
-          "x-foxxycode-property-order": [
-            "allowlist"
-          ]
+          "x-foxxycode-property-order": ["allowlist", "default_headers"]
         },
         "output_limits": {
           "additionalProperties": false,
@@ -1562,11 +1607,7 @@
         "permission_mode": {
           "default": "ask",
           "description": "Controls when the agent asks for user approval before running tools. \"ask\": approve commands and writes. \"accept_edits\": auto-approve writes, approve commands. \"bypass\": skip all prompts.",
-          "enum": [
-            "ask",
-            "accept_edits",
-            "bypass"
-          ],
+          "enum": ["ask", "accept_edits", "bypass"],
           "title": "Permission mode",
           "type": "string"
         },
@@ -1603,11 +1644,7 @@
           },
           "title": "Preview server",
           "type": "object",
-          "x-foxxycode-property-order": [
-            "enable",
-            "host",
-            "public_host"
-          ]
+          "x-foxxycode-property-order": ["enable", "host", "public_host"]
         },
         "websearch": {
           "additionalProperties": false,
@@ -1632,13 +1669,7 @@
               "default": [],
               "description": "Search engines to ask, in merge order (default: brave, bing). \"ddg\" and \"google\" are not asked by default: from a server DuckDuckGo answers with an anti-bot page and Google renders its results in the browser. \"searxng\" needs the address below.",
               "items": {
-                "enum": [
-                  "brave",
-                  "bing",
-                  "ddg",
-                  "google",
-                  "searxng"
-                ],
+                "enum": ["brave", "bing", "ddg", "google", "searxng"],
                 "type": "string"
               },
               "title": "Engines",
@@ -1709,22 +1740,14 @@
         },
         "locale": {
           "description": "UI locale for the embedded SPA. Empty means auto-detect from the system or browser locale.",
-          "enum": [
-            "",
-            "en",
-            "ru"
-          ],
+          "enum": ["", "en", "ru"],
           "title": "UI language",
           "type": "string"
         },
         "send_mode": {
           "default": "enter",
           "description": "How the main chat composer submits a message. \"enter\": Enter sends (Shift/Ctrl+Enter insert a newline). \"ctrl_enter\": Ctrl/Cmd+Enter sends (Enter inserts a newline). \"off\": disable keyboard send (Send button only).",
-          "enum": [
-            "enter",
-            "ctrl_enter",
-            "off"
-          ],
+          "enum": ["enter", "ctrl_enter", "off"],
           "title": "Sending messages",
           "type": "string"
         },
@@ -1788,9 +1811,7 @@
       },
       "title": "Version control",
       "type": "object",
-      "x-foxxycode-property-order": [
-        "svn"
-      ]
+      "x-foxxycode-property-order": ["svn"]
     }
   },
   "title": "FoxxyCode config",
@@ -1799,12 +1820,12 @@
     "providers",
     "models",
     "agent",
+    "supervisor",
     "compaction",
     "memory",
     "autocomplete",
     "title",
     "tools",
-    "mcp_servers",
     "skills",
     "subagents",
     "hooks",

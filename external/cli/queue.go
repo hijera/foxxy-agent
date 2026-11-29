@@ -83,12 +83,16 @@ func (q *queueWidget) SetRows(rows []acp.QueuedMessage) {
 		return
 	}
 	lines := make([]string, 0, len(rows)+1)
-	lines = append(lines, q.theme.Fg(roleDim, fmt.Sprintf("queued for the next step (%d) · /queue to manage", len(rows))))
+	lines = append(lines, q.theme.Fg(roleDim, fmt.Sprintf("queued messages (%d) · /queue to manage", len(rows))))
 	for i, r := range rows {
 		// The index is what /queue drop names, so it is shown, not the id: an
 		// operator types "2", not "q_17".
 		head := q.theme.Fg(roleMuted, fmt.Sprintf("%d. ", i+1))
-		lines = append(lines, head+q.theme.Fg(roleDim, tui.SanitizeText(queuePreview(r.Text))))
+		mode := r.Mode
+		if mode == "" {
+			mode = string(session.QueueModeSteer)
+		}
+		lines = append(lines, head+q.theme.Fg(roleDim, "["+mode+"] "+tui.SanitizeText(queuePreview(r.Text))))
 	}
 	q.AddChild(tui.NewText(strings.Join(lines, "\n"), 1, 0, nil))
 }
@@ -119,20 +123,146 @@ func queuePreview(text string) string {
 // Refusal restores the draft. In particular, queue admission can close before
 // the owned prompt returns: that is not permission to start another worker.
 func (a *App) enqueuePrompt(text string) {
+	a.enqueuePromptWithMode(text, session.QueueModeSteer, false)
+}
+
+func oppositeQueueMode(mode session.QueueMode) session.QueueMode {
+	if mode == session.QueueModeAfterTurn {
+		return session.QueueModeSteer
+	}
+	return session.QueueModeAfterTurn
+}
+
+func (a *App) submitQueueChoice(text string, alternate bool) {
+	mode := a.queuePreference
+	if !session.ValidQueueMode(mode) {
+		images := a.takeDraftImages()
+		if a.queueChoicePending() {
+			// A second message while the choice is still open joins the first
+			// rather than replacing it: both wait for the same answer, and the
+			// first keeps the key it was sent with.
+			if a.pendingQueueText != "" {
+				text, alternate = a.pendingQueueText+"\n"+text, a.pendingQueueAlternate
+			} else {
+				alternate = a.pendingQueueAlternate
+			}
+			a.pendingQueueImages = append(a.pendingQueueImages, images...)
+		} else {
+			a.pendingQueueImages = images
+		}
+		a.pendingQueueText, a.pendingQueueAlternate = text, alternate
+		a.appendStatus(roleDim, "Choose the default queue mode once: 1 Steer next step · 2 After this turn (Esc restores draft)")
+		return
+	}
+	if alternate {
+		mode = oppositeQueueMode(mode)
+	}
+	a.enqueuePromptWithMode(text, mode, false)
+}
+
+// queueChoicePending reports whether the first-use question is still open: its
+// answer takes the message held in pendingQueueText and pendingQueueImages.
+func (a *App) queueChoicePending() bool {
+	return a.pendingQueueText != "" || len(a.pendingQueueImages) > 0
+}
+
+func (a *App) enqueuePromptWithMode(text string, mode session.QueueMode, savePreference bool) {
+	a.enqueuePromptParts(text, mode, savePreference, a.takeDraftImages(), 0)
+}
+
+const maxMenuPromptAttempts = 2
+
+// submitMenuPrompt sends a prompt a menu action makes, the goal menu's Resume.
+// Nobody typed it, so a refusal never lands in the input: when the turn it
+// would queue behind is already over, it is the next turn's prompt instead
+// (promptAfterTurn).
+func (a *App) submitMenuPrompt(text string) {
+	if a.turnActive || a.remoteTurnActive {
+		a.enqueuePromptParts(text, session.QueueModeAfterTurn, false, nil, 1)
+		return
+	}
+	if a.busyWithLocalShell() {
+		return
+	}
+	a.sendPrompt(text, nil, 1)
+}
+
+// heldPrompt is a menu's prompt waiting for the end of the turn the console
+// still counts as running, in the session it was made for.
+type heldPrompt struct {
+	sessionID string
+	text      string
+	attempt   int
+}
+
+// promptAfterTurn sends text as a prompt of its own once no turn runs here:
+// now, or when the turn the console still counts as running is seen to end.
+// A remote refusal preserves the menu origin for another queue attempt.
+func (a *App) promptAfterTurn(text string, attempt int) {
+	if !a.turnActive && !a.remoteTurnActive {
+		if !a.busyWithLocalShell() {
+			a.sendPrompt(text, nil, attempt)
+		}
+		return
+	}
+	a.promptsAfterTurn = append(a.promptsAfterTurn, heldPrompt{sessionID: a.sessionID, text: text, attempt: attempt})
+}
+
+// flushPromptsAfterTurn sends the first held prompt of the session on screen
+// once no turn runs; the rest wait for the turn it starts. A prompt held for
+// another session is dropped: the operator left it.
+func (a *App) flushPromptsAfterTurn() {
+	if a.turnActive || a.remoteTurnActive {
+		return
+	}
+	for len(a.promptsAfterTurn) > 0 {
+		held := a.promptsAfterTurn[0]
+		a.promptsAfterTurn = a.promptsAfterTurn[1:]
+		if held.sessionID == a.sessionID {
+			a.promptAfterTurn(held.text, held.attempt)
+			return
+		}
+	}
+}
+
+// enqueuePromptParts queues text with the attachments named: what the draft
+// carried, or what a prompt the server refused to run brought back. The images
+// travel with the message rather than being named and dropped - a terminal
+// draft is text only, but the queue holds either.
+func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
 	body := strings.TrimSpace(text)
-	if body == "" {
+	if body == "" && len(images) == 0 {
 		return
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
+	preferred := a.queuePreference
 	a.runQueueRequest(sessionID, func() queueResult {
+		if savePreference {
+			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
+				if err := writer.SetQueueModePreference(preferred); err != nil {
+					return queueResult{action: "enqueue", text: body, images: images, err: fmt.Errorf("save queue preference: %w", err)}
+				}
+			}
+		}
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
-		_, queued, _, err := mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
+		var queued bool
+		var message session.QueuedMessage
+		var err error
+		if withMode, ok := mgr.(interface {
+			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
+		}); ok {
+			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)
+		} else {
+			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
+		}
 		if err != nil {
-			return queueResult{action: "enqueue", text: body, err: fmt.Errorf("could not queue the message: %w", err)}
+			return queueResult{action: "enqueue", text: body, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
 		}
 		if !queued {
-			return queueResult{action: "settings", text: body}
+			// Only settings commands queued nothing: the notice arrives as a
+			// session_settings update, and the images come back to the draft.
+			return queueResult{action: "settings", text: body, images: images}
 		}
 		// Remote rows arrive as versioned backend updates; the in-process
 		// queue is read back here, as the enqueue itself used to answer.
@@ -140,7 +270,7 @@ func (a *App) enqueuePrompt(text string) {
 		if local {
 			rows, _ = mgr.QueuedTurnMessages(sessionID)
 		}
-		return queueResult{action: "enqueue", text: body, rows: rows}
+		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows}
 	})
 }
 
@@ -173,10 +303,16 @@ func (a *App) dispatchQueueCommand(args string) {
 }
 
 type queueResult struct {
-	action string
-	text   string
+	action    string
+	text      string
+	messageID string
+	// images are the attachments of the message the action is about: what it
+	// brought, or what comes back to the draft with its text.
+	images []acp.ImagePartRef
 	rows   []session.QueuedMessage
 	err    error
+	// menuAttempt is zero for a typed prompt.
+	menuAttempt int
 }
 
 // Only remote queue operations involve network I/O. Their rows arrive as
@@ -200,13 +336,21 @@ func (a *App) refreshRemoteControls() {
 }
 
 func (a *App) applyQueueResult(u queueResult) {
+	if u.err != nil && u.action == "enqueue" && u.menuAttempt > 0 && isNoActiveTurn(u.err) {
+		// The turn ended between the menu and the enqueue: the prompt runs
+		// as the next turn, as if picked a moment later.
+		a.refreshRemoteControls()
+		if u.menuAttempt < maxMenuPromptAttempts {
+			a.promptAfterTurn(u.text, u.menuAttempt+1)
+		} else {
+			a.appendStatus(roleWarning, "The remote turn ended again before the menu action could be queued. Try the action again from the menu.")
+		}
+		return
+	}
 	if u.err != nil {
-		if u.action == "enqueue" {
-			text := u.text
-			if draft := a.editor.PendingText(); draft != "" {
-				text += "\n" + draft
-			}
-			a.editor.SetText(text)
+		if u.action == "enqueue" && u.menuAttempt == 0 {
+			a.restoreDraft(u.text)
+			a.draftImages = append(u.images, a.draftImages...)
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
@@ -217,24 +361,101 @@ func (a *App) applyQueueResult(u queueResult) {
 	// A text that was only settings commands queued nothing: the notice
 	// arrives as a session_settings update, and the queue is what it was.
 	if u.action == "settings" {
+		a.draftImages = append(u.images, a.draftImages...)
 		return
 	}
 	if a.remoteURL == "" && u.action != "list" {
 		a.setQueueRows(session.QueuedMessagesWire(u.rows))
 	}
 	switch u.action {
+	case "enqueue":
+		if a.turnActive && u.messageID != "" && goalEchoPrefix(u.text) != "" {
+			if a.goalQueueEchoes == nil {
+				a.goalQueueEchoes = make(map[string]struct{})
+			}
+			a.goalQueueEchoes[u.messageID] = struct{}{}
+		}
 	case "list":
 		if len(u.rows) == 0 {
 			a.appendStatus(roleDim, "Nothing is queued.")
 		}
 		for i, row := range u.rows {
-			a.appendStatus(roleDim, fmt.Sprintf("%d. %s", i+1, queuePreview(row.Text)))
+			a.appendStatus(roleDim, fmt.Sprintf("%d. [%s] %s", i+1, row.Mode, queuePreview(row.Text)))
 		}
+	case "mode":
+		a.appendStatus(roleDim, "Queued message mode changed.")
 	case "clear":
+		a.goalQueueEchoes = nil
 		a.appendStatus(roleDim, "The queue is empty.")
 	case "drop":
-		a.appendStatus(roleDim, "Dropped from the queue: "+queuePreview(u.text))
+		delete(a.goalQueueEchoes, u.messageID)
+		// Taken back before the turn read it: the text returns to the input,
+		// the way the browser's cross gives it back - taking a message back is
+		// how it gets edited. Its images wait with the draft for the next
+		// message, named on screen because a terminal shows no chips.
+		a.restoreDraft(u.text)
+		a.restoreDraftImages(u.images)
+		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(u.text))
 	}
+}
+
+// restoreDraftImages holds the images of a taken-back message for the next
+// prompt or queue entry, and names them.
+func (a *App) restoreDraftImages(images []acp.ImagePartRef) {
+	if len(images) == 0 {
+		return
+	}
+	a.draftImages = append(a.draftImages, images...)
+	names := make([]string, 0, len(a.draftImages))
+	for _, img := range a.draftImages {
+		name := strings.TrimSpace(img.Name)
+		if name == "" {
+			name = "image"
+		}
+		names = append(names, name)
+	}
+	a.appendStatus(roleDim, "Attached for the next message: "+strings.Join(names, ", "))
+}
+
+// takeDraftImages returns the images waiting with the draft and clears them:
+// they ride out with the message this call is about to send or queue.
+func (a *App) takeDraftImages() []acp.ImagePartRef {
+	images := a.draftImages
+	a.draftImages = nil
+	return images
+}
+
+// restoreDraft puts text back into the input, ahead of anything typed since.
+func (a *App) restoreDraft(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if draft := a.editor.PendingText(); draft != "" {
+		text += "\n" + draft
+	}
+	a.editor.SetText(text)
+}
+
+// queueVerb is the first word of a /queue argument: "/queue model" is not a
+// misspelt "/queue mode".
+func queueVerb(arg string) string {
+	verb, _, _ := strings.Cut(strings.TrimSpace(arg), " ")
+	return verb
+}
+
+// takeBackQueuedTurnMessage removes one queued message and hands it back whole.
+// Its images travel only here, never in the list every client is sent, so this
+// is the drop's only chance at them: both backends answer with the message as
+// it was written. A backend that can only cancel falls back to the list row,
+// whose text is intact and whose images were never in the list to lose.
+func takeBackQueuedTurnMessage(mgr backend, sessionID string, row session.QueuedMessage) (session.QueuedMessage, []session.QueuedMessage, error) {
+	if taker, ok := mgr.(interface {
+		TakeBackQueuedTurnMessage(sessionID, messageID string) (session.QueuedMessage, []session.QueuedMessage, error)
+	}); ok {
+		return taker.TakeBackQueuedTurnMessage(sessionID, row.ID)
+	}
+	left, err := mgr.CancelQueuedTurnMessage(sessionID, row.ID)
+	return row, left, err
 }
 
 func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
@@ -250,7 +471,7 @@ func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 			return queueResult{err: fmt.Errorf("could not clear the queue: %w", err)}
 		}
 		return queueResult{action: "clear"}
-	case strings.HasPrefix(arg, "drop"):
+	case queueVerb(arg) == "drop":
 		rest := strings.TrimSpace(strings.TrimPrefix(arg, "drop"))
 		rows, err := mgr.QueuedTurnMessages(sessionID)
 		if err != nil {
@@ -260,12 +481,33 @@ func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 		if _, err := fmt.Sscanf(rest, "%d", &idx); err != nil || idx < 1 || idx > len(rows) {
 			return queueResult{err: fmt.Errorf("Usage: /queue drop <1..%d>", len(rows))}
 		}
-		left, err := mgr.CancelQueuedTurnMessage(sessionID, rows[idx-1].ID)
+		taken, left, err := takeBackQueuedTurnMessage(mgr, sessionID, rows[idx-1])
 		if err != nil {
 			return queueResult{err: fmt.Errorf("could not drop that message: %w", err)}
 		}
-		return queueResult{action: "drop", rows: left, text: rows[idx-1].Text}
+		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID}
+	case queueVerb(arg) == "mode":
+		var idx int
+		var rawMode string
+		if _, err := fmt.Sscanf(strings.TrimSpace(strings.TrimPrefix(arg, "mode")), "%d %s", &idx, &rawMode); err != nil || !session.ValidQueueMode(session.QueueMode(rawMode)) {
+			return queueResult{err: fmt.Errorf("Usage: /queue mode <n> <steer|after_turn>")}
+		}
+		rows, err := mgr.QueuedTurnMessages(sessionID)
+		if err != nil {
+			return queueResult{err: err}
+		}
+		if idx < 1 || idx > len(rows) {
+			return queueResult{err: fmt.Errorf("queue index out of range")}
+		}
+		setter, ok := mgr.(interface {
+			SetQueuedTurnMessageMode(string, string, session.QueueMode) ([]session.QueuedMessage, error)
+		})
+		if !ok {
+			return queueResult{err: fmt.Errorf("queue mode switch is unavailable")}
+		}
+		left, err := setter.SetQueuedTurnMessageMode(sessionID, rows[idx-1].ID, session.QueueMode(rawMode))
+		return queueResult{action: "mode", rows: left, err: err}
 	default:
-		return queueResult{err: fmt.Errorf("Usage: /queue [list|drop <n>|clear]")}
+		return queueResult{err: fmt.Errorf("Usage: /queue [list|drop <n>|mode <n> <steer|after_turn>|clear]")}
 	}
 }

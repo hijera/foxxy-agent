@@ -35,12 +35,18 @@ import { AssistantMessage } from "./AssistantMessage";
 import { CompactionMessage } from "./CompactionMessage";
 import { SystemNoticeMessage } from "./SystemNoticeMessage";
 import { ThinkingMessage } from "./ThinkingMessage";
+import { GoalTurnMessage } from "./GoalTurnMessage";
 import { ToolCallMessage } from "./ToolCallMessage";
 import type { BackgroundTask } from "../tasks/types";
 import type { TurnProgress } from "../chat/turnProgress";
 import { TypingDotsMessage } from "./TypingDotsMessage";
 import { UserMessage } from "./UserMessage";
 import { opensTurn } from "../chat/backgroundWake";
+import {
+  artifactMarkerIds,
+  artifactMarkersForAssistant,
+} from "../chat/inlineArtifacts";
+import type { ToolArtifact } from "../chat/toolArtifacts";
 
 /**
  * The turn's clock and tokens for the live line: what the server reported, and until it
@@ -93,15 +99,22 @@ export function MessageList(props: {
   onPlanDocumentRun?: (slug: string) => void;
   onPlanDocumentDiscard?: (itemId: string, slug: string) => void;
   onEdit?: (content: string, userMsgIdx: number) => void;
+  /** The server index of the prompt loaded into the composer for an edit. */
+  editingUserMsgIdx?: number | null;
+  /** The server index of the prompt the last rewind edited, while it can
+   *  still be taken back; that prompt carries Undo. */
+  rewindUndoUserMsgIdx?: number | null;
+  onUndoEdit?: () => void;
+  undoEditBusy?: boolean;
   /** Background tasks of this session keyed by the tool call that started them. */
   backgroundTasksByToolCallId?: Map<string, BackgroundTask>;
   backgroundNowMs?: number;
-  onOpenBackgroundTask?: (taskId: string) => void;
-  onStopBackgroundTask?: (taskId: string) => void;
   /** Workspace of this session; a refused spawn offers its approval for it. */
   workspacePath?: string | undefined;
   /** Opens the child transcript behind a spawn_agent row. */
   onOpenSubagentTranscript?: (sessionId: string) => void;
+  /** Opens a child transcript in the current SPA shell. */
+  onOpenSession?: (sessionId: string) => void;
   /** Roots this session works in - its own directory, then its worktrees -
    *  which tool rows spell paths against. */
   pathRoots?: readonly string[];
@@ -111,6 +124,8 @@ export function MessageList(props: {
   runningTasks?: number;
   /** Opens the Tasks panel from the live line's running-tasks segment. */
   onOpenTasks?: () => void;
+  /** Inserts an artifact source mention into the active composer. */
+  onMentionArtifact?: (path: string) => void;
 }) {
   // Tasks the tail has to speak for itself: while the turn runs, its own line counts them.
   const tailTasks =
@@ -143,7 +158,9 @@ export function MessageList(props: {
     serverSnapshotLiveConnection,
   );
   const reconnecting =
-    connectionEpoch >= 0 && !!props.sessionId && isReconnecting(props.sessionId);
+    connectionEpoch >= 0 &&
+    !!props.sessionId &&
+    isReconnecting(props.sessionId);
   // A turn can be parked before its first model call, waiting for the session's MCP servers.
   const mcpEpoch = useSyncExternalStore(
     subscribeMcpConnecting,
@@ -183,9 +200,10 @@ export function MessageList(props: {
     ],
   );
 
-  // The server numbers every user-role message of the transcript, a woken
-  // turn's first message included, so the wake counts here too: an edit of a
-  // later message must name the message the server knows by that index.
+  // The server numbers every user-role message of the transcript, the first
+  // message of a woken turn and of a goal turn included, so those count here
+  // too: an edit of a later message must name the message the server knows by
+  // that index.
   const userMsgIndexById = useMemo(
     () => userMsgIndices(props.items, props.userMsgIndexBase ?? 0),
     [props.items, props.userMsgIndexBase],
@@ -227,11 +245,38 @@ export function MessageList(props: {
     renderStart === 0 && renderEnd === props.items.length
       ? props.items
       : props.items.slice(renderStart, renderEnd);
+  // Artifact markers are computed once per transcript revision, and only for
+  // the rows that carry a marker at all. A marker-free row keeps `undefined`
+  // (the prop is optional), so the memoized AssistantMessage rows hold their
+  // prop identity across streaming deltas; handing every row a fresh Map per
+  // render defeated React.memo and re-parsed every answer on each token.
+  const artifactsByRowId = useMemo(() => {
+    const byId = new Map<string, ReadonlyMap<string, ToolArtifact>>();
+    props.items.forEach((item, index) => {
+      if (
+        item.type === "assistant_message" &&
+        item.content.includes("<foxxycode_file")
+      ) {
+        byId.set(item.id, artifactMarkersForAssistant(props.items, index));
+      }
+    });
+    return byId;
+  }, [props.items]);
+
+  const inlineArtifactIds = useMemo(() => {
+    const ids = new Set<string>();
+    props.items.forEach((item) => {
+      if (item.type !== "assistant_message") return;
+      const markers = artifactsByRowId.get(item.id);
+      if (!markers) return;
+      for (const id of artifactMarkerIds(item.content, markers)) ids.add(id);
+    });
+    return ids;
+  }, [props.items, artifactsByRowId]);
 
   return (
     <>
-      {rendered.map((it, sliceIdx) => {
-        const idx = renderStart + sliceIdx;
+      {rendered.map((it) => {
         if (it.type === "user_message") {
           const myIdx = userMsgIndexById.get(it.id);
           // A missing index must not fall back to 0: a rewind names the first
@@ -249,6 +294,17 @@ export function MessageList(props: {
                 ? { onEdit: props.onEdit, userMsgIndex: myIdx }
                 : {})}
               {...(it.files && it.files.length > 0 ? { files: it.files } : {})}
+              {...(myIdx !== undefined && props.editingUserMsgIdx === myIdx
+                ? { editing: true }
+                : {})}
+              {...(props.onUndoEdit &&
+              myIdx !== undefined &&
+              props.rewindUndoUserMsgIdx === myIdx
+                ? {
+                    onUndoEdit: props.onUndoEdit,
+                    ...(props.undoEditBusy ? { undoEditBusy: true } : {}),
+                  }
+                : {})}
             />
           );
         }
@@ -280,6 +336,12 @@ export function MessageList(props: {
           // panel keeps a bell for what woke it.
           return null;
         }
+        if (it.type === "goal_turn") {
+          // A turn the session supervisor started for the goal: a compact
+          // row, never a user bubble, since nobody typed the instruction the
+          // model read. It opens a turn and has no edit or copy controls.
+          return <GoalTurnMessage key={it.id} rowId={it.id} turn={it.turn} />;
+        }
         if (it.type === "memory_run") {
           // The memory subagent's run is the live status line's business and
           // the Tasks drawer's record; the transcript shows nothing for it.
@@ -291,11 +353,16 @@ export function MessageList(props: {
           if (!it.content.trim()) {
             return null;
           }
+          const rowArtifacts = artifactsByRowId.get(it.id);
           return (
             <AssistantMessage
               key={it.id}
               rowId={it.id}
               content={it.content}
+              {...(rowArtifacts ? { artifacts: rowArtifacts } : {})}
+              {...(props.onMentionArtifact
+                ? { onMentionArtifact: props.onMentionArtifact }
+                : {})}
               showFoot={turnClosingAssistantIds.has(it.id)}
               {...(typeof it.streaming === "boolean"
                 ? { streaming: it.streaming }
@@ -330,8 +397,8 @@ export function MessageList(props: {
                 name={it.name}
                 overview={it.overview}
                 content={it.content}
-                {...it.body !== undefined ? { body: it.body } : {}}
-                {...it.path ? { path: it.path } : {}}
+                {...(it.body !== undefined ? { body: it.body } : {})}
+                {...(it.path ? { path: it.path } : {})}
                 discarded={it.discarded === true}
                 expanded={it.expanded}
                 onExpandedChange={(ex) =>
@@ -379,7 +446,9 @@ export function MessageList(props: {
                 itemId={it.id}
                 payload={it.payload}
                 resolved={it.resolved}
-                inactive={props.turnActive === false && props.generating !== true}
+                inactive={
+                  props.turnActive === false && props.generating !== true
+                }
                 onResolved={(state) =>
                   props.onQuestionPromptResolved?.(
                     it.payload.sessionId,
@@ -400,8 +469,12 @@ export function MessageList(props: {
             rowId={it.id}
             toolCallId={it.toolCallId}
             status={it.status}
-            questionInactive={props.turnActive === false && props.generating !== true}
-            {...(props.workspacePath ? { workspacePath: props.workspacePath } : {})}
+            questionInactive={
+              props.turnActive === false && props.generating !== true
+            }
+            {...(props.workspacePath
+              ? { workspacePath: props.workspacePath }
+              : {})}
             {...(props.onOpenSubagentTranscript
               ? { onOpenSubagentTranscript: props.onOpenSubagentTranscript }
               : {})}
@@ -414,11 +487,8 @@ export function MessageList(props: {
             {...(rowBackgroundTask && props.backgroundNowMs !== undefined
               ? { backgroundNowMs: props.backgroundNowMs }
               : {})}
-            {...(props.onOpenBackgroundTask
-              ? { onOpenBackgroundTask: props.onOpenBackgroundTask }
-              : {})}
-            {...(props.onStopBackgroundTask
-              ? { onStopBackgroundTask: props.onStopBackgroundTask }
+            {...(props.onOpenSession
+              ? { onOpenSession: props.onOpenSession }
               : {})}
             {...(it.title !== undefined ? { title: it.title } : {})}
             {...(it.kind !== undefined ? { kind: it.kind } : {})}
@@ -433,6 +503,17 @@ export function MessageList(props: {
               ? { resultWasTruncated: true }
               : {})}
             {...(it.todoPlan !== undefined ? { todoPlan: it.todoPlan } : {})}
+            {...(it.images !== undefined ? { images: it.images } : {})}
+            {...(it.artifacts !== undefined
+              ? {
+                  artifacts: it.artifacts.filter(
+                    (artifact) => !inlineArtifactIds.has(artifact.id),
+                  ),
+                }
+              : {})}
+            {...(props.onMentionArtifact
+              ? { onMentionArtifact: props.onMentionArtifact }
+              : {})}
             {...(typeof it.durationMs === "number"
               ? { durationMs: it.durationMs }
               : {})}

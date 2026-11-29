@@ -1,12 +1,38 @@
-import type { FoxxyCodePermissionPayload, PermissionResolvedState } from "./permissionTypes";
-import type { FoxxyCodeQuestionPayload, QuestionResolvedState } from "./questionTypes";
+import type {
+  FoxxyCodePermissionPayload,
+  PermissionResolvedState,
+} from "./permissionTypes";
+import type {
+  FoxxyCodeQuestionPayload,
+  QuestionResolvedState,
+} from "./questionTypes";
 import type { TodoPlanEntry } from "./todoToolPreview";
 import type { BackgroundWakeTask } from "./backgroundWake";
+import type { GoalTurn } from "./goal";
+import type { ToolArtifact } from "./toolArtifacts";
 
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+};
+
+/**
+ * A file the transcript names: an attachment sent with a prompt, or a picture
+ * a tool call showed the model (`read` on an image file).
+ */
+export type TranscriptFile = {
+  name: string;
+  mimeType: string;
+  sizeBytes?: number;
+  /** Blob URL while optimistic; session asset URL after backend persistence. */
+  previewUrl?: string;
+  /**
+   * The full-size asset the preview card opens enlarged. Server-only:
+   * absent while the row is optimistic, on a message sent before the
+   * route existed, and once the asset has left the session bundle.
+   */
+  url?: string;
 };
 
 export type TranscriptItem =
@@ -51,19 +77,7 @@ export type TranscriptItem =
        */
       queued?: boolean;
       /** Inline file attachments sent with this message. */
-      files?: {
-        name: string;
-        mimeType: string;
-        sizeBytes?: number;
-        /** Thumbnail source: a local blob URL until the backend publishes a durable one. */
-        previewUrl?: string;
-        /**
-         * The full-size asset the preview card opens enlarged. Server-only:
-         * absent while the row is optimistic, on a message sent before the
-         * route existed, and once the asset has left the session bundle.
-         */
-        url?: string;
-      }[];
+      files?: TranscriptFile[];
     }
   | {
       /**
@@ -76,6 +90,20 @@ export type TranscriptItem =
       id: string;
       type: "background_wake";
       tasks: BackgroundWakeTask[];
+      createdAtUtc?: string;
+    }
+  | {
+      /**
+       * The first message of a turn the session supervisor started for the
+       * goal (chat/goal.ts): a kickoff, a continuation, a recovery, a resume
+       * or the wrap-up. It opens a turn like a user message and renders as a
+       * compact goal row, never as a user bubble - nobody typed the
+       * instruction the model reads. Built from the `goal_turn` frame live and
+       * from the message's `goal_turn` field after a reload.
+       */
+      id: string;
+      type: "goal_turn";
+      turn: GoalTurn;
       createdAtUtc?: string;
     }
   | {
@@ -110,6 +138,11 @@ export type TranscriptItem =
       resultWasTruncated?: boolean;
       /** Final todo state saved with this call, so historical cards stay stable. */
       todoPlan?: TodoPlanEntry[];
+      /** Pictures the call showed the model (`read` on an image file), from
+       *  `_meta.foxxycode.images` live and the tool row's `files` after a reload. */
+      images?: TranscriptFile[];
+      /** Downloadable files a completed share_file call deliberately shared. */
+      artifacts?: ToolArtifact[];
       startedAtMs?: number;
       finishedAtMs?: number;
       durationMs?: number;

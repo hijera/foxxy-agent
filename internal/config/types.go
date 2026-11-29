@@ -8,12 +8,12 @@ type Config struct {
 	Providers    []ProviderConfig   `yaml:"providers"`
 	Models       []ModelEntry       `yaml:"models"`
 	Agent        Agent              `yaml:"agent"`
+	Supervisor   Supervisor         `yaml:"supervisor"`
 	Autocomplete AutocompleteConfig `yaml:"autocomplete"`
 	Prompts      Prompts            `yaml:"prompts"`
 	Instructions Instructions       `yaml:"instructions"`
 	Skills       Skills             `yaml:"skills"`
 	Rules        Rules              `yaml:"rules"`
-	MCPServers   []MCPServerConfig  `yaml:"mcp_servers"`
 	MCP          MCP                `yaml:"mcp"`
 	Tools        Tools              `yaml:"tools"`
 	Subagents    Subagents          `yaml:"subagents"`

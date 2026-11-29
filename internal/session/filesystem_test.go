@@ -668,7 +668,7 @@ func TestStripContextBlocksIgnoresTagsInsideCDATA(t *testing.T) {
 // TestListSnapshotsMatchesWorkspaceSpelledDifferently covers the ACP
 // session/list filter: the console stores the logical $PWD spelling of a
 // symlinked checkout while an editor sends the physical one, and both name the
-// same folder (coddy-project/coddy-agent VS Code "sees no sessions" report).
+// same folder (upstream VS Code "sees no sessions" report).
 func TestListSnapshotsMatchesWorkspaceSpelledDifferently(t *testing.T) {
 	root := t.TempDir()
 	real := filepath.Join(root, "real", "project")
@@ -889,6 +889,135 @@ func TestMessageCountReadsTheStoredTranscript(t *testing.T) {
 	}
 }
 
+func TestListSnapshotsUsesMatchingPersistedMessageCount(t *testing.T) {
+	root := t.TempDir()
+	fs := &FileStore{Root: root}
+	id := "sess_count_metadata_ut"
+	dir, err := fs.EnsureLayout(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &State{ID: id, CWD: t.TempDir(), Mode: ModeAgent, SessionDir: dir}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "ask"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "answer"})
+	if err := fs.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	msgPath := filepath.Join(dir, messagesFile)
+	info, err := os.Stat(msgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := fs.ReadMeta(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.MessageCount == nil || meta.MessagesSize == nil || meta.MessagesModTime == nil {
+		t.Fatalf("save did not record transcript metadata: %+v", meta)
+	}
+	// Keep the recorded identity while making the file unparsable. A metadata
+	// listing must use the matching count and not open this transcript.
+	if err := os.WriteFile(msgPath, bytes.Repeat([]byte("{"), int(info.Size())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(msgPath, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := fs.ListSnapshotsWith(ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].MessageCount != 2 {
+		t.Fatalf("metadata listing = %+v, want one two-message row", rows)
+	}
+}
+
+func TestEnrichMessageCountsFallsBackForLegacyOrStaleMetadata(t *testing.T) {
+	fs, st := savedState(t, "sess_count_fallback", 3)
+	meta, err := fs.ReadMeta(st.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.MessageCount = nil
+	meta.MessagesSize = nil
+	meta.MessagesModTime = nil
+	if err := writeJSONAtomic(filepath.Join(st.SessionDir, sessionMetaFile), meta); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := fs.ListSnapshotsWith(ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].MessageCount != 0 {
+		t.Fatalf("legacy metadata listing = %+v, want unknown zero count", rows)
+	}
+	fs.EnrichMessageCounts(rows)
+	if rows[0].MessageCount != 3 {
+		t.Fatalf("enriched count = %d, want 3", rows[0].MessageCount)
+	}
+}
+
+func TestListSnapshotsMetadataIncludesChildBundles(t *testing.T) {
+	fs := &FileStore{Root: t.TempDir()}
+	parentID, childID := "sess_count_parent", "sess_count_child"
+	parentDir, err := fs.EnsureLayout(parentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &State{ID: parentID, CWD: "/tmp", Mode: ModeAgent, SessionDir: parentDir}
+	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "parent"})
+	if err := fs.Save(parent); err != nil {
+		t.Fatal(err)
+	}
+	childDir, err := fs.EnsureChildLayout(parentID, childID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &State{ID: childID, CWD: "/tmp", Mode: ModeAgent, SessionDir: childDir}
+	child.AddMessage(llm.Message{Role: llm.RoleUser, Content: "child question"})
+	child.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "child answer"})
+	if err := fs.Save(child); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := fs.ListSnapshotsWith(ListOptions{IncludeSubagents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.SessionID == childID {
+			if !row.SubagentRun || row.ParentSessionID != parentID || row.MessageCount != 2 {
+				t.Fatalf("child metadata row = %+v", row)
+			}
+			return
+		}
+	}
+	t.Fatalf("child %q missing from %+v", childID, rows)
+}
+
+func TestDefaultListSkipsArchivedCorruptTranscriptBeforeReadingIt(t *testing.T) {
+	fs := &FileStore{Root: t.TempDir()}
+	storeTaggedSession(t, fs, "sess_visible", "Visible", nil, false)
+	storeTaggedSession(t, fs, "sess_archived", "Archived", nil, true)
+	// This is intentionally both large and corrupt. Default History must apply
+	// its archive filter from session.json before any transcript operation.
+	archivedPath := filepath.Join(fs.SessionPath("sess_archived"), messagesFile)
+	if err := os.WriteFile(archivedPath, bytes.Repeat([]byte("{"), 2<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := fs.ListSnapshotsWith(ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].SessionID != "sess_visible" {
+		t.Fatalf("default list = %+v, want visible session only", rows)
+	}
+}
+
 // Persisting a session rewrote the whole history on every state change, so the
 // cost of a save followed the length of the conversation rather than what had
 // moved in it. These tests hold a save to the size of the change.
@@ -935,7 +1064,7 @@ func savedState(t *testing.T, id string, n int) (*FileStore, *State) {
 func TestAppendingEncodesOnlyTheNewMessages(t *testing.T) {
 	msgs := buildHistory(400)
 
-	whole, encoded, err := encodeMessagesFile(msgs, nil)
+	whole, encoded, err := encodeMessagesFile(msgs, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -943,11 +1072,11 @@ func TestAppendingEncodesOnlyTheNewMessages(t *testing.T) {
 		t.Fatalf("encoding from nothing touched %d messages, want the whole history", encoded)
 	}
 
-	base, _, err := encodeMessagesFile(msgs[:398], nil)
+	base, _, err := encodeMessagesFile(msgs[:398], nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	grown, encoded, err := encodeMessagesFile(msgs, &persistedMessages{count: 398, bytes: base})
+	grown, encoded, err := encodeMessagesFile(msgs, &persistedMessages{count: 398, bytes: base}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -963,7 +1092,7 @@ func TestAppendingEncodesOnlyTheNewMessages(t *testing.T) {
 // encoder must notice rather than splice onto stale bytes.
 func TestAnEditedHistoryIsEncodedInFull(t *testing.T) {
 	msgs := buildHistory(20)
-	base, _, err := encodeMessagesFile(msgs, nil)
+	base, _, err := encodeMessagesFile(msgs, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -971,14 +1100,14 @@ func TestAnEditedHistoryIsEncodedInFull(t *testing.T) {
 	// encoded again.
 	edited := append([]llm.Message(nil), msgs...)
 	edited[3].Content = "rewritten"
-	out, encoded, err := encodeMessagesFile(edited, &persistedMessages{count: 20, bytes: base})
+	out, encoded, err := encodeMessagesFile(edited, &persistedMessages{count: 20, bytes: base}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if encoded != 20 {
 		t.Fatalf("an edited history encoded %d messages, want all of them", encoded)
 	}
-	want, _, err := encodeMessagesFile(edited, nil)
+	want, _, err := encodeMessagesFile(edited, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1148,43 +1277,6 @@ func TestCompactionSummaryInsertIsPersistedInFull(t *testing.T) {
 	}
 }
 
-// The compaction engine of this fork swaps the older turns for a summary
-// through ReplaceMessagesAndPersist (internal/agent/compaction.go). The shorter
-// history is what has to be on disk afterwards, and the next append builds on
-// it rather than on the history the store remembered from before the swap.
-func TestReplaceMessagesAndPersistWritesTheCompactedHistory(t *testing.T) {
-	fs, st := savedState(t, "sess_engine_compacted", 8)
-	kept := st.GetMessages()[6:]
-	compacted := append([]llm.Message{NewCompactionSummaryMessage("what came before", "test-model")}, kept...)
-	st.ReplaceMessagesAndPersist(compacted)
-	if err := fs.Save(st); err != nil {
-		t.Fatal(err)
-	}
-	snap, err := fs.ReadSnapshot("sess_engine_compacted")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snap.Messages) != 3 || !snap.Messages[0].CompactionSummary {
-		t.Fatalf("disk holds %d messages after the swap, want the summary and the two kept ones", len(snap.Messages))
-	}
-
-	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "after the summary"})
-	if err := fs.Save(st); err != nil {
-		t.Fatal(err)
-	}
-	onDisk, err := os.ReadFile(filepath.Join(st.SessionDir, messagesFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := json.MarshalIndent(messagesFileData{Version: messagesLayout, Messages: st.GetMessages()}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(onDisk, append(want, '\n')) {
-		t.Fatalf("the append after a compaction did not build on the compacted history")
-	}
-}
-
 // A long-lived server opens many sessions; the copy of each history the store
 // keeps to splice appends onto must leave with the session, and a reopened
 // session still persists correctly after it did.
@@ -1195,7 +1287,7 @@ func TestForgettingASessionDropsItsRememberedHistory(t *testing.T) {
 		t.Fatal("a save left nothing remembered to splice onto")
 	}
 
-	m := NewManager(reloadTestConfig(), nil, nil, slog.Default(), "", fs)
+	m := NewManager(reloadTestConfig(t), nil, nil, slog.Default(), "", fs)
 	m.mu.Lock()
 	m.sessions[st.ID] = st
 	m.mu.Unlock()
@@ -1224,7 +1316,7 @@ func TestForgettingASessionDropsItsRememberedHistory(t *testing.T) {
 func TestDeletingASessionTreeDropsItsRememberedHistory(t *testing.T) {
 	fs, st := savedState(t, "sess_deleted", 3)
 	msgPath := filepath.Join(st.SessionDir, messagesFile)
-	m := NewManager(reloadTestConfig(), nil, nil, slog.Default(), "", fs)
+	m := NewManager(reloadTestConfig(t), nil, nil, slog.Default(), "", fs)
 	if err := m.DeleteSessionTree(st.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1263,18 +1355,18 @@ func TestSplicedMessagesMatchAFullEncodingForAwkwardContent(t *testing.T) {
 			base := buildHistory(3)
 			full := append(append([]llm.Message(nil), base...), tc.msg)
 
-			prev, _, err := encodeMessagesFile(base, nil)
+			prev, _, err := encodeMessagesFile(base, nil, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			spliced, encoded, err := encodeMessagesFile(full, &persistedMessages{count: len(base), bytes: prev})
+			spliced, encoded, err := encodeMessagesFile(full, &persistedMessages{count: len(base), bytes: prev}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if encoded != 1 {
 				t.Fatalf("encoded %d messages, want only the appended one", encoded)
 			}
-			want, _, err := encodeMessagesFile(full, nil)
+			want, _, err := encodeMessagesFile(full, nil, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1368,7 +1460,7 @@ func TestASecondStateOverTheSameBundleIsNotMistakenForTheFirst(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		second.AddMessage(llm.Message{Role: llm.RoleUser, Content: "from the second state"})
 	}
-	if _, rev, _, _ := second.MessagesForPersist(); rev != 5 {
+	if _, rev, _, _, _ := second.MessagesForPersist(); rev != 5 {
 		t.Fatalf("the second state reached revision %d, the test needs the collision at 5", rev)
 	}
 	if err := fs.Save(second); err != nil {
@@ -1426,7 +1518,7 @@ func TestSaveNoticesTheHistoryWasReplacedUnderneathIt(t *testing.T) {
 	msgPath := filepath.Join(st.SessionDir, messagesFile)
 
 	// Somebody else writes a different history to the same path.
-	other, _, err := encodeMessagesFile(buildHistory(2), nil)
+	other, _, err := encodeMessagesFile(buildHistory(2), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

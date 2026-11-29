@@ -14,6 +14,7 @@ import (
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 	"github.com/openai/openai-go/packages/param"
+	"github.com/openai/openai-go/packages/ssestream"
 	"github.com/openai/openai-go/responses"
 	"github.com/openai/openai-go/shared"
 )
@@ -59,12 +60,12 @@ func newCodexProvider(model, authPath string, cliLogin bool, baseURL string, htt
 	}
 }
 
-// responsesClient builds a Responses service authenticated with a fresh Codex
+// apiClient builds an OpenAI client authenticated with a fresh Codex
 // credential and the headers the Codex backend expects.
-func (p *codexProvider) responsesClient(ctx context.Context) (responses.ResponseService, error) {
+func (p *codexProvider) apiClient(ctx context.Context) (openai.Client, error) {
 	cred, err := p.auth.Credential(ctx)
 	if err != nil {
-		return responses.ResponseService{}, err
+		return openai.Client{}, err
 	}
 	// The OpenAI SDK defaults to two HTTP retries; FoxxyCode owns retry pacing
 	// through resilientProvider, so disable hidden retries here as well.
@@ -72,6 +73,10 @@ func (p *codexProvider) responsesClient(ctx context.Context) (responses.Response
 		option.WithMaxRetries(0),
 		option.WithBaseURL(p.baseURL),
 		option.WithAPIKey(cred.AccessToken),
+		// The SDK asks for application/json. Asking for the event stream the
+		// backend sends, as the Codex CLI does, keeps the request faithful to
+		// the backend contract even though its answer names no Content-Type.
+		option.WithHeader("Accept", "text/event-stream"),
 		option.WithHeader("OpenAI-Beta", "responses=experimental"),
 		option.WithHeader("originator", "codex_cli_rs"),
 		option.WithHeader("session_id", p.sessionID),
@@ -82,8 +87,54 @@ func (p *codexProvider) responsesClient(ctx context.Context) (responses.Response
 	if p.httpClient != nil {
 		opts = append(opts, option.WithHTTPClient(p.httpClient))
 	}
-	return openai.NewClient(opts...).Responses, nil
+	return openai.NewClient(opts...), nil
 }
+
+// codexEventDecoder is the ssestream.Decoder the Codex stream is read
+// through. The openai-go decoder dispatches an event at every blank line,
+// whatever came before it, so the ": keep-alive" comment the backend sends
+// while the model is silent arrived as an event with no data, whose decode
+// failed as "unexpected end of JSON input": an event cut inside its JSON to
+// streamDecodeTruncation, which ended the turn. This one frames through the
+// lenient scanner of the OpenAI-compatible path and hands on only the frames
+// that carry data; decoding the event, the in-band "error" member and the
+// [DONE] marker stay with the SDK's stream.
+type codexEventDecoder struct {
+	body io.ReadCloser
+	scn  *sseScanner
+	evt  ssestream.Event
+}
+
+// newCodexEventDecoder mirrors ssestream.NewDecoder: no response, or one
+// without a body, is a nil Decoder, which the SDK's stream never reads or
+// closes.
+func newCodexEventDecoder(res *http.Response) ssestream.Decoder {
+	if res == nil || res.Body == nil {
+		return nil
+	}
+	return &codexEventDecoder{body: res.Body, scn: newSSEScanner(res.Body)}
+}
+
+func (d *codexEventDecoder) Next() bool {
+	for d.scn.Next() {
+		f := d.scn.Frame()
+		if len(bytes.TrimSpace(f.data)) == 0 {
+			// Nothing to decode: an event name alone, data lines with
+			// nothing in them, or only the non-standard "error:" field,
+			// which the SDK decoder does not read either.
+			continue
+		}
+		d.evt = ssestream.Event{Type: f.event, Data: f.data}
+		return true
+	}
+	return false
+}
+
+func (d *codexEventDecoder) Event() ssestream.Event { return d.evt }
+
+func (d *codexEventDecoder) Close() error { return d.body.Close() }
+
+func (d *codexEventDecoder) Err() error { return d.scn.Err() }
 
 func (p *codexProvider) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
 	// The Codex backend only serves streaming responses; accumulate the stream.
@@ -93,12 +144,16 @@ func (p *codexProvider) Complete(ctx context.Context, messages []Message, tools 
 }
 
 func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
-	svc, err := p.responsesClient(ctx)
+	client, err := p.apiClient(ctx)
 	if err != nil {
 		return nil, err
 	}
 	params := p.buildParams(messages, tools)
-	stream := svc.NewStreaming(ctx, params)
+	// The request is the one ResponseService.NewStreaming sends; only the
+	// frames are read by codexEventDecoder instead of the SDK decoder.
+	var raw *http.Response
+	reqErr := client.Post(ctx, "responses", params, &raw, option.WithJSONSet("stream", true))
+	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](newCodexEventDecoder(raw), reqErr)
 	defer func() { _ = stream.Close() }()
 
 	var fullContent, reasoning string
@@ -169,14 +224,21 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 			// is collected on .done, so this only names it.
 			if ev.Item.Type == "function_call" && strings.TrimSpace(ev.Item.Name) != "" {
 				streamingCalls[ev.Item.ID] = ToolCall{ID: ev.Item.CallID, Name: ev.Item.Name}
-				emit(StreamChunk{ToolCallNamed: &ToolCall{
-					ID:   ev.Item.CallID,
-					Name: ev.Item.Name,
-				}})
+				// An announcement is a hint, not output: onChunk directly, as the
+				// openai path does, so a stream cut mid-arguments stays replayable.
+				if onChunk != nil {
+					onChunk(StreamChunk{ToolCallNamed: &ToolCall{
+						ID:   ev.Item.CallID,
+						Name: ev.Item.Name,
+					}})
+				}
 			}
 		case "response.function_call_arguments.delta":
 			if tc, ok := streamingCalls[ev.ItemID]; ok && ev.Delta.OfString != "" {
 				tc.InputJSON = ev.Delta.OfString
+				// Argument fragments stay on emit: a retry after them would
+				// replay the fragments into the same progress state, doubling
+				// the counts. The announcement alone bypasses emit.
 				emit(StreamChunk{ToolCallDelta: &tc})
 			}
 		case "response.output_item.done":
@@ -238,6 +300,27 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 		}
 	}
 
+	// cutPartial is what a cut answer hands back next to its error: the text
+	// and reasoning already delivered, plus the tool calls whose arguments
+	// arrived whole - fork(cut-keeps-complete-calls): those are the step the
+	// model finished asking for and the loop runs them, while a call cut
+	// mid-JSON must not run. Nil when nothing worth keeping arrived.
+	cutPartial := func() *Response {
+		whole := WholeToolCalls(toolCalls)
+		if strings.TrimSpace(fullContent) == "" && strings.TrimSpace(reasoning) == "" && len(whole) == 0 {
+			return nil
+		}
+		return &Response{
+			Content:            fullContent,
+			Reasoning:          reasoning,
+			ReasoningSignature: p.encodeReasoningItems(reasoningItems),
+			ToolCalls:          whole,
+			InputTokens:        inputTokens,
+			OutputTokens:       outputTokens,
+			CachedInputTokens:  cachedInputTokens,
+		}
+	}
+
 	if err := stream.Err(); err != nil {
 		err = codexRequestError(err)
 		if errors.Is(err, context.Canceled) && (strings.TrimSpace(fullContent) != "" || len(toolCalls) > 0) {
@@ -252,34 +335,38 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 				CachedInputTokens:  cachedInputTokens,
 			}, fmt.Errorf("codex stream: %w", err)
 		}
+		// The SDK decodes every framed event with json.Unmarshal, so an event
+		// whose JSON stops short surfaces here as a syntax error at the end
+		// of its input. That is a cut inside the event (issue #384), the
+		// terminal event itself included, and it takes the contract of a
+		// stream cut short of its terminal event: the delivered text and
+		// reasoning next to a truncation error, and the tool calls whose
+		// arguments arrived whole - fork(cut-keeps-complete-calls) - the
+		// decoder's error kept as the cause.
+		if trunc := streamDecodeTruncation(err, emitted, 0); trunc != nil {
+			return cutPartial(), fmt.Errorf("codex stream: %w", trunc)
+		}
 		// Same transport wrapper as the openai and anthropic paths: a failure
 		// mid-read is retried only while nothing reached the caller, and an
-		// HTTP error keeps its status reachable through Unwrap.
+		// HTTP error keeps its status reachable through Unwrap. The whole tool
+		// calls survive it like the truncation below; content alone stays out.
+		if partial := cutPartial(); partial != nil && len(partial.ToolCalls) > 0 {
+			return partial, fmt.Errorf("codex stream: %w", &streamTransportError{cause: err, emitted: emitted})
+		}
 		return nil, fmt.Errorf("codex stream: %w", &streamTransportError{cause: err, emitted: emitted})
 	}
 
 	if terminal == "" || incompleteReason != "" {
 		// Cut before a terminal event, or ended for a reason nothing maps.
 		// Mirror the other providers: keep the delivered text and reasoning
-		// next to the error, and drop the tool calls, which must not run on the
-		// strength of an answer that never finished.
+		// next to the error and the tool calls whose arguments arrived whole.
 		streamErr := fmt.Errorf("codex stream: %w", &streamTruncatedError{emitted: emitted})
 		if terminal != "" {
 			// Not a cut, so not a truncation, but held to the same rule: once
 			// deltas reached the caller no retry replays them.
 			streamErr = codexStreamEventError("response incomplete: "+incompleteReason, "", emitted)
 		}
-		if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(reasoning) != "" {
-			return &Response{
-				Content:            fullContent,
-				Reasoning:          reasoning,
-				ReasoningSignature: p.encodeReasoningItems(reasoningItems),
-				InputTokens:        inputTokens,
-				OutputTokens:       outputTokens,
-				CachedInputTokens:  cachedInputTokens,
-			}, streamErr
-		}
-		return nil, streamErr
+		return cutPartial(), streamErr
 	}
 
 	if stopReason == "" {
@@ -438,23 +525,25 @@ func (p *codexProvider) buildParams(messages []Message, tools []ToolDefinition) 
 				instructions = append(instructions, m.Content)
 			}
 		case RoleUser:
+			// A picture goes as an input_image part, the way the Codex CLI
+			// attaches one; any other file is decoded into the text as a
+			// labelled block.
 			text := m.Content
+			var images responses.ResponseInputMessageContentListParam
 			for _, ip := range m.ImageParts {
-				// The Codex backend text path cannot carry binary attachments; inline a
-				// decoded, labelled block for non-image files and note image URLs.
-				if strings.HasPrefix(dataURLMIME(ip.DataURL), "image/") {
+				kind, mime, _ := sortAttachment(ip)
+				if kind != attachedPicture {
+					text += attachmentText(ip, kind, mime)
 					continue
 				}
-				label := ip.Name
-				if label == "" {
-					label = "file"
-				}
-				text += fmt.Sprintf("\n\n[File: %s]\n%s", label, decodeDataURL(ip.DataURL))
+				image := responses.ResponseInputContentParamOfInputImage(responses.ResponseInputImageDetailAuto)
+				image.OfInputImage.ImageURL = openai.String(ip.DataURL)
+				images = append(images, image)
 			}
-			items = append(items, responses.ResponseInputItemParamOfInputMessage(
-				responses.ResponseInputMessageContentListParam{
-					responses.ResponseInputContentParamOfInputText(text),
-				}, "user"))
+			content := responses.ResponseInputMessageContentListParam{
+				responses.ResponseInputContentParamOfInputText(text),
+			}
+			items = append(items, responses.ResponseInputItemParamOfInputMessage(append(content, images...), "user"))
 		case RoleAssistant:
 			// Reasoning items come first: they precede the output they produced,
 			// which is the order the Responses API expects them replayed in.

@@ -1,14 +1,20 @@
-import { appendDeferredAssistant, emptyDeferredAssistant } from "./transcriptDeferredAssistant";
+import {
+  appendDeferredAssistant,
+  emptyDeferredAssistant,
+} from "./transcriptDeferredAssistant";
 import { parseBackgroundWakeTasks } from "./backgroundWake";
+import { parseGoalTurn } from "./goal";
 import { pickRicherQuestionToolArgs } from "./questionPromptSessionStore";
 import { sessionMessageFiles } from "./sessionMessageFiles";
 import { normalizeTodoPlanSnapshot } from "./todoToolPreview";
 import { pickRicherToolArgs } from "./toolCallArgs";
+import { parseToolArtifacts } from "./toolArtifacts";
 import {
   partialTurnAssistantItemId,
   partialTurnThinkingItemId,
   stableAssistantItemId,
   stableCompactionItemId,
+  stableGoalTurnItemId,
   stablePlanDocumentItemId,
   stableThinkingItemId,
   stableToolCallItemId,
@@ -34,6 +40,7 @@ export type ToolCallListRow = {
   resultPreview?: string;
   resultPreviewTruncated?: boolean;
   planSnapshot?: unknown;
+  artifacts?: unknown;
 };
 
 type ToolCallItem = Extract<TranscriptItem, { type: "tool_call" }>;
@@ -64,7 +71,9 @@ const COMPACTION_PREAMBLE = "Summary of the compacted part:";
 
 function stripCompactionPreamble(s: string): string {
   const i = s.indexOf(COMPACTION_PREAMBLE);
-  return i >= 0 ? s.slice(i + COMPACTION_PREAMBLE.length).trimStart() : s.trim();
+  return i >= 0
+    ? s.slice(i + COMPACTION_PREAMBLE.length).trimStart()
+    : s.trim();
 }
 
 /**
@@ -116,7 +125,11 @@ export function transcriptItemsFromMessages(p: {
   let pendingAbsoluteIndex = p.window.offset;
   const flushAssistant = () => {
     if (!pendingAssistant.content) return;
-    next.push({ id: assistantId(pendingAbsoluteIndex), type: "assistant_message", ...pendingAssistant });
+    next.push({
+      id: assistantId(pendingAbsoluteIndex),
+      type: "assistant_message",
+      ...pendingAssistant,
+    });
     pendingAssistant = emptyDeferredAssistant();
   };
   p.messages.forEach((m: RawSessionMessage, i: number) => {
@@ -159,6 +172,20 @@ export function transcriptItemsFromMessages(p: {
         });
         return;
       }
+      // Nobody typed the first message of a turn the session supervisor
+      // started for the goal either: its content is the instruction the model
+      // read, and a goal row stands in its place. It opens a turn of its own,
+      // as the server counts it.
+      const goalTurn = parseGoalTurn((m as Record<string, unknown>).goal_turn);
+      if (goalTurn) {
+        next.push({
+          id: stableGoalTurnItemId(userTurnIdx),
+          type: "goal_turn",
+          turn: goalTurn,
+          ...(cat ? { createdAtUtc: cat } : {}),
+        });
+        return;
+      }
       const rawContent = m.content || "";
       const parsedAssets = sessionMessageFiles(
         (m as Record<string, unknown>).files,
@@ -175,6 +202,13 @@ export function transcriptItemsFromMessages(p: {
       return;
     }
     if (role === "assistant") {
+      // A notice the turn went on after belongs before the first message
+      // stored later than it.
+      next.push(
+        ...notices.beforeMessageAt(
+          readMessageCreatedAtUTC(m as Record<string, unknown>),
+        ),
+      );
       const pdRaw = (m as Record<string, unknown>).plan_document;
       if (pdRaw && typeof pdRaw === "object" && !Array.isArray(pdRaw)) {
         const pd = pdRaw as Record<string, unknown>;
@@ -231,7 +265,11 @@ export function transcriptItemsFromMessages(p: {
       if (content.trim()) {
         const acat = readMessageCreatedAtUTC(m as Record<string, unknown>);
         if (!pendingAssistant.content) pendingAbsoluteIndex = abs;
-        pendingAssistant = appendDeferredAssistant(pendingAssistant, content, acat);
+        pendingAssistant = appendDeferredAssistant(
+          pendingAssistant,
+          content,
+          acat,
+        );
       }
       const tcs = Array.isArray(m.tool_calls) ? m.tool_calls : [];
       if (tcs.length > 0) flushAssistant();
@@ -258,6 +296,10 @@ export function transcriptItemsFromMessages(p: {
     if (role === "tool") {
       const id = (m.tool_call_id || "").trim();
       if (!id) return;
+      // The pictures the call showed the model stay on its result; a tool
+      // row's text is never read for attachment notes.
+      const images = sessionMessageFiles(m.files, "");
+      const artifacts = parseToolArtifacts(m.artifacts);
       const idx = toolIdx.get(id);
       if (idx === undefined) {
         const it: ToolCallItem = {
@@ -266,6 +308,8 @@ export function transcriptItemsFromMessages(p: {
           toolCallId: id,
           status: "completed",
           resultText: m.content || "",
+          ...(images.length > 0 ? { images } : {}),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
         };
         toolIdx.set(id, next.length);
         next.push(it);
@@ -276,6 +320,8 @@ export function transcriptItemsFromMessages(p: {
         ...cur,
         status: "completed",
         resultText: m.content || "",
+        ...(images.length > 0 ? { images } : {}),
+        ...(artifacts.length > 0 ? { artifacts } : {}),
       };
     }
   });
@@ -323,6 +369,8 @@ export function applyToolCallRows(
     if (row.resultPreviewTruncated === true) merged.resultWasTruncated = true;
     const todoPlan = normalizeTodoPlanSnapshot(row.planSnapshot);
     if (todoPlan !== undefined) merged.todoPlan = todoPlan;
+    const artifacts = parseToolArtifacts(row.artifacts);
+    if (artifacts.length > 0) merged.artifacts = artifacts;
     const st = parseRFC3339ms(row.startedAt);
     const fin = parseRFC3339ms(row.finishedAt);
     if (st != null && fin != null && fin >= st) {

@@ -10,6 +10,7 @@ import { CodexAuthField } from "./CodexAuthField";
 import { FieldLabel } from "./FieldHint";
 import { ContextWindowField } from "./ContextWindowField";
 import { ModelField } from "./ModelField";
+import { Combobox } from "./Combobox";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
 import type { ProviderRow } from "./useProviderModels";
@@ -34,36 +35,16 @@ import { SubagentsSection } from "./SubagentsSection";
 import { ProviderExportButtons } from "./ProviderExportButtons";
 import { ProviderImportMenu } from "./ProviderImportMenu";
 import { uniqueProviderName } from "./providerTransfer";
-import { SESSIONS_CONFIG_KEY, type SectionDescriptor } from "./settingsSections";
+import {
+  SESSIONS_CONFIG_KEY,
+  type SectionDescriptor,
+} from "./settingsSections";
 import { translate } from "../i18n/i18n";
-
-// The deployments a neuraldeep provider may point at, mirroring
-// neuralDeepEndpoints in internal/llm/neuraldeep_auth.go. The backend ignores
-// anything else in api_base and falls back to the first entry.
-const NEURALDEEP_API_BASE_OPTIONS = [
-  {
-    value: "https://api.neuraldeep.ru/v1",
-    labelKey: "settings.neuralDeepApiBase.optionRu",
-  },
-  {
-    value: "https://api.neuraldeep.tech/v1",
-    labelKey: "settings.neuralDeepApiBase.optionTech",
-  },
-] as const;
-const NEURALDEEP_DEFAULT_API_BASE = NEURALDEEP_API_BASE_OPTIONS[0].value;
-
-/** Canonical spelling of a stored api_base, or "" when it names no NeuralDeep endpoint. */
-function matchNeuralDeepAPIBase(value: unknown): string {
-  let want = String(value ?? "").trim();
-  while (want.endsWith("/")) {
-    want = want.slice(0, -1);
-  }
-  want = want.toLowerCase();
-  return (
-    NEURALDEEP_API_BASE_OPTIONS.find((o) => o.value.toLowerCase() === want)
-      ?.value ?? ""
-  );
-}
+import {
+  NEURALDEEP_API_BASE_OPTIONS,
+  NEURALDEEP_DEFAULT_API_BASE,
+  matchNeuralDeepAPIBase,
+} from "./neuralDeepEndpoints";
 
 type FieldOverrideContext = Parameters<FieldOverride>[0];
 
@@ -197,6 +178,9 @@ function neuralDeepAPIBaseOverride(ctx: FieldOverrideContext) {
         providerName={providerName}
         hasExplicitKey={hasExplicitKey}
         apiBase={apiBase}
+        {...(Object.prototype.hasOwnProperty.call(ctx.parentObj ?? {}, "proxy")
+          ? { proxy: String(ctx.parentObj?.proxy ?? "") }
+          : {})}
       />
     </>
   );
@@ -213,10 +197,12 @@ function providerProxyOverride(ctx: FieldOverrideContext) {
   );
 }
 
-// The Telegram bot's proxy reads like a provider's, so it gets the same
-// switch and URL field (Gateways tab, Telegram block).
+// A bot's proxy reads like a provider's, so it gets the same switch and URL
+// field (Gateways tab, the Telegram and Pachca blocks).
 function gatewaysFieldOverride(ctx: FieldOverrideContext) {
-  if (ctx.path !== "telegram.proxy") return null;
+  if (ctx.path !== "telegram.proxy" && ctx.path !== "pachca.proxy") {
+    return null;
+  }
   return (
     <ProxySettingField
       value={ctx.value}
@@ -240,6 +226,37 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
   ) {
     return false;
   }
+  if (ctx.path === "user_agent") {
+    if (providerType !== "openai" && providerType !== "anthropic") return false;
+    return (
+      <div className="settings-row">
+        <FieldLabel
+          label={tSchemaText(ctx.schema.title)}
+          description={tSchemaText(ctx.schema.description)}
+        />
+        <Combobox
+          value={ctx.value === "foxxycode" ? "foxxycode" : providerType}
+          ariaLabel={tSchemaText(ctx.schema.title)}
+          showOptionLabel
+          options={[
+            {
+              value: providerType,
+              label: translate(
+                providerType === "anthropic"
+                  ? "settings.userAgent.anthropic"
+                  : "settings.userAgent.openai",
+              ),
+            },
+            {
+              value: "foxxycode",
+              label: translate("settings.userAgent.foxxycode"),
+            },
+          ]}
+          onChange={ctx.onChange}
+        />
+      </div>
+    );
+  }
   if (providerType === "codex") {
     if (ctx.path === "api_key" || ctx.path === "api_key_command") {
       return false;
@@ -249,7 +266,17 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
         ctx.parentObj?.name === undefined || ctx.parentObj.name === null
           ? ""
           : String(ctx.parentObj.name);
-      return <CodexAuthField providerName={providerName} />;
+      return (
+        <CodexAuthField
+          providerName={providerName}
+          {...(Object.prototype.hasOwnProperty.call(
+            ctx.parentObj ?? {},
+            "proxy",
+          )
+            ? { proxy: String(ctx.parentObj?.proxy ?? "") }
+            : {})}
+        />
+      );
     }
   }
   return neuralDeepAPIBaseOverride(ctx);
@@ -282,6 +309,7 @@ export function SettingsSection(props: {
   onEditingChange?: ((editing: boolean) => void) | undefined;
   /** Each change closes an open row form (the head's back arrow). */
   closeSignal?: number | undefined;
+  replacedSignal?: number | undefined;
   /** Workspace of the viewed session; the Subagents tab asks about it. */
   workspacePath?: string | undefined;
   /** The conversation on screen, so the session table can spare it. */
@@ -364,7 +392,6 @@ export function SettingsSection(props: {
             schema={sub}
             value={asObject(doc[SESSIONS_CONFIG_KEY])}
             onChange={(v) => setKey(SESSIONS_CONFIG_KEY, v)}
-
             groups={[
               {
                 id: "sessions-storage",
@@ -374,12 +401,12 @@ export function SettingsSection(props: {
             ]}
           />
         ) : null}
-      <SessionsManager
-        activeSessionId={props.activeSessionId}
-        onSessionsDeleted={props.onSessionsDeleted}
-        projectScope={props.sessionsScope}
-        onSessionTagsChanged={props.onSessionTagsChanged}
-      />
+        <SessionsManager
+          activeSessionId={props.activeSessionId}
+          onSessionsDeleted={props.onSessionsDeleted}
+          projectScope={props.sessionsScope}
+          onSessionTagsChanged={props.onSessionTagsChanged}
+        />
       </div>
     );
   }
@@ -387,31 +414,51 @@ export function SettingsSection(props: {
   if (section.kind === "skills") {
     const sub = props_.skills;
     if (!sub) {
-      return <p className="settings-muted">{t("settings.skillsSchemaUnavailable")}</p>;
+      return (
+        <p className="settings-muted">
+          {t("settings.skillsSchemaUnavailable")}
+        </p>
+      );
     }
     return (
       <SkillsSection
         schema={sub}
         value={asObject(doc.skills)}
         onChange={(v) => setKey("skills", v)}
+        workspacePath={props.workspacePath}
+        {...(props.activeSessionId
+          ? { activeSessionId: props.activeSessionId }
+          : {})}
       />
     );
   }
 
-  // The MCP tab is API-driven (/foxxycode/mcp*): toggles and project entries
-  // persist into config.yaml / .foxxycode/mcp.json immediately, so it does not
-  // edit the settings document at all.
+  // The MCP tab is API-driven (/foxxycode/mcp*): servers and their switches live
+  // in the two mcp.json files (project switches in mcp-overrides.json) and
+  // apply at once, so it does not edit the settings document at all.
   if (section.kind === "mcp") {
-    return <MCPSection />;
+    return (
+      <MCPSection
+        {...(props.activeSessionId
+          ? { activeSessionId: props.activeSessionId }
+          : {})}
+      />
+    );
   }
 
-  // Subagents edits the config section like any object tab, and additionally
-  // lists the definitions of the viewed session's workspace so a project-scope
-  // one can be approved here instead of from a terminal.
+  // Subagents edits its config section like any object tab, and additionally
+  // lists the definitions of the viewed session's workspace: under ask a
+  // project-scope one carries the shield that approves it for that
+  // workspace (POST /foxxycode/subagents/{name}/trust), as foxxycode agents trust
+  // does in a terminal.
   if (section.kind === "subagents") {
     const sub = props_.subagents;
     if (!sub) {
-      return <p className="settings-muted">{t("settings.sectionSchemaUnavailable")}</p>;
+      return (
+        <p className="settings-muted">
+          {t("settings.sectionSchemaUnavailable")}
+        </p>
+      );
     }
     return (
       <SubagentsSection
@@ -428,7 +475,11 @@ export function SettingsSection(props: {
   if (section.kind === "array") {
     const sub = props_[key];
     if (!sub) {
-      return <p className="settings-muted">{t("settings.sectionSchemaUnavailable")}</p>;
+      return (
+        <p className="settings-muted">
+          {t("settings.sectionSchemaUnavailable")}
+        </p>
+      );
     }
     const override: FieldOverride | undefined =
       key === "models"
@@ -444,8 +495,7 @@ export function SettingsSection(props: {
                   onChange={(v) => ctx.onChange(v)}
                   providers={providerRows}
                   label={
-                    tSchemaText(ctx.schema.title) ||
-                    t("settings.modelIdLabel")
+                    tSchemaText(ctx.schema.title) || t("settings.modelIdLabel")
                   }
                 />
               );
@@ -560,7 +610,7 @@ export function SettingsSection(props: {
         hideBackLink={props.hideBackLink}
         onEditingChange={props.onEditingChange}
         closeSignal={props.closeSignal}
-
+        replacedSignal={props.replacedSignal}
         groups={
           key === "providers"
             ? [
@@ -568,7 +618,12 @@ export function SettingsSection(props: {
                 {
                   id: "advanced",
                   legend: t("settings.providers.group.advanced"),
-                  paths: ["api_key_command", "proxy", "timeout_ms"],
+                  paths: [
+                    "user_agent",
+                    "api_key_command",
+                    "proxy",
+                    "timeout_ms",
+                  ],
                   collapsible: true,
                 },
               ]
@@ -579,7 +634,12 @@ export function SettingsSection(props: {
                   {
                     id: "model",
                     legend: t("settings.models.group.model"),
-                    paths: ["model", "max_context_tokens", "multimodal"],
+                    paths: [
+                      "model",
+                      "max_context_tokens",
+                      "multimodal",
+                      "max_screenshots",
+                    ],
                   },
                   {
                     id: "generation",
@@ -589,7 +649,11 @@ export function SettingsSection(props: {
                   {
                     id: "reasoning",
                     legend: t("settings.models.group.reasoning"),
-                    paths: ["reasoning_levels", "reasoning_default"],
+                    paths: [
+                      "reasoning_levels",
+                      "reasoning_default",
+                      "allow_reasoning_off",
+                    ],
                   },
                 ]
               : undefined
@@ -652,7 +716,6 @@ export function SettingsSection(props: {
               schema={sub}
               value={asObject(doc[ck])}
               onChange={(v) => setKey(ck, v)}
-
               groups={[
                 {
                   id: ck,
@@ -670,29 +733,42 @@ export function SettingsSection(props: {
   // object section (agent, tools, memory, …)
   const sub = props_[key];
   if (!sub) {
-    return <p className="settings-muted">{t("settings.sectionSchemaUnavailable")}</p>;
+    return (
+      <p className="settings-muted">{t("settings.sectionSchemaUnavailable")}</p>
+    );
   }
   const override: FieldOverride | undefined =
-    key === "gateways" ? gatewaysFieldOverride :
-    key === "agent" || key === "memory" || key === "autocomplete" || key === "compaction"
-      ? (ctx) =>
-          ctx.path === "model" ? (
-            <ModelPicker
-              value={ctx.value === undefined || ctx.value === null ? "" : String(ctx.value)}
-              onChange={(v) => ctx.onChange(v)}
-              models={modelIds}
-              label={tSchemaText(ctx.schema.title) || t("settings.defaultModelLabel")}
-              description={tSchemaText(ctx.schema.description) || undefined}
-            />
-          ) : null
-      : undefined;
+    key === "gateways"
+      ? gatewaysFieldOverride
+      : key === "agent" ||
+          key === "memory" ||
+          key === "autocomplete" ||
+          key === "compaction" ||
+          key === "supervisor"
+        ? (ctx) =>
+            ctx.path === "model" ? (
+              <ModelPicker
+                value={
+                  ctx.value === undefined || ctx.value === null
+                    ? ""
+                    : String(ctx.value)
+                }
+                onChange={(v) => ctx.onChange(v)}
+                models={modelIds}
+                label={
+                  tSchemaText(ctx.schema.title) ||
+                  t("settings.defaultModelLabel")
+                }
+                description={tSchemaText(ctx.schema.description) || undefined}
+              />
+            ) : null
+        : undefined;
   return (
     <SchemaForm
       schema={sub}
       value={asObject(doc[key])}
       onChange={(v) => setKey(key, v)}
       fieldOverride={override}
-
       groups={objectSectionGroups(key)}
     />
   );
@@ -710,7 +786,7 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
       {
         id: "turn",
         legend: translate("settings.group.agent.turn"),
-        paths: ["model", "max_turns"],
+        paths: ["model", "max_turns", "queue_mode"],
       },
       {
         id: "retries",
@@ -748,6 +824,20 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
       },
     ];
   }
+  if (key === "supervisor") {
+    return [
+      {
+        id: "checks",
+        legend: translate("settings.group.supervisor.checks"),
+        paths: ["model", "verify", "max_continuations", "token_budget"],
+      },
+      {
+        id: "watchdog",
+        legend: translate("settings.group.supervisor.watchdog"),
+        paths: ["stall_seconds", "max_nudges", "loop_repeat"],
+      },
+    ];
+  }
   if (key === "tools") {
     return [
       {
@@ -765,6 +855,11 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
         paths: ["model", "dir"],
       },
       {
+        id: "instructions",
+        legend: translate("settings.group.memory.instructions"),
+        paths: ["additional_prompt", "additional_prompt_max_chars"],
+      },
+      {
         id: "runs",
         legend: translate("settings.group.memory.runs"),
         paths: ["wait_seconds", "timeout_seconds", "keep_runs"],
@@ -777,12 +872,8 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
           "persist_max_turns",
           "copilot_max_tokens",
           "max_search_hits",
+          "max_note_chars",
         ],
-      },
-      {
-        id: "instructions",
-        legend: translate("settings.group.memory.instructions"),
-        paths: ["additional_prompt", "additional_prompt_max_chars"],
       },
     ];
   }

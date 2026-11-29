@@ -405,7 +405,8 @@ func BuiltinCommandRows(cfg *config.Config, st *State, actions []CommandRow) []C
 // actionHints are the argument hints of the deterministic actions that take
 // options, keyed by command name.
 var actionHints = map[string]string{
-	"compact": "[--model <id>] [instructions]",
+	"compact": "[-m|--model <id>] [-r|--reasoning <level>] [instructions]",
+	"goal":    "[-m|--model <id>] [-r|--reasoning <level>] [<objective>|pause|resume|clear]",
 }
 
 // ActionCommandRows lists the deterministic actions (skills.BuiltinCommands)
@@ -439,18 +440,6 @@ func changeValues(ch SettingsChange) map[string]string {
 		values[SettingPermissionMode] = *ch.PermissionMode
 	}
 	return values
-}
-
-// SettingsChangeNotice describes a change the way the manager's notice does,
-// without validating it: for a client that has to say what it asked for
-// before a server confirms it (a remote session the server has not created).
-func SettingsChangeNotice(ch SettingsChange) string {
-	values := changeValues(ch)
-	scope := "for this session"
-	if ch.Turns > 0 {
-		scope = turnsScope(ch.Turns)
-	}
-	return settingsNotice(values, sortedSettings(values), scope)
 }
 
 // FormatSettingsCommands writes changes back as the command lines that ask

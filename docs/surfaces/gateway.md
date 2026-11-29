@@ -2,6 +2,8 @@
 
 The messenger gateway lets you drive a FoxxyCode agent directly from a chat application such as Telegram. The agent runs the same ReAct loop, tools, and skills as in the HTTP UI or ACP mode — the gateway is only a transport layer.
 
+This page is about the Telegram bot and the gateway's common parts. The Pachca (Пачка) integration bot has a page of its own: [Pachca gateway](pachca.md).
+
 ## Contents
 
 - [Overview](#overview)
@@ -15,17 +17,20 @@ The messenger gateway lets you drive a FoxxyCode agent directly from a chat appl
 - [Running the gateway](#running-the-gateway)
 - [Bot interaction model](#bot-interaction-model)
   - [Private chats](#private-chats)
+  - [Replies](#replies)
   - [Group chats](#group-chats)
   - [Commands](#commands)
 - [What the messenger needs, and where it is said](#what-the-messenger-needs-and-where-it-is-said)
 - [Writing a new adapter](#writing-a-new-adapter)
   - [1. Implement the Adapter interface](#1-implement-the-adapter-interface)
-  - [2. Register in Start()](#2-register-in-start)
+  - [2. Add serve_name.go and its stub](#2-add-serve_namego-and-its-stub)
   - [3. Implement acp.UpdateSender](#3-implement-acpupdatesender)
   - [4. Add a build tag](#4-add-a-build-tag)
-  - [5. Wire into hub.Start()](#5-wire-into-hubstart)
+  - [5. Register the subsystem in foxxycode serve](#5-register-the-subsystem-in-foxxycode-serve)
 - [The same session in the chat and in the browser](#the-same-session-in-the-chat-and-in-the-browser)
+- [Mini App](#mini-app)
 - [Woken turns land in the chat](#woken-turns-land-in-the-chat)
+- [Pictures the agent looked at](#pictures-the-agent-looked-at)
 - [Session lifecycle](#session-lifecycle)
 - [Security notes](#security-notes)
 
@@ -34,10 +39,10 @@ The messenger gateway lets you drive a FoxxyCode agent directly from a chat appl
 ## Overview
 
 ```
-Telegram / future messengers
-         │  polling / webhooks
+Telegram / Pachca / future messengers
+         │  polling / events history
          ▼
-  external/gateway/          ← build tag: gateway | gateway.telegram
+  external/gateway/          ← build tag: gateway | gateway.telegram | gateway.pachca
     Hub (goroutine per adapter, auto-restart)
          │
          ▼
@@ -56,7 +61,7 @@ Telegram / future messengers
   Sender (per-message)       ← buffers agent output, sends back to chat
 ```
 
-Multiple gateways (Telegram today, Discord/Slack tomorrow) run in the same process and share the same session store.
+Multiple gateways (Telegram and Pachca today) run in the same process, each as a subsystem of its own with its own session map, over the same session manager.
 
 ---
 
@@ -65,7 +70,8 @@ Multiple gateways (Telegram today, Discord/Slack tomorrow) run in the same proce
 | Tag | Includes |
 |-----|----------|
 | `gateway.telegram` | Telegram adapter only |
-| `gateway` | all adapters (currently Telegram; a superset for future integrations) |
+| `gateway.pachca` | Pachca adapter only |
+| `gateway` | all adapters (Telegram and Pachca) |
 
 The release CLI archives and the desktop app on [GitHub Releases](https://github.com/hijera/foxxy-agent/releases) are built with the `gateway` tag, so no self-build is needed there. The published GHCR Docker image is the exception — see the note in [Running the gateway](#running-the-gateway).
 
@@ -75,6 +81,9 @@ Build with one tag:
 # Telegram only
 make build TAGS="gateway.telegram"
 
+# Pachca only
+make build TAGS="gateway.pachca"
+
 # All gateways
 make build TAGS="gateway"
 
@@ -82,7 +91,7 @@ make build TAGS="gateway"
 make build TAGS="http ui scheduler memory gateway"
 ```
 
-Without either tag the `foxxycode gateway` subcommand is present in the binary but returns a "not compiled" error when invoked — all other subcommands are unaffected.
+A bot enabled in `config.yaml` but not compiled into the binary is a startup error of `foxxycode serve` naming the tag; all other subcommands are unaffected.
 
 ---
 
@@ -371,18 +380,27 @@ A switch that lands is reported at `info`, so the confirmation is in the log wit
 ### Debugging against a fake Bot API
 
 The log tells what the bot did with an update; it does not let you send one
-without a phone, a token and a model behind the answer. `cmd/tgfake` does: a
+without a phone, a token and a model behind the answer.
+[tgfake](https://github.com/EvilFreelancer/tgfake), the offline Telegram stand
+this repository tests its bot with and a project of its own, does: a
 stand-in Bot API server that answers every method the gateway calls
 (`getMe`, `getUpdates` with real long polling, `sendMessage`,
 `editMessageText`, `answerCallbackQuery`, the Bot API 10.1 `sendRichMessage`
 and `sendRichMessageDraft`, ...), keeps the chats it is sent, and serves a page
 where you are the person in the chat - the bot's inline keyboards are buttons.
 With `--llm` it also serves a scripted model, so the whole stand runs with no
-network at all:
+network at all. Take a release binary (the
+[install script](https://github.com/EvilFreelancer/tgfake#install) or the
+releases page), or run the version this checkout pins from its root with
+`go tool tgfake`:
 
 ```bash
-go run ./cmd/tgfake --llm --llm-delay 50ms      # Bot API + model on 127.0.0.1:18790
+tgfake --llm --llm-strip-tag turn_context --llm-model foxxycode-demo --llm-delay 50ms           # a release binary: Bot API + model on 127.0.0.1:18790
+go tool tgfake --llm --llm-strip-tag turn_context --llm-model foxxycode-demo --llm-delay 50ms   # the same, the version go.mod pins
 ```
+
+`--llm-strip-tag turn_context` tells the model to skip the `<turn_context>`
+block FoxxyCode appends to every request, so it answers what the person wrote.
 
 Point `foxxycode serve` at it with **`FOXXYCODE_TELEGRAM_API_BASE`**, the origin the
 `--dry-run` probe honours as well, and give it the stub as its provider (the
@@ -393,7 +411,7 @@ providers:
   - name: stub
     type: openai
     api_base: "http://127.0.0.1:18790/v1"
-    api_key: "sk-tgfake"
+    api_key: "sk-tgfake"            # any key; the stub checks none
 models:
   - model: stub/foxxycode-demo
 agent:
@@ -404,6 +422,7 @@ gateways:
   telegram:
     enable: true
     token: "123456:fake"            # any token; the fake accepts all of them
+    admins: [4242]                  # the page's user: /resume, approvals and settings are an admin's
 logger:
   levels:
     - component: gateway.telegram
@@ -421,11 +440,13 @@ model (add a second entry to `models` for the keyboard to offer a choice), try
 a settings command such as `/plan --once What can you do?`, and read the Bot
 API calls on the right as the log fills on the left.
 
-![The chat page of cmd/tgfake on the dark scheme: the person's side of the chat on the left with the bot's /model keyboard as buttons and a /plan --once message answered, every Bot API call the bot made listed on the right](../assets/tgfake-chat-dark-1280.png)
+![The chat page of tgfake on the dark scheme: the person's side of the chat on the left with the bot's /model keyboard as buttons and a /plan --once message answered, every Bot API call the bot made listed on the right](../assets/tgfake-chat-dark-1280.png)
 
-*The chat page of `cmd/tgfake`: a greeting answered by the scripted model, the `/model` keyboard with the tap applied, a message sent in plan mode for one turn, the notice of a bare `/ask`, and on the right every Bot API call the bot made, `getUpdates` polls hidden.*
+*The chat page of `tgfake`: a greeting answered by the scripted model, the `/model` keyboard with the tap applied, a message sent in plan mode for one turn, the notice of a bare `/ask`, and on the right every Bot API call the bot made, `getUpdates` polls hidden.*
 
-The same page is an HTTP API, which is what a script or a coding agent drives:
+The same page is an HTTP API, which is what a script or a coding agent drives
+(the full reference is tgfake's
+[simulation API](https://github.com/EvilFreelancer/tgfake/blob/main/docs/sim-api.md)):
 
 | Route | Body / answer |
 |-------|---------------|
@@ -434,26 +455,67 @@ The same page is an HTTP API, which is what a script or a coding agent drives:
 | `GET /sim/chat/4242` | the transcript: messages, keyboards after every edit, drafts, `typing`; `?format=text` for `grep`. |
 | `GET /sim/outbox?method=sendMessage&since=10` | every Bot API call with its parameters and the answer; `/sim/outbox/count?method=...` for a script. |
 | `POST /sim/fault` | `{"method": "sendMessage", "code": 429, "retry_after": 2, "times": 1}` makes the next `sendMessage` fail like a flood; `"method": "*"` fails everything until `DELETE /sim/fault`; `"contains": "<details>"` narrows the fault to calls whose parameters carry that text, which is Telegram refusing one entity rather than the method. |
-| `POST /sim/reset` | forgets chats, outbox and faults. Update ids keep growing, so a polling bot is not confused. |
+| `POST /sim/webapp/launch` | `{"chat_id": 4242, "url": "https://foxxycode.example.com/"}` opens a Mini App the way a client does and answers `{url, init_data}`: the address with the launch parameters in its fragment and the launch data signed with the bot's token. Without `url` it opens the chat's menu button, which only a private chat has. |
+| `POST /sim/reset` | forgets chats, outbox, faults and menu buttons. Update ids keep growing, so a polling bot is not confused. |
 
 The fake is strict where Telegram is. An edit that changes nothing, an edit
 of a message that was never sent, a text over 4096 characters, a reply to a
 message the chat does not hold (unless `allow_sending_without_reply` says to
-send it anyway), an answer to a callback query the fake never issued, and a
-keyboard whose `callback_data` is longer than 64 bytes (`BUTTON_DATA_INVALID`)
-are refused with Telegram's own error, so a keyboard that works on the stand
-works in a chat.
+send it anyway), an answer to a callback query the fake never issued, a second
+answer to one it did (a query takes one answer, so a failure told in an alert
+after the tap was acknowledged never reaches the user), a `reply_markup` whose
+`inline_keyboard` is not an array (`null` included, what an empty keyboard of
+the Go library encodes to), a keyboard whose `callback_data` is longer than
+64 bytes (`BUTTON_DATA_INVALID`), a button with no action, and a `web_app`
+button outside a private chat or to an address that is neither https nor plain
+http on this machine are refused with Telegram's own error. The stand is
+stricter in one place: it refuses a button with more than one action, which
+Telegram would read as its first. A keyboard that works on the stand works in
+a chat.
 
 It also remembers `allowed_updates` the way Telegram does. A bot token that
 once ran under another framework may be subscribed to messages alone, and a
 poll that names no kinds inherits that: text arrives, keyboard taps are
 dropped before anyone sees them. The gateway therefore asks for `message` and
 `callback_query` on every poll. `GET /sim/state` shows the subscription in
-force; `tgfake.Options.AllowedUpdates` starts a bot under a stale one, which
+force; `Options.AllowedUpdates` of tgfake's `pkg/server` starts a bot under a stale one, which
 is how the polling feature reproduces the case. On a real bot,
 `getWebhookInfo` reports the same field.
 The subscription is applied when an update is created: changing it preserves
 already queued updates and cannot recover events excluded at creation.
+
+The page is a Telegram client for [Mini Apps](#mini-app) as well. A `web_app`
+button, or the menu button a bot set to a Mini App (left of the message
+field), opens the app in a phone frame beside the chat, and the page is its
+Telegram, the way web.telegram.org is: it signs the launch data with the
+bot's token (the one of the latest Bot API call, or `--token`), answers the
+viewport, safe area and theme requests, shows **Back** when the app asks for
+it, paints its header with the colour the app sets, and logs every event both
+ways under the phone. The controls above the phone switch the size, the
+window between expanded and half open (the frame clips the full-height
+WebView, as a phone does), Telegram's theme, fullscreen insets and an Android
+keyboard. To open the web UI there, let the stand's `foxxycode serve` serve it and
+advertise it:
+
+```yaml
+httpserver:
+  allow_insecure: true                 # no sign-in on the stand, advertised on purpose
+gateways:
+  telegram:
+    mini_app:
+      url: "http://127.0.0.1:12345/"   # plain http passes on a loopback host
+```
+
+Then send `/app` and tap **Open in FoxxyCode**. The page and a web UI on the same
+host are one site to a cookie, so the frame keeps a sign-in the way a phone's
+WebView does; the page on `localhost` with the web UI on `127.0.0.1` is a
+cross-site frame, the way Telegram Web is. `npm run check:telegram` drives the
+same stand from a script (*Checking the Telegram Mini App* on the
+[web UI page](web-ui.md)).
+
+![The chat page of tgfake with a Mini App open: the chat on the left with the bot's answers, the web UI in a half-open phone frame in the middle with the mode sheet over its docked composer and Telegram's header with Back and Close above it, the Bot API calls on the right](../assets/tgfake-mini-app-dark-1280.png)
+
+*The chat page of `tgfake` with the web UI open as the bot's Mini App, half open: the mode sheet and the composer stay in the part the phone shows, the chat above it.*
 
 Rich-message previews expire 30 seconds after their last successful revision.
 The chat page and `/sim/chat/{id}` stop showing expired drafts; reading the
@@ -463,7 +525,8 @@ The outbox retains the calls for debugging, and persistent messages remain.
 `--llm-answer` (repeatable) scripts the model's replies in turn, `--llm-script
 rules.json` matches them by substring (`[{"match": "weather", "answer":
 "Sunny."}]`), and without either the model echoes the prompt - the person's
-message, not the `<turn_context>` block FoxxyCode appends to every request. Rules are the
+message, not the `<turn_context>` block FoxxyCode appends to every request, as
+long as `--llm-strip-tag turn_context` is given. Rules are the
 reliable choice: the title a session derives from its first message is one more
 model call, so a list of answers advances a step earlier than the chat shows.
 A rule can also make the model act: with `"tool": {"name": "run_command",
@@ -475,7 +538,8 @@ live `editMessageText` path, or the draft path with `rich_messages: true`, to
 run.
 
 **`examples/gateway/tg_e2e_offline.sh`** does all of the above in one go -
-builds `tgfake`, writes a temporary home, boots `foxxycode serve` against it, sends
+starts tgfake (the binary in `FOXXYCODE_TGFAKE_BIN`, else the version `go.mod`
+pins, built), writes a temporary home, boots `foxxycode serve` against it, sends
 `hello` and checks the reply, then leaves the session with `/clear`, comes back
 to it from the `/resume` keyboard and checks that the next message landed in
 that bundle, and finally asks the agent to "start the tests" - a tool rule
@@ -495,15 +559,45 @@ starts.
 
 ### Private chats
 
-Every user who starts a private conversation with the bot gets their own isolated session. No configuration needed.
+Every user who starts a private conversation with the bot gets their own isolated session. No configuration needed. Every message is for the bot, with or without a mention.
+
+### Replies
+
+A person who replies to a message asks about it. The agent receives the replied-to message quoted in front of what the person wrote, its first line naming the author:
+
+```
+> Anna:
+> the build is red since noon
+
+why?
+```
+
+This works in a private chat and in a group alike, for a reply to the bot's own answer and for a reply to somebody else's message (in a group, together with a mention of the bot). A mention alone under a reply asks the agent to deal with the quoted message. The quote is part of the user message, so the transcript in the web UI reads the way the chat did; a settings command is never quoted. The model is told about the convention for each turn ([What the messenger needs](#what-the-messenger-needs-and-where-it-is-said)).
 
 ### Group chats
 
-In a group the bot **only responds** when explicitly addressed. It will react to:
+A group is where many people talk, so the bot **only responds** when explicitly addressed:
 
 1. A message that **@mentions** the bot (`@foxxycode_agent_bot hello`)
 2. A **direct reply** to a previous bot message
-3. A bot command (`/clear`, `/resume`, `/model`, `/context`, `/help`, `/start`) or a settings command (`/agent`, `/plan`, `/ask`, `/reasoning`, `/think`, `/nothink`), with or without the mention
+
+Commands follow the same rule: in a group a bot command or a settings command needs the mention, which Telegram writes as `/clear@foxxycode_agent_bot` (the command menu of a group inserts that form), or a reply to the bot's message. A bare `/clear` in a group is left to the people in it.
+
+### What somebody who is not an admin may do
+
+The bot sees who wrote every message, and its admins (`gateways.telegram.admins`) can do everything. Anybody else the access rules let in gets the conversation and nothing that changes the agent:
+
+- the turn may call only reading tools (`read`, `grep`, `glob`, `print_tree`) kept inside the session's working directory and out of the agent's home, the built-in documentation, a web search, the session's plan and to-do list and a question back; anything else - the configuration, `switch_model`, subagents, worktrees, the scheduler, background tasks, servers, shell commands, writes, fetching a page, every MCP tool - is refused, and the model is told why;
+- an `@` mention attaches files of the working directory only, and no web page;
+- every call that needs approval asks the bot, whatever the session's permission mode, and the bot refuses it; the "always allow" grants an admin gave in a shared session do not apply;
+- a permission button is answered by an admin only, also in a group whose session is shared;
+- a woken turn and a background subagent's request take the rights of whoever the conversation belongs to: a private chat's or an individual group session's person, never a shared group's.
+
+The tool definitions the model sees stay the same, so the provider's prompt cache holds across admins and everybody else in one shared session. A bot with an empty `admins` list therefore lets everybody only chat; `foxxycode serve --dry-run` warns about it.
+
+Restricted `grep` checks every directory and file before reading it, including when `path` is omitted. An agent home nested inside the workspace is skipped before matches count toward the result limit. These turns use the built-in search walker to enforce that boundary; ordinary unrestricted searches keep their existing backend selection.
+
+What changes the settings is the admins' in a group: the settings commands (`/agent`, `/plan`, `/ask`, `/think`, `/nothink`, `/reasoning`, `/model <id>`), the `/model` menu and its taps, `/clear` and `/resume`. Anybody else gets *Only the bot's admins can change settings in this chat.* and nothing changes; in a private chat each person still changes their own session. The `/mcp` switches change the whole agent's configuration, so a tap on them is the admins' in every chat, and so is `/resume`, which reaches every session the server keeps, the operator's own included.
 
 When `isolation` is `admin`, the bot additionally ignores everyone who is not in the `admins` list.
 
@@ -513,11 +607,18 @@ When `isolation` is `admin`, the bot additionally ignores everyone who is not in
 |---------|-------------|--------|
 | `/start` | all users | Greeting and quick introduction. |
 | `/help` | all users | Lists all available commands. |
-| `/mode` | all permitted users | Opens an inline keyboard to switch the session mode between `agent`, `plan`, `docs`, `ask`, and `debug`. |
-| `/model` | all permitted users | Opens an inline keyboard to switch the active LLM model (from the configured `models` list). |
+| `/mode` | all permitted users (admins only in a group) | Opens an inline keyboard to switch the session mode between `agent`, `plan`, `docs`, `ask`, and `debug`. |
+| `/model [id]` | all permitted users (admins only in a group) | Bare, opens an inline keyboard to switch the active LLM model (from the configured `models` list); with an id, switches to it at once. An admin's pick is also what the next fresh chat of the bot starts on; anybody else's stays in their own session. |
+| `/mcp` | all permitted users (its switches: admins) | Lists global and project MCP servers with status and tool count; a server that is switched off while its status is a trust verdict reads `off` as well (`checkout · needs_approval · off · 0 tools`). Buttons enable or disable servers already trusted for the workspace; a project server nobody approved gets none, because project trust is granted through the CLI, console or web UI. A tap that fails says why on the first line of the menu message, above the menu drawn afresh, or alone and without buttons when the server list cannot be read. |
+| `/agent`, `/plan`, `/ask` | all permitted users (admins only in a group) | Switch the session mode. |
+| `/reasoning <level>`, `/think [level]`, `/nothink` | all permitted users (admins only in a group) | Set the reasoning level, or turn thinking on or off where the model's provider can. Not in the command menu. |
 | `/context` | all permitted users | Displays the current session's context window usage broken down by category (conversation, system prompt, tool definitions, rules, skills, MCP). |
-| `/resume [id or title]` | all permitted users | Continues another session. Alone it opens an inline keyboard over the sessions the server keeps, newest first, eight per page, the chat's own session marked; a tap binds the chat to the one chosen. With words after it, the session whose id they are, or whose id starts with them or whose title contains them (those two case-insensitively), is resumed at once; several matches come back as the keyboard, and no match is answered with a message. The session left behind stays loaded. |
-| `/clear` | all permitted users | Starts a new session for the current user/chat context. The old session is removed from memory (persisted history remains on disk); `/resume` brings it back. |
+| `/goal <objective>`, `/goal`, `/goal pause`, `/goal resume`, `/goal clear` | admins (`admins`) to change, all permitted users to show | Sets a session goal and starts working on it, shows it, pauses, resumes or removes it ([Session goal and supervisor](../features/session-supervisor.md)). Every turn the supervisor starts is announced with a message of its own, after the answer of the previous one. |
+| `/resume [id or title]` | admins (`admins`) | Continues another session. Alone it opens an inline keyboard over the sessions the server keeps, newest first, eight per page, the chat's own session marked; a tap binds the chat to the one chosen. With words after it, the session whose id they are, or whose id starts with them or whose title contains them (those two case-insensitively), is resumed at once; several matches come back as the keyboard, and no match is answered with a message. The reply names the model and the reasoning level the resumed session runs on, its own. The session left behind stays loaded. |
+| `/app` | admins (`admins`) | Only with `gateways.telegram.mini_app.url` set: answers with **Open in FoxxyCode**, a button that opens the chat's conversation in the web UI - as a Mini App in a private chat, as a link in a group ([Mini App](#mini-app)). |
+| `/clear` | all permitted users (admins only in a group) | Starts a new session for the current user/chat context. The old session is removed from memory (persisted history remains on disk); `/resume` brings it back. |
+
+When the supervisor starts a continuation in the chat, the bot posts a separate `🎯` note with the remaining work before the next answer. The same prompt is saved as its own transcript row, so `/resume` on another surface sees it too.
 
 The settings commands `/agent`, `/plan`, `/ask` and `/debug` take `--once` or `--count=N` to change a setting for the next messages only, and a message may follow them: `/plan --once how would you split this package?` plans one answer and leaves the chat in its mode. A command alone runs no turn and is answered with a line saying what changed. `/mode` still opens all five modes, including `docs`. `/permissions` is not a bot command: the bot approves its chat agent's tools itself, so the session's permission mode would only change what other surfaces watching the session ask ([Session settings](../features/session-settings.md)).
 
@@ -636,22 +737,28 @@ type SessionRunner interface {
 
 `session.Manager` already satisfies this interface — pass it directly. `HandleSessionSetConfigOption` is what the `/model` inline keyboard calls, and the settings commands (`/agent`, `/model <id> --once`, ...) reach the session as prompt text through `HandleSessionPromptWithSender`, whose manager takes them off the start of the message; `HandleSessionList` is what `/resume` offers to the chat; `Cfg()` returns the loaded config (used by `/model` to list available models).
 
-### 2. Register in Start()
+### 2. Add serve_name.go and its stub
 
-In `external/gateway/start.go`, add a block for the new adapter next to the Telegram block:
+Each adapter is started by a function of its own in `external/gateway`, in a file under the adapter's tag, with a stub for builds without it. The Telegram pair is `serve_telegram.go` / `serve_telegram_stub.go`, the Pachca pair `serve_pachca.go` / `serve_pachca_stub.go`:
 
 ```go
 //go:build gateway || gateway.discord
 
-if cfg.Gateways.Discord.Enabled {
-    bot := discord.New(&cfg.Gateways.Discord, mgr, defaultCWD, log)
-    adapters = append(adapters, bot)
+package gateway
+
+// DiscordAvailable reports whether this binary carries the Discord adapter.
+const DiscordAvailable = true
+
+// ServeDiscord builds the Discord bot and runs it until ctx is cancelled.
+func ServeDiscord(ctx context.Context, opts Options) error {
+    bot := discord.New(&opts.Cfg.Gateways.Discord, opts.Mgr, opts.DefaultCWD,
+        logger.Component(opts.Log, logger.ComponentGatewayDiscord), storePath, opts.Mirror)
+    NewHub(logger.Component(opts.Log, logger.ComponentGateway), bot).Start(ctx)
+    return nil
 }
 ```
 
-Because the Telegram file uses `//go:build gateway || gateway.telegram` and the Discord file uses `//go:build gateway || gateway.discord`, adding the Discord code to `start.go` requires updating the build constraint on that file to include `|| gateway.discord` as well. The cleanest approach is to split `start.go` per-adapter and give each its own constraint file, then have a `start_base.go` (tagged `gateway || gateway.telegram || gateway.discord`) that defines the `Start` function skeleton.
-
-For a simpler one-adapter project, a single `start.go` with `//go:build gateway || gateway.telegram` is sufficient.
+The stub (`//go:build !(gateway || gateway.discord)`) sets `DiscordAvailable = false` and returns an error naming the tag. Give the adapter a session map file of its own: two `sessionstore.Store` instances rewriting one file would undo each other's writes.
 
 ### 3. Implement acp.UpdateSender
 
@@ -679,11 +786,11 @@ Follow the existing pattern:
 - `external/gateway/discord/*_test.go` → same constraint
 - Stub (if needed) → `//go:build !(gateway || gateway.discord)`
 
-Update the `start.go` / `start_stub.go` constraint to include the new tag.
+Add the tag to the constraint of the shared files - `gateway.go`, `hub.go`, `access`, `sessionstore`, `proxyutil` - and to `TEST_TAG_SETS` in the `Makefile`.
 
-### 5. Wire into hub.Start()
+### 5. Register the subsystem in foxxycode serve
 
-`hub.Start()` accepts any `[]gateway.Adapter`. No changes to Hub itself are needed — just `append` your adapter before calling `hub.Start(ctx)`.
+Add a `serve.Kind` for the bot in `internal/serve/subsystem.go` and a descriptor in `subsystems()` of `cmd/foxxycode/serve.go`: its `ConfigKey`, the `BuildTag`, `Available: gateway.DiscordAvailable`, `NeedsSessions: true`, a `Fingerprint` over every setting a rebuilt bot would read differently, and `Run` calling `gateway.ServeDiscord`. A bot that is a subsystem of its own is rebuilt alone when its settings change, and is refused by name when it is enabled in a binary without its tag. Add a line to the banner (`printServeBanner`) and a probe of the token to `internal/dryrun`.
 
 ---
 
@@ -724,6 +831,32 @@ If a session is deleted from the browser, the chat's mapping in
 bundle and starts a fresh transcript under it. The conversation resets, which
 is what deleting it meant.
 
+## Mini App
+
+The bot can open the web UI as its [Mini App](https://core.telegram.org/bots/webapps): a tap on the menu button beside the message field, or on the button `/app` answers with, opens the web UI inside Telegram, on the chat's own conversation. That conversation is the session the browser shows ([above](#the-same-session-in-the-chat-and-in-the-browser)), so the chat and the Mini App are two views of it. What the web UI does inside Telegram is described under *Telegram Mini App* on the [web UI page](web-ui.md).
+
+Telegram opens a Mini App from the person's phone, over https only, so the web UI has to be reachable there:
+
+1. Publish `foxxycode serve` behind a TLS proxy (Caddy, nginx, a tunnel) under a public address such as `https://foxxycode.example.com/`, and keep `httpserver.host` on loopback behind it.
+2. Turn sign-in on with `foxxycode serve set-password`, or `FOXXYCODE_HTTP_USER` and `FOXXYCODE_HTTP_PASSWORD`. The menu button is shown to everybody who opens a private chat with the bot, whatever `default_access` says, so the bot does not advertise a web UI that asks for nothing: with no sign-in and no token it leaves the menu button alone, `/app` says what is missing, and `foxxycode serve --dry-run` warns. `httpserver.allow_insecure: true` tells it you publish the web UI open on purpose.
+3. Name the address:
+
+```yaml
+gateways:
+  telegram:
+    mini_app:
+      url: https://foxxycode.example.com/
+      menu_button: true     # the default
+```
+
+Only the bot's admins (`gateways.telegram.admins`) open the web UI from the chat. The Mini App signs an admin in by its launch data, with no password: Telegram signs it with the bot's token, the server checks the signature, takes each launch once and at most an hour old, and opens a session of its own (`POST /foxxycode/auth/telegram`) that also works behind a token-only gate and ends when the token changes or the person stops being an admin. Anybody else who taps the menu button sees *Only the bot's admins can open FoxxyCode from Telegram.* above the ordinary sign-in form (or alone, when the server has no form), and `/app` answers them the same way. The web UI is the whole agent; the chat is what everybody else gets.
+
+On every start the bot then points its menu button at `url`, labelled **FoxxyCode**, and adds `/app` to its command list. `/app` answers with **Open in FoxxyCode**: in a private chat a button that opens the chat's conversation as a Mini App (`url?session=<id>`), in a group an ordinary link to the same address, since Telegram allows Mini App buttons in private chats only. Before the chat has a conversation, the button opens the start screen.
+
+The bot borrows the menu button from @BotFather and gives it back. The first time, it keeps the button it replaces in `gateway_sessions.json`, and when Telegram does not say which button that is, it leaves the menu button alone until the next start. When you set `menu_button: false`, empty `url` or the web UI stops asking for sign-in, it puts that button back, as long as the button still opens the address the bot set. A button of yours that opens the same address as the bot's comes back too, unless the web UI stopped asking for sign-in: then the chat shows the commands. A button you changed in @BotFather in the meantime stays as you left it. The bot settles the button when it starts, so turning the bot off (`gateways.telegram.enable: false`) leaves the button opening the web UI: to take it back, set `menu_button: false` and start the bot once. Without `url` the bot never touches the menu button, so a Mini App you wired in @BotFather by hand keeps working: the web UI adapts to Telegram whoever opened it.
+
+`foxxycode serve --dry-run` asks `url` for the web UI and says when the bot will hold it back. Telegram Web (web.telegram.org) runs a Mini App in a frame of another site, where the browser drops the sign-in cookie; the sign-in screen then says so and links to FoxxyCode in a tab of its own. To try all of this with no Telegram and no phone, open the Mini App from the offline stand ([Debugging against a fake Bot API](#debugging-against-a-fake-bot-api)).
+
 ## Woken turns land in the chat
 
 The agent in a chat can start a long command or a subagent in the background
@@ -750,6 +883,27 @@ bot's: it runs in the web UI's relay, or with no surface at all through the
 manager, and the chat hears nothing of it. The bot takes a woken turn only
 while it is connected; a woken turn that finds the chat's own turn still
 running waits for it, as it does on every surface.
+
+## Pictures the agent looked at
+
+When the chat's agent reads an image file and the session's model reads images
+(`models[].multimodal: true`), the bot sends that picture into the chat as a
+photo, captioned with the file's name, as soon as the `read` finishes
+([Images](../features/images.md)). The person sees what the agent looked at
+before the answer comes, in private chats and groups alike. The photo is the
+copy FoxxyCode kept with the session, so it is the picture the model was shown
+even when the workspace file changed since. Without Rich Messages the live
+message the answer grows in was sent before the call ran, so the bot drops
+it once a photo is posted and the answer comes below the photo as a new
+reply to the question; the old message is deleted when Telegram allows it.
+
+A picture Telegram refuses as a photo - a side too long, a shape too narrow,
+photos not allowed in the chat - goes as a document instead; a rate limit, a
+failure on the way or a refusal about the chat itself is not retried as a
+document. Only the chat's own session sends
+pictures: what a subagent reads stays in its session, and the web UI shows it
+there. A model without `multimodal` is refused the picture, so nothing is sent
+and the `read` reports why.
 
 ## Session lifecycle
 
@@ -815,8 +969,10 @@ Next message → runs in the resumed session
 The session the chat came from stays loaded. `/resume` is a switch, not an
 ending - the chat may come straight back - while `/clear` says a conversation
 is over, and dropping it from memory belongs there. A tap on a keyboard that
-outlived its session - deleted from the web UI since the list was shown - is
-answered with an alert and binds nothing.
+outlived its session - deleted from the web UI since the list was shown -
+binds nothing and is answered in the chat, as a reply to the keyboard. It is
+not an alert: the bot acknowledges every tap as it arrives, and Telegram takes
+one answer per tap.
 
 ---
 
@@ -826,5 +982,6 @@ answered with an alert and binds nothing.
 - **Permissions** — the gateway auto-approves the chat agent's own tool permission requests so it can work unattended. Restrict `tools.command_allowlist` in `config.yaml` if you want to limit which shell commands the agent can run. A subagent whose definition narrowed its permission mode below `bypass` is not waved through: the bot asks in the chat with **Allow** / **Reject** buttons naming the subagent - during the turn, and after it ended for a background subagent - and only the person whose session asked can answer (in a group with individual sessions another member's tap is ignored and leaves the owner's buttons available). The message reads *Allowed*, *Denied* or *No longer waiting* once it settles.
 - **Access control** — set `default_access: "admins"` for bots that should only respond to a specific set of users. Open bots (`default_access: "all"`) will respond to any Telegram user who can write to the chat.
 - **Admin-isolated groups** — when a group uses `isolation: admin`, only configured admins may use its inline keyboards, including `/resume`, even if `default_access: "all"` lets other members message the bot.
-- **`/resume` lists every session of the server** — the sessions started in a console, a browser or an IDE panel included, and a permitted user can continue any of them from the chat, which puts their transcripts in front of the model. With the defaults - every permission auto-approved, an unrestricted shell - the bundles on disk were within a permitted user's reach already; with a narrowed tool set (`tools.command_allowlist`, `ask` mode) `/resume` is a new path to other people's conversations. Either way, keep `default_access` narrow on a bot that more than one person can write to.
-- **Network** — the gateway uses Telegram long-polling (not webhooks). No inbound port needs to be open.
+- **`/resume` lists every session of the server** — the sessions started in a console or a browser included, and a permitted user can continue any of them from the chat, which puts their transcripts in front of the model. With the defaults - every permission auto-approved, an unrestricted shell - the bundles on disk were within a permitted user's reach already; with a narrowed tool set (`tools.command_allowlist`, `ask` mode) `/resume` is a new path to other people's conversations. Either way, keep `default_access` narrow on a bot that more than one person can write to.
+- **Mini App** — the menu button is shown to everybody who opens a private chat with the bot, whatever `default_access` says, and a tap on it reaches the web UI's address. The bot therefore advertises the web UI only when it asks for a sign-in or a token, or when `httpserver.allow_insecure: true` says it is open on purpose. The web UI keeps the signed launch data (`initData`) out of its address and uses it only to sign in a user in `gateways.telegram.admins`; anybody else gets 403.
+- **Network** — the gateway uses Telegram long-polling (not webhooks). No inbound port needs to be open. A Mini App is the exception you choose: its `url` has to be reachable from the people who open it.

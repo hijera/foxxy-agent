@@ -10,6 +10,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/hijera/foxxycode-agent/internal/version"
 )
 
 // anthropicProvider implements Provider using the Anthropic API.
@@ -35,8 +36,11 @@ func (p *anthropicProvider) withTuning(in ProviderInput) *anthropicProvider {
 	return p
 }
 
-func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string) *anthropicProvider {
+func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string, userAgent string) *anthropicProvider {
 	opts := []option.RequestOption{option.WithMaxRetries(0), option.WithMiddleware(diagnosticMiddleware)}
+	if userAgent == "foxxycode" {
+		opts = append(opts, option.WithHeader("User-Agent", "Foxxycode/"+version.Get()))
+	}
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
 	}
@@ -97,7 +101,10 @@ func anthropicThinkingBudget(level string, maxTokens int) int64 {
 }
 
 func (p *anthropicProvider) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
-	system, msgs := p.splitMessages(messages)
+	system, msgs, err := p.splitMessages(messages)
+	if err != nil {
+		return nil, err
+	}
 	params := p.buildParams(system, msgs, tools)
 	resp, err := p.client.Messages.New(ctx, params)
 	if err != nil {
@@ -107,7 +114,10 @@ func (p *anthropicProvider) Complete(ctx context.Context, messages []Message, to
 }
 
 func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
-	system, msgs := p.splitMessages(messages)
+	system, msgs, err := p.splitMessages(messages)
+	if err != nil {
+		return nil, err
+	}
 	params := p.buildParams(system, msgs, tools)
 
 	stream := p.client.Messages.NewStreaming(ctx, params)
@@ -117,6 +127,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	var toolCalls []ToolCall
 	var stopReason string
 	var inputTokens, outputTokens, cachedInputTokens int
+	var uncachedInput, cacheCreation, cacheRead int64
 	var thinkingBuf strings.Builder
 	var thinkingSig string
 
@@ -127,11 +138,15 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		input string
 	}
 	toolUseMap := make(map[int64]*toolUseAccum)
+	// toolUseOrder keeps the content-block indexes of the tool_use blocks in
+	// the order they started. The indexes are block positions in the message,
+	// so a text block before a tool call makes the call's index 1, not 0.
+	var toolUseOrder []int64
 
 	finalizeAnthropicToolUses := func() []ToolCall {
 		var out []ToolCall
-		for i := int64(0); i < int64(len(toolUseMap)); i++ {
-			acc, ok := toolUseMap[i]
+		for _, idx := range toolUseOrder {
+			acc, ok := toolUseMap[idx]
 			if !ok {
 				continue
 			}
@@ -173,6 +188,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				// this is the Anthropic twin of the openai tool-argument case.
 				if acc, ok := toolUseMap[e.Index]; ok {
 					acc.input += d.PartialJSON
+					// Argument fragments stay on emit: a retry after them would
+					// replay the fragments into the same progress state, doubling
+					// the counts. The announcement alone bypasses emit.
 					emit(StreamChunk{ToolCallDelta: &ToolCall{ID: acc.id, Name: acc.name, InputJSON: d.PartialJSON}})
 				}
 				progress()
@@ -181,23 +199,47 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		case anthropic.ContentBlockStartEvent:
 			cb := e.ContentBlock
 			if cb.Type == "tool_use" {
+				if _, seen := toolUseMap[e.Index]; !seen {
+					toolUseOrder = append(toolUseOrder, e.Index)
+				}
 				toolUseMap[e.Index] = &toolUseAccum{
 					id:   cb.ID,
 					name: cb.Name,
 				}
-				emit(StreamChunk{ToolCallNamed: &ToolCall{ID: cb.ID, Name: cb.Name}})
+				// An announcement is a hint, not output: it goes to onChunk
+				// directly, as the openai path does, so a stream cut while the
+				// arguments are still arriving stays replayable.
+				onChunk(StreamChunk{ToolCallNamed: &ToolCall{ID: cb.ID, Name: cb.Name}})
 			}
 			progress()
 
 		case anthropic.MessageDeltaEvent:
 			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
 			outputTokens = int(e.Usage.OutputTokens)
+			// A final delta normally carries only output usage. Anthropic may
+			// also replace the input counters after a model fallback mid-stream.
+			if anthropicDeltaReportsInput(e.Usage) {
+				if e.Usage.JSON.InputTokens.Valid() {
+					uncachedInput = e.Usage.InputTokens
+				}
+				if e.Usage.JSON.CacheCreationInputTokens.Valid() {
+					cacheCreation = e.Usage.CacheCreationInputTokens
+				}
+				if e.Usage.JSON.CacheReadInputTokens.Valid() {
+					cacheRead = e.Usage.CacheReadInputTokens
+				}
+				inputTokens = anthropicTotalInputTokens(uncachedInput, cacheCreation, cacheRead)
+				cachedInputTokens = int(cacheRead)
+			}
 			progress()
 
 		case anthropic.MessageStartEvent:
-			inputTokens = int(e.Message.Usage.InputTokens)
+			uncachedInput = e.Message.Usage.InputTokens
+			cacheCreation = e.Message.Usage.CacheCreationInputTokens
+			cacheRead = e.Message.Usage.CacheReadInputTokens
+			inputTokens = anthropicTotalInputTokens(uncachedInput, cacheCreation, cacheRead)
+			cachedInputTokens = int(cacheRead)
 			progress()
-			cachedInputTokens = int(e.Message.Usage.CacheReadInputTokens)
 		}
 	}
 
@@ -225,9 +267,47 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				}, fmt.Errorf("anthropic stream: %w", err)
 			}
 		}
+		// The SDK decodes every framed event with json.Unmarshal, so an event
+		// whose JSON stops short surfaces here as a syntax error at the end
+		// of its input: a cut inside the event (issue #384), held to the
+		// truncation contract of the branch below - the delivered text and
+		// thinking and whole tool calls next to the error, with unfinished
+		// tool_use blocks excluded and the decoder's error kept as the cause.
+		// With nothing delivered the truncation error goes back alone, unlike the stall
+		// branch, whose transport wrapper carries the guard's own error: here
+		// the decoder's error is the more specific cause.
+		if trunc := streamDecodeTruncation(err, emitted, 0); trunc != nil {
+			truncErr := fmt.Errorf("anthropic stream: %w", trunc)
+			whole := WholeToolCalls(finalizeAnthropicToolUses())
+			if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(thinkingBuf.String()) != "" || len(whole) > 0 {
+				return &Response{
+					Content:            fullContent,
+					Reasoning:          thinkingBuf.String(),
+					ReasoningSignature: thinkingSig,
+					ToolCalls:          whole,
+					InputTokens:        inputTokens,
+					OutputTokens:       outputTokens,
+					CachedInputTokens:  cachedInputTokens,
+				}, truncErr
+			}
+			return nil, truncErr
+		}
 		// Same transport wrapper as the openai path: the emitted flag lets
 		// classification retry status-less failures only while nothing was
 		// delivered. HTTP errors keep their status reachable through Unwrap.
+		// The whole tool calls survive it like the truncation below; content
+		// alone stays out.
+		if whole := WholeToolCalls(finalizeAnthropicToolUses()); len(whole) > 0 {
+			return &Response{
+				Content:            fullContent,
+				Reasoning:          thinkingBuf.String(),
+				ReasoningSignature: thinkingSig,
+				ToolCalls:          whole,
+				InputTokens:        inputTokens,
+				OutputTokens:       outputTokens,
+				CachedInputTokens:  cachedInputTokens,
+			}, fmt.Errorf("anthropic stream: %w", &streamTransportError{cause: err, emitted: emitted})
+		}
 		return nil, fmt.Errorf("anthropic stream: %w", &streamTransportError{cause: err, emitted: emitted})
 	}
 
@@ -235,14 +315,17 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		// The stream ended without a stop_reason-bearing message_delta: the
 		// terminal event never arrived and the response was cut
 		// mid-generation. Mirror the openai path: keep the delivered text
-		// and reasoning next to the truncation error, and drop unfinished
-		// tool_use blocks, whose input JSON may be cut mid-way.
+		// and reasoning next to the truncation error, and the tool_use blocks
+		// whose input arrived whole - fork(cut-keeps-complete-calls); a block
+		// cut mid-JSON does not run.
 		truncErr := fmt.Errorf("anthropic stream: %w", &streamTruncatedError{emitted: emitted})
-		if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(thinkingBuf.String()) != "" {
+		whole := WholeToolCalls(finalizeAnthropicToolUses())
+		if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(thinkingBuf.String()) != "" || len(whole) > 0 {
 			return &Response{
 				Content:            fullContent,
 				Reasoning:          thinkingBuf.String(),
 				ReasoningSignature: thinkingSig,
+				ToolCalls:          whole,
 				InputTokens:        inputTokens,
 				OutputTokens:       outputTokens,
 				CachedInputTokens:  cachedInputTokens,
@@ -270,9 +353,10 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 }
 
 // splitMessages extracts the system message and converts messages to Anthropic format.
-func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthropic.MessageParam) {
+func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthropic.MessageParam, error) {
 	var system string
 	var result []anthropic.MessageParam
+	var skippedTrailingAssistant bool
 
 	for _, m := range messages {
 		if m.Role == RoleSystem {
@@ -282,23 +366,8 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 
 		switch m.Role {
 		case RoleUser:
-			if len(m.ImageParts) > 0 {
-				var blocks []anthropic.ContentBlockParamUnion
-				if m.Content != "" {
-					blocks = append(blocks, anthropic.NewTextBlock(m.Content))
-				}
-				for _, ip := range m.ImageParts {
-					if mediaType, b64, ok := splitImageDataURL(ip.DataURL); ok {
-						blocks = append(blocks, anthropic.NewImageBlockBase64(mediaType, b64))
-					}
-				}
-				if len(blocks) == 0 {
-					blocks = append(blocks, anthropic.NewTextBlock(m.Content))
-				}
-				result = append(result, anthropic.NewUserMessage(blocks...))
-			} else {
-				result = append(result, anthropic.NewUserMessage(anthropic.NewTextBlock(m.Content)))
-			}
+			result = append(result, anthropic.NewUserMessage(anthropicUserBlocks(m)...))
+			skippedTrailingAssistant = false
 
 		case RoleAssistant:
 			var blocks []anthropic.ContentBlockParamUnion
@@ -308,7 +377,7 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 			if p.thinkingEnabled() && m.ReasoningSignature != "" && m.Reasoning != "" {
 				blocks = append(blocks, anthropic.NewThinkingBlock(m.ReasoningSignature, m.Reasoning))
 			}
-			if m.Content != "" {
+			if strings.TrimSpace(m.Content) != "" {
 				blocks = append(blocks, anthropic.NewTextBlock(m.Content))
 			}
 			for _, tc := range m.ToolCalls {
@@ -317,18 +386,54 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 				blocks = append(blocks, anthropic.NewToolUseBlock(tc.ID, inputMap, tc.Name))
 			}
 			if len(blocks) == 0 {
-				blocks = append(blocks, anthropic.NewTextBlock(m.Content))
+				// Nothing in this assistant turn can be replayed. In particular,
+				// a signature without thinking text cannot form a valid block.
+				skippedTrailingAssistant = true
+				continue
 			}
 			result = append(result, anthropic.NewAssistantMessage(blocks...))
+			skippedTrailingAssistant = false
 
 		case RoleTool:
+			if skippedTrailingAssistant {
+				return "", nil, fmt.Errorf("anthropic: tool result follows an assistant turn with no replayable content")
+			}
 			result = append(result, anthropic.NewUserMessage(
 				anthropic.NewToolResultBlock(m.ToolCallID, m.Content, false),
 			))
+			skippedTrailingAssistant = false
 		}
 	}
 
-	return system, result
+	if skippedTrailingAssistant {
+		return "", nil, fmt.Errorf("anthropic: final assistant turn has no replayable content")
+	}
+	return system, result, nil
+}
+
+// anthropicUserBlocks is a user message as the Messages API takes it: the
+// text, with every attached file that is not a picture appended as a labelled
+// block the way the other providers carry it, then the pictures as image
+// blocks - base64 data from a data URL, an https address as it is. A message
+// of pictures alone sends no empty text block, which the API refuses.
+func anthropicUserBlocks(m Message) []anthropic.ContentBlockParamUnion {
+	text := m.Content
+	var images []anthropic.ContentBlockParamUnion
+	for _, ip := range m.ImageParts {
+		kind, mime, payload := sortAttachment(ip)
+		switch {
+		case kind == attachedPicture && payload != "":
+			images = append(images, anthropic.NewImageBlockBase64(mime, payload))
+		case kind == attachedPicture:
+			images = append(images, anthropic.NewImageBlock(anthropic.URLImageSourceParam{URL: ip.DataURL}))
+		default:
+			text += attachmentText(ip, kind, mime)
+		}
+	}
+	if text == "" && len(images) > 0 {
+		return images
+	}
+	return append([]anthropic.ContentBlockParamUnion{anthropic.NewTextBlock(text)}, images...)
 }
 
 func (p *anthropicProvider) buildParams(system string, messages []anthropic.MessageParam, tools []ToolDefinition) anthropic.MessageNewParams {
@@ -395,8 +500,9 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 
 func (p *anthropicProvider) parseResponse(resp anthropic.Message) (*Response, error) {
 	r := &Response{
-		StopReason:        mapAnthropicStopReason(string(resp.StopReason)),
-		InputTokens:       int(resp.Usage.InputTokens),
+		StopReason: mapAnthropicStopReason(string(resp.StopReason)),
+		InputTokens: anthropicTotalInputTokens(resp.Usage.InputTokens,
+			resp.Usage.CacheCreationInputTokens, resp.Usage.CacheReadInputTokens),
 		OutputTokens:      int(resp.Usage.OutputTokens),
 		CachedInputTokens: int(resp.Usage.CacheReadInputTokens),
 	}
@@ -419,6 +525,31 @@ func (p *anthropicProvider) parseResponse(resp anthropic.Message) (*Response, er
 	}
 
 	return r, nil
+}
+
+// Anthropic reports uncached input, cache writes and cache reads separately.
+// Response.InputTokens includes all three, like OpenAI prompt_tokens does.
+func anthropicTotalInputTokens(input, cacheCreation, cacheRead int64) int {
+	return int(input + cacheCreation + cacheRead)
+}
+
+// anthropicDeltaReportsInput says whether a message_delta carries input
+// counters to take over. They are cumulative, so the ones present replace what
+// message_start said. A delta whose input counters add up to zero reports
+// nothing: no prompt has zero input, and an Anthropic-compatible gateway that
+// fills the fields with zeros must not erase the counts it sent at the start.
+func anthropicDeltaReportsInput(u anthropic.MessageDeltaUsage) bool {
+	var input int64
+	if u.JSON.InputTokens.Valid() {
+		input += u.InputTokens
+	}
+	if u.JSON.CacheCreationInputTokens.Valid() {
+		input += u.CacheCreationInputTokens
+	}
+	if u.JSON.CacheReadInputTokens.Valid() {
+		input += u.CacheReadInputTokens
+	}
+	return input > 0
 }
 
 func mapAnthropicStopReason(reason string) string {

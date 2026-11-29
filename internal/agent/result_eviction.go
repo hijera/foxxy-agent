@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
-	"github.com/hijera/foxxycode-agent/internal/session"
+	"github.com/hijera/foxxycode-agent/internal/svn"
 	"github.com/hijera/foxxycode-agent/internal/tools"
 )
 
@@ -82,30 +82,32 @@ func (a *Agent) evictionOptions() resultEvictionOptions {
 // again from the next step on because quarantined calls stop producing results.
 // One cache miss per quarantined loop is the price of not replaying the loop.
 func (a *Agent) prunedForLLM(msgs []llm.Message) []llm.Message {
-	return a.projectForLLM(msgs, a.evictionDue(msgs))
-}
-
-// prunedForSummary is the projection a compaction summarizes: the same as
-// prunedForLLM with the start_percent gate lifted. The gate exists to keep the
-// provider's cached prefix alive, and a compaction rewrites that prefix anyway,
-// so there is nothing to protect - while a read made stale by a later write, left
-// in the head, would be summarized as if it were still true.
-//
-// Upstream reaches the same result by accident: its gate reads
-// max_context_tokens and evicts whenever that is unset. Here the gate measures
-// against the resolved window (contextWindow), which is never unset, so the
-// summary path has to say what it wants.
-func (a *Agent) prunedForSummary(msgs []llm.Message) []llm.Message {
-	return a.projectForLLM(msgs, a.cfg.Compaction.ResultEviction.IsEnabled())
-}
-
-func (a *Agent) projectForLLM(msgs []llm.Message, evict bool) []llm.Message {
+	evict := a.evictionDue(msgs)
 	opt := a.evictionOptions()
 	out := dropUnansweredToolCalls(msgs)
 	if evict {
 		out = pruneToolResults(out, opt)
 	}
 	return collapseLoopDuplicates(out, a.loopQuarantineSnapshot(), opt.MinResultBytes)
+}
+
+// prunedForSummary is the projection a compaction summarizes: read/grep result
+// eviction with the start_percent gate lifted. The gate exists to keep the
+// provider's cached prefix alive, and a compaction rewrites that prefix anyway,
+// so there is nothing to protect - while a read made stale by a later write,
+// left in the head, would be summarized as if it were still true.
+//
+// fork(compaction-summary-gate): the summarizer head evicts whenever result
+// eviction is enabled; Coddy gates the same projection with start_percent.
+//
+// The compaction split is an index into the transcript, so this projection can
+// shorten a result but must preserve every row: the repairs that may drop rows
+// (dropUnansweredToolCalls, collapseLoopDuplicates) stay out of it.
+func (a *Agent) prunedForSummary(msgs []llm.Message) []llm.Message {
+	if !a.cfg.Compaction.ResultEviction.IsEnabled() {
+		return msgs
+	}
+	return pruneToolResults(msgs, a.evictionOptions())
 }
 
 // dropUnansweredToolCalls removes announced tool calls that never got a result.
@@ -177,6 +179,11 @@ func dropUnansweredToolCalls(msgs []llm.Message) []llm.Message {
 // within a session: pruning cannot push the estimate back under the mark and
 // start the projection flapping between two shapes.
 func (a *Agent) evictionDue(msgs []llm.Message) bool {
+	window, _ := a.contextWindow()
+	return a.evictionDueForWindow(msgs, window)
+}
+
+func (a *Agent) evictionDueForWindow(msgs []llm.Message, window int) bool {
 	re := &a.cfg.Compaction.ResultEviction
 	if !re.IsEnabled() {
 		return false
@@ -185,7 +192,6 @@ func (a *Agent) evictionDue(msgs []llm.Message) bool {
 	if start <= 0 {
 		return true
 	}
-	window, _ := a.contextWindow()
 	if window <= 0 {
 		// Nothing to measure against: keep the projection that protects the
 		// window, since overflowing it is the worse failure.
@@ -200,7 +206,7 @@ func (a *Agent) evictionDue(msgs []llm.Message) bool {
 			overhead = b.EstimatedTotal - b.Conversation
 		}
 	}
-	total := overhead + session.EstimateTokens(conversationText(msgs))
+	total := overhead + conversationTokens(msgs, a.modelReadsImages())
 	return total*100 >= start*window
 }
 
@@ -289,8 +295,9 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 			}
 		}
 		// Skip tiny results: not worth a placeholder, and they do not consume the
-		// working-window budget.
-		if len(m.Content) <= opt.MinResultBytes {
+		// working-window budget. A picture a read showed counts with its bytes:
+		// its text is one line, and the picture is what fills the context.
+		if resultBytes(m) <= opt.MinResultBytes {
 			continue
 		}
 		switch call.Name {
@@ -321,6 +328,8 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 			cloned = true
 		}
 		out[msgIdx].Content = placeholder
+		// A collapsed read no longer shows the model its picture either.
+		out[msgIdx].ImageParts = nil
 	}
 
 	for _, r := range reads {
@@ -357,6 +366,16 @@ func pruneToolResults(history []llm.Message, opt resultEvictionOptions) []llm.Me
 	}
 
 	return out
+}
+
+// resultBytes is what a tool result costs the request: its text plus the
+// pictures it carries.
+func resultBytes(m llm.Message) int {
+	n := len(m.Content)
+	for _, p := range m.ImageParts {
+		n += partBytes(p)
+	}
+	return n
 }
 
 func writeResultSucceeded(content string) bool {
@@ -476,8 +495,8 @@ func addKeepResultPin(msgIdx int, argsJSON, cwd string, readPins *[]evReadPin, g
 // writeTargets returns the absolute path(s) a filesystem write tool modifies.
 // Arg shapes mirror internal/permission WriteGrantKeys.
 func writeTargets(toolName, argsJSON, cwd string) []string {
-	if strings.HasPrefix(toolName, "svn_") {
-		return svnWriteTargets(toolName, argsJSON, cwd)
+	if paths, handled := svn.WriteTargets(toolName, argsJSON, cwd); handled {
+		return paths
 	}
 	switch toolName {
 	case "mv":
@@ -507,42 +526,6 @@ func writeTargets(toolName, argsJSON, cwd string) []string {
 			return nil
 		}
 		return []string{absPath(a.Path, cwd)}
-	}
-}
-
-// svnWriteTargets returns what a successful Subversion mutation invalidates.
-//
-// Only tools that rewrite working-copy content make an earlier read stale.
-// svn_add merely schedules a path and svn_commit only ships what is already on
-// disk, so treating those as writes would collapse the entire read history at
-// the very end of a task, when the model most needs it. The rest do rewrite
-// files, so they invalidate their target paths - or the whole workspace when the
-// call names none, which for update/revert/resolve means "everything", and for
-// switch/merge/checkout is the only safe answer since they can replace an
-// arbitrary subtree.
-func svnWriteTargets(toolName, argsJSON, cwd string) []string {
-	switch toolName {
-	case "svn_add", "svn_commit":
-		return nil
-	case "svn_update", "svn_revert", "svn_resolve":
-		var a struct {
-			Paths []string `json:"paths"`
-		}
-		if json.Unmarshal([]byte(argsJSON), &a) != nil {
-			return []string{absPath(cwd, cwd)}
-		}
-		var out []string
-		for _, p := range a.Paths {
-			if strings.TrimSpace(p) != "" {
-				out = append(out, absPath(p, cwd))
-			}
-		}
-		if len(out) == 0 {
-			return []string{absPath(cwd, cwd)}
-		}
-		return out
-	default:
-		return []string{absPath(cwd, cwd)}
 	}
 }
 

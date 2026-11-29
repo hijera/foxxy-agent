@@ -38,6 +38,7 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 	llmStreamIdleTimeoutMS := AgentDefaultLLMStreamIdleTimeoutMS
 	llmContinue := true
 	llmContinueMax := AgentDefaultLLMContinueMax
+	llmContinueBackgroundMax := AgentDefaultLLMContinueBackgroundMax
 	llmContinueRetryAfterMaxMS := AgentDefaultLLMContinueRetryAfterMaxMS
 	llmStallRetry := true
 	llmStallRetryMaxWaitMS := AgentDefaultLLMStallRetryMaxWaitMS
@@ -54,27 +55,29 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			},
 		},
 		Agent: AgentJSON{
-			Model:                      "openai/gpt-5.6-terra",
-			MaxTurns:                   AgentDefaultMaxTurns,
-			LLMRetryMax:                &llmRetryMax,
-			LLMRetryBaseMS:             AgentDefaultLLMRetryBaseMS,
-			LLMFirstTokenTimeoutMS:     &llmFirstTokenTimeoutMS,
-			LLMStreamIdleTimeoutMS:     &llmStreamIdleTimeoutMS,
-			LLMStallRetry:              &llmStallRetry,
-			LLMStallRetryDelaysMS:      append([]int(nil), agentDefaultLLMStallRetryDelaysMS...),
-			LLMStallRetryMaxWaitMS:     &llmStallRetryMaxWaitMS,
-			LLMContinue:                &llmContinue,
-			LLMContinueMax:             &llmContinueMax,
-			LLMContinueStallDelaysMS:   append([]int(nil), agentDefaultLLMContinueStallDelaysMS...),
-			LLMContinueErrorDelaysMS:   append([]int(nil), agentDefaultLLMContinueErrorDelaysMS...),
-			LLMContinueRetryAfterMaxMS: &llmContinueRetryAfterMaxMS,
-			LoopGuard:                  &loopGuard,
-			LoopToolRepeatLimit:        &loopToolRepeatLimit,
-			LoopStreamRepeatCycles:     &loopStreamRepeatCycles,
-			LoopToolCycleRepeats:       &loopToolCycleRepeats,
-			LoopStuckAction:            AgentDefaultLoopStuckAction,
-			LoopNudgeMax:               &loopNudgeMax,
-			WaitForLimitResetMaxMS:     &waitForLimitResetMaxMS,
+			Model:                         "openai/gpt-5.6-terra",
+			MaxTurns:                      intPtr(AgentDefaultMaxTurns),
+			LLMRetryMax:                   &llmRetryMax,
+			LLMRetryBaseMS:                AgentDefaultLLMRetryBaseMS,
+			LLMFirstTokenTimeoutMS:        &llmFirstTokenTimeoutMS,
+			LLMStreamIdleTimeoutMS:        &llmStreamIdleTimeoutMS,
+			LLMStallRetry:                 &llmStallRetry,
+			LLMStallRetryDelaysMS:         append([]int(nil), agentDefaultLLMStallRetryDelaysMS...),
+			LLMStallRetryMaxWaitMS:        &llmStallRetryMaxWaitMS,
+			LLMContinue:                   &llmContinue,
+			LLMContinueMax:                &llmContinueMax,
+			LLMContinueBackgroundMax:      &llmContinueBackgroundMax,
+			LLMContinueBackgroundDelaysMS: append([]int(nil), agentDefaultLLMContinueBackgroundDelaysMS...),
+			LLMContinueStallDelaysMS:      append([]int(nil), agentDefaultLLMContinueStallDelaysMS...),
+			LLMContinueErrorDelaysMS:      append([]int(nil), agentDefaultLLMContinueErrorDelaysMS...),
+			LLMContinueRetryAfterMaxMS:    &llmContinueRetryAfterMaxMS,
+			LoopGuard:                     &loopGuard,
+			LoopToolRepeatLimit:           &loopToolRepeatLimit,
+			LoopStreamRepeatCycles:        &loopStreamRepeatCycles,
+			LoopToolCycleRepeats:          &loopToolCycleRepeats,
+			LoopStuckAction:               AgentDefaultLoopStuckAction,
+			LoopNudgeMax:                  &loopNudgeMax,
+			WaitForLimitResetMaxMS:        &waitForLimitResetMaxMS,
 		},
 		Autocomplete: AutocompleteJSON{
 			Enabled:        &autocompleteEnabled,
@@ -90,6 +93,14 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			MaxSuffixBytes: AutocompleteDefaultMaxSuffixBytes,
 			RelatedFiles:   &autocompleteRelatedFiles,
 		},
+		Supervisor: Supervisor{
+			StallSeconds:     intPtr(SupervisorDefaultStallSeconds),
+			MaxNudges:        intPtr(SupervisorDefaultMaxNudges),
+			MaxContinuations: intPtr(SupervisorDefaultMaxContinuations),
+			LoopRepeat:       intPtr(SupervisorDefaultLoopRepeat),
+			TokenBudget:      intPtr(0),
+			Verify:           boolPtr(true),
+		},
 		Prompts: PromptsJSON{
 			Dir:         "",
 			AgentPrompt: "agent.md",
@@ -97,20 +108,19 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			AskPrompt:   "ask.md",
 			PerProvider: &PerProviderPromptsJSON{Enabled: &perProviderEnabled},
 		},
+		// instructions.files only adds files after the AGENTS.md and
+		// DESIGN.md documents, which are read without being listed.
 		Instructions: InstructionsJSON{
 			Files: DefaultInstructionFiles(),
 		},
+		// skills.dirs only adds directories to the default folders
+		// (DefaultSkillDirs), which are read beside it and never written in.
 		Skills: SkillsJSON{
-			Dirs: []string{
-				"~/.agents/skills",
-				"${FOXXYCODE_HOME}/skills",
-				"${CWD}/.foxxycode/skills",
-			},
-			Sources:       []string{},
+			Dirs:          []string{},
+			ProjectTrust:  ProjectTrustAsk,
 			AutoDiscovery: &skillsAutoDiscovery,
 		},
-		MCPServers: []MCPServerJSON{},
-		MCP:        MCPJSON{ProjectTrust: ProjectTrustAsk},
+		MCP: MCPJSON{ProjectTrust: ProjectTrustAsk, IdleTimeoutSeconds: intPtr(MCPDefaultIdleTimeoutSeconds)},
 		Tools: ToolsJSON{
 			PermissionMode:   PermModeAsk,
 			CommandAllowlist: nil,
@@ -118,7 +128,7 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 		},
 		Subagents: SubagentsJSON{
 			Enabled:               &subagentsEnabled,
-			Dirs:                  DefaultSubagentDirs(),
+			Dirs:                  []string{},
 			ProjectTrust:          SubagentsProjectTrustAsk,
 			MaxConcurrent:         SubagentsDefaultMaxConcurrent,
 			MaxDepth:              &subagentsMaxDepth,
@@ -144,6 +154,7 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			PersistMaxTurns:  12,
 			CopilotMaxTokens: 4096,
 			MaxSearchHits:    8,
+			MaxNoteChars:     intPtr(MemoryDefaultMaxNoteChars),
 		},
 		Compaction: CompactionJSON{
 			Engine:           CompactionEngineCoddy,
@@ -151,7 +162,6 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			Model:            "",
 			ThresholdPercent: CompactionDefaultThresholdCoddy,
 			KeepRecentTurns:  &compactionKeepRecent,
-			MaxTokens:        CompactionDefaultMaxTokens,
 		},
 		Title: TitleJSON{
 			Enabled:   &titleEnabled,
@@ -168,10 +178,10 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 		},
 		Scheduler: SchedulerJSON{
 			Enabled:        false,
-			Dir:            "${FOXXYCODE_HOME}/scheduler",
 			MaxQueue:       10,
 			Timeout:        "30m",
 			RetainSessions: 5,
+			ProjectTrust:   ProjectTrustAsk,
 		},
 		Gateways: GatewaysJSON{
 			Telegram: TelegramGatewayJSON{
@@ -180,6 +190,13 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 				RichMessages:     true,
 				DefaultAccess:    string(AccessAll),
 				DefaultIsolation: string(IsolationIndividual),
+			},
+			Pachca: PachcaGatewayJSON{
+				Enabled:             false,
+				Token:               "${PACHCA_BOT_TOKEN}",
+				PollIntervalSeconds: PachcaPollIntervalDefault,
+				DefaultAccess:       string(AccessAll),
+				DefaultIsolation:    string(IsolationIndividual),
 			},
 		},
 		UI: UIJSON{SendMode: UISendModeEnter},

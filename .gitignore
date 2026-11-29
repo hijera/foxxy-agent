@@ -60,6 +60,7 @@ Thumbs.db
 /external/ui/styles.css
 /external/ui/app.js
 /external/ui/app.js.map
+/external/ui/chunks/
 .playwright-mcp/
 
 # Config backups written by foxxycode at startup (internal/config WriteBackup)
@@ -83,7 +84,10 @@ NeuralDeskApp/
 .zcode/plans/
 .zcode/sessions/
 
-UPSTREAM_SYNC.md	
+# Kimi Code machine-local workspace settings. The hook and its config fragment
+# under .kimi-code/ are shared and versioned.
+.kimi-code/local.toml
+
 codex-main/
 
 # Local Superpowers design work.

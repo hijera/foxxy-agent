@@ -50,10 +50,11 @@ type compactHTTPFeatureState struct {
 	// listing stands in for the provider's model listing (GET /models) when a
 	// scenario needs the provider to report a context window.
 	listing     *httptest.Server
+	cfg         *config.Config
+	runner      session.AgentRunner
 	mgr         *session.Manager
 	srv         *Server
 	sessionID   string
-	engine      string
 	maxContext  int
 	exchanges   int
 	status      int
@@ -66,6 +67,10 @@ type compactHTTPFeatureState struct {
 	eventsMu   sync.Mutex
 	turnEdges  []string
 	stopEvents func()
+	// efforts are the providers the summaries were asked of, as
+	// "<model>=<reasoning effort>".
+	effortsMu sync.Mutex
+	efforts   []string
 }
 
 func (s *compactHTTPFeatureState) reset() error {
@@ -76,7 +81,6 @@ func (s *compactHTTPFeatureState) reset() error {
 	}
 	s.root = root
 	s.sessionID = ""
-	s.engine = ""
 	s.maxContext = 0
 	s.exchanges = 0
 	s.status = 0
@@ -84,6 +88,9 @@ func (s *compactHTTPFeatureState) reset() error {
 	s.respText = ""
 	s.beforeUsed = 0
 	s.streamUsage = nil
+	s.effortsMu.Lock()
+	s.efforts = nil
+	s.effortsMu.Unlock()
 	return nil
 }
 
@@ -117,24 +124,13 @@ func (s *compactHTTPFeatureState) startServer() error {
 // startServerWithContextWindow boots the test server on the default compaction engine;
 // maxContextTokens > 0 arms auto-compaction against that model context window.
 func (s *compactHTTPFeatureState) startServerWithContextWindow(maxContextTokens int) error {
-	return s.startServerWithEngine("", maxContextTokens)
+	return s.startServerWithProvider(config.ProviderConfig{Name: "fake", Type: "openai", APIKey: "test"}, maxContextTokens)
 }
 
 // startServerWithProvider boots the test server with provider serving
 // fake/model. Completions always come from the canned provider; the row only
 // decides where the model listing is read from.
 func (s *compactHTTPFeatureState) startServerWithProvider(provider config.ProviderConfig, maxContextTokens int) error {
-	return s.bootServer("", provider, maxContextTokens)
-}
-
-// startServerWithEngine boots the test server with an explicit compaction engine so a scenario can
-// assert parity between the coddy and opencode implementations.
-func (s *compactHTTPFeatureState) startServerWithEngine(engine string, maxContextTokens int) error {
-	return s.bootServer(engine, config.ProviderConfig{Name: "fake", Type: "openai", APIKey: "test"}, maxContextTokens)
-}
-
-func (s *compactHTTPFeatureState) bootServer(engine string, provider config.ProviderConfig, maxContextTokens int) error {
-	s.engine = engine
 	s.maxContext = maxContextTokens
 	sessRoot := filepath.Join(s.root, "sessions")
 	if err := os.MkdirAll(sessRoot, 0o755); err != nil {
@@ -146,13 +142,15 @@ func (s *compactHTTPFeatureState) bootServer(engine string, provider config.Prov
 		Models: []config.ModelEntry{
 			{Model: "fake/model", MaxTokens: 100, Temperature: 0.2, MaxContextTokens: maxContextTokens},
 			// No session runs on it: a summary it wrote was asked for by name.
-			{Model: "fake/summarizer-qwen", MaxTokens: 100, MaxContextTokens: maxContextTokens},
+			{Model: "fake/summarizer-qwen", MaxTokens: 100, MaxContextTokens: maxContextTokens, ReasoningLevels: &[]string{"low", "high"}},
 		},
-		Agent:      config.Agent{Model: "fake/model"},
-		Compaction: config.CompactionConfig{Engine: engine},
+		Agent: config.Agent{Model: "fake/model"},
 	}
 	cfg.Compaction.ApplyDefaults()
-	fakeFactory := func(llm.ProviderInput) (llm.Provider, error) {
+	fakeFactory := func(in llm.ProviderInput) (llm.Provider, error) {
+		s.effortsMu.Lock()
+		s.efforts = append(s.efforts, in.Model+"="+in.ReasoningEffort)
+		s.effortsMu.Unlock()
 		return cannedSummaryProvider{}, nil
 	}
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
@@ -161,6 +159,8 @@ func (s *compactHTTPFeatureState) bootServer(engine string, provider config.Prov
 		return ag.Run(ctx, prompt)
 	}
 	store := &session.FileStore{Root: sessRoot}
+	s.cfg = cfg
+	s.runner = runner
 	s.mgr = session.NewManager(cfg, noopSender{}, runner, slog.Default(), s.root, store)
 	s.srv = New(cfg, s.mgr, slog.Default(), s.root)
 	s.srv.agentProviderFactory = fakeFactory
@@ -182,9 +182,7 @@ func (s *compactHTTPFeatureState) sessionWithExchanges(n int) error {
 		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf("question %d", i)})
 		st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: fmt.Sprintf("answer %d", i)})
 	}
-	// Seed a pre-compaction context estimate, both in memory and on disk, so a scenario can prove
-	// the reported usage actually shrank.
-	b := &session.ContextBreakdown{SystemPrompt: 100, Conversation: 10000}
+	b := &session.ContextBreakdown{SystemPrompt: 100, Conversation: 100000}
 	b.Sum()
 	s.beforeUsed = b.EstimatedTotal
 	st.SetLastContextBreakdown(b)
@@ -197,16 +195,9 @@ func (s *compactHTTPFeatureState) sessionWithExchanges(n int) error {
 	return nil
 }
 
-// sessionWithExchangesOnEngine boots a server pinned to one compaction engine with a tiny context
-// window, so a single regular prompt trips auto-compaction on either engine (the manual /compact
-// command is coddy-only).
-func (s *compactHTTPFeatureState) sessionWithExchangesOnEngine(n int, engine string) error {
-	switch engine {
-	case config.CompactionEngineCoddy, config.CompactionEngineOpenCode:
-	default:
-		return fmt.Errorf("unknown compaction engine %q", engine)
-	}
-	if err := s.startServerWithEngine(engine, 50); err != nil {
+// sessionWithSmallWindow lets a regular prompt trigger auto-compaction.
+func (s *compactHTTPFeatureState) sessionWithSmallWindow(n int) error {
+	if err := s.startServerWithContextWindow(50); err != nil {
 		return err
 	}
 	return s.sessionWithExchanges(n)
@@ -224,7 +215,7 @@ func (s *compactHTTPFeatureState) restartServer() error {
 		s.srv = nil
 	}
 	s.mgr = nil
-	return s.startServerWithEngine(s.engine, s.maxContext)
+	return s.startServerWithContextWindow(s.maxContext)
 }
 
 // sendCompactPrompt drives /compact over the streaming surface so the scenario sees the same
@@ -338,6 +329,23 @@ func (s *compactHTTPFeatureState) postCompactEndpoint() error {
 
 func (s *compactHTTPFeatureState) postCompactEndpointWithModel(model string) error {
 	return s.postCompactBody(fmt.Sprintf(`{"model":%q}`, model))
+}
+
+func (s *compactHTTPFeatureState) postCompactEndpointWithModelAndReasoning(model, reasoning string) error {
+	return s.postCompactBody(fmt.Sprintf(`{"model":%q,"reasoning":%q}`, model, reasoning))
+}
+
+// summaryWrittenAt checks that the summarizer was asked at the level: model is
+// the provider's own model name, as the provider input carries it.
+func (s *compactHTTPFeatureState) summaryWrittenAt(model, level string) error {
+	s.effortsMu.Lock()
+	defer s.effortsMu.Unlock()
+	for _, e := range s.efforts {
+		if e == model+"="+level {
+			return nil
+		}
+	}
+	return fmt.Errorf("provider inputs = %v, want %s at %q", s.efforts, model, level)
 }
 
 func (s *compactHTTPFeatureState) promptResponseNamesSummarizer(model string) error {
@@ -489,22 +497,6 @@ func compactHTTPSummaryText(msgs []llm.Message) string {
 	return b.String()
 }
 
-// llmWindowForEngine mirrors the agent's buildMessages dispatch: the coddy engine replays from the
-// last summary row onward, the opencode engine keeps everything not flagged Compacted.
-func (s *compactHTTPFeatureState) llmWindowForEngine(history []llm.Message) []llm.Message {
-	if !strings.EqualFold(s.engine, config.CompactionEngineOpenCode) {
-		return session.MessagesForLLM(history)
-	}
-	out := make([]llm.Message, 0, len(history))
-	for _, m := range history {
-		if m.Compacted {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
 func (s *compactHTTPFeatureState) fetchSessionStats() (*session.SessionStats, error) {
 	req, err := http.NewRequest(http.MethodGet, s.ts.URL+"/foxxycode/sessions/"+s.sessionID+"/stats", nil)
 	if err != nil {
@@ -543,12 +535,12 @@ func (s *compactHTTPFeatureState) statsMatchCompactedContext() error {
 	if st == nil {
 		return fmt.Errorf("session %q not registered", s.sessionID)
 	}
-	window := s.llmWindowForEngine(st.GetMessages())
-	wantConversation := session.EstimateTokens(compactHTTPConversationText(window))
+	window := session.MessagesForLLM(st.GetMessages())
+	wantConversation := session.EstimateContextTokens(compactHTTPConversationText(window))
 	if b.Conversation != wantConversation {
 		return fmt.Errorf("HTTP conversation tokens = %d, want %d", b.Conversation, wantConversation)
 	}
-	wantSummary := session.EstimateTokens(compactHTTPSummaryText(window))
+	wantSummary := session.EstimateContextTokens(compactHTTPSummaryText(window))
 	if b.Summary != wantSummary {
 		return fmt.Errorf("HTTP summary tokens = %d, want %d", b.Summary, wantSummary)
 	}
@@ -565,7 +557,7 @@ func (s *compactHTTPFeatureState) slashCatalogOffersCompact() error {
 		return err
 	}
 	if !strings.Contains(raw, `"name":"compact"`) {
-		return fmt.Errorf("the %q engine does not advertise /compact: %s", s.engine, raw)
+		return fmt.Errorf("the command catalog does not advertise /compact: %s", raw)
 	}
 	return nil
 }
@@ -671,10 +663,12 @@ func initializeCompactionHTTPScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the user sends "/compact" as a prompt$`, s.sendCompactPrompt)
 	sc.Step(`^the prompt response confirms the compaction$`, s.promptResponseConfirmsCompaction)
 	sc.Step(`^the client posts to the session compact endpoint$`, s.postCompactEndpoint)
-	sc.Step(`^the user sends "(/compact --model [^"]+)" as a prompt$`, s.sendPrompt)
+	sc.Step(`^the user sends "(/compact -[^"]+)" as a prompt$`, s.sendPrompt)
 	sc.Step(`^the prompt response names the summarizer "([^"]+)"$`, s.promptResponseNamesSummarizer)
 	sc.Step(`^the client posts to the session compact endpoint with the model "([^"]+)"$`, s.postCompactEndpointWithModel)
 	sc.Step(`^the compact response names the model "([^"]+)"$`, s.compactResponseNamesModel)
+	sc.Step(`^the client posts to the session compact endpoint with the model "([^"]+)" and the reasoning "([^"]+)"$`, s.postCompactEndpointWithModelAndReasoning)
+	sc.Step(`^the summary was written by "([^"]+)" at the reasoning level "([^"]+)"$`, s.summaryWrittenAt)
 	sc.Step(`^the compact request succeeds$`, s.compactRequestSucceeds)
 	sc.Step(`^the compact response reports the summary and message counts$`, s.compactResponseReportsSummaryAndCounts)
 	sc.Step(`^the session transcript contains a compaction summary row$`, s.transcriptHasSummaryRow)
@@ -687,7 +681,7 @@ func initializeCompactionHTTPScenario(sc *godog.ScenarioContext) {
 }
 
 // initializeCompactionRestoreScenario drives features/context_compaction_restore.feature: the
-// reported context usage must survive a reload on both compaction engines.
+// reported context usage must survive a server restart.
 func initializeCompactionRestoreScenario(sc *godog.ScenarioContext) {
 	s := &compactHTTPFeatureState{}
 	sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) {
@@ -698,7 +692,7 @@ func initializeCompactionRestoreScenario(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 
-	sc.Step(`^an HTTP session with (\d+) completed exchanges on the "([^"]*)" compaction engine$`, s.sessionWithExchangesOnEngine)
+	sc.Step(`^an HTTP session with (\d+) completed exchanges and a small context window$`, s.sessionWithSmallWindow)
 	sc.Step(`^the client posts to the session compact endpoint$`, s.postCompactEndpoint)
 	sc.Step(`^the compact request succeeds$`, s.compactRequestSucceeds)
 	sc.Step(`^the user sends a regular prompt$`, s.sendRegularPrompt)
@@ -740,4 +734,25 @@ func TestContextCompactionCommandFeature(t *testing.T) {
 	if suite.Run() != 0 {
 		t.Fatal("context compaction command feature suite failed")
 	}
+}
+
+func (s *compactHTTPFeatureState) reloadSessionFromDisk() error {
+	store := &session.FileStore{Root: filepath.Join(s.root, "sessions")}
+	mgr := session.NewManager(s.cfg, noopSender{}, s.runner, slog.Default(), s.root, store)
+	if _, err := mgr.HandleSessionLoad(context.Background(), acp.SessionLoadParams{SessionID: s.sessionID, CWD: s.root}); err != nil {
+		return fmt.Errorf("session reload from disk: %w", err)
+	}
+	st := mgr.SessionByID(s.sessionID)
+	if st == nil {
+		return fmt.Errorf("session %q not restored", s.sessionID)
+	}
+	b := st.GetLastContextBreakdown()
+	if b == nil {
+		return fmt.Errorf("restored session has no context breakdown")
+	}
+	if b.EstimatedTotal >= s.beforeUsed {
+		return fmt.Errorf("restored usage = %d, want less than %d", b.EstimatedTotal, s.beforeUsed)
+	}
+	s.mgr = mgr
+	return nil
 }

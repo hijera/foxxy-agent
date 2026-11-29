@@ -11,10 +11,11 @@ direction before applying patches.
 
 ## Establish the range
 
-Read `AGENTS.md`, `ports.yaml`, `UPSTREAM_SYNC.md` when present, and
-`.cursor/rules/upstream-divergences.mdc`. The journal can be local and ignored by
-Git. If it is absent, use the operator's explicit range and known port history;
-do not invent a synchronization checkpoint.
+Read `AGENTS.md`, `ports.yaml`, `UPSTREAM_SYNC.md` and
+`.cursor/rules/upstream-divergences.mdc`. The tracker holds the current checkpoint
+and standing registry; use `docs/plans/upstream-sync-history.md` only for historical
+context that the selected wave needs. If the tracker is absent, use the operator's
+explicit range and known port history; do not invent a synchronization checkpoint.
 
 Inspect `git status --short` and `git remote -v`. For an authorized sync, fetch
 the configured upstream explicitly. If adding a missing `upstream` remote, use
@@ -24,6 +25,8 @@ full SHA so the wave does not change while work is in progress.
 
 ```bash
 python scripts/upstream.py scan --from <upstream-base-sha> --to <target-sha>
+python scripts/upstream.py wave --from <upstream-base-sha> --to <target-sha>
+python scripts/upstream.py overlap --from <upstream-base-sha> --to <target-sha> --fork-base HEAD
 ```
 
 `scan` inventories candidates, including merge commits, and annotates them from
@@ -31,6 +34,13 @@ python scripts/upstream.py scan --from <upstream-base-sha> --to <target-sha>
 unported. Cross-check the journal and fork history, especially partial and out-of-order
 ports such as `deferred-351`. A merge's first-parent diff can overlap the branch
 commits listed with it. Choose coherent changes, not every patch in the report.
+
+For a range of many releases, plan with `wave` before selecting anything: it
+cuts the range into waves ending at release tag boundaries, with commit, file,
+divergence and unreviewed counts per wave and PR merges grouped with their
+commits. `overlap` reports the status of each changed path after branding
+normalization. Check `mode_only` entries for file mode changes and review
+binary, non-UTF-8 and special entries manually.
 
 The script maps product branding in paths and checks both upstream and fork
 paths for markers and registry sites. Inspect other renames and mapping
@@ -56,6 +66,13 @@ Review binary/non-UTF-8 payloads separately; their contents are not rebranded.
 After manual review, use `git apply --check <bundle>/adapted.patch` in the new
 worktree before applying selected changes. Adapted text patches cannot use
 `--3way` because their upstream blob IDs no longer describe the rebranded text.
+
+Prefer `preview` and `apply` over hand-applying hunks. `preview` runs the
+normalized three-way merge and reports conflicts as divergence candidates;
+`apply` writes only its clean dispositions into the working tree, never staging
+or committing, and skips paths with uncommitted edits. Structural and conflicted
+rows stay manual. After the mechanical step, run `rebrand-check` and the
+divergence guard tests before recording.
 
 Follow `.cursor/rules/workflow.mdc` and the scoped rules for touched files.
 Keep substantive project rules there; this skill does not supersede them.
@@ -87,6 +104,8 @@ Keep substantive project rules there; this skill does not supersede them.
 
 ```bash
 python scripts/upstream.py check --base <fork-base-sha>
+python scripts/upstream.py rebrand-check --base <fork-base-sha>
+python scripts/upstream.py verify --base <fork-base-sha> --run
 python scripts/upstream.py ledger-check
 go test ./internal/forkguard -count=1
 ```
@@ -96,6 +115,10 @@ untracked paths and recovers registry sites/markers from the base revision.
 Run the identified behavioral guards in their owning packages with appropriate
 build tags; a successful Go invocation that runs zero matching tests is not
 validation. Registry integrity alone does not prove behavior survived.
+`verify` builds exactly those guard commands and, with `--run`, executes them
+and reports `passed`/`failed`/`no_tests`/`unavailable` per command.
+`rebrand-check` is the mechanical gate for leftover upstream branding; it
+exits 1 on any finding outside the allowlisted compatibility values.
 
 Complete the applicable workflow checks: HTTP/OpenAPI, configuration schema,
 CLI packaging, UI rebuild/i18n/screenshots, documentation, Windows and build-tag
@@ -111,7 +134,12 @@ exist. For example, from the checkout containing the helper:
 
 ```bash
 python scripts/upstream.py --repo <fork-worktree> record --upstream-commit <source> --status adapted --fork-commit <result> --reason "Adapted to fork behavior" --dry-run
+python scripts/upstream.py --repo <fork-worktree> record --batch reviewed.json --dry-run
 ```
+
+`--batch` takes a JSON array of the same entries and records them in one atomic
+write; a large range should be recorded that way rather than one invocation per
+commit. The batch is all-or-nothing against the existing ledger.
 
 Remove `--dry-run` to write the existing ledger. Repeat `--fork-commit` for
 multiple commits, and `--remaining` for unfinished items. Updating a different
@@ -125,14 +153,22 @@ Partial/deferred entries require concrete remaining work. Completed and
 skipped entries have an empty remaining list. Update an existing record rather
 than adding a second entry for the same SHA. Validate with `ledger-check`.
 
-The ledger begins without migrated historical entries. Resolve and verify the
-journal's abbreviated SHAs before recording history. Schema validation alone
-does not verify that commits exist or that behavior was ported. Inspect the
-scan report's open backlog even outside the selected range; these entries are
-not automatically filtered by ancestry. Never silently close a deferred item
-when moving the range forward. Update the wave journal when appropriate and do
-not mark a whole release synchronized while unresolved parts remain. Pushing,
-publishing and merging follow the operator's requested scope.
+Resolve and verify abbreviated SHAs from the archived journal before recording
+historical decisions. Schema validation alone does not verify that commits exist
+or that behavior was ported. Inspect the scan report's open backlog, including
+entries outside the selected range. Keep deferred entries open until their
+remaining work is resolved.
+
+- For a full sync, account for every commit after the current checkpoint through
+  the target and resolve all remaining work in that range. Only then refresh the
+  full-sync fields in `UPSTREAM_SYNC.md`: checkpoint, previous checkpoint, fork
+  implementation and wave report reference.
+- For a selective or out-of-order port, record the per-commit decisions in
+  `ports.yaml` and update the selective ports section in `UPSTREAM_SYNC.md`.
+
+Append the wave narrative, validation log and follow-ups to
+`docs/plans/upstream-sync-history.md`. For a full sync, cite that section from the
+current-state table. Pushing, publishing and merging follow the operator's scope.
 
 For a requested port audit, use the repository's
 [upstream-review](../upstream-review/SKILL.md) skill to compare original upstream

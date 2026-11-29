@@ -276,6 +276,28 @@ func (t *turnStream) onFrame(f sseFrame) error {
 		if json.Unmarshal([]byte(f.data), &u) == nil {
 			t.h.mirrorSettings(t.sessionID, u.Settings)
 		}
+	case "session_goal":
+		// The goal changed during this turn: set, checked, continued. The
+		// events stream carries the same change, and the surface keeps the
+		// highest version; this copy is what a client without that stream
+		// (foxxycode acp --remote) hears.
+		var u acp.SessionGoalUpdate
+		if json.Unmarshal([]byte(f.data), &u) == nil {
+			u.SessionUpdate = acp.UpdateTypeSessionGoal
+			if u.SessionID == "" {
+				u.SessionID = t.sessionID
+			}
+			t.h.mirrorGoal(u.SessionID, u.Goal, u.Version)
+			_ = t.sender.SendSessionUpdate(t.sessionID, u)
+		}
+	case "goal_turn":
+		// The first frame of a turn the supervisor started: the row that
+		// stands for its instruction message.
+		var u acp.GoalTurnUpdate
+		if json.Unmarshal([]byte(f.data), &u) == nil {
+			u.SessionUpdate = acp.UpdateTypeGoalTurn
+			_ = t.sender.SendSessionUpdate(t.sessionID, u)
+		}
 	case "available_commands":
 		var u acp.AvailableCommandsUpdate
 		if json.Unmarshal([]byte(f.data), &u) == nil {
@@ -284,6 +306,15 @@ func (t *turnStream) onFrame(f sseFrame) error {
 	case "memory_run":
 		var u acp.MemoryRunUpdate
 		if json.Unmarshal([]byte(f.data), &u) == nil {
+			_ = t.sender.SendSessionUpdate(t.sessionID, u)
+		}
+	case "user_message":
+		// A queued message the turn has just read, or a deferred one that
+		// starts a prompt of its own: the operator's message, where it
+		// entered the conversation.
+		var u acp.MessageChunkUpdate
+		if json.Unmarshal([]byte(f.data), &u) == nil && strings.TrimSpace(u.Content.Text) != "" {
+			u.SessionUpdate = acp.UpdateTypeUserMessageChunk
 			_ = t.sender.SendSessionUpdate(t.sessionID, u)
 		}
 	case "background_wake":
