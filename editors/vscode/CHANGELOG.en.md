@@ -8,7 +8,20 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-11-28
+## Unreleased — 2026-11-29
+
+**Session goals.**
+Send `/goal <description>` to start work. After each turn, a checking model reviews the result against the goal, and the agent keeps working while tasks remain and the budget allows. In Ask mode, commands that require approval wait for you to confirm. Reference a file with `@file` in the description or attach an image when setting or resuming the goal. The goal button above the composer shows the status and the latest check. Use it to pause, resume, edit, or clear the goal.
+
+Goal commands sent during a turn run once after it finishes. The budget tracks actual token use. With `/goal resume`, checker options can go before or after `resume`. The goal panel follows the composer when the layout shifts. Background work that can wake the session can extend the stall timer by one interval.
+
+**Reasoning level for context compaction.**
+Use `/compact --reasoning` to choose the model's reasoning level for the current compaction. You can combine it with `--model`.
+
+**Installing skills and plugins.**
+Install skill sources and marketplace plugins without a system Git installation or write access to the system temporary directory.
+
+## 0.3.58 — 2026-11-28
 
 **Browser actions and screenshots.** The agent can work with tabs, the keyboard, forms and dialogs. Screenshot settings let it keep the newest frame, replace older frames with descriptions, review a frame in a separate session or capture on demand. Each logical model has its own screenshot limit per request, and the browser selector shows the name of the chosen mode. New actions have localized names, the upload permission dialog lists every selected file, and waiting for a page state can be interrupted with Stop. If the provider rejects a request with too many images, the agent retries with fewer screenshots and continues. FoxxyCode can relaunch Chrome after a crash or open a temporary profile when the original profile is busy.
 
