@@ -47,11 +47,12 @@ in `ports.yaml`.
 
 ## Next sync
 
-Resolve a fixed target after fetching, then use the current full-sync checkpoint:
+Fetch upstream and pin the target SHA. Copy the SHA from the **Upstream checkpoint**
+row in the current-state table into `base` before running the commands below.
 
 ```bash
 git fetch upstream --prune
-base=f573a2bbb5ee15fa4f06361aa8232b500c2c289e
+base='<SHA from the Upstream checkpoint row>'
 target=$(git rev-parse upstream/main)
 python scripts/upstream.py scan --from "$base" --to "$target"
 python scripts/upstream.py wave --from "$base" --to "$target"
@@ -60,14 +61,18 @@ python scripts/upstream.py overlap --from "$base" --to "$target" --fork-base HEA
 
 1. Cross-check `unreviewed` candidates against the selective ports above and the fork
    history. Absence from `ports.yaml` means unreviewed, not necessarily unported.
-   `overlap` drops the files the fork already matches, so the review list holds only
-   what actually differs.
+   Use `scan` to account for commits and `overlap` to inspect the status of each
+   changed path after branding normalization. Check `mode_only` entries for file
+   mode changes even when they appear under **Already ported**. Review binary,
+   non-UTF-8 and special entries manually.
 2. Follow `.claude/skills/upstream-port/SKILL.md`. For every affected file, inspect
    `fork(...)` markers and the matching registry entry before taking an upstream hunk.
 3. Run the relevant behavioral guards and the required project gates. Record every
    reviewed upstream commit in `ports.yaml`, including skips and partial ports.
-4. Move the checkpoint above only when the whole selected range is accounted for and
-   no unresolved part remains. Add later out-of-order ports to the selective list.
+4. Advance the full-sync checkpoint once all commits after the current
+   checkpoint through the new target are accounted for and their remaining work
+   is resolved. Record selective and out-of-order work in the selective ports
+   section.
 5. Keep this file operational. Put long narratives, test logs and superseded reports in
    `docs/plans/upstream-sync-history.md` instead of growing this file with each wave.
 

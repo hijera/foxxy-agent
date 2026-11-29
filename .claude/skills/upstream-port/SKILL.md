@@ -38,8 +38,9 @@ commits listed with it. Choose coherent changes, not every patch in the report.
 For a range of many releases, plan with `wave` before selecting anything: it
 cuts the range into waves ending at release tag boundaries, with commit, file,
 divergence and unreviewed counts per wave and PR merges grouped with their
-commits. `overlap` then drops the files the fork already matches, so the review
-list is only what actually differs.
+commits. `overlap` reports the status of each changed path after branding
+normalization. Check `mode_only` entries for file mode changes and review
+binary, non-UTF-8 and special entries manually.
 
 The script maps product branding in paths and checks both upstream and fork
 paths for markers and registry sites. Inspect other renames and mapping
@@ -152,17 +153,22 @@ Partial/deferred entries require concrete remaining work. Completed and
 skipped entries have an empty remaining list. Update an existing record rather
 than adding a second entry for the same SHA. Validate with `ledger-check`.
 
-The ledger begins without migrated historical entries. Resolve and verify the
-journal's abbreviated SHAs before recording history. Schema validation alone
-does not verify that commits exist or that behavior was ported. Inspect the
-scan report's open backlog even outside the selected range; these entries are
-not automatically filtered by ancestry. Never silently close a deferred item
-when moving the range forward. Record the wave when it is settled: refresh the
-current-state table of `UPSTREAM_SYNC.md` (checkpoint, previous checkpoint, fork
-implementation, wave report reference) and append the narrative, validation log
-and follow-ups to `docs/plans/upstream-sync-history.md`, whose section the table
-cites. Do not mark a whole release synchronized while unresolved parts remain.
-Pushing, publishing and merging follow the operator's requested scope.
+Resolve and verify abbreviated SHAs from the archived journal before recording
+historical decisions. Schema validation alone does not verify that commits exist
+or that behavior was ported. Inspect the scan report's open backlog, including
+entries outside the selected range. Keep deferred entries open until their
+remaining work is resolved.
+
+- For a full sync, account for every commit after the current checkpoint through
+  the target and resolve all remaining work in that range. Only then refresh the
+  full-sync fields in `UPSTREAM_SYNC.md`: checkpoint, previous checkpoint, fork
+  implementation and wave report reference.
+- For a selective or out-of-order port, record the per-commit decisions in
+  `ports.yaml` and update the selective ports section in `UPSTREAM_SYNC.md`.
+
+Append the wave narrative, validation log and follow-ups to
+`docs/plans/upstream-sync-history.md`. For a full sync, cite that section from the
+current-state table. Pushing, publishing and merging follow the operator's scope.
 
 For a requested port audit, use the repository's
 [upstream-review](../upstream-review/SKILL.md) skill to compare original upstream
