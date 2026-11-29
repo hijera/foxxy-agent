@@ -50,7 +50,9 @@ type Message struct {
 	// Artifacts are downloadable session-owned files published by a completed
 	// share_file call. They are metadata only and never provider prompt content.
 	Artifacts []Artifact `json:"artifacts,omitempty"`
-	Reasoning string     `json:"reasoning,omitempty"`
+	// BrowserScreenshot marks a synthetic live message for screenshot budgeting.
+	BrowserScreenshot bool   `json:"-"`
+	Reasoning         string `json:"reasoning,omitempty"`
 	// ReasoningSignature is the provider signature for the reasoning block (Anthropic extended
 	// thinking). It is replayed unmodified with the exact Reasoning text on later requests when
 	// thinking is enabled and the turn has tool calls; otherwise the Anthropic API rejects it.
@@ -157,7 +159,9 @@ type Response struct {
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
-	// InputTokens and OutputTokens are for usage tracking.
+	// InputTokens and OutputTokens are for usage tracking. InputTokens is the
+	// whole prompt, like OpenAI prompt_tokens: a provider that reports cache
+	// reads and cache writes apart from the rest (Anthropic, Devin) adds them in.
 	InputTokens  int
 	OutputTokens int
 	// CachedInputTokens is the part of InputTokens the provider served from its

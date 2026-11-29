@@ -94,6 +94,7 @@ models:
     max_tokens: 8192
     temperature: 0.2
     multimodal: true              # model accepts image/file inputs; UI shows file attachment button; read shows it image files
+    # max_screenshots: 4           # per-request image budget for this model; 0 disables it
 
   # Reasoning models expose a reasoning-level selector in the composer.
   # Levels are auto-detected from the model id (gpt-5* -> minimal,low,medium,high;
@@ -504,18 +505,26 @@ tools:
 #     user: "pasha"
 #     password_hash: "$$argon2id$$v=19$$m=19456,t=2,p=1$$..."
 #     session_ttl_hours: 720   # 0 = the browser drops the cookie on close; the server still expires its record after 30 days
-#   public_docs: false      # keep /docs + /openapi.* open when auth is on
+#   public_docs: false      # when auth is on, keep /docs and /openapi.* reachable without a token
 #   stream_tickets_only: false  # SSE must use POST /foxxycode/stream-tickets instead of ?access_token=<auth token>
-#   allow_insecure: false   # silence the non-loopback-without-auth startup warning
+#   allow_insecure: false   # silence the warnings about a server without a credential: a non-loopback
+#                           # bind, and cors.allow_loopback or "*" (and their --dry-run findings)
+#   # CORS lets a browser UI on another origin call this API (needed when the UI points here as a
+#   # remote). Bearer auth still applies. allowed_origins accepts exact origins or a single "*";
+#   # allow_loopback admits every page served from the browser's own machine (localhost,
+#   # *.localhost, 127.0.0.0/8, [::1]) on any port - a laptop's own foxxycode serve, whatever its
+#   # port. Neither "*" nor allow_loopback is safe without a token or the sign-in form.
 #   cors:
 #     enable: false
+#     allow_loopback: false
 #     allowed_origins: ["http://localhost:12345"]
 #   # Remote foxxycode serve servers and swarm relays offered in the UI environment selector and
 #   # resolved by `foxxycode --remote <name>`. An entry may carry the token to present (usually a
 #   # ${ENV} reference): every browser that reads this config receives it, which is the choice
 #   # of whoever writes it here. Without one, the UI keeps the token in the browser per remote
-#   # and the console reads --remote-token or FOXXYCODE_REMOTE_TOKEN. A relay also has to list the
-#   # page's origin in its swarm.cors.allowed_origins.
+#   # and the console reads --remote-token or FOXXYCODE_REMOTE_TOKEN. A relay also has to admit the
+#   # page's origin in its swarm.cors: listed in allowed_origins, or allow_loopback for a page
+#   # served from the browser's own machine.
 #   remotes:
 #     - name: "prod box"
 #       url: "https://box.example:12345"
@@ -671,7 +680,8 @@ tools:
 #     - "${FOXXYCODE_SWARM_PAIRING_TOKEN}"
 #   cors:
 #     enable: true
-#     allowed_origins: ["http://localhost:5173"]
+#     allow_loopback: true    # a laptop's web UI on any loopback port
+#     allowed_origins: ["https://ui.example"]
 #   tls:
 #     cert_file: "/etc/foxxycode/relay.crt"
 #     key_file: "/etc/foxxycode/relay.key"
@@ -753,6 +763,9 @@ logger:
 #   enable: false          # turn on navigate/click/fill/screenshot/... tools
 #   headless: true          # false to watch the automated session in a real window
 #   screenshots: true       # false = text-only: no image, use read_page/evaluate instead
+#   screenshot_settings:
+#     mode: keep             # keep | latest | replace_old | separate_session
+#     model_decides: false   # true = capture only on request
 #   executable_path: ""     # "" = auto-detect; or a path to a Chrome/Chromium binary
 #   timeout_seconds: 30     # per-action timeout
 

@@ -5,6 +5,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,9 +40,10 @@ var errInvalidSessionHeader = errors.New("invalid X-FoxxyCode-Session-ID")
 
 // Server serves OpenAI-compatible HTTP endpoints.
 type Server struct {
-	cfgAt atomic.Pointer[config.Config]
-	mgr   *session.Manager
-	log   *slog.Logger
+	workspaceMediaKey string
+	cfgAt             atomic.Pointer[config.Config]
+	mgr               *session.Manager
+	log               *slog.Logger
 	// logLevel backs the process logger's slog.LevelVar so PUT /foxxycode/config can
 	// flip verbosity at runtime (debug.enable forces debug level). Nil when the server
 	// was constructed by a caller that did not hand one in (tests).
@@ -191,6 +193,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		lv = logLevel[0]
 	}
 	s := &Server{
+		workspaceMediaKey:    rand.Text(),
 		mgr:                  mgr,
 		log:                  log,
 		logLevel:             lv,
@@ -794,6 +797,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				"finish_reason": "stop",
 			}},
 		}
+		if usage := bridge.CompletionUsage(); usage != nil {
+			resp["usage"] = usage
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 		return
@@ -880,6 +886,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		"model":    model,
 		"metadata": meta,
 		"choices":  []map[string]interface{}{{"index": 0, "message": message, "finish_reason": finish}},
+	}
+	if usage := completionUsageFromResponse(directRes).openAI(); usage != nil {
+		resp["usage"] = usage
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)

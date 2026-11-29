@@ -8,7 +8,7 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-11-24
+## Unreleased — 2026-11-29
 
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
@@ -18,6 +18,38 @@ When the stream drops or the panel reloads mid-answer, the continuation is appen
 
 **A tool row's duration no longer collapses to zero.**
 Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
+
+## 0.3.58 — 2026-11-28
+
+**Browser actions and screenshots.** The agent can work with tabs, the keyboard, forms and dialogs. Screenshot settings let it keep the newest frame, replace older frames with descriptions, review a frame in a separate session or capture on demand. Each logical model has its own screenshot limit per request, and the browser selector shows the name of the chosen mode. New actions have localized names, the upload permission dialog lists every selected file, and waiting for a page state can be interrupted with Stop. If the provider rejects a request with too many images, the agent retries with fewer screenshots and continues. FoxxyCode can relaunch Chrome after a crash or open a temporary profile when the original profile is busy.
+
+## 0.3.57 — 2026-11-27
+
+**Composer caret at any zoom.** The caret and the input mirror no longer drift apart at fractional page zoom and high display density: the text under the cursor stays put through zooming and scrolling.
+
+**Remote branches in the branch menu.** Opening the branch menu fetches every configured remote and lists branches that exist only there — picking one creates a local branch tracking the remote one. When the refresh fails, the list stays as it was with a warning that it may be out of date.
+
+**Instruction files in the prompt.** Files from `instructions.files` are now named in the prompt and counted with the rules. A file a session cannot read is reported in the log, the console header and `--dry-run`.
+
+## 0.3.56 — 2026-11-25
+
+**Subagent token counts.** The subagent task row and the console footer no longer over-report spend on multi-call turns: the turn's cumulative totals are counted once.
+
+**Remote environments on one computer.** The `cors.allow_loopback` setting lets a web UI on any loopback address and port call a remote FoxxyCode or relay. CORS guidance now names this toggle alongside exact origins, and configuration checks warn when open access has no credential.
+
+**History menus and shared file cards.** On phones, History filter choices fold out inside the menu instead of leaving the screen. A file card's actions menu opens outside the clipped card, preserves keyboard focus, stays inside the window and closes when its trigger is covered. Downloads and action errors remain independent.
+
+**Token accounting and Codex resilience.** Non-streaming OpenAI-compatible responses include usage, including cached tokens; Anthropic prompt totals include cache reads and writes. Codex keep-alive frames no longer look like truncated JSON, and streams without Content-Type remain protected by the idle guard.
+
+## 0.3.55 — 2026-11-22
+
+**Edits window actions.** Clicking a filename keeps you in the preview. The file's ⋮ menu offers Open in IDE and Copy path. The review opens without an IDE notification. The window starts with its previews folded and loads each diff when opened. Open Edits expanded in Appearance starts in the larger window and opens the first preview.
+
+**Composer alignment.** Pasting long text no longer separates the caret from the last visible character when lines wrap.
+
+**File preview and binary review fixes.** Short legacy-encoded text previews preserve their final characters. Git review retains original binary bytes, so changes to CRLF byte pairs are not hidden.
+
+**Workspace files and edit review.** Open files from the chat, review Git and Subversion changes in the native diff viewer, and accept or reject individual files. Accept or reject individual changed blocks directly in the source editor. The working copy counts above the composer open Edits. Appearance can move the changes to a card below the transcript. The editor's project tree provides access to workspace files.
 
 ## 0.3.54 — 2026-11-20
 
