@@ -3,7 +3,9 @@
 package browser
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/chromedp/chromedp"
@@ -89,6 +91,45 @@ func TestCloseWaitsForEverythingChromeSpawned(t *testing.T) {
 	}
 	if err := os.RemoveAll(profile); err != nil {
 		t.Errorf("the profile directory is still held after close(): %v", err)
+	}
+}
+
+// Chrome records a clean shutdown in the profile itself. Process-exit and
+// directory-removal assertions also pass when Chrome is killed, so they cannot
+// catch a regression that skips the graceful DevTools shutdown.
+func TestCloseLeavesProfileMarkedAsCleanlyExited(t *testing.T) {
+	newTestManager(t)
+
+	profile := profileDirFor(t.TempDir())
+	b, err := launch(testBrowserConfig(), profile)
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			b.close()
+		}
+	})
+
+	b.close()
+	closed = true
+
+	preferencesPath := filepath.Join(profile, "Default", "Preferences")
+	data, err := os.ReadFile(preferencesPath)
+	if err != nil {
+		t.Fatalf("read Chrome preferences after close: %v", err)
+	}
+	var preferences struct {
+		Profile struct {
+			ExitType string `json:"exit_type"`
+		} `json:"profile"`
+	}
+	if err := json.Unmarshal(data, &preferences); err != nil {
+		t.Fatalf("decode Chrome preferences after close: %v", err)
+	}
+	if preferences.Profile.ExitType != "Normal" {
+		t.Errorf("Chrome profile exit_type = %q, want %q after graceful close", preferences.Profile.ExitType, "Normal")
 	}
 }
 
