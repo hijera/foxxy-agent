@@ -152,6 +152,58 @@ selective_ports: []
                          "--verification", "verification.json", expected=2)
         self.assertIn("current HEAD", result.stderr)
 
+    def test_close_wave_refuses_an_untagged_wave_target_before_any_write(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        mid = self.git("rev-parse", "HEAD").strip()
+        self.write("more.txt", "more\n")
+        self.commit("more")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        prepared = json.loads(self.run_script(
+            "prepare", "--wave", "mid", "--from", self.base, "--to", mid,
+            "--fork-base", self.git("rev-parse", "HEAD").strip(),
+            "--worktree", "wave", "--format", "json").stdout)
+        wave = self.root / "wave"
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.fill_draft(wave, head)
+        self.verification(wave, self.base, mid, head)
+        ledger_before = (wave / "ports.yaml").read_bytes()
+        state_before = (wave / "upstream-state.yaml").read_bytes()
+        result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                         "--verification", "verification.json", expected=2)
+        self.assertIn("not exactly tagged", result.stderr)
+        self.assertEqual((wave / "ports.yaml").read_bytes(), ledger_before)
+        self.assertEqual((wave / "upstream-state.yaml").read_bytes(), state_before)
+
+    def test_close_wave_advances_an_intermediate_tagged_checkpoint(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        mid = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-mid")
+        self.write("more.txt", "more\n")
+        self.commit("more")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        self.run_script("prepare", "--wave", "mid", "--from", self.base, "--to", mid,
+                        "--fork-base", self.git("rev-parse", "HEAD").strip(),
+                        "--worktree", "wave", "--format", "json")
+        wave = self.root / "wave"
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.fill_draft(wave, head)
+        self.verification(wave, self.base, mid, head)
+        self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                "--verification", "verification.json", "--format", "json")
+        state = (wave / "upstream-state.yaml").read_text()
+        self.assertIn("upstream_sha: " + mid, state)
+        self.assertIn("tag: v-mid", state)
+
     def test_close_wave_automatically_records_a_redundant_merge(self):
         trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
         self.write("trunk.txt", "trunk\n")

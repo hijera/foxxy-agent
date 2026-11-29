@@ -238,17 +238,26 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
         raise ValueError("Fill every draft status before closing: " + ", ".join(invalid))
     if open_entries:
         raise ValueError("Cannot advance a checkpoint with partial/deferred entries: " + ", ".join(open_entries))
-    recorded = record_entries(repo, args, git, resolve, entries)
+    # Resolve and validate the checkpoint before either write, so an untagged wave
+    # target fails with the ledger and the state file untouched.
     if args.dry_run:
         checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": "dry-run", "fork_commit": head}
     else:
-        tag = state["target"]["tag"] if manifest["upstream_target"] == state["target"]["upstream_sha"] else ""
-        if not tag:
-            tag = git(repo, "describe", "--tags", "--exact-match", manifest["upstream_target"]).strip()
+        if manifest["upstream_target"] == state["target"]["upstream_sha"]:
+            tag = state["target"]["tag"]
+        else:
+            try:
+                tag = git(repo, "describe", "--tags", "--exact-match", manifest["upstream_target"]).strip()
+            except PortError as exc:
+                raise ValueError("Wave target " + manifest["upstream_target"][:12] + " is not exactly"
+                                 " tagged; close waves at tagged checkpoints, or pin it as the state"
+                                 " target.") from exc
         checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": tag, "fork_commit": head}
         document = public_state(state)
         document["checkpoint"] = checkpoint
         validate_state(document)
+    recorded = record_entries(repo, args, git, resolve, entries)
+    if not args.dry_run:
         try:
             write_ledger(state_path, document)
         except (OSError, ValueError) as exc:
