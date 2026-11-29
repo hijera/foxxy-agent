@@ -221,9 +221,9 @@ func (m *Manager) applyGoalCommand(st *State, cmd GoalCommand) ([]acp.ContentBlo
 		g := st.GetGoal()
 		return nil, nil, GoalStatusText(g, GoalCheckerFor(cfg, st, g), cfg.Supervisor.ContinuationLimit(), cfg.Supervisor.EffectiveTokenBudget()), nil
 	case GoalCommandClear:
-		return nil, nil, m.clearGoal(st), nil
+		return nil, nil, m.clearGoal(st, cmd.queueMessageID), nil
 	case GoalCommandPause:
-		notice, err := m.pauseGoal(st, "paused by the operator")
+		notice, err := m.pauseGoal(st, "paused by the operator", cmd.queueMessageID)
 		return nil, nil, notice, err
 	case GoalCommandResume:
 		model, reasoning, err := resolveGoalChecker(cfg, st, cmd, st.GetGoal())
@@ -694,22 +694,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// runningBackgroundWork reports whether the session has a command or a
-// subagent run in flight: the stall timer waits for it. A preview server runs
-// until stopped and is no result anybody waits for. This is deliberately
-// wider than awaitedBackgroundWork: every in-flight task counts as activity,
-// so a task that never exits keeps the watchdog quiet even though the check
-// would not have waited for it - such a turn is still bounded by the model's
-// call timeout and the stream idle guard.
-func runningBackgroundWork(sessionID string) bool {
-	for _, task := range bgtask.Default().List(sessionID) {
-		if task.Kind != bgtask.KindServer && (task.Status == bgtask.StatusRunning || task.Status == bgtask.StatusQueued) {
-			return true
-		}
-	}
-	return false
 }
 
 // awaitedBackgroundWork reports whether the check of a goal turn waits for

@@ -421,6 +421,51 @@ func TestGoalStallTimerWaitsForARunningTool(t *testing.T) {
 	}
 }
 
+func TestGoalStallTimerBoundsBackgroundWork(t *testing.T) {
+	pool := bgtask.Default()
+	pool.SubscribeKeyed(bgtask.WakeWatcherKey, func(bgtask.Snapshot) {})
+	t.Cleanup(func() { pool.SubscribeKeyed(bgtask.WakeWatcherKey, nil) })
+	for _, tc := range []struct {
+		name       string
+		notify     bool
+		latestStop time.Duration
+	}{
+		{name: "detached work gives no grace", latestStop: 1800 * time.Millisecond},
+		{name: "work that wakes the session gives bounded grace", notify: true, latestStop: 3200 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newGoalHarness(t)
+			h.mgr.Cfg().Supervisor.StallSeconds = intp(1)
+			held := &heldTask{release: make(chan struct{})}
+			started := make(chan struct{})
+			if _, err := pool.Launch(bgtask.Spec{SessionID: h.sid, Kind: bgtask.KindCommand, Label: "held build", Command: "test-build", NoTimeout: true, NotifyOnFinish: tc.notify},
+				func(string, io.Writer) (bgtask.Handle, error) { close(started); return held, nil }); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pool.StopSession(h.sid) })
+			<-started
+			h.steps[0] = func(ctx context.Context, _ *session.State, _ acp.UpdateSender, _ int) (string, error) {
+				start := time.Now()
+				select {
+				case <-ctx.Done():
+					if tc.notify && time.Since(start) < 1500*time.Millisecond {
+						t.Error("watchdog did not grant grace to work that wakes the session")
+					}
+					return string(acp.StopReasonCancelled), ctx.Err()
+				case <-time.After(tc.latestStop):
+					t.Error("background work masked a stalled goal turn")
+					return string(acp.StopReasonEndTurn), nil
+				}
+			}
+			h.verdict(notMet("nothing done yet", "write the code"), met())
+			h.prompt("/goal ship it")
+			if got := strings.Join(h.kinds(), ","); got != "kickoff,recover" {
+				t.Fatalf("turns = %s", got)
+			}
+		})
+	}
+}
+
 func TestGoalStallTimerPausesForPermission(t *testing.T) {
 	sender := &holdingPermissionSender{started: make(chan struct{}), release: make(chan struct{})}
 	h := newGoalHarness(t)
@@ -912,15 +957,27 @@ func TestGoalBudgetUsesLatestCumulativeSnapshot(t *testing.T) {
 
 func TestQueuedGoalPauseIsConsumed(t *testing.T) {
 	h := newGoalHarness(t)
+	var queueID, noticeID string
+	remove := h.mgr.AddSessionGoalObserver(func(u acp.SessionGoalUpdate) {
+		if strings.HasPrefix(u.Notice, "Goal paused:") {
+			noticeID = u.QueueMessageID
+		}
+	})
+	t.Cleanup(remove)
 	h.steps[0] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
-		if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil); err != nil {
+		msg, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil)
+		if err != nil {
 			t.Fatal(err)
 		}
+		queueID = msg.ID
 		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
 	}
 	h.prompt("/goal finish the review")
 	if g, q := h.st().GetGoal(), h.st().QueuedMessages(); g.Status != session.GoalPaused || len(q) != 0 {
 		t.Fatalf("status=%s queue=%+v; a successful pause must consume the command", g.Status, q)
+	}
+	if queueID == "" || noticeID != queueID {
+		t.Fatalf("notice was tied to queue ID %q, want %q", noticeID, queueID)
 	}
 }
 

@@ -9,16 +9,14 @@ import (
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // registerGoalRoutes wires the session goal (docs/features/session-supervisor.md):
 // read it, pause it or set its objective without starting a turn, clear it.
 // Setting a goal and starting to work on it in one step is a prompt, /goal
 // <objective>, sent like any other through POST /v1/responses; so is /goal
-// resume. Two accepted edges: a child session is admitted (compact and the
-// queue refuse one, but a goal on a read-only child is inert - the
-// supervisor never drives a child), and a session deleted between admission
-// and the change answers 400/409 like the no-goal paths instead of 404.
+// resume. Child transcripts can be read; goal changes on them are refused.
 func (s *Server) registerGoalRoutes() {
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/goal", s.foxxycodeGoalGet)
 	s.mux.HandleFunc("PATCH /foxxycode/sessions/{id}/goal", s.foxxycodeGoalPatch)
@@ -44,13 +42,17 @@ func (s *Server) writeGoal(w http.ResponseWriter, id string) {
 }
 
 func goalPayload(u acp.SessionGoalUpdate) map[string]interface{} {
-	return map[string]interface{}{
+	payload := map[string]interface{}{
 		"object":    "foxxycode.session_goal",
 		"sessionId": u.SessionID,
 		"goal":      u.Goal,
 		"version":   u.Version,
 		"notice":    u.Notice,
 	}
+	if u.QueueMessageID != "" {
+		payload["queueMessageId"] = u.QueueMessageID
+	}
+	return payload
 }
 
 func (s *Server) foxxycodeGoalGet(w http.ResponseWriter, r *http.Request) {
@@ -77,12 +79,12 @@ func (s *Server) foxxycodeGoalPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	case body.Objective != nil:
 		if _, err := s.mgr.SetGoalObjective(id, *body.Objective); err != nil {
-			s.queueError(w, http.StatusBadRequest, "invalid_request", err)
+			s.goalChangeError(w, http.StatusBadRequest, "invalid_request", err)
 			return
 		}
 	case strings.TrimSpace(*body.Status) == acp.GoalStatusPaused:
 		if _, err := s.mgr.PauseGoal(id); err != nil {
-			s.queueError(w, http.StatusConflict, "no_goal", err)
+			s.goalChangeError(w, http.StatusConflict, "no_goal", err)
 			return
 		}
 	default:
@@ -99,10 +101,20 @@ func (s *Server) foxxycodeGoalDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.mgr.ClearGoal(id); err != nil {
-		s.queueError(w, http.StatusNotFound, "not_found", err)
+		s.goalChangeError(w, http.StatusNotFound, "not_found", err)
 		return
 	}
 	s.writeGoal(w, id)
+}
+
+func (s *Server) goalChangeError(w http.ResponseWriter, status int, code string, err error) {
+	switch {
+	case errors.Is(err, session.ErrGoalSessionNotFound):
+		status, code = http.StatusNotFound, "not_found"
+	case errors.Is(err, session.ErrSubagentReadOnly):
+		status, code = http.StatusConflict, "session_read_only"
+	}
+	s.queueError(w, status, code, err)
 }
 
 // sessionGoalFrame renders a change of a session's goal as one SSE frame of

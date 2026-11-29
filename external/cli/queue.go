@@ -234,9 +234,6 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 	if body == "" && len(images) == 0 {
 		return
 	}
-	// A queued goal command runs at the turn boundary and answers for itself
-	// there, like a typed one.
-	a.expectGoalEcho(body)
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
 	a.runQueueRequest(sessionID, func() queueResult {
@@ -250,13 +247,14 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
 		var queued bool
+		var message session.QueuedMessage
 		var err error
 		if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			_, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)
+			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)
 		} else {
-			_, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
+			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
 		}
 		if err != nil {
 			return queueResult{action: "enqueue", text: body, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
@@ -272,7 +270,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		if local {
 			rows, _ = mgr.QueuedTurnMessages(sessionID)
 		}
-		return queueResult{action: "enqueue", text: body, rows: rows}
+		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows}
 	})
 }
 
@@ -305,8 +303,9 @@ func (a *App) dispatchQueueCommand(args string) {
 }
 
 type queueResult struct {
-	action string
-	text   string
+	action    string
+	text      string
+	messageID string
 	// images are the attachments of the message the action is about: what it
 	// brought, or what comes back to the draft with its text.
 	images []acp.ImagePartRef
@@ -369,6 +368,13 @@ func (a *App) applyQueueResult(u queueResult) {
 		a.setQueueRows(session.QueuedMessagesWire(u.rows))
 	}
 	switch u.action {
+	case "enqueue":
+		if a.turnActive && u.messageID != "" && goalEchoPrefix(u.text) != "" {
+			if a.goalQueueEchoes == nil {
+				a.goalQueueEchoes = make(map[string]struct{})
+			}
+			a.goalQueueEchoes[u.messageID] = struct{}{}
+		}
 	case "list":
 		if len(u.rows) == 0 {
 			a.appendStatus(roleDim, "Nothing is queued.")
@@ -379,8 +385,10 @@ func (a *App) applyQueueResult(u queueResult) {
 	case "mode":
 		a.appendStatus(roleDim, "Queued message mode changed.")
 	case "clear":
+		a.goalQueueEchoes = nil
 		a.appendStatus(roleDim, "The queue is empty.")
 	case "drop":
+		delete(a.goalQueueEchoes, u.messageID)
 		// Taken back before the turn read it: the text returns to the input,
 		// the way the browser's cross gives it back - taking a message back is
 		// how it gets edited. Its images wait with the draft for the next
@@ -477,7 +485,7 @@ func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 		if err != nil {
 			return queueResult{err: fmt.Errorf("could not drop that message: %w", err)}
 		}
-		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts}
+		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID}
 	case queueVerb(arg) == "mode":
 		var idx int
 		var rawMode string

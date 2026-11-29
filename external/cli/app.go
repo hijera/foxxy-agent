@@ -64,10 +64,11 @@ type App struct {
 	// arrives down a second stream is not printed twice; whether the running
 	// turn is a goal command typed here, which answers for its first notice
 	// itself; and the goal menu while it is on screen.
-	goal        *acp.SessionGoal
-	goalVersion uint64
-	goalNoticed []uint64
-	goalEchoes  []string
+	goal            *acp.SessionGoal
+	goalVersion     uint64
+	goalNoticed     []uint64
+	goalEchoes      []string
+	goalQueueEchoes map[string]struct{}
 	// promptsAfterTurn are menu prompts whose turn was over before they could
 	// queue behind it, sent once the console sees it end (queue.go).
 	promptsAfterTurn []heldPrompt

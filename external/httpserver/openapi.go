@@ -1658,7 +1658,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/sessions/{id}/goal": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "The session goal",
-					"description": "Answers **{object: \"foxxycode.session_goal\", sessionId, goal, version, notice}**: **goal** is null without one, else **id**, **objective**, **status** (**active**, **paused**, **blocked**, **complete**, **limited**), **statusReason**, **setAt**, **updatedAt**, **continuations** of **maxContinuations**, **checks**, **activeMs**, **tokensUsed** and **tokenBudget** (0 for none), **lastCheck** (**verdict** met / not_met / needs_user / impossible, **reason**, **remaining**, **verified**, **at**, **model**) and **checklist** (**text**, **status** met / not_met / unverified, **evidence**), and **model** / **reasoning**, the checker **/goal --model** and **--reasoning** chose (absent when the goal follows the configuration), and **checkModel** / **checkReasoning**, what the next check runs on: **model**, else **supervisor.model**, else the session's model, at **reasoning**, else that model's **reasoning_default** (**default** when the model offers levels but configures none, absent when it offers none). **version** orders it against the **session_goal** frames of **GET /foxxycode/events** and of a turn's stream; **notice** is empty here and carries what a change answered on those frames. Setting a goal and starting work on it is a prompt, **/goal <objective>**, sent through **POST /v1/responses**; so is **/goal resume**.",
+					"description": "Answers **{object: \"foxxycode.session_goal\", sessionId, goal, version, notice}**: **goal** is null without one, else **id**, **objective**, **status** (**active**, **paused**, **blocked**, **complete**, **limited**), **statusReason**, **setAt**, **updatedAt**, **continuations** of **maxContinuations**, **checks**, **activeMs**, **tokensUsed** and **tokenBudget** (0 for none), **lastCheck** (**verdict** met / not_met / needs_user / impossible, **reason**, **remaining**, **verified**, **at**, **model**) and **checklist** (**text**, **status** met / not_met / unverified, **evidence**), and **model** / **reasoning**, the checker **/goal --model** and **--reasoning** chose (absent when the goal follows the configuration), and **checkModel** / **checkReasoning**, what the next check runs on: **model**, else **supervisor.model**, else the session's model, at **reasoning**, else that model's **reasoning_default** (**default** when the model offers levels but configures none, absent when it offers none). **version** orders it against the **session_goal** frames of **GET /foxxycode/events** and of a turn's stream; **notice** is empty here and carries what a change answered on those frames. A notice answered by a queued command also includes **queueMessageId** on both event streams. Setting a goal and starting work on it is a prompt, **/goal <objective>**, sent through **POST /v1/responses**; so is **/goal resume**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1670,7 +1670,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"patch": map[string]interface{}{
 					"summary":     "Pause the goal or set its objective",
-					"description": "Send exactly one of **status** or **objective**. **status: \"paused\"** stops the automatic continuations and keeps the goal (a turn working on it finishes its step); no goal - or one already complete - answers **409** with code **no_goal**, any other status **400** with **invalid_request**. **objective** replaces the goal with a fresh active one without starting a turn: the next prompt works under it; an empty one or one over 4000 characters is a **400**. Answers like **GET**.",
+					"description": "Send exactly one of **status** or **objective**. **status: \"paused\"** stops automatic continuations and keeps the goal. A working turn finishes its step. Pausing a missing or complete goal answers **409 no_goal**. **objective** sets a fresh active goal for the next prompt without starting a turn. Invalid input answers **400 invalid_request**. A child transcript answers **409 session_read_only**. A missing or concurrently deleted session answers **404**. Answers like **GET**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1697,7 +1697,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"delete": map[string]interface{}{
 					"summary":     "Clear the goal",
-					"description": "Removes the goal; a turn working on it finishes its step and gets no continuation. Answers like **GET** with **goal: null**.",
+					"description": "Removes the goal. A working turn finishes its step and gets no continuation. Answers like **GET** with **goal: null**. A child transcript answers **409 session_read_only** and a missing session answers **404**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1705,6 +1705,7 @@ func openAPISpec() map[string]interface{} {
 						"200": map[string]interface{}{"description": "The goal (null) and its version"},
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
+						"409": errorResponseRef(),
 					},
 				},
 			},

@@ -226,7 +226,7 @@ autocomplete:
 #   verify: true                  # a read-only subagent confirms a met goal against the files
 #   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
 #   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
-#   stall_seconds: 300            # 0 disables the stall timer
+#   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
 #   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
 #   loop_repeat: 3                # repeated identical tool operations; 0 disables
 

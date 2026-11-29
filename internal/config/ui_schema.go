@@ -443,7 +443,7 @@ func UISchemaMap() map[string]interface{} {
 				"enable":            boolProp("Check every turn", "Check ordinary turns against the latest request even when no /goal is set. A session goal is checked regardless of this switch."),
 				"model":             strProp("Supervisor model", "Configured model that checks the work. Empty uses the session model, which then grades its own work; a model of another family is the better judge."),
 				"verify":            boolProp("Verify before closing", "Before a goal is closed, a read-only subagent opens the workspace and confirms every requirement the check found met."),
-				"stall_seconds":     intProp("Stall seconds", "Silence before a goal turn is cut, excluding permission prompts, running tools and background tasks. 0 disables stall detection."),
+				"stall_seconds":     intProp("Stall seconds", "Silence before goal recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one extra interval. 0 disables stall detection."),
 				"max_nudges":        intProp("Max nudges", "Recovery turns after a stall, a tool loop or a failed turn."),
 				"max_continuations": intProp("Max continuations", "Automatic follow-up turns one goal may use before it stops as limited."),
 				"loop_repeat":       intProp("Loop repeat", "How many times a repeating cycle of identical tool operations may come round. 0 disables loop detection."),

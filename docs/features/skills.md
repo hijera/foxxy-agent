@@ -439,7 +439,7 @@ again and records the new version.
 
 Provenance is tracked in `${FOXXYCODE_HOME}/skills/.remote.json`. Because synced skills live in a normal skills directory, `enable`/`disable` work on them like any other skill; `remove` deletes the copy (re-running `sync` re-installs it unless you also remove the source from its `marketplaces.json`).
 
-Private repositories use the credentials their selected Git backend can access. Git-less environments support HTTPS and `file://` sources through go-git; SSH sources require an authentication mechanism go-git can use in that process. An HTTP(S) marketplace may name only HTTP(S) external plugin URLs, which pass the same SSRF guard as API URLs and plugin archives. A local or SSH marketplace the operator explicitly selected may resolve plugins over its matching non-HTTP transport.
+Private repositories use the credentials their selected Git backend can access. Git-less environments support HTTPS and `file://` sources through go-git. An explicitly configured SSH marketplace needs an authentication mechanism the Git backend can use. For external plugins listed in a marketplace manifest, use HTTPS. A local `file://` marketplace can also list external plugins with `file://` URLs. HTTPS plugin URLs pass the same SSRF guard as API URLs and plugin archives.
 
 ### Plugins published as zip archives
 

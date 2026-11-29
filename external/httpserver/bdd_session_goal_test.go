@@ -293,3 +293,67 @@ func TestSessionGoalHTTPFeature(t *testing.T) {
 		t.Fatal("session goal HTTP feature failed")
 	}
 }
+
+func TestGoalHTTPReadOnlyChild(t *testing.T) {
+	s := &goalHTTPState{root: t.TempDir()}
+	t.Cleanup(s.close)
+	if err := s.server(); err != nil {
+		t.Fatal(err)
+	}
+	s.mgr.SessionByID(s.sid).SetSubagentMeta(session.SubagentMeta{ParentSessionID: "sess_parent", Name: "explore"})
+	for _, tc := range []struct {
+		method string
+		body   string
+		status int
+		code   string
+	}{
+		{http.MethodGet, "", http.StatusOK, "foxxycode.session_goal"},
+		{http.MethodPatch, `{"objective":"ship it"}`, http.StatusConflict, "session_read_only"},
+		{http.MethodPatch, `{"status":"paused"}`, http.StatusConflict, "session_read_only"},
+		{http.MethodDelete, "", http.StatusConflict, "session_read_only"},
+	} {
+		w := httptest.NewRecorder()
+		s.srv.Handler().ServeHTTP(w, httptest.NewRequest(tc.method, "/foxxycode/sessions/"+s.sid+"/goal", strings.NewReader(tc.body)))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+			t.Errorf("%s %s = %d %s, want %d %s", tc.method, tc.body, w.Code, w.Body, tc.status, tc.code)
+		}
+	}
+	if s.mgr.SessionByID(s.sid).GetGoal().Set() {
+		t.Fatal("a write changed the child's goal")
+	}
+}
+
+func TestGoalHTTPPatchReportsSessionDeletedDuringAdmission(t *testing.T) {
+	for _, body := range []string{`{"objective":"ship it"}`, `{"status":"paused"}`} {
+		t.Run(body, func(t *testing.T) {
+			s := &goalHTTPState{root: t.TempDir()}
+			t.Cleanup(s.close)
+			if err := s.server(); err != nil {
+				t.Fatal(err)
+			}
+			reader := &goalPatchReader{Reader: strings.NewReader(body), beforeRead: func() {
+				if err := s.mgr.DeleteSessionTree(s.sid, nil); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			w := httptest.NewRecorder()
+			s.srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/foxxycode/sessions/"+s.sid+"/goal", reader))
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not_found") {
+				t.Fatalf("PATCH after deletion = %d %s, want 404 not_found", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+type goalPatchReader struct {
+	io.Reader
+	beforeRead func()
+}
+
+func (r *goalPatchReader) Read(p []byte) (int, error) {
+	if r.beforeRead != nil {
+		r.beforeRead()
+		r.beforeRead = nil
+	}
+	return r.Reader.Read(p)
+}

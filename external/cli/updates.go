@@ -32,6 +32,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// A goal command that changed nothing (already paused, no goal
 			// to clear) leaves no notice of its own to answer for.
 			a.goalEchoes = nil
+			a.goalQueueEchoes = nil
 			a.stopSpinner()
 			// What the turn left running is what the footer names from here on.
 			a.refreshTasks()

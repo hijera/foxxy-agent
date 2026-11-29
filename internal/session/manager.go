@@ -1809,6 +1809,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		var queuedGoalCmd GoalCommand
 		if len(queued) == 1 {
 			queuedGoalCmd = goalCommandOf(prompt)
+			queuedGoalCmd.queueMessageID = queued[0].ID
 		}
 		prompt = state.ResolveQueuedMentions(prompt)
 		if droppedNote != "" {

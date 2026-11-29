@@ -58,7 +58,7 @@ func (a *App) applyGoalUpdate(u acp.SessionGoalUpdate) {
 	// A goal set or resumed is named by its turn's row, the progress of a
 	// check is the spinner's; what is left is how the goal ended or moved.
 	if notice := session.GoalEndNote(u); notice != "" && a.firstGoalNotice(u.Version) {
-		if a.takeGoalEcho(notice) {
+		if a.takeGoalEcho(notice, u.QueueMessageID) {
 			// The goal command typed or queued here answers itself: the
 			// agent's line saying what the command did.
 		} else {
@@ -107,6 +107,7 @@ func (a *App) resetGoal() {
 	a.goalVersion = 0
 	a.goalNoticed = nil
 	a.goalEchoes = nil
+	a.goalQueueEchoes = nil
 	a.setGoal(nil)
 }
 
@@ -140,20 +141,21 @@ func goalEchoPrefix(text string) string {
 	return ""
 }
 
-// expectGoalEcho remembers that a goal command sent from here will answer
-// for the change it makes. An expectation is consumed by its notice or by
-// the turn's end; a command dropped from the queue in between leaves a
-// stale one, which swallows the next same-prefix notice - from any surface
-// - exactly once.
+// expectGoalEcho remembers that a direct command answers for its own change.
+// Queued commands are correlated by receipt instead of their notice text.
 func (a *App) expectGoalEcho(text string) {
 	if p := goalEchoPrefix(text); p != "" {
 		a.goalEchoes = append(a.goalEchoes, p)
 	}
 }
 
-// takeGoalEcho reports whether notice is the change a goal command sent from
-// here makes, and forgets that command.
-func (a *App) takeGoalEcho(notice string) bool {
+// takeGoalEcho reports whether the prompt stream will answer for the notice.
+func (a *App) takeGoalEcho(notice, queueMessageID string) bool {
+	if queueMessageID != "" {
+		_, queuedHere := a.goalQueueEchoes[queueMessageID]
+		delete(a.goalQueueEchoes, queueMessageID)
+		return queuedHere && a.turnActive
+	}
 	for i, p := range a.goalEchoes {
 		if strings.HasPrefix(notice, p) {
 			a.goalEchoes = append(a.goalEchoes[:i], a.goalEchoes[i+1:]...)

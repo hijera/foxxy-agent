@@ -209,64 +209,64 @@ export function GoalPopover(props: {
     if (!goal && editing) setEditing(false);
   }, [goal, editing]);
 
-  const measure = () => {
-    if (props.useSheet || !props.open) {
-      setFloatRect(null);
-      return;
-    }
-    const el = props.anchorRef.current;
-    if (!el) {
-      setFloatRect(null);
-      return;
-    }
-    const r = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const width = Math.min(400, Math.max(260, vw - 24));
-    const align = props.alignRef?.current?.getBoundingClientRect();
-    const left = Math.max(
-      12,
-      Math.min(align ? align.right - width : r.left, vw - width - 12),
-    );
-    const above = r.top - 20;
-    const below = vh - r.bottom - 20;
-    if (above >= 280 || above >= below) {
-      setFloatRect({
-        left,
-        width,
-        bottom: vh - r.top + 8,
-        maxHeight: Math.max(160, above),
-      });
-    } else {
-      setFloatRect({
-        left,
-        width,
-        top: r.bottom + 8,
-        maxHeight: Math.max(160, below),
-      });
-    }
-  };
-
   useLayoutEffect(() => {
-    if (!props.open) {
+    if (!props.open || props.useSheet) {
       setFloatRect(null);
       return;
     }
-    // The panel re-measures on open and on window resize/scroll only. A
-    // layout shift without a window event (a banner appearing over the
-    // composer) leaves it misplaced until the next interaction - accepted,
-    // the app shell rarely moves the composer on its own.
-    measure();
-    if (props.useSheet) return;
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, { passive: true });
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure);
+    let frame: number;
+    let previous: FloatRect | null = null;
+    const measure = () => {
+      const anchor = props.anchorRef.current?.getBoundingClientRect();
+      if (!anchor) {
+        previous = null;
+        setFloatRect(null);
+        return;
+      }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(400, Math.max(260, vw - 24));
+      const align = props.alignRef?.current?.getBoundingClientRect();
+      const left = Math.max(
+        12,
+        Math.min(align ? align.right - width : anchor.left, vw - width - 12),
+      );
+      const above = anchor.top - 20;
+      const below = vh - anchor.bottom - 20;
+      const next: FloatRect =
+        above >= 280 || above >= below
+          ? {
+              left,
+              width,
+              bottom: vh - anchor.top + 8,
+              maxHeight: Math.max(160, above),
+            }
+          : {
+              left,
+              width,
+              top: anchor.bottom + 8,
+              maxHeight: Math.max(160, below),
+            };
+      if (
+        previous?.left === next.left &&
+        previous.width === next.width &&
+        previous.bottom === next.bottom &&
+        previous.top === next.top &&
+        previous.maxHeight === next.maxHeight
+      )
+        return;
+      previous = next;
+      setFloatRect(next);
     };
-    // measure reads the props it needs at call time.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open, props.useSheet, props.anchorRef]);
+    // A layout shift can move an unchanged anchor without resizing or
+    // scrolling anything. Track it only while the floating menu is open.
+    const followAnchor = () => {
+      measure();
+      frame = window.requestAnimationFrame(followAnchor);
+    };
+    followAnchor();
+    return () => window.cancelAnimationFrame(frame);
+  }, [props.open, props.useSheet, props.anchorRef, props.alignRef]);
 
   // Opening puts the focus in the popover: the field of the set form where a
   // keyboard is at hand (a touch screen would open its keyboard over half the

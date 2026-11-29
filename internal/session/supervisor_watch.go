@@ -233,8 +233,9 @@ func (w *turnWatch) tokens() int {
 	return w.tokenUsed
 }
 
-// run is the stall timer. A person deciding, a tool executing or background
-// work in flight is not a stall: the timer starts over when they end.
+// run is the stall timer. The clock restarts while a person is deciding or a
+// foreground tool is executing. Work that can wake the session gives a silent
+// turn one extra stall interval, shared across all background tasks.
 func (w *turnWatch) run(ctx context.Context, done <-chan struct{}) {
 	if w.stall <= 0 {
 		return
@@ -252,17 +253,13 @@ func (w *turnWatch) run(ctx context.Context, done <-chan struct{}) {
 		case <-done:
 			return
 		case <-ticker.C:
+			now := time.Now()
 			w.mu.Lock()
-			busy := w.waiting > 0 || len(w.running) > 0
-			w.mu.Unlock()
-			if !busy && runningBackgroundWork(w.state.ID) {
-				busy = true
-			}
-			w.mu.Lock()
-			if busy {
-				w.last = time.Now()
-			} else if time.Since(w.last) >= w.stall && w.stoppedBy == "" {
-				w.stoppedBy = "stalled: nothing happened for " + w.stall.String()
+			if w.waiting > 0 || len(w.running) > 0 {
+				w.last = now
+			} else if idle := now.Sub(w.last); idle >= w.stall && w.stoppedBy == "" &&
+				(idle-w.stall >= w.stall || !awaitedBackgroundWork(w.state.ID)) {
+				w.stoppedBy = "stalled: nothing happened for " + idle.Truncate(time.Second).String()
 				w.cancel()
 			}
 			w.mu.Unlock()

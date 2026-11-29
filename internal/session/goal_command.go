@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -36,6 +37,8 @@ type GoalCommand struct {
 	// Err is what was wrong with the options; the command is answered with
 	// it and the usage.
 	Err string
+	// queueMessageID correlates a queued command's notice with its receipt.
+	queueMessageID string
 }
 
 // GoalUsage closes the answer to a /goal command that could not run as typed.
@@ -253,12 +256,26 @@ func GoalStatusText(g GoalState, checker GoalChecker, maxContinuations, tokenBud
 	return b.String()
 }
 
+// ErrGoalSessionNotFound identifies a goal operation that lost its session.
+var ErrGoalSessionNotFound = errors.New("session not found")
+
+func (m *Manager) goalSessionForChange(sessionID string) (*State, error) {
+	st := m.getSession(strings.TrimSpace(sessionID))
+	if st == nil {
+		return nil, fmt.Errorf("%w: %s", ErrGoalSessionNotFound, sessionID)
+	}
+	if st.IsSubagentRun() {
+		return nil, readOnlyRefusal(st, sessionID)
+	}
+	return st, nil
+}
+
 // SetGoalObjective replaces the session's goal with a fresh active one. The
 // turn that works on it is the caller's: a prompt through the supervisor.
 func (m *Manager) SetGoalObjective(sessionID, objective string) (GoalState, error) {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return GoalState{}, fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return GoalState{}, err
 	}
 	goal, err := NewGoal(objective)
 	if err != nil {
@@ -271,38 +288,38 @@ func (m *Manager) SetGoalObjective(sessionID, objective string) (GoalState, erro
 // ClearGoal removes the session's goal. A turn working on it finishes the
 // step it is in and gets no continuation.
 func (m *Manager) ClearGoal(sessionID string) error {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return err
 	}
-	m.clearGoal(st)
+	m.clearGoal(st, "")
 	return nil
 }
 
-func (m *Manager) clearGoal(st *State) string {
+func (m *Manager) clearGoal(st *State, queueMessageID string) string {
 	g := st.GetGoal()
 	if !g.Set() {
 		return "No goal is set."
 	}
 	notice := "Goal cleared: " + g.Objective
-	st.SetGoalWithNotice(GoalState{}, notice)
+	st.updateGoal(notice, queueMessageID, &GoalState{}, func(*GoalState) bool { return true })
 	return notice
 }
 
 // PauseGoal stops the automatic continuations of the session's goal and
 // keeps it. A turn working on it finishes the step it is in.
 func (m *Manager) PauseGoal(sessionID string) (GoalState, error) {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return GoalState{}, fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return GoalState{}, err
 	}
-	if _, err := m.pauseGoal(st, "paused by the operator"); err != nil {
+	if _, err := m.pauseGoal(st, "paused by the operator", ""); err != nil {
 		return GoalState{}, err
 	}
 	return st.GetGoal(), nil
 }
 
-func (m *Manager) pauseGoal(st *State, reason string) (string, error) {
+func (m *Manager) pauseGoal(st *State, reason, queueMessageID string) (string, error) {
 	g := st.GetGoal()
 	if !g.Set() {
 		return "", fmt.Errorf("no goal is set")
@@ -314,7 +331,7 @@ func (m *Manager) pauseGoal(st *State, reason string) (string, error) {
 		return "", fmt.Errorf("the goal is complete; /goal <objective> sets a new one")
 	}
 	notice := "Goal paused: " + g.Objective
-	st.UpdateGoal(notice, func(g *GoalState) bool {
+	st.updateGoal(notice, queueMessageID, nil, func(g *GoalState) bool {
 		g.Status, g.StatusReason = GoalPaused, reason
 		return true
 	})
