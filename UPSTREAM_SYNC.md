@@ -25,16 +25,25 @@ checkpoint.
 
 ## Selective ports after the last full sync
 
-### Mode restoration when switching sessions — 2026-11-24
+### Mode restoration when switching sessions — selected 2026-11-24, not yet ported
 
 Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and the shared settings-read part of `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Checked against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`; this is not a full sync through that revision.
 
-- Ported the settings-only read used when a running session's transcript is restored from its stream shadow, and the shared settings mirror used by transcript and settings-only reads. Settings now follow the viewed session independently of the transcript paint fence.
-- Kept FoxxyCode's top-level `mode` snapshot and once-per-open selection guards. Added the fork-specific reset of those guards for Back/Forward hash navigation, which does not pass through `pickSession`.
-- Regression coverage in `external/ui/src/ui/App.sessionSelection.test.tsx`: a hand-picked Ask mode survives leaving and reopening its session, and two simultaneously running Plan/Ask sessions restore their own mode on every switch without waiting for a permission or turn event.
+Planned scope: the settings-only read used when a running session's transcript is restored
+from its stream shadow, and the shared settings mirror used by transcript and settings-only
+reads, so settings follow the viewed session independently of the transcript paint fence.
+FoxxyCode's top-level `mode` snapshot and once-per-open selection guards stay; the port adds
+their fork-specific reset for Back/Forward hash navigation, which does not pass through
+`pickSession` (today the guards are cleared only in `openSessionFromRoute`, `pickSession`'s
+draft branch and New chat).
 
-These source commits are not yet recorded in `ports.yaml`; record them once their fork
-implementation commits are available in the receiving branch's history.
+Nothing is landed yet: the fork implementation commits are not in the receiving branch,
+`ports.yaml` has no records for these sources, and
+`external/ui/src/ui/App.sessionSelection.test.tsx` has no per-session mode-restoration
+coverage. Land the port together with its regression tests — a hand-picked Ask mode
+surviving leaving and reopening its session, and two simultaneously running Plan/Ask
+sessions restoring their own mode on every switch — and then record the upstream commits
+in `ports.yaml`.
 
 ## Next sync
 

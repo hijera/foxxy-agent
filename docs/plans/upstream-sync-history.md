@@ -12,14 +12,6 @@ This is the archived detailed journal. Keep wave narratives, validation logs, li
 - **Порядок обновления:** `git fetch upstream --prune`, затем сравнить
   `git log --oneline <last-synced>..upstream/main` и портировать непортированное.
 
-## Selective port: mode restoration when switching sessions — 2026-11-24
-
-Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and the shared settings-read part of `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Checked against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`.
-
-- Ported the settings-only read used when a running session's transcript is restored from its stream shadow, and the shared settings mirror used by transcript and settings-only reads. Settings now follow the viewed session independently of the transcript paint fence.
-- Kept FoxxyCode's top-level `mode` snapshot and once-per-open selection guards. Added the fork-specific reset of those guards for Back/Forward hash navigation, which does not pass through `pickSession`.
-- Regression coverage in `external/ui/src/ui/App.sessionSelection.test.tsx`: a hand-picked Ask mode survives leaving and reopening its session, and two simultaneously running Plan/Ask sessions restore their own mode on every switch without waiting for a permission or turn event.
-
 ---
 
 ## Sync through upstream 1.2.85 — 2026-11-27
@@ -175,10 +167,13 @@ Checkpoint: `5ed775c47789a5c9ec49cfb66c0d575730599cf8` (tag `1.2.10`), following
 разошлись.
 
 Перед портом волны: `git grep -n 'fork(' -- <файл>` на каждый файл, который трогает upstream,
-и колонка «При следующем изменении upstream» ниже. Новое решение — строка здесь и в правиле,
-метки и тест-страж в том же PR.
+и колонка «При следующем изменении upstream» ниже. Новое решение — строка в живом реестре
+(`UPSTREAM_SYNC.md`) и в правиле, метки и тест-страж в том же PR.
 
-<!-- divergence-registry:start -->
+Нижеследующая таблица — замороженная копия реестра на момент разделения файла (2026-11-29).
+Живой реестр с актуальными строками ведётся в `UPSTREAM_SYNC.md` (и в правиле); новые решения
+добавляются туда, и эта копия за ними не следит.
+
 | ID | Upstream | Форк | При следующем изменении upstream |
 |----|----------|------|----------------------------------|
 | `queue-output-limit` | 1.2.27 starts queued follow-ups only after end_turn | After max_tokens, deliver unread steer in order before after_turn; keep errors and Stop waiting | Preserve the owner-selected output-cap exception, steering priority and queue bounds |
@@ -202,7 +197,6 @@ Checkpoint: `5ed775c47789a5c9ec49cfb66c0d575730599cf8` (tag `1.2.10`), following
 | `background-server-lifetime` | 1.2.1 port | Owner-approved fork behavior; see the English registry and guard tests | Preserve on later ports |
 | `cumulative-turn-usage` | Обновления usage несут цифры по вызовам, потребители их суммируют | Обновления token_usage несут кумулятивные счётчики хода; каждый потребитель берёт последнее обновление вместо суммы снимков: HTTP-коллекторы, строка задачи субагента и футер консоли | Сохранять правило «последнее кумулятивное побеждает»; формат на проводе менять только с решением владельца |
 | `loopback-sign-in` | Исключений у формы входа нет, она показана всем | `foxxycode http` (его запускают плагины редакторов и desktop-приложение) пропускает прямого loopback-клиента мимо формы входа, пока не настроен bearer-токен; страница браузера на другом loopback-порту тоже считается прямым loopback-клиентом (решение владельца 2026-11-26: доступом управляют CORS-допуск и предупреждение при запуске, вторых ворот нет); `foxxycode serve` исключений не делает | Сохранять исключение и никогда не сужать его до клиентов того же origin |
-<!-- divergence-registry:end -->
 
 Более ранние решения записаны в разделах «Расхождения с upstream» каждой волны ниже; при порте,
 который снова их трогает, решение переезжает в реестр.
@@ -1681,9 +1675,9 @@ per-letter stat-пробы, будящей съёмные носители), `?p
   вынесены из подкарты `"200"`, где лежали и в форке.
 - 5 новых пар ключей `composer.folderModal.*` (en+ru); upstream-тест
   `localizes workspace controls in Russian` **выброшен** — он ассертит переводы их
-  i18n-волны («отсоединённая», «рабочее дерево»), расходящиеся с осознанными форковыми
-  (`detached` как git-термин не переводится); RU-покрытие тех же поверхностей у форка
-  уже есть своими тестами.
+  i18n-волны («отсоединённая» и перевод-калька слова `worktree`), расходящиеся
+  с осознанными форковыми (`detached` как git-термин не переводится); RU-покрытие
+  тех же поверхностей у форка уже есть своими тестами.
 - CSS переписан на `--foxxycode-*`-токены; `npm run check:compat` и `test:layout` зелёные.
 - Скриншоты upstream PR#127 (`ed2841a2`) **не** портированы — политика форка: снимать свои.
 
