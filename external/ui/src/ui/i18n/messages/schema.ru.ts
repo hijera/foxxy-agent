@@ -906,6 +906,33 @@ export const schemaTextRu: Record<string, string> = {
   "Web UI address": "Адрес веб-интерфейса",
   "The public https address the web UI is served at, for example https://foxxycode.example.com/. No fragment. Empty: the bot offers no Mini App and leaves a menu button set in @BotFather alone.":
     "Публичный https-адрес веб-интерфейса, например https://foxxycode.example.com/. Без фрагмента. Пусто: бот не предлагает Mini App и не меняет кнопку, заданную в @BotFather.",
+  "Session supervisor": "Цель сессии",
+  "Checks goals with a second model and watches for stalled or looping turns.":
+    "Проверяет цели второй моделью и следит за зависшими или зацикленными ходами.",
+  "Check every turn": "Проверять каждый ход",
+  "Check ordinary turns against the latest request even when no /goal is set. A session goal is checked regardless of this switch.":
+    "Сверять обычные ходы с последним запросом и без /goal. Цель сессии проверяется независимо от этого переключателя.",
+  "Loop repeat": "Повтор операций",
+  "How many times a repeating cycle of identical tool operations may come round. 0 disables loop detection.":
+    "Сколько раз может повториться цикл одинаковых операций инструментов. 0 отключает поиск циклов.",
+  "Max continuations": "Максимум продолжений",
+  "Automatic follow-up turns one goal may use before it stops as limited.":
+    "Сколько автоматических ходов может занять одна цель, после них идёт завершающий ход и остановка.",
+  "Max nudges": "Максимум восстановлений",
+  "Recovery turns after a stall, a tool loop or a failed turn.":
+    "Ходы восстановления после зависания, зацикливания инструментов или сбойного хода.",
+  "Supervisor model": "Модель надзора",
+  "Configured model that checks the work. Empty uses the session model, which then grades its own work; a model of another family is the better judge.":
+    "Настроенная модель, которая проверяет работу. Пустое поле берёт модель сессии, и тогда она оценивает саму себя; модель другого семейства судит лучше.",
+  "Stall seconds": "Простой, с",
+  "Silence before goal recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one extra interval. 0 disables stall detection.":
+    "Время без активности до восстановления цели. Запросы разрешения и инструменты текущего хода приостанавливают таймер. Фоновая работа, которая может пробудить сессию, даёт не больше одного дополнительного интервала. 0 отключает контроль простоя.",
+  "Token budget": "Бюджет токенов",
+  "Uncached input plus output tokens one goal may spend. 0 means no cap.":
+    "Некэшированные входные и выходные токены на одну цель. 0 снимает ограничение.",
+  "Verify before closing": "Подтверждать перед закрытием",
+  "Before a goal is closed, a read-only subagent opens the workspace and confirms every requirement the check found met.":
+    "Прежде чем закрыть цель, субагент с инструментами только на чтение открывает рабочую папку и подтверждает каждое требование, которое проверка сочла выполненным.",
   "Allow disabling reasoning": "Разрешить отключение рассуждения",
   "Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically.":
     "Показывает Off в селекторе рассуждения этой модели. Включайте только если это развёртывание провайдера и модели выполняет запрос FoxxyCode на отключение рассуждения; FoxxyCode не может проверить это автоматически.",

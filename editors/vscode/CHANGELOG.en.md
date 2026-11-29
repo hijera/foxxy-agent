@@ -8,7 +8,20 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-11-28
+## Unreleased — 2026-11-29
+
+**Session goals.**
+Send `/goal <description>` to start work. After each turn, a checking model reviews the result against the goal, and the agent keeps working while tasks remain and the budget allows. In Ask mode, commands that require approval wait for you to confirm. Reference a file with `@file` in the description or attach an image when setting or resuming the goal. The goal button above the composer shows the status and the latest check. Use it to pause, resume, edit, or clear the goal.
+
+Goal commands sent during a turn run once after it finishes. The budget tracks actual token use. With `/goal resume`, checker options can go before or after `resume`. The goal panel follows the composer when the layout shifts. Background work that can wake the session can extend the stall timer by one interval.
+
+**Reasoning level for context compaction.**
+Use `/compact --reasoning` to choose the model's reasoning level for the current compaction. You can combine it with `--model`.
+
+**Installing skills and plugins.**
+Install skill sources and marketplace plugins without a system Git installation or write access to the system temporary directory.
+
+## 0.3.58 — 2026-11-28
 
 **Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it.
 
