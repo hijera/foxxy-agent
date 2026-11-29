@@ -204,7 +204,15 @@ func installNotifications(w webview2.WebView) (func(), error) {
 		req.reply = make(chan error, 1)
 		select {
 		case requests <- req:
-			return <-req.reply
+			// The worker answers every request it dequeues, but its select may
+			// pick done over an already queued one and exit without replying,
+			// so the waiting bind callback unblocks on done as well.
+			select {
+			case err := <-req.reply:
+				return err
+			case <-done:
+				return fmt.Errorf("notifications closed")
+			}
 		case <-done:
 			return fmt.Errorf("notifications closed")
 		}

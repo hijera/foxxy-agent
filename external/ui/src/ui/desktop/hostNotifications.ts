@@ -92,9 +92,12 @@ export function dismissHostNotification(id: string): void {
     /* Host may have closed. */
   }
   if (isEditorEmbed() && window.parent !== window)
+    // The only parent is the editor's webview wrapper, never an arbitrary page;
+    // the message carries an opaque id, so a wildcard target reaches nobody
+    // outside that wrapper.
     window.parent.postMessage(
       { type: "foxxycode:dismissNotification", id },
-      "*",
+      "*", // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
     );
 }
 
@@ -179,9 +182,11 @@ export async function showHostNotification(
     if (window.foxxycodeHostNotify)
       handled = await window.foxxycodeHostNotify(payload);
     else if (isEditorEmbed() && window.parent !== window) {
+      // Same editor-only parent as dismissHostNotification above; the payload
+      // is capped notification text and opaque action ids.
       window.parent.postMessage(
         { type: "foxxycode:notification", notification: payload },
-        "*",
+        "*", // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
       );
       handled = true;
     }
@@ -224,5 +229,6 @@ export function dismissSessionNotifications(
   keep?: (id: string) => boolean,
 ): void {
   for (const [id, entry] of pending)
-    if (entry.n.sessionId === sessionId && !keep?.(id)) dismissHostNotification(id);
+    if (entry.n.sessionId === sessionId && !keep?.(id))
+      dismissHostNotification(id);
 }

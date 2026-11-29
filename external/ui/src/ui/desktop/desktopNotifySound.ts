@@ -27,9 +27,10 @@ let cachedData: Promise<string> | null = null;
 function audioBytes(file: string): Promise<ArrayBuffer> {
   if (!cachedAudio || file !== cachedFile) {
     cachedFile = file;
-    cachedAudio = fetch(
-      `/foxxycode/notification-sound?v=${encodeURIComponent(file)}`,
-    ).then(async (res) => {
+    // The endpoint serves whatever ui.notification_sound_file selects, so the
+    // request carries no path: the response is no-store, and a selection a
+    // stale snapshot missed falls back to the standard sound on 404.
+    cachedAudio = fetch("/foxxycode/notification-sound").then(async (res) => {
       if (!res.ok || res.status === 204) throw new Error("sound unavailable");
       const data = await res.arrayBuffer();
       if (data.byteLength > 5 * 1024 * 1024) throw new Error("sound too large");
