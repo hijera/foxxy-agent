@@ -9,6 +9,10 @@ OPEN_STATUSES = {"partial", "deferred"}
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
+class PortError(Exception):
+    """An actionable input or repository error."""
+
+
 def load_yaml(text: str, source: str):
     try:
         import yaml

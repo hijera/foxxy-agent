@@ -94,6 +94,29 @@ selective_ports: []
         self.assertTrue(complete["complete"])
         self.assertEqual(complete["unreviewed_or_open"], 0)
 
+    def test_status_degrades_a_missing_worktree_into_a_wave_error(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.state_and_ledger(target)
+        report = json.loads(self.run_script(
+            "status", "--worktree", "does-not-exist", "--format", "json").stdout)
+        self.assertIn("does not exist", report["wave_error"])
+        self.assertEqual(report["unreviewed_or_open"], 1)
+        self.assertFalse(report["complete"])
+
+    def test_resume_names_a_wave_base_that_left_the_worktree_history(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        subprocess.run(["git", "-C", str(wave), "checkout", "-q", "--orphan", "moved"], check=True)
+        subprocess.run(["git", "-C", str(wave), "commit", "-qm", "moved"], check=True)
+        result = self.run_script("resume", "--worktree", "wave", expected=2)
+        self.assertIn("not an ancestor of the worktree HEAD", result.stderr)
+
     def test_close_wave_refuses_an_unfinished_draft_without_writes(self):
         self.write("source.txt", "upstream\n")
         self.commit("upstream change")

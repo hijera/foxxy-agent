@@ -40,7 +40,22 @@ selective_ports: []
         path.write_text(path.read_text().replace(f"fork_commit: {self.base}", f"fork_commit: {target}"))
         self.git("checkout", "-q", "--detach", self.base)
         result = self.run_script("state", expected=2)
-        self.assertIn("upstream:", result.stderr)
+        self.assertIn("is not in the selected fork history", result.stderr)
+        self.assertIn(target[:12], result.stderr)
+
+    def test_state_rejects_a_target_before_the_checkpoint(self):
+        self.write("next.txt", "next\n")
+        self.commit("next")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.write("more.txt", "more\n")
+        self.commit("more")
+        later = self.git("rev-parse", "HEAD").strip()
+        self.write_state(target)
+        path = self.root / "upstream-state.yaml"
+        path.write_text(path.read_text().replace(
+            f"checkpoint:\n  upstream_sha: {self.base}", f"checkpoint:\n  upstream_sha: {later}"))
+        result = self.run_script("state", expected=2)
+        self.assertIn("not an ancestor chain", result.stderr)
 
     def test_scan_reads_default_ledger_and_registry_from_fork_base(self):
         self.write("next.txt", "next\n")

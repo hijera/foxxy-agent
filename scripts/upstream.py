@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-from upstream_ledger import OPEN_STATUSES, ledger_from_text, load_ledger
+from upstream_ledger import OPEN_STATUSES, PortError, ledger_from_text, load_ledger
 from upstream_ledger import STATUSES
 from upstream_state import DEFAULT_STATE, load_state, public_state, state_from_text
 from upstream_actions import prepare, record, record_batch
@@ -30,9 +30,6 @@ from upstream_wave_verify import build_wave_verification, wave_verification_mark
 REGISTRY = ".cursor/rules/upstream-divergences.mdc"
 MARKER = re.compile(r"//[^\n]*?fork\(([a-z0-9-]+)\)")
 
-
-class PortError(Exception):
-    """An actionable input or repository error."""
 
 
 def git(repo: Path, *args: str) -> str:
@@ -322,13 +319,26 @@ def state_report(repo: Path, args) -> dict:
     target = resolve(repo, state["target"]["upstream_sha"])
     if base != state["checkpoint"]["upstream_sha"] or target != state["target"]["upstream_sha"]:
         raise PortError("State refs must name the pinned full upstream commits")
-    git(repo, "merge-base", "--is-ancestor", base, target)
-    git(repo, "merge-base", "--is-ancestor", state["checkpoint"]["fork_commit"], fork_head)
+    try:
+        git(repo, "merge-base", "--is-ancestor", base, target)
+    except PortError as exc:
+        raise PortError("State target must descend from the state checkpoint;"
+                        " the pinned upstream range is not an ancestor chain.") from exc
+    try:
+        git(repo, "merge-base", "--is-ancestor", state["checkpoint"]["fork_commit"], fork_head)
+    except PortError as exc:
+        raise PortError(f"State checkpoint fork commit {state['checkpoint']['fork_commit'][:12]}"
+                        f" is not in the selected fork history ({fork_head[:12]});"
+                        " pick the --fork-base it belongs to.") from exc
     for entry in state.get("selective_ports", []):
         resolve(repo, entry["upstream_sha"])
         for commit in entry["fork_commits"]:
             resolve(repo, commit)
-            git(repo, "merge-base", "--is-ancestor", commit, fork_head)
+            try:
+                git(repo, "merge-base", "--is-ancestor", commit, fork_head)
+            except PortError as exc:
+                raise PortError(f"Selective port {entry['upstream_sha'][:12]} evidence {commit[:12]}"
+                                f" is not in the selected fork history ({fork_head[:12]}).") from exc
     return {"schema_version": 1, "command": "state", "state": public_state(state),
             "state_path": state["path"], "fork_head": fork_head,
             "base": base, "target": target, "complete": base == target,

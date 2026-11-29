@@ -5,7 +5,7 @@ from pathlib import Path
 import shlex
 
 from upstream_actions import (build_entry, ledger_path, read_batch_entries, record_entries, write_ledger)
-from upstream_ledger import OPEN_STATUSES, SHA, STATUSES, load_ledger
+from upstream_ledger import OPEN_STATUSES, PortError, SHA, STATUSES, load_ledger
 from upstream_state import DEFAULT_STATE, load_state, public_state, validate_state
 
 
@@ -22,6 +22,8 @@ def read_json(path: Path) -> dict:
 
 
 def manifest_file(worktree: Path, git) -> Path:
+    if not worktree.is_dir():
+        raise ValueError(f"Worktree does not exist: {worktree}")
     root = Path(git(worktree, "rev-parse", "--show-toplevel").strip()).resolve()
     if root != worktree.resolve():
         raise ValueError(f"Not a worktree root: {worktree}")
@@ -70,7 +72,11 @@ def redundant_constituents(repo: Path, item: dict, in_range: set[str], git) -> l
 def resume_report(repo: Path, args, git) -> dict:
     manifest, worktree, path = load_manifest(repo, args, git)
     head = git(worktree, "rev-parse", "HEAD").strip()
-    git(worktree, "merge-base", "--is-ancestor", manifest["fork_base"], head)
+    try:
+        git(worktree, "merge-base", "--is-ancestor", manifest["fork_base"], head)
+    except PortError as exc:
+        raise ValueError("Prepared wave base is not an ancestor of the worktree HEAD;"
+                         " the wave branch moved on.") from exc
     ledger = load_ledger(worktree / "ports.yaml")
     recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
     commits = wave_commits(worktree, manifest["upstream_base"], manifest["upstream_target"], git)
@@ -109,7 +115,7 @@ def status_from_state(repo: Path, report: dict, ledger: dict, args, git) -> dict
     if getattr(args, "worktree", None):
         try:
             report["wave"] = resume_report(repo, args, git)
-        except ValueError as exc:
+        except (PortError, ValueError) as exc:
             report["wave_error"] = str(exc)
     report["warnings"] = report.get("warnings", []) + [
         "Complete requires the target checkpoint, no unreviewed/open commits in range and no open ledger backlog."]
@@ -172,7 +178,11 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
                 "draft": str(destination), "changed": 0, "tests_executed": False,
                 "warnings": ["Draft only: fill every non-automatic decision; no ledger or state was changed."]}
     head = resolve(repo, "HEAD")
-    git(repo, "merge-base", "--is-ancestor", manifest["fork_base"], head)
+    try:
+        git(repo, "merge-base", "--is-ancestor", manifest["fork_base"], head)
+    except PortError as exc:
+        raise ValueError("Prepared wave base is not an ancestor of the worktree HEAD;"
+                         " the wave branch moved on.") from exc
     if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
         raise ValueError("close-wave requires all tracked port changes to be committed before verification")
     verification, verification_path = verification_evidence(repo, args.verification, manifest, head)
@@ -180,8 +190,15 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
     state = load_state(state_path, required=True)
     if state["checkpoint"]["upstream_sha"] != manifest["upstream_base"]:
         raise ValueError("Wave base does not match the current full-sync checkpoint; close waves in order")
-    git(repo, "merge-base", "--is-ancestor", manifest["upstream_target"], state["target"]["upstream_sha"])
-    git(repo, "merge-base", "--is-ancestor", state["checkpoint"]["fork_commit"], head)
+    try:
+        git(repo, "merge-base", "--is-ancestor", manifest["upstream_target"], state["target"]["upstream_sha"])
+    except PortError as exc:
+        raise ValueError("Wave target is not within the pinned state target; close waves in order.") from exc
+    try:
+        git(repo, "merge-base", "--is-ancestor", state["checkpoint"]["fork_commit"], head)
+    except PortError as exc:
+        raise ValueError("The pinned checkpoint's fork commit is not in the current fork history;"
+                         " advance the state pin first.") from exc
     decisions = read_batch_entries(repo, args.decisions, git, resolve)
     commits = wave_commits(repo, manifest["upstream_base"], manifest["upstream_target"], git)
     in_range = {item["sha"] for item in commits}
