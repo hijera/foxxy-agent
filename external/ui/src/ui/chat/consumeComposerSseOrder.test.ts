@@ -88,7 +88,10 @@ describe("consumeComposerSseReader context usage", () => {
   it("applies an event left in the tail buffer without its blank line", async () => {
     seq = 0;
     const p = harness(
-      readerFromChunks([text("Done."), usageUpdate(42000, 200000).replace(/\n\n$/, "")]),
+      readerFromChunks([
+        text("Done."),
+        usageUpdate(42000, 200000).replace(/\n\n$/, ""),
+      ]),
     );
     await consumeComposerSseReader(p);
 
@@ -131,10 +134,7 @@ describe("consumeComposerSseReader chronological ordering", () => {
     await consumeComposerSseReader(p);
 
     const items = p.getItems();
-    expect(items.map((x) => x.type)).toEqual([
-      "thinking",
-      "assistant_message",
-    ]);
+    expect(items.map((x) => x.type)).toEqual(["thinking", "assistant_message"]);
     expect(items[1]).toMatchObject({
       content: "The answer starts and finishes on the same line.",
     });
@@ -370,7 +370,9 @@ describe("consumeComposerSseReader tool row timing", () => {
         `age: 0\nevent: tool_call_update\ndata: ${JSON.stringify({
           toolCallId: "call_1",
           status: "completed",
-          content: [{ type: "text", content: { type: "text", text: "result" } }],
+          content: [
+            { type: "text", content: { type: "text", text: "result" } },
+          ],
         })}`,
       ]),
     );
