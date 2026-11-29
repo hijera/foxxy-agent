@@ -30,10 +30,13 @@ type goalHarness struct {
 	mgr *session.Manager
 	sid string
 
-	mu       sync.Mutex
-	prompts  []string
-	markers  []*llm.GoalTurn
-	steps    map[int]goalStep
+	mu      sync.Mutex
+	prompts []string
+	markers []*llm.GoalTurn
+	steps   map[int]goalStep
+	// silent runs record no message at all, standing in for a prompt a
+	// UserPromptSubmit hook refused or a Stop took before it was read.
+	silent   map[int]bool
 	verdicts []goalVerdictStep
 	checks   []session.GoalCheckRequest
 	verifies int
@@ -46,7 +49,7 @@ type goalVerdictStep struct {
 
 func newGoalHarness(t *testing.T) *goalHarness {
 	t.Helper()
-	h := &goalHarness{t: t, steps: map[int]goalStep{}}
+	h := &goalHarness{t: t, steps: map[int]goalStep{}, silent: map[int]bool{}}
 	h.mgr, h.sid = newQueueManagerWith(t, h.run)
 	h.mgr.SetGoalJudge(h.judge)
 	return h
@@ -65,8 +68,11 @@ func (h *goalHarness) run(ctx context.Context, st *session.State, prompt []acp.C
 	h.prompts = append(h.prompts, text)
 	h.markers = append(h.markers, marker)
 	step := h.steps[n]
+	silent := h.silent[n]
 	h.mu.Unlock()
-	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text, GoalTurn: marker, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+	if !silent {
+		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text, GoalTurn: marker, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+	}
 	if step != nil {
 		return step(ctx, st, snd, n)
 	}
@@ -486,6 +492,93 @@ func TestUserStopDuringAStuckGoalCheckDisallowsQueue(t *testing.T) {
 	}
 	if goal := h.st().GetGoal(); goal.Status != session.GoalActive || goal.LastCheck != nil || len(h.st().QueuedMessages()) != 1 {
 		t.Fatalf("goal = %+v, queue = %+v", goal, h.st().QueuedMessages())
+	}
+}
+
+// The explanation of a cut turn is the stop notice whenever that turn is the
+// last one to answer: a queued follow-up that recorded no answer at all - a
+// Stop that landed first, a hook that refused the text - does not swallow it.
+func TestInterruptedTurnNoticeSurvivesAnUnreadQueuedFollowUp(t *testing.T) {
+	h := newGoalHarness(t)
+	const stopNotice = "the worker reached its step limit"
+	h.steps[0] = func(_ context.Context, st *session.State, _ acp.UpdateSender, _ int) (string, error) {
+		st.SetTurnStopNotice(stopNotice)
+		return string(acp.StopReasonMaxTurns), nil
+	}
+	h.steps[1] = func(_ context.Context, _ *session.State, _ acp.UpdateSender, _ int) (string, error) {
+		return string(acp.StopReasonEndTurn), nil
+	}
+	h.silent[1] = true
+	calls := 0
+	h.mgr.SetGoalJudge(func(_ context.Context, _ *config.Config, st *session.State, _ session.GoalCheckRequest) (session.GoalCheckResult, error) {
+		calls++
+		if calls == 1 {
+			if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeSteer, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return session.GoalCheckResult{Verdict: session.GoalVerdictMet, Reason: "tests pass"}, nil
+	})
+	res := h.prompt("/goal finish the task")
+	if res.StopNotice != stopNotice {
+		t.Fatalf("StopNotice = %q, want %q", res.StopNotice, stopNotice)
+	}
+	if got := res.GoalInterruption; got == nil || got.Reason != stopNotice || !got.CanContinueQueue {
+		t.Fatalf("interruption = %+v", got)
+	}
+}
+
+// A queued /goal command answers without a model turn of its own, so the check
+// it stood in front of is taken up after it runs: a verdict the cut turn
+// earned is recorded and completes the goal instead of being dropped for good.
+func TestSupersededCheckIsTakenUpAfterAQueuedGoalStatus(t *testing.T) {
+	h := newGoalHarness(t)
+	h.steps[0] = func(_ context.Context, st *session.State, _ acp.UpdateSender, _ int) (string, error) {
+		st.SetTurnStopNotice("the worker reached its step limit")
+		return string(acp.StopReasonMaxTurns), nil
+	}
+	calls := 0
+	h.mgr.SetGoalJudge(func(_ context.Context, _ *config.Config, st *session.State, _ session.GoalCheckRequest) (session.GoalCheckResult, error) {
+		calls++
+		if calls == 1 {
+			if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return session.GoalCheckResult{Verdict: session.GoalVerdictMet, Reason: "tests pass"}, nil
+	})
+	res := h.prompt("/goal finish the task")
+	goal := h.st().GetGoal()
+	if goal.Status != session.GoalComplete || goal.LastCheck == nil || goal.LastCheck.Verdict != session.GoalVerdictMet {
+		t.Fatalf("goal = %+v; the queued /goal status dropped the check it stood in front of", goal)
+	}
+	if calls != 2 {
+		t.Fatalf("judge calls = %d, want 2: the superseded check and the one taken up", calls)
+	}
+	if !strings.Contains(res.SettingsNotice, "Goal (") {
+		t.Fatalf("the queued /goal status did not answer: notice = %q", res.SettingsNotice)
+	}
+}
+
+// A queued /goal command also stands in front of the check of a turn that
+// ended normally; without taking that check up the command would answer for a
+// goal the turn had already finished.
+func TestQueuedGoalStatusDoesNotSwallowTheTurnCheck(t *testing.T) {
+	h := newGoalHarness(t)
+	h.steps[0] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal", session.QueueModeAfterTurn, nil); err != nil {
+			t.Fatal(err)
+		}
+		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
+	}
+	h.verdict(met())
+	h.prompt("/goal ship it")
+	goal := h.st().GetGoal()
+	if goal.Status != session.GoalComplete || len(h.checks) != 1 {
+		t.Fatalf("goal = %+v, checks = %d; the queued /goal status swallowed the turn's check", goal, len(h.checks))
+	}
+	if len(h.prompts) != 1 {
+		t.Fatalf("the command ran a model turn: %v", h.kinds())
 	}
 }
 

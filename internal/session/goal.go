@@ -412,6 +412,35 @@ func (s *State) takeGoalCommandNotice() string {
 	return n
 }
 
+// markGoalCheckPending records that a turn ended without the goal check it was
+// owed, because queued messages stand in front of it. Whatever answers those
+// messages takes the check up: a queued prompt runs supervised and ends with a
+// check of its own, and a /goal command that answers without a turn calls
+// Manager.takeUpDeferredGoalCheck.
+func (s *State) markGoalCheckPending() {
+	s.mu.Lock()
+	s.goalCheckPending = true
+	s.mu.Unlock()
+}
+
+// takeGoalCheckPending reads the mark once. The caller owns the check it
+// stands for and re-marks it if the check is superseded again.
+func (s *State) takeGoalCheckPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.goalCheckPending
+	s.goalCheckPending = false
+	return p
+}
+
+// clearGoalCheckPending withdraws the mark when a check completed over the
+// current state anyway, which subsumes whatever older check was owed.
+func (s *State) clearGoalCheckPending() {
+	s.mu.Lock()
+	s.goalCheckPending = false
+	s.mu.Unlock()
+}
+
 // GoalEndNote is the line a chat posts for a goal update: how the goal ended
 // or where the supervisor left it. Empty for an update that says nothing new
 // there - a plain resend, a goal set or resumed (its turn's note says so),

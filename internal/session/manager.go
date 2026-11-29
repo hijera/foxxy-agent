@@ -1747,6 +1747,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// them is covered by its own bound (maxQueuedAfterTurnRuns) rather than by
 	// raising the shared one.
 	var followUps, afterTurns int
+	// queuedAnswered says a drained run recorded its answer, which makes it -
+	// not the cut turn before it - the last turn to answer.
+	var queuedAnswered bool
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
 	for run.allowsQueue() && turnCtx.Err() == nil {
 		queued, more := state.TakeQueuedMessagesOrClose()
@@ -1830,6 +1833,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
 		unread := !run.handledGoal && state.MessagesRev() == rev
+		if !unread {
+			queuedAnswered = true
+		}
 		if unread {
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
@@ -1883,15 +1889,16 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (fork(stop-notice-transcript)), so it is handed to the caller only, not
 	// written to the UI log a second time.
 	res.StopNotice = state.TakeTurnStopNotice()
-	if res.StopNotice == "" && run.interruption != nil {
-		// The last run was itself interrupted, and no queued follow-up
-		// answered after it: say why in words, on the channel a max_turns or
-		// max_tokens turn already uses (the gateways relay it). A drained
-		// follow-up clears the notice before it runs and ends with its own,
-		// so an earlier interruption reaches the operator through
-		// GoalInterruption, the transcript notice and the HTTP/ACP metadata
-		// instead of being repeated on top of the follow-up's ending.
-		res.StopNotice = run.interruption.Reason
+	if res.StopNotice == "" && interruption != nil && (run.interruption != nil || !queuedAnswered) {
+		// The interrupted turn is the last one to answer: say why in words, on
+		// the channel a max_turns or max_tokens turn already uses (the gateways
+		// relay it). That is so when the last run was itself interrupted, and
+		// when a drained follow-up recorded no answer at all - a Stop that
+		// landed first, a hook that refused the text. A follow-up that did
+		// answer ends with its own notice, so an earlier interruption reaches
+		// the operator through GoalInterruption, the transcript notice and the
+		// HTTP/ACP metadata instead of being repeated on top of it.
+		res.StopNotice = interruption.Reason
 	}
 	return res, nil
 }
