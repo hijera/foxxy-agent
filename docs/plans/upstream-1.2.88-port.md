@@ -48,8 +48,10 @@ fork's reduced-effects host setting. Tests that instrument the reserve observer
 now distinguish its `onResize` callback from the new quote/field observers.
 
 The generated asset inventory is rebuilt only from assets present in this fork.
-The port ledger needs resulting fork commit SHAs; until those commits exist, this
-wave report is the record of the reviewed range.
+All 21 reviewed upstream commits are recorded in `ports.yaml`: 18 adapted
+constituent changes reference implementation commit
+`599bf95ce8c42d52b570a57c4371874591525f0a`; three integration merges are skipped
+as redundant.
 
 ## Validation
 
