@@ -15,7 +15,13 @@ def glob_match(pattern: str, path: str) -> bool:
     while index < len(pattern):
         char = pattern[index]
         if char == "*":
-            if index + 1 < len(pattern) and pattern[index + 1] == "*":
+            double = index + 1 < len(pattern) and pattern[index + 1] == "*"
+            if double and (index == 0 or parts[-1] == "/") and pattern[index + 2:index + 3] == "/":
+                # Standard glob: a `**/` segment also matches zero directories.
+                parts.append("(?:.*/)?")
+                index += 3
+                continue
+            if double:
                 parts.append(".*")
                 index += 2
                 continue
@@ -25,7 +31,7 @@ def glob_match(pattern: str, path: str) -> bool:
         else:
             parts.append(re.escape(char))
         index += 1
-    return re.match("^" + "".join(parts) + "$", path) is not None
+    return re.fullmatch("".join(parts), path) is not None
 
 
 def validate_policy(document: dict) -> None:

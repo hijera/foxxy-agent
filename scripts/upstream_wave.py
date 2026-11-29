@@ -123,7 +123,7 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
         "Cut points prefer release tag boundaries so a wave can be reported as one upstream checkpoint.",
         "A merge commit and its constituent commits can describe the same change; do not port both.",
         "Commit counts are not porting effort; read the divergence and ledger columns before scheduling.",
-        "Squash commits ending in (#N) are treated as one PR each, just like a merge and its constituents.",
+        "Squash commits ending in (#N) are grouped as one PR each by subject line; verify the grouping manually.",
     ]
     if cost_based:
         warnings.append("Cost budgets close at the next safe checkpoint; a single oversized PR remains intact and is flagged.")

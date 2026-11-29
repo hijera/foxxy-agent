@@ -63,10 +63,9 @@ def wave_commits(repo: Path, base: str, target: str, git) -> list[dict]:
 def redundant_constituents(repo: Path, item: dict, in_range: set[str], git) -> list[str]:
     if len(item["parents"]) < 2:
         return []
-    constituents = [sha for sha in git(
-        repo, "rev-list", f"{item['parents'][0]}..{item['parents'][1]}").splitlines() if sha in in_range]
-    return constituents if constituents and len(constituents) == len(
-        git(repo, "rev-list", f"{item['parents'][0]}..{item['parents'][1]}").splitlines()) else []
+    side = git(repo, "rev-list", f"{item['parents'][0]}..{item['parents'][1]}").splitlines()
+    constituents = [sha for sha in side if sha in in_range]
+    return constituents if constituents and len(constituents) == len(side) else []
 
 
 def resume_report(repo: Path, args, git) -> dict:

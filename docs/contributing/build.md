@@ -544,12 +544,12 @@ lists unreviewed/open commits in the target range and reports open backlog outsi
 Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
 commands are read-only and execute no tests.
 
-By default state and ledger files come from the working tree. `--fork-base <ref>` on
-`state`, `scan` or `wave` reads the applicable state, registry and default ledger from
-that committed fork revision; `--ledger-ref <ref>` overrides only the ledger. `--state`
-and `--ledger` select other paths. These committed reads exclude uncommitted edits.
-Path policy is deliberately read from the working tree and its path is reported, so a
-dry run can review a proposed policy before committing it.
+By default state and ledger files come from the working tree. `--fork-base <ref>` reads
+the fork registry and the default ledger from that committed fork revision, and `state`
+also reads its state file from it; `--ledger-ref <ref>` overrides only the ledger.
+`--state` and `--ledger` select other paths. These committed reads exclude uncommitted
+edits. Path policy is deliberately read from the working tree and its path is reported,
+so a dry run can review a proposed policy before committing it.
 
 ### Preview normalized three-way merges
 
@@ -903,6 +903,12 @@ verification report must have `result: passed`, `level: full`, the current `fork
 and only passed or explicitly non-applicable platform commands. Untracked review and
 report files are allowed; tracked uncommitted changes are not. `close-wave` consumes the
 evidence but does not rerun it.
+
+The wave target must be exactly tagged, or be the state's pinned target whose tag the
+state itself carries. The checkpoint tag is resolved and the state document validated
+before anything is written, so an untagged wave target refuses to close with both files
+untouched. Cost budgets cut at any safe checkpoint, so tag the checkpoint a wave ends
+on before closing it.
 
 The ledger is written first and the state checkpoint second. If the state write fails,
 the checkpoint deliberately stays behind; the error reports this so the operator can
