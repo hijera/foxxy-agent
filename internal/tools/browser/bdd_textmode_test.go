@@ -36,7 +36,7 @@ type textModeState struct {
 
 func (s *textModeState) reset(screenshots bool) error {
 	s.closeAll()
-	cfg := &config.BrowserConfig{Enabled: true}
+	cfg := testBrowserConfig()
 	if !screenshots {
 		off := false
 		cfg.Screenshots = &off
