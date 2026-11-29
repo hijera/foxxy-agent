@@ -1405,7 +1405,7 @@
         },
         "stall_seconds": {
           "default": 300,
-          "description": "Silence before a goal turn is cut, excluding permission prompts, running tools and background tasks. 0 disables stall detection.",
+          "description": "Silence before goal recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one extra interval. 0 disables stall detection.",
           "title": "Stall seconds",
           "type": "integer"
         },
