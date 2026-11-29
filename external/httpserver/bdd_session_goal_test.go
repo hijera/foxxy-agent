@@ -111,7 +111,7 @@ func (s *goalHTTPState) streamCarriesInterruption() error {
 			return err
 		}
 		m := result.Metadata
-		if m["stop_reason"] != "end_turn" || m["goal_interruption_stop_reason"] != "max_turns" ||
+		if m["stop_reason"] != "end_turn" || m["stop_notice"] != "" || m["goal_interruption_stop_reason"] != "max_turns" ||
 			m["goal_interruption_reason"] != "the worker reached its step limit" || m["goal_interruption_queue_allowed"] != "true" {
 			return fmt.Errorf("unexpected terminal metadata: %v", m)
 		}

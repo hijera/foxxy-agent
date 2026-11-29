@@ -1883,8 +1883,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (fork(stop-notice-transcript)), so it is handed to the caller only, not
 	// written to the UI log a second time.
 	res.StopNotice = state.TakeTurnStopNotice()
-	if res.StopNotice == "" && interruption != nil {
-		res.StopNotice = interruption.Reason
+	if res.StopNotice == "" && run.interruption != nil {
+		res.StopNotice = run.interruption.Reason
 	}
 	return res, nil
 }

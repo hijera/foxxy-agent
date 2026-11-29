@@ -567,7 +567,7 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 		checkCtx, cancel := context.WithTimeout(ctx, goalCheckTimeout)
 		result, err = judge(checkCtx, r.cfg, r.st, req)
 		cancel()
-		if err == nil || ctx.Err() != nil {
+		if err == nil || r.checkSuperseded(ctx) {
 			break
 		}
 	}

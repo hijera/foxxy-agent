@@ -255,7 +255,8 @@ type SessionPromptResult struct {
 	StopReason StopReason `json:"stopReason"`
 	// GoalInterruption reports a worker stop superseded while its goal was
 	// being checked. A later queued answer has its own StopReason.
-	GoalInterruption *GoalInterruption `json:"goalInterruption,omitempty"`
+	GoalInterruption *GoalInterruption      `json:"-"`
+	Meta             map[string]interface{} `json:"-"`
 
 	// StopNotice says, in words for the user, why a turn that ended with
 	// max_turns or max_tokens stopped before its answer (in-process callers
@@ -268,6 +269,26 @@ type SessionPromptResult struct {
 	// turn ran, and this is the answer (in-process callers only, never
 	// serialised; a client over the wire got it as an agent message chunk).
 	SettingsNotice string `json:"-"`
+}
+
+const goalInterruptionMetaKey = "foxxycode.dev/goalInterruption"
+
+// MarshalJSON keeps FoxxyCode's extension inside ACP's _meta envelope.
+func (r SessionPromptResult) MarshalJSON() ([]byte, error) {
+	wire := struct {
+		StopReason StopReason             `json:"stopReason"`
+		Meta       map[string]interface{} `json:"_meta,omitempty"`
+	}{StopReason: r.StopReason}
+	if len(r.Meta) > 0 || r.GoalInterruption != nil {
+		wire.Meta = make(map[string]interface{}, len(r.Meta)+1)
+		for key, value := range r.Meta {
+			wire.Meta[key] = value
+		}
+		if r.GoalInterruption != nil {
+			wire.Meta[goalInterruptionMetaKey] = r.GoalInterruption
+		}
+	}
+	return json.Marshal(wire)
 }
 
 // GoalInterruption describes the interrupted step and the supervisor's queue

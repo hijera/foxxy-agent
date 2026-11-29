@@ -427,11 +427,13 @@ func TestStuckGoalCheckSupersededByOperator(t *testing.T) {
 			})
 			res := h.prompt("/goal finish the task")
 			wantStop := acp.StopReasonMaxTurns
+			wantNotice := stopNotice
 			if queued {
 				wantStop = acp.StopReasonEndTurn
+				wantNotice = ""
 			}
-			if res.StopReason != wantStop || !strings.Contains(res.StopNotice, stopNotice) {
-				t.Fatalf("stop = %q with notice %q, want %q and the interruption notice", res.StopReason, res.StopNotice, wantStop)
+			if res.StopReason != wantStop || res.StopNotice != wantNotice {
+				t.Fatalf("stop = %q with notice %q, want %q with notice %q", res.StopReason, res.StopNotice, wantStop, wantNotice)
 			}
 			if got := res.GoalInterruption; got == nil || got.StopReason != acp.StopReasonMaxTurns || got.Reason != stopNotice || !got.CanContinueQueue {
 				t.Fatalf("interruption = %+v", got)
@@ -440,6 +442,28 @@ func TestStuckGoalCheckSupersededByOperator(t *testing.T) {
 				t.Fatalf("goal = %+v, queue = %+v; the stale check must give way to the pause", goal, h.st().QueuedMessages())
 			}
 		})
+	}
+}
+
+func TestSupersededGoalCheckIsNotRetried(t *testing.T) {
+	h := newGoalHarness(t)
+	h.steps[0] = func(_ context.Context, st *session.State, _ acp.UpdateSender, _ int) (string, error) {
+		st.SetTurnStopNotice("the worker reached its step limit")
+		return string(acp.StopReasonMaxTurns), nil
+	}
+	calls := 0
+	h.mgr.SetGoalJudge(func(_ context.Context, _ *config.Config, st *session.State, _ session.GoalCheckRequest) (session.GoalCheckResult, error) {
+		calls++
+		if calls == 1 {
+			if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return session.GoalCheckResult{}, errors.New("temporary check failure")
+	})
+	h.prompt("/goal finish the task")
+	if calls != 1 {
+		t.Fatalf("judge calls = %d after the first attempt was superseded; want 1", calls)
 	}
 }
 

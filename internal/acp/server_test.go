@@ -140,6 +140,42 @@ func TestServerSessionPrompt(t *testing.T) {
 	}
 }
 
+func TestSessionPromptResultKeepsGoalInterruptionInMeta(t *testing.T) {
+	payload, err := json.Marshal(&acp.SessionPromptResult{
+		StopReason: acp.StopReasonEndTurn,
+		GoalInterruption: &acp.GoalInterruption{
+			StopReason:       acp.StopReasonMaxTurns,
+			Reason:           "Stopped after 30 steps.",
+			CanContinueQueue: true,
+		},
+		Meta: map[string]interface{}{"foxxycode.dev/clientValue": "kept"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		StopReason       acp.StopReason             `json:"stopReason"`
+		GoalInterruption json.RawMessage            `json:"goalInterruption"`
+		Meta             map[string]json.RawMessage `json:"_meta"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.StopReason != acp.StopReasonEndTurn || len(wire.GoalInterruption) != 0 {
+		t.Fatalf("wire result = %s", payload)
+	}
+	if string(wire.Meta["foxxycode.dev/clientValue"]) != `"kept"` {
+		t.Fatalf("existing metadata was lost: %s", payload)
+	}
+	var interruption acp.GoalInterruption
+	if err := json.Unmarshal(wire.Meta["foxxycode.dev/goalInterruption"], &interruption); err != nil {
+		t.Fatal(err)
+	}
+	if interruption.StopReason != acp.StopReasonMaxTurns || interruption.Reason != "Stopped after 30 steps." || !interruption.CanContinueQueue {
+		t.Fatalf("interruption = %+v", interruption)
+	}
+}
+
 func TestStopReasonConstants(t *testing.T) {
 	cases := []acp.StopReason{
 		acp.StopReasonEndTurn,
