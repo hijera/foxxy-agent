@@ -263,7 +263,7 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
-**`make test-race`** runs the race detector over every non-UI Go tag in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA.
+**`make test-race`** runs the race detector over every non-UI Go tag in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA. That tag set includes **`browser`**, so Chrome has to start: on an image where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and newer) it exits with **`No usable sandbox!`** before the first test, and the race job and the browser-tagged matrix jobs lift that one restriction (**`kernel.apparmor_restrict_unprivileged_userns`**) before they run. Locally the browser package skips itself when no Chrome is installed, so only a machine with a browser but a restricted sandbox needs the same `sudo sysctl -w`.
 
 ## Desktop (Windows WebView2)
 

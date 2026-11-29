@@ -151,6 +151,19 @@ jobs:
             sleep 15
           done
 
+      # Chrome refuses to start where AppArmor restricts unprivileged user
+      # namespaces ("FATAL: No usable sandbox!"). Runner images that set the
+      # restriction make every browser test fail before its first assertion;
+      # lifting that one knob is what Chrome itself names in the message, and an
+      # image without it has nothing to lift and runs nothing here.
+      - name: Let Chrome use its sandbox
+        if: contains(matrix.tags, 'browser')
+        run: |
+          knob=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$knob" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Run tests
         run: go test -tags=${{ matrix.tags }} ./...
 
@@ -507,6 +520,17 @@ jobs:
             echo "go mod download failed (attempt $attempt of 3); retrying in 15s"
             sleep 15
           done
+
+      # This job runs the browser-tagged package too, so Chrome has to start
+      # here: without the lifted AppArmor restriction every browser test fails
+      # on "No usable sandbox!" and the check goes red for a reason that has
+      # nothing to do with the change under test.
+      - name: Let Chrome use its sandbox
+        run: |
+          knob=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$knob" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Run tests under the race detector
         env:
