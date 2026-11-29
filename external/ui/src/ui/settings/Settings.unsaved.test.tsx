@@ -267,6 +267,56 @@ test("a switch to another server while Save runs sends nothing there", async () 
   expect(saveButton().className).not.toContain("is-saved");
 });
 
+test("a switch while the PUT is on its way refuses the answer and says so", async () => {
+  let releasePut: () => void = () => {};
+  const putGate = new Promise<void>((r) => {
+    releasePut = r;
+  });
+  // The switch happens between the PUT leaving and its answer coming back:
+  // the check before the request cannot see it, the one after must refuse.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const reply = (status: number, body: unknown) => ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => structuredClone(body),
+      });
+      if (path === "/foxxycode/config/schema") return reply(200, schema);
+      if (path === "/foxxycode/config" && method === "GET") {
+        return reply(200, config);
+      }
+      if (path === "/foxxycode/config/validate") {
+        return reply(200, { ok: true });
+      }
+      if (path === "/foxxycode/config" && method === "PUT") {
+        const body = JSON.parse(String(init?.body)) as Doc;
+        puts.push(body);
+        config = body;
+        await putGate;
+        return reply(200, { ok: true });
+      }
+      return reply(404, {});
+    }),
+  );
+  render(<Settings onClose={() => {}} initialSection="agent" />);
+  fireEvent.change(await maxTurns(), { target: { value: "41" } });
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  await waitFor(() => expect(puts).toHaveLength(1));
+  setEnv({ mode: "remote", baseUrl: "http://other.test", token: "" });
+  await act(async () => {
+    releasePut();
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/switched to another server/)).toBeInTheDocument(),
+  );
+  expect(saveButton().className).not.toContain("is-saved");
+  expect(status()).toBe("Unsaved changes");
+});
+
 test("the close dialog does not start a second save while one runs", async () => {
   render(<Settings onClose={() => {}} initialSection="agent" />);
   fireEvent.change(await maxTurns(), { target: { value: "41" } });

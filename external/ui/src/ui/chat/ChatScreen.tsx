@@ -104,9 +104,11 @@ export function ChatScreen(props: {
   contextPct?: number;
   maxContextTokens?: number;
   contextBreakdown?:
-    import("./ContextBreakdownPopover").ContextBreakdown | null;
+    | import("./ContextBreakdownPopover").ContextBreakdown
+    | null;
   compactionSettings?:
-    { enabled: boolean; autoEnabled: boolean; threshold: number } | undefined;
+    | { enabled: boolean; autoEnabled: boolean; threshold: number }
+    | undefined;
   onContextCompacted?: (() => void) | undefined;
   mode: string;
   modes: string[];
@@ -344,6 +346,10 @@ export function ChatScreen(props: {
         // The field's bottom is fixed by the composer's bar. Measuring the
         // dock's top instead feeds the field's own last height back into the
         // next fit, which can leave an extra gap or no expansion at all.
+        // This box is the floor, not the field's last height: the fit below
+        // drops the field's inline height before calling back here
+        // (useComposerFieldHeight), so `floor + room` lands on the target
+        // and the next fit reads the same floor again.
         const fieldBox = field.getBoundingClientRect();
         const targetTop =
           top +

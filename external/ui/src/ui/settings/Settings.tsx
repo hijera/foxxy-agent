@@ -472,14 +472,18 @@ export function Settings(props: {
         );
         return false;
       }
+      // The page may have been switched while the save ran: the answer is
+      // refused rather than rebased onto another server's document, and the
+      // refusal is said in words instead of the green of a save.
+      if (onOtherServer()) {
+        setError(translate("settings.error.otherServer"));
+        return false;
+      }
       // Green says the form on screen is saved. Edits typed while the request
       // was on its way are not in the file, so they leave the button as it is
       // and the form as holding unsaved edits.
       if (edits.current === editsAtSend) {
         flashSaved();
-      }
-      if (onOtherServer()) {
-        return false;
       }
       // The response includes concurrent changes preserved by the server.
       // Replay only edits made after sending; never replace a reloaded form.
