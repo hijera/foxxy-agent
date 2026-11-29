@@ -36,6 +36,7 @@ type goalHTTPState struct {
 	mgr    *session.Manager
 	sid    string
 	stream string
+	goalID string
 	checks int
 	mu     sync.Mutex
 }
@@ -53,7 +54,7 @@ func (s *goalHTTPState) server() error {
 	cfg := &config.Config{
 		Paths:     config.Paths{Home: s.root, CWD: s.root},
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, ReasoningLevels: &[]string{"low", "medium", "high"}, ReasoningDefault: "medium"}},
+		Models:    []config.ModelEntry{{Model: "fake/model", MaxTokens: 100, ReasoningLevels: &[]string{"low", "medium", "high"}, ReasoningDefault: "medium", Multimodal: true}},
 		Agent:     config.Agent{Model: "fake/model"},
 	}
 	factory := func(llm.ProviderInput) (llm.Provider, error) { return cannedSummaryProvider{}, nil }
@@ -84,7 +85,32 @@ func (s *goalHTTPState) server() error {
 }
 
 func (s *goalHTTPState) sendStreamed(prompt string) error {
-	buf, _ := json.Marshal(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
+	return s.sendStreamedBody(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
+}
+
+func (s *goalHTTPState) sendGoalWithPicture() error {
+	return s.sendStreamedBody(map[string]interface{}{
+		"model": "agent", "input": "/goal inspect the picture", "stream": true,
+		"inline_files": []acp.ImagePartRef{{Name: "goal.png", DataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xk5sAAAAASUVORK5CYII="}},
+		"attachments":  []map[string]any{{"path": "reference.txt", "source": map[string]string{"literal": "picture reference"}}},
+	})
+}
+
+func (s *goalHTTPState) kickoffCarriesPicture() error {
+	for _, msg := range s.mgr.SessionByID(s.sid).GetMessages() {
+		if msg.GoalTurn == nil || msg.GoalTurn.Kind != acp.GoalTurnKickoff {
+			continue
+		}
+		if len(msg.ImageParts) == 1 && msg.ImageParts[0].Name == "goal.png" && strings.Contains(msg.Content, "picture reference") {
+			return nil
+		}
+		return fmt.Errorf("the kickoff lost the picture or reference text")
+	}
+	return fmt.Errorf("the transcript has no goal kickoff")
+}
+
+func (s *goalHTTPState) sendStreamedBody(body map[string]interface{}) error {
+	buf, _ := json.Marshal(body)
 	req, _ := http.NewRequest(http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(buf))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-FoxxyCode-Session-ID", s.sid)
@@ -93,11 +119,11 @@ func (s *goalHTTPState) sendStreamed(prompt string) error {
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(res.Body)
+	payload, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("POST /v1/responses status %d: %s", res.StatusCode, body)
+		return fmt.Errorf("POST /v1/responses status %d: %s", res.StatusCode, payload)
 	}
-	s.stream = string(body)
+	s.stream = string(payload)
 	return nil
 }
 
@@ -183,8 +209,25 @@ func (s *goalHTTPState) messagesCarryGoal() error {
 }
 
 func (s *goalHTTPState) setObjective(objective string) error {
-	_, err := s.goalRoute(http.MethodPatch, map[string]string{"objective": objective})
-	return err
+	answer, err := s.goalRoute(http.MethodPatch, map[string]string{"objective": objective})
+	if err != nil {
+		return err
+	}
+	goal, _ := answer["goal"].(map[string]interface{})
+	s.goalID, _ = goal["id"].(string)
+	return nil
+}
+
+func (s *goalHTTPState) resumedWith(objective, reasoning string) error {
+	answer, err := s.goalRoute(http.MethodGet, nil)
+	if err != nil {
+		return err
+	}
+	goal, _ := answer["goal"].(map[string]interface{})
+	if s.goalID == "" || goal["id"] != s.goalID || goal["objective"] != objective || goal["checkReasoning"] != reasoning || !strings.Contains(s.stream, `"kind":"resume"`) {
+		return fmt.Errorf("resume did not keep goal %q (%s) with reasoning %q: %v", objective, s.goalID, reasoning, goal)
+	}
+	return nil
 }
 
 func (s *goalHTTPState) pause() error {
@@ -240,10 +283,77 @@ func TestSessionGoalHTTPFeature(t *testing.T) {
 			sc.Step(`^the goal route reports the goal "([^"]*)" as paused$`, s.pausedWith)
 			sc.Step(`^the browser clears the goal through the goal route$`, s.clear)
 			sc.Step(`^the goal route reports no goal$`, s.noGoal)
+			sc.Step(`^the original goal "([^"]*)" resumes with reasoning "([^"]*)"$`, s.resumedWith)
+			sc.Step(`^the browser sends a goal with a picture and a reference file$`, s.sendGoalWithPicture)
+			sc.Step(`^the goal kickoff in the transcript carries the picture and reference text$`, s.kickoffCarriesPicture)
 		},
 		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/session_goal_http.feature"}, TestingT: t, Strict: true},
 	}
 	if suite.Run() != 0 {
 		t.Fatal("session goal HTTP feature failed")
 	}
+}
+
+func TestGoalHTTPReadOnlyChild(t *testing.T) {
+	s := &goalHTTPState{root: t.TempDir()}
+	t.Cleanup(s.close)
+	if err := s.server(); err != nil {
+		t.Fatal(err)
+	}
+	s.mgr.SessionByID(s.sid).SetSubagentMeta(session.SubagentMeta{ParentSessionID: "sess_parent", Name: "explore"})
+	for _, tc := range []struct {
+		method string
+		body   string
+		status int
+		code   string
+	}{
+		{http.MethodGet, "", http.StatusOK, "foxxycode.session_goal"},
+		{http.MethodPatch, `{"objective":"ship it"}`, http.StatusConflict, "session_read_only"},
+		{http.MethodPatch, `{"status":"paused"}`, http.StatusConflict, "session_read_only"},
+		{http.MethodDelete, "", http.StatusConflict, "session_read_only"},
+	} {
+		w := httptest.NewRecorder()
+		s.srv.Handler().ServeHTTP(w, httptest.NewRequest(tc.method, "/foxxycode/sessions/"+s.sid+"/goal", strings.NewReader(tc.body)))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+			t.Errorf("%s %s = %d %s, want %d %s", tc.method, tc.body, w.Code, w.Body, tc.status, tc.code)
+		}
+	}
+	if s.mgr.SessionByID(s.sid).GetGoal().Set() {
+		t.Fatal("a write changed the child's goal")
+	}
+}
+
+func TestGoalHTTPPatchReportsSessionDeletedDuringAdmission(t *testing.T) {
+	for _, body := range []string{`{"objective":"ship it"}`, `{"status":"paused"}`} {
+		t.Run(body, func(t *testing.T) {
+			s := &goalHTTPState{root: t.TempDir()}
+			t.Cleanup(s.close)
+			if err := s.server(); err != nil {
+				t.Fatal(err)
+			}
+			reader := &goalPatchReader{Reader: strings.NewReader(body), beforeRead: func() {
+				if err := s.mgr.DeleteSessionTree(s.sid, nil); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			w := httptest.NewRecorder()
+			s.srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/foxxycode/sessions/"+s.sid+"/goal", reader))
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not_found") {
+				t.Fatalf("PATCH after deletion = %d %s, want 404 not_found", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+type goalPatchReader struct {
+	io.Reader
+	beforeRead func()
+}
+
+func (r *goalPatchReader) Read(p []byte) (int, error) {
+	if r.beforeRead != nil {
+		r.beforeRead()
+		r.beforeRead = nil
+	}
+	return r.Reader.Read(p)
 }

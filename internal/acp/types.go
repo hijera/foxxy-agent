@@ -495,6 +495,8 @@ type SessionGoalUpdate struct {
 	// Notice is a one-line note for a surface that shows it ("Goal paused:
 	// usage limit reached"); empty for a plain resend.
 	Notice string `json:"notice,omitempty"`
+	// QueueMessageID identifies the queued command that answers this notice.
+	QueueMessageID string `json:"queueMessageId,omitempty"`
 }
 
 // Goal turn kinds: why the supervisor started a turn nobody typed.

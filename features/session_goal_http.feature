@@ -13,5 +13,13 @@ Feature: A browser follows the session goal over HTTP
     When the browser sets the objective "write the docs" through the goal route
     And the browser pauses the goal through the goal route
     Then the goal route reports the goal "write the docs" as paused
+    When the browser sends "/goal resume -m fake/model -r low" as a streamed prompt
+    Then the original goal "write the docs" resumes with reasoning "low"
     When the browser clears the goal through the goal route
     Then the goal route reports no goal
+
+  Scenario: A goal uses an attached picture and reference text on its kickoff
+    Given a FoxxyCode server whose supervisor finds the goal met on its second check
+    When the browser sends a goal with a picture and a reference file
+    Then the stream carries the goal kickoff and the goal updates
+    And the goal kickoff in the transcript carries the picture and reference text

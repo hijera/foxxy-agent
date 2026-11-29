@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -36,6 +37,8 @@ type GoalCommand struct {
 	// Err is what was wrong with the options; the command is answered with
 	// it and the usage.
 	Err string
+	// queueMessageID correlates a queued command's notice with its receipt.
+	queueMessageID string
 }
 
 // GoalUsage closes the answer to a /goal command that could not run as typed.
@@ -49,10 +52,8 @@ const GoalUsage = "Usage: /goal [-m|--model <id>] [-r|--reasoning <level>] <obje
 var goalClearWords = map[string]bool{"clear": true, "stop": true, "off": true, "cancel": true, "reset": true, "none": true}
 
 // ParseGoalCommand reads a /goal command from typed text. Anything else is
-// GoalCommandNone. Options come first, like /compact's: --model <id>,
-// --reasoning <level> (or --model=<id>, --reasoning=<level>); the first word
-// that is not an option starts the objective or names the subcommand, so an
-// objective may mention an option without being read as one.
+// GoalCommandNone. Options come before an objective or on either side of
+// resume. Options inside an objective are kept as text.
 func ParseGoalCommand(text string) GoalCommand {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/goal") {
@@ -64,9 +65,39 @@ func ParseGoalCommand(text string) GoalCommand {
 	}
 	var cmd GoalCommand
 	arg := strings.TrimSpace(rest)
-	optioned := false
+	optioned := isGoalOption(arg)
+	arg = parseGoalOptions(arg, &cmd)
+	word, tail := cutGoalWord(arg)
+	if strings.EqualFold(word, "resume") && isGoalOption(tail) {
+		cmd.Kind = GoalCommandResume
+		if remaining := parseGoalOptions(tail, &cmd); remaining != "" && cmd.Err == "" {
+			cmd.Err = "unexpected text after /goal resume options"
+		}
+		return cmd
+	}
+	word = strings.ToLower(arg)
+	switch {
+	case arg == "" && optioned:
+		cmd.Kind, cmd.Err = GoalCommandSet, firstNonEmpty(cmd.Err, "the goal objective is empty")
+	case arg == "":
+		cmd.Kind = GoalCommandShow
+	case goalClearWords[word]:
+		cmd.Kind = GoalCommandClear
+	case word == "pause":
+		cmd.Kind = GoalCommandPause
+	case word == "resume":
+		cmd.Kind = GoalCommandResume
+	default:
+		cmd.Kind, cmd.Objective = GoalCommandSet, arg
+	}
+	if optioned && cmd.Err == "" && (cmd.Kind == GoalCommandClear || cmd.Kind == GoalCommandPause) {
+		cmd.Err = "--model and --reasoning go with a new goal or /goal resume"
+	}
+	return cmd
+}
+
+func parseGoalOptions(arg string, cmd *GoalCommand) string {
 	for isGoalOption(arg) {
-		optioned = true
 		var word string
 		word, arg = cutGoalWord(arg)
 		name, value, inline := strings.Cut(word, "=")
@@ -92,25 +123,7 @@ func ParseGoalCommand(text string) GoalCommand {
 			cmd.Err = fmt.Sprintf("%s needs a value", name)
 		}
 	}
-	word := strings.ToLower(arg)
-	switch {
-	case arg == "" && optioned:
-		cmd.Kind, cmd.Err = GoalCommandSet, firstNonEmpty(cmd.Err, "the goal objective is empty")
-	case arg == "":
-		cmd.Kind = GoalCommandShow
-	case goalClearWords[word]:
-		cmd.Kind = GoalCommandClear
-	case word == "pause":
-		cmd.Kind = GoalCommandPause
-	case word == "resume":
-		cmd.Kind = GoalCommandResume
-	default:
-		cmd.Kind, cmd.Objective = GoalCommandSet, arg
-	}
-	if optioned && cmd.Err == "" && (cmd.Kind == GoalCommandClear || cmd.Kind == GoalCommandPause) {
-		cmd.Err = "--model and --reasoning go with a new goal or /goal resume"
-	}
-	return cmd
+	return arg
 }
 
 // isGoalOption reports whether text starts with an option word: a --word, or
@@ -181,11 +194,16 @@ func resolveGoalChecker(cfg *config.Config, st *State, cmd GoalCommand, keep Goa
 	return "", "", fmt.Errorf("reasoning %q is not offered by model %q (offered: %s, default)", level, checker, strings.Join(choices, ", "))
 }
 
-// goalCommandOf recognizes a single text prompt before mention resolution
-// adds its resource blocks.
+// goalCommandOf reads the operator's text before mention resolution. Explicit
+// resources also trail the text block and belong to the goal's first turn.
 func goalCommandOf(prompt []acp.ContentBlock) GoalCommand {
-	if len(prompt) != 1 || prompt[0].Type != acp.ContentTypeText {
+	if len(prompt) == 0 || prompt[0].Type != acp.ContentTypeText {
 		return GoalCommand{}
+	}
+	for _, block := range prompt[1:] {
+		if block.Type != acp.ContentTypeResource && block.Type != acp.ContentTypeResourceLink {
+			return GoalCommand{}
+		}
 	}
 	return ParseGoalCommand(prompt[0].Text)
 }
@@ -238,12 +256,26 @@ func GoalStatusText(g GoalState, checker GoalChecker, maxContinuations, tokenBud
 	return b.String()
 }
 
+// ErrGoalSessionNotFound identifies a goal operation that lost its session.
+var ErrGoalSessionNotFound = errors.New("session not found")
+
+func (m *Manager) goalSessionForChange(sessionID string) (*State, error) {
+	st := m.getSession(strings.TrimSpace(sessionID))
+	if st == nil {
+		return nil, fmt.Errorf("%w: %s", ErrGoalSessionNotFound, sessionID)
+	}
+	if st.IsSubagentRun() {
+		return nil, readOnlyRefusal(st, sessionID)
+	}
+	return st, nil
+}
+
 // SetGoalObjective replaces the session's goal with a fresh active one. The
 // turn that works on it is the caller's: a prompt through the supervisor.
 func (m *Manager) SetGoalObjective(sessionID, objective string) (GoalState, error) {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return GoalState{}, fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return GoalState{}, err
 	}
 	goal, err := NewGoal(objective)
 	if err != nil {
@@ -256,38 +288,38 @@ func (m *Manager) SetGoalObjective(sessionID, objective string) (GoalState, erro
 // ClearGoal removes the session's goal. A turn working on it finishes the
 // step it is in and gets no continuation.
 func (m *Manager) ClearGoal(sessionID string) error {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return err
 	}
-	m.clearGoal(st)
+	m.clearGoal(st, "")
 	return nil
 }
 
-func (m *Manager) clearGoal(st *State) string {
+func (m *Manager) clearGoal(st *State, queueMessageID string) string {
 	g := st.GetGoal()
 	if !g.Set() {
 		return "No goal is set."
 	}
 	notice := "Goal cleared: " + g.Objective
-	st.SetGoalWithNotice(GoalState{}, notice)
+	st.updateGoal(notice, queueMessageID, &GoalState{}, func(*GoalState) bool { return true })
 	return notice
 }
 
 // PauseGoal stops the automatic continuations of the session's goal and
 // keeps it. A turn working on it finishes the step it is in.
 func (m *Manager) PauseGoal(sessionID string) (GoalState, error) {
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return GoalState{}, fmt.Errorf("session not found: %s", sessionID)
+	st, err := m.goalSessionForChange(sessionID)
+	if err != nil {
+		return GoalState{}, err
 	}
-	if _, err := m.pauseGoal(st, "paused by the operator"); err != nil {
+	if _, err := m.pauseGoal(st, "paused by the operator", ""); err != nil {
 		return GoalState{}, err
 	}
 	return st.GetGoal(), nil
 }
 
-func (m *Manager) pauseGoal(st *State, reason string) (string, error) {
+func (m *Manager) pauseGoal(st *State, reason, queueMessageID string) (string, error) {
 	g := st.GetGoal()
 	if !g.Set() {
 		return "", fmt.Errorf("no goal is set")
@@ -299,7 +331,7 @@ func (m *Manager) pauseGoal(st *State, reason string) (string, error) {
 		return "", fmt.Errorf("the goal is complete; /goal <objective> sets a new one")
 	}
 	notice := "Goal paused: " + g.Objective
-	st.UpdateGoal(notice, func(g *GoalState) bool {
+	st.updateGoal(notice, queueMessageID, nil, func(g *GoalState) bool {
 		g.Status, g.StatusReason = GoalPaused, reason
 		return true
 	})

@@ -14,10 +14,11 @@ import (
 // everywhere: GET, PATCH and DELETE /foxxycode/sessions/{id}/goal, the goal of
 // GET .../messages and the session_goal frame of GET /foxxycode/events.
 type goalPayload struct {
-	SessionID string           `json:"sessionId"`
-	Goal      *acp.SessionGoal `json:"goal"`
-	Version   uint64           `json:"version"`
-	Notice    string           `json:"notice,omitempty"`
+	SessionID      string           `json:"sessionId"`
+	Goal           *acp.SessionGoal `json:"goal"`
+	Version        uint64           `json:"version"`
+	Notice         string           `json:"notice,omitempty"`
+	QueueMessageID string           `json:"queueMessageId,omitempty"`
 }
 
 // update is the payload as the session update a local manager publishes.
@@ -26,11 +27,12 @@ func (p goalPayload) update(sessionID string) acp.SessionGoalUpdate {
 		sessionID = p.SessionID
 	}
 	return acp.SessionGoalUpdate{
-		SessionUpdate: acp.UpdateTypeSessionGoal,
-		SessionID:     sessionID,
-		Goal:          p.Goal,
-		Version:       p.Version,
-		Notice:        p.Notice,
+		SessionUpdate:  acp.UpdateTypeSessionGoal,
+		SessionID:      sessionID,
+		Goal:           p.Goal,
+		Version:        p.Version,
+		Notice:         p.Notice,
+		QueueMessageID: p.QueueMessageID,
 	}
 }
 

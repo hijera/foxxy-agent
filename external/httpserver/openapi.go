@@ -1613,7 +1613,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"post": map[string]interface{}{
 					"summary":     "Queue a follow-up for the running turn",
-					"description": "Adds a message to the queue of the turn in flight and answers **201** with the stored **message** and whole **messages** list. **mode** is **steer** (default, read at the next ReAct step) or **after_turn** (a new prompt after the current answer or model output-token cap; provider/context errors and Stop leave it waiting). **inline_files** carries files with the text as base64 **data:&lt;media type&gt;;base64,...** URIs - images and documents alike, the set **POST /v1/responses** takes; any other value is a **400** with code **invalid_request**, a session model without **multimodal: true** gets the text without the images, as **POST /v1/responses** does, and the answer names the count under **images_dropped**; a body whose images were all it carried is a **400** with code **model_not_multimodal**. Settings commands at the start of **text** apply at once and only the rest is queued, with what they changed answered as **notice** beside the message; a command-only request without images answers **200**, and one with images queues the images. A **`--once`** or **`--count=N`** command followed by a message answers **409** with code **turn_scoped_follow_up**. A turn owned by another process answers **409** with **session_busy**. No active turn answers **409** with **no_active_turn**; past " + strconv.Itoa(session.MaxQueuedMessages) + " messages answers **queue_full**; a child session answers **subagent_read_only**. Stop drops steer messages but leaves after_turn messages waiting without auto-starting them.",
+					"description": "Adds a message to the queue of the turn in flight and answers **201** with the stored **message** and whole **messages** list. **mode** is **steer** (default, read at the next ReAct step) or **after_turn** (a new prompt after the current answer or model output-token cap; provider/context errors and Stop leave it waiting). A **/goal** command is stored as **after_turn**, including when it has images. **inline_files** carries files with the text as base64 **data:&lt;media type&gt;;base64,...** URIs - images and documents alike, the set **POST /v1/responses** takes; any other value is a **400** with code **invalid_request**, a session model without **multimodal: true** gets the text without the images, as **POST /v1/responses** does, and the answer names the count under **images_dropped**; a body whose images were all it carried is a **400** with code **model_not_multimodal**. Settings commands at the start of **text** apply at once and only the rest is queued, with what they changed answered as **notice** beside the message; a command-only request without images answers **200**, and one with images queues the images. A **`--once`** or **`--count=N`** command followed by a message answers **409** with code **turn_scoped_follow_up**. A turn owned by another process answers **409** with **session_busy**. No active turn answers **409** with **no_active_turn**; past " + strconv.Itoa(session.MaxQueuedMessages) + " messages answers **queue_full**; a child session answers **subagent_read_only**. Stop drops steer messages but leaves after_turn messages waiting without auto-starting them.",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name": "id", "in": "path", "required": true,
@@ -1663,7 +1663,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/sessions/{id}/goal": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "The session goal",
-					"description": "Answers **{object: \"foxxycode.session_goal\", sessionId, goal, version, notice}**: **goal** is null without one, else **id**, **objective**, **status** (**active**, **paused**, **blocked**, **complete**, **limited**), **statusReason**, **setAt**, **updatedAt**, **continuations** of **maxContinuations**, **checks**, **activeMs**, **tokensUsed** and **tokenBudget** (0 for none), **lastCheck** (**verdict** met / not_met / needs_user / impossible, **reason**, **remaining**, **verified**, **at**, **model**) and **checklist** (**text**, **status** met / not_met / unverified, **evidence**), and **model** / **reasoning**, the checker **/goal --model** and **--reasoning** chose (absent when the goal follows the configuration), and **checkModel** / **checkReasoning**, what the next check runs on: **model**, else **supervisor.model**, else the session's model, at **reasoning**, else that model's **reasoning_default** (**default** when the model offers levels but configures none, absent when it offers none). **version** orders it against the **session_goal** frames of **GET /foxxycode/events** and of a turn's stream; **notice** is empty here and carries what a change answered on those frames. Setting a goal and starting work on it is a prompt, **/goal <objective>**, sent through **POST /v1/responses**; so is **/goal resume**.",
+					"description": "Answers **{object: \"foxxycode.session_goal\", sessionId, goal, version, notice}**: **goal** is null without one, else **id**, **objective**, **status** (**active**, **paused**, **blocked**, **complete**, **limited**), **statusReason**, **setAt**, **updatedAt**, **continuations** of **maxContinuations**, **checks**, **activeMs**, **tokensUsed** and **tokenBudget** (0 for none), **lastCheck** (**verdict** met / not_met / needs_user / impossible, **reason**, **remaining**, **verified**, **at**, **model**) and **checklist** (**text**, **status** met / not_met / unverified, **evidence**), and **model** / **reasoning**, the checker **/goal --model** and **--reasoning** chose (absent when the goal follows the configuration), and **checkModel** / **checkReasoning**, what the next check runs on: **model**, else **supervisor.model**, else the session's model, at **reasoning**, else that model's **reasoning_default** (**default** when the model offers levels but configures none, absent when it offers none). **version** orders it against the **session_goal** frames of **GET /foxxycode/events** and of a turn's stream; **notice** is empty here and carries what a change answered on those frames. A notice answered by a queued command also includes **queueMessageId** on both event streams. Setting a goal and starting work on it is a prompt, **/goal <objective>**, sent through **POST /v1/responses**; so is **/goal resume**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1675,7 +1675,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"patch": map[string]interface{}{
 					"summary":     "Pause the goal or set its objective",
-					"description": "Send exactly one of **status** or **objective**. **status: \"paused\"** stops the automatic continuations and keeps the goal (a turn working on it finishes its step); no goal - or one already complete - answers **409** with code **no_goal**, any other status **400** with **invalid_request**. **objective** replaces the goal with a fresh active one without starting a turn: the next prompt works under it; an empty one or one over 4000 characters is a **400**. Answers like **GET**.",
+					"description": "Send exactly one of **status** or **objective**. **status: \"paused\"** stops automatic continuations and keeps the goal. A working turn finishes its step. Pausing a missing or complete goal answers **409 no_goal**. **objective** sets a fresh active goal for the next prompt without starting a turn. Invalid input answers **400 invalid_request**. A child transcript answers **409 session_read_only**. A missing or concurrently deleted session answers **404**. Answers like **GET**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1702,7 +1702,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"delete": map[string]interface{}{
 					"summary":     "Clear the goal",
-					"description": "Removes the goal; a turn working on it finishes its step and gets no continuation. Answers like **GET** with **goal: null**.",
+					"description": "Removes the goal. A working turn finishes its step and gets no continuation. Answers like **GET** with **goal: null**. A child transcript answers **409 session_read_only** and a missing session answers **404**.",
 					"parameters": []interface{}{
 						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
 					},
@@ -1710,13 +1710,14 @@ func openAPISpec() map[string]interface{} {
 						"200": map[string]interface{}{"description": "The goal (null) and its version"},
 						"400": errorResponseRef(),
 						"404": errorResponseRef(),
+						"409": errorResponseRef(),
 					},
 				},
 			},
 			"/foxxycode/sessions/{id}/queue/{message_id}": map[string]interface{}{
 				"patch": map[string]interface{}{
 					"summary":     "Change a queued message's mode",
-					"description": "Switches a message the agent has not read yet between **steer** and **after_turn** and answers with the whole queue and its **version**. Another mode is a **400** with code **invalid_request**; a message the turn read a moment ago answers **404** with code **not_found**.",
+					"description": "Switches a message the agent has not read yet between **steer** and **after_turn** and answers with the whole queue and its **version**. Another mode or moving a **/goal** command to **steer** is a **400** with code **invalid_request**. A message the turn read a moment ago answers **404** with code **not_found**.",
 					"parameters":  []interface{}{map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}}, map[string]interface{}{"name": "message_id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}}},
 					"requestBody": map[string]interface{}{
 						"required": true,

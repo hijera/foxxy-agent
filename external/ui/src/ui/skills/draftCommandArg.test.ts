@@ -159,6 +159,15 @@ describe("short options and /compact --reasoning", () => {
     expect(at("/compact -m -r|")).toEqual({ open: false });
   });
 
+  test("goal resume completes options after the subcommand", () => {
+    expect(at("/goal resume --|")).toMatchObject({ kind: "flag" });
+    expect(at("/goal resume -m mini -r |")).toMatchObject({
+      kind: "reasoning",
+      model: "mini",
+    });
+    expect(at("/goal resume work on the parser --|")).toEqual({ open: false });
+  });
+
   test("a command the server will refuse completes nothing past the fault", () => {
     // An option where a value goes leaves the first without one.
     expect(at("/compact -m -r |")).toEqual({ open: false });

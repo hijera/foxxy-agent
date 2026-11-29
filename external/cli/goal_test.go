@@ -522,6 +522,41 @@ func TestRemoteConsoleFollowsTheGoalOnTheEventsStream(t *testing.T) {
 	}
 }
 
+func TestRemoteConsoleShowsGoalNoticeAfterQueueClear(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.app.turnActive, f.app.turnSessionID = true, sharedControlSession
+	f.app.enqueuePromptWithMode("/goal pause", session.QueueModeAfterTurn, false)
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(queueResult)
+		return ok && u.action == "enqueue" && u.err == nil
+	})
+	f.app.dispatchQueueCommand("clear")
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(queueResult)
+		return ok && u.action == "clear" && u.err == nil
+	})
+	f.syncEvents(t, controlFrame("session_goal", `{"sessionId":"sess_shared","version":11,"notice":"Goal paused: ship it","goal":{"id":"goal_1","objective":"ship it","status":"paused"}}`))
+	if !strings.Contains(transcriptText(f.app), "Goal paused: ship it") {
+		t.Fatal("the removed command suppressed the browser's goal notice")
+	}
+}
+
+func TestRemoteConsoleSuppressesOnlyTheQueuedCommandsOwnNotice(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.app.turnActive, f.app.turnSessionID = true, sharedControlSession
+	f.app.enqueuePromptWithMode("/goal pause", session.QueueModeAfterTurn, false)
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(queueResult)
+		return ok && u.action == "enqueue" && u.err == nil
+	})
+	f.syncEvents(t, controlFrame("session_goal", `{"sessionId":"sess_shared","version":11,"notice":"Goal paused: elsewhere"}`)+
+		controlFrame("session_goal", `{"sessionId":"sess_shared","version":12,"notice":"Goal paused: same command","queueMessageId":"q_2"}`))
+	text := transcriptText(f.app)
+	if !strings.Contains(text, "Goal paused: elsewhere") || strings.Contains(text, "Goal paused: same command") {
+		t.Fatalf("unexpected goal notices:\n%s", text)
+	}
+}
+
 // A goal command sent from this console - typed, or queued while a turn runs
 // - answers for the change it makes: its notice is not printed a second time,
 // while the same change made elsewhere still is.

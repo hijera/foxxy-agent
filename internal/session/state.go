@@ -74,7 +74,7 @@ type State struct {
 	HookContext string
 	goal        GoalState
 	// goalNotify publishes a goal change (State.SetGoalNotifier).
-	goalNotify func(notice string)
+	goalNotify func(notice, queueMessageID string)
 	// turnGoal is the marker of the goal turn about to run (SetTurnGoal);
 	// goalCommandNotice the answer of a /goal command for the result.
 	turnGoal          *llm.GoalTurn

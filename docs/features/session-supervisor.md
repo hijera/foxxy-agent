@@ -16,6 +16,20 @@ The supervisor is a second model rather than the worker grading itself. It judge
 
 The commands work in the web composer, the console, ACP editors, `POST /v1/responses`, Telegram and Pachca. In a messenger, only the bot's admins can set, pause, resume or clear a goal; any permitted user can show it. Restricted messenger turns answer the chat message and leave the goal for the next unrestricted turn. A goal is worked on in agent mode. It is saved with the session, so it survives a restart, and a compaction keeps the progress toward it in the summary.
 
+Resume accepts the checker options on either side of `resume`. For example, `/goal resume -m mini -r low` and `/goal -m mini -r low resume` resume the same goal with the same checker.
+
+![The model picker after /goal resume --model in the web composer](../assets/session-supervisor/goal-resume-picker-open-dark-1280.png)
+
+*Choosing a checker after `/goal resume` (Dark, 1280 px).*
+
+Attach pictures to a goal with an objective or to a resume prompt to send them with the first turn. The session model must support images. If another turn is running, the goal and pictures wait together for that turn's end.
+
+On desktop the open goal panel follows the composer when a layout change moves it. On a narrow screen the goal menu opens as a bottom sheet.
+
+![The open Goal panel aligned just above the composer](../assets/session-supervisor/goal-popover-shifted-dark-1280.png)
+
+*The desktop goal panel after the composer shifted (Dark, 1280 px).*
+
 ## How a goal is worked on
 
 1. **Kickoff.** `/goal <objective>` stores the goal and starts a turn whose message tells the worker to start now, restates the objective, and gives the rules: work from evidence, prove claims with tool results, do not weaken checks to pass them, and say so plainly when the work needs you.
@@ -46,7 +60,7 @@ Turns the supervisor starts are not messages you typed. Every surface shows each
 
 While a goal turn runs, the watchdog sees every update the turn sends.
 
-- **Stall.** A turn that sends nothing for `stall_seconds` is cut and gets a recovery turn. The timer counts any update as activity: text, reasoning and tool calls. It waits while a permission or question prompt is open, while a tool runs (a tool has its own timeout), and while background work runs. A model row with `stream: false` sends nothing while it answers, so for it the timer waits at least the row's `timeout_ms` (plus 30 s), and is off when the row sets none.
+- **Stall.** A goal turn that stays silent for `stall_seconds` is cut and gets a recovery turn. Text, reasoning and tool activity reset the timer. The timer pauses while a permission or question prompt is open or a foreground tool runs. Background work that can wake the session gives a silent turn at most one additional stall interval in total. Several tasks share the same interval. Preview servers and background work that cannot wake the session give no extra time. A model row with `stream: false` sends nothing while it answers, so for it the effective interval is at least the row's `timeout_ms` plus 30 seconds. The stall timer is off for such a model when the row sets no timeout.
 - **Loop.** Each finished tool call is a fingerprint of its name, its canonical arguments and a hash of its result. When the last operations form a cycle of one, two or three that came round `loop_repeat` times, the turn is cut and a recovery turn asks the worker to summarize what it tried and change approach. A cycle of two or three needs at least two full rounds. Assistant text in between does not hide a loop. The same call with a different result is progress: a test run that fails differently, or a file read after it changed.
 - **Stuck and failed turns.** A turn the watchdog cut, the agent's own loop guard stopped, or the agent refused to go on with is checked before anything else, because a worker that loops is often one that needs you: a `needs_user` or `impossible` verdict blocks the goal with the question, anything left gets a recovery turn that names it and asks the worker to change approach or ask you. A passing provider error, such as a 5xx, a dropped stream or a stream that went silent, gets a recovery turn without a check. A usage limit pauses the goal. Any other error pauses it with the error as the reason.
 

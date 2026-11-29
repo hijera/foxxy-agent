@@ -925,8 +925,8 @@ export const schemaTextRu: Record<string, string> = {
   "Configured model that checks the work. Empty uses the session model, which then grades its own work; a model of another family is the better judge.":
     "Настроенная модель, которая проверяет работу. Пустое поле берёт модель сессии, и тогда она оценивает саму себя; модель другого семейства судит лучше.",
   "Stall seconds": "Простой, с",
-  "Silence before a goal turn is cut, excluding permission prompts, running tools and background tasks. 0 disables stall detection.":
-    "Тишина, после которой ход цели прерывается; ожидание разрешения, работающий инструмент и фоновые задачи не учитываются. 0 отключает сторож простоя.",
+  "Silence before goal recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one extra interval. 0 disables stall detection.":
+    "Время без активности до восстановления цели. Запросы разрешения и инструменты текущего хода приостанавливают таймер. Фоновая работа, которая может пробудить сессию, даёт не больше одного дополнительного интервала. 0 отключает контроль простоя.",
   "Token budget": "Бюджет токенов",
   "Uncached input plus output tokens one goal may spend. 0 means no cap.":
     "Некэшированные входные и выходные токены на одну цель. 0 снимает ограничение.",

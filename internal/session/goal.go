@@ -142,17 +142,17 @@ func (s *State) SetGoalWithNotice(goal GoalState, notice string) {
 }
 
 func (s *State) replaceGoal(goal GoalState, notice string) {
-	s.updateGoal(notice, &goal, func(*GoalState) bool { return true })
+	s.updateGoal(notice, "", &goal, func(*GoalState) bool { return true })
 }
 
 // UpdateGoal changes the goal in place under the state lock: fn edits it and
 // says whether anything changed. A change is persisted and published, with
 // notice for the surfaces that show one.
 func (s *State) UpdateGoal(notice string, fn func(*GoalState) bool) bool {
-	return s.updateGoal(notice, nil, fn)
+	return s.updateGoal(notice, "", nil, fn)
 }
 
-func (s *State) updateGoal(notice string, replace *GoalState, fn func(*GoalState) bool) bool {
+func (s *State) updateGoal(notice, queueMessageID string, replace *GoalState, fn func(*GoalState) bool) bool {
 	s.mu.Lock()
 	next := s.goal.clone()
 	if replace != nil {
@@ -173,7 +173,7 @@ func (s *State) updateGoal(notice string, replace *GoalState, fn func(*GoalState
 	s.mu.Unlock()
 	s.touchPersist()
 	if notify != nil {
-		notify(notice)
+		notify(notice, queueMessageID)
 	}
 	return true
 }
@@ -190,7 +190,7 @@ func (s *State) RestoreGoalWithoutPersist(goal GoalState) {
 
 // SetGoalNotifier installs what a goal change calls once the state lock is
 // released: the manager publishes the snapshot (manager.go).
-func (s *State) SetGoalNotifier(fn func(notice string)) {
+func (s *State) SetGoalNotifier(fn func(notice, queueMessageID string)) {
 	s.mu.Lock()
 	s.goalNotify = fn
 	s.mu.Unlock()
@@ -199,7 +199,7 @@ func (s *State) SetGoalNotifier(fn func(notice string)) {
 // attachGoalNotifier makes every change of st's goal publish itself, whoever
 // made it: a command, the supervisor, an HTTP request.
 func (m *Manager) attachGoalNotifier(st *State) {
-	st.SetGoalNotifier(func(notice string) { m.PublishSessionGoal(st, notice) })
+	st.SetGoalNotifier(func(notice, queueMessageID string) { m.publishSessionGoal(st, notice, queueMessageID) })
 }
 
 // goalVersionSeq numbers goal snapshots across the process, like the
@@ -314,7 +314,12 @@ func (m *Manager) goalUpdate(st *State, notice string) acp.SessionGoalUpdate {
 // now: the running turn's sender (or the manager's own between turns), and
 // every observer.
 func (m *Manager) PublishSessionGoal(st *State, notice string) acp.SessionGoalUpdate {
+	return m.publishSessionGoal(st, notice, "")
+}
+
+func (m *Manager) publishSessionGoal(st *State, notice, queueMessageID string) acp.SessionGoalUpdate {
 	update := m.goalUpdate(st, notice)
+	update.QueueMessageID = queueMessageID
 	sender := st.TurnSender()
 	if sender == nil {
 		sender = m.server

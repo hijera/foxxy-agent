@@ -192,6 +192,11 @@ func TestGoalCommandChoosesTheCheckingModelAndLevel(t *testing.T) {
 	if g := h.st().GetGoal(); g.Model != "p3/claude-3" || g.Reasoning != "" || checkedBy != "p3/claude-3" {
 		t.Fatalf("resume with --model: goal=%+v checked by %q", g, checkedBy)
 	}
+	h.st().UpdateGoal("", func(g *session.GoalState) bool { g.Status = session.GoalPaused; return true })
+	h.prompt("/goal resume -m mini -r low")
+	if g := h.st().GetGoal(); g.ID != goal.ID || g.Objective != goal.Objective || g.Model != "p2/gpt-4o-mini" || g.Reasoning != "low" || checkedBy != g.Model || level != "low" {
+		t.Fatalf("resume changed the goal or used the wrong checker: goal=%+v checked by %q at %q", g, checkedBy, level)
+	}
 }
 
 func TestGoalCommandRefusesBadOptions(t *testing.T) {
@@ -413,6 +418,51 @@ func TestGoalStallTimerWaitsForARunningTool(t *testing.T) {
 	h.prompt("/goal build it")
 	if got := strings.Join(h.kinds(), ","); got != "kickoff" {
 		t.Fatalf("a running tool was cut as a stall: turns = %s", got)
+	}
+}
+
+func TestGoalStallTimerBoundsBackgroundWork(t *testing.T) {
+	pool := bgtask.Default()
+	pool.SubscribeKeyed(bgtask.WakeWatcherKey, func(bgtask.Snapshot) {})
+	t.Cleanup(func() { pool.SubscribeKeyed(bgtask.WakeWatcherKey, nil) })
+	for _, tc := range []struct {
+		name       string
+		notify     bool
+		latestStop time.Duration
+	}{
+		{name: "detached work gives no grace", latestStop: 1800 * time.Millisecond},
+		{name: "work that wakes the session gives bounded grace", notify: true, latestStop: 3200 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newGoalHarness(t)
+			h.mgr.Cfg().Supervisor.StallSeconds = intp(1)
+			held := &heldTask{release: make(chan struct{})}
+			started := make(chan struct{})
+			if _, err := pool.Launch(bgtask.Spec{SessionID: h.sid, Kind: bgtask.KindCommand, Label: "held build", Command: "test-build", NoTimeout: true, NotifyOnFinish: tc.notify},
+				func(string, io.Writer) (bgtask.Handle, error) { close(started); return held, nil }); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pool.StopSession(h.sid) })
+			<-started
+			h.steps[0] = func(ctx context.Context, _ *session.State, _ acp.UpdateSender, _ int) (string, error) {
+				start := time.Now()
+				select {
+				case <-ctx.Done():
+					if tc.notify && time.Since(start) < 1500*time.Millisecond {
+						t.Error("watchdog did not grant grace to work that wakes the session")
+					}
+					return string(acp.StopReasonCancelled), ctx.Err()
+				case <-time.After(tc.latestStop):
+					t.Error("background work masked a stalled goal turn")
+					return string(acp.StopReasonEndTurn), nil
+				}
+			}
+			h.verdict(notMet("nothing done yet", "write the code"), met())
+			h.prompt("/goal ship it")
+			if got := strings.Join(h.kinds(), ","); got != "kickoff,recover" {
+				t.Fatalf("turns = %s", got)
+			}
+		})
 	}
 }
 
@@ -907,15 +957,27 @@ func TestGoalBudgetUsesLatestCumulativeSnapshot(t *testing.T) {
 
 func TestQueuedGoalPauseIsConsumed(t *testing.T) {
 	h := newGoalHarness(t)
+	var queueID, noticeID string
+	remove := h.mgr.AddSessionGoalObserver(func(u acp.SessionGoalUpdate) {
+		if strings.HasPrefix(u.Notice, "Goal paused:") {
+			noticeID = u.QueueMessageID
+		}
+	})
+	t.Cleanup(remove)
 	h.steps[0] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
-		if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil); err != nil {
+		msg, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal pause", session.QueueModeAfterTurn, nil)
+		if err != nil {
 			t.Fatal(err)
 		}
+		queueID = msg.ID
 		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
 	}
 	h.prompt("/goal finish the review")
 	if g, q := h.st().GetGoal(), h.st().QueuedMessages(); g.Status != session.GoalPaused || len(q) != 0 {
 		t.Fatalf("status=%s queue=%+v; a successful pause must consume the command", g.Status, q)
+	}
+	if queueID == "" || noticeID != queueID {
+		t.Fatalf("notice was tied to queue ID %q, want %q", noticeID, queueID)
 	}
 }
 
@@ -933,6 +995,36 @@ func TestQueuedGoalObjectiveMayMentionAFile(t *testing.T) {
 	h.prompt("start")
 	if g := h.st().GetGoal(); g.Objective != "complete @spec.md" || g.Status != session.GoalComplete {
 		t.Fatalf("objective=%q status=%s turns=%v; a file mention must not swallow the slash command", g.Objective, g.Status, h.kinds())
+	}
+}
+
+func TestQueuedGoalImageReachesItsOwnKickoff(t *testing.T) {
+	h := newGoalHarness(t)
+	h.mgr.Cfg().Models[0].Multimodal = true
+	const image = "data:image/png;base64,eA=="
+	h.steps[0] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		msg, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal inspect the picture", session.QueueModeSteer, []acp.ImagePartRef{{DataURL: image, Name: "goal.png"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.Mode != session.QueueModeAfterTurn {
+			t.Errorf("queued mode = %s, want after_turn", msg.Mode)
+		}
+		if _, err := h.mgr.SetQueuedTurnMessageMode(st.ID, msg.ID, session.QueueModeSteer); err != session.ErrGoalCommandAfterTurn {
+			t.Errorf("moving the goal into the running turn: %v", err)
+		}
+		return toolTurn(st, snd, `{"path":"a"}`, "ok"), nil
+	}
+	h.steps[1] = func(_ context.Context, st *session.State, snd acp.UpdateSender, _ int) (string, error) {
+		parts := st.TakePendingImageParts()
+		if len(parts) != 1 || parts[0].Name != "goal.png" {
+			t.Errorf("kickoff images = %v", parts)
+		}
+		return toolTurn(st, snd, `{"path":"b"}`, "ok"), nil
+	}
+	h.prompt("start")
+	if g := h.st().GetGoal(); g.Objective != "inspect the picture" || g.Status != session.GoalComplete || strings.Join(h.kinds(), ",") != "user,kickoff" {
+		t.Fatalf("goal=%+v turns=%v", g, h.kinds())
 	}
 }
 
