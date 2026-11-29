@@ -1884,6 +1884,13 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// written to the UI log a second time.
 	res.StopNotice = state.TakeTurnStopNotice()
 	if res.StopNotice == "" && run.interruption != nil {
+		// The last run was itself interrupted, and no queued follow-up
+		// answered after it: say why in words, on the channel a max_turns or
+		// max_tokens turn already uses (the gateways relay it). A drained
+		// follow-up clears the notice before it runs and ends with its own,
+		// so an earlier interruption reaches the operator through
+		// GoalInterruption, the transcript notice and the HTTP/ACP metadata
+		// instead of being repeated on top of the follow-up's ending.
 		res.StopNotice = run.interruption.Reason
 	}
 	return res, nil

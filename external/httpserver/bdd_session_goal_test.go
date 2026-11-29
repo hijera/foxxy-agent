@@ -121,11 +121,11 @@ func (s *goalHTTPState) streamCarriesInterruption() error {
 }
 
 func (s *goalHTTPState) sendStreamed(prompt string) error {
-	return s.sendStreamedBody(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
+	return s.sendPromptBody(map[string]interface{}{"model": "agent", "input": prompt, "stream": true})
 }
 
 func (s *goalHTTPState) sendGoalWithPicture() error {
-	return s.sendStreamedBody(map[string]interface{}{
+	return s.sendPromptBody(map[string]interface{}{
 		"model": "agent", "input": "/goal inspect the picture", "stream": true,
 		"inline_files": []acp.ImagePartRef{{Name: "goal.png", DataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xk5sAAAAASUVORK5CYII="}},
 		"attachments":  []map[string]any{{"path": "reference.txt", "source": map[string]string{"literal": "picture reference"}}},
@@ -145,7 +145,8 @@ func (s *goalHTTPState) kickoffCarriesPicture() error {
 	return fmt.Errorf("the transcript has no goal kickoff")
 }
 
-func (s *goalHTTPState) sendStreamedBody(body map[string]interface{}) error {
+// sendPromptBody posts one prompt and keeps the answer body, streamed or not.
+func (s *goalHTTPState) sendPromptBody(body map[string]interface{}) error {
 	buf, _ := json.Marshal(body)
 	req, _ := http.NewRequest(http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(buf))
 	req.Header.Set("Content-Type", "application/json")
@@ -329,6 +330,40 @@ func TestSessionGoalHTTPFeature(t *testing.T) {
 	}
 	if suite.Run() != 0 {
 		t.Fatal("session goal HTTP feature failed")
+	}
+}
+
+// A caller that reads the JSON answer instead of the stream sees the same
+// interruption the streamed metadata carries (docs/reference/http-api.md).
+func TestGoalInterruptionInNonStreamingResponse(t *testing.T) {
+	s := &goalHTTPState{root: t.TempDir()}
+	t.Cleanup(s.close)
+	if err := s.serverWithInterruptedGoal(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sendPromptBody(map[string]interface{}{"model": "agent", "input": "/goal ship the docs", "stream": false}); err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Metadata map[string]string   `json:"metadata"`
+		Output   []map[string]string `json:"output"`
+	}
+	if err := json.Unmarshal([]byte(s.stream), &reply); err != nil {
+		t.Fatalf("decode reply: %v: %s", err, s.stream)
+	}
+	for _, tc := range []struct{ key, want string }{
+		{"stop_reason", "end_turn"},
+		{"stop_notice", ""},
+		{"goal_interruption_stop_reason", "max_turns"},
+		{"goal_interruption_reason", "the worker reached its step limit"},
+		{"goal_interruption_queue_allowed", "true"},
+	} {
+		if got := reply.Metadata[tc.key]; got != tc.want {
+			t.Errorf("metadata[%q] = %q, want %q (metadata = %v)", tc.key, got, tc.want, reply.Metadata)
+		}
+	}
+	if len(reply.Output) != 1 || reply.Output[0]["text"] == "" {
+		t.Errorf("output = %v, the answer text is missing", reply.Output)
 	}
 }
 

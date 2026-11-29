@@ -106,11 +106,16 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		}
 		return nil, err
 	}
-	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), GoalInterruption: run.interruption}
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason)}
 	if run.interruption != nil {
-		// The plan runner does not drain follow-ups in this admission.
-		run.interruption.CanContinueQueue = false
-		res.StopNotice = run.interruption.Reason
+		// The plan runner does not drain follow-ups in this admission, so the
+		// decision reported here is the plan's own: there is no queue to
+		// continue. The run's value is copied rather than edited, so what the
+		// run itself reported stays as it was.
+		interruption := *run.interruption
+		interruption.CanContinueQueue = false
+		res.GoalInterruption = &interruption
+		res.StopNotice = interruption.Reason
 	}
 	return res, nil
 }

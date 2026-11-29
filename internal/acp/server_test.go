@@ -148,7 +148,6 @@ func TestSessionPromptResultKeepsGoalInterruptionInMeta(t *testing.T) {
 			Reason:           "Stopped after 30 steps.",
 			CanContinueQueue: true,
 		},
-		Meta: map[string]interface{}{"foxxycode.dev/clientValue": "kept"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +163,8 @@ func TestSessionPromptResultKeepsGoalInterruptionInMeta(t *testing.T) {
 	if wire.StopReason != acp.StopReasonEndTurn || len(wire.GoalInterruption) != 0 {
 		t.Fatalf("wire result = %s", payload)
 	}
-	if string(wire.Meta["foxxycode.dev/clientValue"]) != `"kept"` {
-		t.Fatalf("existing metadata was lost: %s", payload)
+	if len(wire.Meta) != 1 {
+		t.Fatalf("_meta = %v, want only the interruption extension", wire.Meta)
 	}
 	var interruption acp.GoalInterruption
 	if err := json.Unmarshal(wire.Meta["foxxycode.dev/goalInterruption"], &interruption); err != nil {
@@ -173,6 +172,15 @@ func TestSessionPromptResultKeepsGoalInterruptionInMeta(t *testing.T) {
 	}
 	if interruption.StopReason != acp.StopReasonMaxTurns || interruption.Reason != "Stopped after 30 steps." || !interruption.CanContinueQueue {
 		t.Fatalf("interruption = %+v", interruption)
+	}
+	// A result with no extension carries no _meta at all: an empty envelope
+	// would tell an ACP client that FoxxyCode had something to say.
+	plain, err := json.Marshal(&acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(plain) != `{"stopReason":"end_turn"}` {
+		t.Fatalf("plain result = %s", plain)
 	}
 }
 

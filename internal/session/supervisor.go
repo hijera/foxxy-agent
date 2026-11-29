@@ -571,11 +571,15 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 			break
 		}
 	}
-	if err != nil {
-		return GoalCheckResult{}, err
-	}
+	// A superseded check leaves no verdict behind, and no error either: what
+	// the judge answered or failed with belongs to a turn the goal has moved
+	// past, so acting on it would pause the goal or retry the check over the
+	// operator's own change.
 	if r.checkSuperseded(ctx) {
 		return GoalCheckResult{}, nil
+	}
+	if err != nil {
+		return GoalCheckResult{}, err
 	}
 	result.Verdict = normalizeVerdict(result.Verdict)
 	verified := false
