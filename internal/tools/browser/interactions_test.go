@@ -158,6 +158,12 @@ func TestWaitForHonorsCancellation(t *testing.T) {
 	} {
 		m := newTestManager(t)
 		env := testEnv(t, "wait-cancel")
+		// Warm the session before the clock starts: the budget below is about how
+		// fast the wait listens to cancellation, and on a slow machine the first
+		// Chrome launch alone is longer than it.
+		if _, err := m.open(env); err != nil {
+			t.Fatalf("warm-up browser session: %v", err)
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		// Cancel while the wait is already running: cancelling before the call
 		// only exercises the cheap early return, and a wait that stopped
