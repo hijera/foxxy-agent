@@ -440,6 +440,11 @@ func TestGoalInterruptionIsIndependentOfTheQueuedAnswer(t *testing.T) {
 			stop:             acp.StopReasonMaxTurns,
 			canContinueQueue: true,
 		},
+		{
+			name:             "queue decision only",
+			interrupted:      `"goal_interruption_queue_allowed":"true"`,
+			canContinueQueue: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

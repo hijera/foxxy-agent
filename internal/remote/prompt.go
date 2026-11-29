@@ -348,9 +348,11 @@ func (t *turnStream) onFrame(f sseFrame) error {
 			if meta.Metadata.StopNotice != "" {
 				t.stopNotice = meta.Metadata.StopNotice
 			}
-			if meta.Metadata.GoalInterruptedStop != "" || meta.Metadata.GoalInterruptedReason != "" {
+			if meta.Metadata.GoalInterruptedStop != "" || meta.Metadata.GoalInterruptedReason != "" || meta.Metadata.GoalInterruptedQueue != "" {
 				// Every metadata value crosses the wire as a string, so the
-				// queue decision arrives as "true" / "false".
+				// queue decision arrives as "true" / "false". The triple is
+				// taken whole whenever any of its fields arrives: a queue
+				// decision alone is still the interruption.
 				t.goalInterruption = &acp.GoalInterruption{
 					StopReason:       meta.Metadata.GoalInterruptedStop,
 					Reason:           meta.Metadata.GoalInterruptedReason,
