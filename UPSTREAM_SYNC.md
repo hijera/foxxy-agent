@@ -55,10 +55,13 @@ base=f573a2bbb5ee15fa4f06361aa8232b500c2c289e
 target=$(git rev-parse upstream/main)
 python scripts/upstream.py scan --from "$base" --to "$target"
 python scripts/upstream.py wave --from "$base" --to "$target"
+python scripts/upstream.py overlap --from "$base" --to "$target" --fork-base HEAD
 ```
 
 1. Cross-check `unreviewed` candidates against the selective ports above and the fork
    history. Absence from `ports.yaml` means unreviewed, not necessarily unported.
+   `overlap` drops the files the fork already matches, so the review list holds only
+   what actually differs.
 2. Follow `.claude/skills/upstream-port/SKILL.md`. For every affected file, inspect
    `fork(...)` markers and the matching registry entry before taking an upstream hunk.
 3. Run the relevant behavioral guards and the required project gates. Record every

@@ -1,6 +1,6 @@
 # Upstream sync history
 
-This is the archived detailed journal. Keep wave narratives, validation logs, live-run evidence and superseded follow-ups here; `UPSTREAM_SYNC.md` holds only the current synchronization state and the standing registry. The archived text is retained as written, including instructions and checkpoints that were current at the time.
+This is the archived detailed journal. Keep wave narratives, validation logs, live-run evidence and superseded follow-ups here; `UPSTREAM_SYNC.md` holds only the current synchronization state and the standing registry. The archived text is kept as it was written, including instructions and checkpoints that were current at the time, apart from relative links repaired for this file's own location and one wording correction.
 
 ---
 

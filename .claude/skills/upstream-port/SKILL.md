@@ -157,9 +157,12 @@ journal's abbreviated SHAs before recording history. Schema validation alone
 does not verify that commits exist or that behavior was ported. Inspect the
 scan report's open backlog even outside the selected range; these entries are
 not automatically filtered by ancestry. Never silently close a deferred item
-when moving the range forward. Update the wave journal when appropriate and do
-not mark a whole release synchronized while unresolved parts remain. Pushing,
-publishing and merging follow the operator's requested scope.
+when moving the range forward. Record the wave when it is settled: refresh the
+current-state table of `UPSTREAM_SYNC.md` (checkpoint, previous checkpoint, fork
+implementation, wave report reference) and append the narrative, validation log
+and follow-ups to `docs/plans/upstream-sync-history.md`, whose section the table
+cites. Do not mark a whole release synchronized while unresolved parts remain.
+Pushing, publishing and merging follow the operator's requested scope.
 
 For a requested port audit, use the repository's
 [upstream-review](../upstream-review/SKILL.md) skill to compare original upstream
