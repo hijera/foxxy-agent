@@ -8,6 +8,14 @@
 - **Порядок обновления:** `git fetch upstream --prune`, затем сравнить
   `git log --oneline <last-synced>..upstream/main` и портировать непортированное.
 
+## Sync through upstream 1.2.88 — 2026-11-29
+
+Checkpoint: `1a295ccd2629da0f1bfa40ca8082a9171695d34c` (tag `1.2.88`), following `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` (`1.2.85`). Implementation: branch `codex/upstream-1-2-88`, based on PR #174 head `40e308487ae806001089befd4398c0c8110750b9`. The range contains 21 reviewed commits: 18 constituent changes and three redundant integration merges. Ledger records await the resulting fork commit SHAs; the wave report is `docs/plans/upstream-1.2.88-port.md`.
+
+- Ported native cross-compilation and per-platform Docker image checks; the growing/expandable composer, transcript quoting, safe session opening and start-screen permission mode; and unsaved-settings state with close confirmation and environment-switch protection. Carried the new HTTP field, OpenAPI, BDD/unit tests, browser harnesses, documentation and both editor changelog twins.
+- Preserved the browser build tag, all registered divergences, queue de-duplication, local commands, workspace recovery, visual-viewport picker bounds and the settings response rebase. Replaced `:has()` with React marker classes, retained `vh` fallbacks and reduced-effects behavior, and kept both dictionaries localized. Screenshots come from the FoxxyCode UI, not upstream media.
+- Validation: Docker/HTTP Go tests, TypeScript, 397 SPA files / 3,957 tests and the Chromium 104 embedded build pass. Real-Chromium long-prompt/quote/keyboard, unsaved-settings and long-transcript/swarm checks pass. Rebranding and registry integrity pass. The real image build needs Docker, unavailable on this Windows host. The final native-Windows `make test`, `make lint`, `make check-windows`, `make lint-windows`, `make docs-check`, `make site-schema-check` and 94 upstream-helper tests pass on the resulting tree.
+
 ## Sync through upstream 1.2.85 — 2026-11-27
 
 Checkpoint: `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` (tag `1.2.85`), following `22f03f281f34b30f8713701d4c2a620e505d78cb` (`1.2.83`). Implementation: `8316e10ed8d244f4c2c49820a08c84a376e975fd` on branch `codex/upstream-1-2-85`, based on current `main` `b6665daf3caaf7c63f5069bd298458872b1045cf`. All 34 commits are accounted for: 27 adapted constituent changes and seven redundant integration/release merges. No remaining work in this range.

@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -209,6 +209,17 @@ brew-formula:
 
 brew-check:
 	scripts/check-homebrew-submission.sh --version "$(VERSION)"
+
+# `check-image` builds the runtime image (Dockerfile) for every platform the
+# release publishes and checks that each one carries a foxxycode binary of its own
+# platform; the binary of the host's platform must also print $(VERSION). Docker
+# with buildx is all it needs: the build stages run natively and cross-compile,
+# so a plain docker driver builds linux/arm64 on an amd64 host and back. The
+# release runs the same script before it pushes (docker-build-push.yaml).
+IMAGE_PLATFORMS ?= linux/amd64,linux/arm64
+
+check-image:
+	scripts/check-image.sh --version "$(VERSION)" --platforms "$(IMAGE_PLATFORMS)" --out "$(DIST_DIR)/image"
 
 # Documentation. docs/README.md (the hub), docs/llms.txt, docs/llms-full.txt, the
 # field tables of docs/reference/config.md, the help screens of docs/reference/cli.md

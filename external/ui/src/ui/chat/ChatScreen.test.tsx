@@ -196,7 +196,9 @@ test("empty hero shows the GitHub and API docs footer links", () => {
   );
 
   expect(container.querySelector(".hero-footer")).not.toBeNull();
-  expect(container.querySelector('a[href="https://github.com/hijera/foxxy-agent"]')).not.toBeNull();
+  expect(
+    container.querySelector('a[href="https://github.com/hijera/foxxy-agent"]'),
+  ).not.toBeNull();
   expect(container.querySelector('a[href="/docs/"]')).not.toBeNull();
 });
 
@@ -368,10 +370,18 @@ test("the notice also takes the hero composer's slot on an empty child transcrip
 test("the composer reserve is written on the next frame, not inside the resize callback", () => {
   const callbacks: Array<() => void> = [];
   const RO = class {
+    private cb: () => void;
     constructor(cb: () => void) {
-      callbacks.push(cb);
+      this.cb = cb;
     }
-    observe() {}
+    observe(el: Element) {
+      if (
+        el.classList.contains("chat-bottom-inner") &&
+        this.cb.name === "onResize"
+      ) {
+        callbacks.push(this.cb);
+      }
+    }
     disconnect() {}
   };
   const frames: Array<() => void> = [];
@@ -404,8 +414,11 @@ test("the composer reserve is written on the next frame, not inside the resize c
     );
     const host = container.querySelector(".chat-bottom-inner") as HTMLElement;
     const reserveOf = () =>
-      (container.querySelector("[style*='--chat-composer-reserve']") as HTMLElement)
-        .style.getPropertyValue("--chat-composer-reserve");
+      (
+        container.querySelector(
+          "[style*='--chat-composer-reserve']",
+        ) as HTMLElement
+      ).style.getPropertyValue("--chat-composer-reserve");
     expect(callbacks).toHaveLength(1);
     expect(reserveOf()).toBe("140px");
 
@@ -441,10 +454,18 @@ test("the composer reserve is written on the next frame, not inside the resize c
 test("a token usage update neither restarts the resize observer nor writes the reserve", () => {
   const callbacks: Array<() => void> = [];
   const RO = class {
+    private cb: () => void;
     constructor(cb: () => void) {
-      callbacks.push(cb);
+      this.cb = cb;
     }
-    observe() {}
+    observe(el: Element) {
+      if (
+        el.classList.contains("chat-bottom-inner") &&
+        this.cb.name === "onResize"
+      ) {
+        callbacks.push(this.cb);
+      }
+    }
     disconnect() {}
   };
   const frames: Array<() => void> = [];
@@ -478,18 +499,25 @@ test("a token usage update neither restarts the resize observer nor writes the r
     const { container, rerender } = render(screenFor(null));
     const host = container.querySelector(".chat-bottom-inner") as HTMLElement;
     const reserveOf = () =>
-      (container.querySelector("[style*='--chat-composer-reserve']") as HTMLElement)
-        .style.getPropertyValue("--chat-composer-reserve");
+      (
+        container.querySelector(
+          "[style*='--chat-composer-reserve']",
+        ) as HTMLElement
+      ).style.getPropertyValue("--chat-composer-reserve");
     expect(callbacks).toHaveLength(1);
     expect(reserveOf()).toBe("140px");
 
     // The composer is taller now, the way it is after a draft grows it.
     host.getBoundingClientRect = () => ({ height: 300 }) as DOMRect;
     act(() => {
-      rerender(screenFor({ inputTokens: 10, outputTokens: 2, totalTokens: 12 }));
+      rerender(
+        screenFor({ inputTokens: 10, outputTokens: 2, totalTokens: 12 }),
+      );
     });
     expect(callbacks, "the observer was torn down and rebuilt").toHaveLength(1);
-    expect(reserveOf(), "the reserve was written outside a frame").toBe("140px");
+    expect(reserveOf(), "the reserve was written outside a frame").toBe(
+      "140px",
+    );
 
     // The observer is still the one that moves it, on the next frame.
     act(() => callbacks[0]!());
@@ -689,6 +717,101 @@ test("the reader reaching for the wheel cancels a jump still in the air", async 
   }
 });
 
+test("a conversation opened after the reader scrolled up in another one lands on its newest message", async () => {
+  const { container, rerender } = render(
+    <ChatScreen {...scrollBase} items={firstTurn} />,
+  );
+  const viewport = transcriptViewport(container, {
+    scrollHeight: 1200,
+    clientHeight: 400,
+  });
+  viewport.scrollTop = 200;
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(scrollButtonShown()).toBe(true));
+
+  // Another conversation straight from the cache of transcripts: the same
+  // scroller, new rows, and the offset the last one was read at.
+  Object.defineProperty(viewport, "scrollHeight", {
+    value: 1600,
+    configurable: true,
+  });
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s2"
+      items={[
+        { type: "user_message", id: "s2-u1", content: "another chat" },
+        { type: "assistant_message", id: "s2-a1", content: "its answer" },
+      ]}
+    />,
+  );
+  await waitFor(() => expect(viewport.scrollTop).toBe(1200));
+  expect(scrollButtonShown()).toBe(false);
+
+  // And one read from the server after a skeleton: the scroller is new.
+  rerender(
+    <ChatScreen {...scrollBase} sessionId="s3" items={[]} sessionLoading />,
+  );
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s3"
+      items={[
+        { type: "user_message", id: "s3-u1", content: "a third chat" },
+        { type: "assistant_message", id: "s3-a1", content: "its answer" },
+      ]}
+    />,
+  );
+  const reopened = transcriptViewport(container, {
+    scrollHeight: 900,
+    clientHeight: 400,
+  });
+  reopened.scrollTop = 0;
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s3"
+      items={[
+        { type: "user_message", id: "s3-u1", content: "a third chat" },
+        { type: "assistant_message", id: "s3-a1", content: "its answer" },
+        { type: "assistant_message", id: "s3-a2", content: "and more" },
+      ]}
+    />,
+  );
+  await waitFor(() => expect(reopened.scrollTop).toBe(500));
+  expect(scrollButtonShown()).toBe(false);
+
+  // A scroll event between the switch and the new rows - the old rows still
+  // fading out at the offset they were read at - does not decide for it.
+  reopened.scrollTop = 100;
+  fireEvent.scroll(reopened);
+  await waitFor(() => expect(scrollButtonShown()).toBe(true));
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s4"
+      items={[
+        { type: "user_message", id: "s3-u1", content: "a third chat" },
+        { type: "assistant_message", id: "s3-a1", content: "its answer" },
+        { type: "assistant_message", id: "s3-a2", content: "and more" },
+      ]}
+    />,
+  );
+  fireEvent.scroll(reopened);
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s4"
+      items={[
+        { type: "user_message", id: "s4-u1", content: "a fourth chat" },
+        { type: "assistant_message", id: "s4-a1", content: "its answer" },
+      ]}
+    />,
+  );
+  await waitFor(() => expect(reopened.scrollTop).toBe(500));
+  expect(scrollButtonShown()).toBe(false);
+});
+
 test("output arriving while the reader is scrolled up keeps the button and the reading position", async () => {
   const { container, rerender } = render(
     <ChatScreen {...scrollBase} items={firstTurn} />,
@@ -758,7 +881,16 @@ function composerBlock(container: HTMLElement) {
   return {
     grow(height: number) {
       host.getBoundingClientRect = () =>
-        ({ height, width: 0, top: 0, left: 0, right: 0, bottom: height, x: 0, y: 0 }) as DOMRect;
+        ({
+          height,
+          width: 0,
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: height,
+          x: 0,
+          y: 0,
+        }) as DOMRect;
       act(() => resizeCallbacks.forEach((cb) => cb()));
     },
   };
@@ -787,7 +919,9 @@ class ResizeObserverStandIn {
 test("a banner rising over the composer keeps a transcript at the newest message there", async () => {
   vi.stubGlobal("ResizeObserver", ResizeObserverStandIn);
   try {
-    const { container } = render(<ChatScreen {...scrollBase} items={firstTurn} />);
+    const { container } = render(
+      <ChatScreen {...scrollBase} items={firstTurn} />,
+    );
     const viewport = transcriptViewport(container, {
       scrollHeight: 1200,
       clientHeight: 400,
@@ -795,7 +929,10 @@ test("a banner rising over the composer keeps a transcript at the newest message
     viewport.scrollTop = 800;
     fireEvent.scroll(viewport);
 
-    Object.defineProperty(viewport, "scrollHeight", { value: 1260, configurable: true });
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 1260,
+      configurable: true,
+    });
     composerBlock(container).grow(250);
 
     await waitFor(() => expect(viewport.scrollTop).toBe(860));
@@ -808,7 +945,9 @@ test("a banner rising over the composer keeps a transcript at the newest message
 test("a banner rising over the composer leaves a reader who scrolled up where they are", () => {
   vi.stubGlobal("ResizeObserver", ResizeObserverStandIn);
   try {
-    const { container } = render(<ChatScreen {...scrollBase} items={firstTurn} />);
+    const { container } = render(
+      <ChatScreen {...scrollBase} items={firstTurn} />,
+    );
     const viewport = transcriptViewport(container, {
       scrollHeight: 1200,
       clientHeight: 400,
@@ -816,7 +955,10 @@ test("a banner rising over the composer leaves a reader who scrolled up where th
     viewport.scrollTop = 200;
     fireEvent.scroll(viewport);
 
-    Object.defineProperty(viewport, "scrollHeight", { value: 1260, configurable: true });
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 1260,
+      configurable: true,
+    });
     composerBlock(container).grow(250);
 
     expect(viewport.scrollTop).toBe(200);
@@ -831,8 +973,13 @@ test("a banner rising over the composer leaves a reader who scrolled up where th
 // on-screen keyboard that lets the page scroll past the old end) must not send
 // them back up the transcript.
 test("the scroll-to-bottom button never moves the transcript up", async () => {
-  const { container } = render(<ChatScreen {...scrollBase} items={firstTurn} />);
-  const viewport = transcriptViewport(container, { scrollHeight: 1200, clientHeight: 400 });
+  const { container } = render(
+    <ChatScreen {...scrollBase} items={firstTurn} />,
+  );
+  const viewport = transcriptViewport(container, {
+    scrollHeight: 1200,
+    clientHeight: 400,
+  });
   viewport.scrollTop = 200;
   fireEvent.scroll(viewport);
   await waitFor(() => expect(scrollButtonShown()).toBe(true));
@@ -858,21 +1005,37 @@ test("on the stacked shell the composer block rises above an overlaying keyboard
     removeListener: () => {},
     dispatchEvent: () => false,
   }));
-  const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
-  Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+  const vv = Object.assign(new EventTarget(), {
+    height: window.innerHeight,
+    offsetTop: 0,
+    scale: 1,
+  });
+  Object.defineProperty(window, "visualViewport", {
+    value: vv,
+    configurable: true,
+  });
   const root = document.documentElement;
   try {
-    const { unmount } = render(<ChatScreen {...scrollBase} items={firstTurn} />);
-    expect(root.style.getPropertyValue("--foxxycode-keyboard-inset")).toBe("0px");
+    const { unmount } = render(
+      <ChatScreen {...scrollBase} items={firstTurn} />,
+    );
+    expect(root.style.getPropertyValue("--foxxycode-keyboard-inset")).toBe(
+      "0px",
+    );
     vv.height = window.innerHeight - 320;
     act(() => {
       vv.dispatchEvent(new Event("resize"));
     });
-    expect(root.style.getPropertyValue("--foxxycode-keyboard-inset")).toBe("320px");
+    expect(root.style.getPropertyValue("--foxxycode-keyboard-inset")).toBe(
+      "320px",
+    );
     unmount();
     expect(root.style.getPropertyValue("--foxxycode-keyboard-inset")).toBe("");
   } finally {
-    Object.defineProperty(window, "visualViewport", { value: undefined, configurable: true });
+    Object.defineProperty(window, "visualViewport", {
+      value: undefined,
+      configurable: true,
+    });
     vi.unstubAllGlobals();
   }
 });
@@ -1066,8 +1229,16 @@ for (const [vcs, name] of [
   test(name, async () => {
     stubSessionChanges(2, vcs);
     const onOpenEdits = vi.fn();
-    const workspaceCtx = { ...repoCtx, is_git_repo: vcs === "git", is_svn_repo: vcs === "svn" };
-    render(<ConfirmProvider>{turnLineScreen({ ...workspaceProps(true), workspaceCtx, onOpenEdits })}</ConfirmProvider>);
+    const workspaceCtx = {
+      ...repoCtx,
+      is_git_repo: vcs === "git",
+      is_svn_repo: vcs === "svn",
+    };
+    render(
+      <ConfirmProvider>
+        {turnLineScreen({ ...workspaceProps(true), workspaceCtx, onOpenEdits })}
+      </ConfirmProvider>,
+    );
     const bar = screen.getByTestId("workspace-bar");
     const edits = await within(bar).findByTestId("workspace-bar-edits");
     expect(edits.textContent).toBe("+2−0");
@@ -1077,29 +1248,38 @@ for (const [vcs, name] of [
   });
 }
 
-test.each(["vscode", "intellij"])("the %s chat hides the Files button", (host) => {
-  document.documentElement.dataset.embed = host;
-  try {
-    render(turnLineScreen({ generating: false, onOpenBackgroundTasks: vi.fn() }));
-    expect(screen.getByTestId("chat-views-tasks")).toBeInTheDocument();
-    expect(screen.queryByTestId("chat-views-files")).toBeNull();
-  } finally {
-    delete document.documentElement.dataset.embed;
-  }
-});
+test.each(["vscode", "intellij"])(
+  "the %s chat hides the Files button",
+  (host) => {
+    document.documentElement.dataset.embed = host;
+    try {
+      render(
+        turnLineScreen({ generating: false, onOpenBackgroundTasks: vi.fn() }),
+      );
+      expect(screen.getByTestId("chat-views-tasks")).toBeInTheDocument();
+      expect(screen.queryByTestId("chat-views-files")).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.embed;
+    }
+  },
+);
 
 // The changed-files card sits under the transcript while Git reports changes.
 test("the changes card is shown when Git reports edits and Ctrl+S toggles it", async () => {
   setEditsPresentation("card");
   stubSessionChanges(0);
-  const { unmount } = render(<ConfirmProvider>{turnLineScreen(workspaceProps(true))}</ConfirmProvider>);
+  const { unmount } = render(
+    <ConfirmProvider>{turnLineScreen(workspaceProps(true))}</ConfirmProvider>,
+  );
   await screen.findByTestId("workspace-bar");
   await act(async () => new Promise((r) => setTimeout(r, 20)));
   expect(screen.queryByTestId("session-changes-card")).toBeNull();
   expect(screen.queryByTestId("chat-views-edits")).toBeNull();
   unmount();
   stubSessionChanges(2);
-  render(<ConfirmProvider>{turnLineScreen(workspaceProps(true))}</ConfirmProvider>);
+  render(
+    <ConfirmProvider>{turnLineScreen(workspaceProps(true))}</ConfirmProvider>,
+  );
   const changes = await screen.findByTestId("session-changes-card");
   expect(document.getElementById("messages")).toContainElement(changes);
   fireEvent.keyDown(window, { ctrlKey: true, code: "KeyS", key: "ы" });
@@ -1148,8 +1328,12 @@ test("a running chat names its repository and reviews changes below the transcri
   expect(document.cookie).toContain("foxxycode_edits_presentation=card");
   const bar = screen.getByTestId("workspace-bar");
   expect(within(bar).queryByTestId("workspace-bar-edits")).toBeNull();
-  expect(within(bar).getByTestId("workspace-bar-repo").textContent).toBe("foxxycode-agent");
-  expect(within(bar).getByTestId("workspace-bar-branch").textContent).toBe("feat/session-changes");
+  expect(within(bar).getByTestId("workspace-bar-repo").textContent).toBe(
+    "foxxycode-agent",
+  );
+  expect(within(bar).getByTestId("workspace-bar-branch").textContent).toBe(
+    "feat/session-changes",
+  );
   const edits = await screen.findByTestId("changes-card-open");
   expect(edits.textContent).toContain("+2−0");
   fireEvent.click(edits);
@@ -1170,10 +1354,17 @@ test("a running chat names its repository and reviews changes below the transcri
 // no branch and no count to show, so it has no plate at all.
 test("a running chat in a folder with no git has no plate over the composer", () => {
   stubSessionChanges(0);
-  const plain = { path: "/tmp/plain", name: "plain", is_git_repo: false, is_worktree: false };
+  const plain = {
+    path: "/tmp/plain",
+    name: "plain",
+    is_git_repo: false,
+    is_worktree: false,
+  };
   render(turnLineScreen({ ...workspaceProps(true), workspaceCtx: plain }));
   expect(screen.queryByTestId("workspace-bar")).toBeNull();
-  expect(document.querySelector(".composer-card")).not.toHaveClass("composer-card--joined");
+  expect(document.querySelector(".composer-card")).not.toHaveClass(
+    "composer-card--joined",
+  );
   vi.unstubAllGlobals();
 });
 
@@ -1185,8 +1376,12 @@ test("before the chat starts the folder, branch and worktree are picks on the pl
   render(turnLineScreen(workspaceProps(false)));
   const plate = screen.getByTestId("workspace-bar");
   expect(plate).toHaveClass("workspace-bar--pick");
-  expect(within(plate).getByTestId("composer-workspace-chip").tagName).toBe("BUTTON");
-  expect(within(plate).getByTestId("composer-branch-chip").tagName).toBe("BUTTON");
+  expect(within(plate).getByTestId("composer-workspace-chip").tagName).toBe(
+    "BUTTON",
+  );
+  expect(within(plate).getByTestId("composer-branch-chip").tagName).toBe(
+    "BUTTON",
+  );
   expect(within(plate).getByTestId("composer-worktree-checkbox")).toBeTruthy();
   expect(within(plate).queryByTestId("workspace-bar-edits")).toBeNull();
   vi.unstubAllGlobals();
@@ -1247,9 +1442,13 @@ test("the top of a transcript with history above offers it, says it is loading, 
   );
   const control = screen.getByTestId("transcript-earlier");
   // It stands above the first row, inside the transcript's column.
-  expect(control.parentElement?.classList.contains("messages-inner")).toBe(true);
+  expect(control.parentElement?.classList.contains("messages-inner")).toBe(
+    true,
+  );
   expect(control.nextElementSibling?.getAttribute("data-row-id")).toBe("u1");
-  fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Show earlier messages" }),
+  );
   expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
   rerender(
@@ -1261,7 +1460,9 @@ test("the top of a transcript with history above offers it, says it is loading, 
       onLoadOlderTranscript={onLoadOlder}
     />,
   );
-  expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages…");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Loading earlier messages…",
+  );
 
   rerender(
     <ChatScreen
@@ -1272,7 +1473,9 @@ test("the top of a transcript with history above offers it, says it is loading, 
       onLoadOlderTranscript={onLoadOlder}
     />,
   );
-  expect(screen.getByRole("alert")).toHaveTextContent("Earlier messages did not load.");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Earlier messages did not load.",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(onLoadOlder).toHaveBeenCalledTimes(2);
 });
@@ -1285,7 +1488,11 @@ test("a transcript holding its whole history has nothing above it", () => {
 test("the reader reaching the newest message is reported, and leaving it too", () => {
   const onAtTail = vi.fn();
   const { container } = render(
-    <ChatScreen {...scrollBase} items={firstTurn} onReaderAtTailChange={onAtTail} />,
+    <ChatScreen
+      {...scrollBase}
+      items={firstTurn}
+      onReaderAtTailChange={onAtTail}
+    />,
   );
   const viewport = transcriptViewport(container, {
     scrollHeight: 1200,
@@ -1297,4 +1504,139 @@ test("the reader reaching the newest message is reported, and leaving it too", (
   viewport.scrollTop = 800;
   fireEvent.scroll(viewport);
   expect(onAtTail).toHaveBeenLastCalledWith(true);
+});
+
+/** jsdom has no layout for a range; the quote button needs a box to stand by. */
+function stubRangeBox() {
+  const had = Object.getOwnPropertyDescriptor(
+    Range.prototype,
+    "getBoundingClientRect",
+  );
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () =>
+      ({
+        top: 300,
+        bottom: 320,
+        left: 100,
+        right: 300,
+        width: 200,
+        height: 20,
+        x: 100,
+        y: 300,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  });
+  return () => {
+    if (had)
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", had);
+    else
+      delete (Range.prototype as { getBoundingClientRect?: unknown })
+        .getBoundingClientRect;
+  };
+}
+
+function selectText(node: Node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const sel = document.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+}
+
+test("selecting text in an answer offers Quote, which adds it to the draft as a quote after what is already there", async () => {
+  const restore = stubRangeBox();
+  const onDraftChange = vi.fn();
+  try {
+    render(
+      <ChatScreen
+        {...scrollBase}
+        title="Flushing"
+        draft="Why is that?"
+        onDraftChange={onDraftChange}
+        items={[
+          { type: "user_message", id: "u1", content: "how does it stream" },
+          {
+            type: "assistant_message",
+            id: "a1",
+            content: "The stream must flush after every frame.",
+          },
+        ]}
+      />,
+    );
+
+    // The chat's title is not the transcript: nothing to quote there.
+    selectText(screen.getByText("Flushing"));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByRole("button", { name: "Quote" })).toBeNull();
+
+    selectText(screen.getByText("The stream must flush after every frame."));
+    const quote = await screen.findByRole("button", { name: "Quote" });
+    expect(quote).toHaveAttribute(
+      "title",
+      "Quote the selected text in your message",
+    );
+    fireEvent.click(quote);
+
+    expect(onDraftChange).toHaveBeenCalledWith(
+      "Why is that?\n\n> The stream must flush after every frame.\n\n",
+    );
+    expect(document.getSelection()?.rangeCount ?? 0).toBe(0);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Quote" })).toBeNull(),
+    );
+  } finally {
+    restore();
+    document.getSelection()?.removeAllRanges();
+  }
+});
+
+test("the expand control stands under the jump to the newest message, which an expanded composer hides, and another chat opens folded", async () => {
+  const { container, rerender } = render(
+    <ChatScreen {...scrollBase} items={firstTurn} />,
+  );
+  const viewport = transcriptViewport(container, {
+    scrollHeight: 1200,
+    clientHeight: 400,
+  });
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+  const expand = screen.getByTestId("composer-expand");
+  // Its own circle in the composer's column, in the slot right over the
+  // composer; the stylesheet puts the jump a slot higher when it is there.
+  const dock = expand.closest(".chat-bottom-inner");
+  expect(dock).not.toBeNull();
+  expect(expand.closest(".composer-card")).toBeNull();
+  expect(expand).toHaveAccessibleName("Expand the message field");
+  expect(expand).toHaveAttribute("aria-pressed", "false");
+  // Only the jump down: no jump up is offered anywhere.
+  expect(screen.queryByTestId("chat-scroll-top")).toBeNull();
+
+  viewport.scrollTop = 200;
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(scrollButtonShown()).toBe(true));
+  expect(screen.getByTestId("chat-scroll-bottom").parentElement).toBe(dock);
+
+  // Expanded, the transcript is under the composer: the jump is hidden.
+  fireEvent.click(expand);
+  expect(expand).toHaveAccessibleName("Collapse the message field");
+  expect(expand).toHaveAttribute("aria-pressed", "true");
+  expect(scrollButtonShown()).toBe(false);
+  expect(container.querySelector(".composer-wrap--expanded")).not.toBeNull();
+
+  rerender(
+    <ChatScreen
+      {...scrollBase}
+      sessionId="s2"
+      items={[{ type: "user_message", id: "s2-u1", content: "another chat" }]}
+    />,
+  );
+  expect(screen.getByTestId("composer-expand")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(container.querySelector(".composer-wrap--expanded")).toBeNull();
 });

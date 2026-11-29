@@ -8,7 +8,13 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-11-28
+## Unreleased — 2026-11-29
+
+**Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. A selected answer passage can be added to the draft as a quote. The jump control follows the scroll direction, and another session opens at its newest message.
+
+**Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings offers to save them first, and edits made during a save or a server switch are neither lost nor written to the wrong server.
+
+**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. A picked mode travels with the first message and survives a retry after a connection failure.
 
 **Browser actions and screenshots.** The agent can work with tabs, the keyboard, forms and dialogs. Screenshot settings let it keep the newest frame, replace older frames with descriptions, review a frame in a separate session or capture on demand. Each logical model has its own screenshot limit per request, and the browser selector shows the name of the chosen mode. New actions have localized names, the upload permission dialog lists every selected file, and waiting for a page state can be interrupted with Stop. If the provider rejects a request with too many images, the agent retries with fewer screenshots and continues. FoxxyCode can relaunch Chrome after a crash or open a temporary profile when the original profile is busy.
 
