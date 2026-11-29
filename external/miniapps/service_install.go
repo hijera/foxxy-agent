@@ -53,12 +53,14 @@ func (s *Service) runCommandInstall(ctx context.Context, id string, profile cmdp
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, manager.Argv[0], manager.Argv[1:]...)
+	cmd.WaitDelay = installWaitPipeDrainDelay
 	platform.AdaptCommand(cmd)
 	platform.HideConsoleWindow(cmd)
+	platform.DetachProcessGroup(cmd)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	runErr := cmd.Run()
+	runErr := runInstallCommand(cmd, ctx)
 	tail := outputTail(platform.DecodeANSIOutput(output.Bytes()), installOutputTailLines)
 
 	if runErr != nil {
@@ -81,6 +83,40 @@ func (s *Service) runCommandInstall(ctx context.Context, id string, profile cmdp
 		job.Result = result
 	})
 	s.clearActive(id)
+}
+
+// installWaitPipeDrainDelay bounds cmd.Wait once the manager has exited, and
+// the kill grace and drain bounds mirror internal/cmdprofile so a timed-out
+// install is held to the same teardown standard as a timed-out profile run.
+const (
+	installWaitPipeDrainDelay = 5 * time.Second
+	installKillGrace          = 3 * time.Second
+	installDrainAfterKill     = 2 * time.Second
+)
+
+// runInstallCommand runs cmd and, when the context ends before the manager
+// does, tears down the whole process group before reaping: a package manager
+// killed by its timeout must not leave download workers behind.
+func runInstallCommand(cmd *exec.Cmd, ctx context.Context) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	select {
+	case err := <-waited:
+		return err
+	case <-ctx.Done():
+		_ = platform.TerminateProcessGroup(cmd, installKillGrace)
+		timer := time.NewTimer(installDrainAfterKill)
+		defer timer.Stop()
+		select {
+		case err := <-waited:
+			return err
+		case <-timer.C:
+			return ctx.Err()
+		}
+	}
 }
 
 // outputTail keeps the last n lines of combined manager output.

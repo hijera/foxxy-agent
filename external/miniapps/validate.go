@@ -336,7 +336,10 @@ func validate(app MiniApp, capabilities CapabilitySet) ValidationReport {
 				if !validSemanticVersion(step.AppVersion) {
 					add(path+".app_version", "must be MAJOR.MINOR.PATCH")
 				}
-				if len(app.Permissions.Apps) > 0 && !containsStringCore(app.Permissions.Apps, step.AppID) {
+				// Unconditional, matching the runtime: a nested step whose app is
+				// missing from permissions.apps must fail the document here, not on
+				// the first run after release.
+				if !containsStringCore(app.Permissions.Apps, step.AppID) {
 					add(path+".app_id", "must be declared in permissions.apps")
 				}
 				if capabilities.Apps != nil && !capabilities.Apps[step.AppID+"@"+step.AppVersion] && !capabilities.Apps[step.AppID] {

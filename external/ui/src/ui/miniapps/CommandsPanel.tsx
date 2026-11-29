@@ -68,9 +68,24 @@ export function CommandsPanel(props: { appId: string }) {
       }
       return;
     }
-    // A job endpoint that never answers must not hold the panel busy
-    // forever: give up after several consecutive failures.
+    // A job endpoint that never answers must not hold the panel busy forever:
+    // give up after several consecutive failures, treat a status outside the
+    // known set as a failure too, and bound the whole wait by the server's own
+    // install timeout plus margin.
+    const knownStatuses = new Set([
+      "queued",
+      "running",
+      "succeeded",
+      "failed",
+      "cancelled",
+      "interrupted",
+    ]);
+    const startedAt = Date.now();
+    const pollDeadline = 10 * 60 * 1000 + 60 * 1000;
     let failures = 0;
+    // Recorded instead of set right away: refresh() below clears the panel
+    // error, so a terminal failure must land after the rows are refreshed.
+    let failure: string | null = null;
     for (;;) {
       if (cancelled.current) return;
       const job = await getCommandInstallJob(jobId);
@@ -86,7 +101,15 @@ export function CommandsPanel(props: { appId: string }) {
           status === "cancelled" ||
           status === "interrupted"
         ) {
-          setError(job.data.error || t("miniapps.commands.installFailed"));
+          failure = job.data.error || t("miniapps.commands.installFailed");
+          break;
+        }
+        if (!knownStatuses.has(status)) {
+          failure = t("miniapps.commands.installFailed");
+          break;
+        }
+        if (Date.now() - startedAt > pollDeadline) {
+          failure = t("miniapps.commands.installFailed");
           break;
         }
       } else {
@@ -102,7 +125,10 @@ export function CommandsPanel(props: { appId: string }) {
       await new Promise((resolve) => setTimeout(resolve, 800));
     }
     await refresh();
-    if (!cancelled.current) setBusy("");
+    if (!cancelled.current) {
+      if (failure) setError(failure);
+      setBusy("");
+    }
   };
 
   if (rows.length === 0 && !error) return null;

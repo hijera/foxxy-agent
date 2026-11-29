@@ -70,6 +70,13 @@ func TestSanitizeRejectsWindowsAbsolutePaths(t *testing.T) {
 		"device unc":        `\\?\C:\Users\alice\notes.txt`,
 		"exec drive path":   `exec("path='C:\\\\Users\\\\alice\\\\notes.txt'")`,
 		"exec unicode path": `exec("path='\u002fhome/alice/notes.txt'")`,
+		// Tool output spells drive paths with forward slashes just as often, and
+		// the POSIX roots beyond /home are user-local or machine-local too.
+		"forward-slash drive": `C:/Users/alice/project/notes.txt`,
+		"forward slash quoted": `log: "D:/work/repo/out.txt" done`,
+		"posix root":           `stored under /root/.cache/run.dat`,
+		"tmp path":             `temp file /tmp/foxxycode-run/out.mp3`,
+		"mnt path":             `wsl copy /mnt/c/Users/alice/notes.txt`,
 	}
 	for name, leaked := range cases {
 		t.Run(name, func(t *testing.T) {

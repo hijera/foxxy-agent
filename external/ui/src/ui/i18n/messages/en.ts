@@ -1473,6 +1473,8 @@ export const messagesEn: Record<string, string> = {
   "miniapps.distillationDescription":
     "FoxxyCode is extracting the successful actions and preparing a review.",
   "miniapps.startingDistillation": "Starting distillation…",
+  "miniapps.distillationFailed": "Distillation failed.",
+  "miniapps.distillationCancelled": "Distillation cancelled.",
   "miniapps.preparing": "Preparing source trace",
   "miniapps.scenarioTitle": "Choose the task to preserve",
   "miniapps.scenarioDescription":
@@ -2340,7 +2342,8 @@ export const messagesEn: Record<string, string> = {
   "miniapps.typeFiles": "Files",
   "miniapps.typeInteger": "Integer",
   "miniapps.typeText": "Multiline text",
-  "miniapps.files.tooMany": "Choose up to {count} files.",
+  "miniapps.files.tooMany.one": "Choose up to {count} file.",
+  "miniapps.files.tooMany.other": "Choose up to {count} files.",
   "miniapps.files.uploading": "Uploading…",
   "miniapps.files.drop": "Choose a file or drop it here.",
   "miniapps.files.remove": "Remove {name}",

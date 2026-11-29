@@ -1522,6 +1522,8 @@ export const messagesRu: Record<string, string> = {
   "miniapps.distillationDescription":
     "FoxxyCode извлекает успешные действия и готовит их к проверке.",
   "miniapps.startingDistillation": "Запуск синтеза…",
+  "miniapps.distillationFailed": "Синтез завершился с ошибкой.",
+  "miniapps.distillationCancelled": "Синтез отменён.",
   "miniapps.preparing": "Подготовка исходного трейса",
   "miniapps.scenarioTitle": "Выберите сохраняемую задачу",
   "miniapps.scenarioDescription":
@@ -2409,7 +2411,10 @@ export const messagesRu: Record<string, string> = {
   "miniapps.typeFiles": "Несколько файлов",
   "miniapps.typeInteger": "Целое число",
   "miniapps.typeText": "Многострочный текст",
-  "miniapps.files.tooMany": "Выберите не более {count} файлов.",
+  "miniapps.files.tooMany.one": "Выберите не более {count} файла.",
+  "miniapps.files.tooMany.few": "Выберите не более {count} файлов.",
+  "miniapps.files.tooMany.many": "Выберите не более {count} файлов.",
+  "miniapps.files.tooMany.other": "Выберите не более {count} файла.",
   "miniapps.files.uploading": "Загрузка…",
   "miniapps.files.drop": "Выберите файл или перетащите его сюда.",
   "miniapps.files.remove": "Убрать {name}",

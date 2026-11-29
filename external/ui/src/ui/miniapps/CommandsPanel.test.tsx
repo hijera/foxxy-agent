@@ -1,6 +1,12 @@
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { CommandsPanel } from "./CommandsPanel";
 
 afterEach(() => {
@@ -45,7 +51,9 @@ test("an installed but untrusted profile offers the trust action and records it"
   await waitFor(() =>
     expect(
       calls.some((c) =>
-        c.includes("/foxxycode/miniapps/demo-app/commands/fakeenc_convert/trust"),
+        c.includes(
+          "/foxxycode/miniapps/demo-app/commands/fakeenc_convert/trust",
+        ),
       ),
     ).toBe(true),
   );
@@ -83,7 +91,6 @@ test("a missing binary offers the detected package managers with the exact comma
   ).toBeNull();
 });
 
-
 test("an install job endpoint that never answers gives up and clears the busy state", async () => {
   let polls = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -107,7 +114,11 @@ test("an install job endpoint that never answers gives up and clears the busy st
       });
     }
     if (url.endsWith("/install")) {
-      return json({ id: "job-dead", kind: "command_install", status: "running" });
+      return json({
+        id: "job-dead",
+        kind: "command_install",
+        status: "running",
+      });
     }
     if (url.includes("/foxxycode/miniapp-command-installs/")) {
       polls += 1;
@@ -124,8 +135,61 @@ test("an install job endpoint that never answers gives up and clears the busy st
     "miniapps-command-install-fakeenc_convert-winget",
   );
   fireEvent.click(install);
-  await waitFor(() => expect(polls).toBeGreaterThanOrEqual(5), { timeout: 20000 });
+  await waitFor(() => expect(polls).toBeGreaterThanOrEqual(5), {
+    timeout: 20000,
+  });
   expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(
+    screen.getByTestId("miniapps-command-install-fakeenc_convert-winget"),
+  ).toBeEnabled();
+});
+
+test("an install job answering an unknown status stops the poll and clears the busy state", async () => {
+  let polls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith("/foxxycode/miniapps/demo-app/commands")) {
+      return json({
+        items: [
+          {
+            ...untrustedRow,
+            resolved_path: undefined,
+            installed: false,
+            managers: [
+              {
+                id: "winget",
+                package: "Fake.Enc",
+                command: "winget install --id Fake.Enc -e",
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url.endsWith("/install")) {
+      return json({
+        id: "job-odd",
+        kind: "command_install",
+        status: "running",
+      });
+    }
+    if (url.includes("/foxxycode/miniapp-command-installs/")) {
+      polls += 1;
+      // A status outside the known set must read as a failure, not reset the
+      // failure counter and spin forever with every button disabled.
+      return json({ id: "job-odd", kind: "command_install", status: "" });
+    }
+    return json({});
+  });
+
+  render(<CommandsPanel appId="demo-app" />);
+  const install = await screen.findByTestId(
+    "miniapps-command-install-fakeenc_convert-winget",
+  );
+  fireEvent.click(install);
+  await waitFor(() => expect(polls).toBeGreaterThanOrEqual(1));
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(polls).toBeLessThan(3);
   expect(
     screen.getByTestId("miniapps-command-install-fakeenc_convert-winget"),
   ).toBeEnabled();

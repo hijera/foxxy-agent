@@ -132,6 +132,10 @@ func (s *Store) PutUpload(app MiniApp, inputID, name string, source io.Reader) (
 		}
 		used += previous.SizeBytes
 	}
+	// Pinned verification fixtures count against the same storage quota: they
+	// never expire, so without this scan repeated source verifications could
+	// grow an app's footprint past the staged-upload ceiling.
+	used += scanPinnedUploadUsage(filepath.Join(filepath.Dir(dir), "..", "draft", "authoring", "uploads"))
 	limit := min(MaxUploadBytes, maxUploadStorageBytes-used)
 	if input.Validation.MaxTotalBytes != nil {
 		limit = min(limit, *input.Validation.MaxTotalBytes)
@@ -184,6 +188,27 @@ func (s *Store) PutUpload(app MiniApp, inputID, name string, source io.Reader) (
 	}
 	keep = true
 	return upload, nil
+}
+
+// scanPinnedUploadUsage sums the manifest sizes under an app's pinned
+// verification-fixture root. A missing root contributes nothing.
+func scanPinnedUploadUsage(root string) int64 {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	var used int64
+	for _, entry := range entries {
+		if !entry.IsDir() || !portableIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		var pinned Upload
+		if readJSON(filepath.Join(root, entry.Name(), "upload.json"), &pinned) != nil {
+			continue
+		}
+		used += pinned.SizeBytes
+	}
+	return used
 }
 
 func validateUpload(input Input, upload Upload) error {
@@ -469,6 +494,49 @@ func (e *runExecution) resultFiles(outputs map[string]any) ([]RunFile, error) {
 		total += size
 	}
 	return files, nil
+}
+
+// verifyFileInputValues applies the input's declared extension rule to file
+// inputs whose value arrived as a raw path string — the shape fixture replays
+// and distilled command-profile documents use. Existence is deliberately not
+// required here: a command profile may be handed a path for a recording target
+// or for bytes its operator supplies out of band, and a real binary fails with
+// its own clear error when the file is genuinely missing. Upload-referenced
+// inputs were already validated by UploadForInput, and every path still passes
+// the workspace confinement walk before a tool runs.
+func verifyFileInputValues(app MiniApp, values map[string]any) error {
+	for _, input := range app.Inputs {
+		if input.Type != "file" && input.Type != "files" {
+			continue
+		}
+		value, ok := values[input.ID]
+		if !ok || value == nil || value == "" {
+			continue
+		}
+		items := []any{value}
+		if many, ok := value.([]any); ok {
+			items = many
+		}
+		for _, item := range items {
+			path, ok := item.(string)
+			if !ok {
+				continue // upload references were validated by UploadForInput
+			}
+			if len(input.Validation.Extensions) == 0 {
+				continue
+			}
+			found := false
+			for _, extension := range input.Validation.Extensions {
+				if strings.EqualFold(filepath.Ext(path), extension) {
+					found = true
+				}
+			}
+			if !found {
+				return fmt.Errorf("%w: input %s expects a %s file, and %q is not one", ErrInvalid, input.ID, strings.Join(input.Validation.Extensions, "/"), path)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) DeleteUpload(appID, id string) error {

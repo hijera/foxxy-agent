@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -101,11 +102,15 @@ func TestUploadEnforcesContentAndSizeAndResultRejectsTampering(t *testing.T) {
 		t.Fatal("declared image accepted non-image content")
 	}
 	app.Inputs[0].Validation = Validation{}
+	upload, uploadErr := store.PutUpload(app, "source", "console.txt", bytes.NewBufferString("ok"))
+	if uploadErr != nil {
+		t.Fatal(uploadErr)
+	}
 	app.Outputs = []Output{{ID: "download", Type: "file", Value: "result.txt"}}
 	runner := NewRunner(store, Executors{Tool: &runnerTestTool{fn: func(_ context.Context, req ToolRequest) (any, error) {
 		return "ok", os.WriteFile(filepath.Join(req.Workspace, "result.txt"), []byte("original"), 0o600)
 	}}})
-	run, err := runner.RunPortable(context.Background(), app, map[string]any{"source": "unused.txt"}, nil)
+	run, err := runner.RunPortable(context.Background(), app, map[string]any{"source": map[string]any{"upload_id": upload.ID}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,5 +158,33 @@ func TestVerificationUploadSurvivesStagingRemoval(t *testing.T) {
 	}
 	if _, err := NewStore(store.Root()).UploadForInput(app, app.Inputs[0], upload.ID); err != nil {
 		t.Fatalf("pinned fixture lost: %v", err)
+	}
+}
+
+// A file input handed over as a raw path — the shape fixture replays and
+// distilled command documents use — binds to the declared extension rule just
+// like an upload reference does. Existence is not demanded: a command profile
+// may receive a path for bytes the operator supplies out of band, so a
+// recording run against a path with no file still succeeds.
+func TestRunAppliesDeclaredExtensionsToRawFileInputs(t *testing.T) {
+	store := NewStore(t.TempDir())
+	app := coreValidApp()
+	runner := NewRunner(store, Executors{Tool: &runnerTestTool{}})
+
+	app.Inputs[0].Validation.Extensions = []string{".mp3"}
+	run, err := runner.RunPortable(context.Background(), app, map[string]any{"source": "take.txt"}, nil)
+	if err == nil || run.Status != RunFailed || !strings.Contains(run.Error, "expects a .mp3 file") {
+		t.Fatalf("extension mismatch = %#v, error=%v", run, err)
+	}
+
+	run, err = runner.RunPortable(context.Background(), app, map[string]any{"source": "take.mp3"}, nil)
+	if err != nil || run.Status != RunSucceeded {
+		t.Fatalf("matching extension = %#v, error=%v", run, err)
+	}
+
+	app.Inputs[0].Validation.Extensions = nil
+	run, err = runner.RunPortable(context.Background(), app, map[string]any{"source": "take.mp3"}, nil)
+	if err != nil || run.Status != RunSucceeded {
+		t.Fatalf("undeclared extensions = %#v, error=%v", run, err)
 	}
 }

@@ -3,12 +3,16 @@ package cmdprofile
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile/cmdtest"
+	"github.com/hijera/foxxycode-agent/internal/platform"
 )
 
 // buildFake compiles the recording binary once per test into its own dir and
@@ -166,5 +170,51 @@ func TestResolveBinaryRejectsErrDotResolution(t *testing.T) {
 	}
 	if !errors.As(resolveErr, &missing) && !strings.Contains(resolveErr.Error(), "current directory") {
 		t.Fatalf("ResolveBinary() error = %v", resolveErr)
+	}
+}
+
+// A timed-out run must tear down the whole process group, not only the leader:
+// a fixed-argv profile command can still spawn workers of its own, and on the
+// old bare-CommandContext behavior an orphaned grandchild outlived the run.
+// The assertion needs process groups, so it runs on unix; the Windows path is
+// exercised by the platform's own job-object tests.
+func TestRunTimeoutTearsDownTheProcessGroup(t *testing.T) {
+	if _, err := exec.LookPath("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh on this machine")
+	}
+	workspace := t.TempDir()
+	pidFile := filepath.Join(workspace, "group.pid")
+	t.Setenv("FOXXYCODE_CMDPROFILE_TEST_PID", pidFile)
+	spec := ProfileSpec{
+		Name: "sleeper", Binary: "/bin/sh", Permission: PermissionAllow,
+		Template: []string{"-c", `sleep 30 & echo $! > "$FOXXYCODE_CMDPROFILE_TEST_PID"; wait`},
+	}
+
+	start := time.Now()
+	_, err := Run(context.Background(), spec, nil, ExecOptions{CWD: workspace, TimeoutSeconds: 1})
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("Run() error = %v, want a timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("timeout did not fire promptly (%s)", elapsed)
+	}
+
+	raw, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("the command never wrote its child pid: %v", readErr)
+	}
+	pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if convErr != nil || pid <= 0 {
+		t.Fatalf("recorded pid %q is not usable", raw)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if !platform.ProcessGroupAlive(pid, time.Time{}) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the spawned child (pid %d) outlived the timed-out run", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

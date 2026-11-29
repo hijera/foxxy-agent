@@ -12,7 +12,7 @@ function FileField(props: {
   onChange: (value: unknown) => void;
   onBusy: (busy: boolean) => void;
 }) {
-  const { t } = useT();
+  const { t, tp } = useT();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -30,7 +30,7 @@ function FileField(props: {
         ? Math.min(props.input.validation?.max_files ?? 16, 16)
         : 1;
     if (files.length > maximum) {
-      setError(t("miniapps.files.tooMany", { count: String(maximum) }));
+      setError(tp("miniapps.files.tooMany", maximum));
       return;
     }
     if (files.length === 0) return;

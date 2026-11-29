@@ -130,16 +130,32 @@ const maxMiniAppNesting = 8
 
 type miniAppNestingKey struct{}
 
+// defaultStepTimeoutSeconds bounds a step that declares no timeout_seconds of
+// its own. It is generous because command profiles carry their own tighter
+// bounds; the point is that no executor without an internal deadline can hold
+// an unattended run open forever.
+const defaultStepTimeoutSeconds = 1800
+
 type Runner struct {
-	store         AppStore
-	executors     Executors
-	workspaceRoot string
-	pausedMu      sync.Mutex
-	paused        map[string]*runExecution
+	store              AppStore
+	executors          Executors
+	workspaceRoot      string
+	defaultStepTimeout time.Duration
+	pausedMu           sync.Mutex
+	paused             map[string]*runExecution
 }
 
 func NewRunner(store AppStore, executors Executors) *Runner {
-	return &Runner{store: store, executors: executors}
+	return &Runner{store: store, executors: executors, defaultStepTimeout: defaultStepTimeoutSeconds * time.Second}
+}
+
+// WithDefaultStepTimeout overrides the per-step deadline for steps that do not
+// declare one. It exists so tests can bound a blocked executor quickly.
+func (r *Runner) WithDefaultStepTimeout(d time.Duration) *Runner {
+	if r != nil && d > 0 {
+		r.defaultStepTimeout = d
+	}
+	return r
 }
 
 // WithWorkspaceRoot places run workspaces below root. It is useful for an
@@ -380,6 +396,11 @@ func (r *Runner) runWithID(ctx context.Context, app MiniApp, inputs map[string]a
 	}
 	inputRefs := map[string]any{"inputs": values}
 	if err := validateInputs(app.Inputs, values, inputRefs); err != nil {
+		return finishMiniAppRun(run, err, secretVals)
+	}
+	// Fixture replays may hand file inputs as raw path strings; the declared
+	// extension rule must bind them as tightly as it binds upload references.
+	if err := verifyFileInputValues(app, values); err != nil {
 		return finishMiniAppRun(run, err, secretVals)
 	}
 	run.Inputs = redactValueMap(values, secretVals)
@@ -802,15 +823,27 @@ func (e *runExecution) executeSteps(steps []Step) error {
 		}
 		var output any
 		var execErr error
+		stepDeadlineFired := false
+		var stepDeadline time.Duration
 		for attempt := 1; attempt <= attempts; attempt++ {
 			result.Attempts = attempt
 			_ = e.emit(e.ctx, RunEvent{Type: "step.attempt", StepID: step.ID, Status: RunRunning, Attempt: attempt})
-			stepCtx := e.ctx
-			cancel := func() {}
+			// Every step is bounded, even when the document declares no
+			// timeout_seconds: an executor without an internal deadline must not
+			// be able to hold an unattended run open forever.
+			deadline := e.runner.defaultStepTimeout
 			if step.TimeoutSeconds > 0 {
-				stepCtx, cancel = context.WithTimeout(e.ctx, time.Duration(step.TimeoutSeconds)*time.Second)
+				deadline = time.Duration(step.TimeoutSeconds) * time.Second
 			}
+			stepCtx, cancel := context.WithTimeout(e.ctx, deadline)
 			output, execErr = e.executeStep(stepCtx, step)
+			// Distinguish the step's own deadline from a run cancellation before
+			// cancel() clears the evidence: a step that outlived its budget is a
+			// failed step, not an operator cancelling the run.
+			if stepCtx.Err() != nil && e.ctx.Err() == nil {
+				stepDeadlineFired = true
+				stepDeadline = deadline
+			}
 			cancel()
 			if execErr == nil {
 				break
@@ -837,6 +870,12 @@ func (e *runExecution) executeSteps(steps []Step) error {
 		}
 		result.FinishedAt = time.Now().UTC()
 		if execErr != nil {
+			if stepDeadlineFired {
+				// Name the budget instead of surfacing a bare "context deadline
+				// exceeded", and stop the error from wrapping the ctx error so
+				// finish() reports a failed run rather than a cancelled one.
+				execErr = fmt.Errorf("step %s exceeded its %s deadline", step.ID, stepDeadline)
+			}
 			if errors.Is(execErr, errWaitingForConfirmation) && step.Kind == "branch" {
 				delete(e.run.Steps, step.ID)
 				return execErr

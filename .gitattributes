@@ -13,5 +13,15 @@ packaging/** text eol=lf
 
 # The committed SPA build output must keep LF endings: a rebuild on Windows with
 # core.autocrlf=true would otherwise rewrite the whole file, and every rebuild
-# would show up as a full-file diff instead of the change that was made.
+# would show up as a full-file diff instead of the change that was made. The
+# sync script writes index.html, app.js, events-worker.js, styles.css and chunks/.
 external/ui/index.html text eol=lf
+external/ui/app.js text eol=lf
+external/ui/events-worker.js text eol=lf
+external/ui/styles.css text eol=lf
+external/ui/chunks/**/*.js text eol=lf
+external/ui/chunks/**/*.css text eol=lf
+# Fonts and other binaries must never see newline conversion.
+external/ui/chunks/**/*.woff2 -text
+external/ui/chunks/**/*.woff -text
+external/ui/chunks/**/*.ttf -text

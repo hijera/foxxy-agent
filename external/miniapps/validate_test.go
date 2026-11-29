@@ -220,3 +220,27 @@ func hasIssueText(report ValidationReport, fragment string) bool {
 	}
 	return false
 }
+
+// The runtime always refuses a nested step whose app is not declared in
+// permissions.apps, so validation must refuse it too — an empty permissions
+// list must not read as "anything is allowed", or a draft passes the gates and
+// then fails deterministically on its first run.
+func TestValidateRequiresNestedAppsInPermissions(t *testing.T) {
+	nested := coreValidApp()
+	nested.ID, nested.State, nested.Version = "nested", StateReleased, "1.0.0"
+
+	undeclared := coreValidApp()
+	undeclared.Workflow = []Step{{ID: "nested-step", Kind: "miniapp", Title: "Nested", AppID: "nested", AppVersion: "1.0.0"}}
+	report := Validate(undeclared)
+	if report.Valid || !hasIssueText(report, "must be declared in permissions.apps") {
+		t.Fatalf("nested step without permissions.apps accepted: %+v", report.Issues)
+	}
+
+	declared := undeclared
+	declared.Permissions = Permissions{Apps: []string{"nested"}}
+	declared.Success = SuccessSpec{Mode: "all", Checks: []SuccessCheck{{Kind: "step", Step: "nested-step", Status: string(RunSucceeded)}}}
+	declared.Outputs = nil
+	if report := Validate(declared); !report.Valid {
+		t.Fatalf("declared nested app rejected: %+v", report.Issues)
+	}
+}

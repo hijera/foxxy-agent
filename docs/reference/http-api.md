@@ -168,10 +168,12 @@ typed into the UI's **Connect to…** form, which the UI keeps client-side per r
 answers a cross-origin page through `swarm.cors` instead (same shape), and the UI recognises it by
 its public **`GET /swarm/info`** rather than by **`/v1/models`**, which a relay does not serve.
 
-Because `EventSource` cannot send an `Authorization` header cross-origin, the two SSE
-subscription routes - **`GET /foxxycode/sessions/{id}/composer-stream`** and **`GET /foxxycode/events`**
-- also accept the token as a `?access_token=` query parameter. No other route does; prefer the
-header where the client can set one, since a query token reaches proxy access logs.
+Because `EventSource` cannot send an `Authorization` header cross-origin, the SSE
+subscription routes - **`GET /foxxycode/sessions/{id}/composer-stream`**, **`GET /foxxycode/events`**,
+**`GET /foxxycode/miniapp-runs/{run_id}/events`**, **`GET /foxxycode/miniapp-distillations/{job_id}/events`**
+and **`GET /foxxycode/miniapp-command-installs/{job_id}/events`** - also accept the token as a
+`?access_token=` query parameter. No other route does; prefer the header where the client can set one,
+since a query token reaches proxy access logs.
 
 ## Embedded web UI (**`-tags=http,ui`**)
 
@@ -535,7 +537,7 @@ bundles are not part of this contract.
 
 ## Authentication & CORS
 
-Off by default (unchanged "no login" behavior). When **`httpserver.auth_token`** (or **`--auth-token`** / **`FOXXYCODE_HTTP_TOKEN`**) is set, every **`/v1/*`** and **`/foxxycode/*`** route requires **`Authorization: Bearer <token>`** and returns **`401`** with **`WWW-Authenticate: Bearer`** otherwise. The SPA shell and static assets stay public; **`/docs`** and **`/openapi.*`** are protected unless **`httpserver.public_docs: true`**; the local IDE-integration routes (**`/foxxycode/ide/*`**) answer a direct loopback client without a credential, which is how the editor plugins call them, and ask everyone else for one. A browser can sign in at a form instead of carrying a token: see [Web UI sign-in](#web-ui-sign-in-optional). The token is redacted from **`GET /foxxycode/config`** (reported only as **`auth_configured`**) and preserved on **`PUT`** when the payload omits it. Because EventSource cannot set an Authorization header cross-origin, the two SSE subscription routes - **`GET /foxxycode/sessions/{id}/composer-stream`** and **`GET /foxxycode/events`** - also accept **`?access_token=`**. A query string reaches access logs, proxy logs, browser history and `Referer` headers, so prefer a **stream ticket**: **`POST /foxxycode/stream-tickets`** (authenticated with the normal bearer header) returns **`{object, ticket, expiresIn, expiresAt}`**, and that ticket is accepted by the two SSE routes only, once, within 60 seconds. Set **`httpserver.stream_tickets_only: true`** to refuse the durable token in **`?access_token=`** entirely, so nothing that lands in a log stays valid.
+Off by default (unchanged "no login" behavior). When **`httpserver.auth_token`** (or **`--auth-token`** / **`FOXXYCODE_HTTP_TOKEN`**) is set, every **`/v1/*`** and **`/foxxycode/*`** route requires **`Authorization: Bearer <token>`** and returns **`401`** with **`WWW-Authenticate: Bearer`** otherwise. The SPA shell and static assets stay public; **`/docs`** and **`/openapi.*`** are protected unless **`httpserver.public_docs: true`**; the local IDE-integration routes (**`/foxxycode/ide/*`**) answer a direct loopback client without a credential, which is how the editor plugins call them, and ask everyone else for one. A browser can sign in at a form instead of carrying a token: see [Web UI sign-in](#web-ui-sign-in-optional). The token is redacted from **`GET /foxxycode/config`** (reported only as **`auth_configured`**) and preserved on **`PUT`** when the payload omits it. Because EventSource cannot set an Authorization header cross-origin, the SSE subscription routes - **`GET /foxxycode/sessions/{id}/composer-stream`**, **`GET /foxxycode/events`**, **`GET /foxxycode/miniapp-runs/{run_id}/events`**, **`GET /foxxycode/miniapp-distillations/{job_id}/events`** and **`GET /foxxycode/miniapp-command-installs/{job_id}/events`** - also accept **`?access_token=`**. A query string reaches access logs, proxy logs, browser history and `Referer` headers, so prefer a **stream ticket**: **`POST /foxxycode/stream-tickets`** (authenticated with the normal bearer header) returns **`{object, ticket, expiresIn, expiresAt}`**, and that ticket is accepted by the SSE subscription routes only, once, within 60 seconds. Set **`httpserver.stream_tickets_only: true`** to refuse the durable token in **`?access_token=`** entirely, so nothing that lands in a log stays valid.
 
 Switches in the JSON body are named **`enable`**, the same as in `config.yaml`; **`enabled`**, the name used before 0.3.x, is still accepted and answered as **`enable`**.
 

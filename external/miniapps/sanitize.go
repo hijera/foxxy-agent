@@ -33,10 +33,12 @@ var secretPatterns = []struct {
 
 // absolutePathPattern matches user-specific roots. The Windows alternatives are
 // quantified rather than doubled: values are scanned after JSON decoding, so a
-// drive path arrives with a single separator (`C:\Users\...`) and only bundled
-// file bytes can still carry the escaped form. A UNC prefix must include a
-// server and share separator; an escaped regexp such as \\s* is not a path.
-var absolutePathPattern = regexp.MustCompile(`(?i)(^|[\s"'=:(])(?:/home/|/users/|/private/|/var/folders/|[a-z]:\\+|\\{2,}(?:[\pL\pN_.-]+|\?)\\+)[^\s"'<>]+`)
+// drive path arrives with a single separator (`C:\Users\...`), and only bundled
+// file bytes can still carry the escaped form. Both separator conventions are
+// accepted, because tool output spells Windows drive paths either way
+// (`C:/Users/...` is just as user-specific). A UNC prefix must include a server
+// and share separator; an escaped regexp such as \\s* is not a path.
+var absolutePathPattern = regexp.MustCompile(`(?i)(^|[\s"'=:(])(?:/home/|/root/|/users/|/private/|/var/folders/|/tmp/|/mnt/|[a-z]:[\\/]+|\\{2,}(?:[\pL\pN_.-]+|\?)\\+)[^\s"'<>]+`)
 
 // Sanitize scans the complete portable JSON document before release. It does
 // not inspect SourceEvidence because evidence is private authoring data and is

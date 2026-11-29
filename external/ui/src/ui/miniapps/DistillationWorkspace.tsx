@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import {
   cancelDistillation,
@@ -21,7 +21,13 @@ export function DistillationWorkspace(props: {
   const [busy, setBusy] = useState(false);
   const jobId = (job?.job_id || job?.id || "").trim();
 
+  // StrictMode mounts effects twice in development; the distillation POST
+  // creates a job on every call, so the start is pinned to one attempt per
+  // session rather than one attempt per effect run.
+  const startedFor = useRef<string | null>(null);
   useEffect(() => {
+    if (startedFor.current === props.sessionId) return;
+    startedFor.current = props.sessionId;
     let cancelled = false;
     void (async () => {
       const result = await startDistillation(props.sessionId);
@@ -34,8 +40,12 @@ export function DistillationWorkspace(props: {
     };
   }, [props.sessionId]);
 
+  const status = (job?.status || "pending").toLowerCase();
+  const terminal =
+    status === "failed" || status === "cancelled" || status === "interrupted";
+
   useEffect(() => {
-    if (!jobId) return undefined;
+    if (!jobId || terminal) return undefined;
     let cancelled = false;
     const tick = async () => {
       const result = await getDistillation(jobId);
@@ -57,9 +67,8 @@ export function DistillationWorkspace(props: {
       window.clearInterval(timer);
       unsubscribe?.();
     };
-  }, [jobId]);
+  }, [jobId, terminal]);
 
-  const status = (job?.status || "pending").toLowerCase();
   const candidates = job?.candidates ?? job?.scenario_candidates ?? [];
   const waiting =
     status === "waiting_for_scenario" || status === "needs_scenario";
@@ -133,6 +142,37 @@ export function DistillationWorkspace(props: {
     return (
       <section className="miniapps-workspace">
         <p className="miniapps-muted">{t("miniapps.loading")}</p>
+      </section>
+    );
+  // A terminal-but-not-successful distillation stops its streams above and
+  // shows a final state with a way out; without this branch the view kept the
+  // progress poll alive forever on failed and cancelled jobs.
+  if (terminal)
+    return (
+      <section
+        className="miniapps-workspace"
+        aria-labelledby="miniapps-distillation-heading"
+      >
+        <div className="miniapps-section-head">
+          <div>
+            <p className="miniapps-eyebrow">{t("miniapps.distillation")}</p>
+            <h2 id="miniapps-distillation-heading">
+              {t("miniapps.distillationTitle")}
+            </h2>
+          </div>
+        </div>
+        <p className="miniapps-error" role="alert">
+          {status === "cancelled"
+            ? t("miniapps.distillationCancelled")
+            : job?.error || error || t("miniapps.distillationFailed")}
+        </p>
+        <button
+          type="button"
+          className="miniapps-quiet"
+          onClick={props.onCancel}
+        >
+          {t("miniapps.close")}
+        </button>
       </section>
     );
   return (

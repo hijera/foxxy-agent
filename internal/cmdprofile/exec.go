@@ -122,9 +122,21 @@ func canonicalPath(path string) string {
 	return cleaned
 }
 
+// killGrace bounds the group termination escalation, and drainAfterKill bounds
+// how long Wait is given to reap the killed tree. They match the shell tool's
+// stop grace, so a profile command is not held to a different standard than a
+// run_command of the same size.
+const (
+	killGrace          = 3 * time.Second
+	drainAfterKill     = 2 * time.Second
+	waitPipeDrainDelay = 5 * time.Second
+)
+
 // Run builds the argv from the profile and params, resolves the binary, and
 // executes it. The mirror of internal/svnws run: bounded by a timeout, hidden
 // console window on Windows, ANSI-decoded output, stderr folded into the error.
+// The child leads its own process group, so a timeout or a cancelled context
+// tears down everything it spawned, not only the direct child.
 func Run(ctx context.Context, spec ProfileSpec, params map[string]string, opts ExecOptions) (string, error) {
 	argv, err := BuildArgv(spec, params)
 	if err != nil {
@@ -143,12 +155,14 @@ func Run(ctx context.Context, spec ProfileSpec, params map[string]string, opts E
 
 	cmd := exec.CommandContext(ctx, resolved, argv...)
 	cmd.Dir = opts.CWD
+	cmd.WaitDelay = waitPipeDrainDelay
 	platform.AdaptCommand(cmd)
 	platform.HideConsoleWindow(cmd)
+	platform.DetachProcessGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	runErr := startAndReap(cmd, ctx)
 	// Tools write in the system ANSI code page on legacy Windows installs;
 	// decode so the caller never reads mojibake.
 	stdoutText := platform.DecodeANSIOutput(stdout.Bytes())
@@ -165,6 +179,32 @@ func Run(ctx context.Context, spec ProfileSpec, params map[string]string, opts E
 		return out, fmt.Errorf("%s: %w: %s", spec.ToolName(), runErr, detail)
 	}
 	return out, nil
+}
+
+// startAndReap runs cmd and, when the context ends before the command does,
+// tears down the whole process group before reaping: a bare CommandContext
+// kill reaches only the direct child, and a fixed-argv profile command can
+// still spawn workers of its own that would otherwise outlive the run.
+func startAndReap(cmd *exec.Cmd, ctx context.Context) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	select {
+	case err := <-waited:
+		return err
+	case <-ctx.Done():
+		_ = platform.TerminateProcessGroup(cmd, killGrace)
+		timer := time.NewTimer(drainAfterKill)
+		defer timer.Stop()
+		select {
+		case err := <-waited:
+			return err
+		case <-timer.C:
+			return ctx.Err()
+		}
+	}
 }
 
 // writeFile is a small helper shared by tests.

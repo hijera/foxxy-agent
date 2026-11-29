@@ -228,7 +228,9 @@ func TestRunnerInputValidationRetriesTimeoutAndCancellation(t *testing.T) {
 	}
 	started := time.Now()
 	timed, err := runner.RunPortable(context.Background(), app, map[string]any{"source": "okay"}, nil)
-	if err == nil || timed.Status != RunCancelled || time.Since(started) > 3*time.Second {
+	// A step deadline is a failed step, not an operator cancelling the run,
+	// and the record names the budget instead of a bare ctx error.
+	if err == nil || timed.Status != RunFailed || !strings.Contains(timed.Error, "exceeded its 1s deadline") || time.Since(started) > 3*time.Second {
 		t.Fatalf("timeout run = %#v, error=%v", timed, err)
 	}
 
@@ -529,5 +531,37 @@ func TestRunnerMaterializesPrivateFixtureInIsolatedWorkspace(t *testing.T) {
 		if strings.Contains(fmt.Sprintf("%#v", run.Inputs), "fixture data") {
 			t.Fatalf("fixture bytes leaked into persisted inputs: %#v", run.Inputs)
 		}
+	}
+}
+
+// A step that declares no timeout_seconds is still bounded by the runner's
+// default deadline, so an executor without an internal deadline cannot hold an
+// unattended run open forever.
+func TestRunnerBoundsAStepWithoutADeclaredTimeout(t *testing.T) {
+	app := runnerTestApp()
+	app.Workflow = []Step{
+		{ID: "stuck", Kind: "tool", Title: "Stuck", Tool: "fake", Arguments: map[string]any{"value": "x"}},
+	}
+	app.Success = SuccessSpec{Mode: "all", Checks: []SuccessCheck{{Kind: "step", Step: "stuck", Status: string(RunSucceeded)}}}
+	app.Outputs = nil
+	tool := &runnerTestTool{fn: func(ctx context.Context, _ ToolRequest) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	store := &runnerTestStore{apps: map[string]MiniApp{app.ID: app}}
+	runner := NewRunner(store, Executors{Tool: tool}).WithDefaultStepTimeout(50 * time.Millisecond)
+
+	completed, err := runner.RunPortable(context.Background(), app, map[string]any{"source": "x"}, nil)
+	// The step error also comes back as the run error; the record is what this
+	// test asserts on.
+	if err == nil || !strings.Contains(err.Error(), "exceeded its 50ms deadline") {
+		t.Fatalf("run error = %v, want the step deadline", err)
+	}
+	if completed.Status != RunFailed {
+		t.Fatalf("status = %s, want %s", completed.Status, RunFailed)
+	}
+	stuck := completed.Steps["stuck"]
+	if stuck.Status != RunFailed || !strings.Contains(stuck.Error, "exceeded its 50ms deadline") {
+		t.Fatalf("stuck step = %#v, want a deadline failure", stuck)
 	}
 }

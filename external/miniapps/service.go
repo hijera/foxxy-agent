@@ -273,9 +273,11 @@ func (s *Service) ConfirmScenario(id string, selection TraceScenarioSelection) (
 	s.updateJob(id, func(item *AsyncJob) {
 		item.Status, item.Phase, item.Progress = JobRunning, "synthesizing_workflow", 60
 	})
-	// The original context is cancelled only by the explicit job cancel path;
-	// use a fresh worker context so a completed trace-analysis goroutine does
-	// not accidentally terminate synthesis.
+	// The analysis phase is over, so its context has no purpose left: cancel it
+	// here instead of dropping the handle (a small context-tree leak). The
+	// fresh worker context below still guarantees a just-returning
+	// trace-analysis goroutine cannot terminate synthesis.
+	cancel()
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.cancels[id] = workerCancel
