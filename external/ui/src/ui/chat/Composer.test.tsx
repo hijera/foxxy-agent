@@ -1677,15 +1677,15 @@ function fileDropTransfer(uriList: string): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
-  const ev = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
-    dataTransfer: DataTransfer;
-  };
-  Object.defineProperty(ev, "dataTransfer", {
-    value: fileDropTransfer(uriList),
-  });
-  document.dispatchEvent(ev);
+function dispatchTransfer(target: EventTarget, transfer: DataTransfer) {
+  const ev = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "dataTransfer", { value: transfer });
+  target.dispatchEvent(ev);
   return { defaultPrevented: ev.defaultPrevented };
+}
+
+function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
+  return dispatchTransfer(document, fileDropTransfer(uriList));
 }
 
 function renderDropComposer(
@@ -1773,9 +1773,6 @@ test("in the IntelliJ embed the drop is claimed but left to the host", async () 
   vi.unstubAllGlobals();
 });
 
-// The VS Code webview shares the intellij flat chrome but not the drop gate: its drops carry
-// a text/uri-list the page can relativize itself, and the extension has no JS bridge into the
-// cross-origin iframe to insert the mention for it.
 for (const multimodal of [false, true]) {
   test(`an IntelliJ directory drop stays a mention with multimodal=${multimodal}`, async () => {
     document.documentElement.dataset.embed = "intellij";
@@ -1815,6 +1812,7 @@ for (const multimodal of [false, true]) {
   });
 }
 
+// VS Code sends paths to the page, which resolves them through the backend.
 test("in the VS Code embed the page resolves the drop itself", async () => {
   document.documentElement.dataset.embed = "vscode";
   const fetchMock = vi.fn().mockResolvedValue({
@@ -1839,6 +1837,66 @@ test("in the VS Code embed the page resolves the drop itself", async () => {
   );
   vi.unstubAllGlobals();
 });
+
+test.each(["intellij", "vscode"])(
+  "plain-text drops in the %s textarea keep the browser default",
+  (embed) => {
+    document.documentElement.dataset.embed = embed;
+    renderDropComposer();
+    const ta = screen.getByLabelText("Message");
+    const { defaultPrevented } = dispatchTransfer(ta, {
+      types: ["text/plain"],
+      files: [],
+      getData: () => "C:\\project\\just text",
+    } as unknown as DataTransfer);
+    expect(defaultPrevented).toBe(false);
+  },
+);
+
+test.each([false, true])(
+  "the VS Code Explorer drop inserts only mentions with multimodal=%s",
+  async (multimodal) => {
+    document.documentElement.dataset.embed = "vscode";
+    const paths = ["C:\\project\\sample dir", "C:\\project\\example.ts"];
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          { path_rel: "sample dir/", ok: true },
+          { path_rel: "example.ts", ok: true },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const { defaultPrevented } = dispatchTransfer(
+      screen.getByLabelText("Message"),
+      {
+        types: ["codefiles", "Files"],
+        files: [new File([""], "sample dir")],
+        dropEffect: "none",
+        getData: (type: string) =>
+          type.toLowerCase() === "codefiles" ? JSON.stringify(paths) : "",
+      } as unknown as DataTransfer,
+    );
+
+    expect(defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByLabelText("Message")).toHaveValue(
+        '@"sample dir/" @example.ts ',
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/foxxycode/workspace/relativize",
+      expect.objectContaining({ body: JSON.stringify({ paths }) }),
+    );
+    expect(screen.queryByTestId("composer-attachment-chip")).toBeNull();
+    expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith('@"sample dir/" @example.ts');
+  },
+);
 
 // --- @path:N-M line-range picker ---
 

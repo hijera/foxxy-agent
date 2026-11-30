@@ -201,7 +201,7 @@ round-trips through the footer Save because the whole config doc is PUT back.
   text paste. Short single-line pastes (<16 chars) are never classified.
 - **Drop** — a file dropped anywhere on the page inserts an **`@path`**
   mention (see the file-drop rule in **`.claude/rules/ui-spa.md`**); it does not
-  attach the file. An editor embed may also pass a project directory, which
+  attach the file. In IntelliJ and VS Code, dropping a project directory
   inserts **`@path/`** with the trailing slash preserved. Paths containing
   spaces are quoted, including the slash for directories, as **`@"path with spaces/"`**.
   Use the paste path or the attach button for image uploads.

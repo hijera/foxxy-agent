@@ -692,7 +692,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/workspace/relativize": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Relativize absolute paths to session cwd",
-					"description": "Converts absolute filesystem **`paths`** and/or **`file://`** / **`vscode-file://`** **`uris`** into workspace-relative POSIX paths under the session **cwd**. Backs the IDE drag-and-drop flow (a dropped file becomes an **`@`**-mention). Each result carries **`ok`**; paths outside the workspace (or the cwd root itself) return **`ok:false`**. Session **cwd** is selected by **X-FoxxyCode-Session-ID** (default session cwd otherwise).",
+					"description": "Converts absolute filesystem **`paths`** and/or **`file://`** / **`vscode-file://`** **`uris`** into workspace-relative POSIX paths under the session **cwd**. Backs IDE drag-and-drop. An existing directory has a trailing slash in **`path_rel`**. Each result carries **`ok`**; paths outside the workspace (or the cwd root itself) return **`ok:false`**. Session **cwd** is selected by **X-FoxxyCode-Session-ID** (default session cwd otherwise).",
 					"operationId": "foxxycodeWorkspaceRelativize",
 					"parameters": []interface{}{
 						map[string]interface{}{
