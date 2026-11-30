@@ -3375,6 +3375,13 @@ export function Composer(props: {
             setDragOverCard(false);
           }}
           onDrop={(ev) => {
+            // IntelliJ owns the native path and inserts the mention itself. Its
+            // directory payload must not also become an inline file attachment.
+            if (hostResolvesFileDrops()) {
+              ev.preventDefault();
+              setDragOverCard(false);
+              return;
+            }
             const files = ev.dataTransfer
               ? Array.from(ev.dataTransfer.files || [])
               : [];

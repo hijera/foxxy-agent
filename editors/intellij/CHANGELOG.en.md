@@ -15,6 +15,9 @@ If the operator pauses, changes or clears the goal while the supervisor is check
 **The editor backend.**
 The panel picks up configuration file edits without a restart. The editor backend command also starts configured messenger gateways and supports joining Swarm in builds that include it.
 
+**Directory drag and drop.**
+Dragging a directory into the panel no longer creates an unreadable file attachment or a misleading attachment warning. It still inserts `@directory/` so the model receives the folder listing.
+
 ## 0.3.59 — 2026-11-29
 
 **Session goals.**

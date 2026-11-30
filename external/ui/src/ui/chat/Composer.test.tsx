@@ -1688,7 +1688,12 @@ function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
   return { defaultPrevented: ev.defaultPrevented };
 }
 
-function renderDropComposer() {
+function renderDropComposer(
+  opts: {
+    multimodal?: boolean;
+    onSend?: (text: string, files?: File[]) => void;
+  } = {},
+) {
   function Harness() {
     const [value, setValue] = useState("");
     return (
@@ -1698,9 +1703,10 @@ function renderDropComposer() {
         sessionId="sess_1"
         mode="agent"
         modes={["agent", "plan"]}
+        llmModelMultimodal={opts.multimodal === true}
         onModeChange={() => {}}
         onChange={setValue}
-        onSend={() => {}}
+        onSend={opts.onSend ?? (() => {})}
       />
     );
   }
@@ -1770,6 +1776,45 @@ test("in the IntelliJ embed the drop is claimed but left to the host", async () 
 // The VS Code webview shares the intellij flat chrome but not the drop gate: its drops carry
 // a text/uri-list the page can relativize itself, and the extension has no JS bridge into the
 // cross-origin iframe to insert the mention for it.
+for (const multimodal of [false, true]) {
+  test(`an IntelliJ directory drop stays a mention with multimodal=${multimodal}`, async () => {
+    document.documentElement.dataset.embed = "intellij";
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const ev = new Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    }) as Event & {
+      dataTransfer: DataTransfer;
+    };
+    Object.defineProperty(ev, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [new File([""], "sample-dir")],
+        dropEffect: "none",
+        getData: () => "",
+      } as unknown as DataTransfer,
+    });
+    document.querySelector(".composer-card")!.dispatchEvent(ev);
+
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("composer-attachment-chip")).toHaveLength(
+        0,
+      );
+      expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    });
+
+    // The host's half of the same drop inserts the mention over the JS bridge.
+    emitFileMention("sample-dir/");
+    const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    await waitFor(() => expect(ta.value).toBe("@sample-dir/ "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("@sample-dir/");
+    expect(onSend.mock.calls[0]).toHaveLength(1);
+  });
+}
+
 test("in the VS Code embed the page resolves the drop itself", async () => {
   document.documentElement.dataset.embed = "vscode";
   const fetchMock = vi.fn().mockResolvedValue({
