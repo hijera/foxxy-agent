@@ -3,7 +3,7 @@
 import json
 import os
 
-from upstream_policy import disposition, glob_match
+from upstream_policy import glob_match, strictest_disposition
 from upstream_preview import build_preview, classify_path_conflicts, tree
 
 
@@ -17,7 +17,9 @@ def annotate_preview(report: dict, policy: dict, divergences: list[dict]) -> Non
         if "old_path" in row:
             paths.add(row["old_path"])
         row["divergences"] = [entry["id"] for entry in divergences if paths.intersection(entry["matched_files"])]
-        row["policy"] = disposition(policy, row["fork_path"])
+        # A rename leaves a gated directory; the gate follows every path the row
+        # touches, not only the destination.
+        row["policy"] = strictest_disposition(policy, paths)
 
 
 def selected_path(row: dict, include: list[str], exclude: list[str]) -> bool:

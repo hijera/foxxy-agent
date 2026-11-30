@@ -281,12 +281,22 @@ def campaign_markdown(report: dict) -> str:
         lines[3:3] = [f"Checkpoint: `{state['checkpoint']['tag']}`", f"Complete: `{str(report['complete']).lower()}`"]
         lines.extend([f"Unreviewed/open in range: `{report['unreviewed_or_open']}`",
                       f"Open backlog outside the range: `{len(report['backlog'])}`", ""])
-    if report.get("worktree"):
-        lines.extend([f"Worktree: `{report['worktree']}`", f"Manifest: `{report['manifest']}`",
-                      f"Dirty: `{str(report['dirty']).lower()}`", ""])
+    if report.get("wave_error"):
+        lines.extend(["## Prepared wave", "", f"Error: {report['wave_error']}", ""])
+    # A status report nests the prepared-wave evidence under "wave"; a resume
+    # report carries the same fields at the top level.
+    wave = report.get("wave") if report["command"] == "status" else report
+    if wave and wave.get("worktree"):
+        if wave is not report:
+            lines.extend(["## Prepared wave", ""])
+        lines.extend([f"Worktree: `{wave['worktree']}`", f"Manifest: `{wave['manifest']}`",
+                      f"Dirty: `{str(wave['dirty']).lower()}`", ""])
+        if wave is not report:
+            lines.extend([f"Pending commits: `{wave['remaining_commits']}`", ""])
     lines.extend("- " + warning for warning in report.get("warnings", []))
-    if report.get("next_commands"):
+    next_commands = (wave or {}).get("next_commands")
+    if next_commands:
         lines.extend(["", "## Next commands", "", "```bash"])
-        lines.extend(shlex.join(command) for command in report["next_commands"])
+        lines.extend(shlex.join(command) for command in next_commands)
         lines.append("```")
     return "\n".join(lines) + "\n"

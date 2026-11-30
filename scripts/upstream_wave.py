@@ -42,6 +42,7 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
                    max_conflict_blocks: int | None, max_divergences: int | None, cost_for):
     cuts, costs, start, boundary_count, orphan_cut = [], {}, 0, 0, False
     wave_from = base
+    budget_hit = False
     for index, item in enumerate(ordered):
         sha = item["sha"]
         if sha in checkpoints and sha in tags:
@@ -53,13 +54,18 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
         if sha in checkpoints:
             cost = cost_for(wave_from, sha)
             costs[(wave_from, sha)] = cost
-            cut = cut or (
+            budget_hit = budget_hit or (
                 max_files is not None and cost["review_files"] >= max_files or
                 max_conflict_blocks is not None and cost["conflict_blocks"] >= max_conflict_blocks or
                 max_divergences is not None and len(cost["divergences"]) >= max_divergences)
+            # A cost overflow closes at the next release-tag checkpoint, so the
+            # wave target stays closable; the orphan cut above bounds the reach
+            # when no tag follows and says so in the warnings.
+            if budget_hit and sha in checkpoints and sha in tags:
+                cut = True
         if cut or index == len(ordered) - 1:
             cuts.append(index)
-            start, boundary_count = index + 1, 0
+            start, boundary_count, budget_hit = index + 1, 0, False
             wave_from = sha
     return cuts, costs, orphan_cut
 
@@ -149,8 +155,10 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
                                                  ).splitlines() if line]
             pull_requests.append({"number": int(number.group(1)), "merge": merge["sha"],
                                   "commits": constituents})
+        covered = {sha for entry in pull_requests for sha in entry["commits"]}
         for item in window:
-            if len(item["parents"]) <= 1 and (number := SQUASH_PULL_REQUEST.search(item["subject"])):
+            if (len(item["parents"]) <= 1 and item["sha"] not in covered and
+                    (number := SQUASH_PULL_REQUEST.search(item["subject"]))):
                 pull_requests.append({"number": int(number.group(1)), "merge": item["sha"],
                                       "commits": [item["sha"]], "squash": True})
         cost = costs.get((wave_from, wave_to))

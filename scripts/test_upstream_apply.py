@@ -211,6 +211,30 @@ rules:
         self.assertEqual(report["skipped"][0]["reason"], "policy_manual")
         self.assertEqual(report["skipped"][0]["policy"]["reason"], "Review this contract by hand.")
 
+    def test_apply_gates_a_rename_out_of_a_policy_directory(self):
+        self.write("docs/assets/img.png", "base media\n")
+        self.commit("base media")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("mv", "docs/assets/img.png", "img.png")
+        self.commit("upstream moves media out of the gated directory")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", base)
+        self.write("docs/assets/img.png", "base media\nfork edit\n")
+        self.commit("fork edits")
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['docs/assets/**']
+    reason: Recapture fork media by hand.
+""")
+        report = json.loads(self.apply(base, target).stdout)
+        self.assertEqual(report["applied"], [])
+        self.assertEqual(report["skipped"][0]["path"], "img.png")
+        self.assertEqual(report["skipped"][0]["reason"], "policy_manual")
+        self.assertEqual(report["skipped"][0]["policy"]["reason"], "Recapture fork media by hand.")
+        self.assertEqual((self.root / "docs/assets/img.png").read_text(), "base media\nfork edit\n")
+        self.assertFalse((self.root / "img.png").exists())
+
     def test_apply_include_and_exclude_only_narrow_the_selection(self):
         base, target = self.history("Coddy old\n", "Coddy upstream\n", "FoxxyCode old\n")
         included = json.loads(self.apply(base, target, "--dry-run", "--include", "cmd/foxxycode/**").stdout)

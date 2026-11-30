@@ -54,9 +54,18 @@ class WaveVerificationTests(GitRepoCase):
             {"command": ["go", "test", "./new"], "status": "failed"},
         ]
         summary = compare_baseline(current, baseline, "a", "b")
-        self.assertEqual(summary, {"new_failures": 1, "preexisting_failures": 1, "fixed": 1, "commands": 2})
+        self.assertEqual(summary, {"new_failures": 1, "preexisting_failures": 1, "fixed": 1, "commands": 3})
         self.assertFalse(current[0]["regression"])
         self.assertTrue(current[2]["regression"])
+
+    def test_baseline_counts_compared_commands_not_baseline_entries(self):
+        baseline = {"command": "verify-wave", "base": "a", "target": "b", "tests_executed": True, "commands": [
+            {"command": ["go", "test", "./old"], "status": "passed"},
+            {"command": ["go", "test", "./dropped"], "status": "passed"},
+        ]}
+        current = [{"command": ["go", "test", "./old"], "status": "passed"}]
+        summary = compare_baseline(current, baseline, "a", "b")
+        self.assertEqual(summary["commands"], 1)
 
     def test_existing_go_packages_include_the_repository_root(self):
         self.write("root.go", "package root\n")

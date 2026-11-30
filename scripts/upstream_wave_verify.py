@@ -121,7 +121,7 @@ def compare_baseline(commands: list[dict], baseline: dict, base: str, target: st
         if status == "passed" and old in {"failed", "no_tests", "unavailable", "timeout"}:
             fixed.append(item)
     return {"new_failures": len(new_failures), "preexisting_failures": len(preexisting),
-            "fixed": len(fixed), "commands": len(previous)}
+            "fixed": len(fixed), "commands": len({command_key(item) for item in commands})}
 
 
 def build_wave_verification(repo: Path, args, git) -> tuple[dict, int]:

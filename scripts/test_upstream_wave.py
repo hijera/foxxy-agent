@@ -112,6 +112,40 @@ class WaveTests(GitRepoCase):
         self.assertEqual(report["waves"][0]["pull_requests"], [
             {"number": 77, "merge": squash, "commits": [squash], "squash": True}])
 
+    def test_wave_does_not_double_list_a_squash_commit_inside_a_merge_pr(self):
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.write("trunk.txt", "trunk\n")
+        self.commit("trunk change")
+        self.git("checkout", "-qb", "feature")
+        self.write("feature.txt", "feature\n")
+        self.commit("feat: one squash commit (#77)")
+        feature = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", trunk)
+        self.git("merge", "--no-ff", "-m", "Merge pull request #42 from test/feature", "feature")
+        merge = self.git("rev-parse", "HEAD").strip()
+        report = json.loads(self.wave("--max-commits", "50").stdout)
+        self.assertEqual(report["waves"][0]["pull_requests"],
+                         [{"number": 42, "merge": merge, "commits": [feature]}])
+
+    def test_wave_holds_a_cost_cut_for_the_next_release_tag(self):
+        for number in range(1, 4):
+            self.write(f"file{number}.txt", f"content {number}\n")
+            self.commit(f"change {number}")
+        self.git("tag", "v-third")
+        report = json.loads(self.wave("--max-files", "1").stdout)
+        self.assertEqual(len(report["waves"]), 1)
+        wave = report["waves"][0]
+        self.assertEqual(wave["tags"], ["v-third"])
+        self.assertEqual(wave["commits"], 3)
+        self.assertTrue(wave["over_budget"])
+        self.assertFalse(any("without a release tag" in item for item in report["warnings"]))
+
+    def test_wave_warns_when_a_cost_cut_has_no_tag_in_reach(self):
+        self.tagged(5, tag=False)
+        report = json.loads(self.wave("--max-commits", "1", "--max-files", "1").stdout)
+        self.assertEqual([item["commits"] for item in report["waves"]], [3, 2])
+        self.assertTrue(any("without a release tag" in item for item in report["warnings"]))
+
     def test_wave_cost_excludes_generated_media_and_flags_an_oversized_pr(self):
         self.write("upstream-policy.yaml", """version: 1
 rules:

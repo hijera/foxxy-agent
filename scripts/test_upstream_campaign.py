@@ -94,6 +94,21 @@ selective_ports: []
         self.assertTrue(complete["complete"])
         self.assertEqual(complete["unreviewed_or_open"], 0)
 
+    def test_status_markdown_reports_the_prepared_wave(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        result = self.run_script("status", "--worktree", "wave")
+        self.assertIn(str(wave.resolve()), result.stdout)
+        self.assertIn("manifest.json", result.stdout)
+        self.assertIn("Dirty: `false`", result.stdout)
+        self.assertIn("Pending commits: `1`", result.stdout)
+        self.assertIn("## Next commands", result.stdout)
+        self.assertIn("close-wave", result.stdout)
+
     def test_status_degrades_a_missing_worktree_into_a_wave_error(self):
         self.write("source.txt", "upstream\n")
         self.commit("upstream change")
@@ -104,6 +119,8 @@ selective_ports: []
         self.assertIn("does not exist", report["wave_error"])
         self.assertEqual(report["unreviewed_or_open"], 1)
         self.assertFalse(report["complete"])
+        markdown = self.run_script("status", "--worktree", "does-not-exist")
+        self.assertIn("does not exist", markdown.stdout)
 
     def test_resume_names_a_wave_base_that_left_the_worktree_history(self):
         self.write("source.txt", "upstream\n")

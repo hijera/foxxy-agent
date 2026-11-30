@@ -85,5 +85,15 @@ def disposition(policy: dict, path: str) -> dict:
     return {"action": rule["action"], "reason": rule["reason"], "cost": rule.get("cost", True)}
 
 
+# Gates that must hold for every path a row touches: anything but clean is
+# refused, and when several paths match, the strongest gate wins.
+RESTRICTIVENESS = {"clean": 0, "manual": 1, "generated": 2, "skip": 3}
+
+
+def strictest_disposition(policy: dict, paths) -> dict:
+    return max((disposition(policy, path) for path in sorted(paths)),
+               key=lambda item: RESTRICTIVENESS[item["action"]])
+
+
 def public_policy(policy: dict) -> dict:
     return {key: value for key, value in policy.items() if key not in {"path", "present"}}
