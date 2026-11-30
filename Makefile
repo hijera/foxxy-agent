@@ -365,12 +365,12 @@ test-matrix: test-agent-rules ui-build ui-test
 # The matrix as a JSON array for the CI workflow: [""] for the untagged build,
 # then every entry of TEST_TAG_SETS.
 # The race detector checks the full non-UI tag set; UI only embeds assets.
-# CI runs this target on every pull request. The browser package is left out by
-# name: it drives a real Chrome, whose launch and profile-cleanup timeouts trip
-# under the detector on a CI runner, and the matrix runs that package without
-# -race. Dropping the tag instead would hide the rest of the set from the check.
+# CI runs this target on every pull request. Chrome launch and profile cleanup
+# can time out on the race runner. The browser test fixture skips those cases
+# here; the package's other tests still run under the detector.
+test-race: export FOXXYCODE_TEST_SKIP_CHROME = 1
 test-race:
-	go test -race -tags=$(LINT_TAGS_NO_UI_CSV) $$(go list -tags=$(LINT_TAGS_NO_UI_CSV) ./... | grep -v '/internal/tools/browser$$')
+	go test -race -tags=$(LINT_TAGS_NO_UI_CSV) ./...
 
 print-test-tag-sets:
 	@printf '[""'; for tags in $(TEST_TAG_SETS); do printf ',"%s"' "$$tags"; done; printf ']\n'

@@ -1698,7 +1698,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
-	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd)
+	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd, "")
 	if err != nil {
 		state.TakeTurnStopNotice()
 		state.takeGoalCommandNotice()
@@ -1823,7 +1823,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
-		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd)
+		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd, run.deferredGoalID)
 		if run.interruption != nil {
 			interruption = run.interruption
 		}

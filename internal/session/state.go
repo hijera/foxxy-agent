@@ -79,9 +79,6 @@ type State struct {
 	// goalCommandNotice the answer of a /goal command for the result.
 	turnGoal          *llm.GoalTurn
 	goalCommandNotice string
-	// goalCheckPending says an ended turn left its goal check to a queued
-	// message standing in front of it (markGoalCheckPending). Never persisted.
-	goalCheckPending bool
 
 	// Messages is the conversation history.
 	Messages []llm.Message

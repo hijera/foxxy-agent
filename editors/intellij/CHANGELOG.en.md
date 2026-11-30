@@ -10,7 +10,7 @@
 ## Unreleased — 2026-11-30
 
 **An interrupted goal and the message queue.**
-If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A check a `/goal` command without a turn of its own stood in front of runs right after that command.
+If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake.
 
 ## 0.3.59 — 2026-11-29
 

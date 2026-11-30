@@ -86,12 +86,24 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		mode = "agent"
 	}
 
-	// The turn gets its own cancellable context so session/cancel can abort
-	// the stream even while the sender is blocked in a permission or
-	// question round-trip.
-	turnCtx, cancelTurn := context.WithCancel(ctx)
+	// Stop closes any local permission or question immediately after the
+	// server acknowledges it. An open stream has a short window to deliver
+	// terminal metadata. A request still starting is cancelled immediately.
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	turnCtx, cancelTurn := context.WithCancel(streamCtx)
 	defer cancelTurn()
-	owned, err := h.beginTurn(st, cancelTurn, sender)
+	streamReady := make(chan struct{})
+	owned, err := h.beginTurn(st, func() {
+		cancelTurn()
+		select {
+		case <-streamReady:
+			deadline := time.AfterFunc(2*time.Second, cancelStream)
+			context.AfterFunc(streamCtx, func() { deadline.Stop() })
+		default:
+			cancelStream()
+		}
+	}, sender)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +146,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
-	req, err := h.newRequest(turnCtx, http.MethodPost, "/v1/responses", bytes.NewReader(raw))
+	req, err := h.newRequest(streamCtx, http.MethodPost, "/v1/responses", bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +169,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, h.remoteError(res, payload)
 	}
 
+	close(streamReady)
 	turn := &turnStream{h: h, ctx: turnCtx, sessionID: sid, sender: sender}
 	streamErr := readSSE(res.Body, turn.onFrame)
 	cancelled := h.endTurn(st, owned)
@@ -170,15 +183,15 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	switch {
 	case turn.turnErr != "":
 		return nil, fmt.Errorf("remote foxxycode: %s", turn.turnErr)
-	case turn.done:
+	case turn.done || cancelled:
 		stop := acp.StopReasonEndTurn
-		if turn.stopReason != "" {
+		if cancelled {
+			stop = acp.StopReasonCancelled
+		}
+		if turn.done && turn.stopReason != "" {
 			stop = acp.StopReason(turn.stopReason)
 		}
 		return &acp.SessionPromptResult{StopReason: stop, StopNotice: turn.stopNotice, GoalInterruption: turn.goalInterruption}, nil
-	case cancelled:
-		// HandleSessionCancel already asked the server to stop the turn.
-		return &acp.SessionPromptResult{StopReason: acp.StopReasonCancelled}, nil
 	case ctx.Err() != nil:
 		// The surface is going away (quit, SIGINT in print mode): the server
 		// runs detached, so ask it to stop instead of leaving the session
@@ -402,6 +415,9 @@ func (t *turnStream) onDataFrame(data string) error {
 
 // onPermission forwards the request to the surface and posts the answer back.
 func (t *turnStream) onPermission(data string) error {
+	if t.ctx.Err() != nil {
+		return nil
+	}
 	var params acp.PermissionRequestParams
 	if err := json.Unmarshal([]byte(data), &params); err != nil {
 		return nil
@@ -415,7 +431,7 @@ func (t *turnStream) onPermission(data string) error {
 	}
 	answer := map[string]string{"toolCallId": params.ToolCall.ToolCallID, "optionId": optionID}
 	path := "/foxxycode/sessions/" + url.PathEscape(t.sessionID) + "/permission"
-	if perr := t.h.postJSON(t.ctx, path, answer, nil); perr != nil {
+	if perr := t.h.postJSON(t.ctx, path, answer, nil); perr != nil && t.ctx.Err() == nil {
 		// The server may have withdrawn the prompt while the modal was open:
 		// a subagent's relayed prompt is abandoned when the child is stopped,
 		// times out, or the parent turn moves on, and the route then answers
@@ -492,6 +508,9 @@ func (t *turnStream) settleAsk(u acp.ToolCallStatusUpdate) {
 
 // onQuestion forwards the question to the surface and posts the answers back.
 func (t *turnStream) onQuestion(data string) error {
+	if t.ctx.Err() != nil {
+		return nil
+	}
 	var params acp.QuestionRequestParams
 	if err := json.Unmarshal([]byte(data), &params); err != nil {
 		return nil
@@ -503,7 +522,7 @@ func (t *turnStream) onQuestion(data string) error {
 	}
 	answer := map[string]interface{}{"requestId": params.RequestID, "answers": answers}
 	path := "/foxxycode/sessions/" + url.PathEscape(t.sessionID) + "/question"
-	if qerr := t.h.postJSON(t.ctx, path, answer, nil); qerr != nil {
+	if qerr := t.h.postJSON(t.ctx, path, answer, nil); qerr != nil && t.ctx.Err() == nil {
 		return fmt.Errorf("question answer: %w", qerr)
 	}
 	return nil

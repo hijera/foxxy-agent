@@ -17,11 +17,14 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
-// newTestManager builds a headless Manager, skipping the test if no Chrome/Chromium
-// is installed in the environment (so the browser-tagged suite stays green on hosts
-// without a browser).
+// newTestManager builds a headless Manager for tests that need real Chrome.
+// It skips on hosts without a browser and on the race runner, where the
+// matrix covers the Chrome integration tests separately.
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
+	if os.Getenv("FOXXYCODE_TEST_SKIP_CHROME") == "1" {
+		t.Skip("Chrome integration tests are disabled for this run")
+	}
 	m := NewManager(&config.BrowserConfig{Enabled: true})
 	b, err := launch(m.cfg, "")
 	if err != nil {
