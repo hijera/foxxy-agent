@@ -58,15 +58,19 @@ on a terminal does the same.
 Agent Client Protocol server on stdio, for editors and ACP clients.
 .TP
 .B http
-The OpenAI\-compatible HTTP gateway alone, with the embedded web UI when the
-binary carries the
-.B ui
-tag.
+Alias for
+.B serve
+with the HTTP API enabled by default. It accepts the same startup flags and
+control verbs and starts the other configured subsystems.
+.B \-\-http=false
+disables the listener.
 .BR \-H / \-\-host
 and
 .BR \-P / \-\-port
-set the listen address; it answers on every interface by default, unlike
-.BR serve .
+set its listen address. The host falls back to all interfaces when unset.
+The alias preserves project history and direct loopback sign\-in for editor panels.
+.B \-\-scheduler-enabled
+also enables the cron scheduler.
 .TP
 .B desktop
 Windows only: the same web UI in a WebView2 window, with the server in the same

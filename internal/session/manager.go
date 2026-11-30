@@ -1710,7 +1710,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
-	stopReason, _, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd)
+	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd, "")
 	if err != nil {
 		state.TakeTurnStopNotice()
 		state.takeGoalCommandNotice()
@@ -1733,6 +1733,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// later batch cannot answer with an earlier command's notice and an
 	// erroring batch cannot leave one for the next prompt.
 	goalNotice := state.takeGoalCommandNotice()
+	interruption := run.interruption
 
 	// The ReAct loop reads the queue between its own steps, which is where a
 	// follow-up is meant to land. What it cannot catch is the last moment of
@@ -1745,6 +1746,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// An ordinary answer or an output cap can continue either queue mode:
 	// unread steering is answered before any deferred prompt. Other endings
 	// (Stop, the step cap, a refusal or an error) leave deferred work waiting.
+	// The exception is a goal turn the supervisor cut while its check was
+	// superseded: the reported GoalInterruption carries the queue decision,
+	// and when it allows the queue, the deferred prompts run after it - the
+	// reason it was cut rides in the interruption, not in the stop reason.
 	// The run count is
 	// bounded for the same reason the ReAct loop is: each continuation is a
 	// fresh Agent.Run with its own budget, so without a cap one admission
@@ -1754,8 +1759,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// them is covered by its own bound (maxQueuedAfterTurnRuns) rather than by
 	// raising the shared one.
 	var followUps, afterTurns int
+	// queuedAnswered says a drained run recorded its answer, which makes it -
+	// not the cut turn before it - the last turn to answer.
+	var queuedAnswered bool
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
-	for (stopReason == string(acp.StopReasonEndTurn) || stopReason == string(acp.StopReasonMaxTokens)) && turnCtx.Err() == nil {
+	for run.allowsQueue() && turnCtx.Err() == nil {
 		queued, more := state.TakeQueuedMessagesOrClose()
 		if !more {
 			break
@@ -1827,14 +1835,19 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
-		var goalHandled bool
-		stopReason, goalHandled, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd)
+		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd, run.deferredGoalID)
+		if run.interruption != nil {
+			interruption = run.interruption
+		}
 		state.ClearNextPromptQueued()
 		// The run ended before its prompt entered the conversation - a Stop that
 		// landed first, a hook that refused the text - and the check is the
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
-		unread := !goalHandled && state.MessagesRev() == rev
+		unread := !run.handledGoal && state.MessagesRev() == rev
+		if !unread {
+			queuedAnswered = true
+		}
 		if unread {
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
@@ -1873,7 +1886,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}
 
-	res := &acp.SessionPromptResult{StopReason: acp.StopReason(stopReason)}
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), GoalInterruption: interruption}
 	if goalNotice != "" {
 		res.SettingsNotice = goalNotice
 	}
@@ -1888,6 +1901,17 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (fork(stop-notice-transcript)), so it is handed to the caller only, not
 	// written to the UI log a second time.
 	res.StopNotice = state.TakeTurnStopNotice()
+	if res.StopNotice == "" && interruption != nil && (run.interruption != nil || !queuedAnswered) {
+		// The interrupted turn is the last one to answer: say why in words, on
+		// the channel a max_turns or max_tokens turn already uses (the gateways
+		// relay it). That is so when the last run was itself interrupted, and
+		// when a drained follow-up recorded no answer at all - a Stop that
+		// landed first, a hook that refused the text. A follow-up that did
+		// answer ends with its own notice, so an earlier interruption reaches
+		// the operator through GoalInterruption, the transcript notice and the
+		// HTTP/ACP metadata instead of being repeated on top of it.
+		res.StopNotice = interruption.Reason
+	}
 	return res, nil
 }
 

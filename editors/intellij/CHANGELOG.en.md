@@ -7,7 +7,18 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-11-29
+## Unreleased — 2026-11-30
+
+**An interrupted goal and the message queue.**
+If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake. The editor's bundled server now starts a new turn when a notifying background task finishes.
+
+**The editor backend.**
+The panel picks up configuration file edits without a restart. The editor backend command also starts configured messenger gateways and supports joining Swarm in builds that include it.
+
+**Directory drag and drop.**
+Dragging a directory into the panel no longer creates an unreadable file attachment or a misleading attachment warning. It inserts `@directory/` so the model receives the folder listing. Dragging a selection inserts all selected files and folders. Dragging plain text into the message field inserts the text normally.
+
+## 0.3.61 — 2026-11-29
 
 **Upstream port tracker.** `UPSTREAM_SYNC.md` now holds the current checkpoint, the steps for the next port, and the rules for preserving FoxxyCode's differences from upstream. Detailed port reports and test results are in `docs/plans/upstream-sync-history.md`.
 

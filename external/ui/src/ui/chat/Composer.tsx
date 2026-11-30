@@ -44,8 +44,12 @@ import {
   pasteChipToken,
   shouldAttemptPasteClassify,
 } from "./pasteChip";
-import { parseDroppedPaths } from "../skills/parseDroppedPaths";
-import { subscribeFileMention } from "../skills/fileMentionBus";
+import {
+  parseDroppedPaths,
+  VS_CODE_FILES,
+  VS_CODE_URI_LIST,
+} from "../skills/parseDroppedPaths";
+import { subscribeFileMentions } from "../skills/fileMentionBus";
 import {
   draftExtendsFailedSlashPrefix,
   inMarkdownFenceBeforeCaret,
@@ -2099,7 +2103,7 @@ export function Composer(props: {
   };
 
   /**
-   * Inserts a workspace-relative file path at the caret as a full **`@path`** mention.
+   * Inserts workspace-relative paths as full **`@path`** mentions at the caret.
    * Shared by native drops (VS Code) and the file-mention bus (IntelliJ push). Reads the
    * live textarea value/caret so it works when invoked from outside a React event.
    *
@@ -2108,21 +2112,27 @@ export function Composer(props: {
    * lost whenever the composer is cleared, and the bare basename then resolves against the
    * session cwd and misses.
    */
-  const insertFileMention = useCallback(
-    (pathRel: string) => {
-      const normalized = normalizeRelPath(pathRel);
-      if (normalized === "") {
+  const insertFileMentions = useCallback(
+    (paths: readonly string[]) => {
+      const mentions: string[] = [];
+      for (const pathRel of paths) {
+        const normalized = normalizeRelPath(pathRel);
+        if (normalized === "") {
+          continue;
+        }
+        const rel = /[/\\]$/.test(pathRel) ? `${normalized}/` : normalized;
+        mentions.push(/\s/.test(rel) ? `@"${rel}"` : `@${rel}`);
+      }
+      if (mentions.length === 0) {
         return;
       }
-      const rel = /[/\\]$/.test(pathRel) ? `${normalized}/` : normalized;
-      const mention = /\s/.test(rel) ? `@"${rel}"` : `@${rel}`;
       const el = taRef.current;
       const value = el ? el.value : props.value;
       const caret = el ? (el.selectionStart ?? value.length) : value.length;
       const before = value.slice(0, caret);
       const after = value.slice(caret);
       const lead = before !== "" && !/\s$/.test(before) ? " " : "";
-      const insert = `${lead}${mention} `;
+      const insert = `${lead}${mentions.join(" ")} `;
       const next = before + insert + after;
 
       props.onChange(next);
@@ -2139,11 +2149,10 @@ export function Composer(props: {
     [props.onChange, props.value],
   );
 
-  // IntelliJ pushes an already-relative path via window.foxxycodeUi.insertFileMention
-  // → the file-mention bus. Subscribe once; insertFileMention is stable enough.
+  // Editor hosts send already-relative paths through the file-mention bus.
   useEffect(
-    () => subscribeFileMention((rel) => insertFileMention(rel)),
-    [insertFileMention],
+    () => subscribeFileMentions(insertFileMentions),
+    [insertFileMentions],
   );
 
   /**
@@ -2257,6 +2266,8 @@ export function Composer(props: {
       return (
         t === "files" ||
         t === "text/uri-list" ||
+        t === VS_CODE_FILES ||
+        t === VS_CODE_URI_LIST ||
         t === "resourceurls" ||
         t === "codeeditors"
       );
@@ -2267,6 +2278,8 @@ export function Composer(props: {
   const acceptDroppedFiles = useCallback(
     (dt: DataTransfer) => {
       const paths = parseDroppedPaths({
+        codeFiles: dt.getData(VS_CODE_FILES),
+        codeUriList: dt.getData(VS_CODE_URI_LIST),
         uriList: dt.getData("text/uri-list"),
         resourceUrls: dt.getData("ResourceURLs"),
         plain: dt.getData("text/plain"),
@@ -2277,15 +2290,13 @@ export function Composer(props: {
       void (async () => {
         try {
           const rels = await relativizePaths(paths);
-          for (const r of rels) {
-            insertFileMention(r);
-          }
+          insertFileMentions(rels);
         } catch {
           // Best-effort: a failed relativize just inserts nothing.
         }
       })();
     },
-    [relativizePaths, insertFileMention],
+    [relativizePaths, insertFileMentions],
   );
 
   /**
@@ -3361,7 +3372,11 @@ export function Composer(props: {
           ref={composerCardRef}
           onDragOver={(ev) => {
             const dt = ev.dataTransfer;
-            if (!dt || !Array.from(dt.types || []).includes("Files")) {
+            if (
+              isEditorEmbed() ||
+              !dt ||
+              !Array.from(dt.types || []).includes("Files")
+            ) {
               return;
             }
             ev.preventDefault();
@@ -3375,6 +3390,11 @@ export function Composer(props: {
             setDragOverCard(false);
           }}
           onDrop={(ev) => {
+            // In editor panels, the document handler owns file drops. Let
+            // ordinary text fall through to the textarea's native handling.
+            if (isEditorEmbed()) {
+              return;
+            }
             const files = ev.dataTransfer
               ? Array.from(ev.dataTransfer.files || [])
               : [];

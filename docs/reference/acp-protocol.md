@@ -397,6 +397,21 @@ Send a user message, starts the ReAct loop.
 
 Stop reasons: `end_turn` | `max_tokens` | `max_turns` | `agent_refused` | `cancelled`
 
+When an operator action supersedes the check of an interrupted goal turn, FoxxyCode preserves that earlier outcome in the ACP `_meta` extension envelope. The top-level `stopReason` still describes the last turn to run, including a queued answer:
+
+```json
+{
+  "stopReason": "end_turn",
+  "_meta": {
+    "foxxycode.dev/goalInterruption": {
+      "stopReason": "max_turns",
+      "reason": "Stopped after 30 steps.",
+      "canContinueQueue": true
+    }
+  }
+}
+```
+
 **Mentions and context blocks.** FoxxyCode advertises `promptCapabilities.embeddedContext`, so a client such as Zed sends what its mention menu picked as content blocks next to the text:
 
 - a `resource` with `text` is attached as sent (Zed includes unsaved edits). A `file://` one is named by its path - relative when it lies in the session's `cwd` - and a line fragment (`#L10-20`, `#L10:20`, `#L10-L20`, `#L10`) labels the attachment with those lines; a query such as Zed's `?symbol=` is dropped;

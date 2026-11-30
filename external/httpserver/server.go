@@ -768,16 +768,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		meta := metadataResponse(s.activeCfg(), effectiveYAMLModel(s.activeCfg(), st))
-		if promptRes != nil && promptRes.StopReason != "" {
-			// Remote clients (internal/remote) recover the ACP stop reason
-			// from here; [DONE] alone cannot carry it.
-			meta["stop_reason"] = string(promptRes.StopReason)
-		}
-		if promptRes != nil && promptRes.StopNotice != "" {
-			// Why the turn stopped before its answer, for a caller that reads
-			// the metadata rather than the streamed text.
-			meta["stop_notice"] = promptRes.StopNotice
-		}
+		addPromptStopMetadata(meta, promptRes)
 		// Unconditional: for a relay sender this terminates the watched stream and writes
 		// nothing to w, so the JSON body below is unchanged.
 		_ = bridge.FinishStreamWithMetadata(meta)
@@ -1393,14 +1384,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		meta := metadataResponse(s.activeCfg(), effectiveYAMLModel(s.activeCfg(), st))
-		if promptRes != nil && promptRes.StopReason != "" {
-			// Remote clients (internal/remote) recover the ACP stop reason
-			// from here; [DONE] alone cannot carry it.
-			meta["stop_reason"] = string(promptRes.StopReason)
-		}
-		if promptRes != nil && promptRes.StopNotice != "" {
-			meta["stop_notice"] = promptRes.StopNotice
-		}
+		addPromptStopMetadata(meta, promptRes)
 		if promptRes != nil && promptRes.SettingsNotice != "" {
 			// The input was only settings commands: no turn ran, the text of
 			// the answer is their notice, and nothing of it is in the history

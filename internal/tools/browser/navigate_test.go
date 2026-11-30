@@ -38,10 +38,13 @@ func TestLaunchUsesExplicitTestExecutable(t *testing.T) {
 	}
 }
 
-// newTestManager builds a headless Manager, skipping the test on hosts without
-// an auto-detected browser. An explicitly configured browser must work.
+// newTestManager builds a headless Manager for Chrome integration tests.
+// An explicitly configured browser must work unless the run disables Chrome.
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
+	if os.Getenv("FOXXYCODE_TEST_SKIP_CHROME") == "1" {
+		t.Skip("Chrome integration tests are disabled for this run")
+	}
 	m := NewManager(testBrowserConfig())
 	b, err := launch(m.cfg, "")
 	if err != nil {
