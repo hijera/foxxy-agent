@@ -26,6 +26,24 @@ func (s *Server) AttachProjectStore(ps *project.Store) {
 	s.projects = ps
 }
 
+// attachLocalEditor sets up project history and direct loopback sign-in for
+// the desktop app and the IDE HTTP backend.
+func (s *Server) attachLocalEditor(home string, explicitCWD bool) {
+	s.SetTrustLoopbackClients(true)
+	ps, err := project.Open(home)
+	if err != nil {
+		s.log.Warn("project store unavailable", "error", err)
+		return
+	}
+	// An explicit cwd wins over the persisted project.
+	if explicitCWD {
+		if err := ps.SetCurrent(s.defaultCWD); err != nil {
+			s.log.Warn("project seed from cwd", "error", err)
+		}
+	}
+	s.AttachProjectStore(ps)
+}
+
 // SetFolderPicker installs the native folder dialog hook (desktop mode).
 // A nil hook keeps POST /foxxycode/project/pick-folder at 501.
 func (s *Server) SetFolderPicker(fn FolderPickerFunc) {

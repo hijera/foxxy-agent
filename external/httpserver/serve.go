@@ -36,6 +36,11 @@ type Options struct {
 	Mgr *session.Manager
 	// Log is the process logger.
 	Log *slog.Logger
+	// LogLevel is the process log level to update when the config changes.
+	LogLevel *slog.LevelVar
+	// LocalEditor preserves loopback sign-in and project history for the
+	// standalone http command used by IDEs.
+	LocalEditor *LocalEditorOptions
 	// DefaultCWD is the workspace a session gets when the client names none.
 	DefaultCWD string
 	// Home is the agent state directory, used by the swarm join credentials.
@@ -65,6 +70,12 @@ type Options struct {
 	// withdraws the offer when it stops. Nil means this server alone owns a
 	// waker of its own (AttachBackgroundWaker).
 	Wakes agent.WakeSurfaces
+}
+
+// LocalEditorOptions are the settings the IDE-compatible startup needs.
+type LocalEditorOptions struct {
+	// ExplicitCWD seeds the current project from --cwd or FOXXYCODE_CWD.
+	ExplicitCWD bool
 }
 
 // LoginCredentials is one web-UI account in plaintext, as the environment

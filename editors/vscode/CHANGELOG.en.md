@@ -13,6 +13,9 @@
 **An interrupted goal and the message queue.**
 If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake. The editor's bundled server now starts a new turn when a notifying background task finishes.
 
+**The editor backend.**
+The panel picks up configuration file edits without a restart. The editor backend command also starts configured messenger gateways and supports joining Swarm in builds that include it.
+
 ## 0.3.59 — 2026-11-29
 
 **Session goals.**

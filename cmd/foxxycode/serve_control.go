@@ -120,10 +120,11 @@ func runServeRestart(args []string) error {
 		}
 	}
 	started, err := serve.StartDetached(serve.DaemonOptions{
-		Home:    home,
-		Config:  rec.Config,
-		LogPath: rec.Log,
-		Args:    rec.Args,
+		Home:      home,
+		Config:    rec.Config,
+		LogPath:   rec.Log,
+		Args:      rec.Args,
+		HTTPAlias: rec.HTTPAlias,
 	})
 	if err != nil {
 		return err

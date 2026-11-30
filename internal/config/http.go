@@ -356,9 +356,8 @@ func (h *HTTPServerConfig) IsEnabled() bool {
 }
 
 // DefaultListenHost returns YAML host or the CLI fallback when omitted.
-// `foxxycode http` is a command whose only job is to serve the API, and it has
-// answered on every interface since it existed; ServeListenHost is the narrower
-// answer for `foxxycode serve`.
+// The HTTP alias keeps its original all-interface fallback. ServeListenHost
+// provides the loopback fallback of the serve command.
 func (h *HTTPServerConfig) DefaultListenHost() string {
 	if s := strings.TrimSpace(h.Host); s != "" {
 		return s
