@@ -18,6 +18,7 @@ import (
 	"github.com/hijera/foxxycode-agent/external/scheduler"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
+	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/dryrun"
 	"github.com/hijera/foxxycode-agent/internal/llm"
@@ -246,6 +247,7 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 		s.AttachProjectStore(ps)
 	}
 	s.SetFolderPicker(params.FolderPicker)
+	s.AttachBackgroundWaker()
 	// Standalone HTTP has the same process-wide MCP lifetime as serve, ACP and
 	// the console: globals start before the listener and stay until Shutdown.
 	mgr.StartGlobalMCPServers()
@@ -378,6 +380,7 @@ func (st *StartedHTTP) Shutdown(ctx context.Context) error {
 	}
 	if st.Server != nil {
 		st.Server.Drain()
+		bgtask.Default().SubscribeKeyed(bgtask.WakeWatcherKey, nil)
 	}
 	if st.Manager != nil {
 		st.Manager.CloseMCP()

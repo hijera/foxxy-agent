@@ -368,6 +368,8 @@ The session manager's **`QueueSnapshot`** reads the queue list and its **`versio
 
 These controls keep non-interactive prompt handling and permission/question ownership unchanged, and do not attach the remote console to another client's live transcript. Shared queues require clients of the same **`foxxycode serve`** process; separate local console or ACP processes sharing only a sessions directory retain separate queues and answer channels. Cross-process cancellation still uses the bundle's cancel marker.
 
+A notifying background task can start a new turn in both **`foxxycode http`** and **`foxxycode serve`**. Watch **`event: background_wake`** on **`GET /foxxycode/events`** and follow that session's composer stream.
+
 ### Two stream dialects
 
 For an interrupted goal turn whose check was superseded, the agent profile's terminal metadata on POST /v1/responses carries `goal_interruption_stop_reason` (the worker's ACP stop reason), `goal_interruption_reason` (the explanation), and `goal_interruption_queue_allowed` (the string `"true"` or `"false"`). These fields are also present in non-streaming responses. The ordinary `stop_reason` describes the last turn to run, which may have been a queued answer. A user Stop prevents the queue from continuing.

@@ -28,7 +28,7 @@ func (s *Server) registerBackgroundRoutes() {
 }
 
 // AttachBackgroundWaker subscribes a waker of this server's own, for a process
-// in which nothing else owns one - a test that drives the HTTP surface alone.
+// that runs the HTTP surface on its own.
 // `foxxycode serve` does not call it: its runtime owns the process waker and hands
 // a woken turn to this server through RunBackgroundWake.
 func (s *Server) AttachBackgroundWaker() {
