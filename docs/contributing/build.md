@@ -263,7 +263,13 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
-**`make test-race`** runs the race detector over every non-UI Go tag in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA.
+**`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
+
+The Linux CI jobs with the **`browser`** tag, including the race detector, verify
+that the runner's packaged Google Chrome starts with its sandbox. They then
+select that binary for the Go browser tests using **`FOXXYCODE_UI_BROWSER`**.
+Set this variable to a Chrome executable to select it in a local test run.
+An unset variable uses chromedp's browser auto-detection.
 
 ## Desktop (Windows WebView2)
 

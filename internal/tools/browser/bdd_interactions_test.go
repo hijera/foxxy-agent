@@ -15,7 +15,6 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
@@ -33,7 +32,7 @@ type interactionsState struct {
 
 func (s *interactionsState) reset() error {
 	s.closeAll()
-	s.m = NewManager(&config.BrowserConfig{Enabled: true})
+	s.m = NewManager(testBrowserConfig())
 	s.env = &tooling.Env{
 		SessionID:    "bdd-interactions",
 		SessionDir:   s.t.TempDir(),

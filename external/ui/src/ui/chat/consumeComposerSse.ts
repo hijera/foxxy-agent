@@ -1,5 +1,11 @@
 import type { MemoryRunEvt } from "./memoryRun";
 import { backgroundWakeItem } from "./backgroundWake";
+import {
+  applyGoalTurnToItems,
+  goalTurnItem,
+  sessionGoalEventOf,
+  type SessionGoalUpdate,
+} from "./goal";
 import type { MutableRefObject } from "react";
 import {
   namedErrorEventMessage,
@@ -147,6 +153,9 @@ export type ConsumeComposerSseParams = {
    *  command, the permission dialog, the model's own switch
    *  (`event: session_settings`). */
   onSessionSettings?: (event: SessionSettingsEvent) => void;
+  /** FoxxyCode extension. The session's goal changed during this turn - set,
+   *  checked, continued, paused, cleared (`event: session_goal`). */
+  onSessionGoal?: (update: SessionGoalUpdate) => void;
   /** FoxxyCode extension. The running turn's clock and generated tokens (`event: turn_progress`). */
   onTurnProgress?: (progress: TurnProgress) => void;
   /** FoxxyCode extension. The input was only settings commands: no turn ran and
@@ -252,6 +261,7 @@ export async function consumeComposerSseReader(
     onModeChanged,
     onMessageQueue,
     onSessionSettings,
+    onSessionGoal,
     onTurnProgress,
     onSettingsOnly,
   } = p;
@@ -268,12 +278,13 @@ export async function consumeComposerSseReader(
 
   /**
    * Rows that close the bubble they land after: a tool call, a wake, a
-   * queued follow-up. Everything else — reasoning, a plan card pinned to
+   * goal turn, a queued follow-up. Everything else — reasoning, a plan card pinned to
    * the turn's end — is filed under the bubble it belongs to.
    */
   const rowRotatesAssistantBubble = (type: TranscriptItem["type"]) =>
     type === "tool_call" ||
     type === "user_message" ||
+    type === "goal_turn" ||
     type === "background_wake";
 
   /**
@@ -837,6 +848,19 @@ export async function consumeComposerSseReader(
       return "continue";
     }
 
+    // A supervisor-started goal turn opens with its own compact row,
+    // before anything the turn says and in place of the command prompt.
+    if (ev.event === "goal_turn") {
+      const goalRow = goalTurnItem(ev.data, newId("goal"));
+      if (goalRow) {
+        flushToolQueue();
+        finishThinking();
+        applyStreamItems((prev) => applyGoalTurnToItems(prev, goalRow));
+        markRowAppendedAfterAssistant();
+      }
+      return "continue";
+    }
+
     if (ev.event === "plan") {
       const slug = designPlanSlugFromEvent(ev.data);
       if (slug) {
@@ -868,6 +892,14 @@ export async function consumeComposerSseReader(
       );
       if (item) {
         appendQueuedUserMessage(item);
+      }
+      return "continue";
+    }
+
+    if (ev.event === "session_goal") {
+      const parsed = sessionGoalEventOf(ev.data);
+      if (parsed) {
+        onSessionGoal?.(parsed);
       }
       return "continue";
     }

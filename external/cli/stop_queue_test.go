@@ -23,7 +23,7 @@ import (
 
 const sharedControlSession = "sess_shared"
 
-type controlRequest struct{ path, text string }
+type controlRequest struct{ path, text, mode string }
 
 // This stand speaks only existing REST/SSE routes. The test goroutine alone
 // drives App keys and applies updates, so ordering never depends on a render tick.
@@ -37,6 +37,7 @@ type remoteControlStand struct {
 	rows        []session.QueuedMessage
 	version     uint64
 	promptPosts int
+	busyPosts   int
 	queueError  string
 	cancelError bool
 	postGate    chan struct{}
@@ -128,10 +129,13 @@ func (f *remoteControlStand) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/responses":
 		f.mu.Lock()
 		f.promptPosts++
-		active := f.active
+		active := f.active || f.busyPosts > 0
+		if f.busyPosts > 0 {
+			f.busyPosts--
+		}
 		f.mu.Unlock()
 		if active {
-			http.Error(w, `{"error":{"message":"session busy"}}`, http.StatusConflict)
+			http.Error(w, `{"error":{"code":"session_busy","message":"session busy"}}`, http.StatusConflict)
 		} else {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
@@ -145,6 +149,7 @@ func (f *remoteControlStand) serveHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *remoteControlStand) serveQueue(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text string `json:"text"`
+		Mode string `json:"mode"`
 	}
 	if r.Method == http.MethodPost {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -169,7 +174,7 @@ func (f *remoteControlStand) serveQueue(w http.ResponseWriter, r *http.Request) 
 	rows, version := append([]session.QueuedMessage(nil), f.rows...), f.version
 	f.mu.Unlock()
 	if r.Method == http.MethodPost {
-		f.requests <- controlRequest{path: "queue", text: body.Text}
+		f.requests <- controlRequest{path: "queue", text: body.Text, mode: body.Mode}
 		if entered != nil {
 			close(entered)
 		}
@@ -443,4 +448,86 @@ func TestRemoteControlsFailedCancelIsVisibleAndRetryable(t *testing.T) {
 		t.Fatal("failed cancel disabled retry")
 	}
 	f.request(t, "cancel")
+}
+
+// The goal menu's Resume is not typed text. When the turn it would queue
+// behind is already over - the console has not seen it end yet - it is the
+// next turn's prompt, sent once the console sees that end, and nothing lands
+// in the input.
+func TestMenuPromptRefusedForAnEndedTurnRunsAfterIt(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.mu.Lock()
+	f.queueError = "no_active_turn"
+	f.mu.Unlock()
+	f.app.turnActive, f.app.turnSessionID = true, sharedControlSession
+	f.app.submitMenuPrompt(goalResumePrompt)
+	f.app.workers.Wait()
+	drainControls(f.app)
+	if got := f.app.editor.PendingText(); got != "" {
+		t.Fatalf("the menu's prompt landed in the input: %q", got)
+	}
+	f.mu.Lock()
+	posts := f.promptPosts
+	f.mu.Unlock()
+	if posts != 0 {
+		t.Fatalf("the prompt went out before the turn ended: %d posts", posts)
+	}
+	f.app.applyLoopMessage(updateMsg{sessionID: sharedControlSession, update: turnDone{sessionID: sharedControlSession}})
+	f.app.workers.Wait()
+	f.mu.Lock()
+	posts = f.promptPosts
+	f.mu.Unlock()
+	if posts != 1 {
+		t.Fatalf("prompt posts after the turn ended = %d, want 1", posts)
+	}
+}
+
+func TestRemoteGoalMenuResumeRetriesAfterBusyTurnEnds(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.mu.Lock()
+	f.busyPosts = 1
+	f.queueError = "no_active_turn"
+	f.mu.Unlock()
+	f.app.editor.SetText("my draft")
+	f.app.draftImages = []acp.ImagePartRef{{Name: "draft.png"}}
+	f.app.submitMenuPrompt(goalResumePrompt)
+	f.request(t, "prompt")
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(turnDone)
+		return ok && u.err != nil
+	})
+	if req := f.request(t, "queue"); req.text != goalResumePrompt || req.mode != string(session.QueueModeAfterTurn) {
+		t.Fatalf("queue request = %+v", req)
+	}
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(turnDone)
+		return ok && u.err == nil
+	})
+	f.request(t, "prompt")
+	if got := f.app.editor.PendingText(); got != "my draft" || len(f.app.draftImages) != 1 {
+		t.Fatalf("menu action changed the text or images of the draft: %q, %+v", got, f.app.draftImages)
+	}
+}
+
+func TestRemoteGoalMenuResumeStopsAfterRepeatedAdmissionRaces(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.mu.Lock()
+	f.busyPosts = 2
+	f.queueError = "no_active_turn"
+	f.mu.Unlock()
+	f.app.editor.SetText("my draft")
+	f.app.submitMenuPrompt(goalResumePrompt)
+	pumpControls(t, f.app, func(msg updateMsg) bool {
+		u, ok := msg.update.(queueResult)
+		return ok && u.err != nil && u.menuAttempt == maxMenuPromptAttempts
+	})
+	for _, path := range []string{"prompt", "queue", "prompt", "queue"} {
+		f.request(t, path)
+	}
+	if f.app.turnActive || len(f.app.promptsAfterTurn) != 0 || f.app.editor.PendingText() != "my draft" {
+		t.Fatalf("menu retry was retained or touched the draft: %q", f.app.editor.PendingText())
+	}
+	if transcript := transcriptText(f.app); !strings.Contains(transcript, "The remote turn ended again") {
+		t.Fatalf("the console did not report that the menu action could not run:\n%s", transcript)
+	}
 }

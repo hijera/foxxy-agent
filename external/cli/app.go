@@ -41,6 +41,9 @@ type turnDone struct {
 	// images are that prompt's attachments, taken back with its text on the
 	// same refusal (queue.go).
 	images []acp.ImagePartRef
+	// menuAttempt is zero for a typed prompt. A menu prompt may be retried
+	// once if the turn it tried to join has already ended.
+	menuAttempt int
 	// woken marks the turn a finished background task started: a busy
 	// refusal of it is the waker's to retry, not a failure to report.
 	woken bool
@@ -56,7 +59,21 @@ type App struct {
 	mgr   backend
 	// settingsVersion is the version of the last settings snapshot shown.
 	settingsVersion uint64
-	log             *slog.Logger
+	// The session goal (goal.go): the snapshot on screen and its version; the
+	// versions whose notice was handled already, so the copy of an update that
+	// arrives down a second stream is not printed twice; whether the running
+	// turn is a goal command typed here, which answers for its first notice
+	// itself; and the goal menu while it is on screen.
+	goal            *acp.SessionGoal
+	goalVersion     uint64
+	goalNoticed     []uint64
+	goalEchoes      []string
+	goalQueueEchoes map[string]struct{}
+	// promptsAfterTurn are menu prompts whose turn was over before they could
+	// queue behind it, sent once the console sees it end (queue.go).
+	promptsAfterTurn []heldPrompt
+	goalMenu         *selectorModal
+	log              *slog.Logger
 
 	// remoteURL is set when mgr talks to a remote foxxycode serve server.
 	remoteURL string
@@ -415,6 +432,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	if switched {
 		a.remoteTurnActive, a.remoteActivityRevision = false, 0
 		a.queue.Reset()
+		a.resetGoal()
 	}
 	a.sessionID = id
 	if switched {
@@ -738,7 +756,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			if alternate {
 				mode = oppositeQueueMode(mode)
 			}
-			a.enqueuePromptParts(text, mode, true, images)
+			a.enqueuePromptParts(text, mode, true, images, 0)
 			return true
 		case "escape":
 			// The draft comes back ahead of anything typed since, the way
@@ -916,14 +934,20 @@ func (a *App) submitPrompt(text string) {
 		a.appendStatus(roleWarning, "A local command is running (escape to stop it)")
 		return
 	}
+	a.sendPrompt(text, a.takeDraftImages(), 0)
+}
+
+func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
 	row := newUserMessage(a.theme, text)
 	a.chat.AddChild(row)
-	images := a.takeDraftImages()
+	// A goal command answers for itself in its turn (goal.go), so the notice
+	// of the change it makes is not printed a second time.
+	a.expectGoalEcho(text)
 	a.startTurnWorker(acp.SessionPromptParams{
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, nil, nil, text, row, images)
+	}, nil, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it
@@ -933,7 +957,7 @@ func (a *App) submitPrompt(text string) {
 // done, when non-nil, also receives the turn's error once turnDone is posted: a
 // background wake waits on it (background.go), so the waker starts at most one
 // turn at a time and hears a busy session as busy.
-func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.PromptRunOpts, done chan<- error, text string, row tui.Component, images []acp.ImagePartRef) {
+func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.PromptRunOpts, done chan<- error, result turnDone) {
 	a.curAssistant = nil
 	a.stepStatus = a.initialTurnStatus()
 	a.stepBlocked = ""
@@ -945,17 +969,18 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.armTasksPoll()
 	sessionID := params.SessionID
 	a.turnSessionID = sessionID
-	woken := opts != nil && opts.BackgroundWake != nil
+	result.sessionID = sessionID
+	result.woken = opts != nil && opts.BackgroundWake != nil
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
 		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, a.Sender(), opts)
-		stop := ""
 		if res != nil {
-			stop = string(res.StopReason)
+			result.stop = string(res.StopReason)
 		}
+		result.err = err
 		select {
-		case a.updatesCh <- updateMsg{sessionID: sessionID, update: turnDone{sessionID: sessionID, stop: stop, err: err, text: text, row: row, woken: woken, images: images}}:
+		case a.updatesCh <- updateMsg{sessionID: sessionID, update: result}:
 		case <-a.closed:
 		}
 		if done != nil {
@@ -1415,6 +1440,7 @@ func (a *App) resetTranscript() {
 	a.curAssistant = nil
 	a.lastToolID = ""
 	a.foot.ResetTokens()
+	a.resetGoal()
 }
 
 // newSession starts a fresh session (used by /new). Switches serialize: a
@@ -1485,6 +1511,7 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 		tui.AutocompleteItem{Value: "usage", Label: "usage", Description: "Show the provider's account usage and limits"},
 		tui.AutocompleteItem{Value: "tasks", Label: "tasks", Description: "List the session's background tasks, read their output, stop one"},
 		tui.AutocompleteItem{Value: "mcp", Label: "mcp", Description: "Manage MCP servers, tools and workspace trust"},
+		tui.AutocompleteItem{Value: "goal", Label: "goal", Description: "Show and manage the session goal; /goal <objective> sets one and starts work"},
 		tui.AutocompleteItem{Value: "docs", Label: "docs", Description: "Search and read FoxxyCode's built-in documentation (F1); /docs <words or page>"},
 		tui.AutocompleteItem{Value: "quit", Label: "quit", Description: "Exit foxxycode"},
 	)

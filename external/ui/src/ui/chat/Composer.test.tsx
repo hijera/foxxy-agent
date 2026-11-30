@@ -11,8 +11,13 @@ import {
 } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { Composer } from "./Composer";
+import {
+  installEmbedHostBridge,
+  INSERT_FILE_MENTION_MESSAGE_TYPE,
+} from "../embedHostBridge";
 import { setSendMode, DEFAULT_SEND_MODE } from "../i18n/sendModeConfig";
-import { emitFileMention } from "../skills/fileMentionBus";
+import { emitFileMentions } from "../skills/fileMentionBus";
+import { installFoxxyCodeUiApi } from "../theme/foxxycodeUiApi";
 import {
   recordWorkspaceAtRecent,
   WORKSPACE_AT_RECENTS_NO_SESSION_KEY,
@@ -1604,7 +1609,7 @@ test("a dropped file lands in the draft as its full relative path and is sent ve
   }
   render(<Harness />);
 
-  emitFileMention("external/ui/src/ui/chat/Composer.tsx");
+  emitFileMentions(["external/ui/src/ui/chat/Composer.tsx"]);
 
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
   await waitFor(() => {
@@ -1634,9 +1639,9 @@ test("a dropped directory keeps its trailing slash in the sent mention", async (
   render(<Harness />);
 
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
-  emitFileMention("src/");
+  emitFileMentions(["src/"]);
   await waitFor(() => expect(ta.value).toBe("@src/ "));
-  emitFileMention("src/my dir/");
+  emitFileMentions(["src/my dir/"]);
   await waitFor(() => expect(ta.value).toBe('@src/ @"src/my dir/" '));
 
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1660,10 +1665,10 @@ test("a second dropped file keeps the first mention's full path", async () => {
   }
   render(<Harness />);
 
-  emitFileMention("a/foo.ts");
+  emitFileMentions(["a/foo.ts"]);
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
   await waitFor(() => expect(ta.value).toBe("@a/foo.ts "));
-  emitFileMention("b/foo.ts");
+  emitFileMentions(["b/foo.ts"]);
   await waitFor(() => expect(ta.value).toBe("@a/foo.ts @b/foo.ts "));
 });
 
@@ -1677,18 +1682,23 @@ function fileDropTransfer(uriList: string): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
-  const ev = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
-    dataTransfer: DataTransfer;
-  };
-  Object.defineProperty(ev, "dataTransfer", {
-    value: fileDropTransfer(uriList),
-  });
-  document.dispatchEvent(ev);
+function dispatchTransfer(target: EventTarget, transfer: DataTransfer) {
+  const ev = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "dataTransfer", { value: transfer });
+  target.dispatchEvent(ev);
   return { defaultPrevented: ev.defaultPrevented };
 }
 
-function renderDropComposer() {
+function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
+  return dispatchTransfer(document, fileDropTransfer(uriList));
+}
+
+function renderDropComposer(
+  opts: {
+    multimodal?: boolean;
+    onSend?: (text: string, files?: File[]) => void;
+  } = {},
+) {
   function Harness() {
     const [value, setValue] = useState("");
     return (
@@ -1698,9 +1708,10 @@ function renderDropComposer() {
         sessionId="sess_1"
         mode="agent"
         modes={["agent", "plan"]}
+        llmModelMultimodal={opts.multimodal === true}
         onModeChange={() => {}}
         onChange={setValue}
-        onSend={() => {}}
+        onSend={opts.onSend ?? (() => {})}
       />
     );
   }
@@ -1767,9 +1778,96 @@ test("in the IntelliJ embed the drop is claimed but left to the host", async () 
   vi.unstubAllGlobals();
 });
 
-// The VS Code webview shares the intellij flat chrome but not the drop gate: its drops carry
-// a text/uri-list the page can relativize itself, and the extension has no JS bridge into the
-// cross-origin iframe to insert the mention for it.
+test("an IntelliJ host drop inserts the whole selection before the composer mounts", () => {
+  document.documentElement.dataset.embed = "intellij";
+  installFoxxyCodeUiApi();
+  try {
+    expect(window.foxxycodeUi!.insertFileMentions(["src/", "README.md"])).toBe(
+      true,
+    );
+    renderDropComposer();
+    expect(
+      (screen.getByLabelText("Message") as HTMLTextAreaElement).value,
+    ).toBe("@src/ @README.md ");
+  } finally {
+    delete window.foxxycodeUi;
+  }
+});
+
+test("a VS Code host message inserts the whole selection into the composer", () => {
+  document.documentElement.dataset.embed = "vscode";
+  const originalParent = window.parent;
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  Object.defineProperty(window, "parent", {
+    value: parent,
+    configurable: true,
+  });
+  const uninstall = installEmbedHostBridge();
+  try {
+    renderDropComposer();
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: parent,
+          data: {
+            type: INSERT_FILE_MENTION_MESSAGE_TYPE,
+            paths: ["src/", "README.md"],
+          },
+        }),
+      );
+    });
+    expect(
+      (screen.getByLabelText("Message") as HTMLTextAreaElement).value,
+    ).toBe("@src/ @README.md ");
+  } finally {
+    uninstall?.();
+    Object.defineProperty(window, "parent", {
+      value: originalParent,
+      configurable: true,
+    });
+  }
+});
+
+for (const multimodal of [false, true]) {
+  test(`an IntelliJ directory drop stays a mention with multimodal=${multimodal}`, async () => {
+    document.documentElement.dataset.embed = "intellij";
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const ev = new Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    }) as Event & {
+      dataTransfer: DataTransfer;
+    };
+    Object.defineProperty(ev, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [new File([""], "sample-dir")],
+        dropEffect: "none",
+        getData: () => "",
+      } as unknown as DataTransfer,
+    });
+    document.querySelector(".composer-card")!.dispatchEvent(ev);
+
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("composer-attachment-chip")).toHaveLength(
+        0,
+      );
+      expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    });
+
+    // The host's half of the same drop inserts the mention over the JS bridge.
+    emitFileMentions(["sample-dir/"]);
+    const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    await waitFor(() => expect(ta.value).toBe("@sample-dir/ "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("@sample-dir/");
+    expect(onSend.mock.calls[0]).toHaveLength(1);
+  });
+}
+
+// VS Code sends paths to the page, which resolves them through the backend.
 test("in the VS Code embed the page resolves the drop itself", async () => {
   document.documentElement.dataset.embed = "vscode";
   const fetchMock = vi.fn().mockResolvedValue({
@@ -1794,6 +1892,66 @@ test("in the VS Code embed the page resolves the drop itself", async () => {
   );
   vi.unstubAllGlobals();
 });
+
+test.each(["intellij", "vscode"])(
+  "plain-text drops in the %s textarea keep the browser default",
+  (embed) => {
+    document.documentElement.dataset.embed = embed;
+    renderDropComposer();
+    const ta = screen.getByLabelText("Message");
+    const { defaultPrevented } = dispatchTransfer(ta, {
+      types: ["text/plain"],
+      files: [],
+      getData: () => "C:\\project\\just text",
+    } as unknown as DataTransfer);
+    expect(defaultPrevented).toBe(false);
+  },
+);
+
+test.each([false, true])(
+  "the VS Code Explorer drop inserts only mentions with multimodal=%s",
+  async (multimodal) => {
+    document.documentElement.dataset.embed = "vscode";
+    const paths = ["C:\\project\\sample dir", "C:\\project\\example.ts"];
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          { path_rel: "sample dir/", ok: true },
+          { path_rel: "example.ts", ok: true },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const { defaultPrevented } = dispatchTransfer(
+      screen.getByLabelText("Message"),
+      {
+        types: ["codefiles", "Files"],
+        files: [new File([""], "sample dir")],
+        dropEffect: "none",
+        getData: (type: string) =>
+          type.toLowerCase() === "codefiles" ? JSON.stringify(paths) : "",
+      } as unknown as DataTransfer,
+    );
+
+    expect(defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByLabelText("Message")).toHaveValue(
+        '@"sample dir/" @example.ts ',
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/foxxycode/workspace/relativize",
+      expect.objectContaining({ body: JSON.stringify({ paths }) }),
+    );
+    expect(screen.queryByTestId("composer-attachment-chip")).toBeNull();
+    expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith('@"sample dir/" @example.ts');
+  },
+);
 
 // --- @path:N-M line-range picker ---
 

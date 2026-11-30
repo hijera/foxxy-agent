@@ -37,6 +37,7 @@ Every process that runs turns attaches one waker to its task pool, under one **k
 |---|---|
 | bare `foxxycode` (the console) | in the console, on its own UI goroutine, like a typed prompt: a gated tool opens the permission modal |
 | `foxxycode acp` | through the manager, with the editor as the sender: the updates land in the thread the editor has open, and a gated tool is asked there |
+| `foxxycode http` (including IntelliJ and VS Code) | in the HTTP server, through the composer stream so the editor or browser follows the turn |
 | `foxxycode serve` | the surface that owns the session - the Telegram chat bound to it - or else the HTTP server, or, with neither up, the manager itself (see below) |
 | `foxxycode -p`, a subagent, a scheduled run | nowhere: nothing will start the turn |
 

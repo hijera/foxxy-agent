@@ -9,7 +9,7 @@ _foxxycode() {
     commands=(
         'cli:interactive console TUI'
         'acp:Agent Client Protocol server on stdio'
-        'http:OpenAI-compatible HTTP API with the embedded web UI'
+        'http:Alias of serve with the HTTP API enabled by default'
         'desktop:Windows desktop shell around the web UI'
         'gateway:messenger gateway (Telegram)'
         'serve:run every subsystem enabled in config.yaml'
@@ -89,20 +89,6 @@ _foxxycode() {
                         '--no-restart[Windows only: do not start FoxxyCode again]' \
                         '--no-notes[do not report what changed after the install]'
                     ;;
-                http)
-                    _arguments \
-                        '(-t --test-config)'{-t,--test-config}'[check config.yaml against the schema and exit]' \
-                        '--dry-run[check config.yaml, then probe the paths, servers and credentials it names, and exit]' \
-                        '--config[path to config.yaml]:file:_files' \
-                        '--home[agent state directory]:directory:_files -/' \
-                        '--cwd[default session working directory]:directory:_files -/' \
-                        '--sessions-dir[sessions root]:directory:_files -/' \
-                        '--log-level[level, or a spec such as info,gateway.telegram=debug]:level:(debug info warn error)' \
-                        '-H[bind address for HTTP]:host:' \
-                        '-P[listen port for HTTP]:port:' \
-                        '--auth-token[bearer token for the HTTP API]:token:' \
-                        '--scheduler-enabled[run the cron scheduler in this process]'
-                    ;;
                 desktop)
                     _arguments \
                         '--config[path to config.yaml]:file:_files' \
@@ -139,8 +125,16 @@ _foxxycode() {
                         '--remote[drive a remote foxxycode serve server]:remote:' \
                         '--remote-token[bearer token for --remote]:token:'
                     ;;
-                serve)
-                    _arguments \
+                http|serve)
+                    local -a editor_flags
+                    if [[ "$words[1]" == http ]]; then
+                        editor_flags=(
+                            '--scheduler-enabled[enable the cron scheduler]'
+                            '--plan-no-self-run[forbid the model from leaving plan mode itself]'
+                            '--debug[enable diagnostics]'
+                        )
+                    fi
+                    _arguments "${editor_flags[@]}" \
                         '1: :((install\:"run foxxycode serve as a systemd user service" uninstall\:"stop, disable and remove the systemd user service" status\:"report the background dispatcher" stop\:"stop the background dispatcher" restart\:"restart the background dispatcher" set-password\:"write the web UI sign-in account into config.yaml"))' \
                         '--user[account name for the web UI sign-in form (set-password)]:user:' \
                         '(-d --daemon)'{-d,--daemon}'[run in the background under a dispatcher]' \
@@ -162,7 +156,9 @@ _foxxycode() {
                         '--swarm-port[listen port for the relay]:port:' \
                         '--swarm-auth-token[bearer token clients present to the relay]:token:' \
                         '--swarm-pairing-token[credential nodes present to register]:token:' \
-                        '--swarm-allow-insecure[bind the relay off loopback without a token]'
+                        '--swarm-allow-insecure[bind the relay off loopback without a token]' \
+                        '--skills-auto-discovery[enable model-driven skill auto-discovery]' \
+                        '--mcp-project-trust[trust policy for project-local MCP servers]:policy:(ask allow deny)'
                     ;;
             esac
             ;;

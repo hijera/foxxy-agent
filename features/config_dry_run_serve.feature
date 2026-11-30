@@ -3,8 +3,7 @@ Feature: foxxycode serve --dry-run and foxxycode http --dry-run check the addres
   foxxycode serve --dry-run resolves the subsystems the configuration enables exactly as
   a start would, flags included, and tries each listen address once, so a taken port
   is reported in the terminal that typed the command, next to the line that set it.
-  foxxycode http - the command the editor plugins start - does the same for the one
-  address it binds.
+  foxxycode http uses the same subsystem preflight with the HTTP API enabled by default.
 
   Scenario: the HTTP listen address is checked before the daemon starts
     Given a config.yaml with the HTTP API on a free port and a provider that answers
@@ -31,3 +30,9 @@ Feature: foxxycode serve --dry-run and foxxycode http --dry-run check the addres
     Then the command fails
     And the report marks httpserver as an error mentioning "in use"
     And the report points at the line of "port:"
+
+  Scenario: the HTTP alias checks the same subsystem overrides as serve
+    Given a config.yaml with the HTTP API on a port another process holds
+    When I run foxxycode http with --http=false and --dry-run
+    Then the command fails
+    And the report marks serve as an error mentioning "no subsystem is enabled"

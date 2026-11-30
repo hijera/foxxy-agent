@@ -173,12 +173,9 @@ func (p *Pool) SubscribeKeyed(key string, fn func(Snapshot)) {
 	p.keyedWatchers[key] = fn
 }
 
-// WakeWatcherKey is the keyed subscription of the component that turns a
-// finished notify_on_finish task into a new agent turn: the console, `foxxycode
-// acp` and `foxxycode serve` each install one. The pool owns the name so anything
-// holding a pool - the shell tools, spawn_agent - can ask whether the promise
-// notify_on_finish makes is one this process keeps, without importing the
-// agent package that keeps it.
+// WakeWatcherKey identifies the subscription that turns finished
+// notify_on_finish tasks into new agent turns. The pool owns the name so
+// callers can detect a waker without importing the agent package.
 const WakeWatcherKey = "agent.background_waker"
 
 // CanWake reports whether a wake watcher is subscribed. A pool without one

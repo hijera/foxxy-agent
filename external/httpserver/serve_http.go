@@ -41,7 +41,10 @@ func Serve(ctx context.Context, opts Options) error {
 	opts.Cfg.LogUnsentModelSettings(log)
 	llm.LogNeuralDeepAuthNotices(log, opts.Cfg)
 
-	s := New(opts.Cfg, opts.Mgr, log, opts.DefaultCWD)
+	s := New(opts.Cfg, opts.Mgr, log, opts.DefaultCWD, opts.LogLevel)
+	if opts.LocalEditor != nil {
+		s.attachLocalEditor(opts.Home, opts.LocalEditor.ExplicitCWD)
+	}
 	s.SetDetachedPrompts(opts.DetachedPrompts)
 	s.SetExtraAuthTokens(opts.ExtraAuthTokens)
 	if err := s.SetExtraLogin(opts.ExtraLogin.User, opts.ExtraLogin.Password); err != nil {
@@ -115,7 +118,7 @@ func Serve(ctx context.Context, opts Options) error {
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return err
+		return describeListenError(err, opts.ListenAddr)
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 		defer cancel()

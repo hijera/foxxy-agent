@@ -50,6 +50,17 @@ func profileStartupRejected(err error) bool {
 	return strings.Contains(msg, "chrome failed to start:") || strings.Contains(msg, "websocket url timeout reached")
 }
 
+// waitForProfileRelease gives a closing Chrome time to release its profile.
+func waitForProfileRelease(profileDir string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for profileInUse(profileDir) {
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // A stale DevToolsActivePort file can survive a crash. Check its loopback
 // listener before skipping the profile. The probe sends no DevTools commands.
 func profileInUse(profileDir string) bool {

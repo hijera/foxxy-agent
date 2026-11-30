@@ -291,6 +291,16 @@ func (s *Sender) SendSessionUpdate(sessionID string, update interface{}) error {
 	case acp.BackgroundWakeUpdate:
 		// The first frame of a turn nobody typed: what woke the agent.
 		return s.writeNamedEventJSON("background_wake", u)
+	case acp.SessionGoalUpdate:
+		// The goal changed during this turn: set, checked, continued. The
+		// turn stream uses the ACP sessionUpdate discriminator. The global
+		// event stream and REST use object. Both put the snapshot under goal,
+		// and the remote client and SPA already read both envelopes.
+		return s.writeNamedEventJSON("session_goal", u)
+	case acp.GoalTurnUpdate:
+		// The first frame of a turn the supervisor started: a row, not the
+		// instruction text the model reads.
+		return s.writeNamedEventJSON("goal_turn", u)
 	default:
 		return nil
 	}

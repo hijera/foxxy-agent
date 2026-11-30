@@ -75,9 +75,6 @@ _foxxycode() {
         acp)
             COMPREPLY=($(compgen -W "-t --test-config --dry-run --config --home --cwd --log-level --log-output --log-file --log-format --remote --remote-token" -- "${cur}"))
             ;;
-        http)
-            COMPREPLY=($(compgen -W "-t --test-config --dry-run --config --home --cwd --sessions-dir --session-id --log-level --log-output --log-file --log-format -H --host -P --port --auth-token --scheduler-enabled --plan-no-self-run --debug --mcp-project-trust" -- "${cur}"))
-            ;;
         desktop)
             COMPREPLY=($(compgen -W "--config --home --cwd --sessions-dir --session-id --log-level --scheduler-enabled" -- "${cur}"))
             ;;
@@ -88,8 +85,12 @@ _foxxycode() {
             [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "login status logout" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && COMPREPLY=($(compgen -W "--provider --no-config --home" -- "${cur}"))
             ;;
-        serve)
-            COMPREPLY=($(compgen -W "install uninstall status stop restart set-password --user -d --daemon -t --test-config --dry-run --config --home --cwd --sessions-dir --session-id --log-level --log-output --log-file --log-format -H --host -P --port --auth-token --http --gateway --swarm --scheduler --swarm-host --swarm-port --swarm-auth-token --swarm-pairing-token --swarm-allow-insecure" -- "${cur}"))
+        http|serve)
+            local editor_flags=""
+            if [[ "${COMP_WORDS[1]}" == http ]]; then
+                editor_flags="--scheduler-enabled --plan-no-self-run --debug"
+            fi
+            COMPREPLY=($(compgen -W "install uninstall status stop restart set-password --user -d --daemon -t --test-config --dry-run --config --home --cwd --sessions-dir --session-id --log-level --log-output --log-file --log-format -H --host -P --port --auth-token --http --gateway --swarm --scheduler --swarm-host --swarm-port --swarm-auth-token --swarm-pairing-token --swarm-allow-insecure --skills-auto-discovery --mcp-project-trust ${editor_flags}" -- "${cur}"))
             ;;
     esac
 }

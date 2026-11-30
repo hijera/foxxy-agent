@@ -79,8 +79,8 @@ Every on/off switch is spelled `enable` (`httpserver.enable`, `memory.enable`, `
 - **MCP servers** of `~/.foxxycode/mcp.json` - the executable of a stdio server is resolved in `PATH` the way the spawn would, without spawning it; a remote server is asked for any HTTP answer, with its headers. Project-local `.foxxycode/mcp.json` declarations are not contacted: they sit behind the workspace trust gate;
 - **Telegram** - when `gateways.telegram.enable` is true the token is checked against the Bot API (`getMe`), through `gateways.telegram.proxy` when set; the report names the bot;
 - **remotes** - each `httpserver.remotes[]` URL is asked for an answer (a warning when down, since it is used only on request), and the `--remote` target of a console or `acp` run has to accept the token;
-- **listen addresses** - `foxxycode http` binds the address `-H`/`-P` select (`httpserver.host` and `httpserver.port` when the flags are left alone) once and releases it; `foxxycode serve` does the same for every subsystem the configuration and the typed flags enable, resolved as a start would resolve them (a surface this binary was not built with is an error, not a silent skip). A port another process holds is named together with the line that set it;
-- **`foxxycode serve` only** - the relays in `swarm.join` and the upstreams a relay mounts are reached through their dial settings.
+- **listen addresses** - `foxxycode http` and `foxxycode serve` bind every listener the configuration and typed flags enable once and release it, resolving the subsystems as a start would (a surface this binary was not built with is an error, not a silent skip). The HTTP listener follows `-H`/`-P`, then `httpserver.host`/`httpserver.port`; the `http` alias enables it by default. A port another process holds is named together with the line that set it;
+- **swarm** - with either `foxxycode http` or `foxxycode serve`, the relays in `swarm.join` and the upstreams a relay mounts are reached through their dial settings.
 
 On its own the flag is quiet: it prints the problems - each `warning` and `error` with the place in the file and the fix - and one status line at the end, so a healthy setup answers with that line alone and a deploy script has one thing to read:
 
@@ -319,6 +319,22 @@ prompts:
 sessions:
   # Empty = default $FOXXYCODE_HOME/sessions. Supports ${FOXXYCODE_HOME} and ~ in path.
   dir: ""
+
+# Context compaction (Go: config.Compaction, internal/config/compaction.go).
+# Summarizes history older than the keep-recent boundary into one transcript row;
+# later LLM prompts replay only the summary plus the kept tail. Trigger manually
+# with the built-in /compact command (optional -m/--model <id> and -r/--reasoning <level>
+# for that one summary, then optional trailing summarizer instructions)
+# or automatically at threshold_percent of the model's context window
+# (models[].max_context_tokens, else the window the provider reports, else 128000).
+compaction:
+  enable: true             # master switch (manual command and automation)
+  auto_enable: true        # false disables only automatic compaction
+  threshold_percent: 80    # auto-compact trigger, 1..100, a percent of the context window
+  keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
+  model: ""                # models[].model for the summarizer; empty = session model
+  fallback_models: []      # tried in order when the summarizer above them fails; the session
+                           # model is the last resort whether or not it is listed
 
 # Optional long-term memory subagent (Go: config.MemoryConfig, internal/config/memory.go; logic in external/memory).
 # Implementation is always linked; enable at runtime with memory.enable.

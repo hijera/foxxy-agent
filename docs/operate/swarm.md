@@ -71,7 +71,7 @@ swarm:
       token: "${NODE_OWN_TOKEN}"           # what the relay presents when it proxies
 ```
 
-`swarm.join` is honoured by every `foxxycode serve` process, whether or not it runs a relay of its
+`swarm.join` is honoured by `foxxycode serve` and `foxxycode http` in builds with the `swarm` tag, whether or not the process runs a relay of its
 own. That symmetry is how relays chain.
 
 Set `swarm.join[].token` explicitly when possible; a credential dedicated to the parent relay is

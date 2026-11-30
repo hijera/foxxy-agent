@@ -132,6 +132,9 @@ type Server struct {
 	// feeds session_settings frames to the events stream, so a model switched
 	// in a console or an editor is mirrored by every browser tab.
 	removeSettingsObserver func()
+	// removeGoalObserver detaches the session goal observer that feeds
+	// session_goal frames to the events stream.
+	removeGoalObserver func()
 
 	codexAuthIssuer string
 	// codexAuthMu guards both browser-login attempt maps; the attempts share
@@ -159,6 +162,9 @@ func (s *Server) Drain() {
 	}
 	if s.removeQueueObserver != nil {
 		s.removeQueueObserver()
+	}
+	if s.removeGoalObserver != nil {
+		s.removeGoalObserver()
 	}
 	if s.removeSettingsObserver != nil {
 		s.removeSettingsObserver()
@@ -226,6 +232,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		// may be reading the stream of the turn that is running.
 		s.removeQueueObserver = mgr.AddMessageQueueObserver(s.publishMessageQueueEvent)
 		s.removeSettingsObserver = mgr.AddSessionSettingsObserver(s.publishSessionSettingsEvent)
+		s.removeGoalObserver = mgr.AddSessionGoalObserver(s.publishSessionGoalEvent)
 		// The manager is the one place every reload path passes through - the
 		// settings screen, the agent's config_commit tool, the console - so
 		// following it is how the handlers see an edit no matter who made it.
@@ -761,16 +768,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		meta := metadataResponse(s.activeCfg(), effectiveYAMLModel(s.activeCfg(), st))
-		if promptRes != nil && promptRes.StopReason != "" {
-			// Remote clients (internal/remote) recover the ACP stop reason
-			// from here; [DONE] alone cannot carry it.
-			meta["stop_reason"] = string(promptRes.StopReason)
-		}
-		if promptRes != nil && promptRes.StopNotice != "" {
-			// Why the turn stopped before its answer, for a caller that reads
-			// the metadata rather than the streamed text.
-			meta["stop_notice"] = promptRes.StopNotice
-		}
+		addPromptStopMetadata(meta, promptRes)
 		// Unconditional: for a relay sender this terminates the watched stream and writes
 		// nothing to w, so the JSON body below is unchanged.
 		_ = bridge.FinishStreamWithMetadata(meta)
@@ -1126,9 +1124,11 @@ func parseOpenAITools(rawTools json.RawMessage) ([]llm.ToolDefinition, error) {
 		if len(t.Function.Parameters) > maxClientToolSchemaBytes {
 			return nil, fmt.Errorf("tool %q: parameters exceed %d bytes", name, maxClientToolSchemaBytes)
 		}
-		var schema interface{}
-		if len(bytes.TrimSpace(t.Function.Parameters)) > 0 {
-			if err := json.Unmarshal(t.Function.Parameters, &schema); err != nil {
+		// A function's parameters are a JSON Schema object; anything else is
+		// refused rather than decoded into an arbitrary value.
+		var schema map[string]interface{}
+		if params := bytes.TrimSpace(t.Function.Parameters); len(params) > 0 && !bytes.Equal(params, []byte("null")) {
+			if err := json.Unmarshal(params, &schema); err != nil {
 				return nil, fmt.Errorf("tool %q: invalid parameters: %w", name, err)
 			}
 		}
@@ -1384,14 +1384,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		meta := metadataResponse(s.activeCfg(), effectiveYAMLModel(s.activeCfg(), st))
-		if promptRes != nil && promptRes.StopReason != "" {
-			// Remote clients (internal/remote) recover the ACP stop reason
-			// from here; [DONE] alone cannot carry it.
-			meta["stop_reason"] = string(promptRes.StopReason)
-		}
-		if promptRes != nil && promptRes.StopNotice != "" {
-			meta["stop_notice"] = promptRes.StopNotice
-		}
+		addPromptStopMetadata(meta, promptRes)
 		if promptRes != nil && promptRes.SettingsNotice != "" {
 			// The input was only settings commands: no turn ran, the text of
 			// the answer is their notice, and nothing of it is in the history
