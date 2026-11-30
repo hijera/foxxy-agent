@@ -272,7 +272,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 	if hook := m.testHooks.beforeSubagentPublish; hook != nil {
 		hook(state)
 	}
-	m.mu.Lock()
+	m.lockAfterSessionClose(id, &m.mu)
 	var displaced *State
 	if occupant, occupied := m.sessions[id]; occupied {
 		switch {

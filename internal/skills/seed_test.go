@@ -8,14 +8,18 @@ package skills_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 )
 
@@ -297,8 +301,22 @@ func TestDeliveryRecoversAnInterruptedReplacement(t *testing.T) {
 	managed := cfg.Skills.ManagedDir(cfg.Paths.Home)
 
 	// What a kill mid-swap leaves: the skill renamed to a pid-tagged backup.
+	// The pid decides whether recovery believes the owner is gone: it skips a
+	// backup whose pid names a live process, so a hardcoded pid gambled on the
+	// machine - on a freshly booted Windows runner a small pid named a live
+	// system process, recovery skipped the backup and the delivery read the
+	// gap as a deletion (the failure the Windows CI job caught). Run a process
+	// to death and use its pid: genuinely allocated once, then gone.
+	dead := exec.Command(os.Args[0], "-test.run=^$")
+	if err := dead.Run(); err != nil {
+		t.Fatalf("run a helper process to death: %v", err)
+	}
+	if platform.ProcessAlive(dead.Process.Pid, time.Time{}) {
+		t.Fatalf("helper pid %d still reads as alive; recovery would read the backup as owned", dead.Process.Pid)
+	}
 	live := filepath.Join(managed, "rpa-feat")
-	if err := os.Rename(live, filepath.Join(managed, ".bak-rpa-feat-4242")); err != nil {
+	backup := fmt.Sprintf(".bak-rpa-feat-%d", dead.Process.Pid)
+	if err := os.Rename(live, filepath.Join(managed, backup)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -308,7 +326,7 @@ func TestDeliveryRecoversAnInterruptedReplacement(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(live, "SKILL.md")); err != nil {
 		t.Fatalf("the interrupted replacement was not recovered: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(managed, ".bak-rpa-feat-4242")); err == nil {
+	if _, err := os.Stat(filepath.Join(managed, backup)); err == nil {
 		t.Fatal("the backup was left behind after recovery")
 	}
 }

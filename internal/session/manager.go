@@ -81,8 +81,9 @@ type Manager struct {
 	// loadFlights deduplicates concurrent loads of the same session id (manager_load_flight.go).
 	loadFlights sync.Map // sessionID -> *loadFlight
 
-	sessions map[string]*State
-	mu       sync.RWMutex
+	sessions        map[string]*State
+	closingSessions map[string]chan struct{} // guarded by mu
+	mu              sync.RWMutex
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -720,10 +721,7 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		}
 	}
 
-	m.mu.RLock()
-	_, occupied := m.sessions[id]
-	m.mu.RUnlock()
-	if occupied {
+	if m.getSession(id) != nil {
 		return nil, fmt.Errorf("session/new: session id already active: %s", id)
 	}
 
@@ -777,7 +775,7 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 	}
 
 	m.attachGoalNotifier(state)
-	m.mu.Lock()
+	m.lockAfterSessionClose(id, &m.mu)
 	prev := m.sessions[id]
 	m.sessions[id] = state
 	m.mu.Unlock()
@@ -1032,24 +1030,38 @@ func (m *Manager) EnsureHTTPSession(ctx context.Context, sessionID string, defau
 	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, true)
 }
 
-// ForgetLiveSession disconnects MCP clients for the id and removes it from the
-// active map (does not touch disk). What the session keeps in process memory
-// only is set aside for the next load of the same id, unless the session is
-// being deleted.
-// The store's remembered copy of the history it last wrote for the session goes with it, outside
-// the manager lock: that drop waits for a save of the same file already in flight.
+// ForgetLiveSession removes the live state and closes its browser and MCP clients.
+// The next load of this id waits for cleanup and recovers its process-only settings
+// unless the session is being deleted. Other sessions can continue during cleanup.
 func (m *Manager) ForgetLiveSession(sessionID string) {
 	m.mu.Lock()
 	st := m.sessions[sessionID]
 	m.keepProcessSettings(sessionID, st)
-	if st != nil {
-		st.CloseAll()
-		delete(m.sessions, sessionID)
+	if st == nil {
+		done := m.closingSessions[sessionID]
+		m.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		return
 	}
+	done := make(chan struct{})
+	if m.closingSessions == nil {
+		m.closingSessions = make(map[string]chan struct{})
+	}
+	m.closingSessions[sessionID] = done
+	delete(m.sessions, sessionID)
 	m.mu.Unlock()
-	if st != nil && m.store != nil {
+
+	st.CloseAll()
+	if m.store != nil {
 		m.store.ForgetPersistedMessages(st.GetPersistedSessionDir())
 	}
+
+	m.mu.Lock()
+	delete(m.closingSessions, sessionID)
+	close(done)
+	m.mu.Unlock()
 }
 
 // keepProcessSettings sets aside the process-memory settings of an ordinary
@@ -1985,9 +1997,21 @@ func (m *Manager) HandleSessionCancel(params acp.SessionCancelParams) {
 	m.log.Info("session cancelled", "id", params.SessionID)
 }
 
-// getSession returns the in-memory state for id, or nil.
+// lockAfterSessionClose acquires the given read or write lock on m.mu. While
+// resources such as the browser profile are being released, only callers for
+// the same id wait.
+func (m *Manager) lockAfterSessionClose(id string, lock sync.Locker) {
+	lock.Lock()
+	for done := m.closingSessions[id]; done != nil; done = m.closingSessions[id] {
+		lock.Unlock()
+		<-done
+		lock.Lock()
+	}
+}
+
+// getSession returns the in-memory state for id, or nil after any cleanup.
 func (m *Manager) getSession(id string) *State {
-	m.mu.RLock()
+	m.lockAfterSessionClose(id, m.mu.RLocker())
 	defer m.mu.RUnlock()
 	return m.sessions[id]
 }
@@ -1998,7 +2022,7 @@ func (m *Manager) getSession(id string) *State {
 // would both write to the same bundle, and the one holding an older snapshot
 // rewrites history the other is still producing.
 func (m *Manager) registerSession(id string, st *State) (winner *State, registered bool) {
-	m.mu.Lock()
+	m.lockAfterSessionClose(id, &m.mu)
 	defer m.mu.Unlock()
 	if existing, ok := m.sessions[id]; ok {
 		return existing, false

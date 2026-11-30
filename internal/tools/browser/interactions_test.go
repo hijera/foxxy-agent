@@ -152,33 +152,40 @@ func TestPressKeySubmitsAndWaitForSeesLateContent(t *testing.T) {
 }
 
 func TestWaitForHonorsCancellation(t *testing.T) {
-	for _, argsJSON := range []string{
-		`{"seconds":1}`,
-		`{"text":"never appears","seconds":1}`,
+	for _, tc := range []struct {
+		name, args string
+	}{
+		{"sleep", `{"seconds":3}`},
+		{"poll", `{"text":"never appears","seconds":3}`},
 	} {
-		m := newTestManager(t)
-		env := testEnv(t, "wait-cancel")
-		ctx, cancel := context.WithCancel(context.Background())
-		// Cancel while the wait is already running: cancelling before the call
-		// only exercises the cheap early return, and a wait that stopped
-		// listening to ctx mid-flight would stay green.
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			cancel()
-		}()
-		started := time.Now()
-		res, err := m.executeWaitFor(ctx, argsJSON, env)
-		cancel()
-		m.closeSession("wait-cancel")
-		if err != nil {
-			t.Fatalf("wait_for cancellation: %v", err)
-		}
-		if !strings.Contains(res, context.Canceled.Error()) {
-			t.Errorf("wait_for after cancellation = %q, want context cancellation", res)
-		}
-		if elapsed := time.Since(started); elapsed > 900*time.Millisecond {
-			t.Errorf("cancelled wait_for took %v", elapsed)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestManager(t)
+			env := testEnv(t, "wait-cancel")
+			t.Cleanup(func() { m.closeSession(env.SessionID) })
+			// Start Chrome before timing the wait. Startup and profile cleanup
+			// can take longer than the cancellation budget on a loaded runner.
+			if _, err := m.open(env); err != nil {
+				t.Fatalf("open browser: %v", err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			started := time.Now()
+			// Cancel in flight so a wait that only checks ctx at entry fails.
+			timer := time.AfterFunc(200*time.Millisecond, cancel)
+			defer timer.Stop()
+			res, err := m.executeWaitFor(ctx, tc.args, env)
+			elapsed := time.Since(started)
+			if err != nil {
+				t.Fatalf("wait_for cancellation: %v", err)
+			}
+			if !strings.Contains(res, context.Canceled.Error()) {
+				t.Errorf("wait_for after cancellation = %q, want context cancellation", res)
+			}
+			if elapsed > 2*time.Second {
+				t.Errorf("cancelled wait_for took %v", elapsed)
+			}
+		})
 	}
 }
 

@@ -18,6 +18,14 @@ The panel picks up configuration file edits without a restart. The editor backen
 **Directory drag and drop.**
 Dragging a directory into the panel no longer creates an unreadable file attachment or a misleading attachment warning. It inserts `@directory/` so the model receives the folder listing. Dragging a selection inserts all selected files and folders. Dragging plain text into the message field inserts the text normally.
 
+## 0.3.61 — 2026-11-29
+
+**Upstream port tracker.** `UPSTREAM_SYNC.md` now holds the current checkpoint, the steps for the next port, and the rules for preserving FoxxyCode's differences from upstream. Detailed port reports and test results are in `docs/plans/upstream-sync-history.md`.
+
+## 0.3.60 — 2026-11-29
+
+**Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it. Other sessions can continue during shutdown.
+
 ## 0.3.59 — 2026-11-29
 
 **Session goals.**
