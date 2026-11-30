@@ -1,7 +1,7 @@
 // Host → SPA bridge for the VS Code webview embed.
 //
 // IntelliJ's JCEF panel pushes file mentions into the composer by calling
-// `window.foxxycodeUi.insertFileMention(path)` through executeJavaScript. The
+// `window.foxxycodeUi.insertFileMentions(paths)` through executeJavaScript. The
 // VS Code extension has no such hook: its webview hosts the SPA in a
 // cross-origin <iframe>, so the only way in is `postMessage`. The webview
 // wrapper (editors/vscode/src/webview/panel.ts) forwards the extension's
@@ -17,7 +17,7 @@
 // can only put an @-mention into the composer, never run anything.
 
 import { isEditorEmbed } from "./embedShell";
-import { emitFileMention } from "./skills/fileMentionBus";
+import { emitFileMentions } from "./skills/fileMentionBus";
 
 export const INSERT_FILE_MENTION_MESSAGE_TYPE = "foxxycode:insertFileMention";
 
@@ -33,7 +33,10 @@ export function hostMentionPaths(data: unknown): string[] {
     return [];
   }
   const msg = data as { type?: unknown; paths?: unknown };
-  if (msg.type !== INSERT_FILE_MENTION_MESSAGE_TYPE || !Array.isArray(msg.paths)) {
+  if (
+    msg.type !== INSERT_FILE_MENTION_MESSAGE_TYPE ||
+    !Array.isArray(msg.paths)
+  ) {
     return [];
   }
   const out: string[] = [];
@@ -69,9 +72,7 @@ export function installEmbedHostBridge(): (() => void) | null {
     if (ev.source !== window.parent) {
       return;
     }
-    for (const rel of hostMentionPaths(ev.data)) {
-      emitFileMention(rel);
-    }
+    emitFileMentions(hostMentionPaths(ev.data));
   };
   window.addEventListener("message", onMessage);
   return () => window.removeEventListener("message", onMessage);

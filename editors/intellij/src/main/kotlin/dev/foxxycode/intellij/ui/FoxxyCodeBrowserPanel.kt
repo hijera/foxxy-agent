@@ -1,6 +1,6 @@
 package dev.foxxycode.intellij.ui
 
-import com.google.gson.JsonPrimitive
+import com.google.gson.JsonArray
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.dnd.DnDDropHandler
@@ -472,7 +472,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 pendingMentions.addAll(paths)
                 return@invokeLater
             }
-            paths.forEach { insertFileMention(it) }
+            insertFileMentions(paths)
         }
     }
 
@@ -481,22 +481,31 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         val queued = pendingMentions.toList()
         pendingMentions.clear()
         LOG.info("FoxxyCode mention: flushing ${queued.size} queued path(s)")
-        queued.forEach { insertFileMention(it) }
+        insertFileMentions(queued)
     }
 
-    /** Pushes a workspace-relative path into the SPA composer as an `@`-mention. */
-    private fun insertFileMention(relPath: String) {
-        LOG.info("FoxxyCode mention: pushing to composer: $relPath")
+    /** Pushes workspace-relative paths to the composer as one selection. */
+    private fun insertFileMentions(paths: List<String>) {
+        LOG.info("FoxxyCode mention: pushing to composer: $paths")
         val b = browser ?: return
-        val json = JsonPrimitive(relPath).toString()
+        val json = JsonArray().apply { paths.forEach { add(it) } }.toString()
         val js = """
             (function () {
               var remaining = 100;
               function insert() {
                 try {
-                  if (window.foxxycodeUi && window.foxxycodeUi.insertFileMention && document.getElementById('composer')) {
-                    window.foxxycodeUi.insertFileMention($json);
-                  } else if (remaining-- > 0) {
+                  var ui = window.foxxycodeUi;
+                  if (ui && document.getElementById('composer')) {
+                    if (ui.insertFileMentions) {
+                      ui.insertFileMentions($json);
+                      return;
+                    }
+                    if (ui.insertFileMention) {
+                      $json.forEach(function (path) { ui.insertFileMention(path); });
+                      return;
+                    }
+                  }
+                  if (remaining-- > 0) {
                     window.setTimeout(insert, 50);
                   }
                 } catch (e) {}

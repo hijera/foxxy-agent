@@ -259,7 +259,7 @@ What the two ids share and where they differ:
 | Flat composer chrome (above) | yes | yes |
 | Hide the folder chip, reopen the last project session, History scoped to the project, Enter sends on narrow panels (`isEditorEmbed()`) | yes | yes |
 | File and directory drops resolved by the host (`hostResolvesFileDrops()`) | yes — CEF hands the plugin absolute paths; directories become `@path/` | no — the page reads `CodeFiles` or the URI list and calls `/foxxycode/workspace/relativize` itself |
-| Host → SPA `@`-mention channel | `window.foxxycodeUi.insertFileMention` via `executeJavaScript` | `postMessage` `{ type: "foxxycode:insertFileMention", paths }` from the parent frame (`embedHostBridge.ts`) |
+| Host → SPA `@`-mention channel | `window.foxxycodeUi.insertFileMentions(paths)` via `executeJavaScript`, with `insertFileMention(path)` for older binaries | `postMessage` `{ type: "foxxycode:insertFileMention", paths }` from the parent frame (`embedHostBridge.ts`) |
 | Visual effects (infinite animations, frosted glass) default | off (`data-effects="reduced"`) | on (`data-effects="full"`) |
 
 #### Reduced effects in the JCEF panel

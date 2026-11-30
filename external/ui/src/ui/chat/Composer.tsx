@@ -49,7 +49,7 @@ import {
   VS_CODE_FILES,
   VS_CODE_URI_LIST,
 } from "../skills/parseDroppedPaths";
-import { subscribeFileMention } from "../skills/fileMentionBus";
+import { subscribeFileMentions } from "../skills/fileMentionBus";
 import {
   draftExtendsFailedSlashPrefix,
   inMarkdownFenceBeforeCaret,
@@ -2149,10 +2149,9 @@ export function Composer(props: {
     [props.onChange, props.value],
   );
 
-  // IntelliJ pushes an already-relative path via window.foxxycodeUi.insertFileMention
-  // → the file-mention bus.
+  // Editor hosts send already-relative paths through the file-mention bus.
   useEffect(
-    () => subscribeFileMention((rel) => insertFileMentions([rel])),
+    () => subscribeFileMentions(insertFileMentions),
     [insertFileMentions],
   );
 

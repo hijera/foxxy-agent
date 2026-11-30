@@ -5,7 +5,7 @@ import {
   INSERT_FILE_MENTION_MESSAGE_TYPE,
   MAX_HOST_MENTION_PATHS,
 } from "./embedHostBridge";
-import { subscribeFileMention } from "./skills/fileMentionBus";
+import { subscribeFileMentions } from "./skills/fileMentionBus";
 
 const realParent = window.parent;
 let uninstall: (() => void) | null = null;
@@ -14,13 +14,16 @@ let unsubscribe: (() => void) | null = null;
 /** Replaces window.parent with a distinct object so `ev.source` can be compared against it. */
 function fakeParent(): Window {
   const parent = { postMessage: () => {} } as unknown as Window;
-  Object.defineProperty(window, "parent", { value: parent, configurable: true });
+  Object.defineProperty(window, "parent", {
+    value: parent,
+    configurable: true,
+  });
   return parent;
 }
 
-function received(): string[] {
-  const got: string[] = [];
-  unsubscribe = subscribeFileMention((p) => got.push(p));
+function received(): (readonly string[])[] {
+  const got: (readonly string[])[] = [];
+  unsubscribe = subscribeFileMentions((paths) => got.push(paths));
   return got;
 }
 
@@ -40,7 +43,10 @@ afterEach(() => {
   uninstall = null;
   unsubscribe?.();
   unsubscribe = null;
-  Object.defineProperty(window, "parent", { value: realParent, configurable: true });
+  Object.defineProperty(window, "parent", {
+    value: realParent,
+    configurable: true,
+  });
 });
 
 test("forwards paths from the parent frame to the file-mention bus, in order", () => {
@@ -51,8 +57,11 @@ test("forwards paths from the parent frame to the file-mention bus, in order", (
   uninstall = installEmbedHostBridge();
   expect(uninstall).not.toBeNull();
 
-  post(parent, { type: INSERT_FILE_MENTION_MESSAGE_TYPE, paths: ["src/a.ts", "README.md"] });
-  expect(got).toEqual(["src/a.ts", "README.md"]);
+  post(parent, {
+    type: INSERT_FILE_MENTION_MESSAGE_TYPE,
+    paths: ["src/a.ts", "README.md"],
+  });
+  expect(got).toEqual([["src/a.ts", "README.md"]]);
 });
 
 test("ignores messages that do not come from the parent frame", () => {
@@ -85,12 +94,18 @@ test("is a no-op outside an editor embed and when the SPA is top-level", () => {
   expect(installEmbedHostBridge()).toBeNull();
 
   document.documentElement.dataset.embed = "intellij";
-  Object.defineProperty(window, "parent", { value: window, configurable: true });
+  Object.defineProperty(window, "parent", {
+    value: window,
+    configurable: true,
+  });
   expect(installEmbedHostBridge()).toBeNull();
 });
 
 test("hostMentionPaths trims, drops non-strings and blanks, and caps the batch", () => {
-  const many = Array.from({ length: MAX_HOST_MENTION_PATHS + 5 }, (_, i) => `f${i}.ts`);
+  const many = Array.from(
+    { length: MAX_HOST_MENTION_PATHS + 5 },
+    (_, i) => `f${i}.ts`,
+  );
   expect(
     hostMentionPaths({
       type: INSERT_FILE_MENTION_MESSAGE_TYPE,
