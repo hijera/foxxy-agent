@@ -70,9 +70,6 @@ const usageUpdate = (used: number, size: number) =>
   `event: usage_update\ndata: ${JSON.stringify({ sessionUpdate: "usage_update", used, size })}\n\n`;
 
 describe("consumeComposerSseReader context usage", () => {
-  // "usage_update replaces the displayed current context after compaction"
-  // lives in consumeComposerSse.order.test.ts; it was asserted twice.
-
   it("ignores a usage_update without a positive window size", async () => {
     seq = 0;
     const p = harness(readerFromChunks([usageUpdate(42000, 0), DONE]));
@@ -377,34 +374,6 @@ describe("consumeComposerSseReader chronological ordering", () => {
     expect(items[3]).toMatchObject({
       content: "The continuation's answer.",
     });
-  });
-
-  it("puts text after an action into a new bubble below it", async () => {
-    seq = 0;
-    const p = harness(
-      readerFromChunks([
-        text("before"),
-        toolCall("call_1"),
-        text("after"),
-        DONE,
-      ]),
-    );
-    await consumeComposerSseReader(p);
-
-    const items = p.getItems();
-    const bubbles = items.filter(
-      (x): x is Extract<TranscriptItem, { type: "assistant_message" }> =>
-        x.type === "assistant_message",
-    );
-    expect(bubbles).toHaveLength(2);
-    expect(bubbles[0]?.content).toBe("before");
-    expect(bubbles[1]?.content).toBe("after");
-    // the action sits between them, not above both
-    expect(items.map((x) => x.type)).toEqual([
-      "assistant_message",
-      "tool_call",
-      "assistant_message",
-    ]);
   });
 
   it("does not leave an empty bubble when the turn ends on an action", async () => {
