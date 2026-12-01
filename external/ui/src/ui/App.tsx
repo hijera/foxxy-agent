@@ -1733,8 +1733,16 @@ export function App() {
   // yet, per session. While one is in flight, no settings snapshot may move the
   // Mode back over the pick: the chip already holds the pick, and the write's
   // answer settles through applySessionSettings the version every slower read
-  // is compared against.
+  // is compared against. A snapshot held back this way is not lost: its mode
+  // is remembered below and replayed when the write settles.
   const modeWritesInFlightRef = useRef(new Map<string, number>());
+  // The newest Mode a settings snapshot carried while a write was in flight,
+  // per session. Replayed when the last write settles, so the write's own
+  // answer and a change the server settled after the pick both land - a
+  // suppressed update must not be version-consumed into silence.
+  const modeSuppressedRef = useRef(
+    new Map<string, { mode: string; version: number }>(),
+  );
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -3464,9 +3472,14 @@ export function App() {
       }),
     );
     // The session profile is stored server-side, so a reopened chat comes back
-    // in the mode it was left in instead of dropping to agent.
+    // in the mode it was left in instead of dropping to agent. A Mode pick of
+    // this tab is still being written: its pick is the newest truth, and the
+    // stashed read predates it (applySessionSettings holds the same line).
     const storedMode = openSessionSelection.mode.trim();
-    if ((PROFILE_MODES as readonly string[]).includes(storedMode)) {
+    if (
+      (PROFILE_MODES as readonly string[]).includes(storedMode) &&
+      !modeWritesInFlightRef.current.get(openSessionSelection.sid.trim())
+    ) {
       setMode(storedMode);
     }
   }, [openSessionSelection, llmModelIds, modelInfos]);
@@ -7047,10 +7060,21 @@ export function App() {
     setSettingsOverrides(snap.overrides);
     // A Mode pick of this tab is being written to the session right now: that
     // pick is the newest truth, and a snapshot that raced with the write would
-    // silently undo it (the chip already holds the pick; the write's answer
-    // settles the version a slower read is compared against).
-    if (snap.mode && !modeWritesInFlightRef.current.get(snap.sessionId)) {
-      setMode(snap.mode);
+    // silently undo it. The snapshot is not lost though: the newest mode held
+    // back is replayed when the write settles (onModeChange), so the write's
+    // own answer and a change the server settled after the pick both land.
+    if (snap.mode) {
+      if (modeWritesInFlightRef.current.get(snap.sessionId)) {
+        const held = modeSuppressedRef.current.get(snap.sessionId);
+        if (!held || snap.version > held.version) {
+          modeSuppressedRef.current.set(snap.sessionId, {
+            mode: snap.mode,
+            version: snap.version,
+          });
+        }
+      } else {
+        setMode(snap.mode);
+      }
     }
     if (snap.model && llmModelIds.includes(snap.model)) {
       setLlmModel(snap.model);
@@ -7237,15 +7261,27 @@ export function App() {
       }
       // Through patchSessionSettings like every other pick: the write's answer
       // mirrors the snapshot and bumps the settings version, so a read that is
-      // slower than the write cannot put the old mode back. Until the answer
-      // lands, modeWritesInFlightRef holds the chip still over any snapshot
-      // the write raced with; a lost write keeps the pick applied locally.
+      // slower than the write cannot put the old mode back. Until the write
+      // settles, modeWritesInFlightRef holds the chip still over the snapshots
+      // it raced with; a lost write keeps the pick applied locally.
       const inflight = modeWritesInFlightRef.current;
       inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
       void patchSessionSettings(sid, { mode: m }).finally(() => {
         const left = modeWritesInFlightRef.current.get(sid) ?? 0;
         if (left <= 1) {
           modeWritesInFlightRef.current.delete(sid);
+          // The write has settled. Whatever the snapshots held back meanwhile
+          // carried is the newest truth now - usually the answer itself, but a
+          // change the server settled after the pick outranks it and must not
+          // be left version-consumed and unshown.
+          const held = modeSuppressedRef.current.get(sid);
+          modeSuppressedRef.current.delete(sid);
+          if (
+            held &&
+            (PROFILE_MODES as readonly string[]).includes(held.mode)
+          ) {
+            setMode(held.mode);
+          }
         } else {
           modeWritesInFlightRef.current.set(sid, left - 1);
         }

@@ -1,5 +1,12 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
@@ -38,20 +45,26 @@ const json = (body: unknown, status = 200) =>
   });
 
 /**
- * The settings snapshot a read or a write's answer carries. Built per call, so
- * a response held back keeps the state of its request time - a read that raced
- * with a write served from before it.
+ * The settings snapshot a read or a write's answer carries. Built per call,
+ * so a response held back keeps the state of its request time - a read that
+ * raced with a write served from before it. Every snapshot the server builds
+ * carries a fresh version (the build counter of `settingsSnapshot`), so a
+ * later request always answers with a higher one.
  */
-const settingsSnap = (sid: string) => ({
-  sessionId: sid,
-  version: settingsVersions[sid] ?? 1,
-  model: MODEL,
-  reasoning: storedReasoning[sid] ?? "high",
-  mode: storedModes[sid] ?? "agent",
-  permissionMode: "ask",
-  configuredPermissionMode: "ask",
-  overrides: [],
-});
+const settingsSnap = (sid: string) => {
+  const version = (settingsVersions[sid] ?? 0) + 1;
+  settingsVersions[sid] = version;
+  return {
+    sessionId: sid,
+    version,
+    model: MODEL,
+    reasoning: storedReasoning[sid] ?? "high",
+    mode: storedModes[sid] ?? "agent",
+    permissionMode: "ask",
+    configuredPermissionMode: "ask",
+    overrides: [],
+  };
+};
 
 function emptyStream() {
   return new Response(
@@ -77,112 +90,133 @@ function eventsStream() {
 let releaseModels: (() => void) | null = null;
 let holdModels = false;
 
-const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-  const path = String(input);
-  if (path === "/foxxycode/events") return eventsStream();
-  if (path === "/v1/responses") {
-    const sid = new Headers(init?.headers).get("X-FoxxyCode-Session-ID") ?? "";
-    if (!heldTurnSids.has(sid)) return emptyStream();
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start: (c) => {
-          openTurns.set(sid, c);
-        },
-      }),
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
-  }
-  if (path === "/v1/models") {
-    const answer = () =>
-      json({
-        data: [
-          { id: "agent", owned_by: "foxxycode", max_context_tokens: 128000 },
-          {
-            id: MODEL,
-            owned_by: "rpa",
-            max_context_tokens: 128000,
-            reasoning_levels: ["low", "medium", "high"],
+const fetchMock = vi.fn(
+  async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path === "/foxxycode/events") return eventsStream();
+    if (path === "/v1/responses") {
+      const sid =
+        new Headers(init?.headers).get("X-FoxxyCode-Session-ID") ?? "";
+      if (!heldTurnSids.has(sid)) return emptyStream();
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start: (c) => {
+            openTurns.set(sid, c);
           },
-        ],
-      });
-    if (holdModels) {
-      holdModels = false;
-      return new Promise<Response>((resolve) => {
-        releaseModels = () => resolve(answer());
-      });
+        }),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
     }
-    return answer();
-  }
-  if (path.startsWith("/foxxycode/sessions?")) {
-    return json({
-      sessions: [SESS, PLAN, CHAT].map((id) => ({ id, title: id })),
-    });
-  }
-  const match = path.match(/^\/foxxycode\/sessions\/([^/]+)(.*)$/);
-  if (match) {
-    const sid = decodeURIComponent(match[1]!);
-    const suffix = match[2]!.split("?")[0];
-    if (suffix === "/messages") {
-      // The profile the session was left at on the server: the values a read
-      // would put back over whatever the reader picks in between. The response
-      // body is built now, so a held read keeps serving its request time.
-      const response = json({
-        model: MODEL,
-        selectedModelId: MODEL,
-        mode: storedModes[sid] ?? "agent",
-        selectedReasoning: "high",
-        settings: settingsSnap(sid),
-        messages: [{ role: "user", content: `prompt in ${sid}` }],
-      });
-      // Only the settings-only read of the shadow open path is held: a
-      // transcript page must still paint while it is.
-      if (holdRead && match[2] === "/messages?limit=1") {
-        holdRead = false;
+    if (path === "/v1/models") {
+      const answer = () =>
+        json({
+          data: [
+            { id: "agent", owned_by: "foxxycode", max_context_tokens: 128000 },
+            {
+              id: MODEL,
+              owned_by: "rpa",
+              max_context_tokens: 128000,
+              reasoning_levels: ["low", "medium", "high"],
+            },
+          ],
+        });
+      if (holdModels) {
+        holdModels = false;
         return new Promise<Response>((resolve) => {
-          releaseRead = () => resolve(response);
+          releaseModels = () => resolve(answer());
         });
       }
-      return response;
+      return answer();
     }
-    if (suffix === "/composer-stream") return emptyStream();
-    if (suffix === "/tool-calls") return json({ toolCalls: [] });
-    if (suffix === "/rewind")
+    if (path.startsWith("/foxxycode/sessions?")) {
       return json({
-        object: "foxxycode.session_rewound",
-        sessionId: sid,
-        messagesRev: 1,
+        sessions: [SESS, PLAN, CHAT].map((id) => ({ id, title: id })),
       });
-    if (suffix === "/stats") return json({ stats: {} });
-    if (suffix === "/background-tasks") return json({ data: [], running: 0 });
-    if (suffix === "/activity")
-      return json({ sessionId: sid, turnActive: openTurns.has(sid) });
-    if (!suffix && init?.method === "PATCH") {
-      const body = JSON.parse(String(init.body)) as {
-        mode?: string;
-        selectedReasoning?: string;
-      };
-      if (body.mode) storedModes[sid] = body.mode;
-      if (body.selectedReasoning) storedReasoning[sid] = body.selectedReasoning;
-      settingsVersions[sid] = (settingsVersions[sid] ?? 1) + 1;
-      // The answer is the settings snapshot of the PATCH route: it carries the
-      // picked value and the new version the next read is compared against.
-      const response = json({ settings: settingsSnap(sid) });
-      if (holdPatch) {
-        holdPatch = false;
-        return new Promise<Response>((resolve) => {
-          releasePatch = () => resolve(response);
-        });
-      }
-      return response;
     }
-    if (!suffix) return json({});
-  }
-  if (path === "/foxxycode/config") return json({});
-  if (path.startsWith("/foxxycode/slash-commands")) return json({ items: [] });
-  if (path === "/foxxycode/workspace/context")
-    return json({ cwd: "/workspace", is_git_repo: false });
-  return json({}, 404);
-});
+    const match = path.match(/^\/foxxycode\/sessions\/([^/]+)(.*)$/);
+    if (match) {
+      const sid = decodeURIComponent(match[1]!);
+      const suffix = match[2]!.split("?")[0];
+      if (suffix === "/messages") {
+        // The profile the session was left at on the server: the values a read
+        // would put back over whatever the reader picks in between. The response
+        // body is built now, so a held read keeps serving its request time.
+        const response = json({
+          model: MODEL,
+          selectedModelId: MODEL,
+          mode: storedModes[sid] ?? "agent",
+          selectedReasoning: "high",
+          settings: settingsSnap(sid),
+          messages: [{ role: "user", content: `prompt in ${sid}` }],
+        });
+        // Only the settings-only read of the shadow open path is held: a
+        // transcript page must still paint while it is.
+        if (holdRead && match[2] === "/messages?limit=1") {
+          holdRead = false;
+          return new Promise<Response>((resolve) => {
+            releaseRead = () => resolve(response);
+          });
+        }
+        return response;
+      }
+      if (suffix === "/composer-stream") return emptyStream();
+      if (suffix === "/tool-calls") return json({ toolCalls: [] });
+      if (suffix === "/rewind")
+        return json({
+          object: "foxxycode.session_rewound",
+          sessionId: sid,
+          messagesRev: 1,
+        });
+      if (suffix === "/stats") return json({ stats: {} });
+      if (suffix === "/background-tasks") return json({ data: [], running: 0 });
+      if (suffix === "/activity")
+        return json({ sessionId: sid, turnActive: openTurns.has(sid) });
+      if (!suffix && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body)) as {
+          mode?: string;
+          selectedModelId?: string;
+          selectedReasoning?: string;
+          markActivityRead?: boolean;
+        };
+        // markActivityRead advances an activity cursor only: no settings
+        // change, no snapshot, no version.
+        if (
+          body.markActivityRead &&
+          body.mode === undefined &&
+          body.selectedModelId === undefined &&
+          body.selectedReasoning === undefined
+        ) {
+          return json({ object: "foxxycode.session_patched", id: sid });
+        }
+        // A held write is held whole: the server has not processed it yet, so
+        // a read served meanwhile still answers with the state of before it.
+        const apply = () => {
+          if (body.mode) storedModes[sid] = body.mode;
+          if (body.selectedReasoning)
+            storedReasoning[sid] = body.selectedReasoning;
+          // The answer is the settings snapshot of the PATCH route: it
+          // carries the picked value and the version the next read is
+          // compared against.
+          return json({ settings: settingsSnap(sid) });
+        };
+        if (holdPatch) {
+          holdPatch = false;
+          return new Promise<Response>((resolve) => {
+            releasePatch = () => resolve(apply());
+          });
+        }
+        return apply();
+      }
+      if (!suffix) return json({});
+    }
+    if (path === "/foxxycode/config") return json({});
+    if (path.startsWith("/foxxycode/slash-commands"))
+      return json({ items: [] });
+    if (path === "/foxxycode/workspace/context")
+      return json({ cwd: "/workspace", is_git_repo: false });
+    return json({}, 404);
+  },
+);
 
 beforeEach(() => {
   eventsController = null;
@@ -388,4 +422,90 @@ test("a read served before the mode write is dropped once the write lands", asyn
   });
   await settle();
   expect(modeChip()).toHaveTextContent("Plan");
+});
+
+test("a quick Back restores the stored mode when the detour's reads never land", async () => {
+  await mountSession(PLAN);
+  await startHeldTurn(PLAN, "plan in parallel");
+  await navigate(SESS);
+  await waitFor(() => expect(modeChip()).toHaveTextContent("Agent"));
+
+  // The detour repaints the chip with a pick of its own while its settings
+  // read is still held: nothing of the detour has landed yet.
+  holdRead = true;
+  holdPatch = true;
+  await goTo(`/#/s/${PLAN}`);
+  await pickMode("Documentation");
+
+  // Back before the detour's read or write. The returning read carries the
+  // version the gate saw before the detour and must restore the stored mode
+  // anyway - the detour left no newer truth behind.
+  await goTo(`/#/s/${SESS}`);
+  await waitFor(() => expect(modeChip()).toHaveTextContent("Agent"));
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Agent");
+});
+
+test("a pick still in flight survives leaving and reopening its session", async () => {
+  await mountSession(CHAT);
+  await startHeldTurn(CHAT, "chat in parallel");
+
+  // The pick is on its way to the session and the server has not processed
+  // it: a read served meanwhile still carries the mode of before it.
+  holdPatch = true;
+  await pickMode("Documentation");
+  await navigate(PLAN);
+  expect(modeChip()).toHaveTextContent("Plan");
+
+  // Back before the write lands. The returning read is served from before it,
+  // and the switching reset dropped the pick's touched marker: the read's old
+  // mode must not stick on the chip over the pick.
+  await goTo(`/#/s/${CHAT}`);
+  await settle();
+  expect(modeChip()).not.toHaveTextContent("Ask");
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Documentation");
+});
+
+test("a settings snapshot newer than the mode write lands when it settles", async () => {
+  await mountSession(CHAT);
+  holdPatch = true;
+  await pickMode("Plan");
+
+  // Another surface (a console, another tab) publishes the session's settings
+  // with a newer version and a different mode while the write is in flight:
+  // the pick holds the chip until the write settles, and the newer snapshot is
+  // not lost - it is what the chip settles on.
+  const newer = {
+    ...settingsSnap(CHAT),
+    mode: "agent",
+    version: (settingsVersions[CHAT] ?? 0) + 100,
+  };
+  await act(async () => {
+    eventsController?.enqueue(
+      new TextEncoder().encode(
+        `event: session_settings\ndata: ${JSON.stringify({ sessionId: CHAT, settings: newer })}\n\n`,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Plan");
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Agent");
 });
