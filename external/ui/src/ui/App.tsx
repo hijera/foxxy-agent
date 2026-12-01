@@ -54,6 +54,9 @@ import { subscribeSharedServerEvents } from "./chat/sharedServerEvents";
 import {
   isNewerSettings,
   parseSessionSettings,
+  SelectionGuard,
+  type SelectionField,
+  type SelectionRow,
   type SessionSettings,
   type SessionSettingsEvent,
   type TurnOverride,
@@ -1729,20 +1732,16 @@ export function App() {
    * "the user picked a new mode while the turn was running".
    */
   const modeEditSeqRef = useRef(0);
-  // A Mode pick this tab PATCHed to its session and the server has not answered
-  // yet, per session. While one is in flight, no settings snapshot may move the
-  // Mode back over the pick: the chip already holds the pick, and the write's
-  // answer settles through applySessionSettings the version every slower read
-  // is compared against. A snapshot held back this way is not lost: its mode
-  // is remembered below and replayed when the write settles.
-  const modeWritesInFlightRef = useRef(new Map<string, number>());
-  // The newest Mode a settings snapshot carried while a write was in flight,
-  // per session. Replayed when the last write settles, so the write's own
-  // answer and a change the server settled after the pick both land - a
-  // suppressed update must not be version-consumed into silence.
-  const modeSuppressedRef = useRef(
-    new Map<string, { mode: string; version: number }>(),
-  );
+  // A selection pick this tab PATCHed to its session and the server has not
+  // answered yet, per session and field group ("mode"; "selection" is the
+  // model/reasoning pair). While a write is in flight, no settings snapshot
+  // may move that group back over the pick: the chip already holds the pick,
+  // and the write's answer settles through applySessionSettings the version
+  // every slower read is compared against. A snapshot held back this way is
+  // not lost: its newest row is replayed when the group's last write settles,
+  // so the write's own answer and a change the server settled after the pick
+  // both land - a suppressed update must not be version-consumed into silence.
+  const selectionGuardRef = useRef(new SelectionGuard());
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -3440,48 +3439,55 @@ export function App() {
       return;
     }
     appliedSelectionSidRef.current = openSessionSelection.sid;
-    // The session's own model. What the start page picked, and the cookie that
-    // remembers it, are a new chat's default: shown here they would ride into
-    // this session with its next message (#362).
-    const nextModel = pickLlmModelForOpenSession({
-      backends: llmModelIds,
-      sessionModel: openSessionSelection.model,
-    });
-    setLlmModel(nextModel);
-    // A session carries a reasoning level only once something chose one for it,
-    // and a model that names no `reasoning_default` makes the server report the
-    // effective level as empty. Applied as it comes, that empties the composer
-    // while the turn still runs at the model's default - so it goes through the
-    // same chooser as every other path, with the session's value as the
-    // preference rather than as the answer, and without the cookie.
-    const openRow = modelInfos.find((m) => m.id === nextModel);
-    const choices =
-      nextModel === openSessionSelection.model
-        ? openSessionSelection.choices
-        : [];
-    setSessionReasoningChoices({
-      sid: openSessionSelection.sid,
-      model: nextModel,
-      choices,
-    });
-    reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
-    setLlmReasoning(
-      pickReasoningLevel({
-        levels: openRow?.reasoningLevels ?? [],
-        cookie: null,
-        sessionLevel: openSessionSelection.reasoning,
-        sessionChoices: choices,
-        modelDefault: openRow?.reasoningDefault ?? null,
-      }),
-    );
+    // A selection pick of this tab is still being written: its pick is the
+    // newest truth, and the stashed read predates it (applySessionSettings
+    // holds the same line). The write's replay settles the chips; applying
+    // the stash now would paint the pre-pick values over them.
+    const guard = selectionGuardRef.current;
+    const stashSid = openSessionSelection.sid.trim();
+    if (guard.inFlight(stashSid, "selection") === 0) {
+      // The session's own model. What the start page picked, and the cookie
+      // that remembers it, are a new chat's default: shown here they would
+      // ride into this session with its next message (#362).
+      const nextModel = pickLlmModelForOpenSession({
+        backends: llmModelIds,
+        sessionModel: openSessionSelection.model,
+      });
+      setLlmModel(nextModel);
+      // A session carries a reasoning level only once something chose one for
+      // it, and a model that names no `reasoning_default` makes the server
+      // report the effective level as empty. Applied as it comes, that
+      // empties the composer while the turn still runs at the model's
+      // default - so it goes through the same chooser as every other path,
+      // with the session's value as the preference rather than as the answer,
+      // and without the cookie.
+      const openRow = modelInfos.find((m) => m.id === nextModel);
+      const choices =
+        nextModel === openSessionSelection.model
+          ? openSessionSelection.choices
+          : [];
+      setSessionReasoningChoices({
+        sid: openSessionSelection.sid,
+        model: nextModel,
+        choices,
+      });
+      reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
+      setLlmReasoning(
+        pickReasoningLevel({
+          levels: openRow?.reasoningLevels ?? [],
+          cookie: null,
+          sessionLevel: openSessionSelection.reasoning,
+          sessionChoices: choices,
+          modelDefault: openRow?.reasoningDefault ?? null,
+        }),
+      );
+    }
     // The session profile is stored server-side, so a reopened chat comes back
-    // in the mode it was left in instead of dropping to agent. A Mode pick of
-    // this tab is still being written: its pick is the newest truth, and the
-    // stashed read predates it (applySessionSettings holds the same line).
+    // in the mode it was left in instead of dropping to agent.
     const storedMode = openSessionSelection.mode.trim();
     if (
       (PROFILE_MODES as readonly string[]).includes(storedMode) &&
-      !modeWritesInFlightRef.current.get(openSessionSelection.sid.trim())
+      guard.inFlight(stashSid, "mode") === 0
     ) {
       setMode(storedMode);
     }
@@ -7041,6 +7047,44 @@ export function App() {
   }, [llmModel, modelInfos]);
 
   /**
+   * Mirrors the model/reasoning pair of a settings row in the composer: the
+   * model when it is one of the configured backends, the levels the row names
+   * for it, and the level itself through the same chooser the open path uses.
+   * An empty level is the model's own default when the model names none:
+   * shown as it comes, it blanks the chip while the session still runs at
+   * that default. A model whose row has not arrived is left to the clamp
+   * effect.
+   */
+  const applySelectionRow = useStableHandler(
+    (
+      sid: string,
+      row: { model: string; reasoning: string; choices: string[] },
+    ) => {
+      if (row.model && llmModelIds.includes(row.model)) {
+        setLlmModel(row.model);
+      }
+      setSessionReasoningChoices({
+        sid,
+        model: row.model,
+        choices: row.choices,
+      });
+      reasoningImpliedRef.current = !row.reasoning.trim();
+      const modelRow = modelInfos.find((m) => m.id === row.model);
+      setLlmReasoning(
+        modelRow
+          ? pickReasoningLevel({
+              levels: modelRow.reasoningLevels ?? [],
+              cookie: null,
+              sessionLevel: row.reasoning,
+              sessionChoices: row.choices,
+              modelDefault: modelRow.reasoningDefault ?? null,
+            })
+          : row.reasoning,
+      );
+    },
+  );
+
+  /**
    * applySessionSettings mirrors a settings snapshot of the viewed session in
    * the composer: the model, the reasoning level, the mode, the permission
    * mode and what is changed for the next turns. A snapshot of another
@@ -7062,49 +7106,36 @@ export function App() {
     setPermissionMode(snap.permissionMode);
     setConfiguredPermissionMode(snap.configuredPermissionMode);
     setSettingsOverrides(snap.overrides);
-    // A Mode pick of this tab is being written to the session right now: that
-    // pick is the newest truth, and a snapshot that raced with the write would
-    // silently undo it. The snapshot is not lost though: the newest mode held
-    // back is replayed when the write settles (onModeChange), so the write's
-    // own answer and a change the server settled after the pick both land.
+    // A selection pick of this tab is being written to the session right now:
+    // that pick is the newest truth, and a snapshot that raced with the write
+    // would silently undo it. The snapshot is not lost though: the newest row
+    // held back is replayed when the write settles (writeSelection), so the
+    // write's own answer and a change the server settled after the pick both
+    // land.
+    const guard = selectionGuardRef.current;
+    const guardRow: SelectionRow = {
+      version: snap.version,
+      mode: snap.mode,
+      model: snap.model,
+      reasoning: snap.reasoning,
+      choices: snap.reasoningChoices,
+    };
     if (snap.mode) {
-      if (modeWritesInFlightRef.current.get(snap.sessionId)) {
-        const held = modeSuppressedRef.current.get(snap.sessionId);
-        if (!held || snap.version > held.version) {
-          modeSuppressedRef.current.set(snap.sessionId, {
-            mode: snap.mode,
-            version: snap.version,
-          });
-        }
+      if (guard.inFlight(snap.sessionId, "mode") > 0) {
+        guard.suppress(snap.sessionId, "mode", guardRow);
       } else {
         setMode(snap.mode);
       }
     }
-    if (snap.model && llmModelIds.includes(snap.model)) {
-      setLlmModel(snap.model);
+    if (guard.inFlight(snap.sessionId, "selection") > 0) {
+      guard.suppress(snap.sessionId, "selection", guardRow);
+      return;
     }
-    setSessionReasoningChoices({
-      sid: snap.sessionId,
+    applySelectionRow(snap.sessionId, {
       model: snap.model,
+      reasoning: snap.reasoning,
       choices: snap.reasoningChoices,
     });
-    reasoningImpliedRef.current = !snap.reasoning.trim();
-    // An empty level is the model's own default when the model names none:
-    // shown as it comes, it blanks the chip while the session still runs at
-    // that default, so it goes through the chooser the open path uses. A
-    // model whose row has not arrived is left to the clamp effect.
-    const row = modelInfos.find((m) => m.id === snap.model);
-    setLlmReasoning(
-      row
-        ? pickReasoningLevel({
-            levels: row.reasoningLevels ?? [],
-            cookie: null,
-            sessionLevel: snap.reasoning,
-            sessionChoices: snap.reasoningChoices,
-            modelDefault: row.reasoningDefault ?? null,
-          })
-        : snap.reasoning,
-    );
   });
 
   /**
@@ -7183,6 +7214,33 @@ export function App() {
     [headers, applySessionSettings],
   );
 
+  /**
+   * Sends a selection write and guards the field group it touches until it
+   * settles: snapshots racing with the write are held back by the guard, and
+   * the newest row held back is replayed exactly once, when the group's last
+   * writer settles - unless the tab has moved to another session by then,
+   * whose composer the row must not repaint. A lost write keeps the pick
+   * applied locally.
+   */
+  const writeSelection = useCallback(
+    (
+      sid: string,
+      field: SelectionField,
+      body: Record<string, unknown>,
+      replay: (row: SelectionRow) => void,
+    ) => {
+      const guard = selectionGuardRef.current;
+      guard.start(sid, field);
+      void patchSessionSettings(sid, body).finally(() => {
+        const held = guard.settle(sid, field);
+        if (held && viewedSessionIdRef.current.trim() === sid) {
+          replay(held);
+        }
+      });
+    },
+    [patchSessionSettings],
+  );
+
   const onPermissionModeChange = useCallback(
     (next: string) => {
       const pm = next.trim();
@@ -7217,9 +7275,15 @@ export function App() {
       }
       // Their pick outranks the snapshot a slower read may still be carrying.
       userTouchedSelectionSidRef.current = sid;
-      void patchSessionSettings(sid, { selectedReasoning: lv });
+      writeSelection(sid, "selection", { selectedReasoning: lv }, (row) =>
+        applySelectionRow(sid, {
+          model: row.model,
+          reasoning: row.reasoning,
+          choices: row.choices ?? [],
+        }),
+      );
     },
-    [sessionId, patchSessionSettings],
+    [sessionId, writeSelection, applySelectionRow],
   );
 
   const onLlmModelChange = useCallback(
@@ -7239,9 +7303,15 @@ export function App() {
       if (!llmModelIds.includes(mid)) {
         return;
       }
-      void patchSessionSettings(sid, { selectedModelId: mid });
+      writeSelection(sid, "selection", { selectedModelId: mid }, (row) =>
+        applySelectionRow(sid, {
+          model: row.model,
+          reasoning: row.reasoning,
+          choices: row.choices ?? [],
+        }),
+      );
     },
-    [sessionId, llmModelIds, patchSessionSettings],
+    [sessionId, llmModelIds, writeSelection, applySelectionRow],
   );
 
   // A Mode switch is a session change, not a client preference: it is stored
@@ -7266,32 +7336,18 @@ export function App() {
       // Through patchSessionSettings like every other pick: the write's answer
       // mirrors the snapshot and bumps the settings version, so a read that is
       // slower than the write cannot put the old mode back. Until the write
-      // settles, modeWritesInFlightRef holds the chip still over the snapshots
-      // it raced with; a lost write keeps the pick applied locally.
-      const inflight = modeWritesInFlightRef.current;
-      inflight.set(sid, (inflight.get(sid) ?? 0) + 1);
-      void patchSessionSettings(sid, { mode: m }).finally(() => {
-        const left = modeWritesInFlightRef.current.get(sid) ?? 0;
-        if (left <= 1) {
-          modeWritesInFlightRef.current.delete(sid);
-          // The write has settled. Whatever the snapshots held back meanwhile
-          // carried is the newest truth now - usually the answer itself, but a
-          // change the server settled after the pick outranks it and must not
-          // be left version-consumed and unshown.
-          const held = modeSuppressedRef.current.get(sid);
-          modeSuppressedRef.current.delete(sid);
-          if (
-            held &&
-            (PROFILE_MODES as readonly string[]).includes(held.mode)
-          ) {
-            setMode(held.mode);
-          }
-        } else {
-          modeWritesInFlightRef.current.set(sid, left - 1);
+      // settles, the selection guard holds the chip still over the snapshots
+      // it raced with; a lost write keeps the pick applied locally. Whatever
+      // the snapshots held back meanwhile carried is the newest truth now -
+      // usually the answer itself, but a change the server settled after the
+      // pick outranks it and must not be version-consumed into silence.
+      writeSelection(sid, "mode", { mode: m }, (row) => {
+        if ((PROFILE_MODES as readonly string[]).includes(row.mode)) {
+          setMode(row.mode);
         }
       });
     },
-    [sessionId, patchSessionSettings],
+    [sessionId, writeSelection],
   );
 
   // The backend switched the profile on its own (a plan run, or the model

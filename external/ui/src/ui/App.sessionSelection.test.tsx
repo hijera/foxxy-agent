@@ -25,9 +25,14 @@ const SESS = "sess_selection";
 const PLAN = "sess_parallel_plan";
 const CHAT = "sess_parallel_chat";
 const MODEL = "rpa/qwen3.8-27b";
+/** A second backend so a Model pick is a visible move of the chip. */
+const ALT_MODEL = "rpa/gpt-oss-120b";
+const MODEL_NAME = "qwen3.8-27b";
+const ALT_NAME = "gpt-oss-120b";
 
 let storedModes: Record<string, string>;
 let storedReasoning: Record<string, string>;
+let storedModelsSel: Record<string, string>;
 let settingsVersions: Record<string, number>;
 let heldTurnSids: Set<string>;
 let openTurns: Map<string, ReadableStreamDefaultController<Uint8Array>>;
@@ -57,7 +62,7 @@ const settingsSnap = (sid: string) => {
   return {
     sessionId: sid,
     version,
-    model: MODEL,
+    model: storedModelsSel[sid] ?? MODEL,
     reasoning: storedReasoning[sid] ?? "high",
     mode: storedModes[sid] ?? "agent",
     permissionMode: "ask",
@@ -118,6 +123,12 @@ const fetchMock = vi.fn(
               max_context_tokens: 128000,
               reasoning_levels: ["low", "medium", "high"],
             },
+            {
+              id: ALT_MODEL,
+              owned_by: "rpa",
+              max_context_tokens: 128000,
+              reasoning_levels: ["low", "medium", "high"],
+            },
           ],
         });
       if (holdModels) {
@@ -142,8 +153,8 @@ const fetchMock = vi.fn(
         // would put back over whatever the reader picks in between. The response
         // body is built now, so a held read keeps serving its request time.
         const response = json({
-          model: MODEL,
-          selectedModelId: MODEL,
+          model: storedModelsSel[sid] ?? MODEL,
+          selectedModelId: storedModelsSel[sid] ?? MODEL,
           mode: storedModes[sid] ?? "agent",
           selectedReasoning: "high",
           settings: settingsSnap(sid),
@@ -192,6 +203,7 @@ const fetchMock = vi.fn(
         // a read served meanwhile still answers with the state of before it.
         const apply = () => {
           if (body.mode) storedModes[sid] = body.mode;
+          if (body.selectedModelId) storedModelsSel[sid] = body.selectedModelId;
           if (body.selectedReasoning)
             storedReasoning[sid] = body.selectedReasoning;
           // The answer is the settings snapshot of the PATCH route: it
@@ -224,6 +236,7 @@ beforeEach(() => {
   holdModels = false;
   storedModes = { [SESS]: "agent", [PLAN]: "plan", [CHAT]: "ask" };
   storedReasoning = {};
+  storedModelsSel = {};
   settingsVersions = {};
   heldTurnSids = new Set();
   openTurns = new Map();
@@ -283,6 +296,20 @@ async function pickMode(name: string) {
   fireEvent.click(modeChip());
   fireEvent.click(await screen.findByRole("menuitem", { name }));
   await waitFor(() => expect(modeChip()).toHaveTextContent(name));
+}
+
+const modelChip = () => screen.getByRole("button", { name: "Model" });
+
+async function pickModel(name: string) {
+  fireEvent.click(modelChip());
+  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  await waitFor(() => expect(modelChip()).toHaveTextContent(name));
+}
+
+async function pickReasoning(name: string) {
+  fireEvent.click(reasoningChip());
+  fireEvent.click(await screen.findByRole("menuitem", { name }));
+  await waitFor(() => expect(reasoningChip()).toHaveTextContent(name));
 }
 
 async function startHeldTurn(sid: string, text: string) {
@@ -449,6 +476,101 @@ test("a quick Back restores the stored mode when the detour's reads never land",
   });
   await settle();
   expect(modeChip()).toHaveTextContent("Agent");
+});
+
+test("a settings snapshot newer than the model write lands when it settles", async () => {
+  await mountSession(CHAT);
+  holdPatch = true;
+  await pickModel(ALT_NAME);
+
+  // Another surface publishes the session's settings with a newer version and
+  // its own model while the write is in flight: the pick holds the chip until
+  // the write settles, and the newer snapshot - the newest truth - is what
+  // the chip settles on.
+  const newer = {
+    ...settingsSnap(CHAT),
+    model: MODEL,
+    version: (settingsVersions[CHAT] ?? 0) + 100,
+  };
+  await act(async () => {
+    eventsController?.enqueue(
+      new TextEncoder().encode(
+        `event: session_settings\ndata: ${JSON.stringify({ sessionId: CHAT, settings: newer })}\n\n`,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modelChip()).toHaveTextContent(ALT_NAME);
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modelChip()).toHaveTextContent(MODEL_NAME);
+});
+
+test("a model picked while the open read is in flight is not undone by that read", async () => {
+  await mountSession(CHAT);
+  await startHeldTurn(CHAT, "chat in parallel");
+  await navigate(PLAN);
+
+  // Coming back to the running session reads its settings alone - that read,
+  // held here, is served before the Model pick and must not move the chip
+  // back over it while the pick's write is in flight.
+  holdRead = true;
+  holdPatch = true;
+  await goTo(`/#/s/${CHAT}`);
+  await pickModel(ALT_NAME);
+
+  await act(async () => {
+    releaseRead?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modelChip()).toHaveTextContent(ALT_NAME);
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modelChip()).toHaveTextContent(ALT_NAME);
+});
+
+test("a reasoning level picked while its write is in flight is not undone by a raced snapshot", async () => {
+  await mountSession(CHAT);
+  await waitFor(() => expect(reasoningChip()).toHaveTextContent("High"));
+
+  holdPatch = true;
+  await pickReasoning("Low");
+
+  // A settings snapshot that raced with the write still carries the level of
+  // before it: the pick holds the chip until the write settles, and the newer
+  // snapshot is what the chip settles on.
+  const newer = {
+    ...settingsSnap(CHAT),
+    reasoning: "medium",
+    version: (settingsVersions[CHAT] ?? 0) + 100,
+  };
+  await act(async () => {
+    eventsController?.enqueue(
+      new TextEncoder().encode(
+        `event: session_settings\ndata: ${JSON.stringify({ sessionId: CHAT, settings: newer })}\n\n`,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(reasoningChip()).toHaveTextContent("Low");
+
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(reasoningChip()).toHaveTextContent("Medium");
 });
 
 test("a pick still in flight survives leaving and reopening its session", async () => {
