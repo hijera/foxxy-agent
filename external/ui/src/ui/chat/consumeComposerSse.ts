@@ -1,5 +1,5 @@
 import type { MemoryRunEvt } from "./memoryRun";
-import { backgroundWakeItem } from "./backgroundWake";
+import { backgroundWakeItem, opensTurn } from "./backgroundWake";
 import {
   applyGoalTurnToItems,
   goalTurnItem,
@@ -302,31 +302,32 @@ export async function consumeComposerSseReader(
   let resumeAdopted = false;
   const adoptResumedAssistant = (prev: TranscriptItem[]): TranscriptItem[] => {
     if (resumeAdopted) return prev;
-    resumeAdopted = true;
     if (
       prev.some(
         (it) => it.type === "assistant_message" && it.id === currentAssistantId,
       )
     ) {
+      resumeAdopted = true;
       return prev;
     }
     // The open bubble of the turn still running: the last assistant row
-    // below the last row that opens a turn (a user message, a wake or a
-    // goal row). A goal turn opens a turn of its own; without it the walk
-    // adopts the previous turn's leftover - an empty assistant row the
-    // finalize left - and the goal answer lands above the goal row.
+    // below the last row that opens a turn. opensTurn is the one definition
+    // of that row (a message typed, a wake, a goal turn): the walk used to
+    // spell the set out itself, and the goal row its copy did not know about
+    // sent the answer into the previous turn's leftover empty bubble.
     let turnStart = -1;
     for (let i = prev.length - 1; i >= 0; i--) {
-      const t = prev[i]?.type;
-      if (
-        t === "user_message" ||
-        t === "background_wake" ||
-        t === "goal_turn"
-      ) {
+      if (opensTurn(prev[i])) {
         turnStart = i;
         break;
       }
     }
+    // Nothing opens a turn yet: the transcript this delta arrived against is
+    // not the one the turn runs in, because the read that fills it is still
+    // on its way. The walk is worth repeating once it lands, so the adoption
+    // stays unspent rather than being spent on a list that could not decide.
+    if (turnStart < 0) return prev;
+    resumeAdopted = true;
     for (let i = prev.length - 1; i > turnStart; i--) {
       const it = prev[i];
       if (!it || it.type !== "assistant_message") continue;
@@ -636,6 +637,11 @@ export async function consumeComposerSseReader(
    * hold a shorter copy of the dispatch and silently dropped every event
    * type it had no branch for (usage_update, token_usage, compaction,
    * llm_retry, mcp_phase, turn_progress, provider_usage, ...).
+   *
+   * Upstream coddy-agent's reader keeps that second, shorter dispatch and
+   * still resets a tool row's start time on every update frame. Both are
+   * deliberate here: a port of this file must keep them, as the regression
+   * tests in consumeComposerSseOrder.test.ts pin them.
    */
   const handleStreamFrame = async (
     ev: ReturnType<typeof parseSSEBlocks>[number],
