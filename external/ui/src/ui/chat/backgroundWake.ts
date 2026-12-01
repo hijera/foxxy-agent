@@ -72,11 +72,14 @@ export function parseBackgroundWakeTasks(raw: unknown): BackgroundWakeTask[] {
 
 /**
  * The transcript item of a `background_wake` stream frame, or null for a frame
- * that is not JSON or names no task.
+ * that is not JSON or names no task. `createdAtUtc` is the frame's own clock
+ * (`eventNow()` in the reader): a row dated on arrival would stamp a reconnect
+ * replay with the replay's time and restart the live status line's turn clock.
  */
 export function backgroundWakeItem(
   data: string,
   id: string,
+  createdAtUtc: string,
 ): Extract<TranscriptItem, { type: "background_wake" }> | null {
   let raw: unknown;
   try {
@@ -90,7 +93,7 @@ export function backgroundWakeItem(
     id,
     type: "background_wake",
     tasks,
-    createdAtUtc: new Date().toISOString(),
+    createdAtUtc,
   };
 }
 

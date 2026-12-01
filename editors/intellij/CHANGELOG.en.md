@@ -7,7 +7,24 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-11-30
+## Unreleased — 2026-12-01
+
+**Thinking no longer splits answer text.**
+When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
+
+**An answer no longer splits after a reconnect.**
+When the stream drops or the panel reloads mid-answer, the continuation is appended to the same message instead of opening a new one. Frames the tail buffer flushes after a cut are no longer dropped.
+
+**A tool row's duration no longer collapses to zero.**
+Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
+
+**A goal turn's answer starts under its row.**
+When the previous turn ended without text and the supervisor starts the next one, the answer no longer lands in the previous turn's leftover empty message: it starts under the goal row.
+
+**Rows replayed after a reconnect keep the frame's time.**
+A queued follow-up the agent reads, a goal row and a wake row are dated at the event's time, not at the reconnect: the row order and the live status line's turn clock no longer shift.
+
+## 0.3.62 — 2026-11-30
 
 **An interrupted goal and the message queue.**
 If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake. The editor's bundled server now starts a new turn when a notifying background task finishes.
