@@ -478,4 +478,30 @@ describe("consumeComposerSseReader tool row timing", () => {
     expect(call?.type === "tool_call" && call.durationMs).toBe(12000);
     expect(call?.type === "tool_call" && call.status).toBe("completed");
   });
+
+  it("keeps the first tool_call time when the same call is announced again", async () => {
+    const now = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = harness(
+      readerFromChunks([
+        `age: 9000\n${toolCall("call_1")}`,
+        `age: 2000\n${toolCall("call_1")}`,
+        'age: 1000\nevent: tool_call_update\ndata: {"toolCallId":"call_1","status":"completed"}\n\n',
+        DONE,
+      ]),
+    );
+    const res = await consumeComposerSseReader(p);
+    res.flushToolQueue();
+
+    expect(p.getItems()).toMatchObject([
+      {
+        type: "tool_call",
+        toolCallId: "call_1",
+        startedAtMs: now - 9000,
+        finishedAtMs: now - 1000,
+        durationMs: 8000,
+        status: "completed",
+      },
+    ]);
+  });
 });

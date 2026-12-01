@@ -948,6 +948,37 @@ test("attaching with since_rev keeps the steps the loaded transcript already sho
   ).toBeInTheDocument();
 });
 
+test("a resumed answer keeps its unfinished diagram in the streaming state", async () => {
+  backend.activity.set(A, true);
+  backend.messagesRev.set(A, 7);
+  backend.messages.set(A, [
+    { role: "user", content: "Earlier A prompt" },
+    { role: "assistant", content: "```svg\n<svg " },
+  ]);
+  await mount();
+  await waitFor(() => expect(backend.relays).toHaveLength(1));
+  await screen.findByTestId("md-figure-error");
+
+  const { stream } = backend.relays[0]!;
+  await act(async () => {
+    stream.frame("", {
+      choices: [{ delta: { reasoning_content: "Continuing the diagram" } }],
+    });
+    stream.text('viewBox="0 0 100 100"');
+  });
+  expect(stop()).toBeEnabled();
+  expect(screen.getByTestId("md-figure-pending")).toBeInTheDocument();
+  expect(screen.queryByTestId("md-figure-error")).toBeNull();
+
+  await act(async () => {
+    stream.text(
+      ' xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>\n```',
+    );
+  });
+  expect(await screen.findByTestId("md-figure-img")).toBeInTheDocument();
+  expect(screen.getAllByTestId("md-figure")).toHaveLength(1);
+});
+
 // Without a revision the relay replays the turn from its start, and the persisted
 // half of it must go on the first byte, or it would render twice.
 test("a full replay still trims the running turn it is about to send again", async () => {

@@ -338,7 +338,10 @@ export async function consumeComposerSseReader(
       pendingBubbleRotation =
         currentAssistantHasContent &&
         prev.slice(i + 1).some((r) => rowRotatesAssistantBubble(r.type));
-      return prev;
+      if (pendingBubbleRotation || it.streaming) return prev;
+      const next = [...prev];
+      next[i] = { ...it, streaming: true };
+      return next;
     }
     return prev;
   };
@@ -396,8 +399,9 @@ export async function consumeComposerSseReader(
         }
         const arr = next === prev ? [...next] : next;
         const cur = arr[idx] as Extract<TranscriptItem, { type: "tool_call" }>;
-        const nextStarted =
-          upd.startedAtMs !== undefined ? upd.startedAtMs : cur.startedAtMs;
+        // The same call can be announced when its name arrives and again
+        // when its arguments are complete. Keep the first announcement's time.
+        const nextStarted = cur.startedAtMs ?? upd.startedAtMs;
         const nextFinished =
           upd.finishedAtMs !== undefined ? upd.finishedAtMs : cur.finishedAtMs;
         const nextDuration =
