@@ -2825,6 +2825,9 @@ export function App() {
         // failed read), and the returning session's read would then be dropped
         // as "not newer" than the version left behind - the restore above
         // would silently never run. goHome clears the gate the same way.
+        // `sid: ""` means "no session has been versioned yet" - any incoming
+        // snapshot will pass the version guard, which is correct here: we
+        // just reset state and want the next read to apply unconditionally.
         settingsVersionRef.current = { sid: "", version: 0 };
       }
       viewedSessionIdRef.current = nextSid;
@@ -4046,8 +4049,9 @@ export function App() {
         return;
       }
       mirrorSettingsRead(key, res.data);
-    } catch {
+    } catch (err) {
       // A later transcript read or settings event can still settle the selectors.
+      console.debug("readViewedSettings: failed to read settings for %s", key, err);
     }
   }
 
