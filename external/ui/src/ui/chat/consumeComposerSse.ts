@@ -311,11 +311,18 @@ export async function consumeComposerSseReader(
       return prev;
     }
     // The open bubble of the turn still running: the last assistant row
-    // below the last row that opens a turn (a user message or a wake).
+    // below the last row that opens a turn (a user message, a wake or a
+    // goal row). A goal turn opens a turn of its own; without it the walk
+    // adopts the previous turn's leftover - an empty assistant row the
+    // finalize left - and the goal answer lands above the goal row.
     let turnStart = -1;
     for (let i = prev.length - 1; i >= 0; i--) {
       const t = prev[i]?.type;
-      if (t === "user_message" || t === "background_wake") {
+      if (
+        t === "user_message" ||
+        t === "background_wake" ||
+        t === "goal_turn"
+      ) {
         turnStart = i;
         break;
       }
@@ -851,7 +858,11 @@ export async function consumeComposerSseReader(
     // A supervisor-started goal turn opens with its own compact row,
     // before anything the turn says and in place of the command prompt.
     if (ev.event === "goal_turn") {
-      const goalRow = goalTurnItem(ev.data, newId("goal"));
+      const goalRow = goalTurnItem(
+        ev.data,
+        newId("goal"),
+        new Date(eventNow()).toISOString(),
+      );
       if (goalRow) {
         flushToolQueue();
         finishThinking();
@@ -873,7 +884,11 @@ export async function consumeComposerSseReader(
     // nothing but opens the turn where the user's message would stand,
     // before anything the turn says.
     if (ev.event === "background_wake") {
-      const wake = backgroundWakeItem(ev.data, newId("wake"));
+      const wake = backgroundWakeItem(
+        ev.data,
+        newId("wake"),
+        new Date(eventNow()).toISOString(),
+      );
       if (wake) {
         applyStreamItems((prev) => [...prev, wake]);
         markRowAppendedAfterAssistant();
@@ -888,7 +903,7 @@ export async function consumeComposerSseReader(
       const item = queuedUserMessageItem(
         ev.data,
         newId("u"),
-        new Date().toISOString(),
+        new Date(eventNow()).toISOString(),
       );
       if (item) {
         appendQueuedUserMessage(item);

@@ -19,6 +19,12 @@ When the stream drops or the panel reloads mid-answer, the continuation is appen
 **A tool row's duration no longer collapses to zero.**
 Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
 
+**A goal turn's answer starts under its row.**
+When the previous turn ended without text and the supervisor starts the next one, the answer no longer lands in the previous turn's leftover empty message: it starts under the goal row.
+
+**Rows replayed after a reconnect keep the frame's time.**
+A queued follow-up the agent reads, a goal row and a wake row are dated at the event's time, not at the reconnect: the row order and the live status line's turn clock no longer shift.
+
 ## 0.3.62 — 2026-11-30
 
 **An interrupted goal and the message queue.**

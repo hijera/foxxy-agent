@@ -634,3 +634,52 @@ test("a pending tool_call_update keeps the row's start time", async () => {
   expect(call?.type === "tool_call" && call.status).toBe("pending");
   expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
 });
+
+// A frame the relay replays after a reconnect carries its age. A dated row
+// built on arrival instead stamps the replay, so a queued follow-up read
+// minutes ago looks newer than the answer already on screen.
+test("a replayed queued follow-up is dated at the frame's time, not at the replay", async () => {
+  const now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const items = await drive(
+    `age: 60000\nevent: user_message\ndata: ${JSON.stringify({
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "check the tests too" },
+    })}\n\n` + `data: [DONE]\n\n`,
+  );
+  vi.restoreAllMocks();
+
+  const row = items.find((it) => it.type === "user_message");
+  expect(row?.type === "user_message" && row.createdAtUtc).toBe(
+    new Date(now - 60000).toISOString(),
+  );
+});
+
+// The turn openers date the live status line's turn clock the same way.
+test("a replayed goal row and wake are dated at the frame's time", async () => {
+  const now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const items = await drive(
+    `age: 30000\nevent: goal_turn\ndata: ${JSON.stringify({
+      kind: "continue",
+      index: 1,
+      limit: 10,
+      objective: "Ship it",
+    })}\n\n` +
+      `age: 20000\nevent: background_wake\ndata: ${JSON.stringify({
+        sessionUpdate: "background_wake",
+        tasks: [{ id: "bg_9", status: "completed" }],
+      })}\n\n` +
+      `data: [DONE]\n\n`,
+  );
+  vi.restoreAllMocks();
+
+  const goal = items.find((it) => it.type === "goal_turn");
+  expect(goal?.type === "goal_turn" && goal.createdAtUtc).toBe(
+    new Date(now - 30000).toISOString(),
+  );
+  const wake = items.find((it) => it.type === "background_wake");
+  expect(wake?.type === "background_wake" && wake.createdAtUtc).toBe(
+    new Date(now - 20000).toISOString(),
+  );
+});

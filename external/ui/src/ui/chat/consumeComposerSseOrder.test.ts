@@ -256,6 +256,129 @@ describe("consumeComposerSseReader chronological ordering", () => {
     });
   });
 
+  // A turn that ran tools only can end on a leftover empty assistant row. The
+  // next turn opens with its goal row: the goal answer belongs under that row,
+  // never in the empty bubble of the turn before it.
+  it("keeps a goal turn's answer out of the previous turn's leftover empty bubble", async () => {
+    seq = 100;
+    const p = harness(
+      readerFromChunks([
+        reasoning("the goal's thought"),
+        text("The goal answer."),
+        DONE,
+      ]),
+      {
+        assistantId: "a2",
+        items: [
+          {
+            id: "u1",
+            type: "user_message",
+            content: "Run the tests.",
+            createdAtUtc: "2026-11-28T00:00:00Z",
+          },
+          {
+            id: "t1",
+            type: "tool_call",
+            toolCallId: "call_1",
+            title: "make test",
+            status: "completed",
+          },
+          {
+            id: "a1",
+            type: "assistant_message",
+            content: "",
+            streaming: false,
+          },
+          {
+            id: "goal1",
+            type: "goal_turn",
+            turn: {
+              kind: "continue",
+              index: 1,
+              limit: 10,
+              objective: "Ship it",
+              reason: "",
+              remaining: [],
+            },
+            createdAtUtc: "2026-11-28T00:01:00Z",
+          },
+        ],
+      },
+    );
+    await consumeComposerSseReader(p);
+
+    const items = p.getItems();
+    expect(items.map((x) => x.type)).toEqual([
+      "user_message",
+      "tool_call",
+      "assistant_message",
+      "goal_turn",
+      "thinking",
+      "assistant_message",
+    ]);
+    // the leftover bubble of the turn before stays empty and closed
+    expect(items[2]).toMatchObject({ content: "", streaming: false });
+    expect(items[5]).toMatchObject({ content: "The goal answer." });
+  });
+
+  // The same walk past a goal row in a session that has no user message at all.
+  it("does not adopt the previous goal turn's bubble for the next goal turn", async () => {
+    seq = 100;
+    const p = harness(
+      readerFromChunks([text("The continuation's answer."), DONE]),
+      {
+        assistantId: "a2",
+        items: [
+          {
+            id: "goal1",
+            type: "goal_turn",
+            turn: {
+              kind: "kickoff",
+              index: 0,
+              limit: 10,
+              objective: "Ship it",
+              reason: "",
+              remaining: [],
+            },
+            createdAtUtc: "2026-11-28T00:00:00Z",
+          },
+          {
+            id: "a1",
+            type: "assistant_message",
+            content: "",
+            streaming: false,
+          },
+          {
+            id: "goal2",
+            type: "goal_turn",
+            turn: {
+              kind: "continue",
+              index: 1,
+              limit: 10,
+              objective: "Ship it",
+              reason: "",
+              remaining: [],
+            },
+            createdAtUtc: "2026-11-28T00:01:00Z",
+          },
+        ],
+      },
+    );
+    await consumeComposerSseReader(p);
+
+    const items = p.getItems();
+    expect(items.map((x) => x.type)).toEqual([
+      "goal_turn",
+      "assistant_message",
+      "goal_turn",
+      "assistant_message",
+    ]);
+    expect(items[1]).toMatchObject({ content: "" });
+    expect(items[3]).toMatchObject({
+      content: "The continuation's answer.",
+    });
+  });
+
   it("puts text after an action into a new bubble below it", async () => {
     seq = 0;
     const p = harness(
