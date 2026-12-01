@@ -42,6 +42,8 @@ let releaseRead: (() => void) | null;
 /** The next settings write's answer, held back the same way. */
 let holdPatch: boolean;
 let releasePatch: (() => void) | null;
+/** The next settings write is refused by the session (an HTTP 500). */
+let failPatch: boolean;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -202,6 +204,12 @@ const fetchMock = vi.fn(
         // A held write is held whole: the server has not processed it yet, so
         // a read served meanwhile still answers with the state of before it.
         const apply = () => {
+          if (failPatch) {
+            // The session refused the change: nothing was stored, and the
+            // answer carries no snapshot of a state this pick reached.
+            failPatch = false;
+            return json({ error: { message: "refused" } }, 500);
+          }
           if (body.mode) storedModes[sid] = body.mode;
           if (body.selectedModelId) storedModelsSel[sid] = body.selectedModelId;
           if (body.selectedReasoning)
@@ -244,6 +252,7 @@ beforeEach(() => {
   releaseRead = null;
   holdPatch = false;
   releasePatch = null;
+  failPatch = false;
   initLocale("en");
   localStorage.clear();
   document.cookie = "foxxycode_llm_reasoning=; Path=/; Max-Age=0";
@@ -584,11 +593,14 @@ test("a pick still in flight survives leaving and reopening its session", async 
   await navigate(PLAN);
   expect(modeChip()).toHaveTextContent("Plan");
 
-  // Back before the write lands. The returning read is served from before it,
-  // and the switching reset dropped the pick's touched marker: the read's old
-  // mode must not stick on the chip over the pick.
+  // Back before the write lands. The returning read is served from before the
+  // pick, and the switching reset dropped the pick's touched marker: the old
+  // mode must not stick on the chip over the pick. Until the write settles the
+  // chip keeps the Mode it already shows rather than guessing from a read that
+  // predates the pick, and the pick is what it settles on.
   await goTo(`/#/s/${CHAT}`);
   await settle();
+  expect(modeChip()).toHaveTextContent("Plan");
   expect(modeChip()).not.toHaveTextContent("Ask");
 
   await act(async () => {
@@ -630,4 +642,40 @@ test("a settings snapshot newer than the mode write lands when it settles", asyn
   });
   await settle();
   expect(modeChip()).toHaveTextContent("Agent");
+});
+
+test("a refused mode write keeps the pick over the row the guard held back", async () => {
+  await mountSession(CHAT);
+  holdPatch = true;
+  await pickMode("Plan");
+
+  // Another surface publishes the session's settings with a newer version and
+  // the stored mode while the pick is on its way to the server: the guard holds
+  // the row back instead of letting it undo the pick.
+  const raced = {
+    ...settingsSnap(CHAT),
+    mode: "ask",
+    version: (settingsVersions[CHAT] ?? 0) + 100,
+  };
+  await act(async () => {
+    eventsController?.enqueue(
+      new TextEncoder().encode(
+        `event: session_settings\ndata: ${JSON.stringify({ sessionId: CHAT, settings: raced })}\n\n`,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Plan");
+
+  // The session refuses the write. It never took the pick, so the row the guard
+  // held back describes a state this pick outranks: replaying it would silently
+  // put the stored mode back over the operator's choice.
+  failPatch = true;
+  await act(async () => {
+    releasePatch?.();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await settle();
+  expect(modeChip()).toHaveTextContent("Plan");
 });

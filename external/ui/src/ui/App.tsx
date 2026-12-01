@@ -4037,7 +4037,17 @@ export function App() {
     }
   }
 
-  /** Read settings alone when a running session's transcript comes from its shadow. */
+  /**
+   * Read settings alone when a running session's transcript comes from its
+   * shadow. A session has no settings route of its own, so this is the
+   * transcript read narrowed to one message: only `settings` (and the bare
+   * selection fields a session saved before snapshots existed) is used, and
+   * the page the answer carries is dropped.
+   *
+   * Detached from the open path on purpose: a read that hangs must not hold
+   * the spinner, the stats and the stream rejoin, and it settles nothing when
+   * it lands after the viewer moved on or when this open was superseded.
+   */
   async function readViewedSettings(sid: string, signal?: AbortSignal) {
     const key = sid.trim();
     try {
@@ -7195,7 +7205,11 @@ export function App() {
     [sessionId, headers, applySessionGoal],
   );
 
-  /** patchSessionSettings sends a settings change and mirrors the answer. */
+  /**
+   * patchSessionSettings sends a settings change and mirrors the answer.
+   * Resolves whether the session took it: a refused or lost write must not
+   * pass for one that landed (see writeSelection).
+   */
   const patchSessionSettings = useCallback(
     (sid: string, body: Record<string, unknown>) =>
       fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
@@ -7203,14 +7217,18 @@ export function App() {
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((b: { settings?: unknown } | null) => {
+        .then(async (r) => {
+          if (!r.ok) {
+            return false;
+          }
+          const b = (await r.json()) as { settings?: unknown } | null;
           const snap = parseSessionSettings(b?.settings);
           if (snap) {
             applySessionSettings(snap);
           }
+          return true;
         })
-        .catch(() => {}),
+        .catch(() => false),
     [headers, applySessionSettings],
   );
 
@@ -7231,9 +7249,17 @@ export function App() {
     ) => {
       const guard = selectionGuardRef.current;
       guard.start(sid, field);
-      void patchSessionSettings(sid, body).finally(() => {
+      void patchSessionSettings(sid, body).then((taken) => {
         const held = guard.settle(sid, field);
-        if (held && viewedSessionIdRef.current.trim() === sid) {
+        if (!held) {
+          return;
+        }
+        // A write the session refused, or one that never answered, leaves the
+        // pick where the operator put it: the row held back was served before
+        // that pick reached the session, so replaying it would undo a choice
+        // that never took effect. And a row must never repaint another chat's
+        // composer - the tab may have moved to another session by now.
+        if (taken && viewedSessionIdRef.current.trim() === sid) {
           replay(held);
         }
       });
