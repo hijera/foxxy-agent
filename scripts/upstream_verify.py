@@ -8,7 +8,10 @@ import time
 
 from upstream_ledger import load_yaml
 
-NO_TESTS = re.compile(r"no tests to run|no test files|\[no tests to run\]", re.IGNORECASE)
+NO_TESTS = re.compile(
+    r"no tests to run|no test files|\[no tests to run\]"
+    r"|build constraints exclude all Go files|no non-test Go files",
+    re.IGNORECASE)
 
 
 def package_of(path: str) -> str:

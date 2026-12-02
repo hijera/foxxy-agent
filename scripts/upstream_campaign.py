@@ -225,6 +225,8 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
     verification, verification_path = verification_evidence(repo, args.verification, manifest, head)
     state_path = ledger_path(repo, args.state or Path(DEFAULT_STATE))
     state = load_state(state_path, required=True)
+    # Ordering is on the pinned sha, not the checkpoint tag: `state` and `status`
+    # already hold that tag to its commit, and only the sha gates progression.
     if state["checkpoint"]["upstream_sha"] != manifest["upstream_base"]:
         raise ValueError("Wave base does not match the current full-sync checkpoint; close waves in order")
     try:

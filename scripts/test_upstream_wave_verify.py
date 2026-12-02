@@ -72,3 +72,9 @@ class WaveVerificationTests(GitRepoCase):
         self.write("internal/agent/new.go", "package agent\n")
         self.assertEqual(existing_go_packages(self.root, ["root.go", "internal/agent/new.go", "docs/page.md"]),
                          [".", "./internal/agent"])
+
+    def test_affected_plan_warns_when_the_guard_manifest_is_absent(self):
+        wave = self.prepared_wave()
+        report = json.loads(self.at(wave, "verify-wave", "--level", "affected", "--format", "json").stdout)
+        self.assertTrue(any("upstream-guards.yaml" in item for item in report["warnings"]),
+                        report["warnings"])

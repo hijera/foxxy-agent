@@ -41,6 +41,9 @@ def affected_commands(repo: Path, files: list[str], level: str) -> list[dict]:
     helpers = any(path.startswith("scripts/upstream") or path.startswith("scripts/test_upstream") for path in paths)
     docs = any(path.startswith("docs/") for path in paths)
     schema = "internal/config/config.schema.json" in paths or "docs/config.schema.json" in paths
+    # Profile checks are keyed by path, not by build constraints: a shared .go
+    # file that only adds a `//go:build windows` block under an existing name is
+    # caught by the full CI matrix, not by this inner-loop shortcut.
     windows = any("_windows" in path or path.startswith("internal/platform/") for path in paths)
     intellij = any(path.startswith("editors/intellij/") for path in paths)
     vscode = any(path.startswith("editors/vscode/") for path in paths)
@@ -135,6 +138,10 @@ def build_wave_verification(repo: Path, args, git) -> tuple[dict, int]:
     if not guards_path.is_absolute():
         guards_path = repo / guards_path
     guards = load_guards(guards_path, required=args.guards is not None)
+    guard_warnings = []
+    if args.guards is None and not guards.get("present"):
+        guard_warnings.append("No upstream-guards.yaml in the worktree; using registry-derived defaults."
+                              " Commit a guard manifest to pin real runners, cwd, platforms and timeouts for this wave.")
     guard_commands = build_plan(scan.get("divergences", []), guards)["commands"]
     files = sorted(set(scan.get("files", [])) | set(scan.get("fork_files", [])))
     commands = deduplicate(guard_commands + affected_commands(repo, files, args.level))
@@ -145,9 +152,9 @@ def build_wave_verification(repo: Path, args, git) -> tuple[dict, int]:
               "manifest": str(manifest_path), "guards": str(guards_path),
               "divergences": [entry["id"] for entry in scan.get("divergences", [])],
               "commands": commands, "tests_executed": False, "result": "planned",
-              "warnings": ["Planning only unless --run is given; a plan never closes a wave.",
-                           "full includes the standard test/lint/docs gates; affected is an inner-loop check.",
-                           "Commands execute directly without a shell; unavailable, timeout and no-tests are not passes."]}
+              "warnings": guard_warnings + ["Planning only unless --run is given; a plan never closes a wave.",
+                                            "full includes the standard test/lint/docs gates; affected is an inner-loop check.",
+                                            "Commands execute directly without a shell; unavailable, timeout and no-tests are not passes."]}
     if not args.run:
         if args.baseline_report:
             raise ValueError("--baseline-report requires --run")

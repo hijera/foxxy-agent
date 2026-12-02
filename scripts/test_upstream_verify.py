@@ -117,3 +117,15 @@ guards:
 """)
         with self.assertRaisesRegex(ValueError, "platforms"):
             load_guards(self.root / "guards.yaml", required=True)
+
+    def test_run_plan_classifies_an_unbuildable_package_as_no_tests(self):
+        results = run_plan([{"command": ["go", "test", "./cmd/tools"], "packages": [], "tests": [],
+                             "reason": "Directory with only build-ignored Go files."}], self.root,
+                           runner=lambda command: (0, "build constraints exclude all Go files", ""))
+        self.assertEqual(results[0]["status"], "no_tests")
+
+    def test_run_plan_classifies_a_test_only_directory_as_no_tests(self):
+        results = run_plan([{"command": ["go", "test", "./spec"], "packages": [], "tests": [],
+                             "reason": "Directory with only _test.go files."}], self.root,
+                           runner=lambda command: (0, "no non-test Go files in ./spec", ""))
+        self.assertEqual(results[0]["status"], "no_tests")
