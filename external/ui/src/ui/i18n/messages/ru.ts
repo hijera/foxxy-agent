@@ -416,8 +416,6 @@ export const messagesRu: Record<string, string> = {
     "Все разделы сохранены. Конфигурация перезагружена в процессе.",
   "settings.savedSection":
     "Раздел «{section}» сохранён. Конфигурация перезагружена в процессе.",
-  "settings.validationFailed": "ошибка валидации",
-  "settings.saveFailed": "ошибка сохранения ({status})",
   "settings.requestFailed": "ошибка запроса",
   "settings.parseError": "разбор",
   "settings.providerApiKeyHint":
@@ -431,8 +429,6 @@ export const messagesRu: Record<string, string> = {
   "settings.siteLink": "Сайт",
   "settings.reloadTitle": "Перезагрузить с сервера",
   "settings.reloadAriaLabel": "Перезагрузить конфигурацию с сервера",
-  "settings.saveAllTitle": "Сохранить все разделы",
-  "settings.saveAllAriaLabel": "Сохранить все разделы конфигурации",
   "settings.save.title": "Сохранить все разделы",
   "settings.save.aria": "Сохранить все разделы конфигурации",
   "settings.save.dirtyTitle":

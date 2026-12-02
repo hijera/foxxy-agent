@@ -7,9 +7,19 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-01
+## Unreleased — 2026-12-02
+
+**Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
+
+**Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings offers to save them first, and edits made during a save or a server switch are neither lost nor written to the wrong server.
+
+**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. A picked mode travels with the first message and survives a retry after a connection failure.
+
+## 0.3.64 — 2026-12-02
 
 **Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. If you return while a Mode, Model, or Reasoning change is still saving, the composer shows your choice for that chat.
+
+## 0.3.63 — 2026-12-01
 
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
@@ -47,11 +57,6 @@ Dragging a directory into the panel no longer creates an unreadable file attachm
 
 ## 0.3.59 — 2026-11-29
 
-**Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. A selected answer passage can be added to the draft as a quote. The jump control follows the scroll direction, and another session opens at its newest message.
-
-**Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings offers to save them first, and edits made during a save or a server switch are neither lost nor written to the wrong server.
-
-**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. A picked mode travels with the first message and survives a retry after a connection failure.
 **Session goals.**
 Send `/goal <description>` to start work. After each turn, a checking model reviews the result against the goal, and the agent keeps working while tasks remain and the budget allows. In Ask mode, commands that require approval wait for you to confirm. Reference a file with `@file` in the description or attach an image when setting or resuming the goal. The goal button above the composer shows the status and the latest check. Use it to pause, resume, edit, or clear the goal.
 

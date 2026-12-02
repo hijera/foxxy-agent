@@ -139,11 +139,11 @@ export FOXXYCODE_BUILD_TAGS="http,scheduler,ui,memory,gateway"
 docker compose -f docker-compose.dev.yml build foxxycode
 ```
 
-**`FOXXYCODE_BUILD_TAGS`** must stay comma-separated with **no spaces**, matching **`go build -tags=`**. The dev file defaults to **`http,scheduler,ui,memory,gateway,swarm`** so the built image can run the messenger gateway and the swarm relay; drop either to trim it. That is a *subset* of the [`Dockerfile`](../../Dockerfile) **`BUILD_TAGS`** default (**`http,scheduler,ui,memory,gateway,cli,browser`**) - add **`cli,browser`** if you also want the console TUI and the browser tools in the dev image.
+**`FOXXYCODE_BUILD_TAGS`** must stay comma-separated with **no spaces**, matching **`go build -tags=`**. The dev file defaults to **`http,scheduler,ui,memory,gateway,swarm`** so the built image can run the messenger gateway and the swarm relay; drop either to trim it. The [`Dockerfile`](../../Dockerfile) on its own builds the full set (see [What the image contains by default](#what-the-image-contains-by-default)) - add **`cli,browser`** to the dev image if you also want the console TUI and the browser tools.
 
 ### Run another mode (messenger gateway)
 
-Both compose files run **`foxxycode http`** by default. Override the subcommand with **`FOXXYCODE_COMMAND`** (shell-split into args) to run any other mode - for the [messenger gateway](../surfaces/gateway.md):
+Both compose files run **`foxxycode serve`** by default. Override the subcommand with **`FOXXYCODE_COMMAND`** (shell-split into args) to run any other mode - for the [messenger gateway](../surfaces/gateway.md):
 
 ```bash
 # Build from source: the dev image already includes the `gateway` tag.
@@ -199,7 +199,7 @@ mkdir -p workspace foxxycode_home
 
 Edit **`config.yaml`**: configure at least one entry under **`providers`** and **`models`**, and set **`agent.model`** to a listed model id. You can leave **`api_key`** empty and pass **`OPENAI_API_KEY`** (or **`NAME_API_KEY`** for provider **`name`**) through compose **`environment`** instead.
 
-Optional: set **`httpserver.host`** to **`0.0.0.0`** and **`httpserver.port`** to **12345** in YAML. The container **`CMD`** already runs **`foxxycode http -H 0.0.0.0 -P 12345`**, so flags apply even if **`httpserver`** is omitted from the file.
+Optional: set **`httpserver.host`** to **`0.0.0.0`** and **`httpserver.port`** to **12345** in YAML. The container **`CMD`** already runs **`foxxycode serve -H 0.0.0.0 -P 12345`**, so flags apply even if **`httpserver`** is omitted from the file.
 
 **2. Start FoxxyCode** (published image from GHCR):
 
@@ -242,7 +242,7 @@ curl -sS http://127.0.0.1:12345/v1/models | head
 docker compose logs -f foxxycode
 ```
 
-**Security:** **`foxxycode http`** has no application-level auth. Treat port **12345** like any admin API - bind to localhost, use a firewall, or put a reverse proxy with TLS and authentication in front for remote access.
+**Security:** the container runs **`foxxycode serve -H 0.0.0.0`**, which is what makes the mapped port reachable; outside a container the bind default is loopback. Without **`httpserver.auth_token`** (or **`--auth-token`** / **`FOXXYCODE_HTTP_TOKEN`**) the API has no authentication. Treat port **12345** like any admin API - bind to localhost, use a firewall, or put a reverse proxy with TLS and authentication in front for remote access.
 
 For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Docker Compose](#docker-compose) above.
 
@@ -250,7 +250,7 @@ For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Dock
 
 **`Dockerfile`** **`ARG BUILD_TAGS`** defaults to **`http,scheduler,ui,memory,gateway,cli,browser,swarm`** (comma-separated, same meaning as **`go build -tags=`**), the set the release binaries carry.
 
-- **`http`** - **`foxxycode http`** and REST gateway (see **[docs/reference/http-api.md](../reference/http-api.md)**).
+- **`http`** - **`foxxycode serve`** and REST gateway (see **[docs/reference/http-api.md](../reference/http-api.md)**).
 - **`ui`** - embedded SPA on **`/`** (needs **`http`**).
 - **`scheduler`** - scheduler subsystem (**[docs/operate/scheduler.md](../operate/scheduler.md)**).
 - **`memory`** - the long-term memory subagent and the session memory REST (**[external/memory/README.md](../../external/memory/README.md)**); toggle runtime behavior via **`memory.enable`**.
@@ -266,7 +266,7 @@ Volume and environment details for Compose are in [Docker Compose](#docker-compo
 ## How the Dockerfile stages work
 
 1. **`ui-builder` (Node)** - runs **`npm ci`** and **`npm run build:go`** under **`external/ui`**, producing the static bundle copied into the Go tree for **`go:embed`** when **`ui`** is in **`BUILD_TAGS`**. It runs on the build platform (**`FROM --platform=$BUILDPLATFORM`**): the bundle is the same for every platform, so a multi-arch build makes it once and natively.
-2. **`build` (Go)** - runs on the build platform too and cross-compiles: **`CGO_ENABLED=0`**, **`GOOS`/`GOARCH`** from BuildKit **`TARGETOS`/`TARGETARCH`** (CI builds **`linux/amd64`** and **`linux/arm64`**), **`go build -tags="$BUILD_TAGS"`** with **`-trimpath`** and **`-ldflags "-s -w -X ...Version=..."`**, writes **`/out/foxxycode`**, copies **`ca-certificates.crt`** for HTTPS clients. **`TARGETOS`** and **`TARGETARCH`** are declared without a default on purpose: a default replaces the value BuildKit passes, and the **`linux/arm64`** image shipped an **x86-64** binary that way ([issue #482](https://github.com/hijera/foxxy-agent/issues/482)).
+2. **`build` (Go)** - runs on the build platform too and cross-compiles: **`CGO_ENABLED=0`**, **`GOOS`/`GOARCH`** from BuildKit **`TARGETOS`/`TARGETARCH`** (CI builds **`linux/amd64`** and **`linux/arm64`**), **`go build -tags="$BUILD_TAGS"`** with **`-trimpath`** and **`-ldflags "-s -w -X ...Version=..."`**, writes **`/out/foxxycode`**, copies **`ca-certificates.crt`** for HTTPS clients. **`TARGETOS`** and **`TARGETARCH`** are declared without a default on purpose: a default replaces the value BuildKit passes, and the **`linux/arm64`** image shipped an **x86-64** binary that way (upstream [issue #482](https://github.com/coddy-project/coddy-agent/issues/482)).
 3. **`scratch`** - only the binary, the CA bundle and the folders the user writes (**`/home/user`**, **`/workspace`**, **`/tmp`**, owned by **1000:1000**); **`USER 1000:1000`**, **`HEALTHCHECK`** **`/bin/foxxycode --version`**, **`ENTRYPOINT`** **`/bin/foxxycode`**, default **`CMD`** **`serve -H 0.0.0.0 -P 12345`** ([The container user](#the-container-user)). Marketplace sync and plugin installation do not need `/tmp` or a Git executable: remote staging is kept under the writable `${FOXXYCODE_HOME}/tmp` directory, and Git sources fall back to go-git. HTTPS and `file://` sources work in that path; SSH sources need an authentication mechanism go-git can use in the container.
 
 ## Checking the platforms of the image

@@ -482,7 +482,8 @@ export function Composer(props: {
   maxContextTokens?: number;
   contextBreakdown?: ContextBreakdown | null;
   compactionSettings?:
-    { enabled: boolean; autoEnabled: boolean; threshold: number } | undefined;
+    | { enabled: boolean; autoEnabled: boolean; threshold: number }
+    | undefined;
   onContextCompacted?: (() => void) | undefined;
   /** Fired when the user opens the context breakdown popover (refresh stats). */
   onContextRingOpen?: () => void;
@@ -554,7 +555,8 @@ export function Composer(props: {
   onSvnFolderToggle?: () => void;
   /** Fetches the remotes before the branch list shows; resolves with the outcome. */
   onWorkspaceRefreshBranches?:
-    (() => Promise<WorkspaceBranchFetch | null>) | undefined;
+    | (() => Promise<WorkspaceBranchFetch | null>)
+    | undefined;
   /** A plate joined to the top edge of the card (the plate of a running chat,
    *  naming where it works): under the queue and the banners, flush with the
    *  card. Without one, a chat that has not started gets the plate of picks.
@@ -716,6 +718,7 @@ export function Composer(props: {
     ) {
       props.onChange("");
       setGoalPopoverOpen(true);
+      fold();
       return true;
     }
     if (
@@ -724,6 +727,7 @@ export function Composer(props: {
       /^\/mcp(?:\s|$)/.test(props.value.trim())
     ) {
       props.onMCPCommand();
+      fold();
       return true;
     }
     if (!props.onDocsCommand || sendableAttachedFiles.length > 0) {
@@ -732,12 +736,14 @@ export function Composer(props: {
     const arg = parseDocsCommand(props.value);
     if (arg === null) return false;
     props.onDocsCommand(arg);
+    fold();
     return true;
   }, [
     props.onMCPCommand,
     props.onDocsCommand,
     props.value,
     sendableAttachedFiles.length,
+    fold,
   ]);
   const queueDraft = useCallback(
     (mode?: QueueMode, alternate = false) => {
@@ -1044,7 +1050,7 @@ export function Composer(props: {
         ? Math.max(0, Math.round(r.top - el.getBoundingClientRect().top - 16))
         : null,
     );
-  }, [props.isEmpty, fieldExpanded]);
+  }, [props.isEmpty, pickerOpen, fieldExpanded]);
 
   useEffect(() => {
     if (typeof window === "undefined") {

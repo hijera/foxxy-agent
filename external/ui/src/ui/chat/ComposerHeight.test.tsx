@@ -244,6 +244,26 @@ test("queueing the prompt while a turn runs folds the field too", () => {
   expect(field().style.height).toBe("100px");
 });
 
+test("a local command consumed from the draft folds the field too", () => {
+  // Send folds the expanded field; a slash command the composer runs itself
+  // (`/docs`, `/mcp`, the bare goal command) is a send of its own kind and
+  // takes the prompt away just the same.
+  const onDocsCommand = vi.fn();
+  contentPx = 100;
+  render(
+    <Docked
+      value="/docs readme"
+      onDocsCommand={onDocsCommand}
+      onSend={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("composer-expand"));
+  expect(field().style.height).toBe("576px");
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(onDocsCommand).toHaveBeenCalledWith("readme");
+  expect(field().style.height).toBe("100px");
+});
+
 test("a field grown by itself gives way to what grows in the docked block", () => {
   const blockObservers = new Map<Element, (h: number) => void>();
   vi.stubGlobal(

@@ -10462,18 +10462,6 @@ html:not([data-theme="light"]) .context-usage-note--error {
   color: color-mix(in srgb, rgb(147, 51, 234) 70%, var(--text));
 }
 
-@keyframes settings-save-pop {
-  0% {
-    transform: scale(1);
-  }
-  40% {
-    transform: scale(1.14);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
 [data-testid="reasoning-levels-field"] .settings-array {
   margin-top: 8px;
 }

@@ -406,8 +406,6 @@ export const messagesEn: Record<string, string> = {
   "settings.failedToLoad": "Failed to load: {error}",
   "settings.savedAll": "Saved all sections. In-process config reloaded.",
   "settings.savedSection": "Saved “{section}”. In-process config reloaded.",
-  "settings.validationFailed": "validation failed",
-  "settings.saveFailed": "save failed ({status})",
   "settings.requestFailed": "request failed",
   "settings.parseError": "parse",
   "settings.providerApiKeyHint":
@@ -421,8 +419,6 @@ export const messagesEn: Record<string, string> = {
   "settings.siteLink": "Website",
   "settings.reloadTitle": "Reload from server",
   "settings.reloadAriaLabel": "Reload configuration from server",
-  "settings.saveAllTitle": "Save all sections",
-  "settings.saveAllAriaLabel": "Save all configuration sections",
   "settings.save.title": "Save all sections",
   "settings.save.aria": "Save all configuration sections",
   "settings.save.dirtyTitle": "Save: the changes take effect only after it",
