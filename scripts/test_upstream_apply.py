@@ -265,3 +265,30 @@ rules:
         included = json.loads(self.apply(base, target, "--dry-run", "--include", "docs/assets/**").stdout)
         self.assertEqual(len(included["applied"]), 1)
         self.assertEqual(included["applied"][0]["path"], "img.png")
+
+    def test_apply_gates_a_rename_out_of_a_rebranded_policy_directory(self):
+        # Upstream keeps the source under cmd/coddy; the policy guards the fork's
+        # rebranded cmd/foxxycode directory, and the fork moved the file as well.
+        # The rebranded source survives only as fork_path(old_path), not old_path.
+        self.write("cmd/coddy/legacy/app.go", "base\n")
+        self.commit("upstream base")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("mv", "cmd/coddy/legacy/app.go", "cmd/coddy/app.go")
+        self.commit("upstream moves the file out of the gated directory")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", base)
+        (self.root / "cmd/foxxycode").mkdir(parents=True)
+        self.git("mv", "cmd/coddy/legacy/app.go", "cmd/foxxycode/app.go")
+        self.commit("fork rebrands and moves the file too")
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['cmd/foxxycode/legacy/**']
+    reason: Review this contract by hand.
+""")
+        report = json.loads(self.apply(base, target).stdout)
+        self.assertEqual(report["applied"], [])
+        self.assertEqual(report["skipped"][0]["reason"], "policy_manual")
+        self.assertEqual(report["skipped"][0]["policy"]["reason"], "Review this contract by hand.")
+        self.assertEqual((self.root / "cmd/foxxycode/app.go").read_text(), "base\n")
+        self.assertFalse((self.root / "cmd/foxxycode/legacy").exists())

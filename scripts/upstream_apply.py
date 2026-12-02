@@ -5,6 +5,7 @@ import os
 
 from upstream_policy import glob_match, strictest_disposition
 from upstream_preview import build_preview, classify_path_conflicts, tree
+from upstream_branding import fork_path
 
 
 # Textual merges with no conflict and no structural surprise; anything else stays manual.
@@ -12,10 +13,18 @@ APPLYABLE = {"clean", "add_clean", "delete_clean", "add_add_equal"}
 
 
 def row_paths(row: dict) -> set[str]:
-    """Every path a row touches; a rename keeps its source as old_path."""
+    """Every path a row touches; a rename keeps its source in both spaces.
+
+    `old_path` is the upstream source, while `fork_path(old_path)` is the same
+    file under the fork's rebranded tree. When the fork moved the file as well,
+    `ours_path` collapses to the destination, so the rebranded source would
+    otherwise drop out and a policy or divergence gate on that directory would
+    miss the rename.
+    """
     paths = {row["path"], row["fork_path"], row["ours_path"]}
     if "old_path" in row:
         paths.add(row["old_path"])
+        paths.add(fork_path(row["old_path"]))
     return paths
 
 
