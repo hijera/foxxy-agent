@@ -60,7 +60,8 @@ as redundant.
 - TypeScript checking and the focused port regression pass: 147 tests covering
   permissions, unsaved settings, composer height/expansion, quotes, session
   opening, message rendering, CSS contracts and i18n.
-- The complete SPA suite passes: 397 files / 3,957 tests. Its initial run exposed
+- The complete SPA suite passes: 397 files / 3,998 tests after the merge with current
+  main. Its initial run exposed
   two contract failures (reduced effects and the docked-block source shape); both
   were corrected and covered by focused reruns.
 - The embedded UI builds and the Chromium 104 compatibility check passes.
@@ -76,5 +77,5 @@ as redundant.
   `make docs-check`, `make site-schema-check` and the 94 upstream-helper tests
   pass on the resulting tree.
 
-Work is isolated in `build/upstream-1.2.88` on `codex/upstream-1-2-88`; nothing is
-pushed by the local port.
+The port is delivered by PR #179 on `codex/upstream-1-2-88`; its final review includes
+the merge with current main.
