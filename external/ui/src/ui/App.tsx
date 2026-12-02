@@ -1733,15 +1733,13 @@ export function App() {
    */
   const modeEditSeqRef = useRef(0);
   // A selection pick this tab PATCHed to its session and the server has not
-  // answered yet, per session and field group ("mode"; "selection" is the
-  // model/reasoning pair). While a write is in flight, no settings snapshot
-  // may move that group back over the pick: the chip already holds the pick,
-  // and the write's answer settles through applySessionSettings the version
-  // every slower read is compared against. A snapshot held back this way is
-  // not lost: its newest row is replayed when the group's last write settles,
-  // so the write's own answer and a change the server settled after the pick
-  // both land - a suppressed update must not be version-consumed into silence.
+  // answered yet, per session and field group. On return to that session, the
+  // local pick is restored before paint. A racing snapshot is held until the
+  // group's last write settles.
   const selectionGuardRef = useRef(new SelectionGuard());
+  useLayoutEffect(() => {
+    selectionGuardRef.current.restorePending(sessionId.trim());
+  }, [sessionId]);
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -4233,9 +4231,6 @@ export function App() {
           setMode(serverMode);
         }
       }
-      // Settings are independent of the transcript paint fence: a live session
-      // restores its selectors from the read even while its stream owns the rows.
-      mirrorSettingsRead(sid, res.data);
       // The session goal, versioned like the settings: the chip and the
       // popover mirror it, and a read older than an event already applied
       // moves nothing back.
@@ -7245,10 +7240,11 @@ export function App() {
       sid: string,
       field: SelectionField,
       body: Record<string, unknown>,
+      restore: () => void,
       replay: (row: SelectionRow) => void,
     ) => {
       const guard = selectionGuardRef.current;
-      guard.start(sid, field);
+      guard.start(sid, field, restore);
       void patchSessionSettings(sid, body).then((taken) => {
         const held = guard.settle(sid, field);
         if (!held) {
@@ -7301,15 +7297,20 @@ export function App() {
       }
       // Their pick outranks the snapshot a slower read may still be carrying.
       userTouchedSelectionSidRef.current = sid;
-      writeSelection(sid, "selection", { selectedReasoning: lv }, (row) =>
-        applySelectionRow(sid, {
-          model: row.model,
-          reasoning: row.reasoning,
-          choices: row.choices ?? [],
-        }),
+      const currentChoices = sessionReasoningChoicesRef.current;
+      const choices =
+        currentChoices.sid === sid && currentChoices.model === llmModel
+          ? currentChoices.choices
+          : [];
+      writeSelection(
+        sid,
+        "selection",
+        { selectedReasoning: lv },
+        () => applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
       );
     },
-    [sessionId, writeSelection, applySelectionRow],
+    [sessionId, llmModel, writeSelection, applySelectionRow],
   );
 
   const onLlmModelChange = useCallback(
@@ -7329,15 +7330,16 @@ export function App() {
       if (!llmModelIds.includes(mid)) {
         return;
       }
-      writeSelection(sid, "selection", { selectedModelId: mid }, (row) =>
-        applySelectionRow(sid, {
-          model: row.model,
-          reasoning: row.reasoning,
-          choices: row.choices ?? [],
-        }),
+      const reasoning = reasoningImpliedRef.current ? "" : llmReasoning;
+      writeSelection(
+        sid,
+        "selection",
+        { selectedModelId: mid },
+        () => applySelectionRow(sid, { model: mid, reasoning, choices: [] }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
       );
     },
-    [sessionId, llmModelIds, writeSelection, applySelectionRow],
+    [sessionId, llmModelIds, llmReasoning, writeSelection, applySelectionRow],
   );
 
   // A Mode switch is a session change, not a client preference: it is stored
@@ -7367,11 +7369,17 @@ export function App() {
       // the snapshots held back meanwhile carried is the newest truth now -
       // usually the answer itself, but a change the server settled after the
       // pick outranks it and must not be version-consumed into silence.
-      writeSelection(sid, "mode", { mode: m }, (row) => {
-        if ((PROFILE_MODES as readonly string[]).includes(row.mode)) {
-          setMode(row.mode);
-        }
-      });
+      writeSelection(
+        sid,
+        "mode",
+        { mode: m },
+        () => setMode(m),
+        (row) => {
+          if ((PROFILE_MODES as readonly string[]).includes(row.mode)) {
+            setMode(row.mode);
+          }
+        },
+      );
     },
     [sessionId, writeSelection],
   );

@@ -148,7 +148,10 @@ export type SelectionRow = {
  */
 export class SelectionGuard {
   /** In-flight writes per session and field group. */
-  private readonly writes = new Map<string, Record<SelectionField, number>>();
+  private readonly writes = new Map<
+    string,
+    Partial<Record<SelectionField, { count: number; restore: () => void }>>
+  >();
   /** The newest held-back row per session and field group. */
   private readonly held = new Map<
     string,
@@ -157,14 +160,20 @@ export class SelectionGuard {
 
   /** How many writes of the group are in flight for the session. */
   inFlight(sessionId: string, field: SelectionField): number {
-    return this.writes.get(sessionId)?.[field] ?? 0;
+    return this.writes.get(sessionId)?.[field]?.count ?? 0;
   }
 
-  /** A write of the group started. */
-  start(sessionId: string, field: SelectionField): void {
-    const w = this.writes.get(sessionId) ?? { mode: 0, selection: 0 };
-    w[field] += 1;
+  /** A write started. Keep the latest local pick in case the chat is reopened. */
+  start(sessionId: string, field: SelectionField, restore: () => void): void {
+    const w = this.writes.get(sessionId) ?? {};
+    w[field] = { count: (w[field]?.count ?? 0) + 1, restore };
     this.writes.set(sessionId, w);
+  }
+
+  restorePending(sessionId: string): void {
+    const w = this.writes.get(sessionId);
+    w?.mode?.restore();
+    w?.selection?.restore();
   }
 
   /**
@@ -188,14 +197,16 @@ export class SelectionGuard {
    */
   settle(sessionId: string, field: SelectionField): SelectionRow | null {
     const w = this.writes.get(sessionId);
-    if (!w) {
+    const write = w?.[field];
+    if (!w || !write) {
       return null;
     }
-    w[field] = Math.max(0, w[field] - 1);
-    if (w[field] > 0) {
+    write.count -= 1;
+    if (write.count > 0) {
       return null;
     }
-    if (w.mode === 0 && w.selection === 0) {
+    delete w[field];
+    if (!w.mode && !w.selection) {
       this.writes.delete(sessionId);
     }
     const held = this.held.get(sessionId);

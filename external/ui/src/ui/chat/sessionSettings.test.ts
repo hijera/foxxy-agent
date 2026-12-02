@@ -86,7 +86,7 @@ test("a field nobody is writing is never held back", () => {
 
 test("a snapshot that raced a write is held back and replayed when it settles", () => {
   const g = new SelectionGuard();
-  g.start("sess_a", "mode");
+  g.start("sess_a", "mode", () => {});
   expect(g.inFlight("sess_a", "mode")).toBe(1);
 
   // The newest held-back version wins: an older snapshot must not overwrite
@@ -102,8 +102,8 @@ test("a snapshot that raced a write is held back and replayed when it settles", 
 
 test("the Mode group and the Model/Reasoning group hold back independently", () => {
   const g = new SelectionGuard();
-  g.start("sess_a", "mode");
-  g.start("sess_a", "selection");
+  g.start("sess_a", "mode", () => {});
+  g.start("sess_a", "selection", () => {});
 
   g.suppress("sess_a", "mode", heldRow(3, { mode: "docs" }));
   g.suppress("sess_a", "selection", heldRow(4, { reasoning: "low" }));
@@ -122,8 +122,8 @@ test("the Mode group and the Model/Reasoning group hold back independently", () 
 
 test("a replay waits for the last writer of the field", () => {
   const g = new SelectionGuard();
-  g.start("sess_a", "selection");
-  g.start("sess_a", "selection");
+  g.start("sess_a", "selection", () => {});
+  g.start("sess_a", "selection", () => {});
   g.suppress("sess_a", "selection", heldRow(2, { model: "nd/gpt-oss-120b" }));
 
   // The first write settles; the second still holds the snapshot still.
@@ -136,7 +136,7 @@ test("a replay waits for the last writer of the field", () => {
 
 test("clearing a session forgets its writes and its held snapshot", () => {
   const g = new SelectionGuard();
-  g.start("sess_a", "mode");
+  g.start("sess_a", "mode", () => {});
   g.suppress("sess_a", "mode", heldRow(1));
   g.clear("sess_a");
   expect(g.inFlight("sess_a", "mode")).toBe(0);

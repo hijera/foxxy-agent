@@ -10,7 +10,7 @@
 
 ## Unreleased — 2026-12-01
 
-**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. A mode picked while the settings are still loading is no longer undone by a slow read.
+**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. If you return while a Mode, Model, or Reasoning change is still saving, the composer shows your choice for that chat.
 
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.

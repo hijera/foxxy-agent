@@ -595,13 +595,11 @@ test("a pick still in flight survives leaving and reopening its session", async 
 
   // Back before the write lands. The returning read is served from before the
   // pick, and the switching reset dropped the pick's touched marker: the old
-  // mode must not stick on the chip over the pick. Until the write settles the
-  // chip keeps the Mode it already shows rather than guessing from a read that
-  // predates the pick, and the pick is what it settles on.
+  // mode must not stick on the chip over the pick. The returning chat shows
+  // its own pending pick, even though the other chat displayed Plan.
   await goTo(`/#/s/${CHAT}`);
   await settle();
-  expect(modeChip()).toHaveTextContent("Plan");
-  expect(modeChip()).not.toHaveTextContent("Ask");
+  expect(modeChip()).toHaveTextContent("Documentation");
 
   await act(async () => {
     releasePatch?.();
@@ -609,6 +607,25 @@ test("a pick still in flight survives leaving and reopening its session", async 
   });
   await settle();
   expect(modeChip()).toHaveTextContent("Documentation");
+});
+
+test("a reopened chat shows its pending model and its own reasoning", async () => {
+  storedReasoning[CHAT] = "low";
+  storedReasoning[PLAN] = "medium";
+  await mountSession(CHAT);
+
+  holdPatch = true;
+  await pickModel(ALT_NAME);
+  await navigate(PLAN);
+  expect(modelChip()).toHaveTextContent(MODEL_NAME);
+  expect(reasoningChip()).toHaveTextContent("Medium");
+
+  await navigate(CHAT);
+  expect(modelChip()).toHaveTextContent(ALT_NAME);
+  expect(reasoningChip()).toHaveTextContent("Low");
+
+  await act(async () => releasePatch?.());
+  await waitFor(() => expect(modelChip()).toHaveTextContent(ALT_NAME));
 });
 
 test("a settings snapshot newer than the mode write lands when it settles", async () => {
