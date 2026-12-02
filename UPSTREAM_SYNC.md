@@ -10,21 +10,13 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 
 ## Current state
 
-## Selective port: mode restoration when switching sessions — 2026-11-24
-
-Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and the shared settings-read part of `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Checked against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`.
-
-- Ported the settings-only read used when a running session's transcript is restored from its stream shadow, and the shared settings mirror used by transcript and settings-only reads. Settings now follow the viewed session independently of the transcript paint fence.
-- Kept FoxxyCode's top-level `mode` snapshot and once-per-open selection guards. Added the fork-specific reset of those guards for Back/Forward hash navigation, which does not pass through `pickSession`.
-- Regression coverage in `external/ui/src/ui/App.sessionSelection.test.tsx`: a hand-picked Ask mode survives leaving and reopening its session, and two simultaneously running Plan/Ask sessions restore their own mode on every switch without waiting for a permission or turn event.
-
 | Field | Value |
 | --- | --- |
 | Last full sync | Upstream `1.2.85`, 2026-11-27 |
 | Upstream checkpoint | `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` |
 | Previous checkpoint | `22f03f281f34b30f8713701d4c2a620e505d78cb` (`1.2.83`) |
 | Fork implementation | `8316e10ed8d244f4c2c49820a08c84a376e975fd` |
-| Ledger backlog | No `partial` or `deferred` entries as of 2026-11-29 |
+| Ledger backlog | Two `partial` selective-port entries for session-mode restoration; see below and `ports.yaml` |
 | Wave report | `docs/plans/upstream-sync-history.md`, section “Sync through upstream 1.2.85” |
 
 Selective and out-of-order ports do **not** move the full-sync checkpoint. An upstream
@@ -33,25 +25,14 @@ checkpoint.
 
 ## Selective ports after the last full sync
 
-### Mode restoration when switching sessions — selected 2026-11-24, not yet ported
+### Mode restoration when switching sessions — partially ported 2026-11-24, PR #169
 
-Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and the shared settings-read part of `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Checked against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`; this is not a full sync through that revision.
+Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Selected against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`; this is not a full sync through that revision.
 
-Planned scope: the settings-only read used when a running session's transcript is restored
-from its stream shadow, and the shared settings mirror used by transcript and settings-only
-reads, so settings follow the viewed session independently of the transcript paint fence.
-FoxxyCode's top-level `mode` snapshot and once-per-open selection guards stay; the port adds
-their fork-specific reset for Back/Forward hash navigation, which does not pass through
-`pickSession` (today the guards are cleared only in `openSessionFromRoute`, `pickSession`'s
-draft branch and New chat).
-
-Nothing is landed yet: the fork implementation commits are not in the receiving branch,
-`ports.yaml` has no records for these sources, and
-`external/ui/src/ui/App.sessionSelection.test.tsx` has no per-session mode-restoration
-coverage. Land the port together with its regression tests — a hand-picked Ask mode
-surviving leaving and reopening its session, and two simultaneously running Plan/Ask
-sessions restoring their own mode on every switch — and then record the upstream commits
-in `ports.yaml`.
+- Ported the settings-only read used when a running session's transcript is restored from its stream shadow, and the shared settings mirror used by transcript and settings-only reads. Settings follow the viewed session independently of the transcript paint fence.
+- Kept FoxxyCode's top-level `mode` snapshot and once-per-open selection guards. Added the fork-specific reset of those guards for Back/Forward hash navigation, which does not pass through `pickSession`, and per-session write guards for Mode, Model and Reasoning picks.
+- Added regressions for reopening hand-picked and simultaneously running sessions, racing reads and writes, refused writes, quick Back navigation, and Gherkin coverage in `features/web_ui_mode_restoration.feature`.
+- Both sources are recorded as `partial` in `ports.yaml`. Their unported loading/admission, retry, failed-read settlement and latest-render fallback work is named in the ledger's `remaining` lists.
 
 ## Next sync
 
