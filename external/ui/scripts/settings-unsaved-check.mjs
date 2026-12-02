@@ -8,12 +8,16 @@
  * without pushing them off, or whether a tap still reaches Save.
  *
  * It drives a real `foxxycode serve` with the web UI. It edits the form and puts
- * the value back without saving, so it writes nothing; still, point it at a
- * throwaway server with its own FOXXYCODE_HOME rather than one you use.
- *
- * Usage, from external/ui:
+ * the value back without saving, so it writes nothing. By default it raises its
+ * own server on a scratch home of its own, the way the transcript-window check
+ * does, so CI needs the built binary alone. Usage, from external/ui:
  *   npm i --no-save playwright && npx playwright install chromium   # once
+ *   FOXXYCODE_BIN=../../build/foxxycode npm run check:settings-unsaved  # own stand
  *   FOXXYCODE_SERVE_URL=http://127.0.0.1:18485 npm run check:settings-unsaved
+ *
+ * Against a running server point it at a throwaway one rather than one you
+ * use. The stand listens on FOXXYCODE_PORT (default 18485); FOXXYCODE_E2E_KEEP=1
+ * leaves it running after the checks, for a look.
  *
  * FOXXYCODE_ENGINE=webkit (or firefox) runs the same checks in another engine;
  * FOXXYCODE_BROWSER_PATH points chromium at an installed browser (for example
@@ -21,10 +25,25 @@
  * FOXXYCODE_AUTH_TOKEN is sent as the bearer token of a server that asks for one.
  */
 
-const BASE = (process.env.FOXXYCODE_SERVE_URL || "http://127.0.0.1:18485").replace(
-  /\/+$/,
-  "",
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Without FOXXYCODE_SERVE_URL the harness raises its own server: a
+// `foxxycode serve` on a scratch home. CI runs it that way, from the built
+// binary alone.
+const STAND = !process.env.FOXXYCODE_SERVE_URL;
+const BIN = path.resolve(
+  process.env.FOXXYCODE_BIN || path.join(here, "../../../build/foxxycode"),
 );
+const PORT = Number(process.env.FOXXYCODE_PORT || 18485);
+const KEEP = process.env.FOXXYCODE_E2E_KEEP === "1";
+const BASE = (
+  STAND ? `http://127.0.0.1:${PORT}` : process.env.FOXXYCODE_SERVE_URL
+).replace(/\/+$/, "");
 const ENGINE = process.env.FOXXYCODE_ENGINE || "chromium";
 const BROWSER_PATH = process.env.FOXXYCODE_BROWSER_PATH || "";
 const TOKEN = process.env.FOXXYCODE_AUTH_TOKEN || "";
@@ -56,6 +75,61 @@ if (!launcher) {
     `unknown FOXXYCODE_ENGINE ${ENGINE} (use chromium, webkit or firefox)`,
   );
   process.exit(2);
+}
+
+// ------------------------------------------------------------------- stand
+
+const procs = [];
+let scratch = "";
+
+function start(args, name, env) {
+  const log = fs.openSync(path.join(scratch, `${name}.log`), "w");
+  const proc = spawn(BIN, args, { stdio: ["ignore", log, log], windowsHide: true, env });
+  procs.push(proc);
+  return proc;
+}
+
+async function waitFor(url, what) {
+  for (let i = 0; i < 160; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.status < 500) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${what} never came up at ${url}; logs in ${scratch}`);
+}
+
+function cleanup() {
+  for (const p of procs) {
+    try {
+      p.kill("SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+  if (scratch && !KEEP) fs.rmSync(scratch, { recursive: true, force: true });
+}
+process.on("exit", cleanup);
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+
+if (STAND) {
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), "foxxycode-settings-unsaved-"));
+  const home = path.join(scratch, "home");
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(
+    path.join(home, "config.yaml"),
+    "ui:\n  locale: en\nlogger:\n  level: warn\n  outputs: [stderr]\n",
+  );
+  start(
+    ["serve", "--config", path.join(home, "config.yaml"), "--home", home, "--cwd", home, "-H", "127.0.0.1", "-P", String(PORT)],
+    "serve",
+    { ...process.env, FOXXYCODE_HOME: home },
+  );
+  await waitFor(`${BASE}/foxxycode/info`, "the stand");
 }
 
 const failures = [];

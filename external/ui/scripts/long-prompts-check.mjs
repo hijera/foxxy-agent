@@ -26,20 +26,42 @@
  *   up in the first;
  * - the page never scrolls sideways.
  *
- * It needs a server with two sessions of a few turns each (the first two of
- * `GET /foxxycode/sessions`, or FOXXYCODE_SESSIONS=sess_a,sess_b). Usage, from
- * external/ui:
+ * It drives a server holding two sessions of a few turns each. By default it
+ * stands up its own: a `foxxycode serve` with a throwaway home and a seeded
+ * history, the way the transcript-window check does, so CI needs the built
+ * binary alone. Usage, from external/ui:
  *   npm i --no-save playwright && npx playwright install chromium   # once
- *   FOXXYCODE_URL=http://127.0.0.1:18081 npm run check:long-prompts
+ *   FOXXYCODE_BIN=../../build/foxxycode npm run check:long-prompts   # own stand
+ *   FOXXYCODE_URL=http://127.0.0.1:18081 npm run check:long-prompts  # a running server
+ *
+ * Against a running server the sessions are the first two of
+ * `GET /foxxycode/sessions`, or FOXXYCODE_SESSIONS=sess_a,sess_b names them.
+ * The stand listens on FOXXYCODE_PORT (default 19081); FOXXYCODE_E2E_KEEP=1
+ * leaves it running after the checks, for a look.
  *
  * FOXXYCODE_ENGINE=webkit runs it in WebKit; FOXXYCODE_BROWSER_PATH points Chromium at
  * an installed browser instead of the one Playwright downloads.
  */
 
-const URL_BASE = (process.env.FOXXYCODE_URL || "http://127.0.0.1:18081").replace(
-  /\/+$/,
-  "",
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Without FOXXYCODE_URL the harness raises its own server: a `foxxycode serve`
+// on a scratch home with two seeded sessions, the way the transcript-window
+// check does. CI runs it that way, from the built binary alone.
+const STAND = !process.env.FOXXYCODE_URL;
+const BIN = path.resolve(
+  process.env.FOXXYCODE_BIN || path.join(here, "../../../build/foxxycode"),
 );
+const PORT = Number(process.env.FOXXYCODE_PORT || 19081);
+const KEEP = process.env.FOXXYCODE_E2E_KEEP === "1";
+const URL_BASE = (
+  STAND ? `http://127.0.0.1:${PORT}` : process.env.FOXXYCODE_URL
+).replace(/\/+$/, "");
 const ENGINE = process.env.FOXXYCODE_ENGINE || "chromium";
 const BROWSER_PATH = process.env.FOXXYCODE_BROWSER_PATH || "";
 
@@ -169,6 +191,100 @@ async function scrollState(page) {
     }
     return { top: el.scrollTop, end: el.scrollHeight - el.clientHeight };
   });
+}
+
+// ------------------------------------------------------------------- stand
+
+const procs = [];
+let scratch = "";
+
+function start(args, name, env) {
+  const log = fs.openSync(path.join(scratch, `${name}.log`), "w");
+  const proc = spawn(BIN, args, { stdio: ["ignore", log, log], windowsHide: true, env });
+  procs.push(proc);
+  return proc;
+}
+
+async function waitFor(url, what) {
+  for (let i = 0; i < 160; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.status < 500) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${what} never came up at ${url}; logs in ${scratch}`);
+}
+
+function cleanup() {
+  for (const p of procs) {
+    try {
+      p.kill("SIGTERM");
+    } catch {
+      // already gone
+    }
+  }
+  if (scratch && !KEEP) fs.rmSync(scratch, { recursive: true, force: true });
+}
+process.on("exit", cleanup);
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+
+// A session longer than two screens at every viewport the harness drives, with
+// a paragraph in its last answer for the Quote check to select.
+function seedSession(home, id, turns, topic) {
+  const sentence = () =>
+    "The composer grows with its text and stops at its ceiling, the quote button stands where the band allows, and the transcript opens on its newest message.";
+  const messages = [];
+  let clock = Date.parse("2026-11-01T10:00:00Z");
+  const at = () => {
+    clock += 2000;
+    return new Date(clock).toISOString().replace(/\.\d{3}Z$/, "Z");
+  };
+  for (let t = 0; t < turns; t++) {
+    messages.push({ role: "user", content: `${topic} ${t}: ${sentence()}`, created_at: at() });
+    messages.push({
+      role: "assistant",
+      content: `${sentence()}\n\n\`\`\`go\nfunc ceiling(lines int) int { return lines * ${t + 1} }\n\`\`\`\n\n${sentence()}`,
+      created_at: at(),
+    });
+  }
+  const dir = path.join(home, "sessions", id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "session.json"),
+    JSON.stringify({
+      version: 1,
+      id,
+      cwd: home,
+      mode: "agent",
+      title: `${topic} session`,
+      createdAt: "2026-11-01T10:00:00Z",
+      updatedAt: at(),
+    }),
+  );
+  fs.writeFileSync(path.join(dir, "messages.json"), JSON.stringify({ version: 1, messages }));
+}
+
+if (STAND) {
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), "foxxycode-long-prompts-"));
+  const home = path.join(scratch, "home");
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(
+    path.join(home, "config.yaml"),
+    "ui:\n  locale: en\nlogger:\n  level: warn\n  outputs: [stderr]\n",
+  );
+  seedSession(home, "sess_longprompts_a", 8, "Long draft");
+  seedSession(home, "sess_longprompts_b", 8, "Second chat");
+  start(
+    ["serve", "--config", path.join(home, "config.yaml"), "--home", home, "--cwd", home, "-H", "127.0.0.1", "-P", String(PORT)],
+    "serve",
+    { ...process.env, FOXXYCODE_HOME: home },
+  );
+  await waitFor(`${URL_BASE}/foxxycode/info`, "the stand");
+  process.env.FOXXYCODE_SESSIONS = "sess_longprompts_a,sess_longprompts_b";
 }
 
 const [first, second] = await sessions();

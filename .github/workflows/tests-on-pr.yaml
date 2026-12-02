@@ -254,6 +254,22 @@ jobs:
         if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:files
 
+      # The composer's height, its expanded state, the Quote button and where a
+      # conversation opens (issue #342), through the stand the script itself
+      # raises: two seeded sessions, a desktop with a mouse and phones held
+      # both ways.
+      - name: Drive the composer height and the quote button in a browser
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:long-prompts
+
+      # The unsaved-changes state of Settings (issue #485): the highlighted
+      # Save and the line before the buttons fit the footer and take a tap,
+      # from a 320px phone held both ways to a 1280px desktop, in English and
+      # Russian, through the same kind of stand.
+      - name: Drive the settings save state in a browser
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-unsaved
+
   # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),
   # the fake Telegram Bot API and scripted model this repository tests its
   # bot with. The gateway suite above runs tgfake in-process at the version
@@ -654,6 +670,11 @@ jobs:
   image:
     name: Docker image
     runs-on: ubuntu-latest
+    # A cold cache makes this a full build of the image for two platforms,
+    # which is minutes; a warm one rebuilds nothing. The bound stands against
+    # a buildx that hangs on a daemon that never answers, which would else
+    # hold the runner for the default six hours.
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
