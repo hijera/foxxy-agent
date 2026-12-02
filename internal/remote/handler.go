@@ -512,9 +512,9 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 	}
 }
 
-// HandleSessionCancel asks the server to stop, then aborts only the matching
-// local request after acknowledgement. A failure leaves that request readable
-// and reports an error to the surface so Stop remains retryable.
+// HandleSessionCancel asks the server to stop, then signals only the matching
+// local turn after acknowledgement. A failure leaves that turn running and
+// reports an error to the surface so Stop remains retryable.
 func (h *Handler) HandleSessionCancel(params acp.SessionCancelParams) {
 	st := h.session(params.SessionID)
 	h.mu.Lock()
@@ -538,7 +538,7 @@ func (h *Handler) HandleSessionCancel(params acp.SessionCancelParams) {
 			return
 		}
 		h.mu.Lock()
-		matching := turn != nil && st.turn == turn
+		matching := turn != nil && st.turn == turn && !turn.cancelled
 		if matching {
 			turn.cancelled = true
 		}

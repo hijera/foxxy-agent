@@ -324,6 +324,28 @@ func (s *wsFeatureState) do(req *http.Request) error {
 	return nil
 }
 
+func (s *wsFeatureState) relativizeDroppedPath(name, folder string) error {
+	payload, err := json.Marshal(relativizeRequest{Paths: []string{filepath.Join(s.folders[folder], name)}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, s.ts.URL+"/foxxycode/workspace/relativize", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-FoxxyCode-Session-ID", s.sessionID)
+	return s.do(req)
+}
+
+func (s *wsFeatureState) droppedPathIs(rel string) error {
+	want := []any{map[string]any{"ok": true, "path_rel": rel}}
+	if s.status != http.StatusOK || !reflect.DeepEqual(s.body["items"], want) {
+		return fmt.Errorf("status %d, drop result %v, want %v", s.status, s.body["items"], want)
+	}
+	return nil
+}
+
 func (s *wsFeatureState) requestContext() error {
 	req, err := http.NewRequest(http.MethodGet, s.ts.URL+"/foxxycode/workspace/context", nil)
 	if err != nil {
@@ -898,6 +920,8 @@ func initializeWorkspaceScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the host reports drives "([^"]+)"$`, s.hostReportsDrives)
 
 	sc.Step(`^I request the workspace context$`, s.requestContext)
+	sc.Step(`^I relativize the dropped path "([^"]+)" from folder "([^"]+)"$`, s.relativizeDroppedPath)
+	sc.Step(`^the drop resolves to "([^"]+)"$`, s.droppedPathIs)
 	sc.Step(`^I switch the session workspace to folder "([^"]+)"$`, s.switchToFolder)
 	sc.Step(`^I switch the session workspace to a folder that does not exist$`, s.switchToMissingFolder)
 	sc.Step(`^a fresh session id switches its workspace to a folder that does not exist$`, s.freshSessionSwitchesToMissingFolder)

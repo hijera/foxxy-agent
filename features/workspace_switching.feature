@@ -12,6 +12,12 @@ Feature: Workspace switching
     Then the context path points to folder "plain"
     And the context reports it is not a git repository
 
+  Scenario: A dropped directory keeps its slash in the session workspace
+    Given a workspace folder "plain" containing subfolders "sample dir"
+    And a session rooted at folder "plain"
+    When I relativize the dropped path "sample dir" from folder "plain"
+    Then the drop resolves to "sample dir/"
+
   Scenario: Workspace context inside a git repository
     Given a workspace git repository "repo" with branches "main, feature/login"
     And a session rooted at folder "repo"

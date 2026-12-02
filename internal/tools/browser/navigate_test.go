@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,18 +18,40 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
-// newTestManager builds a headless Manager, skipping the test if no Chrome/Chromium
-// is installed in the environment (so the browser-tagged suite stays green on hosts
-// without a browser).
+func testBrowserConfig() *config.BrowserConfig {
+	return &config.BrowserConfig{
+		Enabled:        true,
+		ExecutablePath: strings.TrimSpace(os.Getenv("FOXXYCODE_UI_BROWSER")),
+	}
+}
+
+func TestLaunchUsesExplicitTestExecutable(t *testing.T) {
+	const name = "missing-foxxycode-test-chrome"
+	t.Setenv("FOXXYCODE_UI_BROWSER", filepath.Join(t.TempDir(), name))
+	b, err := launch(testBrowserConfig(), "")
+	if err == nil {
+		b.close()
+		t.Fatal("launch fell back to an auto-detected executable")
+	}
+	if !strings.Contains(err.Error(), name) {
+		t.Fatalf("launch error = %v, want the explicit executable name", err)
+	}
+}
+
+// newTestManager builds a headless Manager for Chrome integration tests.
+// An explicitly configured browser must work unless the run disables Chrome.
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
-	m := NewManager(&config.BrowserConfig{Enabled: true})
+	if os.Getenv("FOXXYCODE_TEST_SKIP_CHROME") == "1" {
+		t.Skip("Chrome integration tests are disabled for this run")
+	}
+	m := NewManager(testBrowserConfig())
 	b, err := launch(m.cfg, "")
 	if err != nil {
 		// Only a machine without a browser may skip: every other launch failure
 		// (a broken allocator flag, an unusable profile, runtime.Enable) would
 		// otherwise hide the whole browser suite behind a green skip.
-		if missingBrowserBinary(err) {
+		if m.cfg.ExecutablePath == "" && missingBrowserBinary(err) {
 			t.Skipf("no browser available: %v", err)
 		}
 		t.Fatalf("launch browser: %v", err)

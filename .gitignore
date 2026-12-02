@@ -88,7 +88,6 @@ NeuralDeskApp/
 # under .kimi-code/ are shared and versioned.
 .kimi-code/local.toml
 
-UPSTREAM_SYNC.md	
 codex-main/
 
 # Local Superpowers design work.

@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,7 +28,6 @@ import (
 
 	"github.com/EvilFreelancer/tgfake/pkg/llmstub"
 	"github.com/hijera/foxxycode-agent/internal/acp"
-	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/platform"
@@ -55,7 +53,7 @@ type wakeWebState struct {
 	root  string
 	cwd   string
 	model *httptest.Server
-	srv   *Server
+	stack *StartedHTTP
 	ts    *httptest.Server
 	sid   string
 
@@ -82,7 +80,6 @@ func (s *wakeWebState) reset() error {
 }
 
 func (s *wakeWebState) close() {
-	bgtask.Default().SubscribeKeyed(bgtask.WakeWatcherKey, nil)
 	if s.sid != "" {
 		bgtask.Default().StopSession(s.sid)
 	}
@@ -95,11 +92,11 @@ func (s *wakeWebState) close() {
 		s.ts.Close()
 		s.ts = nil
 	}
-	if s.srv != nil {
-		s.srv.Drain()
-		bgtask.Default().SetDraining(false)
-		s.srv = nil
+	if s.stack != nil {
+		_ = s.stack.Shutdown(context.Background())
+		s.stack = nil
 	}
+	bgtask.Default().SetDraining(false)
 	if s.model != nil {
 		s.model.Close()
 		s.model = nil
@@ -151,17 +148,30 @@ func (s *wakeWebState) startServer(fixes bool) error {
 	// woken turn's command is the prompt under test.
 	cfg.Tools.PermissionMode = config.PermModeAsk
 	cfg.Tools.CommandAllowlist = []string{"echo"}
-	log := slog.New(slog.DiscardHandler)
-	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
-		return agent.NewAgent(cfg, st, snd, log).Run(ctx, prompt)
+	body, err := config.MarshalConfigYAML(cfg)
+	if err != nil {
+		return err
 	}
-	store := &session.FileStore{Root: filepath.Join(s.root, "sessions")}
-	mgr := session.NewManager(cfg, noopSender{}, runner, log, s.cwd, store)
-	s.srv = New(cfg, mgr, log, s.cwd)
-	s.srv.AttachBackgroundWaker()
-	s.ts = httptest.NewServer(s.srv.Handler())
+	configPath := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(configPath, body, 0o600); err != nil {
+		return err
+	}
+	s.stack, err = StartHTTP(CommandDeps{
+		NewServerRef: func(**acp.Server, *config.Config, func() *config.Config) acp.UpdateSender { return noopSender{} },
+		EnsureHome:   func(string) error { return nil },
+		OpenStore: func(string, *config.Config) (*session.FileStore, error) {
+			return &session.FileStore{Root: filepath.Join(s.root, "sessions")}, nil
+		},
+	}, StartParams{
+		CLI:        config.CLIPaths{Home: home, CWD: s.cwd, Config: configPath},
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		return err
+	}
+	s.ts = httptest.NewServer(s.stack.Server.Handler())
 
-	res, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: s.cwd})
+	res, err := s.stack.Manager.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: s.cwd})
 	if err != nil {
 		return err
 	}
@@ -519,8 +529,8 @@ func initializeWakeWebScenario(sc *godog.ScenarioContext) {
 		s.close()
 		return ctx, nil
 	})
-	sc.Step(`^a foxxycode serve HTTP API whose agent is a scripted model$`, s.serverWithScriptedModel)
-	sc.Step(`^a foxxycode serve HTTP API whose agent is a scripted model that fixes what woke it$`, s.serverWithFixingModel)
+	sc.Step(`^a standalone foxxycode http server whose agent is a scripted model$`, s.serverWithScriptedModel)
+	sc.Step(`^a standalone foxxycode http server whose agent is a scripted model that fixes what woke it$`, s.serverWithFixingModel)
 	sc.Step(`^a browser following the server's events$`, s.browserFollowsEvents)
 	sc.Step(`^the user asks the agent to "([^"]*)" in the background$`, s.userAsks)
 	sc.Step(`^the events stream announces a background wake of that session naming the task as "([^"]*)"$`, s.eventsAnnounceWake)

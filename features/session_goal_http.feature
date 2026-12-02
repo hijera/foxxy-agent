@@ -23,3 +23,9 @@ Feature: A browser follows the session goal over HTTP
     When the browser sends a goal with a picture and a reference file
     Then the stream carries the goal kickoff and the goal updates
     And the goal kickoff in the transcript carries the picture and reference text
+
+  Scenario: A queued pause supersedes the check of an interrupted goal turn
+    Given a FoxxyCode server that queues a pause during the check of a stopped goal turn
+    When the browser sends "/goal ship the docs" as a streamed prompt
+    Then the stream reports the worker interruption and that the queue could continue
+    And the goal route reports the goal "ship the docs" as paused

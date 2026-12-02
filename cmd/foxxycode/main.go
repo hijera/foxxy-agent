@@ -205,7 +205,7 @@ func printUsage(w io.Writer) {
         flag)
   %[1]s cli [flags] (interactive console TUI)
   %[1]s acp [flags] (Agent Client Protocol)
-  %[1]s http [flags] (OpenAI-compatible HTTP)
+  %[1]s http [flags] (alias of serve with HTTP enabled by default)
   %[1]s desktop [flags] (Windows desktop app with embedded UI)
   %[1]s gateway [flags] (messenger gateway: Telegram etc.)
   %[1]s sessions list [flags]

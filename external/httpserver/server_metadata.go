@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/plans"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -28,6 +29,24 @@ func metadataResponse(cfg *config.Config, yamlSel string) map[string]string {
 		}
 	}
 	return out
+}
+
+// addPromptStopMetadata gives HTTP callers the same stop information as ACP.
+func addPromptStopMetadata(meta map[string]string, res *acp.SessionPromptResult) {
+	if res == nil {
+		return
+	}
+	if res.StopReason != "" {
+		meta["stop_reason"] = string(res.StopReason)
+	}
+	if res.StopNotice != "" {
+		meta["stop_notice"] = res.StopNotice
+	}
+	if interrupted := res.GoalInterruption; interrupted != nil {
+		meta["goal_interruption_stop_reason"] = string(interrupted.StopReason)
+		meta["goal_interruption_reason"] = interrupted.Reason
+		meta["goal_interruption_queue_allowed"] = strconv.FormatBool(interrupted.CanContinueQueue)
+	}
 }
 
 // applyProfileSettings applies what a profile request says about the

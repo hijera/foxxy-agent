@@ -151,6 +151,10 @@ jobs:
             sleep 15
           done
 
+      - name: Verify Chrome for chromedp
+        if: contains(matrix.tags, 'browser')
+        run: bash scripts/ci-check-chrome.sh
+
       - name: Run tests
         run: go test -tags=${{ matrix.tags }} ./...
 
@@ -507,6 +511,9 @@ jobs:
             echo "go mod download failed (attempt $attempt of 3); retrying in 15s"
             sleep 15
           done
+
+      - name: Verify Chrome for chromedp
+        run: bash scripts/ci-check-chrome.sh
 
       - name: Run tests under the race detector
         env:

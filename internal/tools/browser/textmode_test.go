@@ -179,7 +179,9 @@ func TestScreenshotsCanBeTurnedOff(t *testing.T) {
 	newTestManager(t)
 
 	off := false
-	m := NewManager(&config.BrowserConfig{Enabled: true, Screenshots: &off})
+	cfg := testBrowserConfig()
+	cfg.Screenshots = &off
+	m := NewManager(cfg)
 	defer m.closeSession("noshots")
 
 	var handedImages int

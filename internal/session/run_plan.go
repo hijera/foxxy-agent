@@ -97,7 +97,7 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		return nil, err
 	}
 	MarkTurnRan(ctx)
-	stopReason, _, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{})
+	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{}, "")
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			outcome = ActivityOutcomeCanceled
@@ -106,7 +106,25 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		}
 		return nil, err
 	}
-	return &acp.SessionPromptResult{StopReason: acp.StopReason(stopReason)}, nil
+	// The notice of any ending leaves with the result - the implicit goal's
+	// "Supervisor stopped: ..." included - so it cannot reach the metadata of
+	// the next prompt. This is the take the prompt path does at its own
+	// boundary (manager.go), and the reason of an interruption fills in when
+	// there is no notice to take.
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), StopNotice: state.TakeTurnStopNotice()}
+	if run.interruption != nil {
+		// The plan runner does not drain follow-ups in this admission, so the
+		// decision reported here is the plan's own: there is no queue to
+		// continue. The run's value is copied rather than edited, so what the
+		// run itself reported stays as it was.
+		interruption := *run.interruption
+		interruption.CanContinueQueue = false
+		res.GoalInterruption = &interruption
+		if res.StopNotice == "" {
+			res.StopNotice = interruption.Reason
+		}
+	}
+	return res, nil
 }
 
 // RunPlanSlugFromPromptMeta reads foxxycode.dev/runPlanSlug from session/prompt _meta.

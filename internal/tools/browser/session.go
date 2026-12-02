@@ -91,6 +91,12 @@ func (m *Manager) get(sessionID, profileDir string, cfg *config.BrowserConfig) (
 		delete(m.browsers, key)
 		stale = b
 	}
+	if stale != nil {
+		// LostConnection can fire before Chrome closes its DevTools listener.
+		// Let the old process release the persistent profile before deciding
+		// that a recovery profile is necessary.
+		waitForProfileRelease(profileDir, browserExitGrace)
+	}
 	b, err := launchSessionBrowser(cfg, profileDir)
 	if err != nil {
 		m.mu.Unlock()
@@ -522,22 +528,16 @@ func (b *Browser) adoptBrowserWideState(stale *Browser) {
 	b.addPageLog("[browser] relaunched after the previous browser process exited; re-applied " + strings.Join(carried, ", "))
 }
 
-// browserExitGrace bounds how long close waits for Chrome's children to follow
+// browserExitGrace bounds both waits of close: how long a connected browser gets
+// to shut itself down through DevTools, and how long its children get to follow
 // it out. They go on their own within a few hundred milliseconds even on a busy
 // machine, so this is the point at which one of them is stuck rather than slow.
 const browserExitGrace = 5 * time.Second
 
-// close tears the browser down and does not return until Chrome and everything
-// it spawned are actually gone.
-//
-// Cancelling the chromedp contexts kills the browser process and waits for that
-// one process, which is not the same thing: Chrome's renderers, GPU process and
-// crashpad handler are separate processes that notice the browser is gone and
-// exit a moment later. On Windows that moment is visible, because the crashpad
-// handler keeps CrashpadMetrics-active.pma mapped in the profile directory until
-// it does - so a close that returns early leaves a profile that cannot be
-// deleted and, if the session reopens straight away, a profile still held by the
-// browser that was supposed to be closed.
+// close asks a connected browser to exit through DevTools so it can finish writing
+// its profile and shut down its children. Cancelling the allocator also covers
+// browsers that crash or stop responding. On Windows, wait for the captured
+// process handles before releasing the profile.
 func (b *Browser) close() {
 	// Captured first, while Chrome is still running: after it exits, which of the
 	// processes naming it as their parent are really its children can no longer
@@ -561,6 +561,14 @@ func (b *Browser) close() {
 		}
 	}
 	if b.rootStop != nil {
+		if b.connected() {
+			shutdown, cancel := context.WithTimeout(b.rootCtx, browserExitGrace)
+			err := chromedp.Cancel(shutdown)
+			cancel()
+			if err != nil {
+				cdpLogf("close browser gracefully: %v", err)
+			}
+		}
 		b.rootStop()
 	}
 	if b.allocCancel != nil {

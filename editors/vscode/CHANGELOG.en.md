@@ -8,7 +8,45 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-11-29
+## Unreleased — 2026-12-01
+
+**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. If you return while a Mode, Model, or Reasoning change is still saving, the composer shows your choice for that chat.
+
+**Thinking no longer splits answer text.**
+When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
+
+**An answer no longer splits after a reconnect.**
+When the stream drops or the panel reloads mid-answer, the continuation is appended to the same message instead of opening a new one. Frames the tail buffer flushes after a cut are no longer dropped.
+
+**A tool row's duration no longer collapses to zero.**
+Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
+
+**A goal turn's answer starts under its row.**
+When the previous turn ended without text and the supervisor starts the next one, the answer no longer lands in the previous turn's leftover empty message: it starts under the goal row.
+
+**Rows replayed after a reconnect keep the frame's time.**
+A queued follow-up the agent reads, a goal row and a wake row are dated at the event's time, not at the reconnect: the row order and the live status line's turn clock no longer shift.
+
+## 0.3.62 — 2026-11-30
+
+**An interrupted goal and the message queue.**
+If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake. The editor's bundled server now starts a new turn when a notifying background task finishes.
+
+**The editor backend.**
+The panel picks up configuration file edits without a restart. The editor backend command also starts configured messenger gateways and supports joining Swarm in builds that include it.
+
+**Directory drag and drop.**
+Dragging files and directories from Explorer into the panel inserts workspace-relative mentions for the whole selection. A dropped directory becomes `@directory/` and sends its folder listing with the prompt.
+
+## 0.3.61 — 2026-11-29
+
+**Upstream port tracker.** `UPSTREAM_SYNC.md` now holds the current checkpoint, the steps for the next port, and the rules for preserving FoxxyCode's differences from upstream. Detailed port reports and test results are in `docs/plans/upstream-sync-history.md`.
+
+## 0.3.60 — 2026-11-29
+
+**Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it. Other sessions can continue during shutdown.
+
+## 0.3.59 — 2026-11-29
 
 **Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. A selected answer passage can be added to the draft as a quote. The jump control follows the scroll direction, and another session opens at its newest message.
 

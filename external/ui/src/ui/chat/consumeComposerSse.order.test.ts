@@ -6,7 +6,12 @@ import {
 } from "./consumeComposerSse";
 import type { TranscriptItem } from "./types";
 
-afterEach(() => vi.unstubAllGlobals());
+// restoreAllMocks too: a test that dies before its own vi.restoreAllMocks()
+// must not leave Date.now pinned for every test after it.
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function mockReader(text: string): ReadableStreamDefaultReader<Uint8Array> {
   const chunks = [new TextEncoder().encode(text)];
@@ -239,7 +244,10 @@ test("whitespace between tool calls opens no empty assistant segment", async () 
 
 test("whitespace inside a paragraph still reaches the segment it belongs to", async () => {
   const items = await drive(
-    textEvent("one") + textEvent("\n\n") + textEvent("two") + `data: [DONE]\n\n`,
+    textEvent("one") +
+      textEvent("\n\n") +
+      textEvent("two") +
+      `data: [DONE]\n\n`,
   );
   expect(
     items
@@ -254,22 +262,44 @@ test("whitespace inside a paragraph still reaches the segment it belongs to", as
 test("replayed frames are dated when they happened, not when they arrived", async () => {
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now);
-  const aged = (age: number, frame: string) => frame.replace(/^/, `age: ${age}\n`);
+  const aged = (age: number, frame: string) =>
+    frame.replace(/^/, `age: ${age}\n`);
   const sse =
-    aged(30000, `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "Weighing." } }] })}\n\n`) +
-    aged(20000, `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: " More." } }] })}\n\n`) +
-    aged(12000, `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "tc1", title: "webfetch", status: "pending" })}\n\n`) +
-    aged(9000, `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "tc1", status: "in_progress", content: [{ content: { text: '{"url":"https://foxxycode.dev/"}' } }] })}\n\n`) +
-    aged(4000, `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "tc1", status: "completed", content: [{ content: { text: "page" } }] })}\n\n`) +
+    aged(
+      30000,
+      `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "Weighing." } }] })}\n\n`,
+    ) +
+    aged(
+      20000,
+      `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: " More." } }] })}\n\n`,
+    ) +
+    aged(
+      12000,
+      `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "tc1", title: "webfetch", status: "pending" })}\n\n`,
+    ) +
+    aged(
+      9000,
+      `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "tc1", status: "in_progress", content: [{ content: { text: '{"url":"https://foxxycode.dev/"}' } }] })}\n\n`,
+    ) +
+    aged(
+      4000,
+      `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "tc1", status: "completed", content: [{ content: { text: "page" } }] })}\n\n`,
+    ) +
     `data: [DONE]\n\n`;
 
   const items = await drive(sse);
   vi.restoreAllMocks();
   const thinking = items.find((it) => it.type === "thinking");
   const call = items.find((it) => it.type === "tool_call");
-  expect(thinking?.type === "thinking" && thinking.startedAtMs).toBe(now - 30000);
+  expect(thinking?.type === "thinking" && thinking.startedAtMs).toBe(
+    now - 30000,
+  );
   expect(thinking?.type === "thinking" && thinking.durationMs).toBe(18000);
-  expect(call?.type === "tool_call" && call.durationMs).toBe(5000);
+  // The call ran from its tool_call frame (age 12000) to its completion (age
+  // 4000). The arguments update in between does not move the start - it only
+  // streamed the call's input.
+  expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
+  expect(call?.type === "tool_call" && call.durationMs).toBe(8000);
 });
 
 // Tool rows wait for an animation frame so a burst of updates costs one render.
@@ -376,7 +406,9 @@ async function driveWithPrompts(sse: string): Promise<string[]> {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const items: TranscriptItem[] = [];
   let idc = 0;
-  const applyStreamItems = (fn: (prev: TranscriptItem[]) => TranscriptItem[]) => {
+  const applyStreamItems = (
+    fn: (prev: TranscriptItem[]) => TranscriptItem[],
+  ) => {
     const next = fn(items.slice());
     items.length = 0;
     items.push(...next);
@@ -416,7 +448,10 @@ async function driveWithPrompts(sse: string): Promise<string[]> {
           type: "permission_prompt",
           payload: {
             sessionId: "s1",
-            toolCall: { toolCallId: String(raw.toolCallId), title: "run_command" },
+            toolCall: {
+              toolCallId: String(raw.toolCallId),
+              title: "run_command",
+            },
             options: [],
           },
         } as TranscriptItem,
@@ -455,13 +490,32 @@ test("turn_progress reaches the caller on this machine's clock, replayed frames 
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-18T10:00:45Z"));
   const now = Date.now();
-  const seen: Array<{ startedAtMs: number; outputTokens: number; estimated: boolean }> = [];
+  const seen: Array<{
+    startedAtMs: number;
+    outputTokens: number;
+    estimated: boolean;
+  }> = [];
   const frame = (payload: object, age?: number) =>
     `event: turn_progress\n${age === undefined ? "" : `age: ${age}\n`}data: ${JSON.stringify(payload)}\n\n`;
   const params: ConsumeComposerSseParams = {
     reader: mockReader(
-      frame({ sessionUpdate: "turn_progress", startedAt: "2026-09-18T12:00:00Z", elapsedMs: 40_000, outputTokens: 0, estimated: false }, 5_000) +
-        frame({ sessionUpdate: "turn_progress", startedAt: "2026-09-18T12:00:00Z", elapsedMs: 45_000, outputTokens: 433, estimated: true }) +
+      frame(
+        {
+          sessionUpdate: "turn_progress",
+          startedAt: "2026-09-18T12:00:00Z",
+          elapsedMs: 40_000,
+          outputTokens: 0,
+          estimated: false,
+        },
+        5_000,
+      ) +
+        frame({
+          sessionUpdate: "turn_progress",
+          startedAt: "2026-09-18T12:00:00Z",
+          elapsedMs: 45_000,
+          outputTokens: 433,
+          estimated: true,
+        }) +
         `data: [DONE]\n\n`,
     ),
     dec: new TextDecoder(),
@@ -485,8 +539,20 @@ test("turn_progress reaches the caller on this machine's clock, replayed frames 
   // what lets the shell order it against an activity read.
   const turn = Date.parse("2026-09-18T12:00:00Z");
   expect(seen).toEqual([
-    { startedAtMs: now - 45_000, outputTokens: 0, estimated: false, serverStartedAtMs: turn, serverElapsedMs: 40_000 },
-    { startedAtMs: now - 45_000, outputTokens: 433, estimated: true, serverStartedAtMs: turn, serverElapsedMs: 45_000 },
+    {
+      startedAtMs: now - 45_000,
+      outputTokens: 0,
+      estimated: false,
+      serverStartedAtMs: turn,
+      serverElapsedMs: 40_000,
+    },
+    {
+      startedAtMs: now - 45_000,
+      outputTokens: 433,
+      estimated: true,
+      serverStartedAtMs: turn,
+      serverElapsedMs: 45_000,
+    },
   ]);
 });
 
@@ -494,7 +560,14 @@ test("a woken turn opens with the wake, before anything it says", async () => {
   const wake = {
     sessionUpdate: "background_wake",
     tasks: [
-      { id: "bg_3", kind: "command", label: "make test", status: "failed", exitCode: 2, durationMs: 90000 },
+      {
+        id: "bg_3",
+        kind: "command",
+        label: "make test",
+        status: "failed",
+        exitCode: 2,
+        durationMs: 90000,
+      },
     ],
   };
   const items = await drive(
@@ -503,12 +576,28 @@ test("a woken turn opens with the wake, before anything it says", async () => {
       textEvent("The tests failed.") +
       `data: [DONE]\n\n`,
   );
-  expect(items.map((it) => it.type)).toEqual(["background_wake", "assistant_message"]);
-  const wakeItem = items[0] as Extract<TranscriptItem, { type: "background_wake" }>;
-  expect(wakeItem.tasks).toEqual([
-    { id: "bg_3", kind: "command", label: "make test", status: "failed", exitCode: 2, durationMs: 90000 },
+  expect(items.map((it) => it.type)).toEqual([
+    "background_wake",
+    "assistant_message",
   ]);
-  expect((items[1] as Extract<TranscriptItem, { type: "assistant_message" }>).content).toBe("The tests failed.");
+  const wakeItem = items[0] as Extract<
+    TranscriptItem,
+    { type: "background_wake" }
+  >;
+  expect(wakeItem.tasks).toEqual([
+    {
+      id: "bg_3",
+      kind: "command",
+      label: "make test",
+      status: "failed",
+      exitCode: 2,
+      durationMs: 90000,
+    },
+  ]);
+  expect(
+    (items[1] as Extract<TranscriptItem, { type: "assistant_message" }>)
+      .content,
+  ).toBe("The tests failed.");
 });
 
 test("a wake frame naming no task adds nothing", async () => {
@@ -525,10 +614,17 @@ test("a wake frame naming no task adds nothing", async () => {
 test("a pending tool_call_update keeps the row's start time", async () => {
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now);
-  const aged = (age: number, frame: string) => frame.replace(/^/, `age: ${age}\n`);
+  const aged = (age: number, frame: string) =>
+    frame.replace(/^/, `age: ${age}\n`);
   const sse =
-    aged(12000, `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "w1", title: "write", kind: "edit", status: "pending" })}\n\n`) +
-    aged(5000, `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "w1", status: "pending", _meta: { foxxycode: { toolInputProgress: { path: "a.html", bytes: 42, lines: 3, argumentBytes: 80, preview: "<html>" } } } })}\n\n`) +
+    aged(
+      12000,
+      `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "w1", title: "write", kind: "edit", status: "pending" })}\n\n`,
+    ) +
+    aged(
+      5000,
+      `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "w1", status: "pending", _meta: { foxxycode: { toolInputProgress: { path: "a.html", bytes: 42, lines: 3, argumentBytes: 80, preview: "<html>" } } } })}\n\n`,
+    ) +
     `data: [DONE]\n\n`;
 
   const items = await drive(sse);
@@ -537,4 +633,53 @@ test("a pending tool_call_update keeps the row's start time", async () => {
   const call = items.find((it) => it.type === "tool_call");
   expect(call?.type === "tool_call" && call.status).toBe("pending");
   expect(call?.type === "tool_call" && call.startedAtMs).toBe(now - 12000);
+});
+
+// A frame the relay replays after a reconnect carries its age. A dated row
+// built on arrival instead stamps the replay, so a queued follow-up read
+// minutes ago looks newer than the answer already on screen.
+test("a replayed queued follow-up is dated at the frame's time, not at the replay", async () => {
+  const now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const items = await drive(
+    `age: 60000\nevent: user_message\ndata: ${JSON.stringify({
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "check the tests too" },
+    })}\n\n` + `data: [DONE]\n\n`,
+  );
+  vi.restoreAllMocks();
+
+  const row = items.find((it) => it.type === "user_message");
+  expect(row?.type === "user_message" && row.createdAtUtc).toBe(
+    new Date(now - 60000).toISOString(),
+  );
+});
+
+// The turn openers date the live status line's turn clock the same way.
+test("a replayed goal row and wake are dated at the frame's time", async () => {
+  const now = 1_700_000_000_000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const items = await drive(
+    `age: 30000\nevent: goal_turn\ndata: ${JSON.stringify({
+      kind: "continue",
+      index: 1,
+      limit: 10,
+      objective: "Ship it",
+    })}\n\n` +
+      `age: 20000\nevent: background_wake\ndata: ${JSON.stringify({
+        sessionUpdate: "background_wake",
+        tasks: [{ id: "bg_9", status: "completed" }],
+      })}\n\n` +
+      `data: [DONE]\n\n`,
+  );
+  vi.restoreAllMocks();
+
+  const goal = items.find((it) => it.type === "goal_turn");
+  expect(goal?.type === "goal_turn" && goal.createdAtUtc).toBe(
+    new Date(now - 30000).toISOString(),
+  );
+  const wake = items.find((it) => it.type === "background_wake");
+  expect(wake?.type === "background_wake" && wake.createdAtUtc).toBe(
+    new Date(now - 20000).toISOString(),
+  );
 });

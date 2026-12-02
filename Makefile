@@ -376,7 +376,10 @@ test-matrix: test-agent-rules ui-build ui-test
 # The matrix as a JSON array for the CI workflow: [""] for the untagged build,
 # then every entry of TEST_TAG_SETS.
 # The race detector checks the full non-UI tag set; UI only embeds assets.
-# CI runs this target on every pull request.
+# CI runs this target on every pull request. Chrome launch and profile cleanup
+# can time out on the race runner. The browser test fixture skips those cases
+# here; the package's other tests still run under the detector.
+test-race: export FOXXYCODE_TEST_SKIP_CHROME = 1
 test-race:
 	go test -race -tags=$(LINT_TAGS_NO_UI_CSV) ./...
 

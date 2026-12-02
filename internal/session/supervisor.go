@@ -104,9 +104,11 @@ type goalRun struct {
 	// goalID is the goal this run works on. The operator may pause, clear
 	// or replace it from another surface while a check runs, outside the
 	// turn lock: the run then leaves it alone.
-	goalID string
-	nudges int
-	idle   int
+	goalID         string
+	nudges         int
+	idle           int
+	interruption   *acp.GoalInterruption
+	deferredGoalID string
 }
 
 // stillOurs reports whether the goal is still the one this run started on
@@ -140,16 +142,31 @@ func (r *goalRun) update(notice string, fn func(*GoalState) bool) bool {
 	return fn(&r.implicit)
 }
 
+type promptRunResult struct {
+	stopReason   string
+	handledGoal  bool
+	interruption *acp.GoalInterruption
+	// deferredGoalID belongs to this admission and can only reach its next queued run.
+	deferredGoalID string
+}
+
+func (r promptRunResult) allowsQueue() bool {
+	if r.interruption != nil {
+		return r.interruption.CanContinueQueue
+	}
+	return r.stopReason == string(acp.StopReasonEndTurn) || r.stopReason == string(acp.StopReasonMaxTokens)
+}
+
 // runSupervisedTurn also reports whether a /goal command was handled. Some
 // goal commands change session state without writing a model turn, and the
 // queue must consume them even when the message revision stays the same.
-func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts, cmd GoalCommand) (string, bool, error) {
+func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts, cmd GoalCommand, deferredGoalID string) (promptRunResult, error) {
 	topLevel := st.Subagent() == nil && (opts == nil || !opts.subagentTurn)
 	handled := topLevel && cmd.Kind != GoalCommandNone
 	var first *llm.GoalTurn
 	if handled {
 		if err := ctx.Err(); err != nil {
-			return string(acp.StopReasonCancelled), false, err
+			return promptRunResult{stopReason: string(acp.StopReasonCancelled)}, err
 		}
 		start, marker, notice, err := m.applyGoalCommand(st, cmd)
 		if err != nil {
@@ -158,8 +175,12 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 		if marker == nil {
 			// A status command or a rejected goal has no runner to consume its images.
 			st.TakePendingImageParts()
+			// The command changes what it changes first - a pause or a clear
+			// leaves nothing to check - and then the check it stood in front
+			// of is taken up.
+			deferredGoalID = m.takeUpDeferredGoalCheck(ctx, st, sender, deferredGoalID)
 			m.answerGoalCommand(st, sender, notice)
-			return string(acp.StopReasonEndTurn), true, nil
+			return promptRunResult{stopReason: string(acp.StopReasonEndTurn), handledGoal: true, deferredGoalID: deferredGoalID}, nil
 		}
 		// Replace the command text and keep explicit and resolved resources for
 		// the first turn. The runner consumes the pending image parts separately.
@@ -170,7 +191,7 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 	// verifier. The next unrestricted turn picks up the active goal.
 	if !topLevel || st.GetTurnRestriction() != nil || st.GetMode() != string(ModeAgent) || isAgentCommandPrompt(prompt) {
 		stop, err := m.runner(ctx, st, prompt, sender)
-		return stop, handled, err
+		return promptRunResult{stopReason: stop, handledGoal: handled}, err
 	}
 	cfg := m.activeCfg()
 	run := &goalRun{m: m, st: st, sender: sender, cfg: cfg, persist: true}
@@ -179,13 +200,13 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 		objective := strings.TrimSpace(contentBlocksToPlainText(prompt))
 		if !cfg.Supervisor.Enable || woken || objective == "" {
 			stop, err := m.runner(ctx, st, prompt, sender)
-			return stop, handled, err
+			return promptRunResult{stopReason: stop, handledGoal: handled}, err
 		}
 		run.persist = false
 		run.implicit = GoalState{Objective: objective, Status: GoalActive}
 	}
 	stop, err := run.loop(ctx, prompt, first)
-	return stop, handled, err
+	return promptRunResult{stopReason: stop, handledGoal: handled, interruption: run.interruption, deferredGoalID: run.deferredGoalID}, err
 }
 
 // answerGoalCommand tells the operator what a /goal command did, on the
@@ -198,6 +219,45 @@ func (m *Manager) answerGoalCommand(st *State, sender acp.UpdateSender, notice s
 	AnnounceSettingsNotice(sender, st.ID, notice)
 	st.AppendUILogNotice(CountUserTurns(st.GetMessages()), notice)
 	st.setGoalCommandNotice(notice)
+}
+
+// takeUpDeferredGoalCheck runs the goal check an ended turn left owed when a
+// queued /goal command stood in front of it and answered without a model turn
+// of its own. The command has already changed what it changes, so a pause or a
+// clear leaves nothing to check. The verdict is acted on only where it ends the
+// goal - met, or the work needs the operator - while a not-met one just
+// records: the goal continues on its next turn, as after any queued command.
+func (m *Manager) takeUpDeferredGoalCheck(ctx context.Context, st *State, sender acp.UpdateSender, goalID string) string {
+	if goalID == "" || st.GetTurnRestriction() != nil || st.GetMode() != string(ModeAgent) || ctx.Err() != nil || st.IsUserCancelledTurn() {
+		return ""
+	}
+	run := &goalRun{m: m, st: st, sender: sender, cfg: m.activeCfg(), persist: true, goalID: goalID}
+	if !run.stillOurs() || awaitedBackgroundWork(st.ID) {
+		return ""
+	}
+	if len(st.QueuedMessages()) > 0 {
+		return goalID
+	}
+	result, superseded, err := run.check(ctx)
+	if ctx.Err() != nil || st.IsUserCancelledTurn() || !run.stillOurs() {
+		return ""
+	}
+	if superseded {
+		return goalID
+	}
+	if err != nil {
+		m.log.Warn("deferred goal check failed", "session", st.ID, "error", err)
+		run.finish(GoalPaused, "the supervisor check failed: "+err.Error(), "Goal paused: the supervisor check failed")
+		return ""
+	}
+	switch result.Verdict {
+	case GoalVerdictMet:
+		run.finish(GoalComplete, "", run.completeNotice(run.goal(), result))
+	case GoalVerdictNeedsUser, GoalVerdictImpossible:
+		reason := firstNonEmpty(result.Reason, "the supervisor needs your decision")
+		run.finish(GoalBlocked, reason, "Goal blocked: "+reason)
+	}
+	return ""
 }
 
 // applyGoalCommand carries out a /goal command. A command that starts work
@@ -293,26 +353,28 @@ func (r *goalRun) loop(ctx context.Context, prompt []acp.ContentBlock, marker *l
 		// What the operator wrote meanwhile goes first; the supervisor picks
 		// the goal up again after it, since that prompt runs supervised too.
 		// A transient failure waits with it: the queued prompt runs
-		// supervised, and its own turn ends with the check.
+		// supervised, and its own turn ends with the check. A /goal command
+		// answers without a turn of its own, so the check this turn owed is
+		// marked and taken up after the command runs.
 		if len(st.QueuedMessages()) > 0 {
+			r.deferCheckToQueue()
 			return stop, err
 		}
 		switch kind {
 		case turnTransient, turnStuck:
 			var remaining []string
 			if kind == turnStuck {
-				result, checkErr := r.check(ctx)
+				result, superseded, checkErr := r.check(ctx)
 				if ctx.Err() != nil || st.IsUserCancelledTurn() {
+					r.interruption = &acp.GoalInterruption{StopReason: acp.StopReason(stop), Reason: reason}
 					return string(acp.StopReasonCancelled), nil
 				}
-				if len(st.QueuedMessages()) > 0 || !r.stillOurs() {
-					// The verdict is dropped, not wasted: the queued prompt
-					// runs supervised and its own turn ends with the check.
-					// This branch answers a clean end turn whatever cut the
-					// previous one - the queue drain needs a stop reason it
-					// can continue on, and the interrupt itself is already in
-					// the transcript's notices.
-					return string(acp.StopReasonEndTurn), nil
+				if superseded || len(st.QueuedMessages()) > 0 || !r.stillOurs() {
+					// Preserve why the interrupted step stopped and let the
+					// queue proceed. A queued command can take up the check.
+					r.deferCheckToQueue()
+					r.interruption = &acp.GoalInterruption{StopReason: acp.StopReason(stop), Reason: reason, CanContinueQueue: true}
+					return stop, nil
 				}
 				if checkErr == nil {
 					switch result.Verdict {
@@ -352,11 +414,12 @@ func (r *goalRun) loop(ctx context.Context, prompt []acp.ContentBlock, marker *l
 			return stop, nil
 		}
 
-		result, checkErr := r.check(ctx)
+		result, superseded, checkErr := r.check(ctx)
 		if ctx.Err() != nil || st.IsUserCancelledTurn() {
 			return string(acp.StopReasonCancelled), nil
 		}
-		if len(st.QueuedMessages()) > 0 || !r.stillOurs() {
+		if superseded || len(st.QueuedMessages()) > 0 || !r.stillOurs() {
+			r.deferCheckToQueue()
 			return stop, nil
 		}
 		if checkErr != nil {
@@ -533,13 +596,17 @@ func (r *goalRun) unfinished(stop string, err error, watch *turnWatch) (reason s
 }
 
 // check asks the judge, once more on a failure, and records the verdict. A
-// met verdict of the session's goal is confirmed by the verifier.
-func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
+// met verdict of the session's goal is confirmed by the verifier. The bool
+// reports a superseded check, whose verdict and error must both be discarded.
+func (r *goalRun) check(ctx context.Context) (GoalCheckResult, bool, error) {
+	goal := r.goal()
+	if r.persist && (goal.ID != r.goalID || !goal.Active()) {
+		return GoalCheckResult{}, true, nil
+	}
 	judge := r.m.goalJudge
 	if judge == nil {
 		judge = judgeSessionGoal
 	}
-	goal := r.goal()
 	req := GoalCheckRequest{
 		Objective: goal.Objective,
 		Implicit:  !r.persist,
@@ -552,15 +619,21 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 	var result GoalCheckResult
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
+		if r.checkSuperseded(ctx) {
+			return GoalCheckResult{}, true, nil
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, goalCheckTimeout)
 		result, err = judge(checkCtx, r.cfg, r.st, req)
 		cancel()
-		if err == nil || ctx.Err() != nil {
+		if r.checkSuperseded(ctx) {
+			return GoalCheckResult{}, true, nil
+		}
+		if err == nil {
 			break
 		}
 	}
 	if err != nil {
-		return GoalCheckResult{}, err
+		return GoalCheckResult{}, false, err
 	}
 	result.Verdict = normalizeVerdict(result.Verdict)
 	verified := false
@@ -572,8 +645,8 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 		vres, verr := r.m.goalVerifier(verifyCtx, r.st, vreq)
 		cancel()
 		switch {
-		case ctx.Err() != nil:
-			return GoalCheckResult{}, ctx.Err()
+		case r.checkSuperseded(ctx):
+			return GoalCheckResult{}, true, nil
 		case verr != nil:
 			r.m.log.Warn("goal verification failed; the check's verdict stands", "session", r.st.ID, "error", verr)
 			result.Reason = strings.TrimSpace(result.Reason + " (not verified: " + verr.Error() + ")")
@@ -594,6 +667,9 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 			}
 		}
 	}
+	if r.checkSuperseded(ctx) {
+		return GoalCheckResult{}, true, nil
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	r.update("", func(g *GoalState) bool {
 		g.Checks++
@@ -604,7 +680,20 @@ func (r *goalRun) check(ctx context.Context) (GoalCheckResult, error) {
 		}
 		return true
 	})
-	return result, nil
+	return result, false, nil
+}
+
+func (r *goalRun) checkSuperseded(ctx context.Context) bool {
+	return ctx.Err() != nil || r.st.IsUserCancelledTurn() || len(r.st.QueuedMessages()) > 0 || !r.stillOurs()
+}
+
+// deferCheckToQueue passes the active goal's check to the next queued run in
+// this admission. A normal prompt checks its own work and a /goal command
+// without a model turn can take up the deferred check.
+func (r *goalRun) deferCheckToQueue() {
+	if r.persist && r.stillOurs() && len(r.st.QueuedMessages()) > 0 {
+		r.deferredGoalID = r.goalID
+	}
 }
 
 // finish sets the goal's final status for this run. The implicit goal of

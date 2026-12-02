@@ -126,8 +126,9 @@ their full workspace-relative path. The FoxxyCode view is opened (and the server
 not up yet; the mentions land once the UI has loaded. Files outside the first workspace folder
 (the backend's `--cwd`) are skipped.
 
-Drag and drop onto the composer also works: drag a file from the **Explorer**, or an open **editor
-tab**, onto the composer. **Hold `Shift` while dragging** — VS Code disables pointer events over
+Drag a file or folder from the **Explorer**, or an open **editor tab**, anywhere onto the
+FoxxyCode panel. Files become `@path` mentions and folders become `@path/` mentions.
+**Hold `Shift` while dragging** — VS Code disables pointer events over
 webviews during a workbench drag unless `Shift` is held, so without it the drop lands on the editor
 group behind the panel. This is a VS Code platform behaviour, not a FoxxyCode setting; the context
 menu command above is the Shift-free alternative.

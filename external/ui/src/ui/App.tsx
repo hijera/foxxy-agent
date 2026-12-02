@@ -55,6 +55,9 @@ import {
   isNewerSettings,
   parseSessionSettings,
   permissionModeOfInfo,
+  SelectionGuard,
+  type SelectionField,
+  type SelectionRow,
   type SessionSettings,
   type SessionSettingsEvent,
   type TurnOverride,
@@ -1805,6 +1808,14 @@ export function App() {
    * "the user picked a new mode while the turn was running".
    */
   const modeEditSeqRef = useRef(0);
+  // A selection pick this tab PATCHed to its session and the server has not
+  // answered yet, per session and field group. On return to that session, the
+  // local pick is restored before paint. A racing snapshot is held until the
+  // group's last write settles.
+  const selectionGuardRef = useRef(new SelectionGuard());
+  useLayoutEffect(() => {
+    selectionGuardRef.current.restorePending(sessionId.trim());
+  }, [sessionId]);
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -2876,9 +2887,23 @@ export function App() {
     if (p.branch === "session") {
       setSettingsRoute(false);
       setActiveDraftId("");
-      const switchingSession =
-        viewedSessionIdRef.current !== p.sessionId.trim();
-      viewedSessionIdRef.current = p.sessionId.trim();
+      const nextSid = p.sessionId.trim();
+      const switchingSession = viewedSessionIdRef.current.trim() !== nextSid;
+      if (switchingSession) {
+        // A Back/Forward navigation opens a session without pickSession. Its
+        // stored selection must be restored just as it is on a sidebar pick.
+        appliedSelectionSidRef.current = "";
+        userTouchedSelectionSidRef.current = "";
+        // The detour session's read may never have landed (a quick Back, a
+        // failed read), and the returning session's read would then be dropped
+        // as "not newer" than the version left behind - the restore above
+        // would silently never run. goHome clears the gate the same way.
+        // `sid: ""` means "no session has been versioned yet" - any incoming
+        // snapshot will pass the version guard, which is correct here: we
+        // just reset state and want the next read to apply unconditionally.
+        settingsVersionRef.current = { sid: "", version: 0 };
+      }
+      viewedSessionIdRef.current = nextSid;
       setSessionId(p.sessionId);
       if (switchingSession) setSessionLoading(true);
       void markFoxxyCodeSessionActivityRead(p.sessionId);
@@ -3488,44 +3513,56 @@ export function App() {
       return;
     }
     appliedSelectionSidRef.current = openSessionSelection.sid;
-    // The session's own model. What the start page picked, and the cookie that
-    // remembers it, are a new chat's default: shown here they would ride into
-    // this session with its next message (#362).
-    const nextModel = pickLlmModelForOpenSession({
-      backends: llmModelIds,
-      sessionModel: openSessionSelection.model,
-    });
-    setLlmModel(nextModel);
-    // A session carries a reasoning level only once something chose one for it,
-    // and a model that names no `reasoning_default` makes the server report the
-    // effective level as empty. Applied as it comes, that empties the composer
-    // while the turn still runs at the model's default - so it goes through the
-    // same chooser as every other path, with the session's value as the
-    // preference rather than as the answer, and without the cookie.
-    const openRow = modelInfos.find((m) => m.id === nextModel);
-    const choices =
-      nextModel === openSessionSelection.model
-        ? openSessionSelection.choices
-        : [];
-    setSessionReasoningChoices({
-      sid: openSessionSelection.sid,
-      model: nextModel,
-      choices,
-    });
-    reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
-    setLlmReasoning(
-      pickReasoningLevel({
-        levels: openRow?.reasoningLevels ?? [],
-        cookie: null,
-        sessionLevel: openSessionSelection.reasoning,
-        sessionChoices: choices,
-        modelDefault: openRow?.reasoningDefault ?? null,
-      }),
-    );
+    // A selection pick of this tab is still being written: its pick is the
+    // newest truth, and the stashed read predates it (applySessionSettings
+    // holds the same line). The write's replay settles the chips; applying
+    // the stash now would paint the pre-pick values over them.
+    const guard = selectionGuardRef.current;
+    const stashSid = openSessionSelection.sid.trim();
+    if (guard.inFlight(stashSid, "selection") === 0) {
+      // The session's own model. What the start page picked, and the cookie
+      // that remembers it, are a new chat's default: shown here they would
+      // ride into this session with its next message (#362).
+      const nextModel = pickLlmModelForOpenSession({
+        backends: llmModelIds,
+        sessionModel: openSessionSelection.model,
+      });
+      setLlmModel(nextModel);
+      // A session carries a reasoning level only once something chose one for
+      // it, and a model that names no `reasoning_default` makes the server
+      // report the effective level as empty. Applied as it comes, that
+      // empties the composer while the turn still runs at the model's
+      // default - so it goes through the same chooser as every other path,
+      // with the session's value as the preference rather than as the answer,
+      // and without the cookie.
+      const openRow = modelInfos.find((m) => m.id === nextModel);
+      const choices =
+        nextModel === openSessionSelection.model
+          ? openSessionSelection.choices
+          : [];
+      setSessionReasoningChoices({
+        sid: openSessionSelection.sid,
+        model: nextModel,
+        choices,
+      });
+      reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
+      setLlmReasoning(
+        pickReasoningLevel({
+          levels: openRow?.reasoningLevels ?? [],
+          cookie: null,
+          sessionLevel: openSessionSelection.reasoning,
+          sessionChoices: choices,
+          modelDefault: openRow?.reasoningDefault ?? null,
+        }),
+      );
+    }
     // The session profile is stored server-side, so a reopened chat comes back
     // in the mode it was left in instead of dropping to agent.
     const storedMode = openSessionSelection.mode.trim();
-    if ((PROFILE_MODES as readonly string[]).includes(storedMode)) {
+    if (
+      (PROFILE_MODES as readonly string[]).includes(storedMode) &&
+      guard.inFlight(stashSid, "mode") === 0
+    ) {
       setMode(storedMode);
     }
   }, [openSessionSelection, llmModelIds, modelInfos]);
@@ -4042,6 +4079,74 @@ export function App() {
     rebase?: boolean;
   };
 
+  /** Apply the settings carried by any messages read of the viewed session. */
+  function mirrorSettingsRead(
+    sid: string,
+    data: {
+      settings?: unknown;
+      model?: string;
+      selectedModelId?: string;
+      selectedReasoning?: string;
+      mode?: string;
+    },
+  ) {
+    const snap = parseSessionSettings(data.settings);
+    const held =
+      settingsVersionRef.current.sid === sid
+        ? settingsVersionRef.current.version
+        : 0;
+    if (!snap || isNewerSettings(held, sid, snap)) {
+      setOpenSessionSelection({
+        sid,
+        model: snap
+          ? snap.model
+          : (data.model || data.selectedModelId || "").trim(),
+        reasoning: snap
+          ? snap.reasoning
+          : (data.selectedReasoning || "").trim(),
+        choices: snap?.reasoningChoices ?? [],
+        mode: (data.mode || "").trim(),
+      });
+    }
+    if (snap) {
+      applySessionSettings(snap);
+    }
+  }
+
+  /**
+   * Read settings alone when a running session's transcript comes from its
+   * shadow. A session has no settings route of its own, so this is the
+   * transcript read narrowed to one message: only `settings` (and the bare
+   * selection fields a session saved before snapshots existed) is used, and
+   * the page the answer carries is dropped.
+   *
+   * Detached from the open path on purpose: a read that hangs must not hold
+   * the spinner, the stats and the stream rejoin, and it settles nothing when
+   * it lands after the viewer moved on or when this open was superseded.
+   */
+  async function readViewedSettings(sid: string, signal?: AbortSignal) {
+    const key = sid.trim();
+    try {
+      const res = await fetchJSON<{
+        settings?: unknown;
+        model?: string;
+        selectedModelId?: string;
+        selectedReasoning?: string;
+        mode?: string;
+      }>(`/foxxycode/sessions/${encodeURIComponent(key)}/messages?limit=1`, {
+        headers: key === sessionId ? headers : { [HDR]: key },
+        signal: signal ?? null,
+      });
+      if (viewedSessionIdRef.current.trim() !== key || !res.ok || !res.data) {
+        return;
+      }
+      mirrorSettingsRead(key, res.data);
+    } catch (err) {
+      // A later transcript read or settings event can still settle the selectors.
+      console.debug("readViewedSettings: failed to read settings for %s", key, err);
+    }
+  }
+
   /**
    * Reads a session's transcript into its live window. A session opens on
    * its newest page (and so does a fresh load: a rewind, a switch); every
@@ -4180,6 +4285,11 @@ export function App() {
       }
       return null;
     }
+    if (viewingNow === sid) {
+      // Settings are independent of the transcript paint fence: opening a live
+      // session must restore its selectors even while its stream owns the rows.
+      mirrorSettingsRead(sid, res.data);
+    }
     if (viewingNow === sid && canApplySnapshot()) {
       // The backend may have switched the profile itself (a plan run, or the
       // model calling plan_exit). The SSE `mode` frame is the primary signal;
@@ -4198,36 +4308,6 @@ export function App() {
         ) {
           setMode(serverMode);
         }
-      }
-      // The whole snapshot: the mode, the permission mode, the overrides for
-      // the next turns, and the version the next send names.
-      const snap = parseSessionSettings(res.data.settings);
-      // Stash the session's own selection; an effect applies it once the
-      // backends list is loaded (the two fetches race on reload). It is the
-      // snapshot's: the top-level model and selectedReasoning name what a
-      // running turn holds, and a turn override taken for the session's
-      // model would become it with the next message. A read whose snapshot
-      // is older than the one this tab already applied - the events stream
-      // got ahead of a slow read - says nothing new and moves nothing back.
-      const held =
-        settingsVersionRef.current.sid === sid
-          ? settingsVersionRef.current.version
-          : 0;
-      if (!snap || isNewerSettings(held, sid, snap)) {
-        setOpenSessionSelection({
-          sid,
-          model: snap
-            ? snap.model
-            : (res.data.model || res.data.selectedModelId || "").trim(),
-          reasoning: snap
-            ? snap.reasoning
-            : (res.data.selectedReasoning || "").trim(),
-          choices: snap?.reasoningChoices ?? [],
-          mode: (res.data.mode || "").trim(),
-        });
-      }
-      if (snap) {
-        applySessionSettings(snap);
       }
       // The session goal, versioned like the settings: the chip and the
       // popover mirror it, and a read older than an event already applied
@@ -5247,6 +5327,13 @@ export function App() {
         }
         setSessionFadingOut(false);
         setItems([...shadowSnap]);
+        // No transcript read happens on this path, but the selectors still
+        // belong to the session being opened rather than the one just left.
+        // Detached: a settings read that hangs must not hold the rest of the
+        // open (the spinner, the stats and the stream rejoin) hostage. It
+        // re-checks the viewed session after its await, and the lifecycle
+        // signal cancels it when this open is superseded.
+        void readViewedSettings(sessionId, lifecycle.signal);
       } else {
         // freshLoad when no shadow: prevents stale itemsRef from a previous session
         // bleeding into this session (e.g. React StrictMode double-invoke of effects).
@@ -7081,6 +7168,44 @@ export function App() {
   }, [llmModel, modelInfos]);
 
   /**
+   * Mirrors the model/reasoning pair of a settings row in the composer: the
+   * model when it is one of the configured backends, the levels the row names
+   * for it, and the level itself through the same chooser the open path uses.
+   * An empty level is the model's own default when the model names none:
+   * shown as it comes, it blanks the chip while the session still runs at
+   * that default. A model whose row has not arrived is left to the clamp
+   * effect.
+   */
+  const applySelectionRow = useStableHandler(
+    (
+      sid: string,
+      row: { model: string; reasoning: string; choices: string[] },
+    ) => {
+      if (row.model && llmModelIds.includes(row.model)) {
+        setLlmModel(row.model);
+      }
+      setSessionReasoningChoices({
+        sid,
+        model: row.model,
+        choices: row.choices,
+      });
+      reasoningImpliedRef.current = !row.reasoning.trim();
+      const modelRow = modelInfos.find((m) => m.id === row.model);
+      setLlmReasoning(
+        modelRow
+          ? pickReasoningLevel({
+              levels: modelRow.reasoningLevels ?? [],
+              cookie: null,
+              sessionLevel: row.reasoning,
+              sessionChoices: row.choices,
+              modelDefault: modelRow.reasoningDefault ?? null,
+            })
+          : row.reasoning,
+      );
+    },
+  );
+
+  /**
    * applySessionSettings mirrors a settings snapshot of the viewed session in
    * the composer: the model, the reasoning level, the mode, the permission
    * mode and what is changed for the next turns. A snapshot of another
@@ -7102,34 +7227,36 @@ export function App() {
     setPermissionMode(snap.permissionMode);
     setConfiguredPermissionMode(snap.configuredPermissionMode);
     setSettingsOverrides(snap.overrides);
-    if (snap.mode) {
-      setMode(snap.mode);
-    }
-    if (snap.model && llmModelIds.includes(snap.model)) {
-      setLlmModel(snap.model);
-    }
-    setSessionReasoningChoices({
-      sid: snap.sessionId,
+    // A selection pick of this tab is being written to the session right now:
+    // that pick is the newest truth, and a snapshot that raced with the write
+    // would silently undo it. The snapshot is not lost though: the newest row
+    // held back is replayed when the write settles (writeSelection), so the
+    // write's own answer and a change the server settled after the pick both
+    // land.
+    const guard = selectionGuardRef.current;
+    const guardRow: SelectionRow = {
+      version: snap.version,
+      mode: snap.mode,
       model: snap.model,
+      reasoning: snap.reasoning,
+      choices: snap.reasoningChoices,
+    };
+    if (snap.mode) {
+      if (guard.inFlight(snap.sessionId, "mode") > 0) {
+        guard.suppress(snap.sessionId, "mode", guardRow);
+      } else {
+        setMode(snap.mode);
+      }
+    }
+    if (guard.inFlight(snap.sessionId, "selection") > 0) {
+      guard.suppress(snap.sessionId, "selection", guardRow);
+      return;
+    }
+    applySelectionRow(snap.sessionId, {
+      model: snap.model,
+      reasoning: snap.reasoning,
       choices: snap.reasoningChoices,
     });
-    reasoningImpliedRef.current = !snap.reasoning.trim();
-    // An empty level is the model's own default when the model names none:
-    // shown as it comes, it blanks the chip while the session still runs at
-    // that default, so it goes through the chooser the open path uses. A
-    // model whose row has not arrived is left to the clamp effect.
-    const row = modelInfos.find((m) => m.id === snap.model);
-    setLlmReasoning(
-      row
-        ? pickReasoningLevel({
-            levels: row.reasoningLevels ?? [],
-            cookie: null,
-            sessionLevel: snap.reasoning,
-            sessionChoices: snap.reasoningChoices,
-            modelDefault: row.reasoningDefault ?? null,
-          })
-        : snap.reasoning,
-    );
   });
 
   /**
@@ -7189,7 +7316,11 @@ export function App() {
     [sessionId, headers, applySessionGoal],
   );
 
-  /** patchSessionSettings sends a settings change and mirrors the answer. */
+  /**
+   * patchSessionSettings sends a settings change and mirrors the answer.
+   * Resolves whether the session took it: a refused or lost write must not
+   * pass for one that landed (see writeSelection).
+   */
   const patchSessionSettings = useCallback(
     (sid: string, body: Record<string, unknown>) =>
       fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
@@ -7197,15 +7328,55 @@ export function App() {
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((b: { settings?: unknown } | null) => {
+        .then(async (r) => {
+          if (!r.ok) {
+            return false;
+          }
+          const b = (await r.json()) as { settings?: unknown } | null;
           const snap = parseSessionSettings(b?.settings);
           if (snap) {
             applySessionSettings(snap);
           }
+          return true;
         })
-        .catch(() => {}),
+        .catch(() => false),
     [headers, applySessionSettings],
+  );
+
+  /**
+   * Sends a selection write and guards the field group it touches until it
+   * settles: snapshots racing with the write are held back by the guard, and
+   * the newest row held back is replayed exactly once, when the group's last
+   * writer settles - unless the tab has moved to another session by then,
+   * whose composer the row must not repaint. A lost write keeps the pick
+   * applied locally.
+   */
+  const writeSelection = useCallback(
+    (
+      sid: string,
+      field: SelectionField,
+      body: Record<string, unknown>,
+      restore: () => void,
+      replay: (row: SelectionRow) => void,
+    ) => {
+      const guard = selectionGuardRef.current;
+      guard.start(sid, field, restore);
+      void patchSessionSettings(sid, body).then((taken) => {
+        const held = guard.settle(sid, field);
+        if (!held) {
+          return;
+        }
+        // A write the session refused, or one that never answered, leaves the
+        // pick where the operator put it: the row held back was served before
+        // that pick reached the session, so replaying it would undo a choice
+        // that never took effect. And a row must never repaint another chat's
+        // composer - the tab may have moved to another session by now.
+        if (taken && viewedSessionIdRef.current.trim() === sid) {
+          replay(held);
+        }
+      });
+    },
+    [patchSessionSettings],
   );
 
   const onPermissionModeChange = useCallback(
@@ -7253,9 +7424,20 @@ export function App() {
       }
       // Their pick outranks the snapshot a slower read may still be carrying.
       userTouchedSelectionSidRef.current = sid;
-      void patchSessionSettings(sid, { selectedReasoning: lv });
+      const currentChoices = sessionReasoningChoicesRef.current;
+      const choices =
+        currentChoices.sid === sid && currentChoices.model === llmModel
+          ? currentChoices.choices
+          : [];
+      writeSelection(
+        sid,
+        "selection",
+        { selectedReasoning: lv },
+        () => applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
+      );
     },
-    [sessionId, patchSessionSettings],
+    [sessionId, llmModel, writeSelection, applySelectionRow],
   );
 
   const onLlmModelChange = useCallback(
@@ -7275,9 +7457,16 @@ export function App() {
       if (!llmModelIds.includes(mid)) {
         return;
       }
-      void patchSessionSettings(sid, { selectedModelId: mid });
+      const reasoning = reasoningImpliedRef.current ? "" : llmReasoning;
+      writeSelection(
+        sid,
+        "selection",
+        { selectedModelId: mid },
+        () => applySelectionRow(sid, { model: mid, reasoning, choices: [] }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
+      );
     },
-    [sessionId, llmModelIds, patchSessionSettings],
+    [sessionId, llmModelIds, llmReasoning, writeSelection, applySelectionRow],
   );
 
   // A Mode switch is a session change, not a client preference: it is stored
@@ -7299,16 +7488,27 @@ export function App() {
       if (isClientDraftSessionId(sid)) {
         return;
       }
-      void fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
-        method: "PATCH",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: m }),
-      }).catch(() => {
-        // The mode is already applied locally; a lost write must not surface as
-        // an unhandled rejection.
-      });
+      // Through patchSessionSettings like every other pick: the write's answer
+      // mirrors the snapshot and bumps the settings version, so a read that is
+      // slower than the write cannot put the old mode back. Until the write
+      // settles, the selection guard holds the chip still over the snapshots
+      // it raced with; a lost write keeps the pick applied locally. Whatever
+      // the snapshots held back meanwhile carried is the newest truth now -
+      // usually the answer itself, but a change the server settled after the
+      // pick outranks it and must not be version-consumed into silence.
+      writeSelection(
+        sid,
+        "mode",
+        { mode: m },
+        () => setMode(m),
+        (row) => {
+          if ((PROFILE_MODES as readonly string[]).includes(row.mode)) {
+            setMode(row.mode);
+          }
+        },
+      );
     },
-    [sessionId, headers],
+    [sessionId, writeSelection],
   );
 
   // The backend switched the profile on its own (a plan run, or the model

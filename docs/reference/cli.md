@@ -32,7 +32,7 @@ Usage:
         flag)
   foxxycode cli [flags] (interactive console TUI)
   foxxycode acp [flags] (Agent Client Protocol)
-  foxxycode http [flags] (OpenAI-compatible HTTP)
+  foxxycode http [flags] (alias of serve with HTTP enabled by default)
   foxxycode desktop [flags] (Windows desktop app with embedded UI)
   foxxycode gateway [flags] (messenger gateway: Telegram etc.)
   foxxycode sessions list [flags]
@@ -179,45 +179,68 @@ Usage of acp:
 ### foxxycode http
 
 ```text
-Usage of http:
+Usage of http (like serve, with the HTTP API enabled by default):
   -H string
-        bind address for HTTP (default "0.0.0.0")
+        bind address for the HTTP API (default httpserver.host, else 0.0.0.0)
   -P string
-        listen port for HTTP (default "12345")
+        listen port for the HTTP API (default httpserver.port, else 12345)
   -auth-token string
-        bearer token required on /v1/* and /foxxycode/* routes (else FOXXYCODE_HTTP_TOKEN, else httpserver.auth_token). Empty = no auth
+        bearer token required on /v1/* and /foxxycode/* (else FOXXYCODE_HTTP_TOKEN, else httpserver.auth_token). Empty = no auth
   -config string
         path to config.yaml (FOXXYCODE_CONFIG, else <home>/config.yaml or legacy search paths)
   -cwd string
-        default session cwd when the client omits cwd (FOXXYCODE_CWD, default process cwd)
+        default session cwd when a client omits it (FOXXYCODE_CWD, default process cwd)
+  -d	alias of --daemon
+  -daemon foxxycode serve status|stop|restart
+        run in the background under a dispatcher that restarts the process if it dies (see foxxycode serve status|stop|restart)
   -debug
-        enable diagnostics: forces debug log level (sets debug.enable=true)
+        enable diagnostics (sets debug.enable=true)
   -dry-run
         check config.yaml and probe what it points at - paths, model servers and their credentials, listen addresses, MCP commands, the Telegram and Pachca tokens - then exit without starting anything; prints only problems and a status line (add --test-config for the full report); exit status 1 when a probe fails
+  -gateway
+        run the Telegram bot; overrides gateways.telegram.enable (the Pachca bot follows gateways.pachca.enable)
   -home string
         agent state directory (FOXXYCODE_HOME, default ~/.foxxycode)
   -host string
-        bind address for HTTP (alias of -H) (default "0.0.0.0")
+        alias of -H
+  -http
+        run the HTTP API in this process; overrides httpserver.enable (default true)
   -log-file string
         log file path when output includes file (default from config)
   -log-format string
         text|json (default from config)
   -log-level string
-        debug|info|warn|error (default from config)
+        log level: a bare level (debug|info|warn|error), or a comma-separated spec with per-component overrides such as info,gateway.telegram=debug (default from config)
   -log-output string
         stdout|stderr|file|both (default from config)
   -mcp-project-trust string
-        trust policy for project-local .foxxycode/mcp.json: ask (approve each declaration), allow (start them automatically), deny (never load them); overrides mcp.project_trust
+        trust policy for project-local .foxxycode/mcp.json: ask (approve each declaration), allow (start them automatically), deny (never load them); overrides mcp.project_trust (default "ask")
   -plan-no-self-run
-        forbid the model from leaving plan mode itself (hides plan_exit, refuses tools outside the plan allowlist); overrides tools.plan_no_self_run
+        forbid the model from leaving plan mode itself; overrides tools.plan_no_self_run
   -port string
-        listen port (alias of -P) (default "12345")
+        alias of -P
+  -scheduler
+        run the cron scheduler; overrides scheduler.enable
   -scheduler-enabled
-        set scheduler.enable=true in this process (build with -tags scheduler)
+        enable the cron scheduler (legacy alias for --scheduler)
   -session-id string
         optional session id for new sessions (folder name)
   -sessions-dir string
         sessions root (empty uses config sessions.dir or ~/.foxxycode/sessions)
+  -skills-auto-discovery
+        model-driven skill auto-discovery (load_skill tool); pass =false to disable and override config (default true)
+  -swarm
+        run the swarm relay; overrides swarm.enable
+  -swarm-allow-insecure
+        permit binding the relay off loopback without a client token
+  -swarm-auth-token string
+        bearer token clients must present to the relay (else FOXXYCODE_SWARM_TOKEN, else swarm.auth_token)
+  -swarm-host string
+        bind address for the swarm relay (default swarm.host, else 0.0.0.0)
+  -swarm-pairing-token string
+        credential nodes must present to register (else FOXXYCODE_SWARM_PAIRING_TOKEN, else swarm.pairing_tokens)
+  -swarm-port string
+        listen port for the swarm relay (default swarm.port, else 12346)
   -t	alias of --test-config
   -test-config
         check config.yaml against the schema and the loader's rules, print every problem with its line and how to fix it, then exit without starting anything
