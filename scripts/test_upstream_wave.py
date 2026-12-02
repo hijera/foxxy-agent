@@ -3,6 +3,7 @@
 import json
 
 from test_upstream import GitRepoCase
+from upstream_wave import numstat_paths
 
 
 class WaveTests(GitRepoCase):
@@ -189,3 +190,38 @@ rules:
         self.wave("--max-files", "0", expected=2)
         self.wave("--max-conflict-blocks", "0", expected=2)
         self.wave("--max-divergences", "0", expected=2)
+
+    def test_numstat_paths_split_both_sides_of_a_rename(self):
+        self.assertEqual(numstat_paths("internal/agent/react.go"), ["internal/agent/react.go"])
+        self.assertEqual(numstat_paths("old.txt => new.txt"), ["old.txt", "new.txt"])
+        self.assertEqual(numstat_paths("dir/{a => b}/file.go"), ["dir/a/file.go", "dir/b/file.go"])
+        self.assertEqual(numstat_paths("docs/{ => assets}/img.png"),
+                         ["docs/img.png", "docs/assets/img.png"])
+
+    def test_wave_cost_excludes_a_renamed_generated_path(self):
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['external/ui/chunks/**']
+    reason: Generated assets are rebuilt, not merged.
+    cost: false
+""")
+        self.write("external/ui/chunks/app.js", "".join(f"line {number}\n" for number in range(1, 13)))
+        self.write("keep.txt", "keep\n")
+        self.commit("policy and generated asset")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        # A rename that also edits content: the row names both sides in one
+        # numstat field, and its generated source must keep the edit out of cost.
+        self.git("mv", "external/ui/chunks/app.js", "chunks-app.js")
+        self.write("chunks-app.js", "line changed\n" + "".join(
+            f"line {number}\n" for number in range(2, 13)))
+        self.write("keep.txt", "keep changed\n")
+        self.commit("move the generated asset out and edit it")
+        self.git("tag", "v-renamed")
+        report = json.loads(self.wave("--max-commits", "50", "--max-files", "10").stdout)
+        cost = report["waves"][0]["cost"]
+        # Only `keep.txt` costs its one deletion and one addition. The moved file
+        # still counts as a review file (its destination is not gated), while the
+        # generated source vetoes the edit it carries: counting it would report 4.
+        self.assertEqual(cost["review_files"], 2)
+        self.assertEqual(cost["changed_lines"], 2)

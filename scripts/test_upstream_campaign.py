@@ -292,3 +292,24 @@ selective_ports: []
         automatic = next(entry for entry in closed["entries"] if entry["upstream_sha"] == target)
         self.assertEqual(automatic["status"], "skipped")
         self.assertIn("Redundant merge", automatic["reason"])
+
+    def test_close_wave_refuses_a_pinned_tag_that_names_another_commit(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, _ = self.prepare_wave(target)
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        head = subprocess.check_output(["git", "-C", str(wave), "rev-parse", "HEAD"], text=True).strip()
+        self.fill_draft(wave, head)
+        self.verification(wave, self.base, target, head)
+        # The pin claims v-target names the target; the tag names the checkpoint.
+        subprocess.run(["git", "-C", str(wave), "tag", "v-target", self.base], check=True)
+        ledger_before = (wave / "ports.yaml").read_bytes()
+        state_before = (wave / "upstream-state.yaml").read_bytes()
+        result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                         "--verification", "verification.json", expected=2)
+        self.assertIn("not the wave target", result.stderr)
+        self.assertEqual((wave / "ports.yaml").read_bytes(), ledger_before)
+        self.assertEqual((wave / "upstream-state.yaml").read_bytes(), state_before)

@@ -546,6 +546,11 @@ lists unreviewed/open commits in the target range and reports open backlog outsi
 Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
 commands are read-only and execute no tests.
 
+Each pin's `tag` is held to its `upstream_sha`: a tag that names another commit is a
+broken pin and fails both commands, while a tag this checkout never fetched is reported
+as a warning so a partial clone still reports. `close-wave` is stricter — it refuses to
+record a checkpoint tag it cannot resolve against Git.
+
 By default state and ledger files come from the working tree. `--fork-base <ref>` reads
 the fork registry and the default ledger from that committed fork revision, and `state`
 also reads its state file from it; `--ledger-ref <ref>` overrides only the ledger.
@@ -726,8 +731,11 @@ allowing their application. `--policy <file>` selects another manifest.
 Every matched divergence registry site or `fork(...)` marker also blocks automatic
 application of that file. The preview and apply reports name the IDs and policy reasons.
 `--include <glob>` and repeatable `--exclude <glob>` narrow the selected paths; they
-cannot override a policy or divergence skip. `--dry-run` reports the identical gate
-decisions without writing.
+cannot override a policy or divergence skip. A rename is one row, so both filters see
+its source and its destination: `--exclude` keeps a file moved out of an excluded
+directory out of the run, and `--include` selects a row whose source matches even when
+the write lands on the destination. `--dry-run` reports the identical gate decisions
+without writing.
 
 Applying is still a mechanical step: review semantic values, compatibility
 aliases and provenance afterwards, and run `rebrand-check`, `verify-wave` and the
@@ -907,10 +915,11 @@ report files are allowed; tracked uncommitted changes are not. `close-wave` cons
 evidence but does not rerun it.
 
 The wave target must be exactly tagged, or be the state's pinned target whose tag the
-state itself carries. The checkpoint tag is resolved and the state document validated
-before anything is written, so an untagged wave target refuses to close with both files
-untouched. Cost budgets cut at any safe checkpoint, so tag the checkpoint a wave ends
-on before closing it.
+state itself carries. Whichever branch names the tag, `close-wave` resolves it against
+Git and refuses to write a checkpoint tag that no commit answers to, so an untagged
+wave target refuses to close with both files untouched. The state document is validated
+before anything is written. Cost budgets cut at any safe checkpoint, so tag the
+checkpoint a wave ends on before closing it.
 
 The ledger is written first and the state checkpoint second. If the state write fails,
 the checkpoint deliberately stays behind; the error reports this so the operator can

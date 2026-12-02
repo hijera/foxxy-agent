@@ -124,3 +124,23 @@ unknown: true
 """))
         result = self.run_script("state", expected=2)
         self.assertIn("Cannot resolve", result.stderr)
+
+    def test_state_rejects_a_tag_that_names_another_commit(self):
+        self.write("next.txt", "next\n")
+        self.commit("next")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.write_state(target)
+        # The pin says 1.1.0 names the target; the tag names the checkpoint.
+        self.git("tag", "1.1.0", self.base)
+        result = self.run_script("state", expected=2)
+        self.assertIn("not the pinned commit", result.stderr)
+        self.assertIn(target[:12], result.stderr)
+
+    def test_state_reports_a_tag_the_checkout_never_fetched(self):
+        self.write("next.txt", "next\n")
+        self.commit("next")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.write_state(target)
+        report = json.loads(self.run_script("state", "--format", "json").stdout)
+        self.assertTrue(any("is not a tag in this checkout" in item for item in report["warnings"]),
+                        report["warnings"])

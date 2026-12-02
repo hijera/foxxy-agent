@@ -8,6 +8,26 @@ PULL_REQUEST = re.compile(r"Merge pull request #(\d+)")
 SQUASH_PULL_REQUEST = re.compile(r"\(#(\d+)\)\s*$")
 
 
+def numstat_paths(field: str) -> list[str]:
+    """Paths one `git diff --numstat -M` row touches.
+
+    A detected rename encodes both sides in the path field, so a bare glob match
+    against it would treat `old => new` as a filename and silently drop the
+    policy's `cost: false` exclusions.
+    """
+    if " => " not in field:
+        return [field]
+    left, right = field.split(" => ", 1)
+    if "{" not in left or "}" not in right:
+        return [left, right]
+    # `docs/{ => assets}/file` elides the side that is empty, so the parts are
+    # joined instead of concatenated or the elided one would add a stray slash.
+    prefix, previous = left.split("{", 1)
+    current, suffix = right.split("}", 1)
+    return ["/".join(part.strip("/") for part in parts if part)
+            for parts in ((prefix, previous, suffix), (prefix, current, suffix))]
+
+
 def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     output = git(repo, "for-each-ref", "refs/tags",
@@ -165,6 +185,9 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
         if cost_based and cost is None:
             cost = cost_for(wave_from, wave_to)
             costs[(wave_from, wave_to)] = cost
+        # Reaching a budget (`>=`, in plan_cost_cuts) holds the cut for the next
+        # release tag, so a wave closed that way sits at or past it; only a wave
+        # that actually exceeds its budget is flagged here.
         over_budget = bool(cost and (
             max_files is not None and cost["review_files"] > max_files or
             max_conflict_blocks is not None and cost["conflict_blocks"] > max_conflict_blocks or

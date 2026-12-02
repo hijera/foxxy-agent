@@ -16,14 +16,14 @@ from upstream_state import DEFAULT_STATE, load_state, public_state, state_from_t
 from upstream_actions import prepare, record, record_batch
 from upstream_apply import annotate_preview, apply_markdown, apply_preview
 from upstream_branding import BRAND_REPLACEMENTS, MODULE_REPLACEMENTS, REPOSITORY_REPLACEMENTS, fork_path
-from upstream_campaign import campaign_markdown, close_wave, resume_report, status_from_state
+from upstream_campaign import campaign_markdown, close_wave, resume_report, state_tag_warnings, status_from_state
 from upstream_equivalence import build_equivalence, equivalence_markdown
 from upstream_overlap import build_overlap, overlap_markdown
 from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
-from upstream_wave import build_waves, wave_markdown
+from upstream_wave import build_waves, numstat_paths, wave_markdown
 from upstream_wave_verify import build_wave_verification, wave_verification_markdown
 
 
@@ -74,7 +74,7 @@ def ledger_for(repo: Path, args, fork_ref: str | None = None) -> dict:
 
 def state_for(repo: Path, args, fork_ref: str | None = None, required: bool = True) -> dict:
     requested = getattr(args, "state", None) or Path(DEFAULT_STATE)
-    ref = getattr(args, "state_ref", None) or fork_ref
+    ref = fork_ref
     if ref is None:
         path = requested if requested.is_absolute() else repo / requested
         return load_state(path, required=required)
@@ -112,7 +112,11 @@ def make_wave_cost(repo: Path, fork_ref: str, policy: dict, measure_conflicts: b
         for line in git(repo, "diff", "--numstat", "-M", "--no-ext-diff", "--no-textconv",
                         base, target, "--").splitlines():
             fields = line.split("\t", 2)
-            if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit() and review_path(fields[2]):
+            if not (len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit()):
+                continue
+            # A rename row names both sides in one field; a path excluded from
+            # cost on either side must not count toward the line budget.
+            if all(review_path(path) for path in numstat_paths(fields[2])):
                 changed_lines += int(fields[0]) + int(fields[1])
         matched, _ = risks(repo, sorted(files | {fork_path(path) for path in files}), base, target, fork_ref)
         conflicts = None
@@ -339,11 +343,15 @@ def state_report(repo: Path, args) -> dict:
             except PortError as exc:
                 raise PortError(f"Selective port {entry['upstream_sha'][:12]} evidence {commit[:12]}"
                                 f" is not in the selected fork history ({fork_head[:12]}).") from exc
+    # The pin's tags are held to its commits; a tag naming another commit is a
+    # broken pin, while a tag this checkout never fetched is only reported.
+    warnings = state_tag_warnings(repo, state, git)
+    warnings.insert(0, "State is a pinned plan, not proof that a port is complete.")
     return {"schema_version": 1, "command": "state", "state": public_state(state),
             "state_path": state["path"], "fork_head": fork_head,
             "base": base, "target": target, "complete": base == target,
             "remaining_commits": len(git(repo, "rev-list", f"{base}..{target}").splitlines()),
-            "tests_executed": False, "warnings": ["State is a pinned plan, not proof that a port is complete."]}
+            "tests_executed": False, "warnings": warnings}
 
 
 def state_markdown(report: dict) -> str:

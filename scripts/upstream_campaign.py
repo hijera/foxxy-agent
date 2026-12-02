@@ -21,6 +21,35 @@ def read_json(path: Path) -> dict:
     return value
 
 
+def tag_commit(repo: Path, tag: str, git) -> str | None:
+    """The commit a tag names, or None when this checkout does not carry the tag."""
+    try:
+        return git(repo, "rev-parse", "--verify", "--end-of-options",
+                   f"refs/tags/{tag}^{{commit}}").strip()
+    except PortError:
+        return None
+
+
+def state_tag_warnings(repo: Path, state: dict, git) -> list[str]:
+    """Hold a pin's tags to its commits; a tag this checkout lacks is reported, not fatal.
+
+    A tag that names another commit is a broken pin and always an error: the
+    checkpoint written at closure carries the state's own tag, so an unverified
+    one would record a checkpoint tag no commit answers to.
+    """
+    warnings = []
+    for name in ("checkpoint", "target"):
+        pinned = state[name]
+        resolved = tag_commit(repo, pinned["tag"], git)
+        if resolved is None:
+            warnings.append(f"State {name}.tag {pinned['tag']!r} is not a tag in this checkout;"
+                            " fetch the upstream tags to verify the pin.")
+        elif resolved != pinned["upstream_sha"]:
+            raise ValueError(f"State {name}.tag {pinned['tag']!r} names {resolved[:12]}, not the"
+                             f" pinned commit {pinned['upstream_sha'][:12]}; correct the pin.")
+    return warnings
+
+
 def manifest_file(worktree: Path, git) -> Path:
     if not worktree.is_dir():
         raise ValueError(f"Worktree does not exist: {worktree}")
@@ -85,15 +114,16 @@ def resume_report(repo: Path, args, git) -> dict:
     prefix = ["python", "scripts/upstream.py", "--repo", str(worktree)]
     base, target = manifest["upstream_base"], manifest["upstream_target"]
     # The sequence is a checklist, not a script: fill the draft and commit the port
-    # before the verification run, which must report the closing HEAD.
+    # before the verification run, which must report the closing HEAD. `--repo`
+    # already names the prepared worktree, so `--worktree` would only repeat it.
     commands = [
         prefix + ["apply", "--from", base, "--to", target, "--fork-base", "HEAD", "--dry-run"],
-        prefix + ["close-wave", "--worktree", str(worktree), "--draft", "reviewed.json"],
-        prefix + ["verify-wave", "--worktree", str(worktree), "--level", "full", "--run",
+        prefix + ["close-wave", "--draft", "reviewed.json"],
+        prefix + ["verify-wave", "--level", "full", "--run",
                   "--format", "json", "--output", "verification.json"],
-        prefix + ["close-wave", "--worktree", str(worktree), "--decisions", "reviewed.json",
+        prefix + ["close-wave", "--decisions", "reviewed.json",
                   "--verification", "verification.json", "--dry-run"],
-        prefix + ["close-wave", "--worktree", str(worktree), "--decisions", "reviewed.json",
+        prefix + ["close-wave", "--decisions", "reviewed.json",
                   "--verification", "verification.json"],
     ]
     return {"schema_version": 1, "command": "resume", "worktree": str(worktree),
@@ -237,6 +267,8 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
     selected = [final[item["sha"]] for item in commits]
     for entry in selected:
         if entry["upstream_sha"] not in supplied:
+            # Validation only: the record stays in the ledger untouched, but every
+            # evidence commit must still belong to the history being closed.
             build_entry(repo, entry["upstream_sha"], entry["status"], entry["fork_commits"],
                         entry["reason"], entry["remaining"], git, resolve)
     invalid = [entry["upstream_sha"] for entry in selected if entry["status"] not in STATUSES]
@@ -257,6 +289,15 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
             raise ValueError("Wave target " + manifest["upstream_target"][:12] + " is not exactly"
                              " tagged; close waves at tagged checkpoints, or pin it as the state"
                              " target.") from exc
+    # The tag is about to be written into the checkpoint, so it is verified
+    # against Git in both branches: the state's own tag included.
+    tagged = tag_commit(repo, tag, git)
+    if tagged is None:
+        raise ValueError("Checkpoint tag " + repr(tag) + " is not in this checkout; fetch the"
+                         " upstream tags, or pin a tag that names the wave target.")
+    if tagged != manifest["upstream_target"]:
+        raise ValueError("Checkpoint tag " + repr(tag) + " names " + tagged[:12] + ", not the wave"
+                         " target " + manifest["upstream_target"][:12] + ".")
     checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": tag, "fork_commit": head}
     document = public_state(state)
     document["checkpoint"] = checkpoint
@@ -281,10 +322,13 @@ def campaign_markdown(report: dict) -> str:
         return "```json\n" + json.dumps(report, ensure_ascii=False, indent=2) + "\n```"
     label = "Upstream commits after checkpoint" if report["command"] == "status" else "Pending/open commits"
     lines = ["# Upstream " + report["command"], "", f"Base: `{report['base']}`",
-             f"Target: `{report['target']}`", f"{label}: `{report['remaining_commits']}`", ""]
+             f"Target: `{report['target']}`"]
     if report["command"] == "status":
         state = report["state"]
-        lines[3:3] = [f"Checkpoint: `{state['checkpoint']['tag']}`", f"Complete: `{str(report['complete']).lower()}`"]
+        lines.extend([f"Checkpoint: `{state['checkpoint']['tag']}`",
+                      f"Complete: `{str(report['complete']).lower()}`"])
+    lines.extend([f"{label}: `{report['remaining_commits']}`", ""])
+    if report["command"] == "status":
         lines.extend([f"Unreviewed/open in range: `{report['unreviewed_or_open']}`",
                       f"Open backlog outside the range: `{len(report['backlog'])}`", ""])
     if report.get("wave_error"):
