@@ -272,9 +272,29 @@ if (STAND) {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), "foxxycode-long-prompts-"));
   const home = path.join(scratch, "home");
   fs.mkdirSync(home, { recursive: true });
+  // The stub provider is not used - the check sends nothing - but it has to
+  // be there: with no provider in the config the SPA raises the onboarding
+  // picker on first load, and its backdrop intercepts every click the check
+  // makes. One keyless-but-named provider keeps /foxxycode/onboarding/status
+  // quiet. The same trick the transcript-window check plays.
   fs.writeFileSync(
     path.join(home, "config.yaml"),
-    "ui:\n  locale: en\nlogger:\n  level: warn\n  outputs: [stderr]\n",
+    `providers:
+  - name: stub
+    type: openai
+    api_base: "http://127.0.0.1:9/v1"
+    api_key: "sk-check"
+models:
+  - model: stub/foxxycode-demo
+    max_context_tokens: 131072
+agent:
+  model: stub/foxxycode-demo
+ui:
+  locale: en
+logger:
+  level: warn
+  outputs: [stderr]
+`,
   );
   seedSession(home, "sess_longprompts_a", 8, "Long draft");
   seedSession(home, "sess_longprompts_b", 8, "Second chat");
@@ -669,8 +689,12 @@ try {
   await browser.close();
 }
 
+// The serve of the stand keeps the event loop alive: stop it and leave,
+// the way the transcript-window check does, or a green run never ends.
+cleanup();
 if (failures.length > 0) {
   console.error(`\n${failures.length} check(s) failed`);
   process.exit(1);
 }
 console.log("\nall checks passed");
+process.exit(0);
