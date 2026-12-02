@@ -11,11 +11,17 @@ from upstream_preview import build_preview, classify_path_conflicts, tree
 APPLYABLE = {"clean", "add_clean", "delete_clean", "add_add_equal"}
 
 
+def row_paths(row: dict) -> set[str]:
+    """Every path a row touches; a rename keeps its source as old_path."""
+    paths = {row["path"], row["fork_path"], row["ours_path"]}
+    if "old_path" in row:
+        paths.add(row["old_path"])
+    return paths
+
+
 def annotate_preview(report: dict, policy: dict, divergences: list[dict]) -> None:
     for row in report["files"]:
-        paths = {row["path"], row["fork_path"], row["ours_path"]}
-        if "old_path" in row:
-            paths.add(row["old_path"])
+        paths = row_paths(row)
         row["divergences"] = [entry["id"] for entry in divergences if paths.intersection(entry["matched_files"])]
         # A rename leaves a gated directory; the gate follows every path the row
         # touches, not only the destination.
@@ -23,7 +29,7 @@ def annotate_preview(report: dict, policy: dict, divergences: list[dict]) -> Non
 
 
 def selected_path(row: dict, include: list[str], exclude: list[str]) -> bool:
-    paths = {row["path"], row["fork_path"], row["ours_path"]}
+    paths = row_paths(row)
     if include and not any(glob_match(pattern, path) for pattern in include for path in paths):
         return False
     return not any(glob_match(pattern, path) for pattern in exclude for path in paths)

@@ -243,3 +243,25 @@ rules:
         self.assertEqual(excluded["applied"], [])
         self.assertEqual(excluded["skipped"][0]["reason"], "not_selected")
         self.assertEqual((self.root / "cmd/foxxycode/file.txt").read_text(), "FoxxyCode old\n")
+
+    def test_apply_include_and_exclude_follow_a_rename_source(self):
+        self.write("docs/assets/img.png", "a\nb\nc\n")
+        self.commit("base media")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("mv", "docs/assets/img.png", "img.png")
+        self.commit("upstream moves media out of the directory")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", base)
+        # The fork moved the file as well, so the row's only fork-side path is the
+        # destination; the source survives as old_path alone.
+        self.git("mv", "docs/assets/img.png", "img.png")
+        self.write("img.png", "a\nb\nc\nfork\n")
+        self.commit("fork moves media too")
+        # The policy gate follows every path the row touches, so the filters must
+        # see the rename source as well as the destination.
+        excluded = json.loads(self.apply(base, target, "--dry-run", "--exclude", "docs/assets/**").stdout)
+        self.assertEqual(excluded["applied"], [])
+        self.assertEqual(excluded["skipped"][0]["reason"], "not_selected")
+        included = json.loads(self.apply(base, target, "--dry-run", "--include", "docs/assets/**").stdout)
+        self.assertEqual(len(included["applied"]), 1)
+        self.assertEqual(included["applied"][0]["path"], "img.png")

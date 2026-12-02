@@ -475,9 +475,11 @@ actual addresses. The helper reports mappings without rewriting files. Inspect
 other renames, mapping collisions and indirect dependencies manually. A clean
 report does not prove that fork behavior is preserved.
 
-Add `--format json` for machine-readable output, or `--output <new-file>` to a
+Add `--format json` for machine-readable output, and `--output <new-file>` to a
 read-only command to
-write a UTF-8 report. Existing output files are never overwritten. Exit status
+write a UTF-8 report. The file carries the chosen `--format`, so a report another
+command will parse needs both flags (`--format json --output report.json`).
+Existing output files are never overwritten. Exit status
 0 means a report was produced, not that checks passed; input, Git and output
 errors return 2. Reports explicitly indicate that no tests were executed.
 
@@ -788,7 +790,7 @@ manifest and scan report:
 ```bash
 python scripts/upstream.py --repo <fork-worktree> verify-wave --level guards
 python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run
-python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run --output verification.json
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run --format json --output verification.json
 ```
 
 - `guards` runs registry integrity and the contacted behavioral guards.
@@ -823,9 +825,9 @@ To distinguish a regression from an existing failure, run the same level on the 
 fork base before editing and keep its JSON, then compare it after the port:
 
 ```bash
-python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --output baseline.json
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --format json --output baseline.json
 # Port and commit the wave, then:
-python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --baseline-report baseline.json --output compared.json
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --baseline-report baseline.json --format json --output compared.json
 ```
 
 The comparison classifies new, pre-existing and fixed failures by command and cwd.

@@ -121,7 +121,7 @@ python scripts/upstream.py check --base <fork-base-sha>
 python scripts/upstream.py rebrand-check --base <fork-base-sha>
 python scripts/upstream.py verify --base <fork-base-sha> --run
 python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run
-python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run --output verification.json
+python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run --format json --output verification.json
 python scripts/upstream.py resume --worktree <fork-worktree>
 python scripts/upstream.py ledger-check
 go test ./internal/forkguard -count=1

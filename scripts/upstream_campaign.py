@@ -76,7 +76,7 @@ def resume_report(repo: Path, args, git) -> dict:
     except PortError as exc:
         raise ValueError("Prepared wave base is not an ancestor of the worktree HEAD;"
                          " the wave branch moved on.") from exc
-    ledger = load_ledger(worktree / "ports.yaml")
+    ledger = load_ledger(ledger_path(worktree, getattr(args, "ledger", None)))
     recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
     commits = wave_commits(worktree, manifest["upstream_base"], manifest["upstream_target"], git)
     pending = [item["sha"] for item in commits if item["sha"] not in recorded or
@@ -84,9 +84,15 @@ def resume_report(repo: Path, args, git) -> dict:
     dirty = bool(git(worktree, "status", "--porcelain").strip())
     prefix = ["python", "scripts/upstream.py", "--repo", str(worktree)]
     base, target = manifest["upstream_base"], manifest["upstream_target"]
+    # The sequence is a checklist, not a script: fill the draft and commit the port
+    # before the verification run, which must report the closing HEAD.
     commands = [
         prefix + ["apply", "--from", base, "--to", target, "--fork-base", "HEAD", "--dry-run"],
-        prefix + ["verify-wave", "--worktree", str(worktree), "--level", "full", "--run"],
+        prefix + ["close-wave", "--worktree", str(worktree), "--draft", "reviewed.json"],
+        prefix + ["verify-wave", "--worktree", str(worktree), "--level", "full", "--run",
+                  "--format", "json", "--output", "verification.json"],
+        prefix + ["close-wave", "--worktree", str(worktree), "--decisions", "reviewed.json",
+                  "--verification", "verification.json", "--dry-run"],
         prefix + ["close-wave", "--worktree", str(worktree), "--decisions", "reviewed.json",
                   "--verification", "verification.json"],
     ]
@@ -97,7 +103,9 @@ def resume_report(repo: Path, args, git) -> dict:
             "remaining_commits": len(pending), "pending_commits": pending,
             "next_commands": commands, "tests_executed": False,
             "warnings": ["Resume is read-only: no branch, worktree, patch, ledger or state was created or changed.",
-                         "A clean preview and existing ledger entries still require behavioral verification."]}
+                         "A clean preview and existing ledger entries still require behavioral verification.",
+                         "Fill the draft and commit the port between the commands below;"
+                         " verification must report the HEAD the wave closes at."]}
 
 
 def status_from_state(repo: Path, report: dict, ledger: dict, args, git) -> dict:
@@ -238,23 +246,21 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
     if open_entries:
         raise ValueError("Cannot advance a checkpoint with partial/deferred entries: " + ", ".join(open_entries))
     # Resolve and validate the checkpoint before either write, so an untagged wave
-    # target fails with the ledger and the state file untouched.
-    if args.dry_run:
-        checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": "dry-run", "fork_commit": head}
+    # target fails with the ledger and the state file untouched. The dry run takes
+    # the same branch: a preview that hides the refusal is worse than none.
+    if manifest["upstream_target"] == state["target"]["upstream_sha"]:
+        tag = state["target"]["tag"]
     else:
-        if manifest["upstream_target"] == state["target"]["upstream_sha"]:
-            tag = state["target"]["tag"]
-        else:
-            try:
-                tag = git(repo, "describe", "--tags", "--exact-match", manifest["upstream_target"]).strip()
-            except PortError as exc:
-                raise ValueError("Wave target " + manifest["upstream_target"][:12] + " is not exactly"
-                                 " tagged; close waves at tagged checkpoints, or pin it as the state"
-                                 " target.") from exc
-        checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": tag, "fork_commit": head}
-        document = public_state(state)
-        document["checkpoint"] = checkpoint
-        validate_state(document)
+        try:
+            tag = git(repo, "describe", "--tags", "--exact-match", manifest["upstream_target"]).strip()
+        except PortError as exc:
+            raise ValueError("Wave target " + manifest["upstream_target"][:12] + " is not exactly"
+                             " tagged; close waves at tagged checkpoints, or pin it as the state"
+                             " target.") from exc
+    checkpoint = {"upstream_sha": manifest["upstream_target"], "tag": tag, "fork_commit": head}
+    document = public_state(state)
+    document["checkpoint"] = checkpoint
+    validate_state(document)
     recorded = record_entries(repo, args, git, resolve, entries)
     if not args.dry_run:
         try:

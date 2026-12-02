@@ -52,9 +52,13 @@ def load_guards(path: Path, required: bool = False) -> dict:
             if "cwd" in command and (not isinstance(command["cwd"], str) or Path(command["cwd"]).is_absolute() or
                                      ".." in Path(command["cwd"]).parts):
                 raise ValueError(f"Guard {guard['id']} cwd must be relative to the repository")
-            if "platforms" in command and (not isinstance(command["platforms"], list) or any(
+            if "platforms" in command and (not isinstance(command["platforms"], list) or
+                                           not command["platforms"] or any(
                     item not in {"windows", "linux", "darwin"} for item in command["platforms"])):
-                raise ValueError(f"Guard {guard['id']} platforms must contain windows, linux or darwin")
+                # An empty list is not "every platform": the key omitted already
+                # means that, and run_plan would treat [] as unrestricted.
+                raise ValueError(f"Guard {guard['id']} platforms must be a nonempty list of"
+                                 " windows, linux or darwin")
             if "timeout_seconds" in command and (type(command["timeout_seconds"]) is not int or
                                                  command["timeout_seconds"] < 1):
                 raise ValueError(f"Guard {guard['id']} timeout_seconds must be positive")

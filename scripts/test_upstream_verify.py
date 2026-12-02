@@ -104,3 +104,16 @@ guards:
 """)
         with self.assertRaisesRegex(ValueError, "Duplicate guard id"):
             load_guards(self.root / "guards.yaml", required=True)
+
+    def test_guard_manifest_rejects_an_empty_platforms_list(self):
+        from upstream_verify import load_guards
+        self.write("guards.yaml", """version: 1
+guards:
+  - id: keep-budget
+    commands:
+      - command: [go, test]
+        platforms: []
+        reason: An empty list must not mean every platform.
+""")
+        with self.assertRaisesRegex(ValueError, "platforms"):
+            load_guards(self.root / "guards.yaml", required=True)

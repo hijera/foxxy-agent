@@ -67,7 +67,16 @@ selective_ports: []
         resumed = json.loads(self.run_script("resume", "--worktree", "wave", "--format", "json").stdout)
         self.assertEqual(resumed["base"], self.base)
         self.assertEqual(resumed["target"], target)
-        self.assertEqual(len(resumed["next_commands"]), 3)
+        steps = [" ".join(command) for command in resumed["next_commands"]]
+        self.assertTrue(any("--draft reviewed.json" in step for step in steps), steps)
+        verify = next(step for step in steps if "verify-wave" in step)
+        self.assertIn("--format json", verify)
+        self.assertIn("--output verification.json", verify)
+        closing = [step for step in steps if "close-wave" in step and "--decisions" in step]
+        self.assertEqual(len(closing), 2, steps)  # the dry run and the real close
+        for step in closing:
+            self.assertIn("--decisions reviewed.json", step)
+            self.assertIn("--verification verification.json", step)
         self.assertEqual(self.git("status", "--porcelain"), before)
         draft = json.loads(self.at(wave, "close-wave", "--draft", "reviewed.json", "--format", "json").stdout)
         self.assertTrue(Path(draft["draft"]).is_file())
@@ -134,6 +143,32 @@ selective_ports: []
         result = self.run_script("resume", "--worktree", "wave", expected=2)
         self.assertIn("not an ancestor of the worktree HEAD", result.stderr)
 
+    def test_status_wave_counts_follow_the_ledger_flag(self):
+        self.write("source.txt", "upstream\n")
+        self.commit("upstream change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        fork_base = self.git("rev-parse", "HEAD").strip()
+        wave, _, _ = self.prepare_wave(target)
+        recorded = (f"version: 1\nupstream: example\nports:\n"
+                    f"  - upstream_sha: {target}\n"
+                    "    status: adapted\n"
+                    f"    fork_commits: [{fork_base}]\n"
+                    "    reason: Upstream implementation and adapted tests reviewed.\n"
+                    "    remaining: []\n")
+        # The campaign-level ledger and the prepared wave's must be the same file
+        # when --ledger names a non-default path.
+        self.write("custom-ports.yaml", recorded)
+        (wave / "custom-ports.yaml").write_text(recorded, encoding="utf-8", newline="\n")
+        default = json.loads(self.run_script("status", "--worktree", "wave", "--format", "json").stdout)
+        self.assertEqual(default["wave"]["remaining_commits"], 1)
+        custom = json.loads(self.run_script(
+            "status", "--worktree", "wave", "--ledger", "custom-ports.yaml", "--format", "json").stdout)
+        self.assertEqual(custom["unreviewed_or_open"], 0)
+        self.assertEqual(custom["wave"]["remaining_commits"], 0)
+
     def test_close_wave_refuses_an_unfinished_draft_without_writes(self):
         self.write("source.txt", "upstream\n")
         self.commit("upstream change")
@@ -190,6 +225,11 @@ selective_ports: []
         self.verification(wave, self.base, mid, head)
         ledger_before = (wave / "ports.yaml").read_bytes()
         state_before = (wave / "upstream-state.yaml").read_bytes()
+        # The dry run must refuse what the real close refuses, or it reports a
+        # success the operator cannot act on.
+        dry = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                      "--verification", "verification.json", "--dry-run", expected=2)
+        self.assertIn("not exactly tagged", dry.stderr)
         result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
                          "--verification", "verification.json", expected=2)
         self.assertIn("not exactly tagged", result.stderr)
