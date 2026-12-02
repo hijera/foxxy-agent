@@ -37,14 +37,25 @@ build_tags=""
 out="dist/image"
 gha_cache=0
 
+# An option that takes a value and stands last (or holds an empty one) is a
+# usage error, not an `unbound variable` from `set -u`: the caller gets the
+# option that was named and exit 2, the code every other mistake here answers.
+need_value() {
+    [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "option $1 requires a value" >&2; exit 2; }
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        --platforms) platforms="$2"; shift 2 ;;
-        --version) version="$2"; shift 2 ;;
-        --build-tags) build_tags="$2"; shift 2 ;;
-        --out) out="$2"; shift 2 ;;
+        --platforms) need_value "$@"; platforms="$2"; shift 2 ;;
+        --version) need_value "$@"; version="$2"; shift 2 ;;
+        --build-tags) need_value "$@"; build_tags="$2"; shift 2 ;;
+        --out) need_value "$@"; out="$2"; shift 2 ;;
         --gha-cache) gha_cache=1; shift ;;
-        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+        # The header comment of the file, printed without its leading `#`, is
+        # the help screen. It is read up to the first line that is not a
+        # comment rather than to a fixed line, so the screen cannot grow a
+        # stray `set -euo pipefail` when the comment gains or loses a line.
+        -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
