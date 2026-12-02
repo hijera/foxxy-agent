@@ -614,9 +614,9 @@
      where it is 10px), from the bar to the header, and around the expand
      control of an expanded composer. */
   --foxxycode-top-rhythm: 14px;
-  /* The docked composer's wrap above its card (18px on a desktop): the expand
-     control and the jump stand on the card, not on the wrap, so they subtract
-     it. */
+  /* The docked composer's wrap above its card: 14px here, 18px on the stacked
+     shell, which sets it in its own block below. The expand control and the
+     jump stand on the card, not on the wrap, so they subtract it. */
   --foxxycode-composer-wrap-pad: 14px;
 }
 
@@ -17817,15 +17817,6 @@ html:not([data-theme="light"]) .context-breakdown-error {
     backdrop-filter: var(--foxxycode-glass-panel-backdrop);
     -webkit-backdrop-filter: var(--foxxycode-glass-panel-backdrop);
     box-shadow: var(--foxxycode-glass-panel-shadow);
-  }
-}
-
-@media (max-width: 1199px) {
-  :root {
-    --foxxycode-mobile-bar-h: calc(78px + env(safe-area-inset-top, 0px));
-    --foxxycode-mobile-top-inset: calc(
-      var(--foxxycode-mobile-bar-h) + var(--foxxycode-env-banner-h, 0px)
-    );
   }
 }
 

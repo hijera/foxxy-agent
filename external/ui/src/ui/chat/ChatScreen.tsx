@@ -266,7 +266,11 @@ export function ChatScreen(props: {
   const stickToBottomRef = useRef(true);
   // Another conversation is opening: until its rows land on their end, no
   // scroll event - the old rows fading out, the old window still anchoring -
-  // may decide the reader left the newest message.
+  // may decide the reader left the newest message. It is set by the session-id
+  // layout effect below and cleared by the only follow that lands, which is why
+  // that effect cancels a jump first: `syncTranscriptPosition` stands back while
+  // a jump owns the position, and a jump surviving into an open would leave this
+  // flag (and the follow) waiting for an event that never comes.
   const openingRef = useRef(false);
   const prevItemsForScrollRef = useRef<TranscriptItem[]>([]);
   const prevPermissionsForScrollRef = useRef(new Set<string>());

@@ -23,6 +23,9 @@
 #   --build-tags LIST BUILD_TAGS build argument (default: the Dockerfile's own)
 #   --out DIR         where the image filesystems land, one folder per
 #                     platform (default: dist/image)
+#   --gha-cache       cache the layers in the GitHub Actions cache, one scope per
+#                     platform (default: no cache). Needs a builder that can
+#                     export cache and the ACTIONS_* variables the runner sets.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,6 +35,7 @@ platforms="linux/amd64,linux/arm64"
 version=""
 build_tags=""
 out="dist/image"
+gha_cache=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -39,7 +43,8 @@ while [ $# -gt 0 ]; do
         --version) version="$2"; shift 2 ;;
         --build-tags) build_tags="$2"; shift 2 ;;
         --out) out="$2"; shift 2 ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        --gha-cache) gha_cache=1; shift ;;
+        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -94,8 +99,20 @@ for platform in $(echo "$platforms" | tr ',' ' '); do
     dest="$out/$(echo "$platform" | tr '/' '_')"
     rm -rf "$dest"
 
+    # One cache scope per platform: a single scope would let the two variants
+    # overwrite each other's layers, and the layers differ in the final image.
+    cache_args=()
+    if [ "$gha_cache" -eq 1 ]; then
+        scope="foxxycode-image-$(echo "$platform" | tr '/' '-')"
+        cache_args+=(
+            --cache-from "type=gha,scope=$scope"
+            --cache-to "type=gha,mode=max,scope=$scope"
+        )
+    fi
+
     echo "check-image: building $platform"
     docker buildx build --platform "$platform" "${build_args[@]}" \
+        ${cache_args[@]+"${cache_args[@]}"} \
         --output "type=local,dest=$dest" .
 
     bin="$dest/bin/foxxycode"

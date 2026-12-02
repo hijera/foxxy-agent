@@ -644,6 +644,13 @@ jobs:
   # way the release does and reads the ELF header of each binary, and it catches
   # a Dockerfile that stopped building at all. The build stages run natively and
   # cross-compile, so the runner needs no emulation for the arm64 variant.
+  #
+  # It runs on every pull request rather than behind a path filter, because the
+  # image can stop building from a change outside the Dockerfile - a new module
+  # in go.mod, an import in the SPA that external/ui/package.json does not carry,
+  # a picture the docs embed. The layers are cached instead
+  # (scripts/check-image.sh --gha-cache, one scope per platform), so a pull
+  # request that touches none of them rebuilds from cache.
   image:
     name: Docker image
     runs-on: ubuntu-latest
@@ -652,8 +659,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # The docker driver of a plain install cannot export to the Actions cache;
+      # the container driver this creates can, and it still builds on the build
+      # platform, so the arm64 variant needs no emulation.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Build the image for every platform the release pushes, check each binary
-        run: scripts/check-image.sh --version "pr-$GITHUB_SHA"
+        run: scripts/check-image.sh --version "pr-$GITHUB_SHA" --gha-cache
 
   # The documentation follows the code: docs/nav.yaml, the config schema and the
   # --help screens drive the generated pages, every relative link and anchor must
