@@ -72,7 +72,7 @@ class FoxxyCodeConfigurable : Configurable {
                 pathField
             )
             .addComponent(
-                JBLabel(FoxxyCodeBundle.message("settings.hint.binaryPath"))
+                WrappingHint.create(FoxxyCodeBundle.message("settings.hint.binaryPath"))
             )
             .addComponent(actions)
             .addComponent(statusLabel)

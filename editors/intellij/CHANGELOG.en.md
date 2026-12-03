@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-03
 
+**Wrapped Coddy hint in Settings.** The alternative-binary description under Settings | Tools | FoxxyCode wraps at word boundaries and follows the window width instead of being clipped to one line.
+
 **Tool execution through the IDE.** `write`/`edit`/`apply_patch` calls are applied through the editor document, undo and native diff. IntelliJ also executes `read`, `plan_write`, `mkdir`, `rm`, `mv`, `touch` and terminal commands through the IDE. Unsaved or diverged buffers are never overwritten, and non-UTF-8 files stay with the agent's own tools.
 
 **Coddy connection.** The binary path accepts Coddy 1.4.60+: the plugin starts `coddy serve` and intercepts edits through `ToolExecute` while preserving user hooks. A frontend package with JCEF polyfills and legacy CSS is installed automatically through `--add-extension`.
