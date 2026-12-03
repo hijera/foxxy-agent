@@ -8,24 +8,38 @@ PULL_REQUEST = re.compile(r"Merge pull request #(\d+)")
 SQUASH_PULL_REQUEST = re.compile(r"\(#(\d+)\)\s*$")
 
 
-def numstat_paths(field: str) -> list[str]:
+def numstat_paths(field: str, known: set[str] | None = None) -> list[str]:
     """Paths one `git diff --numstat -M` row touches.
 
     A detected rename encodes both sides in the path field, so a bare glob match
     against it would treat `old => new` as a filename and silently drop the
     policy's `cost: false` exclusions.
+
+    A committed file name may itself contain " => ", which the row cannot tell
+    apart from a rename on its own. `known` carries the paths of the same delta
+    read from the unambiguous `--name-status -z` listing: the rename reading is
+    trusted only when every side it yields exists in the delta, and a field
+    equal to a whole committed path is then never split.
     """
     if " => " not in field:
         return [field]
     left, right = field.split(" => ", 1)
-    if "{" not in left or "}" not in right:
-        return [left, right]
-    # `docs/{ => assets}/file` elides the side that is empty, so the parts are
-    # joined instead of concatenated or the elided one would add a stray slash.
-    prefix, previous = left.split("{", 1)
-    current, suffix = right.split("}", 1)
-    return ["/".join(part.strip("/") for part in parts if part)
-            for parts in ((prefix, previous, suffix), (prefix, current, suffix))]
+    if "{" in left and "}" in right:
+        # `docs/{ => assets}/file` elides the side that is empty, so the parts
+        # are joined instead of concatenated or the elided one would add a
+        # stray slash.
+        prefix, previous = left.split("{", 1)
+        current, suffix = right.split("}", 1)
+        split = ["/".join(part.strip("/") for part in parts if part)
+                 for parts in ((prefix, previous, suffix), (prefix, current, suffix))]
+    else:
+        split = [left, right]
+    if known is not None:
+        # Both listings pass `-M` to the same delta, so a true rename always
+        # has both of its sides in `known`. When they are absent the field
+        # cannot be a rename, and the row is a committed name whole.
+        return split if set(split) <= known else [field]
+    return split
 
 
 def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
@@ -74,13 +88,16 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
         if sha in checkpoints:
             cost = cost_for(wave_from, sha)
             costs[(wave_from, sha)] = cost
+            # Reaching a budget (`>=` here) holds the cut for the next
+            # release-tag checkpoint, so the wave target stays closable; the
+            # orphan cut above bounds the reach when no tag follows and says
+            # so in the warnings. `over_budget` below asks the other question
+            # (`>`): was a limit actually exceeded. A wave closed exactly on a
+            # limit is within budget and stays unflagged.
             budget_hit = budget_hit or (
                 max_files is not None and cost["review_files"] >= max_files or
                 max_conflict_blocks is not None and cost["conflict_blocks"] >= max_conflict_blocks or
                 max_divergences is not None and len(cost["divergences"]) >= max_divergences)
-            # A cost overflow closes at the next release-tag checkpoint, so the
-            # wave target stays closable; the orphan cut above bounds the reach
-            # when no tag follows and says so in the warnings.
             if budget_hit and sha in checkpoints and sha in tags:
                 cut = True
         if cut or index == len(ordered) - 1:

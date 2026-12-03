@@ -57,6 +57,26 @@ selective_ports: []
         result = self.run_script("state", expected=2)
         self.assertIn("not an ancestor chain", result.stderr)
 
+    def test_state_names_the_upstream_to_fetch_when_a_pinned_commit_is_missing(self):
+        # A quote keeps YAML from reading an all-digits SHA as an integer.
+        self.write_state("'" + "0" * 40 + "'")
+        result = self.run_script("state", expected=2)
+        self.assertIn("Cannot resolve state target", result.stderr)
+        self.assertIn("Fetch example with its tags first", result.stderr)
+        self.assertIn("git remote add upstream example", result.stderr)
+
+    def test_state_names_the_upstream_for_a_missing_selective_port_commit(self):
+        self.write_state(self.base)
+        path = self.root / "upstream-state.yaml"
+        path.write_text(path.read_text().replace("selective_ports: []", f"""selective_ports:
+  - upstream_sha: '{'1' * 40}'
+    fork_commits: [{self.base}]
+    reason: The upstream commit was never fetched into this checkout.
+"""))
+        result = self.run_script("state", expected=2)
+        self.assertIn("Cannot resolve state selective port", result.stderr)
+        self.assertIn("git remote add upstream example", result.stderr)
+
     def test_scan_reads_default_ledger_and_registry_from_fork_base(self):
         self.write("next.txt", "next\n")
         self.write("internal/agent/old name.go", "// upstream change\n")

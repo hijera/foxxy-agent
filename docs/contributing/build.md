@@ -544,7 +544,17 @@ python scripts/upstream.py status --worktree <fork-worktree>
 commit belongs to the selected fork history. `status` additionally reads the ledger,
 lists unreviewed/open commits in the target range and reports open backlog outside it.
 Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
-commands are read-only and execute no tests.
+commands are read-only and execute no tests. When a pinned upstream commit is not in the
+checkout, the error names the upstream the state pins and the fetch that brings it in
+(`git remote add upstream <url>; git fetch upstream --tags`), rather than leaving a bare
+`Cannot resolve` to decode.
+
+`status --worktree <fork-worktree>` adds the wave section built from the worktree's
+recorded manifest. `--manifest <path>` replaces that file with a manifest of the
+operator's choosing: it is read from the given path independently of `--worktree`,
+which still decides only where the Git commands run. The script validates the manifest's
+shape (the required full-SHA fields) but deliberately does not cross-check it against
+the manifest recorded in the worktree — naming a manifest is the operator's decision.
 
 Each pin's `tag` is held to its `upstream_sha`: a tag that names another commit is a
 broken pin and fails both commands, while a tag this checkout never fetched is reported
@@ -655,7 +665,10 @@ safe release checkpoints. File and line costs use the net range and exclude path
 `upstream-policy.yaml` marks `cost: false`, plus recognized media. Conflict blocks are
 measured by the same normalized three-way merge as `preview`, so requesting that budget
 is more expensive and requires a committed fork base. A single oversized PR is not split
-artificially: it receives `over_budget: true` and a warning. Without these options the
+artificially: it receives `over_budget: true` and a warning. The two readings of a budget
+differ on purpose: a cut is taken once a wave *reaches* the budget (so a wave cut that way
+sits at the budget and stays closable), while `over_budget` flags only a wave that actually
+*exceeds* it, which can only be one that has no other safe checkpoint to split at. Without these options the
 planner retains its commit/tag behavior and does not run merge previews. The plan is a
 scheduling aid only; it does not fetch, apply, record or verify anything.
 

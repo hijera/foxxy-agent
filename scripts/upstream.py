@@ -46,6 +46,20 @@ def resolve(repo: Path, ref: str) -> str:
         raise PortError(f"Cannot resolve {ref!r}. Check the ref and remote; fetch it explicitly first.") from exc
 
 
+def resolve_pinned_upstream(repo: Path, state: dict, ref: str, what: str) -> str:
+    # A pinned upstream commit the checkout never fetched reads as an unknown revision.
+    # Name the upstream the state pins and the fetch that brings it in, so the operator
+    # is not left guessing which remote to add from a generic resolve failure.
+    try:
+        return resolve(repo, ref)
+    except PortError as exc:
+        raise PortError(
+            f"Cannot resolve state {what} {ref[:12]}: the pinned upstream commit is not"
+            f" in this repository. Fetch {state['upstream']} with its tags first, for"
+            f" example: git remote add upstream {state['upstream']}; git fetch upstream --tags"
+        ) from exc
+
+
 def blob(repo: Path, rev: str, path: str) -> str:
     # Paths come from Git or the fixed registry path, never from a shell expression.
     result = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
@@ -115,8 +129,9 @@ def make_wave_cost(repo: Path, fork_ref: str, policy: dict, measure_conflicts: b
             if not (len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit()):
                 continue
             # A rename row names both sides in one field; a path excluded from
-            # cost on either side must not count toward the line budget.
-            if all(review_path(path) for path in numstat_paths(fields[2])):
+            # cost on either side must not count toward the line budget. The
+            # name-status paths settle a field whose own name contains " => ".
+            if all(review_path(path) for path in numstat_paths(fields[2], files)):
                 changed_lines += int(fields[0]) + int(fields[1])
         matched, _ = risks(repo, sorted(files | {fork_path(path) for path in files}), base, target, fork_ref)
         conflicts = None
@@ -319,8 +334,8 @@ def state_report(repo: Path, args) -> dict:
     fork_ref = getattr(args, "fork_base", None)
     fork_head = resolve(repo, fork_ref or "HEAD")
     state = state_for(repo, args, fork_head if fork_ref else None, required=True)
-    base = resolve(repo, state["checkpoint"]["upstream_sha"])
-    target = resolve(repo, state["target"]["upstream_sha"])
+    base = resolve_pinned_upstream(repo, state, state["checkpoint"]["upstream_sha"], "checkpoint")
+    target = resolve_pinned_upstream(repo, state, state["target"]["upstream_sha"], "target")
     if base != state["checkpoint"]["upstream_sha"] or target != state["target"]["upstream_sha"]:
         raise PortError("State refs must name the pinned full upstream commits")
     try:
@@ -335,7 +350,7 @@ def state_report(repo: Path, args) -> dict:
                         f" is not in the selected fork history ({fork_head[:12]});"
                         " pick the --fork-base it belongs to.") from exc
     for entry in state.get("selective_ports", []):
-        resolve(repo, entry["upstream_sha"])
+        resolve_pinned_upstream(repo, state, entry["upstream_sha"], "selective port")
         for commit in entry["fork_commits"]:
             resolve(repo, commit)
             try:

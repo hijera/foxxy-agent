@@ -198,6 +198,23 @@ rules:
         self.assertEqual(numstat_paths("docs/{ => assets}/img.png"),
                          ["docs/img.png", "docs/assets/img.png"])
 
+    def test_numstat_paths_keeps_a_literal_arrow_name_whole(self):
+        # A committed file name may itself carry " => ". The unambiguous
+        # name-status listing of the same delta settles the reading: a rename
+        # is trusted only when both of its sides are known paths, and a field
+        # equal to one whole known path is never split.
+        literal = "notes/a => b.txt"
+        self.assertEqual(numstat_paths(literal, {literal, "keep.txt"}), [literal])
+        self.assertEqual(numstat_paths("old.txt => new.txt", {"old.txt", "new.txt"}),
+                         ["old.txt", "new.txt"])
+        self.assertEqual(numstat_paths("dir/{a => b}/file.go",
+                                       {"dir/a/file.go", "dir/b/file.go"}),
+                         ["dir/a/file.go", "dir/b/file.go"])
+        # A rename whose split sides are not both in the delta is a literal
+        # name; without `known` the heuristic alone decides, as before.
+        self.assertEqual(numstat_paths(literal, {"keep.txt"}), [literal])
+        self.assertEqual(numstat_paths(literal), ["notes/a", "b.txt"])
+
     def test_wave_cost_excludes_a_renamed_generated_path(self):
         self.write("upstream-policy.yaml", """version: 1
 rules:
