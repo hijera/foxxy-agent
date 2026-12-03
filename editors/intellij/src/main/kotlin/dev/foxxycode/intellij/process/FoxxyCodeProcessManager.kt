@@ -57,7 +57,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         get() = handler?.let { !it.isProcessTerminated } ?: false
 
     /** Ensures the server is running and ready, then invokes [onReady]/[onError] on the EDT. */
-    fun ensureStarted(onReady: (String) -> Unit, onError: (String) -> Unit) {
+    fun ensureStarted(
+        onReady: (String) -> Unit,
+        onError: (String) -> Unit,
+        onBackendKind: ((BackendKind) -> Unit)? = null,
+    ) {
         val ticket = launchGate.ticket()
         if (!launchGate.isCurrent(ticket) || project.isDisposed) return
         val url = baseUrl
@@ -65,10 +69,10 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             onReady(url)
             return
         }
-        ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message("process.task.starting"), false) {
+        ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message(backendKind.messageKey("process.task.starting")), false) {
             override fun run(indicator: ProgressIndicator) {
                 try {
-                    val ready = startAndWait(indicator, ticket)
+                    val ready = startAndWait(indicator, ticket, onBackendKind)
                     ApplicationManager.getApplication().invokeLater {
                         if (launchGate.isCurrent(ticket) && !project.isDisposed) onReady(ready)
                     }
@@ -85,14 +89,22 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         })
     }
 
-    fun restart(onReady: (String) -> Unit, onError: (String) -> Unit) {
+    fun restart(
+        onReady: (String) -> Unit,
+        onError: (String) -> Unit,
+        onBackendKind: ((BackendKind) -> Unit)? = null,
+    ) {
         // Cancel the previous launch; the readiness task waits for its process to release the port.
         stop()
-        ensureStarted(onReady, onError)
+        ensureStarted(onReady, onError, onBackendKind)
     }
 
     @Synchronized
-    private fun startAndWait(indicator: ProgressIndicator, ticket: Any): String {
+    private fun startAndWait(
+        indicator: ProgressIndicator,
+        ticket: Any,
+        onBackendKind: ((BackendKind) -> Unit)?,
+    ): String {
         launchGate.run(ticket) { indicator.checkCanceled() }
         baseUrl?.let { if (isRunning) return it }
         val started = System.nanoTime()
@@ -111,6 +123,12 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
             ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
         backendKind = FoxxyCodeBinaryResolver.detect(binary)
+        indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.task.starting"))
+        onBackendKind?.let { callback ->
+            ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) callback(backendKind)
+            }
+        }
         if (backendKind == BackendKind.CODDY) {
             try {
                 FoxxyCodeHookService.getInstance(project).start(coddyHome(settings.foxxycodeHome))
@@ -157,7 +175,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         cmd.withEnvironment(proxy.env)
         cmd.withWorkDirectory(project.basePath ?: System.getProperty("user.home"))
 
-        indicator.text = FoxxyCodeBundle.message("process.indicator.launching", host, port.toString())
+        indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.indicator.launching"), host, port.toString())
         stage("process_launch_start")
         recentOutput.clear()
         // The backend is a long-running server that prints almost nothing after startup. The

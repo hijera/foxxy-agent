@@ -8,6 +8,8 @@ enum class BackendKind(val apiPrefix: String) {
 
     val hasNativeIdeApi: Boolean get() = this == FOXXYCODE
 
+    fun messageKey(base: String): String = if (this == CODDY) "${base}Coddy" else base
+
     companion object {
         /**
          * `-v` prints only a number in both projects, so the command's own help is the reliable

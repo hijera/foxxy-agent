@@ -160,8 +160,9 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
     }
 
     private fun start() {
-        showStatusMessage("process.status.starting")
-        FoxxyCodeProcessManager.getInstance(project).ensureStarted(
+        val process = FoxxyCodeProcessManager.getInstance(project)
+        showStatusMessage(process.backendKind.messageKey("process.status.starting"))
+        process.ensureStarted(
             onReady = { url ->
                 loadUrl(url)
                 if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
@@ -172,7 +173,8 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                     FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
                 }
             },
-            onError = { msg -> showError(msg) }
+            onError = { msg -> showError(msg) },
+            onBackendKind = { kind -> showStatusMessage(kind.messageKey("process.status.starting")) },
         )
     }
 
@@ -722,8 +724,9 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 e.presentation.description = FoxxyCodeBundle.message("toolbar.action.restart.desc")
             }
             override fun actionPerformed(e: AnActionEvent) {
-                showStatusMessage("process.status.restarting")
-                FoxxyCodeProcessManager.getInstance(project).restart(
+                val process = FoxxyCodeProcessManager.getInstance(project)
+                showStatusMessage(process.backendKind.messageKey("process.status.restarting"))
+                process.restart(
                     onReady = { url ->
                         loadUrl(url)
                         if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
@@ -734,7 +737,8 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                             FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
                         }
                     },
-                    onError = { msg -> showError(msg) }
+                    onError = { msg -> showError(msg) },
+                    onBackendKind = { kind -> showStatusMessage(kind.messageKey("process.status.restarting")) },
                 )
             }
         })

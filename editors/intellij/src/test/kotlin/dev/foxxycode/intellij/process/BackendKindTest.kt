@@ -16,4 +16,12 @@ class BackendKindTest {
         assertEquals(BackendKind.FOXXYCODE, BackendKind.detect("Usage:\n  foxxycode http [flags]\n"))
         assertEquals(BackendKind.FOXXYCODE, BackendKind.detect("Compatible with coddy-agent\n"))
     }
+
+    @Test
+    fun `startup message keys name the actual backend`() {
+        assertEquals("process.status.startingCoddy", BackendKind.CODDY.messageKey("process.status.starting"))
+        assertEquals("process.status.restartingCoddy", BackendKind.CODDY.messageKey("process.status.restarting"))
+        assertEquals("process.status.starting", BackendKind.FOXXYCODE.messageKey("process.status.starting"))
+        assertEquals("process.status.restarting", BackendKind.FOXXYCODE.messageKey("process.status.restarting"))
+    }
 }

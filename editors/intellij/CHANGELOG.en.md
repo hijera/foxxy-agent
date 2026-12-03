@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-03
 
+**Coddy startup labels.** With Coddy selected, the panel and background indicator say “Starting Coddy” and “Restarting Coddy” instead of FoxxyCode. The compatibility frontend still loads at startup through `--add-extension`, including older IDE versions.
+
 **Wrapped Coddy hint in Settings.** The alternative-binary description under Settings | Tools | FoxxyCode wraps at word boundaries and follows the window width instead of being clipped to one line.
 
 **Tool execution through the IDE.** `write`/`edit`/`apply_patch` calls are applied through the editor document, undo and native diff. IntelliJ also executes `read`, `plan_write`, `mkdir`, `rm`, `mv`, `touch` and terminal commands through the IDE. Unsaved or diverged buffers are never overwritten, and non-UTF-8 files stay with the agent's own tools.
