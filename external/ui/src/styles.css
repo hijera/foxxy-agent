@@ -15193,7 +15193,7 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
   grid-template-areas: "title search actions";
   column-gap: 32px;
   align-items: center;
-  padding: 14px calc(var(--docs-inline) + var(--docs-scrollbar, 0px)) 12px var(--docs-inline);
+  padding: 14px var(--docs-inline) 12px;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--text) 6%, var(--foxxycode-blend-base));
 }
@@ -15289,7 +15289,7 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
   overflow: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  padding: 0 var(--docs-inline);
+  padding: 0 max(0px, calc(var(--docs-inline) - var(--docs-scrollbar, 0px))) 0 var(--docs-inline);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
 }
@@ -15926,7 +15926,7 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
       "title actions"
       "search search";
     row-gap: 10px;
-    padding: 12px calc(var(--docs-inline) + var(--docs-scrollbar, 0px)) 10px var(--docs-inline);
+    padding: 12px var(--docs-inline) 10px;
   }
   .docs-header-search {
     max-width: none;

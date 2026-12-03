@@ -43,6 +43,17 @@ Selective and out-of-order ports do **not** move the full-sync checkpoint. An up
 revision named as the comparison base of such a port is not itself a synchronization
 checkpoint.
 
+## Port in progress
+
+The complete `1.2.88..1.2.89` range is implemented on branch
+`codex/upstream-1-2-89`, based on PR #179 and current `main`. The worktree is
+`build/upstream-1.2.88`; the scope and checks are in
+`docs/plans/upstream-1.2.89-port.md`. There is no implementation commit yet, so
+the checkpoint above remains `1.2.88` and `ports.yaml` intentionally has no
+entries for this range. After committing, record all ten upstream commits (eight
+adapted constituent changes and two redundant integration merges) and move the
+checkpoint to `8fd087c88f2c7c645a4db5b291dc42afb3cb08e7`.
+
 ## Selective ports after the last full sync
 
 ### Mode restoration when switching sessions — partially ported 2026-11-24, PR #169

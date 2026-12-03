@@ -147,6 +147,10 @@ round-trips through the footer Save because the whole config doc is PUT back.
   language.
 - **Bootstrap precedence:** **`?lang=`** > config **`ui.locale`** >
   **`foxxycode_ui_lang`** cookie > **`navigator.language`**.
+- **Documentation language:** the reader asks for pages in the active locale
+  (**`lang=`** on **`/foxxycode/docs*`**) and every turn names it in
+  **`metadata.lang`**, so the agent reads and attaches FoxxyCode's documentation
+  in it too ([Built-in documentation](../features/built-in-docs.md#languages)).
 - **i18n engine:** **`external/ui/src/ui/i18n/`**. **`locales.ts`** is the single
   registry (dictionary, label key, id); **`i18n.ts`** resolves keys against it and
   falls back to the default locale, then to the key itself.

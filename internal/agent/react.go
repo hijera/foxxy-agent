@@ -2416,7 +2416,9 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	env.PermissionMode = effectivePermMode(a.state, a.cfg)
 	env.Confined = false
 	env.ReadPathAllowed = nil
+	env.Lang = ""
 	if st := sessionStatePtr(a.state); st != nil {
+		env.Lang = st.GetTurnLang()
 		if r := st.GetTurnRestriction(); r != nil {
 			env.Confined = r.ConfineToWorkspace
 			if env.Confined {
