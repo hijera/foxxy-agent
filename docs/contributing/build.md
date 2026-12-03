@@ -843,6 +843,10 @@ test. `timeout_seconds` bounds execution. Commands are argv arrays and run direc
 without a shell. `failed`, `no_tests`, `unavailable` and `timeout` never count as passes.
 An empty guard list keeps the registry-derived defaults.
 
+For `verify-wave`, relative `--output` and `--baseline-report` paths resolve inside
+the inspected worktree. Relative `--verification` paths in `close-wave` use the same
+worktree.
+
 To distinguish a regression from an existing failure, run the same level on the prepared
 fork base before editing and keep its JSON, then compare it after the port:
 

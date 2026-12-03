@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from test_upstream import GitRepoCase, SCRIPT
+import upstream
 
 
 class CampaignTests(GitRepoCase):
@@ -15,14 +18,14 @@ class CampaignTests(GitRepoCase):
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
 
-    def state_and_ledger(self, target):
+    def state_and_ledger(self, target, fork_commit=None):
         self.write("ports.yaml", "version: 1\nupstream: example\nports: []\n")
         self.write("upstream-state.yaml", f"""version: 1
 upstream: example
 checkpoint:
   upstream_sha: {self.base}
   tag: v-base
-  fork_commit: {target}
+  fork_commit: {fork_commit or target}
 target:
   upstream_sha: {target}
   tag: v-target
@@ -103,6 +106,88 @@ selective_ports: []
         complete = json.loads(self.at(wave, "status", "--format", "json").stdout)
         self.assertTrue(complete["complete"])
         self.assertEqual(complete["unreviewed_or_open"], 0)
+
+    def test_campaign_executes_guards_and_closes_with_generated_evidence(self):
+        guarded_path = "internal/agent/old name.go"
+        fork_behavior = (self.root / guarded_path).read_text(encoding="utf-8")
+        self.git("tag", "v-base")
+        self.write("source.txt", "upstream feature\n")
+        self.commit("upstream feature (#123)")
+        feature = self.git("rev-parse", "HEAD").strip()
+        self.write(guarded_path, "// upstream behavior\n")
+        self.commit("upstream changes guarded behavior")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.git("checkout", "-qb", "fork", self.base)
+        self.state_and_ledger(target, fork_commit=self.base)
+        guard = ("from pathlib import Path; "
+                 f"assert Path('old name.go').read_text(encoding='utf-8') == {fork_behavior!r}; "
+                 "print('fork behavior verified')")
+        self.write("upstream-guards.yaml", json.dumps({"version": 1, "guards": [{
+            "id": "keep-budget", "commands": [{"command": [sys.executable, "-c", guard],
+                                              "cwd": "internal/agent", "reason": "Check fork behavior"}],
+        }]}))
+        self.commit("configure the fork campaign")
+
+        state = json.loads(self.run_script("state", "--format", "json").stdout)
+        self.assertEqual((state["base"], state["target"]), (self.base, target))
+        plan = json.loads(self.run_script("wave", "--from", state["base"], "--to", state["target"],
+                                          "--max-files", "2", "--format", "json").stdout)
+        self.assertEqual(len(plan["waves"]), 1)
+        self.assertEqual(plan["waves"][0]["shas"], [feature, target])
+        self.assertEqual(plan["waves"][0]["pull_requests"][0]["number"], 123)
+        wave, _, _ = self.prepare_wave(plan["waves"][0]["to"], name="full-campaign")
+        resumed = json.loads(self.at(wave, "resume", "--format", "json").stdout)
+        self.assertEqual(resumed["pending_commits"], [feature, target])
+
+        applied = json.loads(self.at(wave, "apply", "--from", resumed["base"], "--to", resumed["target"],
+                                     "--format", "json").stdout)
+        self.assertEqual([item["path"] for item in applied["applied"]], ["source.txt"])
+        self.assertEqual([(item["path"], item["reason"]) for item in applied["skipped"]],
+                         [(guarded_path, "divergence")])
+        self.assertEqual((wave / guarded_path).read_text(encoding="utf-8"), fork_behavior)
+        upstream.git(wave, "add", "source.txt")
+        upstream.git(wave, "commit", "-qm", "port the feature and preserve fork behavior")
+        head = upstream.git(wave, "rev-parse", "HEAD").strip()
+        equivalent = json.loads(self.at(wave, "equivalence", "--commit", feature, "--format", "json").stdout)
+        self.assertEqual(equivalent["recommendation"], "identical_upstream")
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        self.fill_draft(wave, head)
+
+        def verify(output, fail_lint=False):
+            def run(command, **kwargs):
+                # The fixture has no Go build. Run its configured guard unchanged.
+                if command[0] in {"go", "make"}:
+                    status = int(fail_lint and command == ["make", "lint"])
+                    command = [sys.executable, "-c", f"raise SystemExit({status})"]
+                return subprocess.run(command, **kwargs)
+
+            argv = [str(SCRIPT), "--repo", str(wave), "verify-wave", "--level", "full", "--run",
+                    "--format", "json", "--output", output]
+            with patch.object(sys, "argv", argv), patch("upstream_verify.subprocess", SimpleNamespace(run=run)):
+                self.assertEqual(upstream.main(), int(fail_lint))
+            return json.loads((wave / output).read_text(encoding="utf-8"))
+
+        failed = verify("failed.json", fail_lint=True)
+        self.assertEqual(failed["result"], "failed")
+        self.assertEqual([item["command"] for item in failed["commands"] if item["status"] == "failed"],
+                         [["make", "lint"]])
+        rejected = self.at(wave, "close-wave", "--decisions", "reviewed.json", "--verification", "failed.json",
+                           expected=2)
+        self.assertIn("requires a passed full verify-wave report", rejected.stderr)
+        still_open = json.loads(self.at(wave, "status", "--format", "json").stdout)
+        self.assertEqual(still_open["unreviewed_or_open"], 2)
+
+        verified = verify("verification.json")
+        self.assertEqual(verified["result"], "passed")
+        self.assertEqual(verified["fork_head"], head)
+        self.assertTrue(verified["tracked_tree_verified"])
+        self.assertIn("fork behavior verified", [item["output"].strip() for item in verified["commands"]])
+        closed = json.loads(self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                                    "--verification", "verification.json", "--format", "json").stdout)
+        self.assertEqual(closed["changed"], 2)
+        self.assertEqual(closed["checkpoint"]["upstream_sha"], target)
+        self.assertTrue(json.loads(self.at(wave, "status", "--format", "json").stdout)["complete"])
 
     def test_status_markdown_reports_the_prepared_wave(self):
         self.write("source.txt", "upstream\n")

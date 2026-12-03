@@ -554,7 +554,8 @@ def main() -> int:
     try:
         repo = Path(git(args.repo.resolve(), "rev-parse", "--show-toplevel").strip()).resolve()
         if getattr(args, "output", None):
-            args.output = bundle_path(repo, args.output.absolute(), git, "Report")
+            output = args.output if args.command == "verify-wave" else args.output.absolute()
+            args.output = bundle_path(repo, output, git, "Report")
         if args.command == "state":
             report = state_report(repo, args)
         elif args.command == "status":

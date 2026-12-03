@@ -47,6 +47,21 @@ class WaveVerificationTests(GitRepoCase):
         for expected in (["make", "test"], ["make", "lint"], ["make", "docs-check"]):
             self.assertIn(expected, commands)
 
+    def test_wave_report_output_is_relative_to_the_worktree_and_exclusive(self):
+        wave = self.prepared_wave()
+        args = ("verify-wave", "--level", "guards", "--format", "json", "--output", "plan.json")
+        # The CLI starts in the parent checkout, while --repo selects the worktree.
+        result = subprocess.run([sys.executable, str(SCRIPT.resolve()), "--repo", str(wave), *args],
+                                cwd=self.root, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        destination = wave / "plan.json"
+        original = destination.read_bytes()
+        self.assertFalse((self.root / "plan.json").exists())
+        self.assertEqual(json.loads(original)["result"], "planned")
+        refused = self.at(wave, *args, expected=2)
+        self.assertIn("Report already exists", refused.stderr)
+        self.assertEqual(destination.read_bytes(), original)
+
     def test_full_run_requires_clean_tracked_tree_before_and_after_commands(self):
         wave = self.prepared_wave().resolve()
         tracked = wave / "internal" / "agent" / "old name.go"
