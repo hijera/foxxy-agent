@@ -1,0 +1,93 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({ documents: new Map<string, any>(), applied: [] as any[] }));
+vi.mock("vscode", () => {
+  class Position { constructor(readonly line: number, readonly character: number) {} }
+  class Range { constructor(readonly start: any, readonly end: any) {} }
+  class WorkspaceEdit {
+    readonly operations: any[] = [];
+    createFile(uri: any) { this.operations.push({ kind: "create", uri }); }
+    insert(uri: any, _position: any, text: string) { this.operations.push({ kind: "insert", uri, text }); }
+    replace(uri: any, _range: any, text: string) { this.operations.push({ kind: "replace", uri, text }); }
+  }
+  return {
+    Uri: { file: (value: string) => ({ fsPath: value, scheme: "file" }) },
+    Position,
+    Range,
+    WorkspaceEdit,
+    workspace: {
+      openTextDocument: async (uri: any) => state.documents.get(uri.fsPath),
+      applyEdit: async (edit: any) => { state.applied.push(edit); return true; },
+      fs: { createDirectory: async () => undefined },
+    },
+  };
+});
+
+import { CoddyToolExecutor } from "../src/hooks/toolExecutor";
+
+let root: string;
+let executor: CoddyToolExecutor;
+beforeEach(() => {
+  root = mkdtempSync(path.join(tmpdir(), "foxxycode-vscode-exec-"));
+  state.documents.clear();
+  state.applied.length = 0;
+  executor = new CoddyToolExecutor(root, () => true);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function document(file: string, text: string, dirty = false) {
+  const doc = { getText: () => text, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
+  state.documents.set(file, doc);
+  return doc;
+}
+function payload(tool: string, input: Record<string, unknown>) {
+  return { hook_event_name: "ToolExecute", tool_name: tool, tool_input: input, cwd: root };
+}
+
+describe("CoddyToolExecutor", () => {
+  it("applies an edit through the editor document and saves it", async () => {
+    const file = path.join(root, "a.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const doc = document(file, "one\ntwo\n");
+    const answer = await executor.execute(payload("edit", { path: file, oldString: "two", newString: "2" })) as any;
+    expect(answer.hookSpecificOutput.handled).toBe(true);
+    expect(state.applied[0].operations[0]).toMatchObject({ kind: "replace", text: "one\n2\n" });
+    expect(doc.save).toHaveBeenCalledOnce();
+  });
+
+  it("creates a new file through a workspace edit", async () => {
+    const file = path.join(root, "new.txt");
+    const answer = await executor.execute(payload("write", { path: file, content: "created\n" })) as any;
+    expect(answer.hookSpecificOutput.handled).toBe(true);
+    expect(state.applied[0].operations).toEqual([
+      expect.objectContaining({ kind: "create" }),
+      expect.objectContaining({ kind: "insert", text: "created\n" }),
+    ]);
+  });
+
+  it("refuses to overwrite unsaved changes", async () => {
+    const file = path.join(root, "dirty.txt");
+    writeFileSync(file, "disk\n");
+    document(file, "unsaved\n", true);
+    const answer = await executor.execute(payload("write", { path: file, content: "agent\n" })) as any;
+    expect(answer.hookSpecificOutput.toolError).toContain("unsaved changes");
+    expect(state.applied).toHaveLength(0);
+  });
+
+  it("declines files outside the workspace, subagents and disabled execution", async () => {
+    expect(await executor.execute(payload("write", { path: "../outside.txt", content: "x" }))).toEqual({});
+    expect(await executor.execute({ ...payload("write", { path: "a.txt", content: "x" }), subagent: { depth: 1 } })).toEqual({});
+    executor = new CoddyToolExecutor(root, () => false);
+    expect(await executor.execute(payload("write", { path: "a.txt", content: "x" }))).toEqual({});
+  });
+
+  it("declines non-UTF-8 files for the agent's own encoding-aware tool", async () => {
+    const file = path.join(root, "legacy.txt");
+    writeFileSync(file, Buffer.from([0xff, 0xfe, 0x41, 0x00]));
+    document(file, "A");
+    expect(await executor.execute(payload("write", { path: file, content: "x" }))).toEqual({});
+  });
+});

@@ -1,0 +1,60 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { installHooks, removeHooks } from "../src/hooks/definitionInstaller";
+
+const dirs: string[] = [];
+function home(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "foxxycode-vscode-hooks-"));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const options = (id: string) => ({
+  id,
+  executable: "/code/electron",
+  script: "/extension/out/hooks/hookProcess.js",
+  url: `http://127.0.0.1:1/${id}`,
+  token: `token-${id}`,
+  isAlive: async () => true,
+});
+
+describe("Coddy hook definitions", () => {
+  it("preserves user hooks and is idempotent", async () => {
+    const dir = home();
+    writeFileSync(path.join(dir, "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "mine" }] }] }, other: true }));
+    await installHooks(dir, options("one"));
+    await installHooks(dir, options("one"));
+    const root = JSON.parse(readFileSync(path.join(dir, "hooks.json"), "utf8"));
+    expect(root.other).toBe(true);
+    expect(root.hooks.PreToolUse).toHaveLength(1);
+    expect(root.hooks.ToolExecute).toHaveLength(1);
+    expect(root.hooks.ToolExecute[0].matcher).toBe("write|edit|apply_patch");
+    expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("/extension/out/hooks/hookProcess.js"))).toBe(true);
+    expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("ELECTRON_RUN_AS_NODE"))).toBe(true);
+  });
+
+  it("removes only this IDE instance", async () => {
+    const dir = home();
+    await installHooks(dir, options("one"));
+    await installHooks(dir, options("two"));
+    await removeHooks(dir, "one");
+    const text = readFileSync(path.join(dir, "hooks.json"), "utf8");
+    expect(text).not.toContain("one");
+    expect(text).toContain("token-two");
+    await removeHooks(dir, "two");
+    expect(readFileSync(path.join(dir, "hooks.json"), "utf8")).not.toContain("ToolExecute");
+  });
+
+  it("leaves malformed user JSON untouched", async () => {
+    const dir = home();
+    const file = path.join(dir, "hooks.json");
+    writeFileSync(file, "{broken");
+    await expect(installHooks(dir, options("one"))).rejects.toThrow();
+    expect(readFileSync(file, "utf8")).toBe("{broken");
+  });
+});

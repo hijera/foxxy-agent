@@ -11,6 +11,13 @@ foxxycode SPA, so nothing is re-implemented natively.
 The `foxxycode` binary is **built from source and bundled with the plugin** — no download step. The Go
 source is the **repo root** (this plugin lives at `editors/intellij/`); there is no nested copy.
 
+**Coddy alternative.** Select a full **Coddy 1.4.60+** executable under **Settings | Tools |
+FoxxyCode | Binary path**. The plugin starts `coddy serve`, executes file operations through its
+synchronous `ToolExecute` hook and supplies open-buffer context through `FirstPrompt`. It also
+bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF polyfills and legacy CSS,
+and installs it through `serve --add-extension`. Older Coddy builds without that flag still run,
+but do not receive the compatibility frontend.
+
 In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
 
 
@@ -93,6 +100,7 @@ The build runs these foxxycode-related Gradle tasks:
 - `foxxycodeNpmInstall` — `npm install` in `external/ui`.
 - `foxxycodeUiBuild` — `npm run build:go` (vite build + Chromium 104 compat check + sync to `go:embed`).
 - `foxxycodeGoBuild_<os>_<arch>` — `GOOS/GOARCH go build -tags "http ui scheduler memory"` per target.
+- `coddyFrontendExtension` — the `coddy-ui/foxxycode-intellij.zip` compatibility package for Coddy.
 
 Binaries are placed under `<plugin>/foxxycode-bin/<os>-<arch>/foxxycode[.exe]` inside the plugin distribution
 and resolved at runtime by `FoxxyCodeBinaryResolver` for the running IDE's platform. Without

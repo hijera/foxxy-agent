@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProcessManager } from "../src/process/processManager";
+import { BackendKind } from "../src/process/backendKind";
 import type { FoxxyCodeSettings } from "../src/settings";
 
 const stubs = vi.hoisted(() => ({ spawn: vi.fn(), httpGet: vi.fn(), pickPort: vi.fn() }));
@@ -32,7 +33,7 @@ beforeEach(() => {
   stubs.spawn.mockImplementation(() => { const child = new Backend(); backends.push(child); return child; });
   stubs.pickPort.mockImplementation(async () => 41000 + backends.length);
   stubs.httpGet.mockResolvedValue(ready);
-  manager = new ProcessManager({ extensionPath: "/extension", workspaceRoot: "/workspace", settings: { binaryPath: "", host: "127.0.0.1", port: 0, home: "", extraArgs: "", planNoSelfRun: true } as FoxxyCodeSettings });
+  manager = new ProcessManager({ extensionPath: "/extension", workspaceRoot: "/workspace", settings: { binaryPath: "", host: "127.0.0.1", port: 0, home: "", extraArgs: "", planNoSelfRun: true } as FoxxyCodeSettings, detectBackend: async () => BackendKind.FOXXYCODE });
 });
 afterEach(() => manager.dispose());
 
@@ -56,7 +57,7 @@ describe("backend launch ownership", () => {
     await vi.waitFor(() => expect(backends).toHaveLength(2));
     backends[0].exit();
     readiness.resolve(ready);
-    await expect(replacement).resolves.toEqual({ baseUrl: "http://127.0.0.1:41001/" });
+    await expect(replacement).resolves.toEqual({ baseUrl: "http://127.0.0.1:41001/", kind: BackendKind.FOXXYCODE });
     expect(manager.isRunning).toBe(true);
   });
 
@@ -75,7 +76,7 @@ describe("backend launch ownership", () => {
     await cancelled;
     expect(manager.baseUrl).toBeNull();
     newReady.resolve(ready);
-    await expect(replacement).resolves.toEqual({ baseUrl: "http://127.0.0.1:41001/" });
+    await expect(replacement).resolves.toEqual({ baseUrl: "http://127.0.0.1:41001/", kind: BackendKind.FOXXYCODE });
     expect(manager.isRunning).toBe(true);
   });
 
@@ -120,5 +121,22 @@ describe("backend launch ownership", () => {
     readiness.resolve(ready);
     expect(await first).toEqual(await second);
     expect(stubs.spawn).toHaveBeenCalledOnce();
+  });
+
+  it("launches Coddy through serve without FoxxyCode-only flags", async () => {
+    manager = new ProcessManager({
+      extensionPath: "/extension",
+      workspaceRoot: "/workspace",
+      settings: { binaryPath: "", host: "127.0.0.1", port: 0, home: "", extraArgs: "", planNoSelfRun: true } as FoxxyCodeSettings,
+      detectBackend: async () => BackendKind.CODDY,
+    });
+    const result = await manager.start();
+    expect(result.kind).toBe(BackendKind.CODDY);
+    expect(stubs.spawn).toHaveBeenCalledOnce();
+    const [binary, args, options] = stubs.spawn.mock.calls[0];
+    expect(binary).toBe("/fake/foxxycode");
+    expect(args[0]).toBe("serve");
+    expect(args.join(" ")).not.toContain("plan-no-self-run");
+    expect(options.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 });

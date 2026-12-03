@@ -5,6 +5,7 @@ import { resolveExisting } from "../binary/binaryResolver";
 import { FoxxyCodeSettings } from "../settings";
 import { t } from "../i18n/bundle";
 import { ProxyEnv, withProxyEnv } from "./proxyEnv";
+import { BackendKind, detectBinaryBackend } from "./backendKind";
 
 export interface ProcessManagerOptions {
   extensionPath: string;
@@ -17,10 +18,13 @@ export interface ProcessManagerOptions {
   log?: (line: string) => void;
   /** Called once host/port are known, before readiness polling begins. */
   onLaunching?: (host: string, port: number) => void;
+  /** Test seam; production identifies the binary from its own help output. */
+  detectBackend?: (binary: string) => Promise<BackendKind>;
 }
 
 export interface StartResult {
   baseUrl: string;
+  kind: BackendKind;
 }
 
 /** A newer start or an explicit stop superseded this launch. */
@@ -31,11 +35,12 @@ export class StartCancelledError extends Error {
   }
 }
 
-/** Owns the per-workspace `foxxycode http` subprocess: launch, readiness polling,
- *  restart, shutdown. Mirrors `editors/intellij/.../process/FoxxyCodeProcessManager.kt`. */
+/** Owns the per-workspace `foxxycode http` or `coddy serve` subprocess: launch,
+ *  readiness polling, restart, shutdown. Mirrors the IntelliJ process manager. */
 export class ProcessManager {
   private child: ChildProcess | null = null;
   private _baseUrl: string | null = null;
+  private _backendKind = BackendKind.FOXXYCODE;
   private starting: Promise<StartResult> | null = null;
   private launchGeneration = 0;
   private cancelStart: (() => void) | null = null;
@@ -55,9 +60,13 @@ export class ProcessManager {
     return this.child !== null && !this.child.killed;
   }
 
+  get backendKind(): BackendKind {
+    return this._backendKind;
+  }
+
   /** Resolves once the server is ready; concurrent callers share the same in-flight start. */
   async start(): Promise<StartResult> {
-    if (this.isRunning && this._baseUrl) return { baseUrl: this._baseUrl };
+    if (this.isRunning && this._baseUrl) return { baseUrl: this._baseUrl, kind: this._backendKind };
     if (this.starting) return this.starting;
     this.stopInternal();
     const generation = this.launchGeneration;
@@ -83,6 +92,9 @@ export class ProcessManager {
     const { settings, extensionPath, workspaceRoot, log } = this.opts;
     const binary = resolveExisting(extensionPath, settings.binaryPath);
     if (!binary) throw new Error(t("process.error.binaryNotFound"));
+    const kind = await (this.opts.detectBackend ?? detectBinaryBackend)(binary);
+    this.assertCurrentLaunch(generation);
+    this._backendKind = kind;
 
     const port = await pickFreePort(settings.port);
     this.assertCurrentLaunch(generation);
@@ -103,11 +115,13 @@ export class ProcessManager {
     log?.(`[foxxycode] launching ${host}:${port}`);
     this.opts.onLaunching?.(host, port);
 
-    const args = ["http", "-H", host, "-P", String(port)];
+    const args = [kind === BackendKind.CODDY ? "serve" : "http", "-H", host, "-P", String(port)];
     if (workspaceRoot) args.push("--cwd", workspaceRoot);
     if (settings.home && settings.home.trim() !== "") args.push("--home", settings.home.trim());
-    // Panels default to guarded planning: the model may not leave plan mode itself.
-    args.push(`--plan-no-self-run=${settings.planNoSelfRun ? "true" : "false"}`);
+    // Coddy serve has no plan-no-self-run flag; FoxxyCode panels default to guarded planning.
+    if (kind === BackendKind.FOXXYCODE) {
+      args.push(`--plan-no-self-run=${settings.planNoSelfRun ? "true" : "false"}`);
+    }
     if (settings.extraArgs && settings.extraArgs.trim() !== "") {
       args.push(...splitArgs(settings.extraArgs));
     }
@@ -159,7 +173,7 @@ export class ProcessManager {
         .then(() => {
           this.assertLiveChild(child, generation);
           this._baseUrl = baseUrl;
-          resolve({ baseUrl });
+          resolve({ baseUrl, kind });
         })
         .catch((e: Error) => {
           if (this.child === child) {

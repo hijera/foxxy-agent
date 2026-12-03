@@ -92,4 +92,17 @@ describe("validateBinary", () => {
     );
     expect(r).toEqual({ ok: true, version: "1.2.3", message: "binary.ok.fullBuild|1.2.3" });
   });
+
+  it("accepts Coddy and validates its serve command", async () => {
+    const calls: string[] = [];
+    const run: Run = async (_cmd, args) => {
+      calls.push(args.join(" "));
+      if (args[0] === "-v") return { stdout: "1.4.60\n" };
+      if (args[0] === "http") return { stdout: "Usage:\n  coddy serve [flags]\n" };
+      return { stdout: "Usage of serve (runs every subsystem enabled in config.yaml):\n" };
+    };
+    const r = await validateBinary(existing, run, t);
+    expect(r).toEqual({ ok: true, version: "1.4.60", message: "binary.ok.fullBuildCoddy|1.4.60" });
+    expect(calls).toContain("serve --help");
+  });
 });

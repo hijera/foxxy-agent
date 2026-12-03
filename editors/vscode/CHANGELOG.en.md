@@ -10,6 +10,10 @@
 
 ## Unreleased — 2026-12-03
 
+**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown; unsaved buffers, non-UTF-8 files, subagents and other workspaces are not intercepted. `foxxycode.ideToolExecution` controls the behavior.
+
+**External execution and IDE context.** The `ToolExecute` event lets a synchronous hook execute a tool after the permission gate and return `toolResult` or `toolError`. `FirstPrompt` adds context to only the first turn. `Question` and `TurnEnd` support notifications about questions and completion; IntelliJ received the pre-send open-buffer snapshot first.
+
 **Upstream synchronization.** Maintainers can plan synchronization in batches, preview and apply clean changes, and resume a batch from its saved state. Closing a batch requires a decision for every upstream commit and a full verification report for the current fork commit.
 
 ## 0.3.64 — 2026-12-01

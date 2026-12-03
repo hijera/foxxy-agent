@@ -121,6 +121,11 @@ object FoxxyCodeBinaryResolver {
     fun detect(binary: File): BackendKind =
         BackendKind.detect(runCapture(binary, listOf("http", "--help")).orEmpty())
 
+    /** Coddy 1.4.60 added startup packages for embeddings such as this plugin. */
+    @RequiresBackgroundThread
+    fun supportsFrontendExtensions(binary: File): Boolean =
+        runCapture(binary, listOf("serve", "--help"))?.contains("--add-extension") == true
+
     /**
      * Confirms the binary runs and is a full-feature build that supports `foxxycode http`.
      * A lean build prints "http support is not built in" (see cmd/foxxycode/http_stub.go).
@@ -135,7 +140,8 @@ object FoxxyCodeBinaryResolver {
 
         var help = runCapture(binary, listOf("http", "--help"))
             ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
-        if (BackendKind.detect(help) == BackendKind.CODDY) {
+        val kind = BackendKind.detect(help)
+        if (kind == BackendKind.CODDY) {
             help = runCapture(binary, listOf("serve", "--help"))
                 ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
         }
@@ -148,7 +154,8 @@ object FoxxyCodeBinaryResolver {
                 FoxxyCodeBundle.message("binary.error.leanBuild")
             )
         }
-        return Validation(true, version, FoxxyCodeBundle.message("binary.ok.fullBuild", version))
+        val messageKey = if (kind == BackendKind.CODDY) "binary.ok.fullBuildCoddy" else "binary.ok.fullBuild"
+        return Validation(true, version, FoxxyCodeBundle.message(messageKey, version))
     }
 
     /** Runs the binary, merging stderr into stdout; returns combined output or null on failure. */

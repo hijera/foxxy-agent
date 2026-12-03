@@ -22,6 +22,7 @@ import dev.foxxycode.intellij.FoxxyCodeNotifications
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
 import dev.foxxycode.intellij.hooks.FoxxyCodeHookService
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
+import dev.foxxycode.intellij.ui.CoddyFrontendExtension
 import dev.foxxycode.intellij.ui.FoxxyCodeLanguageListener
 import java.io.File
 import java.net.HttpURLConnection
@@ -140,6 +141,13 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         // Coddy serve has no plan-no-self-run flag; FoxxyCode panels default to guarded planning.
         if (backendKind == BackendKind.FOXXYCODE) {
             cmd.addParameters("--plan-no-self-run=" + settings.planNoSelfRun)
+        } else if (FoxxyCodeBinaryResolver.supportsFrontendExtensions(binary)) {
+            val extension = CoddyFrontendExtension.packagedFile()
+            if (extension != null) {
+                cmd.addParameters("--add-extension", extension.absolutePath)
+            } else {
+                log.warn("Coddy frontend compatibility package is missing from the plugin distribution")
+            }
         }
         if (settings.extraArgs.isNotBlank()) cmd.addParameters(ParametersListUtil.parse(settings.extraArgs))
         stage("proxy_resolution_start")
