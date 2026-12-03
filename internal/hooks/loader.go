@@ -215,9 +215,9 @@ func expandFile(path, cwd, home string) string {
 		return ""
 	}
 	path = strings.ReplaceAll(path, "${CWD}", cwd)
-	if strings.HasPrefix(path, "~/") || path == "~" {
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
 		if userHome, err := os.UserHomeDir(); err == nil {
-			path = filepath.Join(userHome, strings.TrimPrefix(strings.TrimPrefix(path, "~"), "/"))
+			path = filepath.Join(userHome, strings.TrimPrefix(path, "~"))
 		}
 	}
 	if !filepath.IsAbs(path) && cwd != "" {
