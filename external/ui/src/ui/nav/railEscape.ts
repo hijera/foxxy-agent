@@ -99,7 +99,10 @@ function lastStep(screen: RailScreenId): Step | undefined {
  * list, a section of the stacked shell back to the tiles). `null` while there
  * is no step to take, and Escape closes the screen.
  */
-export function useRailEscapeStep(screen: RailScreenId, step: (() => void) | null): void {
+export function useRailEscapeStep(
+  screen: RailScreenId,
+  step: (() => void) | null,
+): void {
   const stepRef = useRef(step);
   useLayoutEffect(() => {
     stepRef.current = step;
@@ -117,7 +120,7 @@ export function useRailEscapeStep(screen: RailScreenId, step: (() => void) | nul
   }, [screen, active]);
 }
 
-type Guard = { screen: RailScreenId; run: () => void };
+type Guard = { screen: RailScreenId; run: (close: () => void) => void };
 
 // What closing a screen by a gesture of the shell - a click on the backdrop
 // beside it - runs instead, while the screen asks to be asked first (Settings
@@ -125,13 +128,12 @@ type Guard = { screen: RailScreenId; run: () => void };
 let guards: Guard[] = [];
 
 /**
- * useRailCloseGuard registers what a click on the backdrop beside the screen
- * runs instead of closing it: the screen's own close, which may ask first.
- * `null` while the screen may close without asking.
+ * useRailCloseGuard lets a screen ask before a shell action closes it.
+ * The action is passed through so confirmation can finish the navigation.
  */
 export function useRailCloseGuard(
   screen: RailScreenId,
-  guard: (() => void) | null,
+  guard: Guard["run"] | null,
 ): void {
   const guardRef = useRef(guard);
   useLayoutEffect(() => {
@@ -142,7 +144,7 @@ export function useRailCloseGuard(
     if (!active) {
       return undefined;
     }
-    const entry: Guard = { screen, run: () => guardRef.current?.() };
+    const entry: Guard = { screen, run: (close) => guardRef.current?.(close) };
     guards = [...guards, entry];
     return () => {
       guards = guards.filter((g) => g !== entry);
@@ -151,7 +153,7 @@ export function useRailCloseGuard(
 }
 
 /** railCloseGuard is the guard the screen registered, if it asks first now. */
-export function railCloseGuard(screen: RailScreenId): (() => void) | null {
+export function railCloseGuard(screen: RailScreenId): Guard["run"] | null {
   for (let i = guards.length - 1; i >= 0; i--) {
     const guard = guards[i];
     if (guard && guard.screen === screen) {

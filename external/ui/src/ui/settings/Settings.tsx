@@ -245,7 +245,7 @@ export function Settings(props: {
   // Whether the form holds edits that are not saved: Save stands out while it
   // does, and closing over them asks first (issue #485).
   const dirty = settingsFormDirty(draft.base, draft.doc, schema);
-  const [askClose, setAskClose] = useState(false);
+  const [closeAction, setCloseAction] = useState<(() => void) | null>(null);
   // The server this form was read from. A switch to or from Local stores the
   // new server and then reloads the page; a page kept by a stopped reload
   // still shows this form while every request goes to the other server.
@@ -354,7 +354,7 @@ export function Settings(props: {
   // Closing over unsaved edits asks first: they would be gone with the drawer.
   const requestClose = useCallback(() => {
     if (dirty) {
-      setAskClose(true);
+      setCloseAction(() => props.onClose);
       return;
     }
     props.onClose();
@@ -374,8 +374,11 @@ export function Settings(props: {
           : null,
   );
 
-  // The backdrop beside the drawer closes it like its close button does.
-  useRailCloseGuard("settings", dirty ? requestClose : null);
+  // Keep the requested destination until the user saves or keeps editing.
+  useRailCloseGuard(
+    "settings",
+    dirty ? (close) => setCloseAction(() => close) : null,
+  );
 
   // A page reloaded or closed over unsaved edits asks the browser first. The
   // reload of a switch to another server is not held up: the edits belong to
@@ -522,20 +525,20 @@ export function Settings(props: {
   }, [doc, draft.replaced, clearSaved, flashSaved, props, onOtherServer]);
 
   const saveAndClose = useCallback(async () => {
-    setAskClose(false);
-    if (!dirty || (await onSave())) {
-      props.onClose();
+    setCloseAction(null);
+    if (closeAction && (!dirty || (await onSave()))) {
+      closeAction();
     }
-  }, [dirty, onSave, props]);
+  }, [closeAction, dirty, onSave]);
 
   // A close asked for while a save was on its way: once that save leaves
   // nothing unsaved, the drawer closes as it was asked to.
   useEffect(() => {
-    if (askClose && !dirty && !busy) {
-      setAskClose(false);
-      props.onClose();
+    if (closeAction && !dirty && !busy) {
+      setCloseAction(null);
+      closeAction();
     }
-  }, [askClose, dirty, busy, props]);
+  }, [closeAction, dirty, busy]);
 
   // Renders the content panel for a section, reusing the schema-present and
   // appearance-without-schema paths for both the desktop rail and the mobile
@@ -790,7 +793,7 @@ export function Settings(props: {
         </div>
       </div>
       <ConfirmDialog
-        open={askClose}
+        open={closeAction !== null}
         title={t("settings.close.title")}
         message={t("settings.close.message")}
         confirmLabel={t("settings.close.save")}
@@ -798,7 +801,7 @@ export function Settings(props: {
         variant="primary"
         ariaLabel={t("settings.close.title")}
         onConfirm={() => void saveAndClose()}
-        onCancel={() => setAskClose(false)}
+        onCancel={() => setCloseAction(null)}
         confirming={busy}
         dataTestId="settings-close-dialog"
       />

@@ -144,7 +144,8 @@ const fetchMock = vi.fn(
       if (!suffix) return json({});
     }
     if (path === "/foxxycode/config") return json({});
-    if (path.startsWith("/foxxycode/slash-commands")) return json({ items: [] });
+    if (path.startsWith("/foxxycode/slash-commands"))
+      return json({ items: [] });
     if (path.startsWith("/foxxycode/workspace/context"))
       return json({ cwd: "/workspace", is_git_repo: false });
     return json({}, 404);
@@ -250,12 +251,14 @@ test("a pick of another mode rides in with the first message", async () => {
   expect(await send("hello")).toBe("/permissions accept_edits\nhello");
 });
 
-test("a pick of the configured mode sends nothing extra", async () => {
+test("an explicit Ask first survives a server reload the client has not heard about", async () => {
+  infoMode = "ask";
   await mountHome();
-  await waitFor(() => expect(permissionChip()).toHaveTextContent("Bypass"));
+  await waitFor(() => expect(infoReads()).toBeGreaterThan(0));
   await pickPermission("Accept edits");
-  await pickPermission("Bypass");
-  expect(await send("hello")).toBe("hello");
+  await pickPermission("Ask first");
+  infoMode = "bypass";
+  expect(await send("hello")).toBe("/permissions ask\nhello");
 });
 
 test("a pick made while the server does not say its mode is sent", async () => {
@@ -284,8 +287,7 @@ test("a configuration reload moves the start screen's chip, never a pick", async
     expect(permissionChip()).toHaveTextContent("Accept edits"),
   );
 
-  // A pick stays what the operator chose across the next reload, and it is
-  // compared with the mode the server has now.
+  // A pick stays what the operator chose across the next reload.
   await pickPermission("Bypass");
   infoMode = "bypass";
   const again = infoReads();
@@ -296,7 +298,7 @@ test("a configuration reload moves the start screen's chip, never a pick", async
   await waitFor(() => expect(infoReads()).toBeGreaterThan(again));
   await settle();
   expect(permissionChip()).toHaveTextContent("Bypass");
-  expect(await send("hello")).toBe("hello");
+  expect(await send("hello")).toBe("/permissions bypass\nhello");
 });
 
 test("a new chat after a session starts from the mode configured now", async () => {

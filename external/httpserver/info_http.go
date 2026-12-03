@@ -21,9 +21,8 @@ import (
 // configuration's tools.permission_mode, resolved the way a session's settings
 // snapshot resolves it (ask when the configuration names none). The start
 // screen has no session to read a snapshot from, yet its permission chip has
-// to show the mode the first turn will run under, and a mode picked there is
-// sent with the first message only when it differs from this one. The answer
-// follows every reload, which the client hears of as event: config_reloaded.
+// to show the default. The client sends an explicit choice with the first
+// message. The answer follows every reload, which the client hears of as event: config_reloaded.
 func (s *Server) foxxycodeInfoGet(w http.ResponseWriter, _ *http.Request) {
 	host, _ := os.Hostname()
 	permissionMode := config.PermModeAsk

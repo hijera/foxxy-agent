@@ -1695,8 +1695,7 @@ export function App() {
   /**
    * A permission mode picked before the chat has a session: it rides in as a
    * command at the start of the first message, where the server takes it,
-   * unless it is the mode the server named as its configured one (decided
-   * when sending, against what the server said last). `sid` is empty on the
+   * even when it matches the last configured mode. `sid` is empty on the
    * start screen and names the session the first send creates from then on:
    * the pick stays until the server has taken a message of that session, so a
    * first send that never reached it (Recoverable composer sends) does not
@@ -1713,10 +1712,8 @@ export function App() {
    * readServerPermissionMode asks the server which permission mode a new
    * session starts under. The fetch shim sends it to the environment the app
    * is on: the local server, a remote, a node behind a relay's mount. The mode
-   * held so far stops counting as known at once, because the read follows a
-   * reload or a reconnect, either of which may have moved it: a pick sent
-   * against an unknown mode is at worst redundant, while one left out against
-   * a stale mode runs the first turn under a mode nobody chose.
+   * held so far stops counting as known at once, because a reload or a
+   * reconnect can change the default before the new read completes.
    */
   const readServerPermissionMode = useStableHandler(() => {
     const read = ++serverPermissionReadRef.current;
@@ -6485,17 +6482,10 @@ export function App() {
       reqBody.metadata = meta;
       // A permission mode picked before the chat had a session goes first,
       // as the command that asks for it; the server takes it off the text.
-      // It is left out only when it is the mode the server named as the one
-      // a new session starts under: against a mode not known (no answer yet,
-      // a reload being read again, a server that does not say) it is sent,
-      // because the configured mode may be another one - bypass, say, under
-      // an explicit "Ask first".
+      // The server can reload between /info and admission of the turn, so
+      // a matching default is no reason to drop an explicit choice.
       const pick = pendingPermissionModeRef.current;
-      if (
-        pick.mode &&
-        pick.sid === sid.trim() &&
-        pick.mode !== serverPermissionModeRef.current
-      ) {
+      if (pick.mode && pick.sid === sid.trim()) {
         reqBody.input = `/permissions ${pick.mode}\n${text}`;
       }
       if (!ownsPost() || abortCtl.signal.aborted) return;
@@ -7388,10 +7378,8 @@ export function App() {
       setPermissionMode(pm);
       const sid = sessionId.trim();
       if (!sid) {
-        // No session yet: the choice rides in with the first message. It is
-        // kept even when it is the configured mode, which may move before
-        // the message is sent; the send decides against what the server says
-        // then. A first send already under way (its workspace being applied)
+        // No session yet: the choice rides in with the first message. A first
+        // send already under way (its workspace being applied)
         // has bound the pick to the session it creates: the new choice keeps
         // that binding, or neither choice would ride in.
         setPendingPermissionMode(pm, pendingPermissionModeRef.current.sid);
@@ -8055,6 +8043,11 @@ export function App() {
   // F1 opens the documentation, as it does in the console, and closes it again.
   const docsOpenRef = useRef(false);
   docsOpenRef.current = docsRoute !== null;
+  const navigateFromSettings = useCallback((navigate: () => void) => {
+    const guard = railCloseGuard("settings");
+    if (guard) guard(navigate);
+    else navigate();
+  }, []);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "F1" || e.altKey || e.ctrlKey || e.metaKey) {
@@ -8064,12 +8057,12 @@ export function App() {
       if (docsOpenRef.current) {
         onCloseDocs();
       } else {
-        openDocsFromNav();
+        navigateFromSettings(openDocsFromNav);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onCloseDocs, openDocsFromNav]);
+  }, [onCloseDocs, openDocsFromNav, navigateFromSettings]);
 
   const openSettingsFromNav = useCallback(() => {
     setSchedulerOpen(false);
@@ -8656,21 +8649,25 @@ export function App() {
       <NavRail
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
-        onNewChat={atSwarmRoot ? openSwarmFromNav : goHome}
-        onOpenHistory={onOpenHistoryFromNav}
+        onNewChat={() =>
+          navigateFromSettings(atSwarmRoot ? openSwarmFromNav : goHome)
+        }
+        onOpenHistory={() => navigateFromSettings(onOpenHistoryFromNav)}
         historyOpen={sessionsOpen}
         historyActiveCount={historyActiveCount}
         showHistory={!atSwarmRoot}
         showScheduler={schedulerHttpLinked === true && !atSwarmRoot}
-        onOpenScheduler={openSchedulerFromNav}
+        onOpenScheduler={() => navigateFromSettings(openSchedulerFromNav)}
         schedulerOpen={schedulerOpen}
         schedulerActiveCount={schedulerInfo?.runs_active ?? 0}
         showSwarm={isSwarmEnv}
-        onOpenSwarm={openSwarmFromNav}
+        onOpenSwarm={() => navigateFromSettings(openSwarmFromNav)}
         // On a relay the map is the home screen, so its entry stays lit while
         // the map is what is on screen, whichever address shows it.
         swarmOpen={swarmRoute || (atSwarmRoot && !settingsRoute && !docsRoute)}
-        {...(localDocs ? { onOpenDocs: openDocsFromNav } : {})}
+        {...(localDocs
+          ? { onOpenDocs: () => navigateFromSettings(openDocsFromNav) }
+          : {})}
         docsOpen={docsRoute !== null}
         settingsOpen={settingsRoute}
         onOpenSettings={openSettingsFromNav}
@@ -8710,9 +8707,7 @@ export function App() {
             } else {
               // Settings over unsaved edits asks first, as its close
               // button does.
-              const guard = settingsRoute ? railCloseGuard("settings") : null;
-              if (guard) guard();
-              else closeAllShellDrawers();
+              navigateFromSettings(closeAllShellDrawers);
             }
           }}
           aria-hidden={!shellBackdropOpen}

@@ -44,7 +44,7 @@ beforeEach(() => {
   history.replaceState(null, "", "/");
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
       if (path === "/foxxycode/events") {
         return new Response(
@@ -53,7 +53,11 @@ beforeEach(() => {
         );
       }
       if (path === "/foxxycode/config/schema") return json(schema);
+      if (path === "/foxxycode/config/validate") return json({ ok: true });
       if (path === "/foxxycode/config") {
+        if (init?.method === "PUT") {
+          return json({ ok: true, config: JSON.parse(String(init.body)) });
+        }
         return json({ revision: "r1", agent: { max_turns: 40 } });
       }
       if (path.startsWith("/foxxycode/sessions?")) {
@@ -111,4 +115,33 @@ test("a click on the backdrop beside Settings closes it at once with nothing uns
   await clickBackdrop();
   expect(screen.queryByTestId("settings-save")).toBeNull();
   expect(screen.queryByTestId("settings-close-dialog")).toBeNull();
+});
+
+test("opening History waits for Settings to save its edits", async () => {
+  const input = await openSettings();
+  fireEvent.change(input, { target: { value: "41" } });
+
+  fireEvent.click(screen.getByTestId("nav-history"));
+  const dialog = screen.getByTestId("settings-close-dialog");
+  expect(window.location.hash).toBe("#/settings/agent");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  expect(input).toHaveValue(41);
+
+  fireEvent.click(screen.getByTestId("nav-history"));
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByTestId("settings-close-dialog")).getByRole("button", {
+        name: "Save and close",
+      }),
+    );
+  });
+  expect(window.location.hash).toBe("#/history");
+  expect(screen.queryByTestId("settings-save")).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(
+    "/foxxycode/config",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ revision: "r1", agent: { max_turns: 41 } }),
+    }),
+  );
 });
