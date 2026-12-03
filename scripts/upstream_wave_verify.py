@@ -159,8 +159,16 @@ def build_wave_verification(repo: Path, args, git) -> tuple[dict, int]:
         if args.baseline_report:
             raise ValueError("--baseline-report requires --run")
         return report, 0
+    if args.level == "full" and git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+        raise ValueError("Full verification requires a clean tracked tree; commit the port first")
     report["commands"] = run_plan(commands, repo)
     report["tests_executed"] = True
+    if args.level == "full":
+        if git(repo, "rev-parse", "HEAD").strip() != head:
+            raise ValueError("HEAD changed during full verification; rerun on the closing commit")
+        if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+            raise ValueError("Tracked files changed during full verification; rerun with a clean tracked tree")
+        report["tracked_tree_verified"] = True
     passed = all(item["status"] == "passed" or
                  (item["status"] == "skipped" and item.get("applicable") is False)
                  for item in report["commands"])

@@ -1,8 +1,10 @@
 """Resumable wave inspection and evidence-gated checkpoint closure."""
 
 import json
+import os
 from pathlib import Path
 import shlex
+from tempfile import TemporaryDirectory
 
 from upstream_actions import (build_entry, ledger_path, read_batch_entries, record_entries, write_ledger)
 from upstream_ledger import OPEN_STATUSES, PortError, SHA, STATUSES, load_ledger
@@ -90,11 +92,26 @@ def wave_commits(repo: Path, base: str, target: str, git) -> list[dict]:
 
 
 def redundant_constituents(repo: Path, item: dict, in_range: set[str], git) -> list[str]:
-    if len(item["parents"]) < 2:
+    if len(item["parents"]) != 2:
         return []
-    side = git(repo, "rev-list", f"{item['parents'][0]}..{item['parents'][1]}").splitlines()
-    constituents = [sha for sha in side if sha in in_range]
-    return constituents if constituents and len(constituents) == len(side) else []
+    first, second = item["parents"]
+    side = git(repo, "rev-list", f"{first}..{second}").splitlines()
+    if not side or not set(side) <= in_range:
+        return []
+    objects = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").strip())
+    actual = git(repo, "rev-parse", item["sha"] + "^{tree}").strip()
+    # merge-tree writes result trees and blobs. Keep them out of the repository.
+    with TemporaryDirectory(prefix="upstream-merge-") as directory:
+        info = Path(directory) / "info"
+        info.mkdir()
+        (info / "alternates").write_text(objects.as_posix() + "\n", encoding="utf-8", newline="\n")
+        try:
+            merged = git(repo, "merge-tree", "--write-tree", "--no-messages", first, second,
+                         env={**os.environ, "GIT_OBJECT_DIRECTORY": directory}).strip()
+        except PortError:
+            # Conflicts and unsupported Git versions both require a manual decision.
+            return []
+    return side if merged == actual else []
 
 
 def resume_report(repo: Path, args, git) -> dict:
@@ -191,6 +208,8 @@ def verification_evidence(repo: Path, source: Path, manifest: dict, head: str) -
     if (report.get("command") != "verify-wave" or report.get("level") != "full" or
             not report.get("tests_executed") or report.get("result") != "passed"):
         raise ValueError("close-wave requires a passed full verify-wave report")
+    if report.get("tracked_tree_verified") is not True:
+        raise ValueError("Verification report has no clean tracked tree check; rerun full verify-wave")
     if report.get("base") != manifest["upstream_base"] or report.get("target") != manifest["upstream_target"]:
         raise ValueError("Verification report range does not match the wave manifest")
     if report.get("fork_head") != head:

@@ -703,7 +703,8 @@ keeps future ports close to upstream and avoids preserving accidental divergence
 
 `identical_upstream` is the strict exceptional case. Every implementation and test file
 changed by the commit must match after the repository's normal branding and line-ending
-normalization, including deletions and executable modes. Binary, non-UTF-8, structural or
+normalization, including deletions and executable modes. A rename requires the destination
+to match and the old fork path to be absent when the paths differ. Binary, non-UTF-8, structural or
 different content prevents that recommendation. Editorial files are reported separately
 and do not decide code identity. The report suggests `ported` only for this case and
 `adapted` otherwise. It never writes the ledger, retires a divergence or replaces the
@@ -904,11 +905,11 @@ Generate a decision draft from the manifest after reviewing the range:
 python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.json
 ```
 
-The draft contains every constituent and merge commit. Non-automatic entries have an
-empty status and must be filled. A redundant merge whose constituents all belong to the
-range receives a `skipped` proposal. At closure, such a merge can also be generated
-automatically when every constituent has a completed decision. No other missing or open
-entry is accepted.
+The draft contains every constituent and merge commit. A two-parent merge receives a
+`skipped` proposal when a clean Git merge of its parents reproduces its exact tree and
+all side commits belong to the range. At closure, the helper can generate that entry
+when every side commit has a completed decision. Review merges with conflicts or
+merge-only edits explicitly. Every other entry needs a completed decision.
 
 After committing the port and producing a passed full verification report for that exact
 `HEAD`, close the wave:
@@ -922,10 +923,11 @@ python scripts/upstream.py --repo <fork-worktree> close-wave \
 
 Closure requires a clean tracked tree, matching manifest/state/range, evidence commits
 in the current fork ancestry and no `partial` or `deferred` decision in the range. The
-verification report must have `result: passed`, `level: full`, the current `fork_head`
-and only passed or explicitly non-applicable platform commands. Untracked review and
-report files are allowed; tracked uncommitted changes are not. `close-wave` consumes the
-evidence but does not rerun it.
+verification report must have `result: passed`, `level: full`, the current `fork_head`,
+`tracked_tree_verified: true`, and only passed or explicitly non-applicable platform
+commands. A full run checks the tracked tree before and after executing commands and
+requires the same `HEAD` at both points. Untracked review and report files are allowed.
+Regenerate older reports to include that check. `close-wave` consumes the report.
 
 The wave target must be exactly tagged, or be the state's pinned target whose tag the
 state itself carries. Whichever branch names the tag, `close-wave` resolves it against

@@ -6,6 +6,28 @@ from test_upstream import GitRepoCase
 
 
 class EquivalenceTests(GitRepoCase):
+    def test_equivalence_requires_the_rename_in_the_fork(self):
+        body = "package example\n"
+        self.write("old.go", body)
+        self.commit("before rename")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("mv", "old.go", "new.go")
+        self.commit("upstream rename")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", base)
+        for state in ("source only", "both paths", "destination only"):
+            with self.subTest(state=state):
+                if state == "both paths":
+                    self.write("new.go", body)
+                    self.commit("fork has both files")
+                elif state == "destination only":
+                    self.git("rm", "old.go")
+                    self.commit("fork completes rename")
+                report = json.loads(self.run_script(
+                    "equivalence", "--commit", target, "--format", "json").stdout)
+                expected = "identical_upstream" if state == "destination only" else "adapt_upstream"
+                self.assertEqual(report["recommendation"], expected)
+
     def upstream_and_fork(self):
         self.write("cmd/coddy/feature.go", "package coddy\n\nfunc Value() string { return \"Coddy old\" }\n")
         self.write("cmd/coddy/feature_test.go", "package coddy\n\n// TestValue checks Coddy old.\n")

@@ -32,8 +32,8 @@ MARKER = re.compile(r"//[^\n]*?fork\(([a-z0-9-]+)\)")
 
 
 
-def git(repo: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+def git(repo: Path, *args: str, env: dict | None = None) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=env)
     if result.returncode:
         raise PortError(result.stderr.decode("utf-8", errors="replace").strip())
     return result.stdout.decode("utf-8", errors="replace")

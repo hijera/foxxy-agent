@@ -33,7 +33,7 @@ def build_equivalence(repo, commit: str, fork: str, git, changes, fork_path) -> 
     status = "ported" if identical else "adapted"
     rationale = (
         "Every implementation and test file changed by the commit matches after the repository's normal "
-        "branding/line-ending normalization, including deletions and executable modes. Keep the upstream behavior "
+        "branding/line-ending normalization, including renames, deletions and executable modes. Keep the upstream behavior "
         "and run the tests before recording ported; no new fork divergence is justified."
         if identical else
         "Take the upstream implementation with the minimum necessary fork modifications and adapt its tests. "

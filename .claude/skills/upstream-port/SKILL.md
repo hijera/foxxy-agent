@@ -149,7 +149,8 @@ checks precisely.
 Create the wave's decision draft with `close-wave --draft reviewed.json`, fill every
 non-automatic decision, and commit the port before full verification. `resume` inspects
 the existing manifest without recreating anything. Close only with a clean tracked tree
-and a passed `full` report for the current `HEAD`:
+and a passed `full` report that verified the same `HEAD` and a clean tracked tree
+before and after running its commands.
 
 ```bash
 python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.json
@@ -157,9 +158,10 @@ python scripts/upstream.py --repo <fork-worktree> close-wave --decisions reviewe
 python scripts/upstream.py --repo <fork-worktree> close-wave --decisions reviewed.json --verification verification.json
 ```
 
-Closure rejects missing/open decisions and out-of-order ranges, records redundant merges
-only when their constituents are complete, then advances the state checkpoint. It consumes
-verification evidence but does not execute it. If the ledger write succeeds and the state
+Closure rejects missing/open decisions and out-of-order ranges. It records a redundant
+merge automatically when a clean merge of its two parents reproduces its exact tree
+and every side commit has a completed decision in the range. After checking verification
+evidence, it advances the state checkpoint. If the ledger write succeeds and the state
 write fails, fix the reported state and rerun closure; do not advance the journal by hand.
 
 Record each reviewed upstream commit in `ports.yaml` using a full upstream SHA,

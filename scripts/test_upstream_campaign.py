@@ -39,6 +39,7 @@ selective_ports: []
     def verification(self, root, base, target, head):
         (root / "verification.json").write_text(json.dumps({
             "command": "verify-wave", "level": "full", "tests_executed": True,
+            "tracked_tree_verified": True,
             "result": "passed", "base": base, "target": target, "fork_head": head,
             "commands": [{"command": ["make", "test"], "status": "passed"}],
         }), encoding="utf-8")
@@ -292,6 +293,37 @@ selective_ports: []
         automatic = next(entry for entry in closed["entries"] if entry["upstream_sha"] == target)
         self.assertEqual(automatic["status"], "skipped")
         self.assertIn("Redundant merge", automatic["reason"])
+
+    def test_close_wave_requires_review_of_merge_only_changes(self):
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.write("trunk.txt", "trunk\n")
+        self.commit("trunk change")
+        self.git("checkout", "-qb", "feature")
+        self.write("feature.txt", "feature\n")
+        self.commit("feature change")
+        self.git("checkout", "-q", trunk)
+        self.git("merge", "--no-ff", "--no-commit", "feature")
+        self.write("merge-only.txt", "only in merge\n")
+        self.commit("merge feature with an independent change")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "v-target")
+        self.state_and_ledger(target)
+        self.commit("fork base")
+        wave, _, head = self.prepare_wave(target)
+        self.at(wave, "close-wave", "--draft", "reviewed.json")
+        reviewed = wave / "reviewed.json"
+        entries = json.loads(reviewed.read_text(encoding="utf-8"))
+        merge = next(entry for entry in entries if entry["upstream_sha"] == target)
+        self.assertEqual(merge["status"], "")
+        self.fill_draft(wave, head)
+        entries = json.loads(reviewed.read_text(encoding="utf-8"))
+        reviewed.write_text(json.dumps([entry for entry in entries if entry["upstream_sha"] != target]),
+                            encoding="utf-8")
+        self.verification(wave, self.base, target, head)
+        result = self.at(wave, "close-wave", "--decisions", "reviewed.json",
+                         "--verification", "verification.json", expected=2)
+        self.assertIn("Wave has unreviewed commits", result.stderr)
+        self.assertIn(target, result.stderr)
 
     def test_close_wave_refuses_a_pinned_tag_that_names_another_commit(self):
         self.write("source.txt", "upstream\n")
