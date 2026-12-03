@@ -397,6 +397,21 @@ HTTP **`POST /v1/responses`** принимает тот же хук через J
 
 Причины остановки - `end_turn` | `max_tokens` | `max_turns` | `agent_refused` | `cancelled`
 
+Когда действие оператора заменяет проверку прерванного хода цели, FoxxyCode сохраняет прежний исход в конверте расширения ACP `_meta`. Верхнеуровневый `stopReason` по-прежнему описывает последний выполненный ход, включая ответ из очереди.
+
+```json
+{
+  "stopReason": "end_turn",
+  "_meta": {
+    "foxxycode.dev/goalInterruption": {
+      "stopReason": "max_turns",
+      "reason": "Stopped after 30 steps.",
+      "canContinueQueue": true
+    }
+  }
+}
+```
+
 **Упоминания и блоки контекста.** FoxxyCode объявляет `promptCapabilities.embeddedContext`, поэтому клиент вроде Zed отправляет то, что выбрали в его меню упоминаний, блоками содержимого рядом с текстом:
 
 - `resource` с `text` прикрепляется в том виде, в каком отправлен (Zed включает несохранённые правки). Ресурс `file://` называется по своему пути, относительному, если файл лежит в `cwd` сессии, а фрагмент строк (`#L10-20`, `#L10:20`, `#L10-L20`, `#L10`) помечает вложение этими строками; параметр запроса вроде `?symbol=` у Zed отбрасывается;
@@ -847,4 +862,4 @@ HTTP **`POST /v1/responses`** принимает тот же хук через J
 }
 ```
 
-<!-- docsgen:source sha256=84f79cbcdca3d459 -->
+<!-- docsgen:source sha256=b7b383ad6aa6affd -->

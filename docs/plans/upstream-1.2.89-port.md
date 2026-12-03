@@ -4,9 +4,9 @@
 
 Port the complete net range
 `1a295ccd2629da0f1bfa40ca8082a9171695d34c..8fd087c88f2c7c645a4db5b291dc42afb3cb08e7`
-from coddy-project/coddy-agent through tag `1.2.89`, onto PR #179 head
-`ef6565384886dc1607d00f42e10c95b766d26af0` (the 1.2.88 port) merged with
-`origin/main` `01aaad841070ff0c63e933a02fd522e4aa1559d3`.
+from coddy-project/coddy-agent through tag `1.2.89`, rebased onto `main`
+`e4bd1499f6021d98e67978d08ddab64616b95640`, the merge of PR #179. The
+implementation commit is `70bc3956f48d9f00de940e2dc4fd6b99a49831b6`.
 The range contains ten commits: eight constituent changes and two redundant
 integration merges.
 
@@ -65,6 +65,6 @@ anchors to the translated heading at the same position.
   that page and returns Russian search results. The PR evidence capture is
   `build/pr-1.2.89-docs-reader-ru-dark-1280.png`, outside `docs/assets/`.
 
-No implementation commit exists yet: the port is in
-`build/upstream-1.2.88` on `codex/upstream-1-2-89`. Consequently `ports.yaml`
-and the full-sync checkpoint are not advanced with fabricated commit evidence.
+The port is in `build/upstream-1.2.88` on `codex/upstream-1-2-89`. All ten
+source commits are recorded in `ports.yaml`, and `upstream-state.yaml` advances
+the full checkpoint to 1.2.89 with the rebased implementation as evidence.

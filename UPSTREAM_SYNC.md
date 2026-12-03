@@ -12,8 +12,8 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 
 The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
 target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
-the full checkpoint. The pinned checkpoint is upstream `1.2.85`
-(`f573a2bbb5ee15fa4f06361aa8232b500c2c289e`); the currently pinned target is Coddy `1.4.0`,
+the full checkpoint. The pinned checkpoint is upstream `1.2.89`
+(`8fd087c88f2c7c645a4db5b291dc42afb3cb08e7`); the currently pinned target is Coddy `1.4.0`,
 commit `b977ded3935b01fb6adbc54c145aca4b93a514be`, not the moving `upstream/main`.
 
 ```bash
@@ -28,31 +28,24 @@ adaptation decisions, and `verify-wave` plus `close-wave` for evidence-based che
 closure. The complete operational contract is in `docs/contributing/build.md` and
 `.claude/skills/upstream-port/SKILL.md`.
 
+The completed 1.2.89 wave is recorded in `ports.yaml` and
+`docs/plans/upstream-1.2.89-port.md`; its rebased implementation is
+`70bc3956f48d9f00de940e2dc4fd6b99a49831b6`.
+
 ## Current state
 
 | Field | Value |
 | --- | --- |
-| Last full sync | Upstream `1.2.88`, 2026-11-29 |
-| Upstream checkpoint | `1a295ccd2629da0f1bfa40ca8082a9171695d34c` |
-| Previous checkpoint | `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` (`1.2.85`) |
-| Fork implementation | `599bf95ce8c42d52b570a57c4371874591525f0a` |
+| Last full sync | Upstream `1.2.89`, 2026-12-04 |
+| Upstream checkpoint | `8fd087c88f2c7c645a4db5b291dc42afb3cb08e7` |
+| Previous checkpoint | `1a295ccd2629da0f1bfa40ca8082a9171695d34c` (`1.2.88`) |
+| Fork implementation | `70bc3956f48d9f00de940e2dc4fd6b99a49831b6` |
 | Ledger backlog | Two `partial` selective-port entries for session-mode restoration; see below and `ports.yaml` |
-| Wave report | `docs/plans/upstream-1.2.88-port.md` |
+| Wave report | `docs/plans/upstream-1.2.89-port.md` |
 
 Selective and out-of-order ports do **not** move the full-sync checkpoint. An upstream
 revision named as the comparison base of such a port is not itself a synchronization
 checkpoint.
-
-## Port in progress
-
-The complete `1.2.88..1.2.89` range is implemented on branch
-`codex/upstream-1-2-89`, based on PR #179 and current `main`. The worktree is
-`build/upstream-1.2.88`; the scope and checks are in
-`docs/plans/upstream-1.2.89-port.md`. There is no implementation commit yet, so
-the checkpoint above remains `1.2.88` and `ports.yaml` intentionally has no
-entries for this range. After committing, record all ten upstream commits (eight
-adapted constituent changes and two redundant integration merges) and move the
-checkpoint to `8fd087c88f2c7c645a4db5b291dc42afb3cb08e7`.
 
 ## Selective ports after the last full sync
 

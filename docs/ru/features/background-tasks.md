@@ -37,6 +37,7 @@
 |---|---|
 | `foxxycode` без аргументов (консоль) | в консоли, в её собственной горутине UI, как набранный промпт; инструмент, требующий разрешения, открывает модальное окно разрешения |
 | `foxxycode acp` | через менеджер, с редактором в роли отправителя - обновления попадают в диалог, открытый в редакторе, и разрешение на инструмент спрашивают там же |
+| `foxxycode http` (включая IntelliJ и VS Code) | в HTTP-сервере через поток поля ввода, чтобы редактор или браузер следил за ходом |
 | `foxxycode serve` | интерфейс, которому принадлежит сессия (привязанный к ней Telegram-чат), иначе HTTP-сервер, а если не поднят ни тот, ни другой, сам менеджер (см. ниже) |
 | `foxxycode -p`, субагент, запуск по расписанию | нигде - ход никто не начнёт |
 
@@ -313,4 +314,4 @@ type LaunchFunc func(taskID string, out io.Writer) (Handle, error)
 - Сервер предпросмотра описан в `features/preview_server.feature` (`internal/tools/preview/bdd_preview_server_test.go` - настоящий пул, настоящий каталог и настоящий HTTP-клиент), отказы (каталог вне рабочей папки, файлы с точкой в начале имени, чужой `Host`, симлинк за пределы корня) - в `internal/tools/preview/preview_test.go`, а задача без таймера - в `internal/bgtask`;
 - Сквозные тесты с настоящей моделью - `examples/httpserver/http_e2e_background.py`, `examples/httpserver/http_e2e_background_reap.py` (убивает собственный foxxycode посреди задачи и заставляет новый убрать за ним), `examples/acp/acp_e2e_background.py` и `examples/httpserver/http_e2e_preview_server.py` для серверного вида задач.
 
-<!-- docsgen:source sha256=14988c743a820f8c -->
+<!-- docsgen:source sha256=9fb8d1fec98e7a5f -->

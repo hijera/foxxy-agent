@@ -139,7 +139,7 @@ export FOXXYCODE_BUILD_TAGS="http,scheduler,ui,memory,gateway"
 docker compose -f docker-compose.dev.yml build foxxycode
 ```
 
-**`FOXXYCODE_BUILD_TAGS`** записывается через запятую **без пробелов**, как в **`go build -tags=`**. По умолчанию dev-файл использует **`http,scheduler,ui,memory,gateway`**, чтобы собранный образ мог запускать шлюз мессенджеров; уберите **`gateway`**, чтобы облегчить образ. Сам [`Dockerfile`](../../../Dockerfile) собирает полный набор (см. [Что входит в образ по умолчанию](#что-входит-в-образ-по-умолчанию)).
+**`FOXXYCODE_BUILD_TAGS`** записывается через запятую **без пробелов**, как в **`go build -tags=`**. По умолчанию dev-файл использует **`http,scheduler,ui,memory,gateway,swarm`**, чтобы собранный образ мог запускать шлюз мессенджеров и релей роя; уберите любой из них, чтобы облегчить образ. Сам [`Dockerfile`](../../../Dockerfile) собирает полный набор (см. [Что входит в образ по умолчанию](#что-входит-в-образ-по-умолчанию)); добавьте **`cli,browser`** в dev-образ, если в нём нужны также консоль TUI и браузерные инструменты.
 
 ### Добавить шлюз мессенджеров
 
@@ -199,7 +199,7 @@ mkdir -p workspace foxxycode_home
 
 Отредактируйте **`config.yaml`** - настройте хотя бы одну запись в **`providers`** и **`models`** и задайте в **`agent.model`** идентификатор модели из списка. **`api_key`** можно оставить пустым и вместо этого передать **`OPENAI_API_KEY`** (или **`NAME_API_KEY`** для провайдера **`name`**) через **`environment`** compose.
 
-Необязательно - задайте в YAML **`httpserver.host`** равным **`0.0.0.0`** и **`httpserver.port`** равным **12345**. **`CMD`** контейнера уже запускает **`foxxycode http -H 0.0.0.0 -P 12345`**, поэтому флаги действуют, даже если **`httpserver`** в файле нет.
+Необязательно - задайте в YAML **`httpserver.host`** равным **`0.0.0.0`** и **`httpserver.port`** равным **12345**. **`CMD`** контейнера уже запускает **`foxxycode serve -H 0.0.0.0 -P 12345`**, поэтому флаги действуют, даже если **`httpserver`** в файле нет.
 
 **2. Запустите FoxxyCode** (опубликованный образ с GHCR).
 
@@ -265,7 +265,7 @@ docker compose logs -f foxxycode
 ## Как работают этапы Dockerfile
 
 1. **`ui-builder` (Node)** - запускает **`npm ci`** и **`npm run build:go`** в **`external/ui`** и создаёт статический бандл, который копируется в дерево Go для **`go:embed`**, если **`ui`** входит в **`BUILD_TAGS`**. Этот этап выполняется на платформе сборки (**`FROM --platform=$BUILDPLATFORM`**) - бандл одинаков для всех платформ, поэтому мультиархитектурная сборка создаёт его один раз и нативно;
-2. **`build` (Go)** - тоже выполняется на платформе сборки и кросс-компилирует с **`CGO_ENABLED=0`** и **`GOOS`/`GOARCH`** из **`TARGETOS`/`TARGETARCH`** BuildKit (CI собирает **`linux/amd64`** и **`linux/arm64`**), запускает **`go build -tags="$BUILD_TAGS"`** с **`-trimpath`** и **`-ldflags "-s -w -X ...Version=..."`**, записывает **`/out/foxxycode`** и копирует **`ca-certificates.crt`** для HTTPS-клиентов. **`TARGETOS`** и **`TARGETARCH`** намеренно объявлены без значения по умолчанию - такое значение подменяет то, что передаёт BuildKit, и именно так образ **`linux/arm64`** поставлялся с бинарником **x86-64** ([issue #482](https://github.com/hijera/foxxy-agent/issues/482));
+2. **`build` (Go)** - тоже выполняется на платформе сборки и кросс-компилирует с **`CGO_ENABLED=0`** и **`GOOS`/`GOARCH`** из **`TARGETOS`/`TARGETARCH`** BuildKit (CI собирает **`linux/amd64`** и **`linux/arm64`**), запускает **`go build -tags="$BUILD_TAGS"`** с **`-trimpath`** и **`-ldflags "-s -w -X ...Version=..."`**, записывает **`/out/foxxycode`** и копирует **`ca-certificates.crt`** для HTTPS-клиентов. **`TARGETOS`** и **`TARGETARCH`** намеренно объявлены без значения по умолчанию - такое значение подменяет то, что передаёт BuildKit, и именно так образ **`linux/arm64`** поставлялся с бинарником **x86-64** (upstream [issue #482](https://github.com/coddy-project/coddy-agent/issues/482));
 3. **`scratch`** - только бинарник, набор сертификатов CA и папки, в которые пишет пользователь (**`/home/user`**, **`/workspace`**, **`/tmp`**, владелец **1000:1000**); **`USER 1000:1000`**, **`HEALTHCHECK`** **`/bin/foxxycode --version`**, **`ENTRYPOINT`** **`/bin/foxxycode`**, **`CMD`** по умолчанию **`serve -H 0.0.0.0 -P 12345`** ([Пользователь контейнера](#пользователь-контейнера)). Синхронизации маркетплейса и установке плагинов не нужны ни `/tmp`, ни исполняемый файл Git - промежуточные файлы удалённых источников хранятся в доступной на запись папке `${FOXXYCODE_HOME}/tmp`, а для источников Git используется go-git. Источники HTTPS и `file://` в этом режиме работают; источникам SSH нужен механизм аутентификации, которым go-git может воспользоваться в контейнере.
 
 ## Проверка платформ образа
@@ -289,4 +289,4 @@ make check-image IMAGE_PLATFORMS=linux/arm64
 
 Скрипт создаёт временный **`config.yaml`**, поднимает **`foxxycode`** через **`docker-compose.dev.yml`**, ждёт **`/v1/models`** и запускает **`examples/httpserver/http_smoke_gateway.py`**.
 
-<!-- docsgen:source sha256=c974e5e55367653d -->
+<!-- docsgen:source sha256=f5be03c826631ca0 -->

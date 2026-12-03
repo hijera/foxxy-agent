@@ -164,8 +164,8 @@ localeQuery.addHandler { locale -> adoptLocale(locale); null }
 | --- | --- | --- |
 | Плоское обрамление композера (выше) | да | да |
 | Скрытие чипа папки, повторное открытие последней сессии проекта, History в пределах проекта, Enter отправляет на узких панелях (`isEditorEmbed()`) | да | да |
-| Перетаскивания файлов и каталогов разрешает хост (`hostResolvesFileDrops()`) | да - CEF передаёт плагину абсолютные пути; каталоги становятся `@path/` | нет - страница получает `text/uri-list` и сама вызывает `/foxxycode/workspace/relativize` |
-| Канал `@`-упоминаний хост → SPA | `window.foxxycodeUi.insertFileMention` через `executeJavaScript` | `postMessage` `{ type: "foxxycode:insertFileMention", paths }` из родительского frame (`embedHostBridge.ts`) |
+| Перетаскивания файлов и каталогов разрешает хост (`hostResolvesFileDrops()`) | да - CEF передаёт плагину абсолютные пути; каталоги становятся `@path/` | нет - страница читает `CodeFiles` или список URI и сама вызывает `/foxxycode/workspace/relativize` |
+| Канал `@`-упоминаний хост → SPA | `window.foxxycodeUi.insertFileMentions(paths)` через `executeJavaScript`, с `insertFileMention(path)` для более старых бинарников | `postMessage` `{ type: "foxxycode:insertFileMention", paths }` из родительского frame (`embedHostBridge.ts`) |
 | Визуальные эффекты (бесконечные анимации, frosted glass) по умолчанию | выключены (`data-effects="reduced"`) | включены (`data-effects="full"`) |
 
 #### Уменьшенные эффекты в панели JCEF
@@ -222,4 +222,4 @@ go test ./internal/platform -run '^TestRevealDesktopFeature$' -count=1 -v
 
 Описанные выше контракты `?theme=`, `?lang=` и `window.foxxycodeUi` не меняются.
 
-<!-- docsgen:source sha256=2a280f55499dce33 -->
+<!-- docsgen:source sha256=240bcf0ff451b338 -->

@@ -73,8 +73,8 @@ swarm:
       token: "${NODE_OWN_TOKEN}"           # what the relay presents when it proxies
 ```
 
-`swarm.join` учитывает каждый процесс `foxxycode serve`, независимо от того, запущен ли в нём свой
-релей. На этой симметрии и строятся цепочки релеев.
+`swarm.join` учитывают `foxxycode serve` и `foxxycode http` в сборках с тегом `swarm`, независимо от
+того, запущен ли в процессе свой релей. На этой симметрии и строятся цепочки релеев.
 
 По возможности задавайте `swarm.join[].token` явно; лучше выделить для родительского релея
 отдельные учётные данные, и явное значение всегда приоритетнее. Если у релея этого токена нет, он
@@ -448,4 +448,4 @@ swarm:
 - `examples/swarm/` - живой стенд: релеи, агенты, кольцо и узел, который только сам подключается наружу;
 - руководства: [релей и его узлы в Docker](../tutorials/swarm-relay-and-nodes.md), [цепочка релеев](../tutorials/swarm-multi-hop.md), [работа с удалёнными узлами](../tutorials/swarm-remote-nodes.md).
 
-<!-- docsgen:source sha256=026e89da32164455 -->
+<!-- docsgen:source sha256=5ee41d24db56238d -->
