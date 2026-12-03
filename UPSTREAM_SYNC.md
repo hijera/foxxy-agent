@@ -32,12 +32,12 @@ closure. The complete operational contract is in `docs/contributing/build.md` an
 
 | Field | Value |
 | --- | --- |
-| Last full sync | Upstream `1.2.85`, 2026-11-27 |
-| Upstream checkpoint | `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` |
-| Previous checkpoint | `22f03f281f34b30f8713701d4c2a620e505d78cb` (`1.2.83`) |
-| Fork implementation | `8316e10ed8d244f4c2c49820a08c84a376e975fd` |
+| Last full sync | Upstream `1.2.88`, 2026-11-29 |
+| Upstream checkpoint | `1a295ccd2629da0f1bfa40ca8082a9171695d34c` |
+| Previous checkpoint | `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` (`1.2.85`) |
+| Fork implementation | `599bf95ce8c42d52b570a57c4371874591525f0a` |
 | Ledger backlog | Two `partial` selective-port entries for session-mode restoration; see below and `ports.yaml` |
-| Wave report | `docs/plans/upstream-sync-history.md`, section “Sync through upstream 1.2.85” |
+| Wave report | `docs/plans/upstream-1.2.88-port.md` |
 
 Selective and out-of-order ports do **not** move the full-sync checkpoint. An upstream
 revision named as the comparison base of such a port is not itself a synchronization

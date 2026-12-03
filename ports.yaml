@@ -14981,6 +14981,150 @@ ports:
   reason: Redundant integration/release merge; every constituent net change is included
     in the consolidated upstream 1.2.84-1.2.85 port.
   remaining: []
+- upstream_sha: bd7263200e133536520e345c96abdcf8fb725340
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: c3c58ce105df2ecca6ef90c1aed99e4e55316fc8
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: c04422339a3eadd555c81f86d4da4ab6498d0614
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 62dec5b377d4791db1e11e46e580f470cd3bdcb8
+  status: skipped
+  fork_commits: []
+  reason: Redundant PR integration merge; its constituent changes are represented
+    by the consolidated net port through 1.2.88.
+  remaining: []
+- upstream_sha: b9bf7938d8d0e5b1af4265a6846102df328bc11a
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: e6503cd1c148c8cca43ad974e663d91e19fda300
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 34a6aae750d94ca42e26c255abe658eb6f44c207
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 4dce97e2d334946230345c2d006d32b1bbbf80fb
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 6b02e9059736b93f5859e931820f40994b604a59
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 08d809ba37c0f05c12ab4cab87f304d547c1e306
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 780453f2d5517a21253abd21be382cef174016ae
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 5eae25c2c4eb555ed17e61bc14a3c22cedcedc32
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: ec58209e8cca60afb7c0a335fe8f4232afd9a9b3
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: d974f5d9c36d175a1df1792598771efbbbfdeec8
+  status: skipped
+  fork_commits: []
+  reason: Redundant PR integration merge; its constituent changes are represented
+    by the consolidated net port through 1.2.88.
+  remaining: []
+- upstream_sha: ef5776dbe42a5bd98cdbad17bf5c51ae886bcaf6
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 3d8aed9375350a905dffb8e29b4605735edabff3
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 94450193cd60d4b2f953352c83fa0cecfe7743fe
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: d5a75f11c43f3fd5dd7d133c231f4776be64aab4
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 6e35661f36e9fdf0db9bd79cd5b20879192859c1
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: fc48db5a53b6eec77f410f556f94499a3454e320
+  status: adapted
+  fork_commits:
+  - 599bf95ce8c42d52b570a57c4371874591525f0a
+  reason: Adapted in the consolidated net port to FoxxyCode branding, localization,
+    existing fork behavior and the Chromium 104 baseline.
+  remaining: []
+- upstream_sha: 1a295ccd2629da0f1bfa40ca8082a9171695d34c
+  status: skipped
+  fork_commits: []
+  reason: Redundant PR integration merge; its constituent changes are represented
+    by the consolidated net port through 1.2.88.
+  remaining: []
 - upstream_sha: 2dda4dbf12e215cebfcab23511e536250ecc78ce
   status: partial
   fork_commits:
