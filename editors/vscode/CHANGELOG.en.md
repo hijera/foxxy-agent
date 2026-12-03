@@ -8,9 +8,15 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-01
+## Unreleased — 2026-12-03
+
+**Upstream synchronization.** Maintainers can plan synchronization in batches, preview and apply clean changes, and resume a batch from its saved state. Closing a batch requires a decision for every upstream commit and a full verification report for the current fork commit.
+
+## 0.3.64 — 2026-12-01
 
 **Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. If you return while a Mode, Model, or Reasoning change is still saving, the composer shows your choice for that chat.
+
+## 0.3.63 — 2026-12-01
 
 **Thinking no longer splits answer text.**
 When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.

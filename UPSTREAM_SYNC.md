@@ -8,6 +8,26 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 - **Detailed wave reports, validation logs and old follow-ups:**
   `docs/plans/upstream-sync-history.md`; read them on demand, not for every sync.
 
+## Current synchronization campaign
+
+The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
+target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
+the full checkpoint. The pinned checkpoint is upstream `1.2.85`
+(`f573a2bbb5ee15fa4f06361aa8232b500c2c289e`); the currently pinned target is Coddy `1.4.0`,
+commit `b977ded3935b01fb6adbc54c145aca4b93a514be`, not the moving `upstream/main`.
+
+```bash
+python scripts/upstream.py state
+python scripts/upstream.py status
+python scripts/upstream.py wave --from <checkpoint> --to b977ded3935b01fb6adbc54c145aca4b93a514be \
+  --fork-base HEAD --max-files 150 --max-divergences 4
+```
+
+Use `upstream-policy.yaml` for guarded application, `equivalence` for upstream-first
+adaptation decisions, and `verify-wave` plus `close-wave` for evidence-based checkpoint
+closure. The complete operational contract is in `docs/contributing/build.md` and
+`.claude/skills/upstream-port/SKILL.md`.
+
 ## Current state
 
 | Field | Value |
