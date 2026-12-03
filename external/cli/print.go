@@ -6,12 +6,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/permission"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -217,7 +219,7 @@ func PrintPrompt(ctx context.Context, mgr backend, opts PrintOptions) error {
 	result, err := mgr.HandleSessionPromptWithSender(ctx, acp.SessionPromptParams{
 		SessionID: res.SessionID,
 		Prompt:    promptBlocks(opts),
-	}, snd, &session.PromptRunOpts{SkipUsagePublish: true})
+	}, snd, &session.PromptRunOpts{SkipUsagePublish: true, Lang: docs.TurnLangFromEnv(os.Getenv)})
 	if snd.wrote {
 		_, _ = io.WriteString(opts.Out, "\n")
 	}

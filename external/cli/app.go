@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
 	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -340,6 +342,9 @@ func (a *App) newCompletion() *completionProvider {
 			Limit:     mentionListLimit,
 			Refresh:   refresh,
 			Wait:      mentionConsoleWait,
+			// The "@foxxycode:" pages and sections are named in the terminal's
+			// language.
+			Lang: docs.LangFromEnv(os.Getenv),
 		})
 	}
 	p := newCompletionProvider(a.slashCatalog, search, a.remoteURL != "")
@@ -943,11 +948,15 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 	// A goal command answers for itself in its turn (goal.go), so the notice
 	// of the change it makes is not printed a second time.
 	a.expectGoalEcho(text)
+	// The language of the terminal rides on the turn: the documentation the
+	// turn's @foxxycode: mentions attach and its documentation tools read follows
+	// it on the server this console drives. A locale with no translation
+	// sends none, and the server goes by the language of the prompt.
 	a.startTurnWorker(acp.SessionPromptParams{
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, nil, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
+	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv)}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it

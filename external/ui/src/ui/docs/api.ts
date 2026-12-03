@@ -79,21 +79,28 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<DocsResul
   return { ok: true, data: (await res.json()) as T };
 }
 
-export function fetchDocsContents(signal?: AbortSignal) {
-  return getJSON<DocsContents>("/foxxycode/docs", signal);
+export function fetchDocsContents(lang: string, signal?: AbortSignal) {
+  return getJSON<DocsContents>(
+    `/foxxycode/docs?lang=${encodeURIComponent(lang)}`,
+    signal,
+  );
 }
 
-export function fetchDocsPage(ref: string, signal?: AbortSignal) {
-  return getJSON<DocsPage>(`/foxxycode/docs/page?ref=${encodeURIComponent(ref)}`, signal);
+export function fetchDocsPage(ref: string, lang: string, signal?: AbortSignal) {
+  return getJSON<DocsPage>(
+    `/foxxycode/docs/page?ref=${encodeURIComponent(ref)}&lang=${encodeURIComponent(lang)}`,
+    signal,
+  );
 }
 
 export async function searchDocs(
   q: string,
+  lang: string,
   signal?: AbortSignal,
   limit = 20,
 ): Promise<DocsResult<DocsHit[]>> {
   const res = await getJSON<{ hits: DocsHit[] }>(
-    `/foxxycode/docs/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    `/foxxycode/docs/search?q=${encodeURIComponent(q)}&limit=${limit}&lang=${encodeURIComponent(lang)}`,
     signal,
   );
   return res.ok ? { ok: true, data: res.data.hits || [] } : res;

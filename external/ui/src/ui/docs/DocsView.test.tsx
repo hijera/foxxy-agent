@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,6 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocsView } from "./DocsView";
+import { I18nProvider } from "../i18n/I18nProvider";
+import { setLocale } from "../i18n/i18n";
 import { focusAt, scrollToKeep } from "../components/ImageLightbox";
 import { docsCommandOpensPage, parseDocsCommand } from "./docsCommand";
 import {
@@ -72,7 +75,7 @@ function stubFetch() {
         status,
         headers: { "Content-Type": "application/json" },
       });
-    if (url === "/foxxycode/docs") {
+    if (url === "/foxxycode/docs" || url.startsWith("/foxxycode/docs?")) {
       return json(contents);
     }
     if (url.startsWith("/foxxycode/docs/page?ref=features%2Fmentions")) {
@@ -203,6 +206,43 @@ describe("DocsView", () => {
     expect((input as HTMLInputElement).value).toBe("");
   });
 
+  it("asks for the documentation in the language of the interface", async () => {
+    const fetchMock = stubFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const urls = () => fetchMock.mock.calls.map((c) => String(c[0]));
+    setLocale("ru");
+    try {
+      render(
+        <I18nProvider>
+          <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await screen.findByText("Intro text.");
+      expect(urls()).toContain("/foxxycode/docs?lang=ru");
+      expect(urls()).toContain(
+        "/foxxycode/docs/page?ref=features%2Fmentions&lang=ru",
+      );
+      fireEvent.change(screen.getByTestId("docs-search"), {
+        target: { value: "picker" },
+      });
+      await screen.findByTestId("docs-hits");
+      expect(urls()).toContain("/foxxycode/docs/search?q=picker&limit=20&lang=ru");
+      // A change of the interface's language reads the documentation again
+      // in the new one: there is no switch of its own in the reader.
+      act(() => {
+        setLocale("en");
+      });
+      await waitFor(() => expect(urls()).toContain("/foxxycode/docs?lang=en"));
+      await waitFor(() =>
+        expect(urls()).toContain(
+          "/foxxycode/docs/page?ref=features%2Fmentions&lang=en",
+        ),
+      );
+    } finally {
+      setLocale("en");
+    }
+  });
+
   it("lists a hit whose section has no text of its own", async () => {
     vi.stubGlobal(
       "fetch",
@@ -210,7 +250,7 @@ describe("DocsView", () => {
         const url = String(input);
         const body = url.startsWith("/foxxycode/docs/search")
           ? { hits: [{ slug: "features/mentions", title: "Mentions", group: "Features", anchor: "completion", heading: "Completion", snippet: null }] }
-          : url === "/foxxycode/docs"
+          : url === "/foxxycode/docs" || url.startsWith("/foxxycode/docs?")
             ? contents
             : mentionsPage;
         return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
