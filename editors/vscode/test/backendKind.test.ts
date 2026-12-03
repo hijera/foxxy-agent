@@ -1,0 +1,14 @@
+import { describe, expect, it } from "vitest";
+import { BackendKind, detectBackendKind } from "../src/process/backendKind";
+
+describe("detectBackendKind", () => {
+  it("detects Coddy from its own command usage", () => {
+    expect(detectBackendKind("Usage:\n  coddy serve [flags]\n")).toBe(BackendKind.CODDY);
+    expect(detectBackendKind("  C:\\Tools\\coddy.exe http [flags]\n")).toBe(BackendKind.CODDY);
+  });
+
+  it("keeps FoxxyCode as the default and ignores prose", () => {
+    expect(detectBackendKind("Usage:\n  foxxycode http [flags]\n")).toBe(BackendKind.FOXXYCODE);
+    expect(detectBackendKind("Compatible with coddy-agent\n")).toBe(BackendKind.FOXXYCODE);
+  });
+});

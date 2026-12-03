@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "foxxycode-intellij",
+  "name": "FoxxyCode IntelliJ compatibility",
+  "version": "1.0.0",
+  "description": "JCEF polyfills and legacy rendering fixes installed by the FoxxyCode IntelliJ plugin.",
+  "engines": {
+    "coddy": ">=1.4.60 <2.0.0"
+  },
+  "ui": {
+    "entry": "main.js",
+    "compat_styles": ["compat.css"]
+  }
+}

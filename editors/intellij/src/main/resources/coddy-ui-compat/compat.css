@@ -1,0 +1,11 @@
+html[data-coddy-engine="legacy"] body {
+  background: var(--bg, #1e1e1e);
+  color: var(--text, #d4d4d4);
+}
+
+html[data-coddy-engine="legacy"] [class*="glass"],
+html[data-coddy-engine="legacy"] [class*="composer"],
+html[data-coddy-engine="legacy"] [class*="panel"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

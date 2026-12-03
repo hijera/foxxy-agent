@@ -9,6 +9,12 @@
 
 ## Unreleased — 2026-12-03
 
+**Tool execution through the IDE.** `write`/`edit`/`apply_patch` calls are applied through the editor document, undo and native diff. IntelliJ also executes `read`, `plan_write`, `mkdir`, `rm`, `mv`, `touch` and terminal commands through the IDE. Unsaved or diverged buffers are never overwritten, and non-UTF-8 files stay with the agent's own tools.
+
+**Coddy connection.** The binary path accepts Coddy 1.4.60+: the plugin starts `coddy serve` and intercepts edits through `ToolExecute` while preserving user hooks. A frontend package with JCEF polyfills and legacy CSS is installed automatically through `--add-extension`.
+
+**Context and notifications.** IntelliJ sends open buffers before the first message, including unsaved edits. `Question` and `TurnEnd` let hooks show questions and turn completion; `FirstPrompt` adds context to only the first turn without changing the cached system prompt.
+
 **Upstream synchronization.** Maintainers can plan synchronization in batches, preview and apply clean changes, and resume a batch from its saved state. Closing a batch requires a decision for every upstream commit and a full verification report for the current fork commit.
 
 ## 0.3.64 — 2026-12-01

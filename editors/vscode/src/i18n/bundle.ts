@@ -70,6 +70,7 @@ const en = {
   "binary.error.executeHelp": "Could not execute: {0} http --help",
   "binary.error.leanBuild": "This is a lean build without HTTP/UI support. Use a full release binary (built with tags: http, ui, scheduler, memory).",
   "binary.ok.fullBuild": "OK — foxxycode {0} (full build)",
+  "binary.ok.fullBuildCoddy": "OK — coddy {0} (full build)",
 
   // Native inline diffs
   "diff.notify.proposed.title": "FoxxyCode wants to edit {0}",
@@ -138,6 +139,7 @@ const ru: Record<MessageKey, string> = {
   "binary.error.executeHelp": "Не удалось выполнить: {0} http --help",
   "binary.error.leanBuild": "Это lean-сборка без поддержки HTTP/UI. Используйте полный релизный бинарник (с тегами: http, ui, scheduler, memory).",
   "binary.ok.fullBuild": "OK — foxxycode {0} (полная сборка)",
+  "binary.ok.fullBuildCoddy": "OK — coddy {0} (полная сборка)",
 
   "diff.notify.proposed.title": "FoxxyCode хочет изменить {0}",
   "diff.notify.proposed.content": "Просмотрите inline-дифф и примите или отклоните изменение.",

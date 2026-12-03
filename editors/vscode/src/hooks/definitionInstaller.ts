@@ -1,0 +1,173 @@
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import * as http from "node:http";
+import path from "node:path";
+
+const MARKER = "--foxxycode-hook=";
+const HOOKS_FILE = "hooks.json";
+const LOCK_FILE = ".foxxycode-hooks.lock";
+
+export interface HookInstallOptions {
+  id: string;
+  executable: string;
+  script: string;
+  url: string;
+  token: string;
+  isAlive?: (url: string) => Promise<boolean>;
+  platform?: NodeJS.Platform;
+}
+
+type JsonObject = Record<string, any>;
+
+export async function installHooks(home: string, options: HookInstallOptions): Promise<void> {
+  await withLock(home, async () => {
+    const file = path.join(home, HOOKS_FILE);
+    const root = read(file);
+    removeManaged(root, (id) => id === options.id);
+    const alive = options.isAlive ?? probeAlive;
+    const stale: string[] = [];
+    for (const handler of managedHandlers(root)) {
+      if (!handler.url || !(await alive(handler.url))) stale.push(handler.id);
+    }
+    if (stale.length) removeManaged(root, (id) => stale.includes(id));
+    const hooks = objectAt(root, "hooks");
+    const groups = arrayAt(hooks, "ToolExecute");
+    const windows = (options.platform ?? process.platform) === "win32";
+    const powershell = `$env:ELECTRON_RUN_AS_NODE='1'; & ${quotePowerShell(options.executable)} ${quotePowerShell(options.script)}`;
+    groups.push({
+      matcher: "write|edit|apply_patch",
+      hooks: [{
+        type: "command",
+        command: windows ? "powershell.exe" : "/usr/bin/env",
+        args: windows
+          ? ["-NoProfile", "-NonInteractive", "-Command", powershell, options.url, options.token, MARKER + options.id]
+          : ["ELECTRON_RUN_AS_NODE=1", options.executable, options.script, options.url, options.token, MARKER + options.id],
+      }],
+    });
+    write(file, root);
+  });
+}
+
+export async function removeHooks(home: string, id: string): Promise<void> {
+  const file = path.join(home, HOOKS_FILE);
+  if (!existsSync(file)) return;
+  await withLock(home, async () => {
+    if (!existsSync(file)) return;
+    const root = read(file);
+    removeManaged(root, (markerId) => markerId === id);
+    write(file, root);
+  });
+}
+
+function quotePowerShell(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function managedHandlers(root: JsonObject): { id: string; url: string }[] {
+  const out: { id: string; url: string }[] = [];
+  const hooks = root.hooks;
+  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return out;
+  for (const groups of Object.values(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) continue;
+      for (const handler of group.hooks) {
+        const args = handler?.args;
+        if (!Array.isArray(args)) continue;
+        const markerIndex = args.findIndex((arg) => typeof arg === "string" && arg.startsWith(MARKER));
+        if (markerIndex < 2) continue;
+        out.push({ id: String(args[markerIndex]).slice(MARKER.length), url: String(args[markerIndex - 2] ?? "") });
+      }
+    }
+  }
+  return out;
+}
+
+function removeManaged(root: JsonObject, drop: (id: string) => boolean): void {
+  const hooks = root.hooks;
+  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return;
+  for (const [event, value] of Object.entries(hooks)) {
+    if (!Array.isArray(value)) continue;
+    for (let i = value.length - 1; i >= 0; i--) {
+      const handlers = value[i]?.hooks;
+      if (!Array.isArray(handlers)) continue;
+      for (let j = handlers.length - 1; j >= 0; j--) {
+        const args = handlers[j]?.args;
+        if (!Array.isArray(args)) continue;
+        const marker = args.find((arg) => typeof arg === "string" && arg.startsWith(MARKER));
+        if (typeof marker === "string" && drop(marker.slice(MARKER.length))) handlers.splice(j, 1);
+      }
+      if (handlers.length === 0) value.splice(i, 1);
+    }
+    if (value.length === 0) delete hooks[event];
+  }
+  if (Object.keys(hooks).length === 0) delete root.hooks;
+}
+
+function objectAt(root: JsonObject, key: string): JsonObject {
+  const current = root[key];
+  if (current === undefined || current === null) return (root[key] = {});
+  if (typeof current !== "object" || Array.isArray(current)) throw new Error(`${key} in ${HOOKS_FILE} must be an object`);
+  return current;
+}
+
+function arrayAt(root: JsonObject, key: string): any[] {
+  const current = root[key];
+  if (current === undefined || current === null) return (root[key] = []);
+  if (!Array.isArray(current)) throw new Error(`${key} in ${HOOKS_FILE} must be an array`);
+  return current;
+}
+
+function read(file: string): JsonObject {
+  if (!existsSync(file)) return {};
+  const parsed = JSON.parse(readFileSync(file, "utf8"));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${HOOKS_FILE} must contain a JSON object`);
+  return parsed;
+}
+
+function write(file: string, root: JsonObject): void {
+  const temp = path.join(path.dirname(file), `.hooks-${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(temp, JSON.stringify(root, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    renameSync(temp, file);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
+}
+
+async function withLock(home: string, block: () => Promise<void>): Promise<void> {
+  mkdirSync(home, { recursive: true });
+  const lock = path.join(home, LOCK_FILE);
+  let fd: number | null = null;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      fd = openSync(lock, "wx", 0o600);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 60_000) unlinkSync(lock);
+      } catch {
+        // Another process may have released it between the stat and unlink.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  if (fd === null) throw new Error(`could not lock ${lock}`);
+  try {
+    await block();
+  } finally {
+    closeSync(fd);
+    try { unlinkSync(lock); } catch { /* already removed */ }
+  }
+}
+
+async function probeAlive(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: 500 }, (res) => {
+      res.resume();
+      resolve(true);
+    });
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+    req.on("error", () => resolve(false));
+  });
+}

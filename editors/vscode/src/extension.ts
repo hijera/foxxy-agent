@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 import { ProcessManager, StartCancelledError } from "./process/processManager";
+import { BackendKind, hasNativeIdeApi } from "./process/backendKind";
+import { CoddyHookService, resolveCoddyHome } from "./hooks/hookService";
 import type { ProxyEnv } from "./process/proxyEnv";
 import { IdeDiffService } from "./diff/ideDiffService";
 import { EditorStateService } from "./ide/editorStateService";
@@ -35,12 +37,13 @@ import { error, info, warn, withProgress } from "./notifications";
  *    1. Resolve the bundled foxxycode binary for the running platform:
  *         <extension>/foxxycode-bin/<goos>-<goarch>/foxxycode[.exe]
  *       or the `foxxycode.binaryPath` setting override.
- *    2. Start `foxxycode http -H <host> -P <port> --cwd <workspaceRoot> [--home <home>]`
+ *    2. Start `foxxycode http` or `coddy serve` with the workspace and selected home
  *       on a free localhost port (port 0 => auto-pick).
  *    3. Poll `http://host:port/v1/models` until ready (30s), then point a
  *       WebviewPanel/WebviewView iframe at
  *       `http://host:port/?theme=<vscodeTheme>&lang=<lang>&embed=vscode`.
- *    4. Subscribe to `GET /foxxycode/ide/events` for native inline diffs.
+ *    4. With FoxxyCode subscribe to `GET /foxxycode/ide/events`; with Coddy
+ *       intercept file edits through the synchronous ToolExecute hook.
  *    5. Dispose the child process on deactivate / window close.
  *
  *  Activation is lazy: the extension activates when the FoxxyCode sidebar view
@@ -51,6 +54,7 @@ import { error, info, warn, withProgress } from "./notifications";
  *  race that an eager start-on-activate would cause. */
 
 let processManager: ProcessManager | null = null;
+let coddyHookService: CoddyHookService | null = null;
 let diffService: IdeDiffService | null = null;
 let editorStateService: EditorStateService | null = null;
 let terminalStateService: TerminalStateService | null = null;
@@ -109,14 +113,16 @@ export function activate(context: vscode.ExtensionContext): void {
     proxyEnv: initialProxyEnv,
     log,
   });
-  diffService = new IdeDiffService(workspaceRoot, log);
-  editorStateService = new EditorStateService(log);
-  terminalStateService = new TerminalStateService(log);
-  inlineCompletionService = new InlineCompletionService(log);
+  coddyHookService = new CoddyHookService(
+    context.extensionPath,
+    workspaceRoot,
+    () => readSettings().ideToolExecution,
+    log,
+  );
 
   // Activity bar webview view. The view provider owns the start flow so the
   // controller always gets its base URL (see class doc).
-  viewProvider = new FoxxyCodeViewProvider(vscode.Uri.file(context.extensionPath), processManager, diffService, (url) => {
+  viewProvider = new FoxxyCodeViewProvider(vscode.Uri.file(context.extensionPath), processManager, (url) => {
     currentUrl = url;
   });
   context.subscriptions.push(
@@ -163,12 +169,13 @@ export function activate(context: vscode.ExtensionContext): void {
   void showFirstRunIfNeeded(context);
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
   backendGeneration++;
   diffService?.dispose();
   editorStateService?.dispose();
   terminalStateService?.dispose();
   inlineCompletionService?.dispose();
+  await coddyHookService?.stop();
   processManager?.dispose();
   editorPanelController?.dispose();
   viewProvider?.controller?.dispose();
@@ -306,8 +313,50 @@ function showStartFailedNotification(msg: string): void {
   });
 }
 
+async function configureBackend(kind: BackendKind): Promise<void> {
+  if (!coddyHookService) return;
+  try {
+    if (kind === BackendKind.CODDY) {
+      const settings = readSettings();
+      await coddyHookService.start(resolveCoddyHome(settings.home, currentWorkspaceRoot()));
+    } else {
+      await coddyHookService.stop();
+    }
+  } catch (e) {
+    // A malformed user hooks.json disables IDE execution, not the whole panel.
+    activationOutput?.appendLine(`[foxxycode] Coddy IDE hooks unavailable: ${String(e)}`);
+  }
+}
+
+function startNativeServices(baseUrl: string, kind: BackendKind): void {
+  if (!hasNativeIdeApi(kind)) {
+    stopNativeServices();
+    return;
+  }
+  const log = (line: string): void => activationOutput?.appendLine(line);
+  diffService ??= new IdeDiffService(currentWorkspaceRoot(), log);
+  editorStateService ??= new EditorStateService(log);
+  terminalStateService ??= new TerminalStateService(log);
+  inlineCompletionService ??= new InlineCompletionService(log);
+  diffService.startIfNeeded(baseUrl);
+  editorStateService.startIfNeeded(baseUrl);
+  terminalStateService.startIfNeeded(baseUrl);
+  inlineCompletionService.startIfNeeded(baseUrl);
+}
+
+function stopNativeServices(): void {
+  diffService?.stop();
+  diffService = null;
+  editorStateService?.dispose();
+  editorStateService = null;
+  terminalStateService?.dispose();
+  terminalStateService = null;
+  inlineCompletionService?.dispose();
+  inlineCompletionService = null;
+}
+
 /** Start or restart the server with a notification progress indicator. */
-async function startServer(mode: "start" | "restart"): Promise<{ baseUrl: string }> {
+async function startServer(mode: "start" | "restart"): Promise<{ baseUrl: string; kind: BackendKind }> {
   if (!processManager) throw new Error(t("process.error.startFailed"));
   const pm = processManager;
   let progressReport: ((increment: number, message?: string) => void) | null = null;
@@ -329,19 +378,18 @@ async function startController(controller: FoxxyCodePanelController): Promise<vo
   const generation = backendGeneration;
   controller.showStatus(t("process.status.starting"));
   try {
-    const { baseUrl } = await startServer("start");
+    const { baseUrl, kind } = await startServer("start");
+    if (generation !== backendGeneration) return;
+    await configureBackend(kind);
     if (generation !== backendGeneration) return;
     // Adopt the backend UI language before the first iframe render so its
     // `?lang=` and the extension chrome agree from the first frame.
-    await fetchBackendLocale(baseUrl);
+    await fetchBackendLocale(baseUrl, kind);
     if (generation !== backendGeneration) return;
     syncLocaleContext();
     await controller.setBaseUrl(baseUrl);
     if (generation !== backendGeneration) return;
-    diffService?.startIfNeeded(baseUrl);
-    editorStateService?.startIfNeeded(baseUrl);
-    terminalStateService?.startIfNeeded(baseUrl);
-    inlineCompletionService?.startIfNeeded(baseUrl);
+    startNativeServices(baseUrl, kind);
   } catch (e) {
     if (e instanceof StartCancelledError || generation !== backendGeneration) return;
     const msg = (e as Error).message ?? String(e);
@@ -358,19 +406,18 @@ async function restartActive(): Promise<void> {
   const generation = ++backendGeneration;
   for (const controller of panelControllers()) controller.showStatus(t("process.status.restarting"));
   try {
-    const { baseUrl } = await startServer("restart");
+    const { baseUrl, kind } = await startServer("restart");
     if (generation !== backendGeneration) return;
-    await fetchBackendLocale(baseUrl);
+    await configureBackend(kind);
+    if (generation !== backendGeneration) return;
+    await fetchBackendLocale(baseUrl, kind);
     if (generation !== backendGeneration) return;
     syncLocaleContext();
     // Re-read the controllers after the await: a tab may have closed, or a
     // sidebar may have opened while the replacement was becoming ready.
     await Promise.all(panelControllers().map((controller) => controller.setBaseUrl(baseUrl)));
     if (generation !== backendGeneration) return;
-    diffService?.startIfNeeded(baseUrl);
-    editorStateService?.startIfNeeded(baseUrl);
-    terminalStateService?.startIfNeeded(baseUrl);
-    inlineCompletionService?.startIfNeeded(baseUrl);
+    startNativeServices(baseUrl, kind);
   } catch (e) {
     if (e instanceof StartCancelledError || generation !== backendGeneration) return;
     const msg = (e as Error).message ?? String(e);
@@ -437,7 +484,6 @@ class FoxxyCodeViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly server: ProcessManager,
-    private readonly diffService: IdeDiffService,
     private readonly onUrl: (url: string) => void,
   ) {}
 
@@ -472,17 +518,16 @@ class FoxxyCodeViewProvider implements vscode.WebviewViewProvider {
     const generation = backendGeneration;
     controller.showStatus(t("process.status.starting"));
     try {
-      const { baseUrl } = await startServer("start");
+      const { baseUrl, kind } = await startServer("start");
       if (generation !== backendGeneration) return;
-      await fetchBackendLocale(baseUrl);
+      await configureBackend(kind);
+      if (generation !== backendGeneration) return;
+      await fetchBackendLocale(baseUrl, kind);
       if (generation !== backendGeneration) return;
       syncLocaleContext();
       await controller.setBaseUrl(baseUrl);
       if (generation !== backendGeneration) return;
-      this.diffService.startIfNeeded(baseUrl);
-      editorStateService?.startIfNeeded(baseUrl);
-      terminalStateService?.startIfNeeded(baseUrl);
-      inlineCompletionService?.startIfNeeded(baseUrl);
+      startNativeServices(baseUrl, kind);
     } catch (e) {
       if (e instanceof StartCancelledError || generation !== backendGeneration) return;
       const msg = (e as Error).message ?? String(e);

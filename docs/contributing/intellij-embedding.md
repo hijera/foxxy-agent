@@ -384,3 +384,9 @@ Differences from the IntelliJ embedding:
   the IntelliJ `FoxxyCodeIdeDiffService`.
 
 The `?theme=`, `?lang=`, and `window.foxxycodeUi` contracts described above are unchanged.
+
+## Coddy's frontend in JCEF
+
+A binary override can point the panel at Coddy instead of FoxxyCode. Coddy 1.4.60 added `serve --add-extension`, so the plugin ships `coddy-ui-compat` as `coddy-ui/foxxycode-intellij.zip` and passes it on every supported launch. Its module installs `crypto.randomUUID`, `Object.groupBy` and `Map.groupBy`; `ui.compat_styles` supplies legacy-only rendering rules. Coddy's own engine-tier detection applies the CSS only on Chromium 110 and older, including the Chromium 104 baseline described above. The package is additive: it does not replace the user's frontend or other extensions, and older Coddy builds without the flag launch without it.
+
+The compatibility package is different from the native FoxxyCode SPA compatibility build above. Coddy serves its own frontend and APIs; the plugin does not try to serve FoxxyCode's SPA from Coddy. `ToolExecute` hooks handle editor file operations independently of which frontend is displayed.

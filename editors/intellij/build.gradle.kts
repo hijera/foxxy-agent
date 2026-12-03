@@ -161,6 +161,14 @@ val hostTarget = binTargets.firstOrNull { it.goos == hostGoos && it.goarch == ho
 
 val foxxycodeBinRoot = layout.buildDirectory.dir("foxxycode-bin")
 
+val coddyFrontendExtension by tasks.registering(Zip::class) {
+    group = "foxxycode"
+    description = "Package the JCEF compatibility extension for Coddy's frontend."
+    from(layout.projectDirectory.dir("src/main/resources/coddy-ui-compat"))
+    archiveFileName.set("foxxycode-intellij.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("coddy-ui"))
+}
+
 // On Windows `npm` is a batch file (npm.cmd); Gradle Exec needs the .cmd extension to launch it.
 val npmCmd = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 
@@ -394,6 +402,10 @@ tasks {
         }
         from(foxxycodeBinRoot) {
             into("${intellij.pluginName.get()}/foxxycode-bin")
+        }
+        dependsOn(coddyFrontendExtension)
+        from(coddyFrontendExtension) {
+            into("${intellij.pluginName.get()}/coddy-ui")
         }
     }
     prepareSandbox(bundleFoxxycodeBinaries)

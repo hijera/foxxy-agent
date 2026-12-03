@@ -1,5 +1,6 @@
 import * as os from "os";
 import * as path from "path";
+import { BackendKind, detectBackendKind } from "../process/backendKind";
 
 /** Resolves the bundled foxxycode binary location for the running VS Code host platform.
  *  Mirrors `editors/intellij/.../binary/Platform.kt`. */
@@ -84,11 +85,23 @@ export async function validateBinary(
   } catch {
     return { ok: false, version, message: t("binary.error.executeHelp", binaryPath) };
   }
+  const kind = detectBackendKind(help);
+  if (kind === BackendKind.CODDY) {
+    try {
+      help = (await run(binaryPath, ["serve", "--help"])).stdout;
+    } catch {
+      return { ok: false, version, message: t("binary.error.executeHelp", binaryPath) };
+    }
+  }
   const text = help.toLowerCase();
   if (text.includes("not built") || text.includes("http support is not")) {
     return { ok: false, version, message: t("binary.error.leanBuild") };
   }
-  return { ok: true, version, message: t("binary.ok.fullBuild", version) };
+  return {
+    ok: true,
+    version,
+    message: t(kind === BackendKind.CODDY ? "binary.ok.fullBuildCoddy" : "binary.ok.fullBuild", version),
+  };
 }
 
 /** Host home directory fallback (used when `foxxycode.home` is empty). */

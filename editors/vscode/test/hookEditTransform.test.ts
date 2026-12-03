@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { applyHookEdit } from "../src/hooks/editTransform";
+
+describe("applyHookEdit", () => {
+  it("writes and creates complete documents", () => {
+    expect(applyHookEdit("write", { content: "one\ntwo\n" }, "")).toBe("one\ntwo\n");
+  });
+
+  it("edits one or every occurrence while preserving CRLF", () => {
+    expect(applyHookEdit("edit", { oldString: "two", newString: "2" }, "one\r\ntwo\r\n")).toBe("one\r\n2\r\n");
+    expect(applyHookEdit("edit", { oldString: "x", newString: "y", replaceAll: true }, "x x")).toBe("y y");
+    expect(() => applyHookEdit("edit", { oldString: "missing", newString: "x" }, "body")).toThrow("oldString not found");
+  });
+
+  it("applies a unified patch", () => {
+    const diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\n")).toBe("one\n2\n");
+  });
+
+  it("applies a V4A patch and does not mistake a dashed deletion for a header", () => {
+    const diff = "*** Begin Patch\n@@\n one\n---remove me\n+2\n*** End Patch\n";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\n--remove me\n")).toBe("one\n2\n");
+  });
+});
