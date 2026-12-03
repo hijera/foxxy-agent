@@ -61,7 +61,9 @@ test("malformed or non-file ResourceURLs payloads are ignored", () => {
   expect(parseDroppedPaths({ resourceUrls: "not json" })).toEqual([]);
   expect(parseDroppedPaths({ resourceUrls: JSON.stringify({}) })).toEqual([]);
   expect(
-    parseDroppedPaths({ resourceUrls: JSON.stringify(["untitled:Untitled-1"]) }),
+    parseDroppedPaths({
+      resourceUrls: JSON.stringify(["untitled:Untitled-1"]),
+    }),
   ).toEqual([]);
 });
 
@@ -69,4 +71,26 @@ test("ResourceURLs does not suppress the plain-text fallback when it yields noth
   expect(
     parseDroppedPaths({ resourceUrls: "not json", plain: "/home/me/foo.ts" }),
   ).toEqual(["/home/me/foo.ts"]);
+});
+
+test("uses the complete VS Code Explorer path list, including folders", () => {
+  expect(
+    parseDroppedPaths({
+      codeFiles: JSON.stringify([
+        "C:\\project\\sample dir",
+        "C:\\project\\main.ts",
+        "relative",
+      ]),
+      uriList: "file:///C:/project/main.ts",
+    }),
+  ).toEqual(["C:\\project\\sample dir", "C:\\project\\main.ts"]);
+});
+
+test("uses the complete VS Code URI list and drops editor selection fragments", () => {
+  expect(
+    parseDroppedPaths({
+      codeUriList: "file:///project/src\r\nfile:///project/main%23copy.ts#73,4",
+      uriList: "file:///project/src",
+    }),
+  ).toEqual(["/project/src", "/project/main#copy.ts"]);
 });

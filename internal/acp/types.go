@@ -253,6 +253,9 @@ type ImagePartRef struct {
 // SessionPromptResult is the response to session/prompt.
 type SessionPromptResult struct {
 	StopReason StopReason `json:"stopReason"`
+	// GoalInterruption reports a worker stop superseded while its goal was
+	// being checked. A later queued answer has its own StopReason.
+	GoalInterruption *GoalInterruption `json:"-"`
 
 	// StopNotice says, in words for the user, why a turn that ended with
 	// max_turns or max_tokens stopped before its answer (in-process callers
@@ -265,6 +268,32 @@ type SessionPromptResult struct {
 	// turn ran, and this is the answer (in-process callers only, never
 	// serialised; a client over the wire got it as an agent message chunk).
 	SettingsNotice string `json:"-"`
+}
+
+const goalInterruptionMetaKey = "foxxycode.dev/goalInterruption"
+
+// MarshalJSON keeps FoxxyCode's extension inside ACP's _meta envelope. The
+// wire shape is written out here rather than derived from the struct, which is
+// what keeps StopNotice and SettingsNotice in-process only: a field added to
+// SessionPromptResult stays off the wire until it is named below too, so add
+// it here when it is meant to be serialised.
+func (r SessionPromptResult) MarshalJSON() ([]byte, error) {
+	wire := struct {
+		StopReason StopReason             `json:"stopReason"`
+		Meta       map[string]interface{} `json:"_meta,omitempty"`
+	}{StopReason: r.StopReason}
+	if r.GoalInterruption != nil {
+		wire.Meta = map[string]interface{}{goalInterruptionMetaKey: r.GoalInterruption}
+	}
+	return json.Marshal(wire)
+}
+
+// GoalInterruption describes the interrupted step and the supervisor's queue
+// decision at that boundary.
+type GoalInterruption struct {
+	StopReason       StopReason `json:"stopReason"`
+	Reason           string     `json:"reason"`
+	CanContinueQueue bool       `json:"canContinueQueue"`
 }
 
 // StopReason describes why a prompt turn ended.

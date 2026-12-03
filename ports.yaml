@@ -14981,3 +14981,34 @@ ports:
   reason: Redundant integration/release merge; every constituent net change is included
     in the consolidated upstream 1.2.84-1.2.85 port.
   remaining: []
+- upstream_sha: 2dda4dbf12e215cebfcab23511e536250ecc78ce
+  status: partial
+  fork_commits:
+  - f5a16717c1c15bd98feb8953d515be3d2a7d191a
+  - e73bf5ab5c5cf91a963ff485d8c6792d8a9a770c
+  - 095a9d4d9187ae71115e633b78e668659ad595a7
+  - 95c00e6c47804e7022d8d887bf7c03cda673577b
+  reason: 'Selective port in PR #169: restore the viewed session''s stored selection
+    on ordinary and running-session opens, reset the once-per-open guards on hash
+    navigation, and hold Mode/Model/Reasoning picks over racing snapshots. FoxxyCode''s
+    top-level mode snapshot and existing new-chat behavior are preserved.'
+  remaining:
+  - Port the Composer and streamResponses sessionLoading admission guards, including
+    prompt and attachment recovery when the opened session''s settings are not ready.
+  - Port the 404/new-chat settlement through resetNewChatSettings on every no-session
+    route and its regression coverage.
+- upstream_sha: 3c495d7a126c4757da6ba71bc76a1fd450c99637
+  status: partial
+  fork_commits:
+  - f5a16717c1c15bd98feb8953d515be3d2a7d191a
+  - df7523298f68f6d0a1a7c09353b242d9c6f63a23
+  - 095a9d4d9187ae71115e633b78e668659ad595a7
+  - 95c00e6c47804e7022d8d887bf7c03cda673577b
+  reason: 'Selective port in PR #169: the settings-only read on the stream-shadow
+    open path shares mirrorSettingsRead with transcript reads and is detached from
+    the rest of the open; a read that lands after the viewer moved on is dropped.'
+  remaining:
+  - Port opening-read retries and failed-read/404 settlement (readOpening, failedReadStatusRef,
+    settleUnknownSession) without resetting a first message''s start-page picks.
+  - Port the latest-render queue fallback (sendLatest) and the Composer admission
+    guard while session settings load.

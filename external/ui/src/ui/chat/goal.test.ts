@@ -209,7 +209,9 @@ test("a goal turn reads from either wire shape and its row text mirrors the serv
 });
 
 function goalRow(id: string, raw: Record<string, unknown>): GoalTurnItem {
-  return goalTurnItem(JSON.stringify(raw), id)!;
+  // A stamp of its own, never the replaced prompt's: the takeover keeps the
+  // prompt's date.
+  return goalTurnItem(JSON.stringify(raw), id, "2026-10-07T11:00:00Z")!;
 }
 
 test("the kickoff row takes the place of the /goal prompt this tab sent", () => {

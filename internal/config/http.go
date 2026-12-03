@@ -18,9 +18,9 @@ type HTTPServerConfig struct {
 	// exists for. Set `httpserver.enable: false` on a node that should only
 	// poll a messenger or relay a swarm.
 	Enabled *bool `yaml:"enable"`
-	// Host is the default bind address when `foxxycode serve` does not override -H/--host. Empty falls back to 127.0.0.1, so a process that was started for some other subsystem never opens the API to the network by accident.
+	// Host is the default bind address when `foxxycode serve` or its `http` alias does not override -H/--host. Serve falls back to 127.0.0.1, so a process started for some other subsystem never opens the API to the network by accident; the alias keeps its all-interface fallback.
 	Host string `yaml:"host"`
-	// Port is the default listen port when `foxxycode serve` does not override -P/--port. Zero falls back to 12345.
+	// Port is the default listen port when `foxxycode serve` or its `http` alias does not override -P/--port. Zero falls back to 12345.
 	Port int `yaml:"port"`
 	// AuthToken is the optional bearer credential for the HTTP API. Empty means no authentication
 	// (historical "no login" behavior). "${ENV}" references are expanded at load. The HTTP layer
@@ -356,9 +356,8 @@ func (h *HTTPServerConfig) IsEnabled() bool {
 }
 
 // DefaultListenHost returns YAML host or the CLI fallback when omitted.
-// `foxxycode http` is a command whose only job is to serve the API, and it has
-// answered on every interface since it existed; ServeListenHost is the narrower
-// answer for `foxxycode serve`.
+// The HTTP alias keeps its original all-interface fallback. ServeListenHost
+// provides the loopback fallback of the serve command.
 func (h *HTTPServerConfig) DefaultListenHost() string {
 	if s := strings.TrimSpace(h.Host); s != "" {
 		return s

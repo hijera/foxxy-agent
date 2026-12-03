@@ -8,7 +8,7 @@ Feature: A turn a finished background task started is marked as a wake for the w
   the turn waits for it instead of being refused.
 
   Scenario: The woken turn is marked as the wake, live and after a reload
-    Given a foxxycode serve HTTP API whose agent is a scripted model
+    Given a standalone foxxycode http server whose agent is a scripted model
     And a browser following the server's events
     When the user asks the agent to "start the tests" in the background
     Then the events stream announces a background wake of that session naming the task as "failed"
@@ -18,7 +18,7 @@ Feature: A turn a finished background task started is marked as a wake for the w
     And the session's background tasks say the task woke the agent
 
   Scenario: A permission prompt raised in a woken turn waits for the web UI
-    Given a foxxycode serve HTTP API whose agent is a scripted model that fixes what woke it
+    Given a standalone foxxycode http server whose agent is a scripted model that fixes what woke it
     And a browser following the server's events
     When the user asks the agent to "start the tests" in the background
     Then the woken turn's stream asks permission to create the fix file

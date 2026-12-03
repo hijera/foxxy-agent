@@ -5,9 +5,7 @@ package httpserver
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,29 +16,24 @@ import (
 	"github.com/hijera/foxxycode-agent/external/scheduler"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
+	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
-	"github.com/hijera/foxxycode-agent/internal/dryrun"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/logger"
 	"github.com/hijera/foxxycode-agent/internal/netx"
-	"github.com/hijera/foxxycode-agent/internal/project"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
 
-// CommandDeps wires foxxycode main helpers into the http subcommand without an import cycle.
+// CommandDeps wires foxxycode main helpers into the embedded desktop server without an import cycle.
 type CommandDeps struct {
 	NewServerRef func(**acp.Server, *config.Config, func() *config.Config) acp.UpdateSender
 	EnsureHome   func(string) error
 	OpenStore    func(string, *config.Config) (*session.FileStore, error)
-	// CheckOutput is where -t / --test-config and --dry-run print their
-	// report; nil means stdout. cmd/foxxycode passes the writer the console,
-	// acp and serve print to, so the report reads the same from every command.
-	CheckOutput io.Writer
 }
 
-// StartParams configures PrepareHTTP / StartHTTP.
+// StartParams configures the embedded desktop server.
 type StartParams struct {
 	CLI              config.CLIPaths
 	SessionsRoot     string
@@ -67,22 +60,6 @@ type StartParams struct {
 	// FolderPicker opens a native folder dialog (desktop mode); nil keeps
 	// POST /foxxycode/project/pick-folder at 501.
 	FolderPicker FolderPickerFunc
-}
-
-// boolFlagIfPassed returns val only when name was explicitly given on fs, so an
-// unset flag leaves the config value alone (same contract as ApplySkillsAutoDiscoveryFlag).
-func boolFlagIfPassed(fs *flag.FlagSet, name string, val *bool) *bool {
-	if fs == nil || val == nil {
-		return nil
-	}
-	var out *bool
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			v := *val
-			out = &v
-		}
-	})
-	return out
 }
 
 // StartedHTTP holds a running HTTP stack built by StartHTTP.
@@ -214,10 +191,9 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 			"set httpserver.login.user and password_hash (`foxxycode serve set-password`), " +
 			"or " + LoginUserEnvVar + " / " + LoginPasswordEnvVar)
 	}
-	// The IntelliJ and VS Code plugins and `foxxycode desktop` start this command
-	// on 127.0.0.1 and call it with no credential. A direct loopback client
-	// therefore passes the sign-in form here; `foxxycode serve` has no such rule.
-	s.SetTrustLoopbackClients(true)
+	explicitCWD := strings.TrimSpace(params.CLI.CWD) != "" ||
+		strings.TrimSpace(os.Getenv(config.EnvFOXXYCODECWD)) != ""
+	s.attachLocalEditor(paths.Home, explicitCWD)
 	loginOn := s.loginPolicyNow().enabled
 	authOn := len(cfg.HTTPServer.EffectiveAuthTokens()) > 0 || len(extraTokens) > 0 || loginOn
 	if effHost, _, err := net.SplitHostPort(listenAddr); err == nil {
@@ -231,21 +207,8 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 	}
 	warnOpenCORS(log, &cfg.HTTPServer, listenAddr, authOn)
 
-	if ps, err := project.Open(paths.Home); err != nil {
-		log.Warn("project store unavailable", "error", err)
-	} else {
-		// An explicit -cwd flag or FOXXYCODE_CWD wins over the persisted
-		// project; otherwise the last opened project is restored.
-		explicitCWD := strings.TrimSpace(params.CLI.CWD) != "" ||
-			strings.TrimSpace(os.Getenv(config.EnvFOXXYCODECWD)) != ""
-		if explicitCWD {
-			if err := ps.SetCurrent(paths.CWD); err != nil {
-				log.Warn("project seed from cwd", "cwd", paths.CWD, "error", err)
-			}
-		}
-		s.AttachProjectStore(ps)
-	}
 	s.SetFolderPicker(params.FolderPicker)
+	s.AttachBackgroundWaker()
 	// Standalone HTTP has the same process-wide MCP lifetime as serve, ACP and
 	// the console: globals start before the listener and stay until Shutdown.
 	mgr.StartGlobalMCPServers()
@@ -378,6 +341,7 @@ func (st *StartedHTTP) Shutdown(ctx context.Context) error {
 	}
 	if st.Server != nil {
 		st.Server.Drain()
+		bgtask.Default().SubscribeKeyed(bgtask.WakeWatcherKey, nil)
 	}
 	if st.Manager != nil {
 		st.Manager.CloseMCP()
@@ -386,101 +350,6 @@ func (st *StartedHTTP) Shutdown(ctx context.Context) error {
 		return st.LogCloser()
 	}
 	return nil
-}
-
-// Run executes the foxxycode http subcommand.
-func Run(args []string, deps CommandDeps) error {
-	fs := flag.NewFlagSet("http", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	cfgPath := fs.String("config", "", "path to config.yaml (FOXXYCODE_CONFIG, else <home>/config.yaml or legacy search paths)")
-	logLevel := fs.String("log-level", "", "debug|info|warn|error (default from config)")
-	logOutput := fs.String("log-output", "", "stdout|stderr|file|both (default from config)")
-	logFile := fs.String("log-file", "", "log file path when output includes file (default from config)")
-	logFormat := fs.String("log-format", "", "text|json (default from config)")
-	homeDir := fs.String("home", "", "agent state directory (FOXXYCODE_HOME, default ~/.foxxycode)")
-	httpCWD := fs.String("cwd", "", "default session cwd when the client omits cwd (FOXXYCODE_CWD, default process cwd)")
-	sessionsRoot := fs.String("sessions-dir", "", "sessions root (empty uses config sessions.dir or ~/.foxxycode/sessions)")
-	persistedSession := fs.String("session-id", "", "optional session id for new sessions (folder name)")
-	host := fs.String("H", "0.0.0.0", "bind address for HTTP")
-	port := fs.String("P", "12345", "listen port for HTTP")
-	fs.StringVar(host, "host", "0.0.0.0", "bind address for HTTP (alias of -H)")
-	fs.StringVar(port, "port", "12345", "listen port (alias of -P)")
-	schedulerEnabled := fs.Bool("scheduler-enabled", false, "set scheduler.enable=true in this process (build with -tags scheduler)")
-	authToken := fs.String("auth-token", "", "bearer token required on /v1/* and /foxxycode/* routes (else FOXXYCODE_HTTP_TOKEN, else httpserver.auth_token). Empty = no auth")
-	planNoSelfRun := fs.Bool(config.PlanNoSelfRunFlagName, false, "forbid the model from leaving plan mode itself (hides plan_exit, refuses tools outside the plan allowlist); overrides tools.plan_no_self_run")
-	debugFlag := fs.Bool(config.DebugFlagName, false, "enable diagnostics: forces debug log level (sets debug.enable=true)")
-	projectTrust := fs.String(config.ProjectTrustFlagName, "", config.ProjectTrustFlagUsage)
-	testConfig := config.AddCheckFlag(fs)
-	dryRun := dryrun.AddFlag(fs)
-
-	fs.Usage = func() {
-		_, _ = fmt.Fprintf(fs.Output(), "Usage of http:\n")
-		fs.PrintDefaults()
-	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	params := StartParams{
-		CLI: config.CLIPaths{
-			Home:   strings.TrimSpace(*homeDir),
-			CWD:    strings.TrimSpace(*httpCWD),
-			Config: strings.TrimSpace(*cfgPath),
-		},
-		SessionsRoot: *sessionsRoot,
-		SessionID:    *persistedSession,
-		Host:         *host,
-		Port:         *port,
-		LoggerOverrides: config.LoggerCLIOverrides{
-			Level:  strings.TrimSpace(*logLevel),
-			Output: strings.TrimSpace(*logOutput),
-			File:   strings.TrimSpace(*logFile),
-			Format: strings.TrimSpace(*logFormat),
-		},
-		SchedulerEnabled: *schedulerEnabled,
-		AuthToken:        strings.TrimSpace(*authToken),
-		PlanNoSelfRun:    boolFlagIfPassed(fs, config.PlanNoSelfRunFlagName, planNoSelfRun),
-		Debug:            boolFlagIfPassed(fs, config.DebugFlagName, debugFlag),
-		ProjectTrust:     strings.TrimSpace(*projectTrust),
-	}
-	out := deps.CheckOutput
-	if out == nil {
-		out = os.Stdout
-	}
-	// A config check reports on the file and leaves: nothing is created under
-	// the home and no server starts. Next to --dry-run it asks for the full
-	// report instead of the problems-only one.
-	if *testConfig && !*dryRun {
-		return config.RunCheck(out, params.CLI)
-	}
-	// A dry run applies the flags as a start would and tries the address the
-	// server would bind, on top of everything the file names.
-	if *dryRun {
-		return dryrun.RunAndReport(out, params.CLI, *testConfig,
-			func(c *config.Config) error { return applyStartOverrides(c, params) },
-			func(prep *dryrun.Prepared) (dryrun.Request, error) {
-				cfg := &prep.Cfg.HTTPServer
-				// Preparing the config loads <home>/.env with the usual precedence.
-				tokenOn := params.AuthToken != "" || len(cfg.EffectiveAuthTokens()) > 0 || strings.TrimSpace(os.Getenv(TokenEnvVar)) != ""
-				envAccount := strings.TrimSpace(os.Getenv(LoginUserEnvVar)) != "" && os.Getenv(LoginPasswordEnvVar) != ""
-				loginOn := !cfg.Login.IsExplicitlyDisabled() && (cfg.Login.HasAccount() || envAccount)
-				return dryrun.Request{
-					Surface:   dryrun.SurfaceHTTP,
-					Listeners: []dryrun.Listener{{Path: "httpserver", Addr: listenAddress(prep.Cfg, params)}},
-					WebUIOpen: !cfg.AllowInsecure && !tokenOn && !loginOn,
-				}, nil
-			})
-	}
-
-	st, err := StartHTTP(deps, params)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Shutdown(context.Background()) }()
-	return st.ListenAndServe()
 }
 
 // isLoopbackHost reports whether a bind host only accepts local connections.

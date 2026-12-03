@@ -9,7 +9,6 @@ package httpserver
 // routes are open without a credential to that same client and to nobody else.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -24,8 +23,8 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
-// startHTTPWith runs StartHTTP - what `foxxycode http`, the plugins and the
-// desktop app go through - over a config body, without listening.
+// startHTTPWith runs the embedded desktop HTTP stack over a config body,
+// without listening.
 func startHTTPWith(t *testing.T, body string) (*StartedHTTP, error) {
 	t.Helper()
 	home := t.TempDir()
@@ -157,50 +156,6 @@ func TestIsDirectLoopbackClient(t *testing.T) {
 			}
 			if got := isDirectLoopbackClient(r); got != tc.want {
 				t.Fatalf("isDirectLoopbackClient(peer %s, host %s, %v) = %v, want %v", tc.remote, tc.host, tc.headers, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestHTTPDryRunWarnsAboutOpenCORS(t *testing.T) {
-	for _, tc := range []struct {
-		name, extraConfig, token, dotenv string
-		warn                             bool
-	}{
-		{name: "open", warn: true},
-		{name: "bearer flag", token: "test-token"},
-		{name: "bearer in config", extraConfig: "  auth_token: test-token\n"},
-		{name: "bearer in dotenv", dotenv: TokenEnvVar + "=test-token\n"},
-		{name: "account in dotenv", extraConfig: "  login:\n    enable: true\n", dotenv: LoginUserEnvVar + "=test-user\n" + LoginPasswordEnvVar + "=test-password\n"},
-		{name: "insecure by choice", extraConfig: "  allow_insecure: true\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(TokenEnvVar, "")
-			t.Setenv(LoginUserEnvVar, "")
-			t.Setenv(LoginPasswordEnvVar, "")
-			home := t.TempDir()
-			if tc.dotenv != "" {
-				for _, key := range []string{TokenEnvVar, LoginUserEnvVar, LoginPasswordEnvVar} {
-					if err := os.Unsetenv(key); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := os.WriteFile(filepath.Join(home, ".env"), []byte(tc.dotenv), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cfgPath := filepath.Join(home, "config.yaml")
-			body := "httpserver:\n  cors:\n    enable: true\n    allow_loopback: true\n" + tc.extraConfig
-			if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			var report bytes.Buffer
-			args := []string{"--dry-run", "--home", home, "--cwd", home, "--config", cfgPath, "-H", "127.0.0.1", "-P", "0", "--auth-token", tc.token}
-			if err := Run(args, CommandDeps{CheckOutput: &report}); err != nil {
-				t.Fatalf("http --dry-run: %v\n%s", err, report.String())
-			}
-			if got := strings.Contains(report.String(), "CORS admits"); got != tc.warn {
-				t.Fatalf("CORS warning present = %t, want %t\n%s", got, tc.warn, report.String())
 			}
 		})
 	}

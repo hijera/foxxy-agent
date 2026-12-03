@@ -91,6 +91,12 @@ func (m *Manager) get(sessionID, profileDir string, cfg *config.BrowserConfig) (
 		delete(m.browsers, key)
 		stale = b
 	}
+	if stale != nil {
+		// LostConnection can fire before Chrome closes its DevTools listener.
+		// Let the old process release the persistent profile before deciding
+		// that a recovery profile is necessary.
+		waitForProfileRelease(profileDir, browserExitGrace)
+	}
 	b, err := launchSessionBrowser(cfg, profileDir)
 	if err != nil {
 		m.mu.Unlock()

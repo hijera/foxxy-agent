@@ -77,6 +77,8 @@ type DaemonOptions struct {
 	Config string
 	// LogPath is where the daemon's output goes. Empty puts it under the home.
 	LogPath string
+	// HTTPAlias preserves the http entrypoint and its IDE defaults on restart.
+	HTTPAlias bool
 	// Args are the `foxxycode serve` arguments to bring the daemon back with,
 	// already stripped of the ones that only make sense once (--daemon).
 	Args []string
@@ -92,6 +94,14 @@ func DefaultLogPath(home string) string {
 		return ""
 	}
 	return filepath.Join(home, "logs", "serve.log")
+}
+
+func (o DaemonOptions) commandArgs() []string {
+	command := "serve"
+	if o.HTTPAlias {
+		command = "http"
+	}
+	return append([]string{command}, o.Args...)
 }
 
 func (o DaemonOptions) logPath() string {
@@ -140,7 +150,7 @@ func StartDetached(opts DaemonOptions) (Record, error) {
 	}
 	defer func() { _ = logFile.Close() }()
 
-	cmd := exec.Command(exe, append([]string{"serve"}, opts.Args...)...)
+	cmd := exec.Command(exe, opts.commandArgs()...)
 	cmd.Env = append(os.Environ(), EnvRole+"="+RoleDispatcher)
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
@@ -185,6 +195,7 @@ func RunDispatcher(ctx context.Context, opts DaemonOptions) error {
 		Version:   version.Get(),
 		Config:    opts.Config,
 		Log:       opts.logPath(),
+		HTTPAlias: opts.HTTPAlias,
 		Args:      opts.Args,
 	}
 	if err := WriteRecord(opts.Home, self); err != nil {
@@ -284,7 +295,7 @@ func runWorkerProcess(ctx context.Context, opts DaemonOptions, onStart func(pid 
 	if err != nil {
 		return 1, fmt.Errorf("locate the foxxycode binary: %w", err)
 	}
-	cmd := exec.Command(exe, append([]string{"serve"}, opts.Args...)...)
+	cmd := exec.Command(exe, opts.commandArgs()...)
 	cmd.Env = append(os.Environ(), EnvRole+"="+RoleWorker)
 	// The dispatcher's own output is already the log file, so the worker writing
 	// to the same descriptors is what puts both halves in one place.

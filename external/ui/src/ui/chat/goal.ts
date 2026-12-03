@@ -402,8 +402,17 @@ export function goalTurnText(turn: GoalTurn, t: Translate): string {
 
 export type GoalTurnItem = Extract<TranscriptItem, { type: "goal_turn" }>;
 
-/** The transcript item of an `event: goal_turn` frame; null for one that is not JSON or names no kind. */
-export function goalTurnItem(data: string, id: string): GoalTurnItem | null {
+/**
+ * The transcript item of an `event: goal_turn` frame; null for one that is not
+ * JSON or names no kind. `createdAtUtc` is the frame's own clock (`eventNow()`
+ * in the reader): a row dated on arrival would stamp a reconnect replay with
+ * the replay's time and restart the live status line's turn clock.
+ */
+export function goalTurnItem(
+  data: string,
+  id: string,
+  createdAtUtc: string,
+): GoalTurnItem | null {
   let raw: unknown;
   try {
     raw = JSON.parse(data);
@@ -418,7 +427,7 @@ export function goalTurnItem(data: string, id: string): GoalTurnItem | null {
     id,
     type: "goal_turn",
     turn,
-    createdAtUtc: new Date().toISOString(),
+    createdAtUtc,
   };
 }
 
