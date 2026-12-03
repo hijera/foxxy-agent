@@ -1,4 +1,4 @@
-# Upstream sync history
+g# Upstream sync history
 
 This is the archived detailed journal. Keep wave narratives, validation logs, live-run evidence and superseded follow-ups here; `UPSTREAM_SYNC.md` holds only the current synchronization state and the standing registry. The archived text is kept as it was written, including instructions and checkpoints that were current at the time, apart from relative links repaired for this file's own location and one wording correction.
 
@@ -13,6 +13,16 @@ This is the archived detailed journal. Keep wave narratives, validation logs, li
   `git log --oneline <last-synced>..upstream/main` и портировать непортированное.
 
 ---
+
+## Sync through upstream 1.2.88 — 2026-11-29
+
+Checkpoint: `1a295ccd2629da0f1bfa40ca8082a9171695d34c` (tag `1.2.88`), following `f573a2bbb5ee15fa4f06361aa8232b500c2c289e` (`1.2.85`). Implementation: `599bf95ce8c42d52b570a57c4371874591525f0a` on branch `codex/upstream-1-2-88`, based on PR #174 head `40e308487ae806001089befd4398c0c8110750b9`. All 21 commits are accounted for: 18 adapted constituent changes and three redundant integration merges. No remaining work in this range.
+
+- Ported native multi-arch image builds: both build stages run on the build platform and cross-compile, so no step runs under emulation; the `TARGETOS`/`TARGETARCH` defaults that made the `linux/arm64` variant ship an x86-64 binary are gone, and `scripts/check-image.sh` (`make check-image`, a pull-request job and a release gate before the push) reads each variant's ELF header.
+- Ported the composer that grows with its draft and expands under the chat header, transcript selections offered as quotes, pickers kept inside an expanded field, another session opening at its newest message, and the start screen's permission chip following the live configured mode through `permissionMode` on `GET /foxxycode/info`.
+- Ported unsaved-settings awareness: Save stands out, closing over edits asks first, edits made during a save survive, and a page switched to another environment refuses the save with a reason instead of writing elsewhere.
+- Preserved every registered divergence, the `browser` build tag, localized dictionaries, visual-viewport bounds, queue de-duplication and the workspace recovery path. Chromium 104 has no `:has()`, so the new states are React marker classes; dynamic viewport rules keep `vh` fallbacks and the save animation stops for both reduced-motion preferences and the fork's reduced-effects host setting.
+- Validation: the focused Docker, HTTP and SPA suites pass, including the permission-mode reload and OpenAPI contract tests (12 permission-chip cases, 15 unsaved-settings cases) and the complete SPA suite at 397 files / 3,998 tests after the merge with current main. `make lint`, `make check-windows`, `make lint-windows`, `make docs-check`, `make site-schema-check` and the 94 upstream-helper tests pass. Real-Chromium checks cover long prompts, quotes, unsaved settings and the long-transcript scenario at desktop and phone sizes. The real Docker image build did not run on the Windows host, which has no Docker; the Dockerfile/platform BDD tests and the new CI job cover it. Scope and adaptations: `docs/plans/upstream-1.2.88-port.md`.
 
 ## Sync through upstream 1.2.85 — 2026-11-27
 

@@ -263,6 +263,10 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
+The **Docker image** job builds the `linux/amd64` and `linux/arm64` release variants.
+It checks each variant's binary with **`make check-image`**. See
+[Checking the platforms of the image](../getting-started/docker.md#checking-the-platforms-of-the-image).
+
 **`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
 
 The Linux CI jobs with the **`browser`** tag, including the race detector, verify

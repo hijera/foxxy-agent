@@ -1364,7 +1364,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/info": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Which build serves this API, and where",
-					"description": "Names the version of the foxxycode binary serving this API, the same string `foxxycode -v` prints, and the host name of the machine it runs on. The web UI shows the version in the start screen's footer, for the server the page is talking to (the local one, a remote or a node reached through a relay), and names the machine the page runs on by its host name on the swarm map.",
+					"description": "Names the version of the foxxycode binary serving this API, the same string `foxxycode -v` prints, the host name of the machine it runs on, and the permission mode a new session starts under (**`tools.permission_mode`** of the live configuration, **`ask`** when it names none - the **configuredPermissionMode** of a session's settings snapshot). The web UI shows the version in the start screen's footer, for the server the page is talking to (the local one, a remote or a node reached through a relay), and names the machine the page runs on by its host name on the swarm map. Its start screen has no session yet, so its permission chip shows **permissionMode** and sends an explicit choice with the first message as **`/permissions <mode>`**; the answer follows every reload of the configuration (**event: config_reloaded** on **GET /foxxycode/events**).",
 					"operationId": "foxxycodeInfoGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -1373,11 +1373,16 @@ func openAPISpec() map[string]interface{} {
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
 										"type":     "object",
-										"required": []string{"object", "version", "hostname"},
+										"required": []string{"object", "version", "hostname", "permissionMode"},
 										"properties": map[string]interface{}{
 											"object":   map[string]interface{}{"type": "string", "enum": []string{"foxxycode.info"}},
 											"version":  map[string]interface{}{"type": "string", "example": "1.2.35"},
 											"hostname": map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
+											"permissionMode": map[string]interface{}{
+												"type":        "string",
+												"enum":        []string{"ask", "accept_edits", "bypass"},
+												"description": "The permission mode a new session starts under: `tools.permission_mode` of the live configuration, `ask` when it names none.",
+											},
 										},
 									},
 								},

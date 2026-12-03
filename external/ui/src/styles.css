@@ -608,6 +608,18 @@
 
 /* foxxycode:styles svn */
 
+:root {
+  /* One step of the top rhythm, the same in every theme: from the window's
+     edge to the chat header on a desktop (to the top bar on the stacked shell,
+     where it is 10px), from the bar to the header, and around the expand
+     control of an expanded composer. */
+  --foxxycode-top-rhythm: 14px;
+  /* The docked composer's wrap above its card: 14px here, 18px on the stacked
+     shell, which sets it in its own block below. The expand control and the
+     jump stand on the card, not on the wrap, so they subtract it. */
+  --foxxycode-composer-wrap-pad: 14px;
+}
+
 @media (min-width: 761px) {
   :root {
     --rail-pill-track: 76px;
@@ -2938,6 +2950,118 @@ a.rail-brand {
   pointer-events: auto;
 }
 
+/* Expand / collapse of the docked composer (issue #342,
+   chat/ComposerExpandButton.tsx): the scroll-to-bottom circle's size, glass and
+   shadow, in the slot right over the composer's right edge, where it stays;
+   the jumps of the transcript stand one slot higher, above it, so the two
+   read as a pair of different controls (arrows to the corners here, an arrow
+   up or down there). Expanded, the jumps are hidden and the control stands
+   one step of the top rhythm over the card, the header one step above it. */
+.chat-expand-composer {
+  position: absolute;
+  right: 8px;
+  bottom: 100%;
+  z-index: 2;
+  margin-bottom: calc(10px - var(--foxxycode-composer-wrap-pad));
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--foxxycode-glass-panel-border);
+  background: var(--foxxycode-glass-panel-bg);
+  backdrop-filter: var(--foxxycode-glass-panel-backdrop);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.32),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+  color: color-mix(in srgb, var(--text) 76%, var(--foxxycode-blend-base));
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.chat-expand-composer.is-expanded {
+  margin-bottom: var(--foxxycode-top-rhythm);
+  color: var(--text);
+}
+
+.chat-expand-composer:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 24%, var(--foxxycode-blend-base));
+}
+
+.chat-expand-composer:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[data-theme="light"] .chat-expand-composer {
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.14),
+    0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Expanded, the card is the top of the docked block: the strip over it holds
+   the control alone. */
+.composer-wrap.composer-wrap--expanded {
+  padding-top: 0;
+}
+
+/* Quote: the button a text selection in the transcript offers (issue #342,
+   chat/TranscriptQuoteButton.tsx). Fixed to the viewport by the selection's
+   box - above it with a mouse, below it on a touch screen, where the
+   browser's own selection menu takes the space above - and cut from the same
+   glass as the scroll-to-bottom circle, so every theme carries it. */
+.transcript-quote-btn {
+  position: fixed;
+  z-index: 30;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--foxxycode-glass-panel-border);
+  background: var(--foxxycode-glass-panel-bg);
+  backdrop-filter: var(--foxxycode-glass-panel-backdrop);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.32),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.transcript-quote-btn--below {
+  transform: translate(-50%, 0);
+}
+
+.transcript-quote-btn:hover {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--foxxycode-blend-base));
+}
+
+.transcript-quote-btn:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[data-theme="light"] .transcript-quote-btn {
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.14),
+    0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
 /* Scroll-to-bottom: hangs off the top edge of the docked block, against the
    composer's right edge, so it rides with the composer on every shell - the
    absolute desktop dock, the fixed mobile one, and the inset the tasks panel
@@ -3003,6 +3127,34 @@ a.rail-brand {
 @media (prefers-reduced-motion: reduce) {
   .chat-scroll-bottom,
   .chat-scroll-bottom.is-visible {
+    transition: none;
+  }
+}
+
+/* With the expand control in the composer's slot, the jump to the newest
+   message stands over it, 10px apart, as the control stands 10px over the
+   composer; both on the vertical line of the improve-prompt wand (its centre
+   25px from the card's outer edge - 12px, half of 24px and the card's 1px
+   border - theirs 8px plus half of 34px). */
+.chat-bottom-inner.chat-bottom-inner--expandable > .chat-scroll-bottom {
+  right: 8px;
+  margin-bottom: calc(54px - var(--foxxycode-composer-wrap-pad));
+}
+
+/* A usage banner over the composer is the block's top: the two keep their
+   10px over it instead of reaching down to the card. */
+.chat-bottom-inner.chat-bottom-inner--usage
+  > .chat-expand-composer:not(.is-expanded) {
+  margin-bottom: 10px;
+}
+
+.chat-bottom-inner.chat-bottom-inner--usage.chat-bottom-inner--expandable
+  > .chat-scroll-bottom {
+  margin-bottom: 54px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-expand-composer {
     transition: none;
   }
 }
@@ -3498,6 +3650,23 @@ a.rail-brand {
   white-space: pre-wrap;
   word-break: break-word;
   font: inherit;
+}
+
+/* A passage the prompt quotes (Markdown "> " lines, taken from the transcript
+   with Quote - issue #342): a block of its own with a bar on its left, in a
+   quieter tint than what the reader wrote under it. */
+.msg-user-quote {
+  margin: 0;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid
+    color-mix(in srgb, var(--text) 26%, var(--foxxycode-blend-base));
+  color: color-mix(in srgb, var(--text) 72%, var(--foxxycode-blend-base));
+}
+
+.msg-user-quote + .msg-user-quote,
+.msg-user-quote + .msg-user-text,
+.msg-user-text + .msg-user-quote {
+  margin-top: 8px;
 }
 
 .msg-assistant {
@@ -5155,7 +5324,7 @@ code.md-math-pending {
 /* Floating composer */
 .composer-wrap {
   position: relative;
-  padding: 14px 0 0;
+  padding: var(--foxxycode-composer-wrap-pad) 0 0;
   z-index: 0;
 }
 
@@ -5398,6 +5567,13 @@ code.md-math-pending {
   padding: 0;
   border: none;
   background: var(--foxxycode-overlay-scrim-bg);
+}
+
+/* The composer's own pickers (skills, commands, mentions, line ranges, command
+   options) dim nothing: the reader keeps seeing the chat and the draft while
+   choosing, and a press outside still closes the list. */
+.slash-sheet-backdrop--clear {
+  background: transparent;
 }
 
 /* Transparent catch-all so an open mode/model/reasoning menu closes on outside click. */
@@ -5820,11 +5996,15 @@ textarea#composer::placeholder {
   color: #52525b;
 }
 
+/* The field follows its text (chat/useComposerFieldHeight.ts): the script sets
+   its height between the floor these rows and this minimum give it and a
+   ceiling of eight lines or 40% of the visible viewport, or, expanded, to the
+   whole chat under its header. No max-height here: a cap in the stylesheet
+   would cut the expanded field short. */
 textarea#composer {
   resize: none;
   width: 100%;
   min-height: 76px;
-  max-height: 180px;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -7576,8 +7756,42 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 
 .context-breakdown-menu--sheet.context-breakdown-menu--above-composer .context-breakdown-menu-scroll {
   min-height: 0;
-  max-height: min(36vh, calc(100vh - var(--context-sheet-bottom, 120px) - 16px));
-  max-height: min(36vh, calc(100dvh - var(--context-sheet-bottom, 120px) - 16px));
+  max-height: min(
+    36vh,
+    calc(100vh - var(--context-sheet-bottom, 120px) - 16px)
+  );
+  max-height: min(
+    36vh,
+    calc(100dvh - var(--context-sheet-bottom, 120px) - 16px)
+  );
+}
+
+.slash-menu--sheet.slash-menu--above-composer {
+  max-height: min(
+    42vh,
+    calc(100vh - var(--context-sheet-bottom, 120px) - 16px),
+    var(--slash-sheet-room, 100vh)
+  );
+  max-height: min(
+    42vh,
+    calc(100dvh - var(--context-sheet-bottom, 120px) - 16px),
+    var(--slash-sheet-room, 100dvh)
+  );
+}
+
+/* --slash-sheet-room: the height of an expanded field, which the picker
+   opens inside of (Composer.tsx, measureSheetBottom). */
+.slash-menu--sheet.slash-menu--above-composer .slash-menu-scroll {
+  max-height: min(
+    40vh,
+    calc(100vh - var(--context-sheet-bottom, 120px) - 24px),
+    calc(var(--slash-sheet-room, 100vh) - 8px)
+  );
+  max-height: min(
+    40vh,
+    calc(100dvh - var(--context-sheet-bottom, 120px) - 24px),
+    calc(var(--slash-sheet-room, 100dvh) - 8px)
+  );
 }
 
 .context-breakdown-menu--sheet .context-breakdown-summary {
@@ -8401,8 +8615,8 @@ html:not([data-theme="light"]) .context-usage-note--error {
     padding: 14px 0;
   }
 
-  .composer-wrap {
-    padding-top: 18px;
+  :root {
+    --foxxycode-composer-wrap-pad: 18px;
   }
 }
 
@@ -8422,11 +8636,26 @@ html:not([data-theme="light"]) .context-usage-note--error {
   .settings.drawer {
     z-index: 70;
   }
+  /* The top bar the rail becomes, and under it the environment banner when
+     one is shown: the banner publishes its height on <html>
+     (EnvHealthBanner.tsx), so everything placed by the inset starts below
+     both. Declared on :root rather than .shell so a dialog portalled into
+     <body> (the folder browser) is placed by the same inset as the drawers. */
+  :root {
+    --foxxycode-top-rhythm: 10px;
+    --foxxycode-mobile-bar-h: calc(78px + env(safe-area-inset-top, 0px));
+    --foxxycode-mobile-top-inset: calc(
+      var(--foxxycode-mobile-bar-h) + var(--foxxycode-env-banner-h, 0px)
+    );
+  }
   .shell {
     /* Same rhythm as title row to first message (.messages-inner gap, sticky-head padding-bottom) */
     --foxxycode-mobile-chat-stack-gap: 12px;
+    /* The title sits one step of the top rhythm under the pill, as the pill
+       sits one step under the window's edge: the bar's 78px are the pill's
+       64px with that step above them and 4px below. */
     --foxxycode-mobile-title-sticky-top: calc(
-      var(--foxxycode-mobile-top-inset) + var(--foxxycode-mobile-chat-stack-gap)
+      var(--foxxycode-mobile-top-inset) - 4px + var(--foxxycode-top-rhythm)
     );
     flex: 1 1 auto;
     display: flex;
@@ -8450,7 +8679,8 @@ html:not([data-theme="light"]) .context-usage-note--error {
     align-self: stretch;
     min-height: 78px;
     height: auto;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) 10px 0;
+    padding: calc(var(--foxxycode-top-rhythm) + env(safe-area-inset-top, 0px)) 10px
+      0;
     justify-content: stretch;
     box-sizing: border-box;
     background: transparent;
@@ -10190,10 +10420,55 @@ html:not([data-theme="light"]) .context-usage-note--error {
   flex: 0 0 auto;
 }
 
+/* Unsaved edits (issue #485): a change in the form applies only after Save,
+   so while the form holds one the Save button stands out - a solid accent, a
+   white glyph and a ring that breathes - and the line before the buttons says
+   the changes are not saved. The fill and the ring are the state; under
+   reduced motion only the breathing stops. */
+.settings-btn-primary.is-dirty {
+  color: #fff;
+  border-color: rgba(147, 51, 234, 0.95);
+  background: rgba(147, 51, 234, 0.82);
+  box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.3);
+  animation: settings-save-attention 1.8s ease-in-out infinite;
+}
+
+.settings-btn-primary.is-dirty:hover:not(:disabled) {
+  background: rgba(147, 51, 234, 0.95);
+  border-color: rgba(147, 51, 234, 1);
+}
+
+@keyframes settings-save-attention {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px rgba(147, 51, 234, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(147, 51, 234, 0.12);
+  }
+}
+
+[data-effects="reduced"] .settings-btn-primary.is-dirty {
+  animation: none;
+}
+
+.settings-save-status {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: color-mix(in srgb, rgb(147, 51, 234) 70%, var(--text));
+}
+
 [data-testid="reasoning-levels-field"] .settings-array {
   margin-top: 8px;
 }
 
+/* A logical model's context window: the number field beside the 40px icon
+   button that asks the provider, the input matching its height so the pair
+   reads as one row (ContextWindowField). */
 .context-window-controls {
   display: flex;
   align-items: center;
@@ -10211,12 +10486,18 @@ html:not([data-theme="light"]) .context-usage-note--error {
   flex: 0 0 auto;
 }
 
+/* Provider form: the models the provider advertises (ProviderModelList), the
+   last thing in the form. A compact list: the id, the context window right of
+   it, and the add / listed toggle right after, no separators; the refresh
+   icon rides in the legend. */
 .provider-models-box {
   /* A <fieldset> defaults to min-inline-size: min-content, and a long id or
      a long error would widen the form past a phone's panel. */
   min-inline-size: 0;
 }
 
+/* The refresh icon beside the legend: the (i)'s metrics, so the legend line
+   reads the same as every other fieldset's. */
 .provider-models-refresh {
   flex: 0 0 auto;
   display: inline-grid;
@@ -10260,6 +10541,7 @@ html:not([data-theme="light"]) .context-usage-note--error {
   overflow-wrap: anywhere;
 }
 
+/* An error keeps the .settings-error colour, not its margin or size. */
 .provider-models-status.settings-error {
   margin: 2px 0 0;
   font-size: 0.8rem;
@@ -10649,6 +10931,7 @@ html:not([data-theme="light"]) .context-usage-note--error {
   .settings-form-anim,
   .settings-icon-spin,
   .settings-btn-primary.is-saved,
+  .settings-btn-primary.is-dirty,
   .settings-skeleton-bar {
     animation: none;
   }
@@ -17534,15 +17817,6 @@ html:not([data-theme="light"]) .context-breakdown-error {
     backdrop-filter: var(--foxxycode-glass-panel-backdrop);
     -webkit-backdrop-filter: var(--foxxycode-glass-panel-backdrop);
     box-shadow: var(--foxxycode-glass-panel-shadow);
-  }
-}
-
-@media (max-width: 1199px) {
-  :root {
-    --foxxycode-mobile-bar-h: calc(78px + env(safe-area-inset-top, 0px));
-    --foxxycode-mobile-top-inset: calc(
-      var(--foxxycode-mobile-bar-h) + var(--foxxycode-env-banner-h, 0px)
-    );
   }
 }
 
