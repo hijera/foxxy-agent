@@ -56,9 +56,11 @@ anchors to the translated heading at the same position.
   docsgen Git helper; the focused platform guard passes after fixing it. Its
   two-second MCP cancellation timing test failed under the concurrent full-test
   load and passes ten isolated repetitions without changing that unrelated code.
-- The final `make test` passes the complete full-tag Go tree and all 397 SPA
-  test files / 4,170 tests, including the fixed Windows guard and the session
-  timing test without concurrent load.
+- `make test` passes the complete full-tag Go tree and all 397 SPA test files.
+  Before the rebase it covered 4,170 tests; on the final merged-1.2.88 base it
+  covers 4,210 tests. The fixed Windows guard and the session timing test pass
+  without concurrent load. Focused Go suites, `make docs-check` and `make lint`
+  also pass on the rebased commits.
 - The real binary reads the Russian modes page, finds it by a Russian query and
   resolves the English section anchor. The live HTTP contents, search and page
   routes return the same Russian text as valid UTF-8. The real web reader renders
