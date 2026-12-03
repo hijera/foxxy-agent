@@ -14,7 +14,8 @@
  * - the expand control stands right over the composer's right edge and the
  *   jump to the newest message, when it shows, one slot above it; on phones
  *   and tablets the top bar and the title keep one step of the top rhythm;
- * - expanded, title, control and card stand one step apart, the field keeps
+ * - expanded, title, control and docked block stand one step apart, including
+ *   when a workspace bar is joined to the card; the field keeps
  *   the focus through the press, and the skills picker opens at the field's
  *   foot and dims nothing; folded, the field is back to the height of its
  *   text; with a keyboard that shrinks the page and one that overlays it, the
@@ -43,7 +44,7 @@
  * an installed browser instead of the one Playwright downloads.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -200,7 +201,11 @@ let scratch = "";
 
 function start(args, name, env) {
   const log = fs.openSync(path.join(scratch, `${name}.log`), "w");
-  const proc = spawn(BIN, args, { stdio: ["ignore", log, log], windowsHide: true, env });
+  const proc = spawn(BIN, args, {
+    stdio: ["ignore", log, log],
+    windowsHide: true,
+    env,
+  });
   procs.push(proc);
   return proc;
 }
@@ -234,7 +239,7 @@ process.on("SIGTERM", () => process.exit(143));
 
 // A session longer than two screens at every viewport the harness drives, with
 // a paragraph in its last answer for the Quote check to select.
-function seedSession(home, id, turns, topic) {
+function seedSession(home, cwd, id, turns, topic) {
   const sentence = () =>
     "The composer grows with its text and stops at its ceiling, the quote button stands where the band allows, and the transcript opens on its newest message.";
   const messages = [];
@@ -244,7 +249,11 @@ function seedSession(home, id, turns, topic) {
     return new Date(clock).toISOString().replace(/\.\d{3}Z$/, "Z");
   };
   for (let t = 0; t < turns; t++) {
-    messages.push({ role: "user", content: `${topic} ${t}: ${sentence()}`, created_at: at() });
+    messages.push({
+      role: "user",
+      content: `${topic} ${t}: ${sentence()}`,
+      created_at: at(),
+    });
     messages.push({
       role: "assistant",
       content: `${sentence()}\n\n\`\`\`go\nfunc ceiling(lines int) int { return lines * ${t + 1} }\n\`\`\`\n\n${sentence()}`,
@@ -258,20 +267,26 @@ function seedSession(home, id, turns, topic) {
     JSON.stringify({
       version: 1,
       id,
-      cwd: home,
+      cwd,
       mode: "agent",
       title: `${topic} session`,
       createdAt: "2026-11-01T10:00:00Z",
       updatedAt: at(),
     }),
   );
-  fs.writeFileSync(path.join(dir, "messages.json"), JSON.stringify({ version: 1, messages }));
+  fs.writeFileSync(
+    path.join(dir, "messages.json"),
+    JSON.stringify({ version: 1, messages }),
+  );
 }
 
 if (STAND) {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), "foxxycode-long-prompts-"));
   const home = path.join(scratch, "home");
   fs.mkdirSync(home, { recursive: true });
+  const workspace = path.join(scratch, "workspace");
+  fs.mkdirSync(workspace);
+  execFileSync("git", ["init", "--quiet", workspace], { windowsHide: true });
   // The stub provider is not used - the check sends nothing - but it has to
   // be there: with no provider in the config the SPA raises the onboarding
   // picker on first load, and its backdrop intercepts every click the check
@@ -296,10 +311,22 @@ logger:
   outputs: [stderr]
 `,
   );
-  seedSession(home, "sess_longprompts_a", 8, "Long draft");
-  seedSession(home, "sess_longprompts_b", 8, "Second chat");
+  seedSession(home, workspace, "sess_longprompts_a", 8, "Long draft");
+  seedSession(home, workspace, "sess_longprompts_b", 8, "Second chat");
   start(
-    ["serve", "--config", path.join(home, "config.yaml"), "--home", home, "--cwd", home, "-H", "127.0.0.1", "-P", String(PORT)],
+    [
+      "serve",
+      "--config",
+      path.join(home, "config.yaml"),
+      "--home",
+      home,
+      "--cwd",
+      workspace,
+      "-H",
+      "127.0.0.1",
+      "-P",
+      String(PORT),
+    ],
     "serve",
     { ...process.env, FOXXYCODE_HOME: home },
   );
@@ -325,6 +352,7 @@ try {
       waitUntil: "domcontentloaded",
     });
     await page.waitForSelector('[data-testid="user-message-body"]');
+    if (STAND) await page.waitForSelector('[data-testid="workspace-bar"]');
     await page.waitForTimeout(800);
     const scrolls = await scrollState(page);
     require(scrolls.end >
@@ -358,33 +386,37 @@ try {
         near(empty.blockTop - empty.expand.bottom, 10),
       `control ${empty.expand.top.toFixed(0)}-${empty.expand.bottom.toFixed(0)} centre ${centre(empty.expand).toFixed(1)}, composer top ${empty.blockTop.toFixed(0)}, wand centre ${centre(empty.wand).toFixed(1)}`,
     );
-    await page.fill("#composer", "one\ntwo\nthree\nfour");
-    const four = await geometry(page);
-    check(
-      `${at}: four lines grow the field`,
-      four.field.height > floor + 1,
-      `${floor.toFixed(1)} -> ${four.field.height.toFixed(1)}px`,
-    );
-    await page.fill("#composer", "a long prompt\n".repeat(60));
-    const long = await geometry(page);
     // The block never rides over the header: the room it has at the floor,
     // less the strip the expand control stands in.
     const room = empty.dock.top - empty.head.bottom - 2 * empty.rhythm - 34;
     const ceiling = Math.max(
       floor,
       Math.min(
-        8 * long.lineHeight + long.chrome,
-        0.4 * long.viewport,
+        8 * empty.lineHeight + empty.chrome,
+        0.4 * empty.viewport,
         floor + room,
       ),
     );
+    await page.fill("#composer", "one\ntwo\nthree\nfour");
+    const four = await geometry(page);
+    const fourHeight = Math.min(
+      ceiling,
+      Math.max(floor, 4 * empty.lineHeight + empty.chrome),
+    );
+    check(
+      `${at}: four lines grow the field as far as there is room`,
+      near(four.field.height, fourHeight),
+      `${floor.toFixed(1)} -> ${four.field.height.toFixed(1)}px, expected ${fourHeight.toFixed(1)}px`,
+    );
+    await page.fill("#composer", "a long prompt\n".repeat(60));
+    const long = await geometry(page);
     check(
       `${at}: a long draft stops at its ceiling`,
       near(long.field.height, ceiling),
       `${long.field.height.toFixed(1)}px, ceiling ${ceiling.toFixed(1)}px`,
     );
 
-    // Expanded, the control stands one step under the header and the card one
+    // Expanded, the control stands one step under the header and the dock one
     // step under it; folded, the field is back. The caret stays in the field
     // through the press, so a phone's keyboard stays open.
     await page.focus("#composer");
@@ -397,10 +429,10 @@ try {
     );
     const open = await geometry(page);
     check(
-      `${at}: expanded, header, control and card stand one step apart`,
+      `${at}: expanded, header, control and docked block stand one step apart`,
       near(open.expand.top - open.head.bottom, open.rhythm) &&
-        near(open.card.top - open.expand.bottom, open.rhythm),
-      `header->control ${(open.expand.top - open.head.bottom).toFixed(1)}, control->card ${(open.card.top - open.expand.bottom).toFixed(1)}, step ${open.rhythm}`,
+        near(open.dock.top - open.expand.bottom, open.rhythm),
+      `header->control ${(open.expand.top - open.head.bottom).toFixed(1)}, control->dock ${(open.dock.top - open.expand.bottom).toFixed(1)}, step ${open.rhythm}`,
     );
     // The skills picker opens inside the expanded field, at its foot, and
     // dims nothing.

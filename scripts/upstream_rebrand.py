@@ -7,7 +7,7 @@ from upstream_branding import BRAND_REPLACEMENTS, content_replacements
 TOKENS = tuple(BRAND_REPLACEMENTS)
 # Provenance, history and tooling that must keep naming the upstream project.
 ALLOWED_PATHS = (
-    "ports.yaml", "UPSTREAM_SYNC.md",
+    "ports.yaml", "UPSTREAM_SYNC.md", "upstream-state.yaml", "upstream-policy.yaml", "upstream-guards.yaml",
     ".cursor/", ".claude/", ".codex/",
     "scripts/upstream", "scripts/test_upstream",
     "docs/",

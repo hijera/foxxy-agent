@@ -7,13 +7,17 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-02
+## Unreleased — 2026-12-03
 
-**Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
+**Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. Its collapse button stays visible below the header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
 
-**Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings offers to save them first, and edits made during a save or a server switch are neither lost nor written to the wrong server.
+**Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings or navigating away with the sidebar offers to save the edits first. Edits made during a save or a server switch are preserved for the server they belong to.
 
-**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. A picked mode travels with the first message and survives a retry after a connection failure.
+**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. An explicit choice travels with the first message even if it matches the displayed default, and survives a retry after a connection failure.
+
+## 0.3.65 — 2026-12-03
+
+**Upstream synchronization.** Maintainers can plan synchronization in batches, preview and apply clean changes, and resume a batch from its saved state. Closing a batch requires a decision for every upstream commit and a full verification report for the current fork commit.
 
 ## 0.3.64 — 2026-12-02
 

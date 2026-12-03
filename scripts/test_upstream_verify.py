@@ -52,3 +52,80 @@ class PlanTests(GitRepoCase):
         self.assertEqual(executed["result"], "failed")
         self.assertTrue(executed["commands"])
         self.assertTrue(all(item["status"] in {"failed", "unavailable"} for item in executed["commands"]))
+
+    def test_explicit_guard_command_replaces_only_its_inferred_command(self):
+        divergences = [
+            {"id": "keep-budget", "matched_files": ["internal/agent/old name.go"], "tests": ["TestBudget"]},
+            {"id": "other", "matched_files": ["internal/session/turn.go"], "tests": ["TestTurn"]},
+        ]
+        guards = {"guards": [{"id": "keep-budget", "commands": [{
+            "command": ["npm", "test"], "cwd": "external/ui", "platforms": ["windows", "linux"],
+            "timeout_seconds": 30, "reason": "Run the real UI guard."}]}]}
+        plan = build_plan(divergences, guards)["commands"]
+        self.assertEqual(plan[1]["command"], ["npm", "test"])
+        self.assertEqual(plan[1]["cwd"], "external/ui")
+        self.assertEqual(plan[1]["tests"], ["TestBudget"])
+        self.assertEqual(plan[2]["command"][0:2], ["go", "test"])
+
+    def test_run_plan_marks_another_platform_as_not_applicable(self):
+        import platform
+        other = "linux" if platform.system().lower() != "linux" else "windows"
+        results = run_plan([{"command": ["ignored"], "platforms": [other], "packages": [], "tests": [],
+                             "reason": "Platform-specific guard."}], self.root,
+                           runner=lambda command: self.fail("must not execute"))
+        self.assertEqual(results[0]["status"], "skipped")
+        self.assertFalse(results[0]["applicable"])
+
+    def test_run_plan_classifies_timeout(self):
+        from unittest.mock import patch
+        import subprocess
+        with patch("upstream_verify.subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 1)):
+            results = run_plan([{"command": ["slow"], "timeout_seconds": 1, "packages": [], "tests": [],
+                                 "reason": "Timeout probe."}], self.root)
+        self.assertEqual(results[0]["status"], "timeout")
+
+    def test_guard_manifest_rejects_duplicate_ids_and_shell_strings(self):
+        from upstream_verify import load_guards
+        self.write("guards.yaml", """version: 1
+guards:
+  - id: keep-budget
+    commands:
+      - command: 'go test ./...'
+        reason: A shell string is not an argv array.
+""")
+        with self.assertRaisesRegex(ValueError, "string array"):
+            load_guards(self.root / "guards.yaml", required=True)
+        self.write("guards.yaml", """version: 1
+guards:
+  - id: keep-budget
+    commands: [{command: [go, test], reason: first}]
+  - id: keep-budget
+    commands: [{command: [go, test], reason: duplicate}]
+""")
+        with self.assertRaisesRegex(ValueError, "Duplicate guard id"):
+            load_guards(self.root / "guards.yaml", required=True)
+
+    def test_guard_manifest_rejects_an_empty_platforms_list(self):
+        from upstream_verify import load_guards
+        self.write("guards.yaml", """version: 1
+guards:
+  - id: keep-budget
+    commands:
+      - command: [go, test]
+        platforms: []
+        reason: An empty list must not mean every platform.
+""")
+        with self.assertRaisesRegex(ValueError, "platforms"):
+            load_guards(self.root / "guards.yaml", required=True)
+
+    def test_run_plan_classifies_an_unbuildable_package_as_no_tests(self):
+        results = run_plan([{"command": ["go", "test", "./cmd/tools"], "packages": [], "tests": [],
+                             "reason": "Directory with only build-ignored Go files."}], self.root,
+                           runner=lambda command: (0, "build constraints exclude all Go files", ""))
+        self.assertEqual(results[0]["status"], "no_tests")
+
+    def test_run_plan_classifies_a_test_only_directory_as_no_tests(self):
+        results = run_plan([{"command": ["go", "test", "./spec"], "packages": [], "tests": [],
+                             "reason": "Directory with only _test.go files."}], self.root,
+                           runner=lambda command: (0, "no non-test Go files in ./spec", ""))
+        self.assertEqual(results[0]["status"], "no_tests")

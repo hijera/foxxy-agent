@@ -429,7 +429,7 @@ export function Composer(props: {
    * field at its floor, the room between the top of the docked block and the
    * chat header above it. Absent on the start screen.
    */
-  expandRoomPx?: (forExpanded?: boolean) => number;
+  expandRoomPx?: () => number;
   /** The docked field is expanded over the chat (the chat screen's control). */
   expanded?: boolean;
   /** Folds the field (false) after a send, a queued message or Escape. */
@@ -627,9 +627,7 @@ export function Composer(props: {
     layoutKey: props.isEmpty,
     expanded: fieldExpanded,
     roomAbove: () =>
-      props.isEmpty
-        ? Infinity
-        : (expandRoomRef.current?.(fieldExpanded) ?? Infinity),
+      props.isEmpty ? Infinity : (expandRoomRef.current?.() ?? Infinity),
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerFieldWrapRef = useRef<HTMLDivElement | null>(null);

@@ -1,0 +1,41 @@
+version: 1
+rules:
+  - action: generated
+    paths:
+      - external/ui/app.js
+      - external/ui/events-worker.js
+      - external/ui/styles.css
+      - external/ui/chunks/**
+    reason: Rebuild embedded SPA assets from the adapted sources; do not merge generated output.
+    cost: false
+  - action: manual
+    paths:
+      - docs/assets/**
+    reason: Recapture or review media against the real FoxxyCode surface rather than importing Coddy branding.
+    cost: false
+  - action: skip
+    paths:
+      - docs/ru/**
+    reason: FoxxyCode maintains its own documentation tree; upstream Russian pages are not imported wholesale.
+    cost: false
+  - action: manual
+    paths:
+      - go.mod
+      - go.sum
+      - external/ui/package-lock.json
+      - internal/config/config.schema.json
+      - docs/config.schema.json
+      - external/httpserver/openapi.go
+    reason: Reconcile dependencies and public contracts explicitly, including fork compatibility rules.
+  - action: manual
+    paths:
+      - .github/workflows/**
+      - .claude/**
+      - .cursor/**
+      - AGENTS.md
+      - DESIGN.md
+      - README
+      - README.md
+      - README.en.md
+      - external/ui/src/ui/i18n/**
+    reason: Preserve project policy, attribution, localization and visual contracts through editorial review.

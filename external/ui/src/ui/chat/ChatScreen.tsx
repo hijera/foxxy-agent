@@ -70,7 +70,6 @@ import { TranscriptList, type TranscriptListHandle } from "./TranscriptList";
 
 /** The composer's expand control: the scroll-to-bottom circle's size. */
 const COMPOSER_EXPAND_BUTTON_PX = 34;
-const COMPOSER_CARD_TO_FIELD_TOP_PX = 1;
 
 export function ChatScreen(props: {
   title: string;
@@ -329,44 +328,22 @@ export function ChatScreen(props: {
       window.innerHeight,
     [],
   );
-  // An expanded composer reaches one step of the top rhythm under the header,
-  // its control in that strip with a step on either side: the same distance
-  // as from the window's edge to the top bar and from the bar to the header.
-  // With an on-screen keyboard that overlays the page (iOS Safari), the
-  // visible area may start below the header: the composer keeps to it.
-  const expandRoomPx = useCallback(
-    (forExpanded = false) => {
-      const rhythm =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue(
-            "--foxxycode-top-rhythm",
-          ),
-        ) || 10;
-      const visibleTop = window.visualViewport?.offsetTop ?? 0;
-      const top = Math.max(headerBottom(), visibleTop);
-      const field =
-        composerHostRef.current?.querySelector<HTMLElement>("#composer");
-      if (field && forExpanded) {
-        // The field's bottom is fixed by the composer's bar. Measuring the
-        // dock's top instead feeds the field's own last height back into the
-        // next fit, which can leave an extra gap or no expansion at all.
-        // This box is the floor, not the field's last height: the fit below
-        // drops the field's inline height before calling back here
-        // (useComposerFieldHeight), so `floor + room` lands on the target
-        // and the next fit reads the same floor again.
-        const fieldBox = field.getBoundingClientRect();
-        const targetTop =
-          top +
-          rhythm +
-          COMPOSER_EXPAND_BUTTON_PX +
-          rhythm +
-          COMPOSER_CARD_TO_FIELD_TOP_PX;
-        return fieldBox.bottom - targetTop - fieldBox.height;
-      }
-      return dockTop() - top - rhythm - COMPOSER_EXPAND_BUTTON_PX - rhythm;
-    },
-    [dockTop, headerBottom],
-  );
+  // The control is anchored to the whole dock, including any workspace bar,
+  // queue or banner above the textarea. The height hook resets the textarea
+  // to its floor before measuring, so the dock's position stays stable across
+  // fits. Leave a gap on each side of the control, below the header or the
+  // top of the visible area when an on-screen keyboard overlays the page.
+  const expandRoomPx = useCallback(() => {
+    const rhythm =
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--foxxycode-top-rhythm",
+        ),
+      ) || 10;
+    const visibleTop = window.visualViewport?.offsetTop ?? 0;
+    const top = Math.max(headerBottom(), visibleTop);
+    return dockTop() - top - rhythm - COMPOSER_EXPAND_BUTTON_PX - rhythm;
+  }, [dockTop, headerBottom]);
   const readerAtTailRef = useRef<boolean | null>(null);
   const onReaderAtTailChangeRef = useRef(props.onReaderAtTailChange);
   onReaderAtTailChangeRef.current = props.onReaderAtTailChange;
