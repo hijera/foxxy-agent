@@ -93,6 +93,14 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			MaxSuffixBytes: AutocompleteDefaultMaxSuffixBytes,
 			RelatedFiles:   &autocompleteRelatedFiles,
 		},
+		Supervisor: Supervisor{
+			StallSeconds:     intPtr(SupervisorDefaultStallSeconds),
+			MaxNudges:        intPtr(SupervisorDefaultMaxNudges),
+			MaxContinuations: intPtr(SupervisorDefaultMaxContinuations),
+			LoopRepeat:       intPtr(SupervisorDefaultLoopRepeat),
+			TokenBudget:      intPtr(0),
+			Verify:           boolPtr(true),
+		},
 		Prompts: PromptsJSON{
 			Dir:         "",
 			AgentPrompt: "agent.md",
@@ -154,7 +162,6 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			Model:            "",
 			ThresholdPercent: CompactionDefaultThresholdCoddy,
 			KeepRecentTurns:  &compactionKeepRecent,
-			MaxTokens:        CompactionDefaultMaxTokens,
 		},
 		Title: TitleJSON{
 			Enabled:   &titleEnabled,

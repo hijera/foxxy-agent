@@ -10,30 +10,36 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+
+	"github.com/hijera/foxxycode-agent/external/cli/tui"
 )
 
 // footerPermission is the permission mode the footer names: the segment after
 // the folder, empty while the session asks (the footer names only a mode that
 // asks less).
-func (s *cliTUIState) footerPermission() string {
+func (s *cliTUIState) footerPermission() (string, bool) {
+	cwd := tui.SanitizeText(s.cwd)
 	for _, line := range strings.Split(s.screenText(), "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, s.cwd) {
+		folder, _, _ := strings.Cut(line, " • ")
+		short, truncated := strings.CutSuffix(folder, "...")
+		matchesTruncatedFolder := truncated && short != "" && strings.HasPrefix(cwd, short)
+		if !strings.HasPrefix(folder, cwd) && !matchesTruncatedFolder {
 			continue
 		}
 		if i := strings.LastIndex(line, " • "); i >= 0 {
-			return strings.TrimSpace(line[i+len(" • "):])
+			return strings.TrimSpace(line[i+len(" • "):]), true
 		}
-		return ""
+		return "", true
 	}
-	return ""
+	return "", false
 }
 
 func (s *cliTUIState) waitFooterPermission(want string) error {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		got := s.footerPermission()
-		if got == want {
+		got, found := s.footerPermission()
+		if found && got == want {
 			return nil
 		}
 		if time.Now().After(deadline) {

@@ -54,10 +54,21 @@ import { subscribeSharedServerEvents } from "./chat/sharedServerEvents";
 import {
   isNewerSettings,
   parseSessionSettings,
+  SelectionGuard,
+  type SelectionField,
+  type SelectionRow,
   type SessionSettings,
   type SessionSettingsEvent,
   type TurnOverride,
 } from "./chat/sessionSettings";
+import {
+  GOAL_RESUME_PROMPT,
+  isNewerGoal,
+  parseSessionGoalUpdate,
+  type SessionGoal,
+  type SessionGoalUpdate,
+} from "./chat/goal";
+import type { GoalActions } from "./chat/GoalPopover";
 import { useSessionTurnActivity } from "./chat/useSessionTurnActivity";
 import { mergeTurnProgress, type TurnProgress } from "./chat/turnProgress";
 import type { QueuedMessageEvent } from "./chat/serverEvents";
@@ -143,7 +154,10 @@ import { transcriptHasFilledAssistant } from "./chat/streamSyncLocalAssistant";
 import { applyMemoryRunToItems } from "./chat/memoryRun";
 import type { TokenUsage, TranscriptItem } from "./chat/types";
 import type { ProviderUsage } from "./chat/providerUsage";
+import type { WorkspaceBranchFetch } from "./chat/workspaceContext";
 import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
+import { SwarmView } from "./swarm/SwarmView";
+import { probeSwarm } from "./swarm/api";
 import {
   connectLocal,
   connectSwarmNode,
@@ -176,9 +190,6 @@ import {
   newChatWorkspaceIsReady,
   type PendingNewChatWorkspace,
 } from "./sessions/newChatWorkspace";
-import { EnvironmentChip } from "./chat/EnvironmentChip";
-import { probeSwarm } from "./swarm/api";
-import { SwarmView } from "./swarm/SwarmView";
 import { useProviderUsage } from "./chat/useProviderUsage";
 import type { WorkspaceContext } from "./chat/workspaceContext";
 import { setHostShell } from "./chat/hostShell";
@@ -319,6 +330,23 @@ import {
   setDocsHash,
 } from "./scheduler/hashRoute";
 import { DocsView } from "./docs/DocsView";
+import { FilesView } from "./files/FilesView";
+import { useFilesWindowKey } from "./files/filesWindowKey";
+import { isFilesHotkey } from "./files/filesHotkey";
+import {
+  readLastWorkspaceDir,
+  readWorktreePref,
+  writeLastWorkspaceDir,
+  writeWorktreePref,
+} from "./chat/workspaceCookies";
+import { onOpenWorkspaceFile } from "./files/fileBus";
+import { relativeFilePath } from "./files/api";
+import { useRightDock, useRightDockEscape } from "./components/useRightDock";
+import { finishedToolCalls } from "./changes/toolActivity";
+import {
+  setSessionFilesHash,
+  setSessionChangesHash,
+} from "./scheduler/hashRoute";
 import { fetchDocsPage } from "./docs/api";
 import { docsCommandOpensPage } from "./docs/docsCommand";
 import { SchedulerJobEditorSheet } from "./scheduler/SchedulerJobEditorSheet";
@@ -327,6 +355,9 @@ import {
   BackgroundTasksPanel,
   type TaskFocus,
 } from "./tasks/BackgroundTasksPanel";
+import { EditsView } from "./changes/EditsView";
+import { useEditsPresentation } from "./changes/editsPresentation";
+import { emitChangesSettled } from "./changes/sessionChangesBus";
 import {
   clearFinishedBackgroundTasks,
   getBackgroundTask,
@@ -579,15 +610,17 @@ export function App() {
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
-  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(null);
-  const [worktreePref, setWorktreePref] = useState(false);
-  // Subversion has no worktrees: this is the "check the branch out into its own
-  // folder" preference behind the checkbox next to the SVN chip.
   const [svnFolderPref, setSvnFolderPref] = useState(false);
+  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(
+    null,
+  );
+  // The worktree checkbox is this browser's choice for every folder (cookie).
+  const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   // Pre-session workspace choices, applied right before the first send creates the session.
   const pendingWorkspaceRef = useRef<{
     path?: string;
     branch?: string;
+    branchRef?: string | undefined;
     worktree?: boolean;
     vcs?: "git" | "svn";
   } | null>(null);
@@ -611,17 +644,20 @@ export function App() {
   // applies, so a slow preview of a folder picked earlier never paints over
   // the folder picked after it.
   const workspaceCtxGenRef = useRef(0);
+  const [workspaceError, setWorkspaceError] = useState("");
   const chatWorkspace = chatWorkspacePath(
     sessionId,
     pendingWorkspacePath,
     workspaceCtx?.path,
   );
+  const filesWindowKey = useFilesWindowKey(sessionId, workspaceCtx?.path || "");
   const [clientDraftSessions, setClientDraftSessions] = useState<
     ClientDraftSession[]
   >(() => readClientDraftSessions());
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
   );
+  useEffect(() => setWorkspaceError(""), [sessionId, activeDraftId]);
   const [permissionPendingSids, setPermissionPendingSids] = useState<
     Set<string>
   >(() => new Set(permissionPendingSessionIdsFromStorage()));
@@ -651,7 +687,11 @@ export function App() {
   const [contextBreakdown, setContextBreakdown] = useState<NonNullable<
     SessionStats["contextBreakdown"]
   > | null>(null);
-  const [compactionSettings, setCompactionSettings] = useState({ enabled: true, autoEnabled: true, threshold: 80 });
+  const [compactionSettings, setCompactionSettings] = useState({
+    enabled: true,
+    autoEnabled: true,
+    threshold: 80,
+  });
   // A provider listing can arrive after /v1/models returned its fallback.
   // Keep the live window per session, scoped to its model and config version;
   // stats refreshes must not replace it with the earlier model-list value.
@@ -864,6 +904,7 @@ export function App() {
     configReloaded: () => void;
     messageQueue: (sid: string, queue: QueuedMessageEvent) => void;
     sessionSettings: (event: SessionSettingsEvent) => void;
+    sessionGoal: (update: SessionGoalUpdate) => void;
     subagentPermission: (parentSid: string) => void;
     questionPending: (sid: string) => void;
     sessionRewound: (sid: string) => void;
@@ -875,6 +916,7 @@ export function App() {
     configReloaded: () => {},
     messageQueue: () => {},
     sessionSettings: () => {},
+    sessionGoal: () => {},
     subagentPermission: () => {},
     questionPending: () => {},
     sessionRewound: () => {},
@@ -1203,12 +1245,13 @@ export function App() {
   // just the same, and stopping here is what left the ring frozen until the turn ended.
   // Text of the most recent user turn, used to re-run it from the retry button
   // on a failed/system notice (e.g. "model did not respond"). A turn a finished
-  // background task started has no text anybody typed, so there is nothing to
-  // re-run and no retry is offered.
+  // background task or the goal supervisor started has no text anybody typed,
+  // so there is nothing to re-run and no retry is offered.
   const lastUserText = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
-      if (it && it.type === "background_wake") return "";
+      if (it && (it.type === "background_wake" || it.type === "goal_turn"))
+        return "";
       if (it && it.type === "user_message") {
         return typeof it.content === "string" ? it.content : "";
       }
@@ -1443,9 +1486,27 @@ export function App() {
     null,
   );
   const [schedulerRunsLoading, setSchedulerRunsLoading] = useState(false);
-  const [tasksOpen, setTasksOpen] = useState(
-    () => initialRoute.branch === "session" && initialRoute.tasksOpen,
+  const { open: tasksOpen, setOpen: setTasksOpen } = useRightDock(
+    initialRoute.branch === "session" && initialRoute.tasksOpen,
   );
+  // The Files window over the chat: open, and on which file and line. It is not
+  // a face of the dock, whose tasks stay as they were under it.
+  const [filesOpen, setFilesOpen] = useState(
+    initialRoute.branch === "session" && initialRoute.filesOpen === true,
+  );
+  // Bumps on every request to show a file, so the same path asked for again
+  // (its tab closed meanwhile) opens again.
+  const [fileOpenSeq, setFileOpenSeq] = useState(0);
+  const [filePath, setFilePath] = useState(
+    initialRoute.branch === "session" ? initialRoute.filePath || "" : "",
+  );
+  const [fileLine, setFileLine] = useState(
+    initialRoute.branch === "session" ? initialRoute.fileLine || 1 : 1,
+  );
+  const [changesViewerOpen, setChangesViewerOpen] = useState(
+    initialRoute.branch === "session" && initialRoute.editsOpen === true,
+  );
+  const [editFile, setEditFile] = useState<{ sessionId: string; path: string } | null>(null);
   // A card the shell asks the Tasks panel to open from a task-targeted link. Which
   // cards are open otherwise is the panel's own business and is not part of the address.
   //
@@ -1537,7 +1598,7 @@ export function App() {
   );
   // The remotes this server offers as environments, read from the local config
   // rather than the active one - the list of places to go must not travel with
-  // the place you are. Shared with the composer's environment chip and read
+  // the place you are. Shared with the rail's environment menu and read
   // again on every config reload (env/configuredRemotes.ts).
   const configuredRemotes = useConfiguredRemotes();
   // A folder picked from a History heading, waiting for the conversation on
@@ -1599,6 +1660,21 @@ export function App() {
     sid: "",
     version: 0,
   });
+  /**
+   * The viewed session's goal (chat/goal.ts) and the version of the snapshot
+   * it came from, kept the way the settings are: the messages read, the turn
+   * stream, the events stream and the answers of the goal's own routes all
+   * deliver it, and the highest version wins. A goal of another session is
+   * not shown: the chip reads `goal` only while `sid` is the viewed session.
+   */
+  const [viewedGoal, setViewedGoal] = useState<{
+    sid: string;
+    goal: SessionGoal | null;
+  }>({ sid: "", goal: null });
+  const goalVersionRef = useRef<{ sid: string; version: number }>({
+    sid: "",
+    version: 0,
+  });
   /** A permission mode picked before the chat has a session: it rides in as a
    *  command at the start of the first message, where the server takes it. */
   const pendingPermissionModeRef = useRef("");
@@ -1656,6 +1732,14 @@ export function App() {
    * "the user picked a new mode while the turn was running".
    */
   const modeEditSeqRef = useRef(0);
+  // A selection pick this tab PATCHed to its session and the server has not
+  // answered yet, per session and field group. On return to that session, the
+  // local pick is restored before paint. A racing snapshot is held until the
+  // group's last write settles.
+  const selectionGuardRef = useRef(new SelectionGuard());
+  useLayoutEffect(() => {
+    selectionGuardRef.current.restorePending(sessionId.trim());
+  }, [sessionId]);
   /** Current mode, readable from callbacks that outlive their render. */
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -2228,9 +2312,119 @@ export function App() {
     [isAppEnvironment],
   );
 
+  /**
+   * Reads the start screen's folder again - the pending pick, else the
+   * server's default - so it names the branch the folder is on now: one
+   * switched with git switch since it was last read shows. A branch picked on
+   * the start screen stays the choice over the folder's own.
+   */
+  const refreshHomeWorkspace = useCallback(async () => {
+    const path = pendingWorkspaceRef.current?.path;
+    if (!path) {
+      await refreshWorkspaceContext("");
+      return;
+    }
+    const gen = ++workspaceCtxGenRef.current;
+    try {
+      const res = await fetch(
+        "/foxxycode/workspace/context?path=" + encodeURIComponent(path),
+      );
+      if (gen !== workspaceCtxGenRef.current) {
+        return;
+      }
+      if (res.status === 400) {
+        // The folder is gone: forget it and fall back to the server's default.
+        if (readLastWorkspaceDir() === path) {
+          writeLastWorkspaceDir("");
+        }
+        setPendingWorkspace(null);
+        await refreshWorkspaceContext("");
+        return;
+      }
+      if (!res.ok) {
+        return;
+      }
+      const ctx = (await res.json()) as WorkspaceContext;
+      if (gen !== workspaceCtxGenRef.current) {
+        return;
+      }
+      const picked = pendingWorkspaceRef.current;
+      setWorkspaceCtx(
+        picked?.branch
+          ? { ...ctx, branch: picked.branch, is_worktree: Boolean(picked.worktree) }
+          : ctx,
+      );
+    } catch {
+      // ignore: the plate keeps the context it has
+    }
+  }, [refreshWorkspaceContext]);
+
+  /**
+   * Fetches the remotes of the folder the branch list is about - the session's,
+   * or before a session exists the folder the new chat picked - and takes the
+   * context the server read after the fetch, so a branch pushed since the last
+   * fetch is listed. A branch picked on the start screen stays the choice. The
+   * outcome goes back to the list, which warns when the refresh failed: the
+   * context it shows then is the one from before.
+   */
+  // The chat on screen now, for an answer that arrives after it may have
+  // changed (the branch refresh below).
+  const viewedSessionRef = useRef(sessionId);
+  useEffect(() => {
+    viewedSessionRef.current = sessionId;
+  }, [sessionId]);
+
+  const refreshWorkspaceBranches =
+    useCallback(async (): Promise<WorkspaceBranchFetch | null> => {
+      const sid = sessionId.trim();
+      const path = sid ? "" : (pendingWorkspaceRef.current?.path ?? "");
+      const gen = ++workspaceCtxGenRef.current;
+      try {
+        const res = await fetch(
+          "/foxxycode/workspace/fetch" +
+            (path ? "?path=" + encodeURIComponent(path) : ""),
+          { method: "POST", headers: sid ? { [HDR]: sid } : {} },
+        );
+        if (!res.ok) {
+          return { status: "failed", error: `HTTP ${res.status}` };
+        }
+        const body = (await res.json()) as WorkspaceContext & {
+          fetch?: WorkspaceBranchFetch;
+        };
+        const { fetch: outcome, ...ctx } = body;
+        // Another chat or another folder since: the list this was for is gone.
+        const stillHere =
+          viewedSessionRef.current.trim() === sid &&
+          (sid || (pendingWorkspaceRef.current?.path ?? "") === path);
+        if (!stillHere) {
+          return null;
+        }
+        // A read of the same folder that started while the fetch ran (the
+        // page got the focus back) saw the refs from before it: the fetched
+        // context wins whichever answered first, and a read still out is
+        // dropped by taking a newer ticket.
+        if (gen !== workspaceCtxGenRef.current) {
+          workspaceCtxGenRef.current += 1;
+        }
+        const picked = sid ? null : pendingWorkspaceRef.current;
+        setWorkspaceCtx(
+          picked?.branch
+            ? {
+                ...ctx,
+                branch: picked.branch,
+                is_worktree: Boolean(picked.worktree),
+              }
+            : ctx,
+        );
+        return outcome ?? null;
+      } catch {
+        return { status: "failed" };
+      }
+    }, [sessionId]);
+
   // Load the workspace context whenever the viewed session changes. A pending
-  // home workspace is already being previewed and must survive the route
-  // change so the next chat starts where the user left off.
+  // home workspace survives the route change so the next chat starts where the
+  // user left off, and is read again for the branch it is on now.
   //
   // A folder picked from a History heading is applied here rather than where it
   // was picked: leaving a conversation is asynchronous, and a workspace change
@@ -2245,6 +2439,14 @@ export function App() {
       return;
     }
     if (!sessionId && pendingWorkspaceRef.current?.path) {
+      void refreshHomeWorkspace();
+      return;
+    }
+    // The start screen opens on the folder last picked in this browser.
+    const remembered = sessionId ? "" : readLastWorkspaceDir();
+    if (remembered) {
+      setPendingWorkspace({ path: remembered });
+      void refreshHomeWorkspace();
       return;
     }
     setPendingWorkspace(null);
@@ -2252,6 +2454,7 @@ export function App() {
   }, [
     sessionId,
     refreshWorkspaceContext,
+    refreshHomeWorkspace,
     newChatWorkspaceEpoch,
     setPendingWorkspace,
   ]);
@@ -2293,18 +2496,48 @@ export function App() {
     [hostProjectRoot, sessionsProjectOnly, changeSessionsProjectOnly],
   );
 
-  async function switchWorkspace(payload: {
-    path?: string;
-    branch?: string;
-    worktree?: boolean;
-    vcs?: "git" | "svn";
-  }) {
+  // On the start screen, coming back to the page reads the folder again: its
+  // branch may have been switched in a terminal meanwhile.
+  useEffect(() => {
+    if (sessionId.trim()) {
+      return undefined;
+    }
+    const reread = () => void refreshHomeWorkspace();
+    const visible = () => {
+      if (document.visibilityState === "visible") reread();
+    };
+    window.addEventListener("focus", reread);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [sessionId, refreshHomeWorkspace]);
+
+  async function switchWorkspace(
+    payload: {
+      path?: string;
+      branch?: string;
+      worktree?: boolean;
+      vcs?: "git" | "svn";
+    },
+    remoteRef?: string,
+  ) {
     const sid = sessionId.trim();
+    setWorkspaceError("");
     if (!sid) {
       // No session yet: remember the choice and preview the target context.
+      // A folder picked is this browser's for the next start screen too.
+      if (payload.path) {
+        writeLastWorkspaceDir(payload.path);
+      }
+      const picked = pendingWorkspaceRef.current;
+      const keepPick =
+        !payload.path || payload.path === (picked?.path ?? workspaceCtx?.path);
       setPendingWorkspace({
-        ...(pendingWorkspaceRef.current || {}),
+        ...(keepPick ? picked : null),
         ...payload,
+        ...(payload.branch ? { branchRef: remoteRef } : {}),
       });
       if (payload.path) {
         const gen = ++workspaceCtxGenRef.current;
@@ -2348,7 +2581,10 @@ export function App() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json", [HDR]: sid },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            ...payload,
+            branch: remoteRef ?? payload.branch,
+          }),
         },
       );
       if (res.ok) {
@@ -2358,11 +2594,25 @@ export function App() {
           setWorkspaceCtx(ctx);
         }
       } else {
-        await refreshWorkspaceContext(sid);
+        throw await workspaceRequestError(res);
       }
-    } catch {
-      // network error: keep the current chips
+    } catch (err) {
+      if (viewedSessionIdRef.current.trim() === sid) {
+        setWorkspaceError(
+          errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
+        );
+        void refreshWorkspaceContext(sid);
+      }
     }
+  }
+
+  async function workspaceRequestError(res: Response): Promise<Error> {
+    const body = (await res.json().catch(() => null)) as {
+      error?: { message?: string };
+    } | null;
+    return new Error(
+      remoteHttpErrorMessage(res.status, getEnv(), body?.error?.message ?? ""),
+    );
   }
 
   // Applies pre-session workspace choices to the freshly created session id
@@ -2373,51 +2623,31 @@ export function App() {
       setPendingWorkspace(null);
       return;
     }
-    const base = { "Content-Type": "application/json", [HDR]: sid };
-    try {
-      // The answer is the new session's workspace context: taking it here
-      // keeps the chips and everything scoped by chatWorkspace on the picked
-      // folder from the moment the pending pick is cleared, instead of on a
-      // preview that may not have answered yet.
-      const applied = async (res: Response) => {
-        if (!res.ok) {
-          return;
-        }
-        const gen = ++workspaceCtxGenRef.current;
-        const ctx = (await res.json()) as WorkspaceContext;
-        if (gen === workspaceCtxGenRef.current) {
-          setWorkspaceCtx(ctx);
-        }
-      };
-      if (pending.path) {
-        await applied(
-          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
-            method: "POST",
-            headers: base,
-            body: JSON.stringify({ path: pending.path }),
-          }),
-        );
-      }
-      if (pending.branch) {
-        await applied(
-          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
-            method: "POST",
-            headers: base,
-            body: JSON.stringify({
-              branch: pending.branch,
-              worktree: Boolean(pending.worktree),
-              vcs: pending.vcs ?? "git",
-            }),
-          }),
-        );
-      }
-    } catch {
-      // ignore: the session still starts in the default workspace
-    } finally {
-      // Cleared once the session holds the pick, so the folder the chat is
-      // scoped to never falls back to a stale preview in between.
-      setPendingWorkspace(null);
+    const endpoint = `/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`;
+    const post = async (payload: object): Promise<WorkspaceContext> => {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [HDR]: sid },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw await workspaceRequestError(res);
+      return (await res.json()) as WorkspaceContext;
+    };
+    let ctx = pending.path ? await post({ path: pending.path }) : null;
+    if (pending.branch) {
+      ctx = await post({
+        branch: pending.branchRef ?? pending.branch,
+        worktree: Boolean(pending.worktree),
+        vcs: pending.vcs ?? "git",
+      });
     }
+    // A folder change alone must not replace the preview if the branch
+    // checkout fails. Keep the picked branch visible until the user changes it.
+    if (ctx) {
+      workspaceCtxGenRef.current += 1;
+      setWorkspaceCtx(ctx);
+    }
+    setPendingWorkspace(null);
   }
 
   const refreshBackgroundTasks = useCallback(
@@ -2557,6 +2787,13 @@ export function App() {
 
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
+    // The Files and the edits windows have addresses of their own; any other
+    // one puts them away.
+    if (!(p.branch === "session" && p.filesOpen)) setFilesOpen(false);
+    if (!(p.branch === "session" && p.editsOpen)) {
+      setEditFile(null);
+      setChangesViewerOpen(false);
+    }
     if (p.branch === "docs") {
       setDocsRoute({ slug: p.slug, anchor: p.anchor });
       if (p.slug) {
@@ -2574,15 +2811,43 @@ export function App() {
     if (p.branch === "session") {
       setSettingsRoute(false);
       setActiveDraftId("");
-      viewedSessionIdRef.current = p.sessionId.trim();
+      const nextSid = p.sessionId.trim();
+      const switchingSession = viewedSessionIdRef.current.trim() !== nextSid;
+      if (switchingSession) {
+        // A Back/Forward navigation opens a session without pickSession. Its
+        // stored selection must be restored just as it is on a sidebar pick.
+        appliedSelectionSidRef.current = "";
+        userTouchedSelectionSidRef.current = "";
+        // The detour session's read may never have landed (a quick Back, a
+        // failed read), and the returning session's read would then be dropped
+        // as "not newer" than the version left behind - the restore above
+        // would silently never run. goHome clears the gate the same way.
+        // `sid: ""` means "no session has been versioned yet" - any incoming
+        // snapshot will pass the version guard, which is correct here: we
+        // just reset state and want the next read to apply unconditionally.
+        settingsVersionRef.current = { sid: "", version: 0 };
+      }
+      viewedSessionIdRef.current = nextSid;
       setSessionId(p.sessionId);
-      setSessionLoading(true);
+      if (switchingSession) setSessionLoading(true);
       void markFoxxyCodeSessionActivityRead(p.sessionId);
       setSchedulerOpen(false);
       setSchedulerEditor(null);
-      setTasksOpen((wasOpen) =>
-        p.tasksOpen || (!isStackedShell() && wasOpen),
+      // The Files and the edits windows open over the dock and leave it as it
+      // was, on the stacked shell too, where any other chat address puts the
+      // dock away.
+      setTasksOpen(
+        (wasOpen) =>
+          p.tasksOpen ||
+          ((p.filesOpen === true || p.editsOpen === true || !isStackedShell()) &&
+            wasOpen),
       );
+      if (p.filesOpen) {
+        setFilesOpen(true);
+        setFilePath(p.filePath || "");
+        setFileLine(p.fileLine || 1);
+      }
+      setChangesViewerOpen(p.editsOpen === true);
       if (p.tasksOpen && p.taskId) {
         // A link that names a task opens its card once; the address goes back to
         // saying only that the panel is showing.
@@ -2740,6 +3005,8 @@ export function App() {
 
   const closeAllShellDrawers = useCallback(() => {
     setSessionsOpen(false);
+    setFilesOpen(false);
+    setChangesViewerOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     // On desktop Tasks is the side panel of the chat on screen, not a screen of
@@ -3170,44 +3437,56 @@ export function App() {
       return;
     }
     appliedSelectionSidRef.current = openSessionSelection.sid;
-    // The session's own model. What the start page picked, and the cookie that
-    // remembers it, are a new chat's default: shown here they would ride into
-    // this session with its next message (#362).
-    const nextModel = pickLlmModelForOpenSession({
-      backends: llmModelIds,
-      sessionModel: openSessionSelection.model,
-    });
-    setLlmModel(nextModel);
-    // A session carries a reasoning level only once something chose one for it,
-    // and a model that names no `reasoning_default` makes the server report the
-    // effective level as empty. Applied as it comes, that empties the composer
-    // while the turn still runs at the model's default - so it goes through the
-    // same chooser as every other path, with the session's value as the
-    // preference rather than as the answer, and without the cookie.
-    const openRow = modelInfos.find((m) => m.id === nextModel);
-    const choices =
-      nextModel === openSessionSelection.model
-        ? openSessionSelection.choices
-        : [];
-    setSessionReasoningChoices({
-      sid: openSessionSelection.sid,
-      model: nextModel,
-      choices,
-    });
-    reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
-    setLlmReasoning(
-      pickReasoningLevel({
-        levels: openRow?.reasoningLevels ?? [],
-        cookie: null,
-        sessionLevel: openSessionSelection.reasoning,
-        sessionChoices: choices,
-        modelDefault: openRow?.reasoningDefault ?? null,
-      }),
-    );
+    // A selection pick of this tab is still being written: its pick is the
+    // newest truth, and the stashed read predates it (applySessionSettings
+    // holds the same line). The write's replay settles the chips; applying
+    // the stash now would paint the pre-pick values over them.
+    const guard = selectionGuardRef.current;
+    const stashSid = openSessionSelection.sid.trim();
+    if (guard.inFlight(stashSid, "selection") === 0) {
+      // The session's own model. What the start page picked, and the cookie
+      // that remembers it, are a new chat's default: shown here they would
+      // ride into this session with its next message (#362).
+      const nextModel = pickLlmModelForOpenSession({
+        backends: llmModelIds,
+        sessionModel: openSessionSelection.model,
+      });
+      setLlmModel(nextModel);
+      // A session carries a reasoning level only once something chose one for
+      // it, and a model that names no `reasoning_default` makes the server
+      // report the effective level as empty. Applied as it comes, that
+      // empties the composer while the turn still runs at the model's
+      // default - so it goes through the same chooser as every other path,
+      // with the session's value as the preference rather than as the answer,
+      // and without the cookie.
+      const openRow = modelInfos.find((m) => m.id === nextModel);
+      const choices =
+        nextModel === openSessionSelection.model
+          ? openSessionSelection.choices
+          : [];
+      setSessionReasoningChoices({
+        sid: openSessionSelection.sid,
+        model: nextModel,
+        choices,
+      });
+      reasoningImpliedRef.current = !openSessionSelection.reasoning.trim();
+      setLlmReasoning(
+        pickReasoningLevel({
+          levels: openRow?.reasoningLevels ?? [],
+          cookie: null,
+          sessionLevel: openSessionSelection.reasoning,
+          sessionChoices: choices,
+          modelDefault: openRow?.reasoningDefault ?? null,
+        }),
+      );
+    }
     // The session profile is stored server-side, so a reopened chat comes back
     // in the mode it was left in instead of dropping to agent.
     const storedMode = openSessionSelection.mode.trim();
-    if ((PROFILE_MODES as readonly string[]).includes(storedMode)) {
+    if (
+      (PROFILE_MODES as readonly string[]).includes(storedMode) &&
+      guard.inFlight(stashSid, "mode") === 0
+    ) {
       setMode(storedMode);
     }
   }, [openSessionSelection, llmModelIds, modelInfos]);
@@ -3550,6 +3829,147 @@ export function App() {
     serverEventsConnected,
   ]);
 
+  // Handlers are read through a ref so the subscription below can mount once: it must
+  // survive re-renders, and the callbacks it needs are redefined on every one of them.
+  serverEventHandlersRef.current = {
+    sessionSettings: (event: SessionSettingsEvent) =>
+      applySessionSettings(event.settings),
+    // A goal set in a console, paused in another tab or checked by the
+    // supervisor shows here too, not only in the tab reading the turn.
+    sessionGoal: (update: SessionGoalUpdate) => applySessionGoal(update),
+    turnStarted: (sid: string) => {
+      void loadSessionsList(true);
+      const key = sid.trim();
+      if (
+        key !== viewedSessionIdRef.current.trim() &&
+        turnActivity.get(key) === undefined
+      )
+        return;
+      // A new admission: a Stop of the previous turn no longer fences this
+      // one, neither by generation (upstream) nor by the fork's user-stopped
+      // flag - or a later stream drop of this turn is never re-attached.
+      stoppedTurnBySidRef.current.delete(key);
+      userStoppedSidRef.current.delete(key);
+      const pendingStop = stopPendingBySidRef.current.get(key);
+      if (pendingStop) pendingStop.superseded = true;
+      turnActivity.observe(key, true);
+      noteViewedTurnActive(key, true);
+      void attachViewedComposer(key);
+    },
+    turnEnded: (sid: string) => {
+      void loadSessionsList(true);
+      const key = sid.trim();
+      if (!key) return;
+      if (
+        key !== viewedSessionIdRef.current.trim() &&
+        turnActivity.get(key) === undefined
+      )
+        return;
+      // The event has no turn identity: an owned or observed successor may
+      // already be active. Keep polling until REST confirms admission is idle.
+      void turnActivity.refresh(key);
+    },
+    providerUsage: providerUsageState.applyPushed,
+    // The configuration swapped: every config-derived list reads again, and
+    // so does the copy of the config the Settings drawer keeps.
+    configReloaded: () => {
+      setConfigEpoch((e) => e + 1);
+      noteSettingsConfigReloaded();
+      void refreshConfiguredRemotes();
+    },
+    // A session is shared: this is what someone else queued, in another
+    // browser or from a console attached over --remote.
+    messageQueue: (sid: string, queue: QueuedMessageEvent) =>
+      applyQueue(sid, queue.messages, queue.version),
+    // A background subagent of the chat on screen started or stopped waiting
+    // for an answer; its prompt lives on the task row the chat renders.
+    subagentPermission: (parentSid: string) => {
+      if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
+        void refreshBackgroundTasks({ silent: true });
+      }
+    },
+    // The question itself stays on the composer stream. The global event only
+    // tells every History view to re-read the row's questionPending flag.
+    questionPending: () => {
+      void loadSessionsList(true);
+    },
+    // A surface - this tab, another tab, a console over --remote - rewound the
+    // session: the tail it held is gone, so the shadow transcript and the
+    // prompts of the removed turns are dropped and the kept prefix reloads.
+    sessionRewound: (sid: string) => {
+      const key = sid.trim();
+      if (!key) return;
+      // A tab that is streaming a turn - or holding an in-flight POST - for
+      // that session owns its transcript right now; most often this is the
+      // tab that issued the rewind itself and is already clearing the shadow
+      // and resending, so a refetch here would paint the truncated snapshot
+      // over the live stream.
+      if (
+        activeComposerSidRef.current.has(key) ||
+        postAbortBySidRef.current.has(key)
+      ) {
+        return;
+      }
+      streamShadowBySidRef.current.delete(key);
+      clearPermissionPromptRecords(key);
+      void loadMessages(key, { freshLoad: true });
+    },
+    ready: () => {
+      void loadSessionsList(true);
+      // A config_reloaded may have been missed while the stream was down: the
+      // Settings copy is read again if the drawer ever held one.
+      noteSettingsConfigReloaded();
+      // Recovery can miss the idle edge. Retire pending acknowledgements too,
+      // so an old Stop cannot re-establish the fence after this reconnect.
+      stoppedTurnBySidRef.current.clear();
+      for (const request of stopPendingBySidRef.current.values())
+        request.superseded = true;
+      turnActivity.ready();
+    },
+  };
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    // One connection for every tab of this environment where the browser allows
+    // it: a browser keeps six HTTP/1.1 connections per host for all of its tabs.
+    // The environment read here holds for this app: a switch to another one,
+    // or a token rotated under this one, starts another app (EnvScope).
+    const env = getEnv();
+    void subscribeSharedServerEvents({
+      env,
+      onRefused: (status) => {
+        if (status === 401 && env.mode === "local")
+          notifyLocalApiUnauthorized();
+      },
+      onTurnStarted: (sid) => serverEventHandlersRef.current.turnStarted(sid),
+      onTurnEnded: (sid) => {
+        // Whatever surface ran it, the turn may have edited the folder.
+        emitChangesSettled(sid);
+        serverEventHandlersRef.current.turnEnded(sid);
+      },
+      onProviderUsage: (_sid, usage) =>
+        serverEventHandlersRef.current.providerUsage(usage),
+      onConfigReloaded: () => serverEventHandlersRef.current.configReloaded(),
+      onMessageQueue: (sid, queue) =>
+        serverEventHandlersRef.current.messageQueue(sid, queue),
+      onSessionChanges: (sid) => emitChangesSettled(sid),
+      onSessionSettings: (event) =>
+        serverEventHandlersRef.current.sessionSettings(event),
+      onSessionGoal: (update) =>
+        serverEventHandlersRef.current.sessionGoal(update),
+      onSubagentPermission: (parentSid) =>
+        serverEventHandlersRef.current.subagentPermission(parentSid),
+      onQuestionPending: (sid) =>
+        serverEventHandlersRef.current.questionPending(sid),
+      onSessionRewound: (sid) =>
+        serverEventHandlersRef.current.sessionRewound(sid),
+      onConnectedChange: setServerEventsConnected,
+      onReady: () => serverEventHandlersRef.current.ready(),
+      signal: ctl.signal,
+    });
+    return () => ctl.abort();
+  }, []);
+
   useEffect(() => {
     if (!sessionsOpen) {
       return;
@@ -3580,6 +4000,74 @@ export function App() {
      *  merges of an ordinary reload (a turn has just ended). */
     rebase?: boolean;
   };
+
+  /** Apply the settings carried by any messages read of the viewed session. */
+  function mirrorSettingsRead(
+    sid: string,
+    data: {
+      settings?: unknown;
+      model?: string;
+      selectedModelId?: string;
+      selectedReasoning?: string;
+      mode?: string;
+    },
+  ) {
+    const snap = parseSessionSettings(data.settings);
+    const held =
+      settingsVersionRef.current.sid === sid
+        ? settingsVersionRef.current.version
+        : 0;
+    if (!snap || isNewerSettings(held, sid, snap)) {
+      setOpenSessionSelection({
+        sid,
+        model: snap
+          ? snap.model
+          : (data.model || data.selectedModelId || "").trim(),
+        reasoning: snap
+          ? snap.reasoning
+          : (data.selectedReasoning || "").trim(),
+        choices: snap?.reasoningChoices ?? [],
+        mode: (data.mode || "").trim(),
+      });
+    }
+    if (snap) {
+      applySessionSettings(snap);
+    }
+  }
+
+  /**
+   * Read settings alone when a running session's transcript comes from its
+   * shadow. A session has no settings route of its own, so this is the
+   * transcript read narrowed to one message: only `settings` (and the bare
+   * selection fields a session saved before snapshots existed) is used, and
+   * the page the answer carries is dropped.
+   *
+   * Detached from the open path on purpose: a read that hangs must not hold
+   * the spinner, the stats and the stream rejoin, and it settles nothing when
+   * it lands after the viewer moved on or when this open was superseded.
+   */
+  async function readViewedSettings(sid: string, signal?: AbortSignal) {
+    const key = sid.trim();
+    try {
+      const res = await fetchJSON<{
+        settings?: unknown;
+        model?: string;
+        selectedModelId?: string;
+        selectedReasoning?: string;
+        mode?: string;
+      }>(`/foxxycode/sessions/${encodeURIComponent(key)}/messages?limit=1`, {
+        headers: key === sessionId ? headers : { [HDR]: key },
+        signal: signal ?? null,
+      });
+      if (viewedSessionIdRef.current.trim() !== key || !res.ok || !res.data) {
+        return;
+      }
+      mirrorSettingsRead(key, res.data);
+    } catch (err) {
+      // A later transcript read or settings event can still settle the selectors.
+      console.debug("readViewedSettings: failed to read settings for %s", key, err);
+    }
+  }
 
   /**
    * Reads a session's transcript into its live window. A session opens on
@@ -3682,6 +4170,7 @@ export function App() {
       selectedReasoning?: string;
       mode?: string;
       settings?: unknown;
+      goal?: unknown;
       subagent?: {
         parentSessionId?: string;
         name?: string;
@@ -3718,6 +4207,11 @@ export function App() {
       }
       return null;
     }
+    if (viewingNow === sid) {
+      // Settings are independent of the transcript paint fence: opening a live
+      // session must restore its selectors even while its stream owns the rows.
+      mirrorSettingsRead(sid, res.data);
+    }
     if (viewingNow === sid && canApplySnapshot()) {
       // The backend may have switched the profile itself (a plan run, or the
       // model calling plan_exit). The SSE `mode` frame is the primary signal;
@@ -3737,35 +4231,12 @@ export function App() {
           setMode(serverMode);
         }
       }
-      // The whole snapshot: the mode, the permission mode, the overrides for
-      // the next turns, and the version the next send names.
-      const snap = parseSessionSettings(res.data.settings);
-      // Stash the session's own selection; an effect applies it once the
-      // backends list is loaded (the two fetches race on reload). It is the
-      // snapshot's: the top-level model and selectedReasoning name what a
-      // running turn holds, and a turn override taken for the session's
-      // model would become it with the next message. A read whose snapshot
-      // is older than the one this tab already applied - the events stream
-      // got ahead of a slow read - says nothing new and moves nothing back.
-      const held =
-        settingsVersionRef.current.sid === sid
-          ? settingsVersionRef.current.version
-          : 0;
-      if (!snap || isNewerSettings(held, sid, snap)) {
-        setOpenSessionSelection({
-          sid,
-          model: snap
-            ? snap.model
-            : (res.data.model || res.data.selectedModelId || "").trim(),
-          reasoning: snap
-            ? snap.reasoning
-            : (res.data.selectedReasoning || "").trim(),
-          choices: snap?.reasoningChoices ?? [],
-          mode: (res.data.mode || "").trim(),
-        });
-      }
-      if (snap) {
-        applySessionSettings(snap);
+      // The session goal, versioned like the settings: the chip and the
+      // popover mirror it, and a read older than an event already applied
+      // moves nothing back.
+      const goalUpdate = parseSessionGoalUpdate(res.data.goal, sid);
+      if (goalUpdate) {
+        applySessionGoal(goalUpdate);
       }
       // A child session locks the composer; an ordinary one carries no marker.
       setSubagentTranscript(parseSubagentTranscriptMeta(res.data));
@@ -4199,10 +4670,10 @@ export function App() {
   }
 
   function goHome() {
+    // The chat left hands nothing of its workspace to the next one: the start
+    // screen opens on the folder last picked in this browser (the effect on
+    // the session id reads it once the chat is gone), on that folder's branch.
     persistComposerDraftBeforeLeave();
-    if (sessionId && workspaceCtx?.path && !pendingWorkspaceRef.current?.path) {
-      setPendingWorkspace({ path: workspaceCtx.path });
-    }
     setSessionsOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
@@ -4236,6 +4707,10 @@ export function App() {
     reasoningImpliedRef.current = false;
     // A new chat runs under the configured permission mode until it is changed.
     settingsVersionRef.current = { sid: "", version: 0 };
+    // Nor does it hold the goal of the chat just left: the next snapshot of
+    // that session is read afresh, whatever version a restarted server gives.
+    goalVersionRef.current = { sid: "", version: 0 };
+    setViewedGoal({ sid: "", goal: null });
     pendingPermissionModeRef.current = "";
     setPermissionMode(configuredPermissionMode);
     setSettingsOverrides([]);
@@ -4773,6 +5248,13 @@ export function App() {
         }
         setSessionFadingOut(false);
         setItems([...shadowSnap]);
+        // No transcript read happens on this path, but the selectors still
+        // belong to the session being opened rather than the one just left.
+        // Detached: a settings read that hangs must not hold the rest of the
+        // open (the spinner, the stats and the stream rejoin) hostage. It
+        // re-checks the viewed session after its await, and the lifecycle
+        // signal cancels it when this open is superseded.
+        void readViewedSettings(sessionId, lifecycle.signal);
       } else {
         // freshLoad when no shadow: prevents stale itemsRef from a previous session
         // bleeding into this session (e.g. React StrictMode double-invoke of effects).
@@ -5159,102 +5641,6 @@ export function App() {
   };
   scheduleLiveStreamReconnectRef.current = scheduleLiveStreamReconnect;
 
-  // Handlers are read through a ref so the subscription below can mount once: it must
-  // survive re-renders, and the callbacks it needs are redefined on every one of them.
-  serverEventHandlersRef.current = {
-    turnStarted: (sid: string) => {
-      void loadSessionsList(true);
-      const key = sid.trim();
-      if (key !== viewedSessionIdRef.current.trim() && turnActivity.get(key) === undefined) return;
-      // A new admission: a Stop of the previous turn no longer fences this one,
-      // neither by generation (upstream) nor by the fork's user-stopped flag.
-      stoppedTurnBySidRef.current.delete(key);
-      userStoppedSidRef.current.delete(key);
-      const pendingStop = stopPendingBySidRef.current.get(key);
-      if (pendingStop) pendingStop.superseded = true;
-      turnActivity.observe(key, true);
-      noteViewedTurnActive(key, true);
-      void attachViewedComposer(key);
-    },
-    turnEnded: (sid: string) => {
-      void loadSessionsList(true);
-      const key = sid.trim();
-      if (!key) return;
-      if (key !== viewedSessionIdRef.current.trim() && turnActivity.get(key) === undefined) return;
-      // The event has no turn identity: an owned or observed successor may
-      // already be active. Keep polling until REST confirms admission is idle.
-      void turnActivity.refresh(key);
-    },
-    providerUsage: providerUsageState.applyPushed,
-    configReloaded: () => { setConfigEpoch((e) => e + 1); noteSettingsConfigReloaded(); void refreshConfiguredRemotes(); },
-    // A session is shared: this is what someone else queued, in another
-    // browser or from a console attached over --remote.
-    messageQueue: (sid: string, queue: QueuedMessageEvent) =>
-      applyQueue(sid, queue.messages, queue.version),
-    sessionSettings: (event: SessionSettingsEvent) =>
-      applySessionSettings(event.settings),
-    subagentPermission: (parentSid: string) => {
-      if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
-        void refreshBackgroundTasks({ silent: true });
-      }
-    },
-    questionPending: () => { void loadSessionsList(true); },
-    sessionRewound: (sid: string) => {
-      const key = sid.trim();
-      if (!key) return;
-      // A tab that is streaming a turn - or holding an in-flight POST - for
-      // that session owns its transcript right now; most often this is the
-      // tab that issued the rewind itself and is already clearing the shadow
-      // and resending, so a refetch here would paint the truncated snapshot
-      // over the live stream.
-      if (
-        activeComposerSidRef.current.has(key) ||
-        postAbortBySidRef.current.has(key)
-      ) {
-        return;
-      }
-      streamShadowBySidRef.current.delete(key);
-      clearPermissionPromptRecords(key);
-      void loadMessages(key, { freshLoad: true });
-    },
-    ready: () => {
-      void loadSessionsList(true);
-      // Recovery can miss the idle edge. Retire pending acknowledgements too,
-      // so an old Stop cannot re-establish the fence after this reconnect.
-      noteSettingsConfigReloaded();
-      stoppedTurnBySidRef.current.clear();
-      for (const request of stopPendingBySidRef.current.values()) request.superseded = true;
-      turnActivity.ready();
-    },
-  };
-
-  useEffect(() => {
-    const ctl = new AbortController();
-    const env = getEnv();
-    void subscribeSharedServerEvents({
-      env,
-      onRefused: (status) => {
-        if (status === 401 && env.mode === "local") notifyLocalApiUnauthorized();
-      },
-      onTurnStarted: (sid) => serverEventHandlersRef.current.turnStarted(sid),
-      onTurnEnded: (sid) => serverEventHandlersRef.current.turnEnded(sid),
-      onProviderUsage: (_sid, usage) =>
-        serverEventHandlersRef.current.providerUsage(usage),
-      onConfigReloaded: () => serverEventHandlersRef.current.configReloaded(),
-      onMessageQueue: (sid, queue) =>
-        serverEventHandlersRef.current.messageQueue(sid, queue),
-      onSessionSettings: (event) =>
-        serverEventHandlersRef.current.sessionSettings(event),
-      onSubagentPermission: (parentSid) =>
-        serverEventHandlersRef.current.subagentPermission(parentSid),
-      onQuestionPending: (sid) => serverEventHandlersRef.current.questionPending(sid),
-      onSessionRewound: (sid) => serverEventHandlersRef.current.sessionRewound(sid),
-      onConnectedChange: setServerEventsConnected,
-      onReady: () => serverEventHandlersRef.current.ready(),
-      signal: ctl.signal,
-    });
-    return () => ctl.abort();
-  }, []);
 
 
   // On return to foreground (alt-tab back, tool window shown), re-attach to any
@@ -5492,6 +5878,7 @@ export function App() {
           }
         },
         onSessionSettings: (e) => applySessionSettings(e.settings),
+        onSessionGoal: (u) => applySessionGoal(u),
         onTurnProgress: (progress) => {
           if (ownsRelay() && !fetchCtl.signal.aborted) {
             applyTurnProgress(key, progress, "stream");
@@ -5752,8 +6139,20 @@ export function App() {
       let sid = sessionId;
       if (!sid) {
         sid = randomSessionId();
+        setWorkspaceError("");
+        try {
+          await applyPendingWorkspace(sid);
+        } catch (err) {
+          if (!viewedSessionIdRef.current.trim()) {
+            setWorkspaceError(
+              errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
+            );
+            giveBack();
+          }
+          completedNormally = true;
+          return;
+        }
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
-        await applyPendingWorkspace(sid);
         if (activeDraftId.trim()) {
           setClientDraftSessions(
             removeClientDraftSession(activeDraftId.trim()),
@@ -6189,6 +6588,7 @@ export function App() {
           }
         },
         onSessionSettings: (e) => applySessionSettings(e.settings),
+        onSessionGoal: (u) => applySessionGoal(u),
         onTurnProgress: (progress) => {
           if (ownsPost() && !abortCtl.signal.aborted) {
             applyTurnProgress(streamKey, progress, "stream");
@@ -6592,6 +6992,18 @@ export function App() {
     return row?.multimodal ?? false;
   }, [modelInfos, llmModel]);
 
+  // Every configured model's levels: /goal --reasoning completes the levels
+  // of the model its --model names.
+  const llmReasoningLevelsByModel = useMemo(() => {
+    const out: Record<string, readonly string[]> = {};
+    for (const m of modelInfos) {
+      if (m.ownedBy !== "foxxycode") {
+        out[m.id] = m.reasoningLevels ?? [];
+      }
+    }
+    return out;
+  }, [modelInfos]);
+
   const llmReasoningLevels = useMemo(() => {
     const row = modelInfos.find((m) => m.id === llmModel);
     const levels = row?.reasoningLevels ?? [];
@@ -6644,6 +7056,44 @@ export function App() {
   }, [llmModel, modelInfos]);
 
   /**
+   * Mirrors the model/reasoning pair of a settings row in the composer: the
+   * model when it is one of the configured backends, the levels the row names
+   * for it, and the level itself through the same chooser the open path uses.
+   * An empty level is the model's own default when the model names none:
+   * shown as it comes, it blanks the chip while the session still runs at
+   * that default. A model whose row has not arrived is left to the clamp
+   * effect.
+   */
+  const applySelectionRow = useStableHandler(
+    (
+      sid: string,
+      row: { model: string; reasoning: string; choices: string[] },
+    ) => {
+      if (row.model && llmModelIds.includes(row.model)) {
+        setLlmModel(row.model);
+      }
+      setSessionReasoningChoices({
+        sid,
+        model: row.model,
+        choices: row.choices,
+      });
+      reasoningImpliedRef.current = !row.reasoning.trim();
+      const modelRow = modelInfos.find((m) => m.id === row.model);
+      setLlmReasoning(
+        modelRow
+          ? pickReasoningLevel({
+              levels: modelRow.reasoningLevels ?? [],
+              cookie: null,
+              sessionLevel: row.reasoning,
+              sessionChoices: row.choices,
+              modelDefault: modelRow.reasoningDefault ?? null,
+            })
+          : row.reasoning,
+      );
+    },
+  );
+
+  /**
    * applySessionSettings mirrors a settings snapshot of the viewed session in
    * the composer: the model, the reasoning level, the mode, the permission
    * mode and what is changed for the next turns. A snapshot of another
@@ -6665,37 +7115,100 @@ export function App() {
     setPermissionMode(snap.permissionMode);
     setConfiguredPermissionMode(snap.configuredPermissionMode);
     setSettingsOverrides(snap.overrides);
-    if (snap.mode) {
-      setMode(snap.mode);
-    }
-    if (snap.model && llmModelIds.includes(snap.model)) {
-      setLlmModel(snap.model);
-    }
-    setSessionReasoningChoices({
-      sid: snap.sessionId,
+    // A selection pick of this tab is being written to the session right now:
+    // that pick is the newest truth, and a snapshot that raced with the write
+    // would silently undo it. The snapshot is not lost though: the newest row
+    // held back is replayed when the write settles (writeSelection), so the
+    // write's own answer and a change the server settled after the pick both
+    // land.
+    const guard = selectionGuardRef.current;
+    const guardRow: SelectionRow = {
+      version: snap.version,
+      mode: snap.mode,
       model: snap.model,
+      reasoning: snap.reasoning,
+      choices: snap.reasoningChoices,
+    };
+    if (snap.mode) {
+      if (guard.inFlight(snap.sessionId, "mode") > 0) {
+        guard.suppress(snap.sessionId, "mode", guardRow);
+      } else {
+        setMode(snap.mode);
+      }
+    }
+    if (guard.inFlight(snap.sessionId, "selection") > 0) {
+      guard.suppress(snap.sessionId, "selection", guardRow);
+      return;
+    }
+    applySelectionRow(snap.sessionId, {
+      model: snap.model,
+      reasoning: snap.reasoning,
       choices: snap.reasoningChoices,
     });
-    reasoningImpliedRef.current = !snap.reasoning.trim();
-    // An empty level is the model's own default when the model names none:
-    // shown as it comes, it blanks the chip while the session still runs at
-    // that default, so it goes through the chooser the open path uses. A
-    // model whose row has not arrived is left to the clamp effect.
-    const row = modelInfos.find((m) => m.id === snap.model);
-    setLlmReasoning(
-      row
-        ? pickReasoningLevel({
-            levels: row.reasoningLevels ?? [],
-            cookie: null,
-            sessionLevel: snap.reasoning,
-            sessionChoices: snap.reasoningChoices,
-            modelDefault: row.reasoningDefault ?? null,
-          })
-        : snap.reasoning,
-    );
   });
 
-  /** patchSessionSettings sends a settings change and mirrors the answer. */
+  /**
+   * applySessionGoal mirrors a goal snapshot of the viewed session in the
+   * composer's chip and popover. A snapshot of another session, or one older
+   * than the one shown, is dropped: the same change reaches a tab down the
+   * turn stream and the events stream, and an action's answer can land after
+   * the event of a later change.
+   */
+  const applySessionGoal = useStableHandler((update: SessionGoalUpdate) => {
+    const viewed = viewedSessionIdRef.current.trim();
+    const held =
+      goalVersionRef.current.sid === update.sessionId
+        ? goalVersionRef.current.version
+        : 0;
+    if (!isNewerGoal(held, viewed, update)) {
+      return;
+    }
+    goalVersionRef.current = {
+      sid: update.sessionId,
+      version: update.version,
+    };
+    setViewedGoal({ sid: update.sessionId, goal: update.goal });
+  });
+
+  /**
+   * sendGoalRequest pauses or clears the viewed session's goal over REST and
+   * mirrors the answer, which has the shape of the events stream's frame.
+   * Resolves false when the server refused (no goal, an unknown session).
+   */
+  const sendGoalRequest = useCallback(
+    async (method: "PATCH" | "DELETE", body?: unknown): Promise<boolean> => {
+      const sid = sessionId.trim();
+      if (!sid) return false;
+      try {
+        const res = await fetch(
+          `/foxxycode/sessions/${encodeURIComponent(sid)}/goal`,
+          {
+            method,
+            headers: {
+              ...headers,
+              ...(body !== undefined
+                ? { "Content-Type": "application/json" }
+                : {}),
+            },
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          },
+        );
+        if (!res.ok) return false;
+        const update = parseSessionGoalUpdate(await res.json(), sid);
+        if (update) applySessionGoal(update);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [sessionId, headers, applySessionGoal],
+  );
+
+  /**
+   * patchSessionSettings sends a settings change and mirrors the answer.
+   * Resolves whether the session took it: a refused or lost write must not
+   * pass for one that landed (see writeSelection).
+   */
   const patchSessionSettings = useCallback(
     (sid: string, body: Record<string, unknown>) =>
       fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
@@ -6703,15 +7216,55 @@ export function App() {
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((b: { settings?: unknown } | null) => {
+        .then(async (r) => {
+          if (!r.ok) {
+            return false;
+          }
+          const b = (await r.json()) as { settings?: unknown } | null;
           const snap = parseSessionSettings(b?.settings);
           if (snap) {
             applySessionSettings(snap);
           }
+          return true;
         })
-        .catch(() => {}),
+        .catch(() => false),
     [headers, applySessionSettings],
+  );
+
+  /**
+   * Sends a selection write and guards the field group it touches until it
+   * settles: snapshots racing with the write are held back by the guard, and
+   * the newest row held back is replayed exactly once, when the group's last
+   * writer settles - unless the tab has moved to another session by then,
+   * whose composer the row must not repaint. A lost write keeps the pick
+   * applied locally.
+   */
+  const writeSelection = useCallback(
+    (
+      sid: string,
+      field: SelectionField,
+      body: Record<string, unknown>,
+      restore: () => void,
+      replay: (row: SelectionRow) => void,
+    ) => {
+      const guard = selectionGuardRef.current;
+      guard.start(sid, field, restore);
+      void patchSessionSettings(sid, body).then((taken) => {
+        const held = guard.settle(sid, field);
+        if (!held) {
+          return;
+        }
+        // A write the session refused, or one that never answered, leaves the
+        // pick where the operator put it: the row held back was served before
+        // that pick reached the session, so replaying it would undo a choice
+        // that never took effect. And a row must never repaint another chat's
+        // composer - the tab may have moved to another session by now.
+        if (taken && viewedSessionIdRef.current.trim() === sid) {
+          replay(held);
+        }
+      });
+    },
+    [patchSessionSettings],
   );
 
   const onPermissionModeChange = useCallback(
@@ -6748,9 +7301,20 @@ export function App() {
       }
       // Their pick outranks the snapshot a slower read may still be carrying.
       userTouchedSelectionSidRef.current = sid;
-      void patchSessionSettings(sid, { selectedReasoning: lv });
+      const currentChoices = sessionReasoningChoicesRef.current;
+      const choices =
+        currentChoices.sid === sid && currentChoices.model === llmModel
+          ? currentChoices.choices
+          : [];
+      writeSelection(
+        sid,
+        "selection",
+        { selectedReasoning: lv },
+        () => applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
+      );
     },
-    [sessionId, patchSessionSettings],
+    [sessionId, llmModel, writeSelection, applySelectionRow],
   );
 
   const onLlmModelChange = useCallback(
@@ -6770,9 +7334,16 @@ export function App() {
       if (!llmModelIds.includes(mid)) {
         return;
       }
-      void patchSessionSettings(sid, { selectedModelId: mid });
+      const reasoning = reasoningImpliedRef.current ? "" : llmReasoning;
+      writeSelection(
+        sid,
+        "selection",
+        { selectedModelId: mid },
+        () => applySelectionRow(sid, { model: mid, reasoning, choices: [] }),
+        (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
+      );
     },
-    [sessionId, llmModelIds, patchSessionSettings],
+    [sessionId, llmModelIds, llmReasoning, writeSelection, applySelectionRow],
   );
 
   // A Mode switch is a session change, not a client preference: it is stored
@@ -6794,16 +7365,27 @@ export function App() {
       if (isClientDraftSessionId(sid)) {
         return;
       }
-      void fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
-        method: "PATCH",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: m }),
-      }).catch(() => {
-        // The mode is already applied locally; a lost write must not surface as
-        // an unhandled rejection.
-      });
+      // Through patchSessionSettings like every other pick: the write's answer
+      // mirrors the snapshot and bumps the settings version, so a read that is
+      // slower than the write cannot put the old mode back. Until the write
+      // settles, the selection guard holds the chip still over the snapshots
+      // it raced with; a lost write keeps the pick applied locally. Whatever
+      // the snapshots held back meanwhile carried is the newest truth now -
+      // usually the answer itself, but a change the server settled after the
+      // pick outranks it and must not be version-consumed into silence.
+      writeSelection(
+        sid,
+        "mode",
+        { mode: m },
+        () => setMode(m),
+        (row) => {
+          if ((PROFILE_MODES as readonly string[]).includes(row.mode)) {
+            setMode(row.mode);
+          }
+        },
+      );
     },
-    [sessionId, headers],
+    [sessionId, writeSelection],
   );
 
   // The backend switched the profile on its own (a plan run, or the model
@@ -6927,10 +7509,40 @@ export function App() {
     }
   }, [sessionId]);
 
+  /** Opens the review window, or the file drawer when the card names a path. */
+  const openEditsWindow = useCallback((path?: string) => {
+    const sid = sessionId.trim();
+    if (!sid) {
+      return;
+    }
+    setSessionsOpen(false);
+    setSchedulerOpen(false);
+    setSchedulerEditor(null);
+    setSettingsRoute(false);
+    setDocsRoute(null);
+    setSwarmRoute(false);
+    setFilesOpen(false);
+    setEditFile(path ? { sessionId: sid, path } : null);
+    setChangesViewerOpen(true);
+    setSessionChangesHash(sid);
+  }, [sessionId]);
+
+  /** Puts the edits window away; the address goes back to the chat, or to the
+   *  tasks when the dock under it shows them on the stacked shell. */
+  const closeEditsWindow = useCallback(() => {
+    setEditFile(null);
+    setChangesViewerOpen(false);
+    const sid = sessionId.trim();
+    if (!sid) return;
+    if (tasksOpen && isStackedShell()) setSessionTasksHash(sid);
+    else setSessionHashInLocation(sid);
+  }, [sessionId, tasksOpen]);
+
   const closeTasksDrawer = useCallback(() => {
     setTasksOpen(false);
     // A pointer at a task that never showed up does not wait for the next opening.
     setTasksFocus(null);
+    setSessionHashInLocation(sessionId.trim());
     if (!isStackedShell()) {
       return;
     }
@@ -6949,6 +7561,71 @@ export function App() {
       );
     }
   }, [sessionId, sessionsOpen]);
+
+  /** Opens the Files window over the chat. Without a path it opens on the
+   *  files it had open; with one, on that file and line. */
+  const openFilesWindow = useCallback(
+    (path?: string, line?: number) => {
+      const sid = sessionId.trim();
+      if (!sid) return;
+      setSessionsOpen(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSettingsRoute(false);
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      // One window over the chat at a time: the files take the edits' place.
+      setChangesViewerOpen(false);
+      setFilePath(path || "");
+      setFileLine(line || 1);
+      if (path) setFileOpenSeq((n) => n + 1);
+      setFilesOpen(true);
+      setSessionFilesHash(sid, path || "", line || 1);
+    },
+    [sessionId],
+  );
+
+  /** Puts the Files window away. The address goes back to the chat, or to the
+   *  tasks when the dock under it shows them on the stacked shell. */
+  const closeFilesWindow = useCallback(() => {
+    setFilesOpen(false);
+    const sid = sessionId.trim();
+    if (!sid) return;
+    if (tasksOpen && isStackedShell()) setSessionTasksHash(sid);
+    else setSessionHashInLocation(sid);
+  }, [sessionId, tasksOpen]);
+
+  // Ctrl+Shift+F (Cmd+Shift+F) opens and closes the Files window of the chat
+  // on screen, wherever the focus is, the composer included.
+  useEffect(() => {
+    if (!sessionId.trim()) return undefined;
+    const onKey = (ev: KeyboardEvent) => {
+      if (!isFilesHotkey(ev)) return;
+      ev.preventDefault();
+      if (filesOpen) closeFilesWindow();
+      else openFilesWindow();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [sessionId, filesOpen, openFilesWindow, closeFilesWindow]);
+
+  useEffect(
+    () =>
+      onOpenWorkspaceFile((request) => {
+        if (!sessionId.trim()) return;
+        const match = /^(.*?)(?:(?::|#L)(\d+)(?:-L?\d*)?)?$/i.exec(
+          request.path,
+        );
+        const raw = (match?.[1] || request.path).replace(
+          /^(["'])(.*)\1$/,
+          "$2",
+        );
+        const path = relativeFilePath(raw, "", workspaceCtx?.path || "");
+        if (path === null) return;
+        openFilesWindow(path, request.line || Number(match?.[2]) || 1);
+      }),
+    [sessionId, workspaceCtx?.path, openFilesWindow],
+  );
 
   /** Opens a session in this tab: the child transcript behind an agent task,
    *  or the parent chat from a read-only notice. Same path as a History pick,
@@ -7031,7 +7708,7 @@ export function App() {
     if (localServer !== "agent" || getEnv().mode !== "remote") {
       return undefined;
     }
-    return { name: localHost || t("composer.env.local") };
+    return { name: localHost || t("env.local") };
   }, [localServer, localHost, t]);
 
   // Entering a node points the whole app at that node's mount, so every screen
@@ -7067,9 +7744,7 @@ export function App() {
       // same-origin: the relay is then this page's origin. Without that fallback
       // the one entry point this screen exists for silently did nothing.
       const relay =
-        env.mode === "remote"
-          ? swarmRootRelay(env)
-          : window.location.origin;
+        env.mode === "remote" ? swarmRootRelay(env) : window.location.origin;
       if (!relay) {
         return;
       }
@@ -7103,9 +7778,7 @@ export function App() {
         return;
       }
       const relay =
-        env.mode === "remote"
-          ? swarmRootRelay(env)
-          : window.location.origin;
+        env.mode === "remote" ? swarmRootRelay(env) : window.location.origin;
       if (!relay) {
         return;
       }
@@ -7343,13 +8016,27 @@ export function App() {
 
   // The panel belongs to a chat, so it only exists when one is open.
   const tasksPanelOpen = tasksOpen && !!sessionId.trim();
+  // The dock beside the chat holds the background tasks; `tasksOpen` is its
+  // open state, which every Escape path and stacked-shell rule speaks.
+  const dockOpen = tasksPanelOpen;
 
+  // A window over the chat - the files or the edits - is one more layer the
+  // shell's backdrop covers the chat under.
+  const editsPresentation = useEditsPresentation();
+  const useCard = editsPresentation === "card";
+  const reviewPath = useCard && editFile?.sessionId === sessionId ? editFile.path : "";
+  const chatWindowOpen = (filesOpen || changesViewerOpen) && !!sessionId.trim();
   const shellBackdropOpen =
+    chatWindowOpen ||
     sessionsOpen ||
     (schedulerOpen && schedulerHttpLinked === true) ||
     settingsRoute ||
     swarmRoute ||
     docsRoute !== null;
+
+  // A window over the dock (FilesView, EditsView) takes Escape itself, and the
+  // backdrop covers it, so the dock waits for the next one.
+  useRightDockEscape(dockOpen && !shellBackdropOpen, closeTasksDrawer);
 
   const filteredSchedulerJobs = useMemo(() => {
     const q = schedulerFilterQ.trim().toLowerCase();
@@ -7373,8 +8060,8 @@ export function App() {
    * The environments the History filter offers. Two kinds share the list,
    * because to an operator they are one question - where is this conversation:
    * the origin rows narrow the listing of whichever server is being read, and a
-   * remote row points the whole app at another server, the way the composer's
-   * environment chip does.
+   * remote row points the whole app at another server, the way the rail's
+   * environment menu does.
    */
   const sessionEnvironments = useMemo<SessionsEnvironmentOption[]>(() => {
     const onRemote = activeEnv.mode === "remote";
@@ -7770,6 +8457,39 @@ export function App() {
       }
     })();
   });
+  /**
+   * The goal popover's prompts (`/goal resume`, `/goal <objective>`) go the
+   * way a typed message goes - a turn of this chat, its optimistic row, the
+   * stream - without touching the draft or an edit in progress. Nothing is
+   * sent while a turn runs (the popover says so and waits): like the plan
+   * card's Run plan. An objective the server never took returns to the
+   * composer, since somebody wrote it.
+   */
+  const sendGoalPrompt = useStableHandler((text: string) => {
+    if (subagentTranscript) return;
+    if (
+      sessionId.trim() &&
+      (turnActivity.get(sessionId) ??
+        activeComposerSidRef.current.has(sessionId.trim()))
+    ) {
+      return;
+    }
+    void streamResponses(text, {
+      restoreOnRefusal: text.trim() !== GOAL_RESUME_PROMPT,
+    });
+  });
+  const goalActions = useMemo<GoalActions>(
+    () => ({
+      pause: () => sendGoalRequest("PATCH", { status: "paused" }),
+      clear: () => sendGoalRequest("DELETE"),
+      sendPrompt: sendGoalPrompt,
+    }),
+    [sendGoalRequest, sendGoalPrompt],
+  );
+  const viewedSessionGoal =
+    viewedGoal.sid !== "" && viewedGoal.sid === sessionId.trim()
+      ? viewedGoal.goal
+      : null;
   const handleFetchToolCallFull = useStableHandler(
     async (toolCallId: string) => {
       if (!sessionId) return;
@@ -7840,7 +8560,7 @@ export function App() {
         className={[
           "shell-main",
           sessionsOpen ? "shell-history-open" : "",
-          tasksPanelOpen ? "shell-tasks-open" : "",
+          dockOpen ? "shell-tasks-open" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -7855,9 +8575,16 @@ export function App() {
         <div
           className={`backdrop ${shellBackdropOpen ? "is-open" : ""}`}
           onClick={() => {
-            if (shellBackdropOpen) {
-              closeAllShellDrawers();
-            }
+            if (!shellBackdropOpen) return;
+            // Over the chat a window is all the backdrop covers: closing it
+            // gives the address back to what the dock under it shows.
+            if (chatWindowOpen) {
+              if (filesOpen) closeFilesWindow();
+              else closeEditsWindow();
+              setSessionsOpen(false);
+              setSchedulerOpen(false);
+              setSchedulerEditor(null);
+            } else closeAllShellDrawers();
           }}
           aria-hidden={!shellBackdropOpen}
         />
@@ -8030,35 +8757,69 @@ export function App() {
             />
           </div>
         ) : null}
-        {tasksPanelOpen ? (
-          <BackgroundTasksPanel
-            open
-            focus={
-              tasksFocus && tasksFocus.sid === sessionId.trim()
-                ? tasksFocus
-                : null
+        {dockOpen ? (
+            <BackgroundTasksPanel
+              open
+              focus={
+                tasksFocus && tasksFocus.sid === sessionId.trim()
+                  ? tasksFocus
+                  : null
+              }
+              onFocusHonoured={spendTasksFocus}
+              tasks={backgroundTasks}
+              loadOutput={loadBackgroundTaskOutput}
+              listError={backgroundListError}
+              loading={backgroundListLoading}
+              nowMs={backgroundNowMs}
+              onClose={closeTasksDrawer}
+              onStopTask={stopBackgroundTaskById}
+              onClearFinished={() => {
+                void clearFinishedTasks();
+              }}
+              onOpenSession={openSessionInPlace}
+              onRefresh={() => {
+                void refreshBackgroundTasks({ silent: true });
+              }}
+            />
+        ) : null}
+
+        {/* After the dock, so on the stacked shell, where both are sheets over
+            the chat, the window is the one on top. */}
+        {changesViewerOpen && sessionId.trim() ? (
+          <EditsView
+            key={`edits:${sessionId}:${editsPresentation}:${reviewPath}`}
+            sessionId={sessionId}
+            initialPath={reviewPath}
+            cardReview={useCard}
+            workspacePath={workspaceCtx?.path || ""}
+            onClose={closeEditsWindow}
+          />
+        ) : null}
+        {filesOpen && sessionId.trim() ? (
+          <FilesView
+            key={filesWindowKey}
+            sessionId={sessionId}
+            workspacePath={workspaceCtx?.path || ""}
+            initialPath={filePath}
+            initialLine={fileLine}
+            openSeq={fileOpenSeq}
+            toolActivity={finishedToolCalls(transcriptItems)}
+            onNavigate={(path, line) =>
+              setSessionFilesHash(sessionId, path, line)
             }
-            onFocusHonoured={spendTasksFocus}
-            tasks={backgroundTasks}
-            loadOutput={loadBackgroundTaskOutput}
-            listError={backgroundListError}
-            loading={backgroundListLoading}
-            nowMs={backgroundNowMs}
-            onClose={closeTasksDrawer}
-            onStopTask={stopBackgroundTaskById}
-            onOpenSession={openSessionInPlace}
-            onClearFinished={() => {
-              void clearFinishedTasks();
-            }}
-            onRefresh={() => {
-              void refreshBackgroundTasks({ silent: true });
-            }}
+            onClose={closeFilesWindow}
           />
         ) : null}
         {atSwarmRoot ? null : (
           <ChatScreen
             title={currentTitle}
             sessionId={sessionId}
+            onOpenEdits={openEditsWindow}
+            onOpenEditFile={openEditsWindow}
+            onOpenFiles={() =>
+              filesOpen ? closeFilesWindow() : openFilesWindow()
+            }
+            filesOpen={filesOpen}
             backgroundTasks={backgroundTasks}
             onOpenBackgroundTasks={openTasksFromNav}
             onBackgroundTasksChanged={() => {
@@ -8076,17 +8837,24 @@ export function App() {
             backgroundTasksOpen={tasksPanelOpen}
             onCloseBackgroundTasks={closeTasksDrawer}
             workspaceCtx={workspaceCtx}
+            workspaceError={workspaceError}
             chatWorkspacePath={chatWorkspace}
             worktreePref={worktreePref}
             svnFolderPref={svnFolderPref}
             workspaceLocked={items.length > 0}
             onWorkspacePickFolder={(p: string) => void switchWorkspace({ path: p })}
-            onWorkspacePickBranch={(b: string, wt: boolean) =>
-              void switchWorkspace({ branch: b, worktree: wt })
+            onWorkspacePickBranch={(branch, worktree, remoteRef) =>
+              void switchWorkspace({ branch, worktree }, remoteRef)
             }
-            onWorktreeToggle={() => setWorktreePref((v) => !v)}
+            onWorkspaceRefreshBranches={refreshWorkspaceBranches}
+            onWorktreeToggle={() =>
+              setWorktreePref((v) => {
+                writeWorktreePref(!v);
+                return !v;
+              })
+            }
             onWorkspacePickSvnBranch={(b: string, folder: boolean) =>
-              void switchWorkspace({ branch: b, worktree: folder, vcs: "svn" })
+              void switchWorkspace({ branch: b, vcs: "svn", worktree: folder })
             }
             onSvnFolderToggle={() => setSvnFolderPref((v) => !v)}
             sessionLoading={sessionLoading}
@@ -8135,6 +8903,7 @@ export function App() {
                   llmModel,
                   onLlmModelChange,
                   llmModelMultimodal,
+                  llmReasoningLevelsByModel,
                   ...(llmReasoningLevels.length > 0
                     ? {
                         llmReasoningLevels,
@@ -8151,6 +8920,9 @@ export function App() {
               subagentTranscript ? undefined : onPermissionModeChange
             }
             settingsOverrides={settingsOverrides}
+            {...(subagentTranscript
+              ? {}
+              : { goal: viewedSessionGoal, goalActions })}
             onDraftChange={setDraft}
             onMentionArtifact={(path: string) =>
               setDraft((current) => {

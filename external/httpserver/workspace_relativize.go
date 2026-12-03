@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -49,9 +50,19 @@ func (s *Server) foxxycodeWorkspaceRelativizePost(w http.ResponseWriter, r *http
 		}
 	}
 
+	root, err := os.OpenRoot(cwdAbs)
+	if err == nil {
+		defer func() { _ = root.Close() }()
+	}
 	items := make([]relativizeItem, 0, len(inputs))
 	for _, in := range inputs {
-		items = append(items, relativizeUnderCWD(cwdAbs, in))
+		item := relativizeUnderCWD(cwdAbs, in)
+		if item.OK && root != nil {
+			if info, err := root.Stat(filepath.FromSlash(item.PathRel)); err == nil && info.IsDir() {
+				item.PathRel += "/"
+			}
+		}
+		items = append(items, item)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

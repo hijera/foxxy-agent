@@ -50,7 +50,9 @@ type Message struct {
 	// Artifacts are downloadable session-owned files published by a completed
 	// share_file call. They are metadata only and never provider prompt content.
 	Artifacts []Artifact `json:"artifacts,omitempty"`
-	Reasoning string     `json:"reasoning,omitempty"`
+	// BrowserScreenshot marks a synthetic live message for screenshot budgeting.
+	BrowserScreenshot bool   `json:"-"`
+	Reasoning         string `json:"reasoning,omitempty"`
 	// ReasoningSignature is the provider signature for the reasoning block (Anthropic extended
 	// thinking). It is replayed unmodified with the exact Reasoning text on later requests when
 	// thinking is enabled and the turn has tool calls; otherwise the Anthropic API rejects it.
@@ -73,8 +75,8 @@ type Message struct {
 	CreatedAt string `json:"created_at,omitempty"`
 	// PlanDocument holds a persisted design plan snapshot for the bundled UI (excluded from LLM prompts).
 	PlanDocument *PlanDocumentSnapshot `json:"plan_document,omitempty"`
-	// Compacted marks a message that was superseded by a compaction summary. It stays in the
-	// persisted transcript (and UI/replay) but is excluded from the payload sent to the model.
+	// Compacted is a legacy OpenCode transcript flag for a message superseded
+	// by a summary. Keep decoding it so archived rows stay out of model requests.
 	Compacted bool `json:"compacted,omitempty"`
 	// CompactionSummary marks the synthetic message holding a concise summary of earlier turns
 	// produced by auto-compaction. Unlike Compacted messages, it IS sent to the model.
@@ -88,6 +90,12 @@ type Message struct {
 	// finished notify_on_finish task started a turn with (excluded from what
 	// the provider is sent; the Content still is).
 	BackgroundWake *BackgroundWake `json:"background_wake,omitempty"`
+	// GoalTurn marks a user-role message no person typed: the one the session
+	// supervisor opened a goal turn with - the kickoff of a new goal, a
+	// continuation after a check found work left, a recovery after a stalled
+	// or failed turn. Surfaces show a one-line row instead of the text, which
+	// the model reads like any other user message.
+	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
 }
 
 type Artifact struct {
@@ -157,7 +165,9 @@ type Response struct {
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
-	// InputTokens and OutputTokens are for usage tracking.
+	// InputTokens and OutputTokens are for usage tracking. InputTokens is the
+	// whole prompt, like OpenAI prompt_tokens: a provider that reports cache
+	// reads and cache writes apart from the rest (Anthropic, Devin) adds them in.
 	InputTokens  int
 	OutputTokens int
 	// CachedInputTokens is the part of InputTokens the provider served from its

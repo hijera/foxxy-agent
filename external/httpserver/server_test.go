@@ -457,9 +457,18 @@ func TestOpenAPISpecPathsAndVersion(t *testing.T) {
 	if !ok {
 		t.Fatal("missing paths map")
 	}
-	for _, must := range []string{"/foxxycode/sessions/{id}/rewind", "/v1/models", "/v1/chat/completions", "/v1/responses", "/v1/responses/{id}", "/foxxycode/sessions", "/foxxycode/describe", "/foxxycode/slash-commands", "/foxxycode/workspace/files", "/foxxycode/workspace/file", "/foxxycode/workspace/context", "/foxxycode/workspace/folders", "/foxxycode/onboarding/status", "/foxxycode/config/schema", "/foxxycode/config", "/foxxycode/config/validate", "/foxxycode/config/reasoning-levels", "/foxxycode/providers/{name}/models", "/foxxycode/providers/{name}/codex-auth", "/foxxycode/providers/{name}/codex-auth/device", "/foxxycode/providers/{name}/codex-auth/device/{loginID}", "/foxxycode/sessions/{id}/messages", "/foxxycode/sessions/{id}/composer-stream", "/foxxycode/sessions/{id}/question", "/foxxycode/sessions/{id}/permission", "/foxxycode/ide/events", "/foxxycode/ide/editor-state", "/foxxycode/ide/terminal-state", "/foxxycode/ide/tool-result", "/foxxycode/sessions/{id}/cancel", "/foxxycode/sessions/{id}/workspace", "/foxxycode/subagents", "/foxxycode/subagents/{name}/trust", "/foxxycode/subagents/{name}/untrust", "/foxxycode/commands", "/foxxycode/skills", "/foxxycode/skills/sync", "/foxxycode/skills/sources", "/foxxycode/skills/available", "/foxxycode/skills/install", "/foxxycode/skills/updates", "/foxxycode/skills/{name}", "/foxxycode/skills/{name}/enable", "/foxxycode/skills/{name}/disable", "/foxxycode/skills/{name}/update", "/foxxycode/auth/me", "/foxxycode/auth/login", "/foxxycode/auth/logout", "/foxxycode/sessions/{id}/queue", "/foxxycode/sessions/{id}/queue/{message_id}", "/foxxycode/docs", "/foxxycode/docs/page", "/foxxycode/docs/search"} {
+	for _, must := range []string{"/foxxycode/sessions/{id}/rewind", "/v1/models", "/v1/chat/completions", "/v1/responses", "/v1/responses/{id}", "/foxxycode/sessions", "/foxxycode/describe", "/foxxycode/slash-commands", "/foxxycode/workspace/files", "/foxxycode/workspace/file", "/foxxycode/workspace/context", "/foxxycode/workspace/fetch", "/foxxycode/workspace/folders", "/foxxycode/onboarding/status", "/foxxycode/config/schema", "/foxxycode/config", "/foxxycode/config/validate", "/foxxycode/config/reasoning-levels", "/foxxycode/providers/{name}/models", "/foxxycode/providers/{name}/codex-auth", "/foxxycode/providers/{name}/codex-auth/device", "/foxxycode/providers/{name}/codex-auth/device/{loginID}", "/foxxycode/sessions/{id}/messages", "/foxxycode/sessions/{id}/composer-stream", "/foxxycode/sessions/{id}/question", "/foxxycode/sessions/{id}/permission", "/foxxycode/ide/events", "/foxxycode/ide/editor-state", "/foxxycode/ide/terminal-state", "/foxxycode/ide/tool-result", "/foxxycode/sessions/{id}/cancel", "/foxxycode/sessions/{id}/workspace", "/foxxycode/subagents", "/foxxycode/subagents/{name}/trust", "/foxxycode/subagents/{name}/untrust", "/foxxycode/commands", "/foxxycode/skills", "/foxxycode/skills/sync", "/foxxycode/skills/sources", "/foxxycode/skills/available", "/foxxycode/skills/install", "/foxxycode/skills/updates", "/foxxycode/skills/{name}", "/foxxycode/skills/{name}/enable", "/foxxycode/skills/{name}/disable", "/foxxycode/skills/{name}/update", "/foxxycode/auth/me", "/foxxycode/auth/login", "/foxxycode/auth/logout", "/foxxycode/sessions/{id}/queue", "/foxxycode/sessions/{id}/queue/{message_id}", "/foxxycode/sessions/{id}/goal", "/foxxycode/docs", "/foxxycode/docs/page", "/foxxycode/docs/search"} {
 		if _, ok := paths[must]; !ok {
 			t.Fatalf("paths missing key %s", must)
+		}
+	}
+	// The branch list reads the remote branches and the refresh outcome off
+	// the context shape; a client generated from the spec has to see both.
+	ctxSchema, _ := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})["FoxxyCodeWorkspaceContext"].(map[string]interface{})
+	ctxProps, _ := ctxSchema["properties"].(map[string]interface{})
+	for _, must := range []string{"remote_branches", "fetch"} {
+		if _, ok := ctxProps[must]; !ok {
+			t.Fatalf("FoxxyCodeWorkspaceContext misses %s", must)
 		}
 	}
 	// The cookie a browser signs in with is a security scheme of its own, or a
@@ -469,6 +478,24 @@ func TestOpenAPISpecPathsAndVersion(t *testing.T) {
 	for _, must := range []string{"bearerAuth", "cookieAuth"} {
 		if _, ok := schemes[must]; !ok {
 			t.Fatalf("securitySchemes missing %s", must)
+		}
+	}
+	// A registered route with no operation in the spec is the same drift as a
+	// missing path: generated clients never learn the endpoint exists.
+	for path, ops := range map[string][]string{
+		"/foxxycode/sessions/{id}":        {"patch", "delete"},
+		"/foxxycode/sessions/{id}/rewind": {"post"},
+		"/foxxycode/sessions/{id}/goal":   {"get", "patch", "delete"},
+		"/foxxycode/workspace/fetch":      {"post"},
+	} {
+		entry, ok := paths[path].(map[string]interface{})
+		if !ok {
+			t.Fatalf("paths missing key %s", path)
+		}
+		for _, method := range ops {
+			if _, ok := entry[method]; !ok {
+				t.Fatalf("%s has no %s operation", path, method)
+			}
 		}
 	}
 }
@@ -2800,7 +2827,7 @@ func TestFoxxyCodeCommandsEndpoint(t *testing.T) {
 	for _, it := range items {
 		names = append(names, fmt.Sprint(it["name"]))
 	}
-	want := "model reasoning think nothink agent plan ask debug permissions compact export plugin"
+	want := "model reasoning think nothink agent plan ask debug permissions compact goal export plugin"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("commands = %v, want %s", names, want)
 	}
@@ -2809,6 +2836,9 @@ func TestFoxxyCodeCommandsEndpoint(t *testing.T) {
 	}
 	if items[0]["hint"] != "<model id> [--once|--count=N]" {
 		t.Fatalf("model hint = %v", items[0]["hint"])
+	}
+	if items[10]["name"] != "goal" || items[10]["hint"] != "[-m|--model <id>] [-r|--reasoning <level>] [<objective>|pause|resume|clear]" {
+		t.Fatalf("goal command = %v", items[10])
 	}
 	for _, it := range items {
 		if strings.TrimSpace(fmt.Sprint(it["description"])) == "" {
@@ -3877,6 +3907,143 @@ func TestHTTPCORSDisabledNoHeaders(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "" {
 		t.Fatalf("CORS disabled but ACAO set: %q", got)
+	}
+}
+
+// cfgWithLoopbackCORS is the laptop case: a token on the server and CORS that
+// admits the browser's own machine on any port.
+func cfgWithLoopbackCORS(token string) *config.Config {
+	c := cfgWithAuth(token)
+	c.HTTPServer.CORS = config.HTTPCORSConfig{Enabled: true, AllowLoopback: true}
+	return c
+}
+
+func TestHTTPCORSLoopbackPreflightEchoesTheOrigin(t *testing.T) {
+	_, ts := authTestServer(t, cfgWithLoopbackCORS("s3cret"))
+	for _, origin := range []string{"http://localhost:5173", "http://127.0.0.1:12345", "http://[::1]:12345"} {
+		req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/v1/models", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		req.Header.Set("Access-Control-Request-Headers", "authorization")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s: preflight status %d want 204", origin, res.StatusCode)
+		}
+		if got := res.Header.Get("Access-Control-Allow-Origin"); got != origin {
+			t.Fatalf("%s: ACAO = %q want the origin echoed", origin, got)
+		}
+		if !strings.Contains(res.Header.Get("Vary"), "Origin") {
+			t.Fatalf("%s: an echoed origin needs Vary: Origin, got %q", origin, res.Header.Get("Vary"))
+		}
+	}
+}
+
+func TestHTTPCORSLoopbackRefusesOtherHosts(t *testing.T) {
+	_, ts := authTestServer(t, cfgWithLoopbackCORS("s3cret"))
+	for _, origin := range []string{"http://localhost.evil.com", "http://10.0.0.5:12345", "https://ui.example"} {
+		req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/v1/models", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got := res.Header.Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("%s: got ACAO %q, want none", origin, got)
+		}
+	}
+}
+
+// CORS decides whether the browser shows the page an answer; it never decides
+// whether the server gives one. A loopback page without the token is told 401,
+// and told it with the CORS headers on, so the page can read the refusal.
+func TestHTTPCORSLoopbackDoesNotBypassTheToken(t *testing.T) {
+	_, ts := authTestServer(t, cfgWithLoopbackCORS("s3cret"))
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no token: status %d want 401", res.StatusCode)
+	}
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("the refusal lost its CORS headers: ACAO = %q", got)
+	}
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	req.Header.Set("Authorization", "Bearer s3cret")
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("with the token: status %d want 200", res.StatusCode)
+	}
+}
+
+// Two loopback ports are two origins but one site, so the SameSite=Strict
+// cookie of the sign-in form travels from a page on another port. What keeps
+// that page from writing is the same-origin check on cookie-authenticated
+// state changes; a bearer request from the same origin is not subject to it.
+func TestHTTPCORSLoopbackCookieWriteFromAnotherPortIsRefused(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		Paths:  config.Paths{Home: t.TempDir(), CWD: root},
+		Models: []config.ModelEntry{{Model: "openai/gpt-4o", MaxTokens: 100, Temperature: 0.2}},
+		Agent:  config.Agent{Model: "openai/gpt-4o"},
+		HTTPServer: config.HTTPServerConfig{
+			AuthToken: "s3cret",
+			Login:     configuredLogin(t),
+			CORS:      config.HTTPCORSConfig{Enabled: true, AllowLoopback: true},
+		},
+	}
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return string(acp.StopReasonEndTurn), nil
+	}
+	log := slog.New(slog.DiscardHandler)
+	mgr := session.NewManager(cfg, noopSender{}, runner, log, root, &session.FileStore{Root: t.TempDir()})
+	srv := New(cfg, mgr, log, root)
+	t.Cleanup(srv.Drain)
+
+	// The session cookie is named per host, so the sign-in and the write have
+	// to be addressed to the same one: the server's own port.
+	const host = "localhost:12345"
+	login := loginRequest(loginTestUser, loginTestPassword)
+	login.Host = host
+	signedIn := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(signedIn, login)
+	c := sessionCookieOf(t, signedIn)
+
+	cookie := httptest.NewRequest(http.MethodPost, "/foxxycode/sessions/abc/workspace", nil)
+	cookie.Host = host
+	cookie.AddCookie(c)
+	cookie.Header.Set("Origin", "http://localhost:5173")
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, cookie)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("a cookie write from another loopback port: status %d want 403 (%s)", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("the refusal should still carry CORS so the page can read it: ACAO = %q", got)
+	}
+
+	bearer := httptest.NewRequest(http.MethodPost, "/foxxycode/sessions/abc/workspace", nil)
+	bearer.Host = host
+	bearer.Header.Set("Origin", "http://localhost:5173")
+	bearer.Header.Set("Authorization", "Bearer s3cret")
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, bearer)
+	if w.Code == http.StatusForbidden || w.Code == http.StatusUnauthorized {
+		t.Fatalf("the gate refused a bearer request from a loopback page: status %d (%s)", w.Code, w.Body.String())
 	}
 }
 

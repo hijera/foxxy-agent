@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/prompts"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -22,11 +23,6 @@ import (
 // ErrNothingToCompact is returned when the history has no full user turn to
 // fold away before the keep-recent boundary.
 var ErrNothingToCompact = errors.New("nothing to compact")
-
-// ErrEmptyCompactionSummary is a summarizer that answered with nothing. History
-// is never discarded for it: the manual command reports it, the automatic
-// trigger skips the compaction and the turn goes on with the full window.
-var ErrEmptyCompactionSummary = errors.New("compaction produced an empty summary")
 
 // ErrCompactionBlocked wraps the reason a PreCompact hook vetoed a compaction.
 var ErrCompactionBlocked = errors.New("compaction blocked by hook")
@@ -54,6 +50,10 @@ type CompactOptions struct {
 	// substring naming exactly one (config.MatchModelID). Empty follows the
 	// configuration. The configured chain stays behind it as the fallback.
 	Model string
+	// Reasoning is the reasoning level the summarizer runs at for this one
+	// compaction: a level its model offers, "default" or empty for the
+	// model's own.
+	Reasoning string
 	// Force is a manual compaction: it folds whatever exists, down to keeping
 	// no turn verbatim. The automatic trigger passes false.
 	Force bool
@@ -78,8 +78,8 @@ type CompactionResult struct {
 	Steps int
 }
 
-// foxxycodeCompactionSystemPrompt instructs the summarizer model.
-const foxxycodeCompactionSystemPrompt = `You are compacting the conversation history of a coding agent so the session can continue in a smaller context window.
+// compactionSystemPrompt instructs the summarizer model.
+const compactionSystemPrompt = `You are compacting the conversation history of a coding agent so the session can continue in a smaller context window.
 
 Write a dense summary of the transcript you are given. Preserve, in this order:
 1. The user's goals, requirements, and constraints (including exact wording of still-relevant instructions).
@@ -100,41 +100,15 @@ Output plain markdown, no preamble and no closing remarks. Do not invent facts t
 // verbatim, and with a single user turn there is nothing to fold. A session of
 // a few long agent turns is what that fallback is for: without it, a window of
 // keep_recent_turns turns would grow past the threshold and never compact.
-//
-// Both compaction engines come through here. They differ in two places only -
-// which head is folded (compactionHead) and how the summary is written back
-// (the foxxycode engine inserts a summary row and replays the window after it, the
-// opencode engine flags the folded messages Compacted) - and share everything
-// else: the hooks, the summarizer chain, the fold in passes, the live row.
 func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*CompactionResult, error) {
-	// fork(compaction-both-engines): a per-call summarizer works with either engine.
-	return a.compactSession(ctx, opts.Instructions, opts.Force, compactionRun{
-		opencode: !a.cfg.Compaction.EngineIsCoddy(), model: opts.Model, fromTool: opts.FromTool,
-	})
-}
-
-// compactionRun is what one compaction was asked to be.
-type compactionRun struct {
-	// opencode selects the engine. It is a parameter rather than a read of the
-	// configuration because the opencode trigger (maybeCompact) names its own
-	// engine whatever compaction.engine says.
-	opencode bool
-	// turnProvider, when set, stands in for the session model's summarizer: the
-	// turn that triggered the compaction already holds a provider for that
-	// model, with its transport and its retry state.
-	turnProvider llm.Provider
-	model        string
-	fromTool     bool
-}
-
-func (a *Agent) compactSession(ctx context.Context, instructions string, force bool, run compactionRun) (*CompactionResult, error) {
 	if !a.cfg.Compaction.IsEnabled() {
 		return nil, ErrCompactionDisabled
 	}
-	opts := CompactOptions{Model: run.model, FromTool: run.fromTool}
+	instructions, force := opts.Instructions, opts.Force
 	// A summarizer named for this call is resolved before anything runs: a name
 	// that matches nothing is an answer to give, not a reason to fall through to
 	// the configured chain.
+	// fork(compaction-model-override): resolve the per-call summarizer before any hooks run.
 	override := ""
 	if strings.TrimSpace(opts.Model) != "" {
 		id, err := a.cfg.MatchModelID(opts.Model)
@@ -143,7 +117,10 @@ func (a *Agent) compactSession(ctx context.Context, instructions string, force b
 		}
 		override = id
 	}
-	run.model = override
+	reasoning, err := a.compactionReasoning(override, opts.Reasoning)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCompactionModel, err)
+	}
 	// PreCompact hooks see the trigger and may veto: the manual command
 	// reports the veto, an automatic compaction is skipped for this check.
 	trigger := compactTriggerAuto
@@ -154,11 +131,13 @@ func (a *Agent) compactSession(ctx context.Context, instructions string, force b
 	if reason, vetoed := a.runPreCompactHooks(ctx, mode, trigger, instructions); vetoed {
 		return nil, fmt.Errorf("%w: %s", ErrCompactionBlocked, reason)
 	}
+	// An active session goal is what the turns after this one work toward:
+	// the summary keeps the progress on it in the goal's own terms, so the
+	// supervisor's next continuation and the model read the same story. Added
+	// after the hooks, which see the operator's own words only.
+	instructions = withGoalSummaryInstructions(a.state, instructions)
 
 	msgs := a.state.GetMessages()
-	if run.opencode {
-		return a.compactOpenCode(ctx, msgs, instructions, run, mode, trigger)
-	}
 	keep := a.cfg.Compaction.EffectiveKeepRecentTurns()
 	// The floor holds for the configured value too, not only for the retries
 	// below it: keep_recent_turns: 0 means "summarize everything", which is a
@@ -199,12 +178,13 @@ func (a *Agent) compactSession(ctx context.Context, instructions string, force b
 	if splitIdx < visibleStart || splitIdx > len(msgs) {
 		return nil, fmt.Errorf("invalid compaction boundary %d for visible window %d..%d", splitIdx, visibleStart, len(msgs))
 	}
-	// Pins and writes in the kept tail can make an older result useful or stale,
-	// so project the whole visible window before slicing the summarizer head.
+	// Analyze the full visible window before selecting the compacted head: pins
+	// and writes in the kept tail can change whether an older result is useful or
+	// stale, even though the tail itself is not sent to the summarizer.
 	projected := a.prunedForSummary(visible)
 	head := projected[:splitIdx-visibleStart]
 
-	chain, err := a.compactionChainFor(run)
+	chain, err := a.compactionChain(override, reasoning)
 	if err != nil {
 		return nil, fmt.Errorf("compaction model: %w", err)
 	}
@@ -300,13 +280,18 @@ const CompactCommandName = "compact"
 const CompactCommandDescription = "Summarize older conversation history to free context; recent turns stay verbatim"
 
 // compactUsage closes every reply that could not run the command as typed.
-const compactUsage = "Usage: /compact [--model <id>] [instructions]. --model names the summarizer for this one " +
-	"compaction: a configured models[].model, or a part of one that matches exactly one model."
+const compactUsage = "Usage: /compact [-m|--model <id>] [-r|--reasoning <level>] [instructions]. --model names the summarizer " +
+	"for this one compaction: a configured models[].model, or a part of one that matches exactly one model; --reasoning " +
+	"the reasoning level it runs at, one its model offers (default for its own)."
 
 // compactCommandArgs is the parsed form of one /compact invocation.
 type compactCommandArgs struct {
-	// Model is the value of --model, as typed.
+	// Model is the value of --model (-m), as typed.
 	Model string
+	// Reasoning is the value of --reasoning (-r), as typed.
+	Reasoning string
+	// ReasoningMissing reports --reasoning with no value after it.
+	ReasoningMissing bool
 	// Instructions is everything after the options, verbatim.
 	Instructions string
 	// UnknownOptions are the leading --words the command does not know.
@@ -316,10 +301,11 @@ type compactCommandArgs struct {
 }
 
 // parseCompactCommand reports whether the prompt text invokes the built-in
-// /compact command. Options come first: --model <id> or --model=<id>. The
-// first word that is not an option starts the summarizer instructions, which
-// run to the end of the prompt untouched, so an instruction may mention an
-// option without being read as one.
+// /compact command. Options come first: --model <id> (-m), --reasoning
+// <level> (-r), each also as --name=value. The first word that is not an
+// option starts the summarizer instructions, which run to the end of the
+// prompt untouched, so an instruction may mention an option without being
+// read as one.
 func parseCompactCommand(text string) (compactCommandArgs, bool) {
 	t := strings.TrimSpace(text)
 	const cmd = "/" + CompactCommandName
@@ -333,29 +319,55 @@ func parseCompactCommand(text string) (compactCommandArgs, bool) {
 		}
 		var args compactCommandArgs
 		rest = strings.TrimSpace(rest)
-		for strings.HasPrefix(rest, "--") {
+		for isCommandOption(rest) {
 			var word string
 			word, rest = cutCompactWord(rest)
-			switch {
-			case word == "--model":
-				if rest == "" || strings.HasPrefix(rest, "--") {
-					args.ModelMissing = true
-					continue
-				}
-				args.Model, rest = cutCompactWord(rest)
-			case strings.HasPrefix(word, "--model="):
-				args.Model = strings.TrimPrefix(word, "--model=")
-				if args.Model == "" {
-					args.ModelMissing = true
-				}
-			default:
+			name, value, inline := strings.Cut(word, "=")
+			name = commandOptionName(name)
+			if name != "--model" && name != "--reasoning" {
 				args.UnknownOptions = append(args.UnknownOptions, word)
+				continue
+			}
+			if !inline {
+				if rest == "" || isCommandOption(rest) {
+					value = ""
+				} else {
+					value, rest = cutCompactWord(rest)
+				}
+			}
+			if name == "--model" {
+				args.Model, args.ModelMissing = value, value == ""
+			} else {
+				args.Reasoning, args.ReasoningMissing = value, value == ""
 			}
 		}
 		args.Instructions = rest
 		return args, true
 	}
 	return compactCommandArgs{}, false
+}
+
+// isCommandOption reports whether text starts with an option word of a
+// built-in command: a --word, or the short -m and -r (alone or as -m=value).
+// A lone dash or any other -word is text: an instruction may be a list.
+func isCommandOption(text string) bool {
+	if strings.HasPrefix(text, "--") {
+		return true
+	}
+	word, _ := cutCompactWord(text)
+	name, _, _ := strings.Cut(word, "=")
+	return name == "-m" || name == "-r"
+}
+
+// commandOptionName spells a short option out: -m is --model, -r --reasoning.
+func commandOptionName(name string) string {
+	switch name {
+	case "-m":
+		return "--model"
+	case "-r":
+		return "--reasoning"
+	}
+	return name
 }
 
 // cutCompactWord splits s at its first run of whitespace: the word before it
@@ -379,7 +391,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 	var err error
 	usageErr := compactArgsProblem(args)
 	if usageErr == "" {
-		res, err = a.CompactSession(ctx, CompactOptions{Instructions: args.Instructions, Model: args.Model, Force: true})
+		res, err = a.CompactSession(ctx, CompactOptions{Instructions: args.Instructions, Model: args.Model, Reasoning: args.Reasoning, Force: true})
 	}
 	// Show the command in the transcript, regardless of the outcome.
 	a.addUserCommandMessage(rawCommand)
@@ -423,6 +435,9 @@ func compactArgsProblem(args compactCommandArgs) string {
 	}
 	if args.ModelMissing {
 		problems = append(problems, "--model needs a model id.")
+	}
+	if args.ReasoningMissing {
+		problems = append(problems, "--reasoning needs a level.")
 	}
 	return strings.Join(problems, " ")
 }
@@ -508,9 +523,6 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 type compactionCandidate struct {
 	provider llm.Provider
 	modelID  string
-	// system is the summarizer's system prompt; empty means the foxxycode engine's.
-	// It rides the candidate so the fold keeps one signature for both engines.
-	system string
 }
 
 // compactionChain is the summarizers a compaction tries, in order: the model
@@ -521,24 +533,13 @@ type compactionCandidate struct {
 // left out rather than failing the chain - a compaction is what a session out
 // of room has left, and one bad entry must not be the end of it (issue #247).
 // The error is returned only when nothing in the chain resolves.
-func (a *Agent) compactionChain(override string) ([]compactionCandidate, error) {
-	return a.compactionChainFor(compactionRun{model: override})
-}
-
-// compactionChainFor is compactionChain for one engine: the opencode engine
-// summarizes with its own system prompt and honours compaction.max_tokens, and
-// a turn that triggered the compaction lends its provider to the session model.
-func (a *Agent) compactionChainFor(run compactionRun) ([]compactionCandidate, error) {
-	system := ""
-	if run.opencode {
-		system = compactionSystemPrompt
-	}
+func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandidate, error) {
 	sessionModel := a.state.EffectiveModelID(a.cfg)
 	configured := strings.TrimSpace(a.cfg.Compaction.Model)
 	if configured == "" {
 		configured = sessionModel
 	}
-	wanted := []string{run.model, configured}
+	wanted := []string{override, configured}
 	for _, m := range a.cfg.Compaction.FallbackModels {
 		wanted = append(wanted, strings.TrimSpace(m))
 	}
@@ -556,19 +557,18 @@ func (a *Agent) compactionChainFor(run compactionRun) ([]compactionCandidate, er
 			continue
 		}
 		seen[modelID] = true
-		if run.turnProvider != nil && modelID == sessionModel {
-			out = append(out, compactionCandidate{provider: run.turnProvider, modelID: modelID, system: system})
-			continue
-		}
 		rm, err := a.cfg.ResolveLLM(modelID)
 		if err == nil {
-			if limit := a.cfg.Compaction.MaxTokens; run.opencode && limit > 0 && (rm.MaxTokens <= 0 || rm.MaxTokens > limit) {
-				rm.MaxTokens = limit
+			in := a.llmProviderInput(rm)
+			// The level asked for goes to every model of the chain that
+			// offers it; a fallback that does not runs at its own.
+			if reasoning != "" && offersReasoning(a.cfg, modelID, reasoning) {
+				in.ReasoningEffort = reasoning
 			}
 			var provider llm.Provider
-			provider, err = mk(a.llmProviderInput(rm))
+			provider, err = mk(in)
 			if err == nil {
-				out = append(out, compactionCandidate{provider: provider, modelID: modelID, system: system})
+				out = append(out, compactionCandidate{provider: provider, modelID: modelID})
 				continue
 			}
 		}
@@ -644,25 +644,6 @@ func buildCompactionRequest(head []llm.Message, instructions string) []llm.Messa
 // part of the same user message so a provider that caches by prefix is not
 // asked to keep a message that changes every pass.
 func compactionRequest(carry, body, instructions string) []llm.Message {
-	return compactionRequestWith("", carry, body, instructions)
-}
-
-// summarizerPromptTokens is the room a pass leaves for the summarizer's system
-// prompt: the larger of the two engines', so one budget fits either.
-func summarizerPromptTokens() int {
-	n := session.EstimateTokens(foxxycodeCompactionSystemPrompt)
-	if m := session.EstimateTokens(compactionSystemPrompt); m > n {
-		n = m
-	}
-	return n
-}
-
-// compactionRequestWith is compactionRequest under a given system prompt; empty
-// means the foxxycode engine's.
-func compactionRequestWith(system, carry, body, instructions string) []llm.Message {
-	if strings.TrimSpace(system) == "" {
-		system = foxxycodeCompactionSystemPrompt
-	}
 	var b strings.Builder
 	if strings.TrimSpace(carry) != "" {
 		b.WriteString("This conversation is being summarized in several passes because it does not fit one request. ")
@@ -680,7 +661,68 @@ func compactionRequestWith(system, carry, body, instructions string) []llm.Messa
 		b.WriteString(s)
 	}
 	return []llm.Message{
-		{Role: llm.RoleSystem, Content: prompts.WithIdentity(system)},
+		{Role: llm.RoleSystem, Content: prompts.WithIdentity(compactionSystemPrompt)},
 		{Role: llm.RoleUser, Content: b.String()},
 	}
+}
+
+// withGoalSummaryInstructions adds the session's active goal to what the
+// summarizer is asked to keep.
+func withGoalSummaryInstructions(state SessionState, instructions string) string {
+	st := sessionStatePtr(state)
+	if st == nil {
+		return instructions
+	}
+	goal := st.GetGoal()
+	if !goal.Active() {
+		return instructions
+	}
+	note := "The session has an active goal the next turns keep working toward: " + goal.Objective +
+		"\nKeep in the summary, under its own heading, what has been done toward that goal (with the evidence: files, commands and their results), what is still open, and what failed and why."
+	if strings.TrimSpace(instructions) == "" {
+		return note
+	}
+	return instructions + "\n\n" + note
+}
+
+func (a *Agent) compactionReasoning(override, level string) (string, error) {
+	return CompactionReasoning(a.cfg, a.state, override, level)
+}
+
+// CompactionReasoning checks the --reasoning of a /compact against the model
+// that writes the summary: override (a configured models[].model, already
+// matched), else compaction.model, else the session's. "default" and empty
+// leave the model at its own level. The HTTP endpoint calls it to refuse a
+// level before it admits the session, with st nil while override or
+// compaction.model names the summarizer.
+func CompactionReasoning(cfg *config.Config, st SessionState, override, level string) (string, error) {
+	level = strings.ToLower(strings.TrimSpace(level))
+	if level == "" || level == config.ReasoningDefault {
+		return "", nil
+	}
+	model := override
+	if model == "" {
+		model = strings.TrimSpace(cfg.Compaction.Model)
+	}
+	if model == "" && st != nil {
+		model = st.EffectiveModelID(cfg)
+	}
+	choices := cfg.ReasoningChoicesFor(cfg.FindModelEntry(model))
+	if len(choices) == 0 {
+		return "", fmt.Errorf("model %q offers no reasoning levels", model)
+	}
+	if !offersReasoning(cfg, model, level) {
+		return "", fmt.Errorf("reasoning %q is not offered by model %q (offered: %s, default)", level, model, strings.Join(choices, ", "))
+	}
+	return level, nil
+}
+
+// offersReasoning reports whether model offers level.
+func offersReasoning(cfg *config.Config, model, level string) bool {
+	for _, c := range cfg.ReasoningChoicesFor(cfg.FindModelEntry(model)) {
+		if c == level {
+			return true
+		}
+	}
+	return false
 }

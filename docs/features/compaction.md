@@ -5,23 +5,23 @@ A model reads a bounded context window, and a working session outgrows it: every
 ## The /compact command
 
 ```text
-/compact [--model <id>] [instructions]
+/compact [-m|--model <id>] [-r|--reasoning <level>] [instructions]
 ```
 
 The built-in `/compact` runs on every prompt surface - the console, ACP editors, the web UI composer and `POST /v1/responses` - the way `/export` and `/plugin` do: it is recognised before the text becomes a message, without a turn of the main model. It is listed in the command catalog (`GET /foxxycode/commands`, the ACP `available_commands_update`) only while `compaction.enable` is true. Anything after the command is handed to the summariser as additional instructions, so `/compact focus on the file paths and the failing test` steers what the summary keeps. Ask mode does not restrict it: the command is an operator action, outside the read-only boundary.
 
-`--model <id>` (or `--model=<id>`) names the summariser for that one compaction, whatever `compaction.model` says: `/compact --model hub/qwen3-coder keep the file paths`. The id is a `models[].model` in any letter case, the model name without its provider (`qwen3-coder` for `hub/qwen3-coder`, even beside a longer `hub/qwen3-coder-next`), or a part of one id that matches exactly one configured model - `--model qwen` is enough while a single model has `qwen` in its id. The named model goes to the head of the summariser chain and the configured chain stays behind it, so a provider that is down still falls back as described under [A history larger than one summarization request](#a-history-larger-than-one-summarization-request). A name that matches no model, or more than one, compacts nothing and answers with the configured ids. Options come first: the first word that is not an option starts the instructions, which may then mention `--model` freely. In the web UI the composer completes the option and its value - see [the web UI page](../surfaces/web-ui.md#composer-command-options).
+`--model <id>` (or `--model=<id>`) names the summariser for that one compaction, whatever `compaction.model` says: `/compact --model hub/qwen3-coder keep the file paths`. The id is a `models[].model` in any letter case, the model name without its provider (`qwen3-coder` for `hub/qwen3-coder`, even beside a longer `hub/qwen3-coder-next`), or a part of one id that matches exactly one configured model - `--model qwen` is enough while a single model has `qwen` in its id. The named model goes to the head of the summariser chain and the configured chain stays behind it, so a provider that is down still falls back as described under [A history larger than one summarization request](#a-history-larger-than-one-summarization-request). A name that matches no model, or more than one, compacts nothing and answers with the configured ids. `--reasoning <level>` (or `--reasoning=<level>`) sets the reasoning level the summary is written at: a level the summariser's model offers - the model `--model` names, else `compaction.model`, else the session's - or `default` for the model's own. Fallback models of the chain that do not offer the level run at their own. `-m` and `-r` are the short spellings: `/compact -m qwen -r high keep the file paths`. Options come first: the first word that is not an option starts the instructions, which may then mention `--model` freely; only `--` words, `-m` and `-r` are options, so instructions written as a list (`- keep the paths`) stay instructions. In the web UI the composer completes the options and their values - the models, and the levels of the model `--model` names - see [the web UI page](../surfaces/web-ui.md#composer-command-options).
 
 A manual compaction is forced. It folds whatever exists: when the configured number of kept turns leaves nothing to summarise, it retries with fewer kept turns, down to none, so even a short conversation compacts. The command text is persisted as a user row so the transcript shows it, and the reply is one line:
 
 ```text
 Context compacted: 14 message(s) summarized, 6 kept verbatim. Summarizer: hub/qwen3-coder.
-Nothing was compacted: unknown model "qwn" (configured: openai/gpt-4o, hub/qwen3-coder). Usage: /compact [--model <id>] [instructions]. ...
+Nothing was compacted: unknown model "qwn" (configured: openai/gpt-4o, hub/qwen3-coder). Usage: /compact [-m|--model <id>] [-r|--reasoning <level>] [instructions]. ...
 Nothing to compact: there is no earlier conversation to summarize yet.
 Compaction is disabled in the configuration (compaction.enable: false).
 ```
 
-Over HTTP the same action is `POST /foxxycode/sessions/{id}/compact` with an optional body `{"instructions": "...", "model": "..."}` (`model` is the command's `--model`); it answers with the summary, the message counts and the `model` that wrote it, `400` when compaction is disabled or `model` names no single configured model, `409` while a turn holds the session, while it is being deleted and for a read-only child session ([HTTP API](../reference/http-api.md)). It runs as a turn of the session, so `GET /foxxycode/events` announces its start and end and a browser tab viewing the session reloads what changed.
+Over HTTP the same action is `POST /foxxycode/sessions/{id}/compact` with an optional body `{"instructions": "...", "model": "...", "reasoning": "..."}` (`model` is the command's `--model`, `reasoning` its `--reasoning`); it answers with the summary, the message counts and the `model` that wrote it, `400` when compaction is disabled, `model` names no single configured model or `reasoning` is a level the summariser does not offer, `409` while a turn holds the session, while it is being deleted and for a read-only child session ([HTTP API](../reference/http-api.md)). It runs as a turn of the session, so `GET /foxxycode/events` announces its start and end and a browser tab viewing the session reloads what changed.
 
 ## Automatic compaction
 
@@ -109,11 +109,13 @@ The web UI also updates the session's context window from `usage_update.size` on
 
 In the web UI the summary is a foldout row labelled **context compacted**, styled like the thinking disclosure, whose body renders the summary - what is now in the model's context. The row sits at the boundary, above the turns kept verbatim, not at the end of the chat; after a forced compaction of a short session it is the last row. The `/compact` command and its one-line reply are ordinary user and assistant rows. `GET /foxxycode/sessions/{id}/messages` returns every original row, the summary carrying `compaction_summary: true`, and an export writes it as a `compaction_summary` entry ([Session export](session-export.md)). An ACP client, and with it the console, sees the row on replay as a user message beginning with the preamble above.
 
-## Two engines
+## Upgrading from OpenCode
 
-This fork carries two implementations behind `compaction.engine`. Everything above describes the default, **`foxxycode`** (the value `coddy` is accepted as an alias of it): a summary row is inserted and only the window from the last summary onward is replayed. The fork's original engine, **`opencode`**, flags the older messages `compacted` and filters them out of the payload while the transcript keeps them; it triggers at 85 % by default (clamped to 50..99) and caps the summary at `compaction.max_tokens` (4096). Both republish the context estimate right after they fold history, so the context ring drops without a reload.
+FoxxyCode uses the Coddy 1.2.72 compaction engine. It can summarize short histories on demand, preserves the tool call that requested compaction, and replays from the latest summary without changing archived messages. [Coddy 1.2.72 source](https://github.com/coddy-project/coddy-agent/blob/1.2.72/internal/agent/compact.go)
 
-The two differ only in how the summary is written back. Everything else on this page holds for both, because both come through the same door (`CompactSession`): `/compact`, `POST /foxxycode/sessions/{id}/compact` and the model's own `compact_context` tool fold with whichever engine the session runs on; a history larger than the summarizer's window is folded in passes; `compaction.fallback_models` is walked when a summarizer fails; the `PreCompact` and `PostCompact` hooks fire; and the live `compact_context` row says what is running. A second compaction on the `opencode` engine reads the summary the first one wrote, so nothing it held is lost. The one thing the `opencode` engine does not have is "summarize everything": it always keeps at least the last user turn verbatim, for the manual command too.
+A config with `compaction.engine: opencode` switches to Coddy when loaded. FoxxyCode logs the change at startup or reload, and `--test-config` reports it with the setting's line number. The original YAML stays as written. Existing sessions resume from their latest OpenCode summary, which Coddy includes the next time it folds the history.
+
+Remove `compaction.engine` or change it to `coddy` to clear the notice. The legacy spelling `foxxycode` still resolves to Coddy. OpenCode configurations keep their effective automatic threshold during migration. To keep the old default after removing or changing the engine setting, set `threshold_percent: 85` explicitly. The old `compaction.max_tokens` can be removed because Coddy ignores it.
 
 ## Result eviction
 
@@ -133,7 +135,6 @@ Eviction is the second projection over the same history: the persisted transcrip
 
 ```yaml
 compaction:
-  engine: foxxycode        # foxxycode (default) or opencode, see Two engines
   enable: true             # master switch: the command and the automatic trigger
   auto_enable: true        # false keeps manual compaction and disables the threshold trigger
   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
@@ -148,11 +149,9 @@ compaction:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `engine` | `foxxycode` | the implementation: `foxxycode` inserts a summary row, `opencode` flags and filters older messages |
 | `enable` | `true` | compaction at all: the command, the REST route and the automatic trigger |
 | `auto_enable` | `true` | automatic threshold trigger; manual actions remain available when false |
-| `threshold_percent` | `80` (`85` for opencode) | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
-| `max_tokens` | `4096` | the completion cap of the opencode engine's summary |
+| `threshold_percent` | `80` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
 | `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results |
@@ -167,9 +166,12 @@ throws away the cached copy of every message behind it. With a sliding working
 window that happens on nearly every step, and a long conversation is then
 reprocessed at full price to save a few thousand tokens the window was not short
 of yet. Below the mark the history therefore goes out exactly as the provider
-already has it; above it, the room matters more than the cache. A model entry
-without `max_context_tokens` cannot be measured and evicts from the first result,
-as it always did. See *The turn context block* in
+already has it; above it, the room matters more than the cache. Agent requests
+measure the threshold against the resolved context window. A compaction
+summarizer lifts the gate: eviction applies whenever it is enabled, even below
+`start_percent`, so a read made stale by a later write is not summarized as
+current. When eviction applies, it inspects the whole visible window for writes
+and pins before sending the older turns to the summarizer. See *The turn context block* in
 [react-agent.md](../contributing/react-agent.md) for the other half of the same
 story - what FoxxyCode stopped putting in the system prompt for the same reason.
 

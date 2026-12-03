@@ -8,7 +8,7 @@ import (
 // Event is one structured edit event delivered to native editor clients (e.g. the
 // IntelliJ plugin) over the /foxxycode/ide/events stream.
 type Event struct {
-	// "edit_proposed" | "edit_applied" | "open_file" | "reveal_file" | "tool_execute".
+	// "edit_proposed" | "edit_applied" | "open_file" | "reveal_file" | "open_diff" | "tool_execute".
 	// open_file opens the path in the editor; reveal_file selects it in the OS
 	// file manager, which is what a downloaded PDF or DOCX needs. tool_execute
 	// asks the client to execute a tool call (see ArgsJSON/Nonce) and answer on

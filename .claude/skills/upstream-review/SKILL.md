@@ -7,8 +7,11 @@ description: Review a coddy-agent port into FoxxyCode against the original upstr
 
 Review the requested wave rather than importing additional upstream work. Read
 `AGENTS.md`, `.cursor/rules/upstream-divergences.mdc`, `ports.yaml` and the
-applicable scoped Cursor rules. Use `UPSTREAM_SYNC.md` when available for
-historical context; it can be local and ignored by Git.
+applicable scoped Cursor rules. Use `upstream-state.yaml` for the pinned checkpoint,
+`UPSTREAM_SYNC.md` for the current checkpoint's history and standing registry, and
+`status`/`resume` to expose the campaign and prepared-wave evidence without modifying
+anything. Consult `docs/plans/upstream-sync-history.md` only when the review needs an
+older wave's detailed context.
 
 ## Establish the comparison
 
@@ -35,8 +38,10 @@ commits, partial ports and earlier out-of-order ports need separate accounting.
 ## Compare behavior, not just matching hunks
 
 - Account for each selected upstream change as implemented, deliberately
-  adapted, already covered, deferred or skipped. Check that an omission has a
-  reason and that partial/deferred work remains visible in the ledger backlog.
+  adapted, deferred or skipped. Check that an omission has a reason and that
+  partial/deferred work remains visible in the ledger backlog. For a similar fork
+  feature, expect upstream-first adaptation with adapted tests; `identical_upstream`
+  requires the complete changed implementation and test set to match after normalization.
 - Inspect each affected registry entry and its guard tests. A cleanly applied
   patch can still undo fork behavior; retained `fork(...)` comments alone do
   not prove preservation. Follow the registry's owner-decision requirements
@@ -53,10 +58,12 @@ commits, partial ports and earlier out-of-order ports need separate accounting.
   schema publication, CLI packaging, text encoding, trust gates, build tags,
   localization, rebuilt UI assets, screenshots and documentation as applicable.
 
-Run the relevant behavioral guards with their real packages and build tags,
-and verify that tests actually execute. Distinguish failures introduced by the
-port from reproduced baseline failures and checks that could not run. Do not
-claim the whole suite is green from registry validation or a targeted test.
+Run `verify-wave` with the relevant behavioral guards, real packages and build tags,
+and verify that tests actually execute. A full close report must belong to the current
+`HEAD`, contain no failed/no-tests/unavailable/timeout command and match the manifest
+range. Baseline comparison distinguishes failures introduced by the port from existing
+ones, but does not make either green. Do not claim the whole suite is green from registry
+validation or a targeted test.
 
 ## Report findings
 

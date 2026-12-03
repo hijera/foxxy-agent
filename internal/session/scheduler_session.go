@@ -131,7 +131,7 @@ func (m *Manager) EnsureSchedulerJobSession(ctx context.Context, spec SchedulerJ
 	state.SetTitlePinnedWithoutPersist(title)
 	state.SetPersistHook(m.makePersist(state))
 
-	m.mu.Lock()
+	m.lockAfterSessionClose(id, &m.mu)
 	if occupied, ok := m.sessions[id]; ok {
 		m.mu.Unlock()
 		if occupied.IsSchedulerJob() {
@@ -141,6 +141,7 @@ func (m *Manager) EnsureSchedulerJobSession(ctx context.Context, spec SchedulerJ
 	}
 	m.sessions[id] = state
 	m.mu.Unlock()
+	m.attachGoalNotifier(state)
 
 	if err := m.store.Save(state); err != nil {
 		m.ForgetLiveSession(id)

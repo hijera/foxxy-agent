@@ -94,6 +94,7 @@ models:
     max_tokens: 8192
     temperature: 0.2
     multimodal: true              # model accepts image/file inputs; UI shows file attachment button; read shows it image files
+    # max_screenshots: 4           # per-request image budget for this model; 0 disables it
 
   # Reasoning models expose a reasoning-level selector in the composer.
   # Levels are auto-detected from the model id (gpt-5* -> minimal,low,medium,high;
@@ -212,6 +213,22 @@ autocomplete:
   # related_files: 3              # other open workspace files excerpted into the prompt (0 disables)
   # max_prefix_bytes: 8000        # text before the caret sent as context
   # max_suffix_bytes: 2000        # text after the caret sent as context
+
+# Session goal and supervisor: /goal <objective> starts work on a goal, and a
+# second model checks every turn against it, continues unfinished work and
+# hands the goal back to you when it needs you. No key is needed for that:
+# without this section, or with "supervisor: {}", the session's own model
+# checks the work. /goal --model <id> --reasoning <level> picks the checker of
+# one goal. enable also checks ordinary turns against the latest request.
+# supervisor:
+#   enable: false
+#   model: ""                     # the checking model; empty uses the session's (another family judges best)
+#   verify: true                  # a read-only subagent confirms a met goal against the files
+#   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
+#   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
+#   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
+#   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
+#   loop_repeat: 3                # repeated identical tool operations; 0 disables
 
 sessions:
   # Directory to store session bundles.
@@ -504,18 +521,26 @@ tools:
 #     user: "pasha"
 #     password_hash: "$$argon2id$$v=19$$m=19456,t=2,p=1$$..."
 #     session_ttl_hours: 720   # 0 = the browser drops the cookie on close; the server still expires its record after 30 days
-#   public_docs: false      # keep /docs + /openapi.* open when auth is on
+#   public_docs: false      # when auth is on, keep /docs and /openapi.* reachable without a token
 #   stream_tickets_only: false  # SSE must use POST /foxxycode/stream-tickets instead of ?access_token=<auth token>
-#   allow_insecure: false   # silence the non-loopback-without-auth startup warning
+#   allow_insecure: false   # silence the warnings about a server without a credential: a non-loopback
+#                           # bind, and cors.allow_loopback or "*" (and their --dry-run findings)
+#   # CORS lets a browser UI on another origin call this API (needed when the UI points here as a
+#   # remote). Bearer auth still applies. allowed_origins accepts exact origins or a single "*";
+#   # allow_loopback admits every page served from the browser's own machine (localhost,
+#   # *.localhost, 127.0.0.0/8, [::1]) on any port - a laptop's own foxxycode serve, whatever its
+#   # port. Neither "*" nor allow_loopback is safe without a token or the sign-in form.
 #   cors:
 #     enable: false
+#     allow_loopback: false
 #     allowed_origins: ["http://localhost:12345"]
 #   # Remote foxxycode serve servers and swarm relays offered in the UI environment selector and
 #   # resolved by `foxxycode --remote <name>`. An entry may carry the token to present (usually a
 #   # ${ENV} reference): every browser that reads this config receives it, which is the choice
 #   # of whoever writes it here. Without one, the UI keeps the token in the browser per remote
-#   # and the console reads --remote-token or FOXXYCODE_REMOTE_TOKEN. A relay also has to list the
-#   # page's origin in its swarm.cors.allowed_origins.
+#   # and the console reads --remote-token or FOXXYCODE_REMOTE_TOKEN. A relay also has to admit the
+#   # page's origin in its swarm.cors: listed in allowed_origins, or allow_loopback for a page
+#   # served from the browser's own machine.
 #   remotes:
 #     - name: "prod box"
 #       url: "https://box.example:12345"
@@ -571,20 +596,16 @@ tools:
 # (models[].max_context_tokens, else the window the provider's model listing reports, else
 # 128000), older turns are summarized into one message so the session can continue. Enabled by default; it only fires near the window. compaction.model is used ONLY for
 # the summary pass — leave empty to reuse agent.model.
-# Two engines: "foxxycode" (default) keeps a summary row and replays only the window after it, and
-# enables the manual /compact command; "opencode" flags older turns and filters them from the
-# payload. Both engines fold a history that outgrew the summarizer's own window in several
-# passes, walk the same fallback chain, and answer the model's own compact_context tool.
+# Coddy inserts a summary row and keeps the recent context. Older configs with
+# engine: opencode switch to Coddy automatically and log a migration notice.
 # compaction:
-#   engine: foxxycode           # foxxycode (default) | opencode
 #   enable: true
 #   auto_enable: true      # false disables only the automatic threshold trigger
 #   model: ""
 #   fallback_models: []     # tried in order when the summarizer above them fails; the session
 #                           # model is the last resort whether or not it is listed
-#   threshold_percent: 80   # trigger at this % of the model context window (opencode clamps 50..99)
+#   threshold_percent: 80   # trigger at this % of the model context window
 #   keep_recent_turns: 2    # most recent user turns kept verbatim
-#   max_tokens: 4096        # completion cap for the summary (opencode engine only)
 #   result_eviction:
 #     enable: true
 #     keep_recent: 2         # working window; 0 keeps none
@@ -675,7 +696,8 @@ tools:
 #     - "${FOXXYCODE_SWARM_PAIRING_TOKEN}"
 #   cors:
 #     enable: true
-#     allowed_origins: ["http://localhost:5173"]
+#     allow_loopback: true    # a laptop's web UI on any loopback port
+#     allowed_origins: ["https://ui.example"]
 #   tls:
 #     cert_file: "/etc/foxxycode/relay.crt"
 #     key_file: "/etc/foxxycode/relay.key"
@@ -757,6 +779,9 @@ logger:
 #   enable: false          # turn on navigate/click/fill/screenshot/... tools
 #   headless: true          # false to watch the automated session in a real window
 #   screenshots: true       # false = text-only: no image, use read_page/evaluate instead
+#   screenshot_settings:
+#     mode: keep             # keep | latest | replace_old | separate_session
+#     model_decides: false   # true = capture only on request
 #   executable_path: ""     # "" = auto-detect; or a path to a Chrome/Chromium binary
 #   timeout_seconds: 30     # per-action timeout
 

@@ -1,4 +1,4 @@
-import type { CSSProperties, Dispatch, SetStateAction } from "react";
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import { HeroFooter } from "./HeroFooter";
 import {
   useCallback,
@@ -12,6 +12,8 @@ import {
 import type { HeroAccentVerb } from "./heroTitleWords";
 import type { PermissionResolvedState } from "./permissionTypes";
 import type { TurnOverride } from "./sessionSettings";
+import type { SessionGoal } from "./goal";
+import type { GoalActions } from "./GoalPopover";
 import type { QuestionResolvedState } from "./questionTypes";
 import type { TokenUsage, TranscriptItem } from "./types";
 import { UsageBanner } from "./UsageBanner";
@@ -26,6 +28,15 @@ import type { QueuedMessage, QueueMode } from "./Composer";
 import type { MessageListProps } from "../messages/MessageList";
 import type { BackgroundTask } from "../tasks/types";
 import { countRunningTasks, isAwaitingPermission } from "../tasks/taskStatus";
+import { finishedToolCalls } from "../changes/toolActivity";
+import { useWorkingCopy } from "../changes/workingCopy";
+import { useEditsPresentation } from "../changes/editsPresentation";
+import { editorEmbedId } from "../embedShell";
+import {
+  SessionChangesCard,
+  useChangesCard,
+} from "../changes/SessionChangesCard";
+import { WorkspaceBar } from "./WorkspaceBar";
 import type { TurnProgress } from "./turnProgress";
 import { useT } from "../i18n/I18nProvider";
 import { ArchivedSessionNotice } from "./ArchivedSessionNotice";
@@ -47,6 +58,7 @@ import {
 } from "./transcriptScrollPosition";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useTranscriptResizeAnchor } from "./useTranscriptResizeAnchor";
+import { openWorkspaceFile } from "../files/fileBus";
 import { TranscriptList, type TranscriptListHandle } from "./TranscriptList";
 
 export function ChatScreen(props: {
@@ -96,6 +108,7 @@ export function ChatScreen(props: {
   llmModelMultimodal?: boolean;
   /** Reasoning levels offered by the current model (empty hides the selector). */
   llmReasoningLevels?: string[];
+  llmReasoningLevelsByModel?: Readonly<Record<string, readonly string[]>>;
   llmReasoning?: string;
   onLlmReasoningChange?: (level: string) => void;
   onModeChange: (mode: string) => void;
@@ -105,6 +118,10 @@ export function ChatScreen(props: {
   configuredPermissionMode?: string;
   onPermissionModeChange?: ((mode: string) => void) | undefined;
   settingsOverrides?: TurnOverride[];
+  /** The session goal and what the composer's goal mark and popover can do
+   *  with it (chat/goal.ts); passed through to the composer. */
+  goal?: SessionGoal | null;
+  goalActions?: GoalActions;
   onDraftChange: (v: string) => void;
   onMentionArtifact?: (path: string) => void;
   onSend: (text: string, files?: File[]) => void;
@@ -173,6 +190,13 @@ export function ChatScreen(props: {
   /** The Tasks panel is showing, for the header control's expanded state. */
   backgroundTasksOpen?: boolean;
   onCloseBackgroundTasks?: () => void;
+  /** Opens the edits window: what git reports for the chat's folder. */
+  onOpenEdits?: () => void;
+  onOpenEditFile?: (path: string) => void;
+  /** Opens (or puts away) the Files window from the header. */
+  onOpenFiles?: () => void;
+  /** The Files window is open. */
+  filesOpen?: boolean;
   /** Re-read the task rows: a background subagent's prompt was answered here. */
   onBackgroundTasksChanged?: () => void;
   /** Roots this session works in - its own directory, then its worktrees -
@@ -182,6 +206,7 @@ export function ChatScreen(props: {
   turnProgress?: TurnProgress | null;
   /** Workspace context chips (folder / branch / worktree) above the composer field. */
   workspaceCtx?: import("./workspaceContext").WorkspaceContext | null;
+  workspaceError?: string;
   /** The folder the chat runs in (the picked one before a session exists). */
   chatWorkspacePath?: string;
   worktreePref?: boolean;
@@ -189,10 +214,18 @@ export function ChatScreen(props: {
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
   onWorkspacePickFolder?: (path: string) => void;
-  onWorkspacePickBranch?: (branch: string, worktree: boolean) => void;
+  onWorkspacePickBranch?: (
+    branch: string,
+    worktree: boolean,
+    remoteRef?: string,
+  ) => void;
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
+  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  onWorkspaceRefreshBranches?: () => Promise<
+    import("./workspaceContext").WorkspaceBranchFetch | null
+  >;
   /** Set when this session is a subagent's transcript: the composer gives way to a read-only notice. */
   subagentTranscript?: SubagentTranscriptMeta | null;
   /** True when the conversation on screen is archived: the composer gives way to the notice that offers to take it back out. */
@@ -262,7 +295,8 @@ export function ChatScreen(props: {
     const host = composerHostRef.current;
     if (!host) return;
     const extra = 10;
-    const measure = () => Math.max(140, Math.ceil(host.getBoundingClientRect().height) + extra);
+    const measure = () =>
+      Math.max(140, Math.ceil(host.getBoundingClientRect().height) + extra);
     // The reserve is the height of `.chat-scroll-tail` inside the scroll
     // container. Writing it from inside the ResizeObserver callback relayouts
     // the transcript in the same delivery loop, and when the rows still used
@@ -297,7 +331,9 @@ export function ChatScreen(props: {
       });
     };
     const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
     ro?.observe(host);
     return () => {
       if (frame) cancelAnimationFrame(frame);
@@ -510,7 +546,8 @@ export function ChatScreen(props: {
   // The reserve is written outside React to avoid a ResizeObserver loop in
   // JCEF. Follow its next layout only while the reader stays at the tail.
   followReserveRef.current = () => {
-    if (isEmpty || !stickToBottomRef.current || jumpFrameRef.current !== null) return;
+    if (isEmpty || !stickToBottomRef.current || jumpFrameRef.current !== null)
+      return;
     writeTranscriptScrollTop(transcriptScrollBottom());
   };
 
@@ -571,6 +608,55 @@ export function ChatScreen(props: {
     />
   ) : null;
 
+  // Every finished tool call may have changed the working copy.
+  const canReviewChanges =
+    !readOnlyNotice &&
+    !!props.onOpenEdits &&
+    (props.workspaceCtx?.is_git_repo !== false ||
+      props.workspaceCtx?.is_svn_repo === true);
+  const workingCopy = useWorkingCopy(props.sessionId ?? "", {
+    enabled: canReviewChanges,
+    toolActivity: finishedToolCalls(props.items),
+  });
+  const editsPresentation = useEditsPresentation();
+  const useCard = editsPresentation === "card";
+  const showChangesCard = useChangesCard(
+    props.sessionId ?? "",
+    useCard && canReviewChanges,
+    workingCopy,
+  );
+  const workspaceAlert = props.workspaceError ? (
+    <p className="composer-enhance-err" role="alert">
+      {props.workspaceError}
+    </p>
+  ) : null;
+  // Once the chat runs, where it works is a fact rather than a choice: a plate
+  // joined to the top of the composer card names it.
+  // The plate of a running chat carries the goal mark (left of the count),
+  // even outside a repository; SVN keeps its branch plate as before.
+  const hasGoal = !!props.goalActions && !!props.goal;
+  const workspaceCtx = props.workspaceCtx;
+  const workspaceBar =
+    !readOnlyNotice &&
+    props.sessionId &&
+    props.workspaceLocked &&
+    workspaceCtx &&
+    (workspaceCtx.is_git_repo || workspaceCtx.is_svn_repo || hasGoal)
+      ? (goalMark: ReactNode) => (
+          <WorkspaceBar
+            context={workspaceCtx}
+            workingCopy={useCard ? undefined : workingCopy}
+            onOpenEdits={useCard ? undefined : props.onOpenEdits}
+            goal={goalMark}
+          />
+        )
+      : undefined;
+  const embedId = editorEmbedId();
+  const openFiles =
+    props.sessionId && embedId !== "vscode" && embedId !== "intellij"
+      ? (props.onOpenFiles ?? (() => openWorkspaceFile()))
+      : undefined;
+
   const messageListProps: Omit<
     MessageListProps,
     "items" | "renderStart" | "renderEnd"
@@ -587,8 +673,12 @@ export function ChatScreen(props: {
       ? { onOpenTasks: props.onOpenBackgroundTasks }
       : {}),
     turnActive: props.turnActive,
-    ...(props.workspaceCtx?.path ? { workspacePath: props.workspaceCtx.path } : {}),
-    ...(props.onOpenSession ? { onOpenSubagentTranscript: props.onOpenSession } : {}),
+    ...(props.workspaceCtx?.path
+      ? { workspacePath: props.workspaceCtx.path }
+      : {}),
+    ...(props.onOpenSession
+      ? { onOpenSubagentTranscript: props.onOpenSession }
+      : {}),
     ...(props.onFetchToolCallFull
       ? { onFetchToolCallFull: props.onFetchToolCallFull }
       : {}),
@@ -632,14 +722,18 @@ export function ChatScreen(props: {
       ? { backgroundNowMs: props.backgroundNowMs }
       : {}),
     ...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {}),
-    ...(props.onMentionArtifact ? { onMentionArtifact: props.onMentionArtifact } : {}),
+    ...(props.onMentionArtifact
+      ? { onMentionArtifact: props.onMentionArtifact }
+      : {}),
   };
 
   const mainClassName = [
     "main",
     isEmpty && !showSkeleton ? "is-empty" : "",
     props.sessionFadingOut ? "session-fading-out" : "",
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <main className={mainClassName}>
@@ -658,23 +752,55 @@ export function ChatScreen(props: {
           </div>
           <div className="chat-skeleton-bars" aria-hidden="true">
             <div className="chat-skeleton-header">
-              <div className="chat-skeleton-bar" style={{ width: "180px", height: "18px", borderRadius: "6px" }} />
+              <div
+                className="chat-skeleton-bar"
+                style={{ width: "180px", height: "18px", borderRadius: "6px" }}
+              />
             </div>
             <div className="chat-skeleton-messages">
               <div className="chat-skeleton-row chat-skeleton-row--user">
-                <div className="chat-skeleton-bar" style={{ width: "220px", height: "38px", borderRadius: "12px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{
+                    width: "220px",
+                    height: "38px",
+                    borderRadius: "12px",
+                  }}
+                />
               </div>
               <div className="chat-skeleton-row">
-                <div className="chat-skeleton-bar" style={{ width: "78%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "62%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "70%", height: "14px", borderRadius: "6px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "78%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "62%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "70%", height: "14px", borderRadius: "6px" }}
+                />
               </div>
               <div className="chat-skeleton-row chat-skeleton-row--user">
-                <div className="chat-skeleton-bar" style={{ width: "160px", height: "38px", borderRadius: "12px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{
+                    width: "160px",
+                    height: "38px",
+                    borderRadius: "12px",
+                  }}
+                />
               </div>
               <div className="chat-skeleton-row">
-                <div className="chat-skeleton-bar" style={{ width: "72%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "50%", height: "14px", borderRadius: "6px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "72%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "50%", height: "14px", borderRadius: "6px" }}
+                />
               </div>
             </div>
           </div>
@@ -716,6 +842,7 @@ export function ChatScreen(props: {
                   : {})}
               />
             )}
+            {!readOnlyNotice && workspaceAlert}
             {readOnlyNotice ?? (
               <Composer
                 value={props.draft}
@@ -749,6 +876,12 @@ export function ChatScreen(props: {
                       llmModel: props.llmModel,
                       onLlmModelChange: props.onLlmModelChange,
                       llmModelMultimodal: props.llmModelMultimodal,
+                      ...(props.llmReasoningLevelsByModel !== undefined
+                        ? {
+                            llmReasoningLevelsByModel:
+                              props.llmReasoningLevelsByModel,
+                          }
+                        : {}),
                       ...(props.llmReasoningLevels !== undefined &&
                       props.llmReasoningLevels.length > 0 &&
                       props.onLlmReasoningChange !== undefined
@@ -773,13 +906,20 @@ export function ChatScreen(props: {
                 {...(props.settingsOverrides
                   ? { settingsOverrides: props.settingsOverrides }
                   : {})}
+                {...(props.goalActions
+                  ? { goal: props.goal ?? null, goalActions: props.goalActions }
+                  : {})}
                 onChange={props.onDraftChange}
                 onSend={props.onSend}
                 {...(props.onPasteChipCaptured
                   ? { onPasteChipCaptured: props.onPasteChipCaptured }
                   : {})}
-                {...(props.onDocsCommand ? { onDocsCommand: props.onDocsCommand } : {})}
-                {...(props.onMCPCommand ? { onMCPCommand: props.onMCPCommand } : {})}
+                {...(props.onDocsCommand
+                  ? { onDocsCommand: props.onDocsCommand }
+                  : {})}
+                {...(props.onMCPCommand
+                  ? { onMCPCommand: props.onMCPCommand }
+                  : {})}
                 {...(props.onContextRingOpen
                   ? { onContextRingOpen: props.onContextRingOpen }
                   : {})}
@@ -804,7 +944,9 @@ export function ChatScreen(props: {
                         : {}),
                     }
                   : {})}
-                {...(props.knownSkillNames ? { knownSkillNames: props.knownSkillNames } : {})}
+                {...(props.knownSkillNames
+                  ? { knownSkillNames: props.knownSkillNames }
+                  : {})}
                 {...(props.onWorkspacePickFolder
                   ? {
                       workspaceCtx: props.workspaceCtx ?? null,
@@ -813,6 +955,8 @@ export function ChatScreen(props: {
                       workspaceLocked: props.workspaceLocked ?? false,
                       onWorkspacePickFolder: props.onWorkspacePickFolder,
                       onWorkspacePickBranch: props.onWorkspacePickBranch,
+                      onWorkspaceRefreshBranches:
+                        props.onWorkspaceRefreshBranches,
                       onWorktreeToggle: props.onWorktreeToggle,
                       onWorkspacePickSvnBranch: props.onWorkspacePickSvnBranch,
                       onSvnFolderToggle: props.onSvnFolderToggle,
@@ -853,14 +997,21 @@ export function ChatScreen(props: {
                   {...(props.onOpenBackgroundTasks
                     ? {
                         tasks: props.backgroundTasks ?? [],
-                        // The header control is where the panel was opened
-                        // from, so a second click puts it away again.
+                        // The header menu is where a view was opened from, so
+                        // picking it again puts it away.
                         onOpenTasks:
                           props.backgroundTasksOpen === true &&
                           props.onCloseBackgroundTasks
                             ? props.onCloseBackgroundTasks
                             : props.onOpenBackgroundTasks,
                         tasksOpen: props.backgroundTasksOpen === true,
+
+                        ...(openFiles
+                          ? {
+                              onOpenFiles: openFiles,
+                              filesOpen: props.filesOpen === true,
+                            }
+                          : {}),
                       }
                     : {})}
                 />
@@ -886,12 +1037,23 @@ export function ChatScreen(props: {
                 isAwaitingPermission,
               )}
               tail={
-                props.backgroundTasks ? (
-                  <SubagentPermissionCards
-                    tasks={props.backgroundTasks}
-                    onAnswered={() => props.onBackgroundTasksChanged?.()}
-                  />
-                ) : null
+                <>
+                  {showChangesCard && props.sessionId && props.onOpenEdits ? (
+                    <SessionChangesCard
+                      key={props.sessionId}
+                      sessionId={props.sessionId}
+                      workingCopy={workingCopy}
+                      onReview={props.onOpenEdits}
+                      onFile={props.onOpenEditFile ?? props.onOpenEdits}
+                    />
+                  ) : null}
+                  {props.backgroundTasks ? (
+                    <SubagentPermissionCards
+                      tasks={props.backgroundTasks}
+                      onAnswered={() => props.onBackgroundTasksChanged?.()}
+                    />
+                  ) : null}
+                </>
               }
             />
             <div className="chat-scroll-tail" aria-hidden />
@@ -917,8 +1079,10 @@ export function ChatScreen(props: {
                     : {})}
                 />
               )}
+              {!readOnlyNotice && workspaceAlert}
               {readOnlyNotice ?? (
                 <Composer
+                  cardTop={workspaceBar}
                   value={props.draft}
                   providerUsage={props.providerUsage ?? null}
                   attachedFiles={attachedFiles}
@@ -949,6 +1113,12 @@ export function ChatScreen(props: {
                         llmModel: props.llmModel,
                         onLlmModelChange: props.onLlmModelChange,
                         llmModelMultimodal: props.llmModelMultimodal,
+                        ...(props.llmReasoningLevelsByModel !== undefined
+                          ? {
+                              llmReasoningLevelsByModel:
+                                props.llmReasoningLevelsByModel,
+                            }
+                          : {}),
                         ...(props.llmReasoningLevels !== undefined &&
                         props.llmReasoningLevels.length > 0 &&
                         props.onLlmReasoningChange !== undefined
@@ -976,13 +1146,23 @@ export function ChatScreen(props: {
                   {...(props.settingsOverrides
                     ? { settingsOverrides: props.settingsOverrides }
                     : {})}
+                  {...(props.goalActions
+                    ? {
+                        goal: props.goal ?? null,
+                        goalActions: props.goalActions,
+                      }
+                    : {})}
                   onChange={props.onDraftChange}
                   onSend={props.onSend}
                   {...(props.onPasteChipCaptured
                     ? { onPasteChipCaptured: props.onPasteChipCaptured }
                     : {})}
-                  {...(props.onDocsCommand ? { onDocsCommand: props.onDocsCommand } : {})}
-                  {...(props.onMCPCommand ? { onMCPCommand: props.onMCPCommand } : {})}
+                  {...(props.onDocsCommand
+                    ? { onDocsCommand: props.onDocsCommand }
+                    : {})}
+                  {...(props.onMCPCommand
+                    ? { onMCPCommand: props.onMCPCommand }
+                    : {})}
                   {...(props.onContextRingOpen
                     ? { onContextRingOpen: props.onContextRingOpen }
                     : {})}
@@ -1007,7 +1187,9 @@ export function ChatScreen(props: {
                           : {}),
                       }
                     : {})}
-                  {...(props.knownSkillNames ? { knownSkillNames: props.knownSkillNames } : {})}
+                  {...(props.knownSkillNames
+                    ? { knownSkillNames: props.knownSkillNames }
+                    : {})}
                   {...(props.editingFiles && props.editingFiles.length > 0
                     ? { editingFiles: props.editingFiles }
                     : {})}
@@ -1039,8 +1221,11 @@ export function ChatScreen(props: {
                         workspaceLocked: props.workspaceLocked ?? false,
                         onWorkspacePickFolder: props.onWorkspacePickFolder,
                         onWorkspacePickBranch: props.onWorkspacePickBranch,
+                        onWorkspaceRefreshBranches:
+                          props.onWorkspaceRefreshBranches,
                         onWorktreeToggle: props.onWorktreeToggle,
-                        onWorkspacePickSvnBranch: props.onWorkspacePickSvnBranch,
+                        onWorkspacePickSvnBranch:
+                          props.onWorkspacePickSvnBranch,
                         onSvnFolderToggle: props.onSvnFolderToggle,
                       }
                     : {})}

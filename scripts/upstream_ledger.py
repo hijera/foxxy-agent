@@ -9,13 +9,15 @@ OPEN_STATUSES = {"partial", "deferred"}
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
-def load_ledger(path: Path, required: bool = False) -> dict:
-    if not path.exists() and not required:
-        return {"path": str(path), "present": False, "ports": []}
+class PortError(Exception):
+    """An actionable input or repository error."""
+
+
+def load_yaml(text: str, source: str):
     try:
         import yaml
     except ImportError as exc:
-        raise ValueError("Reading ports.yaml requires: python -m pip install -r scripts/requirements-upstream.txt") from exc
+        raise ValueError("Reading upstream YAML requires: python -m pip install -r scripts/requirements-upstream.txt") from exc
 
     class UniqueLoader(yaml.SafeLoader):
         pass
@@ -25,7 +27,7 @@ def load_ledger(path: Path, required: bool = False) -> dict:
         for key_node, value_node in node.value:
             key = loader.construct_object(key_node, deep=True)
             if not isinstance(key, str):
-                raise ValueError("Ledger mapping keys must be strings")
+                raise ValueError("YAML mapping keys must be strings")
             if key in result:
                 raise ValueError(f"Duplicate YAML key: {key}")
             result[key] = loader.construct_object(value_node, deep=True)
@@ -33,11 +35,21 @@ def load_ledger(path: Path, required: bool = False) -> dict:
 
     UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, unique_mapping)
     try:
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueLoader)
+        return yaml.load(text, Loader=UniqueLoader)
     except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML in {path}: {exc}") from exc
+        raise ValueError(f"Invalid YAML in {source}: {exc}") from exc
+
+
+def ledger_from_text(text: str, source: str) -> dict:
+    document = load_yaml(text, source)
     validate_ledger(document)
-    return {"path": str(path), "present": True, **document}
+    return {"path": source, "present": True, **document}
+
+
+def load_ledger(path: Path, required: bool = False) -> dict:
+    if not path.exists() and not required:
+        return {"path": str(path), "present": False, "ports": []}
+    return ledger_from_text(path.read_text(encoding="utf-8"), str(path))
 
 
 def validate_ledger(document: dict) -> None:

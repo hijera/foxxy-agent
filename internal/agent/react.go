@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -48,7 +49,6 @@ type SessionState interface {
 	EffectiveReasoning(cfg *config.Config) string
 	AddMessage(msg llm.Message)
 	GetMessages() []llm.Message
-	ReplaceMessagesAndPersist(msgs []llm.Message)
 	InsertCompactionSummary(idx int, msg llm.Message)
 	GetMCPClients() []*mcp.Client
 	GetMCPToolFilter() func(server, tool string) bool
@@ -117,7 +117,7 @@ type Agent struct {
 	titleOnce sync.Once
 
 	imgMu             sync.Mutex
-	pendingToolImages []llm.ImagePart
+	pendingToolImages []browserScreenshot
 
 	// subagentRuntime owns child sessions; nil when this surface cannot spawn.
 	subagentRuntime SubagentRuntime
@@ -183,14 +183,14 @@ type Agent struct {
 
 // addToolImage buffers an image produced by a tool (e.g. a browser screenshot) so the
 // ReAct loop can inject it as a user-role vision block for the next model turn.
-func (a *Agent) addToolImage(part llm.ImagePart) {
+func (a *Agent) addToolImage(part llm.ImagePart, prompt string) {
 	a.imgMu.Lock()
 	defer a.imgMu.Unlock()
-	a.pendingToolImages = append(a.pendingToolImages, part)
+	a.pendingToolImages = append(a.pendingToolImages, browserScreenshot{part: part, prompt: prompt})
 }
 
 // takeToolImages returns and clears the buffered tool images.
-func (a *Agent) takeToolImages() []llm.ImagePart {
+func (a *Agent) takeToolImages() []browserScreenshot {
 	a.imgMu.Lock()
 	defer a.imgMu.Unlock()
 	if len(a.pendingToolImages) == 0 {
@@ -311,8 +311,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		typed := typedText(prompt)
 		// The built-in /compact command compacts history instead of running the ReAct
 		// loop. runCompactCommand persists the command text itself (so it shows in the
-		// transcript like any other message), and under the opencode engine returns a
-		// short notice instead of compacting.
+		// transcript like any other message).
 		if args, ok := parseCompactCommand(typed); ok {
 			return a.runCompactCommand(ctx, args, userText)
 		}
@@ -373,12 +372,18 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		a.markWokeTasks(wake)
 		_ = a.server.SendSessionUpdate(a.state.GetID(), session.BackgroundWakeUpdate(wake))
 	}
+	// A goal turn the supervisor started opens with its marker the same way:
+	// the clients show a one-line row, never the instruction text.
+	goalTurn := a.takeTurnGoal()
+	if goalTurn != nil {
+		_ = a.server.SendSessionUpdate(a.state.GetID(), session.GoalTurnUpdate(goalTurn))
+	}
 	// A prompt the turn boundary started from the queue was typed into no
 	// client's view of this run, unlike an ordinary prompt, which its surface
 	// shows the moment it is sent. It is announced the way a steer read is
 	// (message_queue.go), before it is persisted, so a live transcript shows
 	// the operator's message above the answer to it.
-	if wake == nil && session.PromptEcho(ctx, a.state.GetID()) {
+	if wake == nil && goalTurn == nil && session.PromptEcho(ctx, a.state.GetID()) {
 		_ = a.server.SendSessionUpdate(a.state.GetID(), acp.MessageChunkUpdate{
 			SessionUpdate: acp.UpdateTypeUserMessageChunk,
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: messageContent},
@@ -390,6 +395,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		ImageParts:     imageParts,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		BackgroundWake: wake,
+		GoalTurn:       goalTurn,
 	})
 	a.setHookTurn(session.CountUserTurns(a.state.GetMessages()))
 	// The turn's clock is announced before anything slow happens - the memory
@@ -437,13 +443,13 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// permission prompt, and to nothing after that.
 	defer a.releasePlanContext()
 
-	// FoxxyCode engine: buildSystemPromptParts refreshed the context breakdown, so
+	// buildSystemPromptParts refreshed the context breakdown, so
 	// compact before the first LLM call when the estimate crossed the
 	// auto-compaction threshold, then rebuild the payload from the windowed
 	// history. A compaction is a legitimate reason to render the system message
 	// again: the prefix behind it has just been rewritten anyway.
 	finishCompaction := a.debugStage(ctx, "initial_compaction")
-	if a.cfg.Compaction.EngineIsCoddy() && a.maybeAutoCompact(ctx) {
+	if a.maybeAutoCompact(ctx) {
 		sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 		messages = a.buildMessages(sys.Content)
 	}
@@ -509,6 +515,11 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		ImageRefusal:      a.toolImageRefusal,
 	}
 	httpRequestEnv(toolEnv, a.cfg)
+	if owner, ok := a.state.(interface {
+		SessionBrowser(func() io.Closer) io.Closer
+	}); ok {
+		toolEnv.SessionBrowser = owner.SessionBrowser
+	}
 	a.wireWorkspaceTool(toolEnv)
 	// The model's own model switch; a subagent runs on what its parent chose.
 	if a.subagent == nil && a.settings() != nil {
@@ -533,7 +544,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		tools.SendDesignPlanUpdate(toolEnv, doc)
 	}
 	toolEnv.AddToolImage = func(dataURL, filePath, name string) {
-		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name})
+		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name}, "")
+	}
+	toolEnv.AddBrowserScreenshot = func(dataURL, filePath, name, prompt string) {
+		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name}, prompt)
 	}
 	a.wireFileEditHook(toolEnv)
 
@@ -807,7 +821,7 @@ func (a *Agent) runReActLoop(
 			runErr = err
 		}
 	}()
-	var totalInputTokens, totalOutputTokens int
+	var totalInputTokens, totalOutputTokens, totalCachedInputTokens int
 	var lastStatsWrite time.Time
 	// Session-global index for the turn this loop is running, resolved once so every
 	// mid-turn stats write lands on the same row instead of appending a new one.
@@ -817,7 +831,6 @@ func (a *Agent) runReActLoop(
 	// reset alongside emptyContinuations once the model makes progress.
 	var emptyReissues int
 	var firstTokenReissues int
-	var lastInputTokens int
 	// Numbers every model call of the turn, retries and continuations included,
 	// for the debug log and the network trace that carries it.
 	var llmCalls int
@@ -1003,26 +1016,12 @@ func (a *Agent) runReActLoop(
 		}
 		turnCtx := a.buildTurnContext(sys)
 
-		// Auto-compaction: when the conversation approaches the context window, summarize older
-		// turns and rebuild the payload from the rewritten history. Non-fatal on error. The foxxycode
-		// engine re-checks between turns (the first check ran before the loop); the opencode engine
-		// checks every turn against the provider's real input-token count.
-		//
-		// The estimate is refreshed first: the system message no longer is, and the
-		// estimate is what the foxxycode trigger reads while tool results grow.
-		// A model switch also rechecks the first request against its new context window.
+		// Recheck context usage between rounds as tool results grow. The first
+		// check ran before the loop, but a model switch also needs a check
+		// against the new model's window before its first request.
 		a.refreshContextBreakdown(sys, turnCtx)
-		compacted := false
 		finishCompaction := a.debugStage(ctx, "turn_compaction")
-		if a.cfg.Compaction.EngineIsCoddy() {
-			compacted = (turn > 0 || switched) && a.maybeAutoCompact(ctx)
-		} else if did, err := a.maybeCompact(ctx, transport.provider, lastInputTokens); err != nil {
-			if a.log != nil {
-				a.log.Warn("context compaction failed", "err", err)
-			}
-		} else {
-			compacted = did
-		}
+		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
 		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 			messages = a.buildMessages(sys.Content)
@@ -1030,6 +1029,8 @@ func (a *Agent) runReActLoop(
 				messages = emptyRecoveryProjection(messages, emptyContinuations)
 			}
 			turnCtx = a.buildTurnContext(sys)
+			// Count the rebuilt block that the next request will send.
+			a.refreshContextBreakdown(sys, turnCtx)
 		}
 		finishCompaction()
 		messages = closeInterruptedToolCalls(messages)
@@ -1094,6 +1095,9 @@ func (a *Agent) runReActLoop(
 		// too. firstTokenTimedOut records that this timer, and not the user or the loop
 		// guard, did the cancelling, which the error paths below cannot otherwise tell
 		// apart.
+		// A tool can switch models. Apply the screenshot budget once the
+		// transport for this request has been settled.
+		a.fitBrowserScreenshots(ctx, transport, messages)
 		firstTokenTimeout := a.cfg.Agent.EffectiveLLMFirstTokenTimeout()
 		if retryAllowance == nil {
 			retryAllowance = llm.NewRetryAllowance(a.cfg.Agent.EffectiveLLMRetryMax())
@@ -1617,6 +1621,13 @@ func (a *Agent) runReActLoop(
 		}
 
 		if streamErr != nil {
+			if !hasAnyOutput && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
+				browserImageLimitError(streamErr) && reduceBrowserImagesAfterRejection(messages) {
+				a.log.Info("retrying model request with fewer browser screenshots after image limit", "session", sessionID)
+				turn--
+				replaying = true
+				continue
+			}
 			// The provider named the moment its limit lifts and the operator
 			// asked the turn to wait for it: the countdown reaches the client,
 			// then the same call runs again (nothing was persisted for the
@@ -1813,15 +1824,18 @@ func (a *Agent) runReActLoop(
 		// Accumulate and broadcast token usage after each LLM call.
 		totalInputTokens += response.InputTokens
 		totalOutputTokens += response.OutputTokens
-		lastInputTokens = response.InputTokens
-		// All three counters are cumulative for this turn. Sending the last call's
-		// input/output next to a cumulative total would make Input + Output != Total in
-		// every client that renders the three together.
+		totalCachedInputTokens += response.CachedInputTokens
+		// fork(cumulative-turn-usage): all three counters are cumulative for this
+		// turn and consumers keep the latest update instead of summing the
+		// snapshots. Sending the last call's input/output next to a cumulative
+		// total would make Input + Output != Total in every client that renders
+		// the three together.
 		_ = a.server.SendSessionUpdate(sessionID, acp.TokenUsageUpdate{
-			SessionUpdate: acp.UpdateTypeTokenUsage,
-			InputTokens:   totalInputTokens,
-			OutputTokens:  totalOutputTokens,
-			TotalTokens:   totalInputTokens + totalOutputTokens,
+			SessionUpdate:     acp.UpdateTypeTokenUsage,
+			InputTokens:       totalInputTokens,
+			OutputTokens:      totalOutputTokens,
+			TotalTokens:       totalInputTokens + totalOutputTokens,
+			CachedInputTokens: totalCachedInputTokens,
 		})
 		a.progress.finishCall(response.OutputTokens)
 
@@ -2071,8 +2085,8 @@ func (a *Agent) runReActLoop(
 			case repeatTripped && loopNudges >= loopNudgeBudget:
 				if stuckAction == config.AgentLoopStuckActionStop {
 					a.recordSkippedToolCalls(&messages, response.ToolCalls[i:], toolLoopSkippedResult)
-					return string(acp.StopReasonRefused), fmt.Errorf(
-						"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)
+					return string(acp.StopReasonRefused), &session.LoopStopError{Msg: fmt.Sprintf(
+						"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)}
 				}
 				a.log.Warn("loop guard quarantined a repeated tool call", "tool", tc.Name)
 				if !a.quarantineLoop(tc, nil) {
@@ -2226,13 +2240,8 @@ func (a *Agent) runReActLoop(
 		// UI renders the screenshot from the tool-call result's saved path, and keeping
 		// it out of history avoids a spurious user bubble in the transcript and re-sending
 		// every screenshot on later turns.
-		if imgs := a.takeToolImages(); len(imgs) > 0 {
-			messages = append(messages, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    browserVisionNote,
-				ImageParts: imgs,
-				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-			})
+		if screenshots := a.takeToolImages(); len(screenshots) > 0 {
+			messages = addBrowserScreenshots(messages, screenshots)
 		}
 	}
 
@@ -2419,9 +2428,9 @@ func loopAbortChannelName(c loopAbortChannel) string {
 // nudge. The session manager records it as a UI log entry with a Retry control.
 func loopAbortError(c loopAbortChannel) error {
 	if c == loopAbortReasoning {
-		return fmt.Errorf("stopped: the model kept repeating the same reasoning without reaching an answer")
+		return &session.LoopStopError{Msg: "stopped: the model kept repeating the same reasoning without reaching an answer"}
 	}
-	return fmt.Errorf("stopped: the model kept repeating the same output instead of finishing the task")
+	return &session.LoopStopError{Msg: "stopped: the model kept repeating the same output instead of finishing the task"}
 }
 
 // executeToolCall runs a single tool call and reports updates to the client.
@@ -2835,6 +2844,21 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		previewMeta = session.ToolImagesMeta(previewMeta, toolImagesForSurfaces(sessionID, a.callImages))
 	}
 
+	// The digest of the whole result, not of the preview the update carries:
+	// the session supervisor tells a repeated call that returned the same
+	// thing from one whose output changed past the preview's lines.
+	if payload != "" {
+		if previewMeta == nil {
+			previewMeta = map[string]interface{}{}
+		}
+		foxxycodeMeta, _ := previewMeta["foxxycode"].(map[string]interface{})
+		if foxxycodeMeta == nil {
+			foxxycodeMeta = map[string]interface{}{}
+			previewMeta["foxxycode"] = foxxycodeMeta
+		}
+		foxxycodeMeta[session.ToolResultDigestMetaKey] = session.ToolResultDigest(payload)
+	}
+
 	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 		SessionUpdate: acp.UpdateTypeToolCallUpdate,
 		ToolCallID:    tc.ID,
@@ -2961,13 +2985,7 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // so the LLM sees the full skill instructions immediately before the user's request.
 // The stored history content is never modified — only the slice sent to the LLM differs.
 func (a *Agent) buildMessages(systemPrompt string) []llm.Message {
-	history := a.state.GetMessages()
-	// The foxxycode compaction engine replays only the window from the last summary onward; earlier
-	// history stays in the transcript for the UI. The opencode engine keeps the full slice and
-	// relies on isLLMHistoryMessage to drop messages flagged Compacted.
-	if a.cfg.Compaction.EngineIsCoddy() {
-		history = session.MessagesForLLM(history)
-	}
+	history := a.llmVisibleMessages()
 	// UI-only rows (a bare plan document between a call and its result) must be
 	// out of the analysis: they would cut a batch's contiguous result chain and
 	// make a healthy pair look misplaced.

@@ -51,6 +51,7 @@ type Sender struct {
 	// lastWrite stamps the most recent frame so the idle keepalive knows whether the
 	// stream has gone quiet. Guarded by mu, like every other write to w.
 	lastWrite time.Time
+	usage     completionUsage
 }
 
 // idleKeepaliveInterval is how long a streaming response may stay silent before a
@@ -236,6 +237,13 @@ func (s *Sender) SendSessionUpdate(sessionID string, update interface{}) error {
 		s.broadcastEditApplied(sessionID, u)
 		return nil
 	}
+	if u, ok := update.(acp.TokenUsageUpdate); ok {
+		s.mu.Lock()
+		s.usage.input = u.InputTokens
+		s.usage.output = u.OutputTokens
+		s.usage.cached = u.CachedInputTokens
+		s.mu.Unlock()
+	}
 	if !s.emit || s.w == nil {
 		return nil
 	}
@@ -283,6 +291,16 @@ func (s *Sender) SendSessionUpdate(sessionID string, update interface{}) error {
 	case acp.BackgroundWakeUpdate:
 		// The first frame of a turn nobody typed: what woke the agent.
 		return s.writeNamedEventJSON("background_wake", u)
+	case acp.SessionGoalUpdate:
+		// The goal changed during this turn: set, checked, continued. The
+		// turn stream uses the ACP sessionUpdate discriminator. The global
+		// event stream and REST use object. Both put the snapshot under goal,
+		// and the remote client and SPA already read both envelopes.
+		return s.writeNamedEventJSON("session_goal", u)
+	case acp.GoalTurnUpdate:
+		// The first frame of a turn the supervisor started: a row, not the
+		// instruction text the model reads.
+		return s.writeNamedEventJSON("goal_turn", u)
 	default:
 		return nil
 	}
@@ -298,6 +316,16 @@ func (s *Sender) broadcastEditApplied(sessionID string, u acp.FileEditUpdate) {
 		Before:     u.Before,
 		After:      u.After,
 	})
+}
+
+// CompletionUsage is the OpenAI usage object of the JSON answer.
+// fork(cumulative-turn-usage): token usage updates carry cumulative counters
+// for the turn, so the latest one wins here and the snapshots never add up.
+func (s *Sender) CompletionUsage() map[string]interface{} {
+	s.mu.Lock()
+	usage := s.usage
+	s.mu.Unlock()
+	return usage.openAI()
 }
 
 func (s *Sender) forwardTextChunk(u acp.MessageChunkUpdate) error {

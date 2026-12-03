@@ -7,29 +7,99 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-11-23
+## Unreleased — 2026-12-03
 
-**Reliable tool delegation.**
-Each call goes to only one capable IDE client, so multiple connections no longer execute the same command twice. Terminal commands honor their `cwd`, and Coddy leaves edits to non-UTF-8 files to the native file tools.
+**Upstream synchronization.** Maintainers can plan synchronization in batches, preview and apply clean changes, and resume a batch from its saved state. Closing a batch requires a decision for every upstream commit and a full verification report for the current fork commit.
 
-**File edits go through the editor.**
-The agent no longer writes files behind the IDE: `write`/`edit`/`apply_patch` run through the editor's document model, so edits land in open (including unsaved) buffers, the undo stack and the native diff. A new setting, "Apply file edits through the editor", is on by default in Settings | Tools | FoxxyCode; turned off, everything works as before with the agent writing the file. When the editor holds unsaved changes or the buffer diverged from the file, the agent gets a conflict, re-reads the file and overwrites nothing.
+## 0.3.64 — 2026-12-01
 
-**Agent commands run in the IDE terminal.**
-A `run_command` call executes in an IntelliJ terminal tab - the command is visible in the Terminal tool window, and its output (plus the exit code where the shell expands it) returns to the agent as the tool result. Background commands and commands with a large timeout still run in the agent itself. Controlled by the same "Apply file edits through the editor" setting.
+**Session mode is restored when switching.** A session's Mode (Plan, Ask and the rest) now survives going away and coming back: it is restored from the stored profile when switching between running sessions and on browser Back/Forward navigation. If you return while a Mode, Model, or Reasoning change is still saving, the composer shows your choice for that chat.
 
-**More tools run through the IDE.**
-`read` answers from the editor buffer (it sees unsaved changes), `plan_write` applies through the editor, and `mkdir`, `rm`, `mv` and `touch` run as IDE filesystem operations: the project tree updates at once and Local History is the undo. Each tool has its own checkbox in Settings | Tools | FoxxyCode.
+## 0.3.63 — 2026-12-01
 
-**IDE context before a send.**
-Right before a message goes out the plugin pushes a snapshot of the open buffers - unsaved edits included - and the model sees them in the IDE context block from the very first message.
+**Thinking no longer splits answer text.**
+When reasoning arrives after an answer has started, the remaining text continues in the same message. Streaming no longer breaks a line or Markdown passage into separate bubbles, and the panel does not need a reload to repair the transcript.
 
-**Hooks for notifications.**
-New hook events: `Question` - when the agent asks something (the payload carries the questions and their options), and `TurnEnd` - when the agent finished its work and waits for the next message. Both are the source for native and IDE notifications.
+**An answer no longer splits after a reconnect.**
+When the stream drops or the panel reloads mid-answer, the continuation is appended to the same message instead of opening a new one. Frames the tail buffer flushes after a cut are no longer dropped.
 
-**Coddy as the alternative binary.** The binary path can point to Coddy 1.4.16 or newer. The plugin connects tool execution through the editor and open-buffer context through the synchronous `ToolExecute` and `FirstPrompt` hooks without replacing the user's Coddy hooks.
+**A tool row's duration no longer collapses to zero.**
+Replayed argument frames and reconnects no longer move the start of the clock: the duration measures the call from its start to its completion.
 
-**External execution through hooks.** `ToolExecute` lets a synchronous hook run a tool after the permission gate and answer with `toolResult` or `toolError`. `FirstPrompt` adds context only to the session's first turn without changing the cached system prompt.
+**A goal turn's answer starts under its row.**
+When the previous turn ended without text and the supervisor starts the next one, the answer no longer lands in the previous turn's leftover empty message: it starts under the goal row.
+
+**Rows replayed after a reconnect keep the frame's time.**
+A queued follow-up the agent reads, a goal row and a wake row are dated at the event's time, not at the reconnect: the row order and the live status line's turn clock no longer shift.
+
+## 0.3.62 — 2026-11-30
+
+**An interrupted goal and the message queue.**
+If the operator pauses, changes or clears the goal while the supervisor is checking an interrupted turn, the message queue no longer waits for the next turn: the next queued message runs straight away. An explicit Stop still keeps the queue from continuing. Why the interrupted turn stopped is kept apart from how the following answer ended, and shows up in the notice and in the reply metadata. A queued `/goal` status command can pick up the active goal’s deferred check. When a background task is set to wake the session, the check waits for that wake. The editor's bundled server now starts a new turn when a notifying background task finishes.
+
+**The editor backend.**
+The panel picks up configuration file edits without a restart. The editor backend command also starts configured messenger gateways and supports joining Swarm in builds that include it.
+
+**Directory drag and drop.**
+Dragging a directory into the panel no longer creates an unreadable file attachment or a misleading attachment warning. It inserts `@directory/` so the model receives the folder listing. Dragging a selection inserts all selected files and folders. Dragging plain text into the message field inserts the text normally.
+
+## 0.3.61 — 2026-11-29
+
+**Upstream port tracker.** `UPSTREAM_SYNC.md` now holds the current checkpoint, the steps for the next port, and the rules for preserving FoxxyCode's differences from upstream. Detailed port reports and test results are in `docs/plans/upstream-sync-history.md`.
+
+## 0.3.60 — 2026-11-29
+
+**Closing Chrome.** FoxxyCode lets Chrome finish writing its profile before ending a browser session, so the profile is ready when you reopen it. Other sessions can continue during shutdown.
+
+## 0.3.59 — 2026-11-29
+
+**Session goals.**
+Send `/goal <description>` to start work. After each turn, a checking model reviews the result against the goal, and the agent keeps working while tasks remain and the budget allows. In Ask mode, commands that require approval wait for you to confirm. Reference a file with `@file` in the description or attach an image when setting or resuming the goal. The goal button above the composer shows the status and the latest check. Use it to pause, resume, edit, or clear the goal.
+
+Goal commands sent during a turn run once after it finishes. The budget tracks actual token use. With `/goal resume`, checker options can go before or after `resume`. The goal panel follows the composer when the layout shifts. Background work that can wake the session can extend the stall timer by one interval.
+
+**Reasoning level for context compaction.**
+Use `/compact --reasoning` to choose the model's reasoning level for the current compaction. You can combine it with `--model`.
+
+**Installing skills and plugins.**
+Install skill sources and marketplace plugins without a system Git installation or write access to the system temporary directory.
+
+## 0.3.58 — 2026-11-28
+
+**Browser actions and screenshots.** The agent can work with tabs, the keyboard, forms and dialogs. Screenshot settings let it keep the newest frame, replace older frames with descriptions, review a frame in a separate session or capture on demand. Each logical model has its own screenshot limit per request, and the browser selector shows the name of the chosen mode. New actions have localized names, the upload permission dialog lists every selected file, and waiting for a page state can be interrupted with Stop. If the provider rejects a request with too many images, the agent retries with fewer screenshots and continues. FoxxyCode can relaunch Chrome after a crash or open a temporary profile when the original profile is busy.
+
+## 0.3.57 — 2026-11-27
+
+**Composer caret at any zoom.** The caret and the input mirror no longer drift apart at fractional page zoom and high display density: the text under the cursor stays put through zooming and scrolling.
+
+**Remote branches in the branch menu.** Opening the branch menu fetches every configured remote and lists branches that exist only there — picking one creates a local branch tracking the remote one. When the refresh fails, the list stays as it was with a warning that it may be out of date.
+
+**Instruction files in the prompt.** Files from `instructions.files` are now named in the prompt and counted with the rules. A file a session cannot read is reported in the log, the console header and `--dry-run`.
+
+## 0.3.56 — 2026-11-25
+
+**Subagent token counts.** The subagent task row and the console footer no longer over-report spend on multi-call turns: the turn's cumulative totals are counted once.
+
+**Remote environments on one computer.** The `cors.allow_loopback` setting lets a web UI on any loopback address and port call a remote FoxxyCode or relay. CORS guidance now names this toggle alongside exact origins, and configuration checks warn when open access has no credential.
+
+**History menus and shared file cards.** On phones, History filter choices fold out inside the menu instead of leaving the screen. A file card's actions menu opens outside the clipped card, preserves keyboard focus, stays inside the window and closes when its trigger is covered. Downloads and action errors remain independent.
+
+**Token accounting and Codex resilience.** Non-streaming OpenAI-compatible responses include usage, including cached tokens; Anthropic prompt totals include cache reads and writes. Codex keep-alive frames no longer look like truncated JSON, and streams without Content-Type remain protected by the idle guard.
+
+## 0.3.55 — 2026-11-22
+
+**Edits window actions.** Clicking a filename keeps you in the preview. The file's ⋮ menu offers Open in IDE and Copy path. The review opens without an IDE notification. The window starts with its previews folded and loads each diff when opened. Open Edits expanded in Appearance starts in the larger window and opens the first preview.
+
+**Composer alignment.** Pasting long text no longer separates the caret from the last visible character when lines wrap.
+
+**File preview and binary review fixes.** Short legacy-encoded text previews preserve their final characters. Git review retains original binary bytes, so changes to CRLF byte pairs are not hidden.
+
+**Workspace files and edit review.** Open files from the chat, review Git and Subversion changes in the native diff viewer, and accept or reject individual files. Accept or reject individual changed blocks directly in the source editor. The rounded review buttons use colored outlines that follow the editor's light or dark color scheme. Moving the pointer over a button highlights it and shows a hand cursor. The working copy counts above the composer open Edits. Appearance can move the changes to a card below the transcript. The editor's project tree provides access to workspace files.
+
+## 0.3.54 — 2026-11-20
+
+**Coddy compaction.** The Coddy 1.2.72 engine replaces OpenCode and can also summarize short chats on demand. Existing OpenCode configurations switch automatically and show a migration notice at startup or in `--test-config`. Existing summaries and chat history are preserved.
+
 ## 0.3.52 — 2026-11-20
 
 **Guidance for DeepSeek models.**

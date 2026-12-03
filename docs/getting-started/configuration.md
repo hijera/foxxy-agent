@@ -74,13 +74,13 @@ Every on/off switch is spelled `enable` (`httpserver.enable`, `memory.enable`, `
 `--dry-run` looks at the world the file describes, after the same check `--test-config` performs. Every command that takes `-t` takes it too: `foxxycode --dry-run`, `foxxycode cli --dry-run`, `foxxycode acp --dry-run`, `foxxycode http --dry-run`, `foxxycode serve --dry-run`, with `--config` and `--home` selecting the file as for a start. The static check runs first, and a file with errors stops there - probing what a broken file names would only bury the first mistake under its consequences. When the file is clean, the configuration is loaded without side effects (no `config.yaml.bak` written or restored) and probed:
 
 - **memory** - `memory.additional_prompt` longer than `memory.additional_prompt_max_chars` is a warning at the key: the memory subagent reads the cut text;
-- **paths** - `sessions.dir`, `logger.file`, `memory.dir` and the scheduler's jobs folder are fine when missing as long as they can be created (the process makes them at start), and an error when a regular file stands in the way; `prompts.dir` has to exist, and a template missing from it is a warning; `skills.dirs`, `subagents.dirs` and `hooks.files` entries you wrote are warnings when missing, while absent defaults stay quiet; a hook file that exists has to parse; `swarm.tls` must load and every `dial.ca_file` must hold a certificate;
+- **paths** - `sessions.dir`, `logger.file`, `memory.dir` and the scheduler's jobs folder are fine when missing as long as they can be created (the process makes them at start), and an error when a regular file stands in the way; `prompts.dir` has to exist, and a template missing from it is a warning; `skills.dirs`, `subagents.dirs` and `hooks.files` entries you wrote are warnings when missing, while absent defaults stay quiet; a hook file that exists has to parse; an `instructions.files` entry is a warning when its file does not exist, cannot be read, is a folder or is empty, except a relative or `${CWD}` one missing from the workspace the check runs in, which is skipped (another workspace may carry it); `swarm.tls` must load and every `dial.ca_file` must hold a certificate;
 - **LLM providers** - each provider is asked for its model list, which exercises the address, the proxy and the credential in one request (`foxxycode providers login` credentials included); a provider aimed at a vendor's official endpoint with nothing to present is reported without a request. Every `models[]` entry is then checked against that list: a model the server does not name is a warning, since some servers serve more than they list. A `max_tokens` on a `codex` model is a warning whatever the provider answers, since no request carries it;
 - **MCP servers** of `~/.foxxycode/mcp.json` - the executable of a stdio server is resolved in `PATH` the way the spawn would, without spawning it; a remote server is asked for any HTTP answer, with its headers. Project-local `.foxxycode/mcp.json` declarations are not contacted: they sit behind the workspace trust gate;
 - **Telegram** - when `gateways.telegram.enable` is true the token is checked against the Bot API (`getMe`), through `gateways.telegram.proxy` when set; the report names the bot;
 - **remotes** - each `httpserver.remotes[]` URL is asked for an answer (a warning when down, since it is used only on request), and the `--remote` target of a console or `acp` run has to accept the token;
-- **listen addresses** - `foxxycode http` binds the address `-H`/`-P` select (`httpserver.host` and `httpserver.port` when the flags are left alone) once and releases it; `foxxycode serve` does the same for every subsystem the configuration and the typed flags enable, resolved as a start would resolve them (a surface this binary was not built with is an error, not a silent skip). A port another process holds is named together with the line that set it;
-- **`foxxycode serve` only** - the relays in `swarm.join` and the upstreams a relay mounts are reached through their dial settings.
+- **listen addresses** - `foxxycode http` and `foxxycode serve` bind every listener the configuration and typed flags enable once and release it, resolving the subsystems as a start would (a surface this binary was not built with is an error, not a silent skip). The HTTP listener follows `-H`/`-P`, then `httpserver.host`/`httpserver.port`; the `http` alias enables it by default. A port another process holds is named together with the line that set it;
+- **swarm** - with either `foxxycode http` or `foxxycode serve`, the relays in `swarm.join` and the upstreams a relay mounts are reached through their dial settings.
 
 On its own the flag is quiet: it prints the problems - each `warning` and `error` with the place in the file and the fix - and one status line at the end, so a healthy setup answers with that line alone and a deploy script has one thing to read:
 
@@ -140,7 +140,7 @@ dry run: 2 errors, 3 warnings, 4 ok
 dry run failed
 ```
 
-`ok` and `skipped` lines carry no fix; a `warning` never fails the run; an `error` does. A file that fails the static check is always shown, whichever flags were given: nothing else can be probed until it is fixed. Network probes run concurrently and each is bounded to ten seconds, so a dead server costs one wait, not one per model. Secrets are not echoed: a Telegram token is masked in any error text and a provider key is never printed. `FOXXYCODE_TELEGRAM_API_BASE` points the Telegram probe, and the bot itself, at another Bot API origin: a self-hosted server, or the offline stand of [`cmd/tgfake`](../surfaces/gateway.md#debugging-against-a-fake-bot-api).
+`ok` and `skipped` lines carry no fix; a `warning` never fails the run; an `error` does. A file that fails the static check is always shown, whichever flags were given: nothing else can be probed until it is fixed. Network probes run concurrently and each is bounded to ten seconds, so a dead server costs one wait, not one per model. Secrets are not echoed: a Telegram token is masked in any error text and a provider key is never printed. `FOXXYCODE_TELEGRAM_API_BASE` points the Telegram probe, and the bot itself, at another Bot API origin: a self-hosted server, or the offline stand of [tgfake](../contributing/tgfake.md).
 
 ## Full Configuration Schema
 
@@ -319,6 +319,22 @@ prompts:
 sessions:
   # Empty = default $FOXXYCODE_HOME/sessions. Supports ${FOXXYCODE_HOME} and ~ in path.
   dir: ""
+
+# Context compaction (Go: config.Compaction, internal/config/compaction.go).
+# Summarizes history older than the keep-recent boundary into one transcript row;
+# later LLM prompts replay only the summary plus the kept tail. Trigger manually
+# with the built-in /compact command (optional -m/--model <id> and -r/--reasoning <level>
+# for that one summary, then optional trailing summarizer instructions)
+# or automatically at threshold_percent of the model's context window
+# (models[].max_context_tokens, else the window the provider reports, else 128000).
+compaction:
+  enable: true             # master switch (manual command and automation)
+  auto_enable: true        # false disables only automatic compaction
+  threshold_percent: 80    # auto-compact trigger, 1..100, a percent of the context window
+  keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
+  model: ""                # models[].model for the summarizer; empty = session model
+  fallback_models: []      # tried in order when the summarizer above them fails; the session
+                           # model is the last resort whether or not it is listed
 
 # Optional long-term memory subagent (Go: config.MemoryConfig, internal/config/memory.go; logic in external/memory).
 # Implementation is always linked; enable at runtime with memory.enable.
@@ -751,13 +767,13 @@ merge (`<<`) or anchor; an explicit value on `agent` overrides the merged value.
 
 Transport failures, empty answers and first-token reissues share `agent.llm_retry_max` extra attempts per model step (default 10). Both the immediate first-token replay and later reissues after a stall wait spend this allowance; `llm_stall_retry_max_wait_ms` also limits the time spent waiting. Tool progress or a new follow-up starts a new allowance. No-answer recovery replays the frozen request before adding one no-answer nudge; it preserves prompt-cache prefixes and does not consume `max_turns`. An exhausted allowance ends the retry, including a provider outage. Interrupted answers instead use the separate `llm_continue_max` turn budget and keep their existing continuation delays, even when `llm_retry_max` is zero. Loop guards, Stop hooks, fallback chains and quota-reset waits keep their own limits.
 
-`/compact --model <id>` and `compact_context.model` override the summarizer for one call for either `compaction.engine: foxxycode` or `opencode`. The configured chain remains as fallback. Settings offers configured logical models, including unsaved edits.
+`/compact --model <id>` and `compact_context.model` override the summarizer for one call. The configured chain remains as fallback. Settings offers configured logical models, including unsaved edits.
 
 Provider account usage sources are `neuraldeep`, `codex` and `devin`. `usage_limits_panel: false` disables their reads as well as the UI and console display. Codex and Devin use their managed login; explicit credentials that shadow it do not report unrelated subscription quotas.
 
 ## Automatic compaction and shared servers
 
-`compaction.auto_enable` defaults to `true`. Set it to `false` to disable the threshold trigger while retaining `/compact` and the Context popover action. `compaction.enable` remains the master switch for both. Both `foxxycode` and `opencode` engines support it.
+`compaction.auto_enable` defaults to `true`. Set it to `false` to disable the threshold trigger while retaining `/compact` and the Context popover action. `compaction.enable` remains the master switch for both. See [Upgrading from OpenCode](../features/compaction.md#upgrading-from-opencode) for existing configurations.
 
 `mcp.idle_timeout_seconds` defaults to 300; 0 stops an unheld server immediately. Long-running surfaces keep global servers alive until process exit. Project and `${CWD}` declarations share a connection only within their canonical workspace.
 
