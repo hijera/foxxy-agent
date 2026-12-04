@@ -194,11 +194,31 @@ systemd.
 
 ## Windows
 
+### Desktop MSI (per user)
+
+A Windows build can package the WebView2 desktop app as an MSI:
+
+```bash
+make msi
+# -> dist/foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+Install it by double-clicking, or from PowerShell:
+
+```powershell
+msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+The installer places two binaries in **`%LOCALAPPDATA%\Programs\foxxycode`**: **`foxxycode.exe`** (the full CLI, including **`-p`**, the interactive console and **`acp`**) and **`foxxycode-desktop.exe`** (the WebView2 GUI). It creates a Start menu shortcut for the desktop app and prepends that directory to the **user `Path`**. It is a per-user installation and does not require elevation. Open a new terminal after installation; **`foxxycode -p "..."`** then runs a one-shot prompt, while the Start menu shortcut opens the desktop app.
+
+Upgrade both binaries by installing the newer MSI. **`foxxycode update`** updates only the CLI executable; it does not update the desktop app. Do not run **`foxxycode-desktop update`**: that command downloads the CLI archive and would replace the desktop executable. Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Uninstall removes both executables, the shortcut and its `Path` entry, but preserves **`%USERPROFILE%\.foxxycode`** with the configuration and sessions.
+
 ### Install locations
 
 | What | Path |
 |------|------|
-| Binary | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| CLI binary | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| Desktop binary | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode-desktop.exe` |
 | Config | `%USERPROFILE%\.foxxycode\config.yaml` |
 | Sessions / memory | `%USERPROFILE%\.foxxycode\sessions\` |
 
