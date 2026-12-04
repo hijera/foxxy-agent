@@ -204,7 +204,11 @@ rpm:
 # Windows-only desktop MSI. The script uses installed WiX v3 or a pinned portable
 # copy under build/tools; installation itself is per-user and updates user Path.
 msi: build-desktop
-	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msi.ps1 -Version "$(VERSION)" -Binary "$(BUILD_DIR)/foxxycode-desktop.exe" -OutputDir "$(DIST_DIR)"
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+	go build -tags "$(FULL_TAGS)" -trimpath \
+	  -ldflags "$(LDFLAGS)" \
+	  -o $(BUILD_DIR)/foxxycode.exe ./cmd/foxxycode/
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msi.ps1 -Version "$(VERSION)" -CLIBinary "$(BUILD_DIR)/foxxycode.exe" -DesktopBinary "$(BUILD_DIR)/foxxycode-desktop.exe" -OutputDir "$(DIST_DIR)"
 
 brew:
 	scripts/build-homebrew-cask.sh --version "$(VERSION)" --out "$(DIST_DIR)"

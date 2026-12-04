@@ -79,14 +79,28 @@ func TestMSIIsPerUserX64WithStableUpgradeIdentity(t *testing.T) {
 	}
 }
 
-func TestMSIInstallsDesktopBinaryAsFoxxyCodeOnUserPath(t *testing.T) {
+func TestMSIInstallsCLIAndDesktopBinariesOnUserPath(t *testing.T) {
 	root := readProduct(t)
-	file := oneElement(t, root, "File")
-	if got := attr(file, "Id"); got != "FoxxyCodeExecutable" {
-		t.Errorf("File Id = %q", got)
+	files := elements(root, "File")
+	if len(files) != 2 {
+		t.Fatalf("got %d File elements, want CLI and desktop binaries", len(files))
 	}
-	if got := attr(file, "Source"); got != "$(var.SourceDir)\\foxxycode.exe" {
-		t.Errorf("File Source = %q, want staged foxxycode.exe", got)
+	for id, source := range map[string]string{
+		"FoxxyCodeExecutable":        "$(var.SourceDir)\\foxxycode.exe",
+		"FoxxyCodeDesktopExecutable": "$(var.SourceDir)\\foxxycode-desktop.exe",
+	} {
+		found := false
+		for _, file := range files {
+			if attr(file, "Id") == id {
+				found = true
+				if got := attr(file, "Source"); got != source {
+					t.Errorf("File %s Source = %q, want %q", id, got, source)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("File %s not found", id)
+		}
 	}
 	environment := oneElement(t, root, "Environment")
 	for name, want := range map[string]string{
@@ -135,8 +149,8 @@ func TestMSIApplicationComponentHasPerUserKeyPathAndFolderCleanup(t *testing.T) 
 func TestMSIStartMenuShortcutLaunchesInstalledBinary(t *testing.T) {
 	root := readProduct(t)
 	shortcut := oneElement(t, root, "Shortcut")
-	if got := attr(shortcut, "Target"); got != "[#FoxxyCodeExecutable]" {
-		t.Errorf("Shortcut Target = %q, want installed foxxycode.exe", got)
+	if got := attr(shortcut, "Target"); got != "[#FoxxyCodeDesktopExecutable]" {
+		t.Errorf("Shortcut Target = %q, want installed foxxycode-desktop.exe", got)
 	}
 	if got := attr(shortcut, "WorkingDirectory"); got != "INSTALLFOLDER" {
 		t.Errorf("Shortcut WorkingDirectory = %q", got)

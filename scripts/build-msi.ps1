@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$Binary = "",
+    [string]$CLIBinary = "",
+    [string]$DesktopBinary = "",
     [string]$OutputDir = "dist"
 )
 
@@ -10,7 +11,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 if ($env:OS -ne "Windows_NT") {
-    throw "The MSI target requires Windows. Build the desktop binary on any platform, then package it on Windows."
+    throw "The MSI target requires Windows. Build the CLI and desktop binaries on any platform, then package them on Windows."
 }
 
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
@@ -22,12 +23,19 @@ function Resolve-FullPath([string]$Path) {
     return [IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
-if ([string]::IsNullOrWhiteSpace($Binary)) {
-    $Binary = Join-Path $root "build\foxxycode-desktop.exe"
+if ([string]::IsNullOrWhiteSpace($CLIBinary)) {
+    $CLIBinary = Join-Path $root "build\foxxycode.exe"
 }
-$binaryPath = Resolve-FullPath $Binary
-if (!(Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
-    throw "Desktop binary not found: $binaryPath. Run 'make build-desktop' first."
+if ([string]::IsNullOrWhiteSpace($DesktopBinary)) {
+    $DesktopBinary = Join-Path $root "build\foxxycode-desktop.exe"
+}
+$cliPath = Resolve-FullPath $CLIBinary
+$desktopPath = Resolve-FullPath $DesktopBinary
+if (!(Test-Path -LiteralPath $cliPath -PathType Leaf)) {
+    throw "CLI binary not found: $cliPath. Run 'make msi' to build it."
+}
+if (!(Test-Path -LiteralPath $desktopPath -PathType Leaf)) {
+    throw "Desktop binary not found: $desktopPath. Run 'make build-desktop' first."
 }
 
 $outputPath = Resolve-FullPath $OutputDir
@@ -109,7 +117,8 @@ if (Test-Path -LiteralPath $workPath) {
     Remove-Item -LiteralPath $workPath -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $stagePath | Out-Null
-Copy-Item -LiteralPath $binaryPath -Destination (Join-Path $stagePath "foxxycode.exe")
+Copy-Item -LiteralPath $cliPath -Destination (Join-Path $stagePath "foxxycode.exe")
+Copy-Item -LiteralPath $desktopPath -Destination (Join-Path $stagePath "foxxycode-desktop.exe")
 
 $objectPath = Join-Path $workPath "product.wixobj"
 $wxsPath = Join-Path $root "packaging\windows\product.wxs"
