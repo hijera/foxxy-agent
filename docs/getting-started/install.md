@@ -194,6 +194,25 @@ systemd.
 
 ## Windows
 
+### Desktop MSI (per user)
+
+A Windows build can package the WebView2 desktop app as an MSI:
+
+```bash
+make msi
+# -> dist/foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+Install it by double-clicking, or from PowerShell:
+
+```powershell
+msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+The installer places the desktop binary at **`%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe`**, creates a Start menu shortcut, and prepends that directory to the **user `Path`**. It is a per-user installation and does not require elevation. Open a new terminal after installation; **`foxxycode`** then starts the desktop app, and editor integrations can use **`foxxycode acp`**.
+
+Upgrade by installing the newer MSI. Do not use **`foxxycode update`** from the MSI-installed desktop binary: that command downloads the CLI archive, not the desktop app. Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Uninstall removes the executable, shortcut and its `Path` entry, but preserves **`%USERPROFILE%\.foxxycode`** with the configuration and sessions.
+
 ### Install locations
 
 | What | Path |

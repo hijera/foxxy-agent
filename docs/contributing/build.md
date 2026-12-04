@@ -298,6 +298,26 @@ python scripts/build.py --target cli --preset desktop
 
 **Manual smoke:** delete **`%USERPROFILE%\.foxxycode\config.yaml`**, run **`build\foxxycode-desktop.exe`**, complete onboarding, restart and confirm the modal stays closed.
 
+### Desktop MSI
+
+On Windows, **`make msi`** runs the desktop build and creates
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. The per-user package installs the desktop binary as
+**`%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe`**, adds that directory to the user's **`Path`**, and creates a
+Start menu shortcut. No administrator rights are required, and uninstall leaves **`~/.foxxycode`** intact.
+
+```bash
+make msi
+# Override the output directory or the version embedded in the package:
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+The package definition is **`packaging/windows/product.wxs`**; **`scripts/build-msi.ps1`** stages the binary as
+**`foxxycode.exe`** and invokes WiX. An existing WiX v3 installation is used when **`WIX`** points at its binary
+folder or **`candle.exe`** and **`light.exe`** are on **`PATH`**. Otherwise the script downloads portable WiX 3.14.1
+into **`build/tools/wix-3.14.1`**, verifies its pinned SHA-256, and never installs a global tool. The MSI version is
+the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build), while the artifact name
+keeps the full version string.
+
 ## Distribution packages
 
 **`make deb`** and **`make rpm`** build the Linux packages a release publishes; **`make brew`**
