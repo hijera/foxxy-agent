@@ -12,14 +12,15 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 
 The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
 target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
-the full checkpoint. The pinned checkpoint is upstream `1.2.89`
-(`8fd087c88f2c7c645a4db5b291dc42afb3cb08e7`); the currently pinned target is Coddy `1.4.0`,
-commit `b977ded3935b01fb6adbc54c145aca4b93a514be`, not the moving `upstream/main`.
+the full checkpoint. The pinned checkpoint is upstream `1.3.2`
+(`c63f30db86be9fbd929469fb01711ab08d9f1694`), which is also the completed target of
+this wave, not the moving `upstream/main`. Its fork branch is based on PR #183 and must
+merge only after #183.
 
 ```bash
 python scripts/upstream.py state
 python scripts/upstream.py status
-python scripts/upstream.py wave --from <checkpoint> --to b977ded3935b01fb6adbc54c145aca4b93a514be \
+python scripts/upstream.py wave --from <checkpoint> --to c63f30db86be9fbd929469fb01711ab08d9f1694 \
   --fork-base HEAD --max-files 150 --max-divergences 4
 ```
 
@@ -30,18 +31,19 @@ closure. The complete operational contract is in `docs/contributing/build.md` an
 
 The completed 1.2.89 wave is recorded in `ports.yaml` and
 `docs/plans/upstream-1.2.89-port.md`; its rebased implementation is
-`70bc3956f48d9f00de940e2dc4fd6b99a49831b6`.
+`70bc3956f48d9f00de940e2dc4fd6b99a49831b6`. The 1.3.2 wave is recorded in
+`docs/plans/upstream-1.3.2-port.md`; its implementation is `6be3197a2e470e2206f2a85f79a7149c6f02e06e`.
 
 ## Current state
 
 | Field | Value |
 | --- | --- |
-| Last full sync | Upstream `1.2.89`, 2026-12-04 |
-| Upstream checkpoint | `8fd087c88f2c7c645a4db5b291dc42afb3cb08e7` |
-| Previous checkpoint | `1a295ccd2629da0f1bfa40ca8082a9171695d34c` (`1.2.88`) |
-| Fork implementation | `70bc3956f48d9f00de940e2dc4fd6b99a49831b6` |
-| Ledger backlog | Two `partial` selective-port entries for session-mode restoration; see below and `ports.yaml` |
-| Wave report | `docs/plans/upstream-1.2.89-port.md` |
+| Last full sync | Upstream `1.3.2`, 2026-12-04 |
+| Upstream checkpoint | `c63f30db86be9fbd929469fb01711ab08d9f1694` |
+| Previous checkpoint | `8fd087c88f2c7c645a4db5b291dc42afb3cb08e7` (`1.2.89`) |
+| Fork implementation | `6be3197a2e470e2206f2a85f79a7149c6f02e06e` |
+| Ledger backlog | None through 1.3.2; the two session-mode partials are completed |
+| Wave report | `docs/plans/upstream-1.3.2-port.md` |
 
 Selective and out-of-order ports do **not** move the full-sync checkpoint. An upstream
 revision named as the comparison base of such a port is not itself a synchronization
@@ -49,14 +51,14 @@ checkpoint.
 
 ## Selective ports after the last full sync
 
-### Mode restoration when switching sessions — partially ported 2026-11-24, PR #169
+### Mode restoration when switching sessions — completed by the 1.3.2 wave
 
 Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mode and model per session`) and `3c495d7a126c4757da6ba71bc76a1fd450c99637` (`fix(ui): settle the opened session's settings by the server's answer, not by History`). Selected against `upstream/main` at `aa36eb3fbaa53546461c6bb5348565b34ff7652b`; this is not a full sync through that revision.
 
 - Ported the settings-only read used when a running session's transcript is restored from its stream shadow, and the shared settings mirror used by transcript and settings-only reads. Settings follow the viewed session independently of the transcript paint fence.
 - Kept FoxxyCode's top-level `mode` snapshot and once-per-open selection guards. Added the fork-specific reset of those guards for Back/Forward hash navigation, which does not pass through `pickSession`, and per-session write guards for Mode, Model and Reasoning picks.
 - Added regressions for reopening hand-picked and simultaneously running sessions, racing reads and writes, refused writes, quick Back navigation, and Gherkin coverage in `features/web_ui_mode_restoration.feature`.
-- Both sources are recorded as `partial` in `ports.yaml`. Their unported loading/admission, retry, failed-read settlement and latest-render fallback work is named in the ledger's `remaining` lists.
+- Both sources were originally `partial`. The 1.3.2 wave carries their remaining loading/admission, retry, failed-read settlement and latest-render fallback work, preserves the fork's new-chat model/reasoning preferences, and closes their `remaining` lists in `ports.yaml`.
 
 ## Next sync
 
