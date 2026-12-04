@@ -226,8 +226,8 @@ wide as the documentation reader's, and the map fills it.
 **Choose a layout, then explore the canvas.** The map starts in **Tree layout**, the rooted view
 that shows hop tiers. The **Graph layout** is a deterministic rooted graph for inspecting rings and
 cross-links: the relay is its root, or the local computer is the root when the map shows the machine
-that started the connection. It trends down by shortest-route depth without putting every hop on a
-rigid horizontal row, and its links are smooth curves. The choice belongs only to this browser,
+that started the connection. It trends down by shortest-route depth: each relay's nodes fan out on an
+arc beneath it, chained relays hang deeper, and its links are straight lines. The choice belongs only to this browser,
 under localStorage key `foxxycode_swarm_layout`; it does not change the relay configuration or another
 browser. A saved legacy `star` value migrates to Graph; if the key is absent, unavailable or invalid,
 Tree remains the default.

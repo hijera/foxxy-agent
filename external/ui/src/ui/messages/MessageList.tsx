@@ -18,7 +18,11 @@ import {
   snapshotMcpConnecting,
   subscribeMcpConnecting,
 } from "../chat/mcpConnectingState";
-import { deriveLiveStatus, truncateStatusTarget } from "../chat/liveStatus";
+import {
+  deriveLiveStatus,
+  truncateStatusTarget,
+  withPreparingPhase,
+} from "../chat/liveStatus";
 import {
   getStatusLineEnabled,
   onStatusLineChange,
@@ -182,12 +186,15 @@ export function MessageList(props: {
   const liveStatus = useMemo(
     () =>
       props.generating === true && statusLineOn
-        ? deriveLiveStatus(props.items, {
-            pathRoots: props.pathRoots || [],
-            reconnecting,
-            mcpConnecting,
-            llmRetrying,
-          })
+        ? withPreparingPhase(
+            deriveLiveStatus(props.items, {
+              pathRoots: props.pathRoots || [],
+              reconnecting,
+              mcpConnecting,
+              llmRetrying,
+            }),
+            props.turnProgress,
+          )
         : null,
     [
       props.generating,
@@ -197,6 +204,7 @@ export function MessageList(props: {
       reconnecting,
       mcpConnecting,
       llmRetrying,
+      props.turnProgress,
     ],
   );
 

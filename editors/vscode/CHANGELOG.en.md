@@ -8,13 +8,17 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-03
+## Unreleased — 2026-12-04
 
 **Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. Its collapse button stays visible below the header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
 
 **Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings or navigating away with the sidebar offers to save the edits first. Edits made during a save or a server switch are preserved for the server they belong to.
 
-**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. An explicit choice travels with the first message even if it matches the displayed default, and survives a retry after a connection failure.
+**Permission mode on the start screen.** Before a session exists, the chip shows the mode chosen last on the server. An explicit choice travels with the first message and survives a retry after a connection failure. A session's permission mode also survives a server restart.
+
+**Files and the installable app.** The Files window colours source code, renders images, SVG, PDF and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. A new optional decisions check screens unsafe shell commands before the permission gate.
+
+**Recovery after failures.** A failed Stop keeps the partial answer and resumes the live turn after the last frame shown. A new chat shows its first message at once, with its title and tags arriving when ready.
 
 ## 0.3.65 — 2026-12-03
 

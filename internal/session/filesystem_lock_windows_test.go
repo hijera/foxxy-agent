@@ -50,7 +50,7 @@ func TestListSnapshotsReportsLockedMetadataInsteadOfDroppingHistory(t *testing.T
 					}
 				}
 			}()
-			opts := ListOptions{IncludeSubagents: true}
+			opts := ListOptions{IncludeSubagents: true, IncludeEmpty: true}
 			rows, err := store.ListSnapshotsWith(opts)
 			if !isRetryableFileLockError(err) || rows != nil {
 				t.Fatalf("locked metadata produced a successful partial history: rows=%+v err=%v", rows, err)

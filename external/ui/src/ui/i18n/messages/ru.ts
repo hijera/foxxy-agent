@@ -1960,7 +1960,7 @@ export const messagesRu: Record<string, string> = {
   "status.docsRead": "Читаю документацию",
   "composer.permission": "Разрешения",
   "composer.permissionTitle":
-    "Когда инструменты спрашивают одобрение в этой сессии (режим конфигурации: {configured})",
+    "Когда инструменты спрашивают одобрение в этой сессии (режим новых сессий: {configured})",
   "composer.permissionAsk": "Спрашивать",
   "composer.permissionAcceptEdits": "Правки без вопросов",
   "composer.permissionBypass": "Без вопросов",
@@ -2025,7 +2025,6 @@ export const messagesRu: Record<string, string> = {
   "settings.group.hooks.mainDesc":
     "Как выполняются хуки, то есть можно ли запускать файлы, пришедшие с чекаутом, сколько может длиться один процесс хука без своего таймаута, сколько раз хук Stop может вернуть агента к работе и сколько текста может передать один хук.",
   "settings.group.compaction.summary": "Суммаризация",
-  "settings.group.tools.permissions": "Разрешения",
   "settings.group.memory.model": "Модель и хранилище",
   "settings.group.memory.runs": "Запуски",
   "settings.group.memory.limits": "Ограничения",
@@ -2580,4 +2579,62 @@ export const messagesRu: Record<string, string> = {
   "goal.turn.remaining.few": "осталось {count} пункта",
   "goal.turn.remaining.many": "осталось {count} пунктов",
   "goal.turn.remaining.other": "осталось {count} пункта",
+  "appearance.notificationsLabel": "Уведомления",
+  "appearance.notifications.toggle": "Системные уведомления",
+  "appearance.notifications.hint":
+    "Пока FoxxyCode в фоне, браузер сообщает, что агент закончил ход, просит разрешение или задал вопрос в чате, который вы открыли или куда писали в этой вкладке. Нажатие на уведомление открывает чат. Настройка хранится в этом браузере.",
+  "appearance.notifications.denied":
+    "Браузер запретил уведомления для этого сайта. Разрешите их в настройках сайта в браузере и включите переключатель.",
+  "appearance.notifications.insecure":
+    "Уведомлениям нужно защищённое соединение. Откройте FoxxyCode по https или на localhost.",
+  "appearance.notifications.unsupported":
+    "Этот браузер не показывает уведомления веб-страниц.",
+
+  "notify.untitled": "FoxxyCode",
+  "notify.turnFinished": "Агент закончил ход.",
+  "notify.turnFailed": "Ход завершился ошибкой: {error}",
+  "notify.permission": "Нужно разрешение: {tool}",
+  "notify.toolUnnamed": "инструмент",
+  "notify.question": "Агент задал вам вопрос.",
+  "notify.questionWithText": "Агент спрашивает: {question}",
+  "notify.subagentPermission": "{agent} просит разрешение: {tool}",
+  "notify.subagentUnnamed": "Субагент",
+
+  "settings.section.decisions.label": "Безопасность команд (decisions)",
+  "settings.section.decisions.desc": "Проверка небезопасных команд",
+  "settings.group.decisions.verdict": "Модель и порог",
+  "settings.group.decisions.verdictDesc":
+    "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
+  "settings.schema.decisions.enable.label": "Включено",
+  "settings.schema.decisions.enable.desc":
+    "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной в режимах ask и accept_edits спрашивают, а в режиме bypass её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, гранты сессии, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
+  "settings.schema.decisions.model.label": "Модель decisions",
+  "settings.schema.decisions.model.desc":
+    "frida-decisions: проход энкодера, до 512 токенов текста команды, ~20 мс на запрос, 1 единица квоты. clef-flash: до 8192 токенов, ~150 мс, 4 единицы квоты.",
+  "settings.schema.decisions.threshold.label": "Порог небезопасности",
+  "settings.schema.decisions.threshold.desc":
+    'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
+  "app.workspacePrepareFailed":
+    "Не удалось подготовить рабочую папку: {reason}. Сообщение не отправлено.",
+  "app.workspacePrepareFailedUnknown": "ошибка сети",
+
+  "sessions.naming": "Придумываю название чата…",
+  "sessions.manage.printBadge": "запуск CLI",
+  "sessions.manage.origin.label": "Источник",
+  "sessions.manage.origin.all": "Все источники",
+  "sessions.filter.env.print": "Запуски CLI",
+
+  "chat.namingChat": "Придумываю название чата…",
+  "files.preview": "Просмотр",
+  "files.htmlTooLarge":
+    'Страница слишком большая для просмотра. Выключите "Просмотр", чтобы читать её исходник.',
+  "image.menu": "Изображение",
+  "image.copy": "Копировать изображение",
+  "image.save": "Сохранить изображение",
+  "image.copied": "Изображение скопировано",
+  "image.copyFailed": "Не удалось скопировать изображение",
+  "image.saveFailed": "Не удалось сохранить изображение",
+  "tasks.startedTitle": "Запущена {time}",
+  "tasks.finishedTitle": "Завершена {time}",
+  "status.preparingSession": "Готовлю сессию…",
 };

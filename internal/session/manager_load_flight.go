@@ -39,7 +39,7 @@ const maxLoadFlightAttempts = 4
 //
 // The leader runs on a context detached from its caller: an aborted fetch (session switch,
 // reload) must not cancel a load that the other waiters are relying on.
-func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defaultCWD string, allowCreate bool) (*State, error) {
+func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defaultCWD string, allowCreate bool, origin string) (*State, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
 		return nil, fmt.Errorf("empty session id")
@@ -66,7 +66,7 @@ func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defa
 			st := m.getSession(id)
 			var err error
 			if st == nil {
-				st, err = m.loadOrCreateSession(context.WithoutCancel(ctx), id, defaultCWD, allowCreate)
+				st, err = m.loadOrCreateSession(context.WithoutCancel(ctx), id, defaultCWD, allowCreate, origin)
 			}
 			mine.st, mine.err = st, err
 			m.loadFlights.Delete(id)
@@ -108,7 +108,7 @@ func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defa
 // go to a separate SSE stream - so there is no ordering to wait for, but the call still has to
 // happen: it is what publishes the slash-command catalogue, and over HTTP no ACP dispatch will
 // ever make it.
-func (m *Manager) loadOrCreateSession(ctx context.Context, id, defaultCWD string, allowCreate bool) (*State, error) {
+func (m *Manager) loadOrCreateSession(ctx context.Context, id, defaultCWD string, allowCreate bool, origin string) (*State, error) {
 	if m.store != nil && m.store.HasPersistedSnapshot(id) {
 		// No cwd is handed to the load. A stored session belongs to the folder
 		// it was started in, and params.CWD outranks that - which is right for
@@ -138,8 +138,7 @@ func (m *Manager) loadOrCreateSession(ctx context.Context, id, defaultCWD string
 	// consumes it have to be one atomic step, or two sessions being created at once can
 	// swap ids. Per-id single-flight does not cover this - the ids differ by definition.
 	m.newSessionMu.Lock()
-	m.SetPreferredSessionID(id)
-	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: defaultCWD})
+	res, err := m.newSession(ctx, acp.SessionNewParams{CWD: defaultCWD}, id, strings.TrimSpace(origin))
 	m.newSessionMu.Unlock()
 	if err != nil {
 		return nil, err
@@ -159,5 +158,5 @@ func (m *Manager) loadOrCreateSession(ctx context.Context, id, defaultCWD string
 // creating it. This is what the read-only per-session routes use; they must answer 404 for
 // an unknown id, and they must share one load when a panel asks for several at once.
 func (m *Manager) LoadPersistedSession(ctx context.Context, sessionID, defaultCWD string) (*State, error) {
-	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, false)
+	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, false, "")
 }

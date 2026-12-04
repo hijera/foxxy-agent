@@ -48,7 +48,7 @@ func (s *Server) workspaceContextPayload(ctx context.Context, cwd string) map[st
 		payload["branch"] = info.Branch
 		payload["branches"] = info.Branches
 		// As the last fetch left them: POST /foxxycode/workspace/fetch refreshes
-		// them before the branch list opens.
+		// them when the branch list opens.
 		remoteRefs := gitws.RemoteBranchRefs(info.Path)
 		remoteBranches := make([]string, 0, len(remoteRefs))
 		for name := range remoteRefs {

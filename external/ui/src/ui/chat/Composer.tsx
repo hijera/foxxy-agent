@@ -490,6 +490,14 @@ export function Composer(props: {
   /** Known skill names from the catalog — chips confirmed `/name` tokens in the mirror overlay. */
   knownSkillNames?: Set<string>;
   onModeChange: (mode: string) => void;
+  /**
+   * The opened session is still loading, its settings included: the selectors
+   * above name another session's, and a prompt carries the mode, the model and
+   * the level from them while the server keeps what it is given. Send and
+   * Enter wait (the app also refuses any other sender); a message for a
+   * running turn still joins the queue, which carries none of them.
+   */
+  sessionLoading?: boolean | undefined;
   /** The session's permission mode (ask, accept_edits, bypass) and the one a
    *  restart would give back; the chip is hidden without a handler. */
   permissionMode?: string;
@@ -553,7 +561,7 @@ export function Composer(props: {
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
-  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  /** Fetches the remotes while the branch list shows; resolves with the outcome. */
   onWorkspaceRefreshBranches?:
     | (() => Promise<WorkspaceBranchFetch | null>)
     | undefined;
@@ -3924,7 +3932,32 @@ export function Composer(props: {
                   }
                   if (enterAction === "send") {
                     ev.preventDefault();
-                    handleSend();
+                    if (runLocalCommandFromDraft()) {
+                      return;
+                    }
+                    if (props.generating) {
+                      // A turn is running: the draft joins the queue the turn
+                      // reads at its next step instead of being refused.
+                      queueDraft();
+                      return;
+                    }
+                    if (props.sessionLoading) {
+                      // The opened session's settings are still on the way:
+                      // the draft waits in the field, as Send does.
+                      return;
+                    }
+                    const txt = props.value.trim();
+                    if (!txt && sendableAttachedFiles.length === 0) {
+                      return;
+                    }
+                    fold();
+                    if (sendableAttachedFiles.length > 0) {
+                      const files = [...sendableAttachedFiles];
+                      setAttachedFiles([]);
+                      props.onSend(txt, files);
+                    } else {
+                      props.onSend(txt);
+                    }
                   }
                 }}
               />
@@ -4134,7 +4167,8 @@ export function Composer(props: {
                 }
                 disabled={
                   props.editingMessage?.busy ||
-                  (!props.generating && idleSendDisabled)
+                  (!props.generating &&
+                    (idleSendDisabled || props.sessionLoading))
                 }
                 onClick={() => {
                   if (queueArmed) {

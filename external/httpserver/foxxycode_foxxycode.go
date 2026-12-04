@@ -152,7 +152,7 @@ func describePickPhraseFromLLM(llmRaw string, userWords []string) string {
 	var cands []scored
 	for _, line := range strings.Split(trimmed, "\n") {
 		part := describeStripLineNoise(line)
-		if part == "" {
+		if part == "" || describeIsAnswerLine(part) {
 			continue
 		}
 		fw := strings.Fields(part)
@@ -199,6 +199,32 @@ func describePickPhraseFromLLM(llmRaw string, userWords []string) string {
 		return describeFallbackTitle(userWords)
 	}
 	return describeClampWords(bestText, 12)
+}
+
+// describeAnswerOpeners are how a model's answer to a message begins, as
+// opposed to a title for it: a refusal, an apology, a complaint that an image
+// or a file did not come, a request for more. A title is a phrase about the
+// request and does not start in the first person or with a plea.
+var describeAnswerOpeners = []string{
+	"i'm ", "i am ", "i can", "i don't", "i do not", "i'd ", "i would ", "i need ",
+	"sorry", "unfortunately", "as an ai",
+	"no image", "no picture", "no file", "no attachment", "there is no ", "there's no ", "there are no ",
+	"please provide", "please upload", "please attach", "please share", "please send",
+	"it seems", "it looks like",
+	"я не ", "к сожалению", "извините", "простите", "пожалуйста, ", "не вижу", "нет изображения",
+}
+
+// describeIsAnswerLine reports whether a line of a model reply answers the
+// message instead of naming it. Such a line is never a title: the chat falls
+// back to the user's own words rather than read "No image has been provided".
+func describeIsAnswerLine(line string) bool {
+	l := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
+	for _, opener := range describeAnswerOpeners {
+		if strings.HasPrefix(l, opener) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) registerFoxxyCodeRoutes() {
@@ -406,7 +432,7 @@ func (s *Server) foxxycodeSessionArtifactRevealPost(w http.ResponseWriter, r *ht
 		http.NotFound(w, r)
 		return
 	}
-	if err := platform.RevealFile(path); err != nil {
+	if err := s.revealFile(path); err != nil {
 		if errors.Is(err, platform.ErrRevealHeadless) || errors.Is(err, platform.ErrRevealUnsupported) {
 			writeArtifactError(w, http.StatusServiceUnavailable, "artifact reveal is unavailable on this server")
 			return
@@ -588,11 +614,25 @@ func (s *Server) foxxycodeDescribePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A text made only of settings commands configures the session and names
+	// nothing: the answer is empty, and the chat keeps whatever name it has.
+	text, ok := describePromptText(raw)
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"object": "foxxycode.describe",
+			"short":  "",
+			"tags":   jsonTagList(nil),
+		})
+		return
+	}
+
 	// Every text is asked about, however short. A first message of two words is
 	// exactly the one that needs the model: "git status" is a usable title and
 	// no filing at all, and the tags ride on this call - echoing the words back
 	// would leave the shortest conversations the only unlabelled ones.
-	words := strings.Fields(raw)
+	commands := s.describeInvokedCommands(r, text)
+	words := describeFallbackWords(text, commands)
 
 	provider, err := s.providerFactory(s.activeCfg())
 	if err != nil {
@@ -603,17 +643,8 @@ func (s *Server) foxxycodeDescribePost(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	resp, err := provider.Complete(ctx, []llm.Message{
-		{
-			Role: llm.RoleSystem,
-			Content: prompts.WithIdentity(
-				"You generate short descriptions for chat titles and command labels. " +
-					"Return exactly one short phrase (3 to 8 words) describing what the user's text is about. " +
-					"Match the user's language when possible. " +
-					"No quotes, no preamble, no headings, no numbering. " +
-					"Then, on a second line, write " + describeTagsPrefix + " followed by 1 to 3 comma separated topic labels " +
-					"for filing the conversation - one or two words each, lower case, in English. Output nothing else."),
-		},
-		{Role: llm.RoleUser, Content: raw},
+		{Role: llm.RoleSystem, Content: prompts.WithIdentity(describeSystemPrompt(commands))},
+		{Role: llm.RoleUser, Content: text},
 	}, nil)
 	if err != nil {
 		s.log.Error("describe llm", "error", err)
@@ -622,7 +653,7 @@ func (s *Server) foxxycodeDescribePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	phraseLines, tags := describeSplitTagsLine(resp.Content)
-	short := describePickPhraseFromLLM(phraseLines, words)
+	short := describePickPhraseFromLLM(describeDropCommandEchoes(phraseLines, commands), words)
 	if short == "" {
 		short = strings.Join(words[:min(3, len(words))], " ")
 	}
@@ -1092,6 +1123,7 @@ func (s *Server) foxxycodeSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	includeScheduler := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_scheduler")), "true")
 	includeSubagents := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_subagents")), "true")
+	includePrint := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("include_print")), "true")
 	archived, ok := session.ParseArchiveFilter(r.URL.Query().Get("archived"))
 	if !ok {
 		http.Error(w, `{"error":{"message":"archived must be \"exclude\", \"only\" or \"all\""}}`, http.StatusBadRequest)
@@ -1099,7 +1131,7 @@ func (s *Server) foxxycodeSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	origin, ok := session.ParseOriginFilter(r.URL.Query().Get("origin"))
 	if !ok {
-		http.Error(w, `{"error":{"message":"origin must be \"local\" or \"gateway\""}}`, http.StatusBadRequest)
+		http.Error(w, `{"error":{"message":"origin must be \"local\", \"gateway\" or \"print\""}}`, http.StatusBadRequest)
 		return
 	}
 	sortKey, ok := session.ParseSortKey(r.URL.Query().Get("sort"))
@@ -1118,6 +1150,13 @@ func (s *Server) foxxycodeSessionsList(w http.ResponseWriter, r *http.Request) {
 		Archived:             archived,
 		Tags:                 session.ParseTagList(r.URL.Query().Get("tags")),
 		Origin:               origin,
+		IncludePrintRuns:     includePrint,
+		// A conversation nobody wrote in stays out of History (issue #357),
+		// except while its first turn runs: that turn appends the prompt only
+		// once its MCP servers and its model's context window are in, and
+		// the chat is in History from its first send. Decided below, where
+		// the activity of a session is known.
+		IncludeEmpty: true,
 	}
 	rows, err := fs.ListSnapshotsWith(listOpts)
 	if err != nil {
@@ -1140,21 +1179,32 @@ func (s *Server) foxxycodeSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	// The rail badge is global to History, not to the page or any filter the
 	// reader currently has open. Active child sessions contribute even though
-	// History itself keeps their rows hidden, so the badge always recomputes
-	// from its own subagent-inclusive listing; the request's rows above stay
-	// whatever scope the caller asked for.
-	historyRows, err := fs.ListSnapshotsWith(session.ListOptions{IncludeSubagents: true})
-	if err != nil {
-		s.log.Error("foxxycode sessions active count", "error", err)
-		http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
-		return
+	// History itself keeps their rows hidden.
+	historyRows := rows
+	if !isNormalHistoryList(listOpts) || !listOpts.IncludeSubagents {
+		historyRows, err = fs.ListSnapshotsWith(session.ListOptions{IncludeSubagents: true, IncludeEmpty: true})
+		if err != nil {
+			s.log.Error("foxxycode sessions active count", "error", err)
+			http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)
+			return
+		}
+	}
+	turnActive := func(id string) bool {
+		return s.mgr.SessionTurnActiveInProcess(id) || session.TurnLockHeld(fs.SessionPath(id))
 	}
 	activeCount := 0
 	for _, row := range historyRows {
-		if s.mgr.SessionTurnActiveInProcess(row.SessionID) || session.TurnLockHeld(fs.SessionPath(row.SessionID)) {
+		if turnActive(row.SessionID) {
 			activeCount++
 		}
 	}
+	kept := rows[:0]
+	for _, row := range rows {
+		if !row.HoldsNoMessage() || turnActive(row.SessionID) {
+			kept = append(kept, row)
+		}
+	}
+	rows = kept
 	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 		rows, err = fs.FilterSnapshotListForSearch(rows, q)
 		if err != nil {
@@ -1314,6 +1364,19 @@ func (s *Server) foxxycodeSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// isNormalHistoryList reports whether opts are the unfiltered working History
+// scope used by active_count. Keeping it here makes the single-scan path
+// explicit without changing the badge semantics for filtered requests.
+func isNormalHistoryList(opts session.ListOptions) bool {
+	return strings.TrimSpace(opts.CWD) == "" &&
+		!opts.IncludeSchedulerRuns &&
+		!opts.IncludeSubagents &&
+		opts.Archived == session.ArchiveExclude &&
+		len(opts.Tags) == 0 &&
+		opts.Origin == session.OriginAny &&
+		!opts.IncludePrintRuns
 }
 
 // foxxycodeSessionTokenUsage reads the provider token totals a session accumulated.
@@ -2120,7 +2183,9 @@ func (s *Server) lowestPinRank() int {
 	if fs == nil {
 		return 0
 	}
-	rows, err := fs.ListSnapshotsWith(session.ListOptions{Archived: session.ArchiveAll})
+	// Every pin counts, a pinned print run's and a pinned conversation
+	// nobody wrote in included: a new pin goes above all of them.
+	rows, err := fs.ListSnapshotsWith(session.ListOptions{Archived: session.ArchiveAll, IncludeEmpty: true, IncludePrintRuns: true})
 	if err != nil {
 		s.log.Warn("read pin ranks", "error", err)
 		return 0
@@ -2296,12 +2361,17 @@ func (s *Server) foxxycodeSessionsBulkDelete(w http.ResponseWriter, r *http.Requ
 		// client happens to have loaded. Scheduler runs stay out of it, and
 		// subagent children go with the parent they belong to. "all" reaches
 		// into the archive as well: a scope that left sessions behind because
-		// they were put aside would not be the whole history.
+		// they were put aside would not be the whole history. The runs of
+		// one-shot print mode are part of it too: the table these scopes come
+		// from lists them, and emptying the archive must not leave an archived
+		// print run behind.
 		archived := session.ArchiveAll
 		if scope == "archived" {
 			archived = session.ArchiveOnly
 		}
-		rows, err := fs.ListSnapshotsWith(session.ListOptions{Archived: archived})
+		// A session nobody wrote in is out of the listing people read, and in
+		// the history this scope deletes all the same.
+		rows, err := fs.ListSnapshotsWith(session.ListOptions{Archived: archived, IncludeEmpty: true, IncludePrintRuns: true})
 		if err != nil {
 			s.log.Error("foxxycode sessions bulk delete list", "error", err)
 			http.Error(w, `{"error":{"message":"list failed"}}`, http.StatusInternalServerError)

@@ -4,7 +4,7 @@ The built-in tools the model can call, their arguments, permissions and the mode
 
 ## Permissions
 
-The Permission column uses the classes the gate in `internal/agent/react.go` applies under `tools.permission_mode` (`ask` by default, `accept_edits`, `bypass`; see [Security and trust](../operate/security.md#permission-modes-and-prompts)):
+The Permission column uses the classes the gate in `internal/agent/react.go` applies under the session's permission mode (`ask` until another is chosen, `accept_edits`, `bypass`; see [Security and trust](../operate/security.md#permission-modes-and-prompts)):
 
 - `none`: never prompts;
 - `write`: the file-write class - prompts under `ask` unless the path was granted in this session, auto-approved under `accept_edits` and `bypass`;
@@ -145,7 +145,7 @@ The session's plan document as a checklist, persisted in the bundle and shown as
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `foxxycode_todo_plan_read` | Read the checklist without changing it | none | none | agent, debug |
+| `foxxycode_todo_plan_read` | Read the checklist without changing it; with no checklist it answers with a note that none is active and names `foxxycode_todo_plan_replace`, never an empty result | none | none | agent, debug |
 | `foxxycode_todo_plan_replace` | Replace the whole checklist from Markdown | `markdown` | none | agent, debug |
 | `foxxycode_todo_plan_archive` | Finalise the checklist: incomplete items are marked completed and the plan is archived | none | none | agent, debug |
 | `foxxycode_todo_item_add` | Add one item, at the end or after an index | `content`, `status`, `after_index` | none | agent, debug |

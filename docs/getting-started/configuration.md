@@ -39,6 +39,8 @@ If no **`--config`** is given, the loader uses **`$FOXXYCODE_HOME/config.yaml`**
 
 When the primary file exists but is invalid (YAML parse or validation error), the loader automatically recovers from **`config.yaml.bak`** in the same directory (see **`internal/config/recovery.go`**). After every successful load the server writes **`config.yaml.bak`**. The HTTP **`PUT /foxxycode/config`** route (see **`docs/reference/http-api.md`**) also snapshots the current file to **`config.yaml.bak`** before overwriting, so a failed reload can be rolled back.
 
+The file holds provider keys and tokens, so FoxxyCode writes `config.yaml`, its backups and `mcp.json` readable by their owner only (mode `0600`), whatever mode the file had before. A file created by hand or by an older version keeps its mode until FoxxyCode saves it; `foxxycode -t` warns while other users of the machine can read it, and `chmod 600 ~/.foxxycode/config.yaml ~/.foxxycode/config.yaml.bak` closes it at once.
+
 The `foxxycode acp` subcommand also accepts **`--home`** (override `FOXXYCODE_HOME`), **`--sessions-dir`**, and **`--session-id`**. Optional **`sessions.dir`** in the YAML overrides the sessions root when **`--sessions-dir`** is not set (default **`$FOXXYCODE_HOME/sessions`**).
 
 ## Checking the file from the command line
@@ -390,21 +392,14 @@ rules:
 # ~/.foxxycode/mcp.json on the next start. See docs/features/mcp.md.
 
 # Tool configuration (Go: config.Tools, internal/config/tools.go)
-tools:
-  # Controls when the agent asks for user approval before running tools.
-  # ask          - always prompt for commands and file writes (default)
-  # accept_edits - auto-approve file writes; prompt for shell commands
-  # bypass       - never ask for permission (use only in trusted environments)
-  # Overridable per session (ACP session/set_config_option "permission_mode", /permissions,
-  # the web composer chip); the override lives in memory, a restart comes back to this value.
-  permission_mode: ask
-
-  # How long a permission prompt may wait for the operator before the tool
-  # call is cancelled instead (seconds; 0 by default = wait forever).
-  # permission_timeout_seconds: 0
-
-  # TCP dial timeout for SSH connections in seconds (default: 30).
-  # ssh_connect_timeout: 30
+# The permission mode (ask, accept_edits, bypass) is not configured here: a new
+# session starts in the mode chosen last on any surface (/permissions, the composer
+# chip, the permission dialog, --permission-mode, ACP session/set_config_option
+# "permission_mode"), kept in ${FOXXYCODE_HOME}/permission-mode.json; ask until one is
+# chosen. See docs/operate/security.md.
+# tools:
+#   # TCP dial timeout for SSH connections in seconds (default: 30).
+#   ssh_connect_timeout: 30
 
 # Subagents (Go: config.Subagents, internal/config/subagents.go). Child agents the model spawns with spawn_agent
 # from markdown definitions; each run is a background task with its own child session. See docs/features/subagents.md.
@@ -492,7 +487,7 @@ The built-in `ssh_run_command` tool lets the agent run commands on remote hosts 
 
 Both sources are active simultaneously — if the agent is available and has keys, files still act as a fallback if the agent declines.
 
-**Host key verification** — derived automatically from `tools.permission_mode`:
+**Host key verification** - derived automatically from the permission mode of the session that runs the call:
 - Any mode except `bypass` **(default)** — new hosts are added to `~/.ssh/known_hosts` automatically on first connect (TOFU); if a known host's key has changed, the old entry is replaced with the new one.
 - `bypass` — host key verification is disabled (suitable for ephemeral VMs or CI environments).
 

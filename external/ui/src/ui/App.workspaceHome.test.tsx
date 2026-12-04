@@ -42,6 +42,7 @@ vi.mock("./chat/ChatScreen", () => ({
     onSend: (text: string) => void;
     draft: string;
     workspaceError?: string;
+    startNotice?: string;
     onWorkspaceRefreshBranches?: () => Promise<{ status: string } | null>;
   }) => (
     <>
@@ -84,6 +85,7 @@ vi.mock("./chat/ChatScreen", () => ({
         pick branch
       </button>
       {props.workspaceError && <p role="alert">{props.workspaceError}</p>}
+      {props.startNotice && <p role="alert">{props.startNotice}</p>}
       <output data-testid="workspace-draft">{props.draft}</output>
       <button
         type="button"
@@ -514,4 +516,53 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
   expect(
     request.mock.calls.some(([url]) => String(url) === "/v1/responses"),
   ).toBe(false);
+});
+
+// The branch list stays pickable while its fetch runs. A branch picked then is
+// the newer choice: the context the fetch read may be from before the
+// checkout, and must not put the old branch back on the plate when it lands.
+test("a branch picked while the remotes are fetched stays the choice", async () => {
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
+  );
+  let releaseFetch: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    releaseFetch = resolve;
+  });
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.startsWith("/foxxycode/workspace/fetch")) {
+      // Read before the checkout, answered after it.
+      const answer = await passthrough(input, init);
+      await held;
+      return answer;
+    }
+    if (path === "/foxxycode/sessions/sess_active/workspace") {
+      headBranch = "feat/fresh";
+      return json({
+        path: ACTIVE_WORKSPACE,
+        name: "active",
+        is_git_repo: true,
+        is_worktree: false,
+        branch: "feat/fresh",
+      });
+    }
+    return passthrough(input, init);
+  });
+
+  fireEvent.click(screen.getByTestId("refresh-branches"));
+  await waitFor(() => expect(fetchCalls()).toHaveLength(1));
+  fireEvent.click(screen.getByTestId("pick-remote-branch"));
+  await waitFor(() =>
+    expect(state().getAttribute("data-branch")).toBe("feat/fresh"),
+  );
+  await act(async () => {
+    releaseFetch();
+  });
+  await waitFor(() => expect(document.body.dataset.refresh).toBeTruthy());
+  expect(state().getAttribute("data-branch")).toBe("feat/fresh");
+  fetchMock.mockImplementation(passthrough);
+  delete document.body.dataset.refresh;
 });

@@ -157,6 +157,8 @@ tools:
 title:
   enable: false
 """)
+# The permission mode is not configuration: new sessions start in the one in <home>/permission-mode.json.
+(home / "permission-mode.json").write_text(json.dumps({"permissionMode": "bypass"}))
 # The skill the first turn loads has to exist in the catalog for the call to
 # succeed; ${{CWD}}/.foxxycode/skills is one of the default roots.
 skill = work / ".foxxycode" / "skills" / "code-review"

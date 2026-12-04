@@ -146,6 +146,9 @@ func validateSubconfigs(cfg *Config) error {
 	if err := cfg.Autocomplete.Validate(cfg); err != nil {
 		return fmt.Errorf("autocomplete: %w", err)
 	}
+	if err := cfg.Decisions.Validate(); err != nil {
+		return fmt.Errorf("decisions: %w", err)
+	}
 	if err := cfg.Scheduler.Validate(cfg); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
 	}
@@ -228,6 +231,9 @@ func applyDefaults(cfg *Config) {
 
 	cfg.Autocomplete.Normalize()
 	cfg.Autocomplete.ApplyDefaults()
+
+	cfg.Decisions.Normalize()
+	cfg.Decisions.ApplyDefaults()
 
 	cfg.Scheduler.Normalize(p)
 	cfg.Scheduler.ApplyDefaults(p)

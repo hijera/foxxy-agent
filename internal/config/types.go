@@ -24,6 +24,7 @@ type Config struct {
 	Memory       MemoryConfig       `yaml:"memory"`
 	Compaction   CompactionConfig   `yaml:"compaction"`
 	Title        TitleConfig        `yaml:"title"`
+	Decisions    DecisionsConfig    `yaml:"decisions"`
 	HTTPServer   HTTPServerConfig   `yaml:"httpserver"`
 	Scheduler    SchedulerConfig    `yaml:"scheduler"`
 	Gateways     GatewayConfig      `yaml:"gateways"`

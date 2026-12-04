@@ -38,6 +38,10 @@ var errSessionNotFound = errors.New("session not found")
 
 var errInvalidSessionHeader = errors.New("invalid X-FoxxyCode-Session-ID")
 
+// errInvalidOriginHeader refuses an X-FoxxyCode-Session-Origin the server does not
+// record: only a print run's mark is accepted from a client.
+var errInvalidOriginHeader = errors.New(`invalid ` + session.OriginHeader + `: the only accepted value is "print"`)
+
 // Server serves OpenAI-compatible HTTP endpoints.
 type Server struct {
 	workspaceMediaKey string
@@ -47,9 +51,13 @@ type Server struct {
 	// logLevel backs the process logger's slog.LevelVar so PUT /foxxycode/config can
 	// flip verbosity at runtime (debug.enable forces debug level). Nil when the server
 	// was constructed by a caller that did not hand one in (tests).
-	logLevel             *slog.LevelVar
-	defaultCWD           string
-	mux                  *http.ServeMux
+	logLevel   *slog.LevelVar
+	defaultCWD string
+	mux        *http.ServeMux
+	// revealFile asks the host desktop to show a verified artifact path
+	// (platform.RevealFile). Tests replace it: the real one starts the
+	// desktop's opener, which outlives the test and its temporary folder.
+	revealFile           func(path string) error
 	providerFactory      func(*config.Config) (llm.Provider, error)
 	agentProviderFactory func(llm.ProviderInput) (llm.Provider, error)
 	// extraAuthTokens are bearer tokens supplied out-of-band via --auth-token / FOXXYCODE_HTTP_TOKEN.
@@ -205,6 +213,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		logLevel:             lv,
 		defaultCWD:           defaultCWD,
 		mux:                  http.NewServeMux(),
+		revealFile:           platform.RevealFile,
 		providerFactory:      defaultProviderFromAgentModel,
 		agentProviderFactory: llm.NewProvider,
 		makeLLMFromYAML:      defaultMakeLLMFromYAML,
@@ -658,6 +667,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":{"message":"invalid X-FoxxyCode-Session-ID"}}`, http.StatusBadRequest)
 			return
 		}
+		if errors.Is(err, errInvalidOriginHeader) {
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, errInvalidOriginHeader.Error()), http.StatusBadRequest)
+			return
+		}
 		http.Error(w, `{"error":{"message":"session unavailable"}}`, http.StatusInternalServerError)
 		return
 	}
@@ -934,26 +947,36 @@ func profileTurnContext(ctx context.Context, st *session.State, stream bool) (co
 }
 
 func (s *Server) resolveSession(ctx context.Context, r *http.Request) (st *session.State, id string, createdNew bool, err error) {
+	// The origin a client asks a session it creates to carry (a remote
+	// `foxxycode -p` marks its run "print"); recorded only when this request
+	// creates the bundle, never on a session that exists already.
+	origin, ok := session.ParseRequestedOrigin(r.Header.Get(session.OriginHeader))
+	if !ok {
+		return nil, "", false, errInvalidOriginHeader
+	}
 	sid := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID"))
 	if sid != "" {
 		if err := session.ValidateFolderSessionID(sid); err != nil {
 			return nil, "", false, errInvalidSessionHeader
 		}
-		st2, err := s.mgr.EnsureHTTPSession(ctx, sid, s.sessionDefaultCWD())
+		st2, err := s.mgr.EnsureHTTPSessionAs(ctx, sid, s.sessionDefaultCWD(), origin)
 		if err != nil {
 			return nil, "", false, err
 		}
 		return st2, sid, false, nil
 	}
-	res, err := s.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: s.sessionDefaultCWD()})
+	// A fresh id through the same path, not session/new: the origin travels
+	// as an argument rather than through the manager's one-shot fields, which
+	// concurrent requests would share.
+	newID, err := session.NewSessionID()
 	if err != nil {
 		return nil, "", false, err
 	}
-	st = s.mgr.SessionByID(res.SessionID)
-	if st == nil {
-		return nil, "", false, fmt.Errorf("internal session")
+	st, err = s.mgr.EnsureHTTPSessionAs(ctx, newID, s.sessionDefaultCWD(), origin)
+	if err != nil {
+		return nil, "", false, err
 	}
-	return st, res.SessionID, true, nil
+	return st, newID, true, nil
 }
 
 func openAIMessagesToLLM(messages []openAIMessage) ([]llm.Message, error) {
@@ -1243,6 +1266,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		if errors.Is(err, errInvalidSessionHeader) {
 			http.Error(w, `{"error":{"message":"invalid X-FoxxyCode-Session-ID"}}`, http.StatusBadRequest)
+			return
+		}
+		if errors.Is(err, errInvalidOriginHeader) {
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, errInvalidOriginHeader.Error()), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, `{"error":{"message":"session unavailable"}}`, http.StatusInternalServerError)
