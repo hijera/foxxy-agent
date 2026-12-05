@@ -72,3 +72,74 @@ test("a backtick in a backtick fence info string is not an opening fence", () =>
 
   expect(markdownFencePrefixes(items).size).toBe(0);
 });
+
+test("fence lines ending in CRLF open, continue and close", () => {
+  const items: TranscriptItem[] = [
+    {
+      id: "r1",
+      type: "thinking",
+      status: "completed",
+      content: "```js\r\nconst a = 1\r\n",
+    },
+    {
+      id: "a1",
+      type: "assistant_message",
+      content: "const b = 2\r\n```\r\n\r\nAfter.",
+    },
+  ];
+
+  const prefixes = markdownFencePrefixes(items);
+  expect(prefixes.get("a1")).toBe("```js\n");
+});
+
+test("a CRLF closing line ends the continuation", () => {
+  const items: TranscriptItem[] = [
+    {
+      id: "r1",
+      type: "thinking",
+      status: "completed",
+      content: "```js\nconst a = 1\n```\r\n",
+    },
+    { id: "a1", type: "assistant_message", content: "plain" },
+  ];
+
+  expect(markdownFencePrefixes(items).has("a1")).toBe(false);
+});
+
+test("a compaction resets an open fence", () => {
+  const items: TranscriptItem[] = [
+    {
+      id: "r1",
+      type: "thinking",
+      status: "completed",
+      content: "```js\nconst unclosed = true",
+    },
+    { id: "c1", type: "compaction", summary: "earlier turns folded" },
+    { id: "a1", type: "assistant_message", content: "fresh answer" },
+  ];
+
+  expect(markdownFencePrefixes(items).has("a1")).toBe(false);
+});
+
+test("late reasoning that continues a fence in an answer is read after it", () => {
+  // Production display order: the hoisted reasoning row stands above the
+  // bubble it continues, while its text follows that bubble's text.
+  const items: TranscriptItem[] = [
+    {
+      id: "r1",
+      type: "thinking",
+      status: "completed",
+      content: "const second = 2\n```\n\nDone.",
+      afterAssistantId: "a1",
+    },
+    {
+      id: "a1",
+      type: "assistant_message",
+      content: "```ts\nconst first = 1",
+    },
+  ];
+
+  const prefixes = markdownFencePrefixes(items);
+  expect(prefixes.has("a1")).toBe(false);
+  expect(prefixes.get("r1")).toBe("```ts\n");
+});

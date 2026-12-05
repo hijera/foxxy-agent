@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { markdownFencePrefixes } from "../markdown/fenceContinuation";
 import {
   applyToolCallRows,
   transcriptItemsFromMessages,
@@ -494,4 +495,86 @@ test("a notice later than every message of its turn still ends the turn", () => 
     "user:again",
     "answer:done",
   ]);
+});
+
+test("segments keep a fence that the answer opened for reasoning that follows it", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "```ts\nconst first = 1",
+      reasoning: "const second = 2\n```\n\nDone.",
+      segments: [
+        { kind: "content", text: "```ts\nconst first = 1" },
+        { kind: "reasoning", text: "const second = 2\n```\n\nDone." },
+      ],
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  // The hoisted reasoning row stands above the answer, as it does live.
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:const second = 2\n```\n\nDone.",
+    "answer:```ts\nconst first = 1",
+  ]);
+  const [thinking, answer] = [items[1]!, items[2]!];
+  if (thinking.type !== "thinking" || answer.type !== "assistant_message") {
+    throw new Error("unexpected rows");
+  }
+  expect(thinking.afterAssistantId).toBe(answer.id);
+
+  const prefixes = markdownFencePrefixes(items);
+  expect(prefixes.has(answer.id)).toBe(false);
+  expect(prefixes.get(thinking.id)).toBe("```ts\n");
+});
+
+test("a second reasoning run after answer text is its own row, read after the answer", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "answer text",
+      reasoning: "think onethink two",
+      segments: [
+        { kind: "reasoning", text: "think one" },
+        { kind: "content", text: "answer text" },
+        { kind: "reasoning", text: "think two" },
+      ],
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:think one",
+    "thinking:think two",
+    "answer:answer text",
+  ]);
+  const first = items[1]!;
+  const second = items[2]!;
+  const answer = items[3]!;
+  if (first.type !== "thinking" || second.type !== "thinking") {
+    throw new Error("unexpected rows");
+  }
+  expect(first.afterAssistantId).toBeUndefined();
+  expect(second.afterAssistantId).toBe(answer.id);
+});
+
+test("without segments the thinking row keeps its place and carries no mark", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "answer 1",
+      reasoning: "thought 1",
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:thought 1",
+    "answer:answer 1",
+  ]);
+  const thinking = items[1]!;
+  if (thinking.type !== "thinking") throw new Error("unexpected rows");
+  expect(thinking.afterAssistantId).toBeUndefined();
 });
