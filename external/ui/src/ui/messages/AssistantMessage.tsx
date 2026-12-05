@@ -15,6 +15,8 @@ import type { ToolArtifact } from "../chat/toolArtifacts";
 
 function AssistantMessageBase(props: {
   content: string;
+  /** Opening fence carried from an earlier reasoning or answer row. */
+  markdownPrefix?: string;
   /** The transcript row id, stamped on the row so the transcript window can
    *  find it on screen. */
   rowId?: string;
@@ -44,6 +46,9 @@ function AssistantMessageBase(props: {
         tokenizeAssistantArtifacts(props.content, props.artifacts),
       )
     : [{ type: "markdown" as const, text: props.content }];
+  const prefixTokenIndex = contentTokens.findIndex(
+    (token) => token.type === "markdown" && token.text,
+  );
   return (
     <div className="msg-assistant-stack" data-row-id={props.rowId}>
       <div className="msg msg-assistant">
@@ -61,7 +66,10 @@ function AssistantMessageBase(props: {
           ) : token.text ? (
             <Markdown
               key={index}
-              text={token.text}
+              text={
+                (index === prefixTokenIndex ? props.markdownPrefix || "" : "") +
+                token.text
+              }
               {...(props.streaming ? { streaming: true } : {})}
             />
           ) : null,

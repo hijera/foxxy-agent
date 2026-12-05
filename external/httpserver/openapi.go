@@ -4842,6 +4842,19 @@ func openAPISpec() map[string]interface{} {
 							"format":      "int64",
 							"description": "Wall-clock thinking span (ms). FoxxyCode persists this for UI restores.",
 						},
+						"segments": map[string]interface{}{
+							"type":        "array",
+							"readOnly":    true,
+							"description": "FoxxyCode transcript extension: the reasoning and content runs of an assistant message in the order the stream produced them (`kind` is `reasoning` or `content`). Concatenating the runs of one kind reproduces `reasoning` / `content`. Present only when that order is not the trivial one the flat fields already reconstruct - nothing, one run, or reasoning then content - so a client rebuilds the rows the way the model wrote them (a code fence opened in the answer and closed in the thinking channel, for example).",
+							"items": map[string]interface{}{
+								"type": "object",
+								"properties": map[string]interface{}{
+									"kind": map[string]interface{}{"type": "string", "enum": []interface{}{"reasoning", "content"}},
+									"text": map[string]string{"type": "string"},
+								},
+								"required": []string{"kind", "text"},
+							},
+						},
 						"model": map[string]interface{}{
 							"type":        "string",
 							"description": "YAML `models[].model` selector persisted on assistant replies (FoxxyCode extension).",

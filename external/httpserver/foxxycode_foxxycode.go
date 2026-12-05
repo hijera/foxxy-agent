@@ -1457,6 +1457,13 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
+		if len(m.Segments) > 0 {
+			segs := make([]map[string]interface{}, 0, len(m.Segments))
+			for _, s := range m.Segments {
+				segs = append(segs, map[string]interface{}{"kind": s.Kind, "text": s.Text})
+			}
+			item["segments"] = segs
+		}
 		if m.Role == llm.RoleTool && m.ToolCallID != "" {
 			item["tool_call_id"] = m.ToolCallID
 		}

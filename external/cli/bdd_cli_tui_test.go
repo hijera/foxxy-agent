@@ -967,12 +967,14 @@ func (s *cliTUIState) stubStreamsText(text string) error {
 	if s.printDone != nil {
 		// One-shot print mode has no screen; the output buffer is asserted
 		// by the dedicated step.
-		return s.waitTurnEnd(2 * time.Second)
+		return s.waitTurnEnd(10 * time.Second)
 	}
-	if err := s.waitScreen(text, 3*time.Second); err != nil {
+	// The same budget as the turn end: under a whole-suite run the screen
+	// wait is the one that used to fail first.
+	if err := s.waitScreen(text, 10*time.Second); err != nil {
 		return err
 	}
-	return s.waitTurnEnd(2 * time.Second)
+	return s.waitTurnEnd(10 * time.Second)
 }
 
 // screenShowsQueuedMessage asserts the queue widget above the input is showing
@@ -1806,10 +1808,17 @@ func (s *cliTUIState) fileAppearsInWorkspace(name string) error {
 // "@" list to open.
 func (s *cliTUIState) operatorTypesMention(text string) error {
 	s.typeText(s.withOutside(text))
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		open := false
-		if err := s.onLoop(2*time.Second, func() { open = s.app.editor.AutocompleteOpen() }); err != nil {
+		// Every probe runs on the console's UI loop under the budget that is
+		// left: a per-call timeout shorter than the deadline used to give up
+		// on a single slow frame and leave the rest of the budget unused.
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		if err := s.onLoop(remaining, func() { open = s.app.editor.AutocompleteOpen() }); err != nil {
 			return err
 		}
 		if open {
@@ -1821,7 +1830,7 @@ func (s *cliTUIState) operatorTypesMention(text string) error {
 }
 
 func (s *cliTUIState) mentionListOffers(label string) error {
-	return s.waitScreen(s.withOutside(label), 3*time.Second)
+	return s.waitScreen(s.withOutside(label), 10*time.Second)
 }
 
 func (s *cliTUIState) operatorTakesHighlightedMention() error {
