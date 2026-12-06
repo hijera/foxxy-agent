@@ -275,6 +275,9 @@ func (l *Library) Next(p *Page) *Page {
 	return l.pages[p.index+1]
 }
 
+// SourceTitle returns the original English title of the page.
+func (p *Page) SourceTitle() string { return p.sourceTitle }
+
 // SiteURL is the public address of a page in the language of its text.
 func (p *Page) SiteURL() string { return siteBase(p.Lang) + p.Slug + ".md" }
 

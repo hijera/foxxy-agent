@@ -424,3 +424,39 @@ func TestLocalizeLinksForTheTranslationFolder(t *testing.T) {
 		t.Fatalf("not idempotent:\n%s", again)
 	}
 }
+
+func TestTranslationIgnoresLocalScratch(t *testing.T) {
+	root := translatedTree(t)
+	if err := initGitRepo(root); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ".git/info/exclude", "docs/ru/notes.md\n")
+	write(t, root, "docs/ru/notes.md", "# Local scratch\n")
+	if problems := checkRussian(t, root); len(problems) != 0 {
+		t.Fatalf("ignored translation scratch reported: %v", problems)
+	}
+}
+
+func TestTranslationRejectsDuplicatedHeadingForDifferentSections(t *testing.T) {
+	source := "# Page\n\n## Install\n\n## Upgrade\n"
+	translation := "# Страница\n\n## Установка\n\n## Установка\n"
+	wantProblem(t, checkHeadings("docs/ru/page.md", "docs/page.md", translation, source), "docs/ru/page.md", "translate different headings")
+}
+
+func TestCheckLinksUsesGeneratedPagesAndAnchors(t *testing.T) {
+	const page = "docs/ru/g/start.md"
+	files := map[string]string{
+		page:                "[Следом](next.md#далее)\n\n[На странице](#установка)\n\n## Установка\n",
+		"docs/ru/g/next.md": "## Далее\n",
+	}
+	read := func(rel string) (string, error) {
+		return files[rel], nil
+	}
+	exists := func(rel string) bool {
+		_, ok := files[rel]
+		return ok
+	}
+	if problems := checkLinks([]string{page}, read, exists); len(problems) != 0 {
+		t.Fatalf("generated links rejected: %v", problems)
+	}
+}

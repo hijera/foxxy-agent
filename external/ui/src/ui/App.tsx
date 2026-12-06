@@ -8001,7 +8001,7 @@ export function App() {
         return;
       }
       void fetchDocsPage(arg, locale).then((res) => {
-        if (res.ok && docsCommandOpensPage(arg, res.data.title)) {
+        if (res.ok && docsCommandOpensPage(arg, res.data.title, res.data.source_title)) {
           setDocsSearchSeed(null);
           openDocsAt(res.data.slug, res.data.anchor || null);
           return;

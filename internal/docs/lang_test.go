@@ -17,11 +17,18 @@ func TestRussianBuiltInDocsSharedAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for ref, want := range map[string]string{
-		"reference/config#autocomplete-1": "autocomplete",
-		"reference/config#vcssvn":         "vcs.svn",
-		"reference/config#debug-1":        "debug",
-		"reference/tools#browser":         "Браузер",
-		"reference/tools#subversion":      "Subversion",
+		"reference/config#autocomplete-1":                            "autocomplete",
+		"reference/config#vcssvn":                                    "vcs.svn",
+		"reference/config#debug-1":                                   "debug",
+		"reference/tools#browser":                                    "Браузер",
+		"reference/tools#subversion":                                 "Subversion",
+		"getting-started/configuration#full-configuration-schema":    "Полная схема конфигурации",
+		"getting-started/configuration#devin":                        "devin",
+		"features/message-queue#in-the-console":                      "В консоли",
+		"features/mcp#streamable-http-supported":                     "Streamable HTTP (поддерживается)",
+		"features/compaction#result-eviction":                        "Вытеснение результатов",
+		"reference/http-api#workspace-files-and-edits":               "Файлы рабочей папки и правки",
+		"contributing/architecture#prompt-templates-internalprompts": "Шаблоны промптов (internal/prompts)",
 	} {
 		page, anchor, err := lib.Resolve(ref)
 		if err != nil {

@@ -5248,12 +5248,13 @@ func openAPISpec() map[string]interface{} {
 				"FoxxyCodeDocsPage": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"object":  map[string]string{"type": "string", "example": "foxxycode.docs_page"},
-						"version": map[string]string{"type": "string"},
-						"lang":    map[string]string{"type": "string", "description": "The language of the page's text: the one asked for, or en for a page its translation lacks."},
-						"slug":    map[string]string{"type": "string"},
-						"title":   map[string]string{"type": "string"},
-						"summary": map[string]string{"type": "string"},
+						"object":       map[string]string{"type": "string", "example": "foxxycode.docs_page"},
+						"version":      map[string]string{"type": "string"},
+						"lang":         map[string]string{"type": "string", "description": "The language of the page's text: the one asked for, or en for a page its translation lacks."},
+						"source_title": map[string]string{"type": "string", "description": "The original English title, also accepted as a page reference."},
+						"slug":         map[string]string{"type": "string"},
+						"title":        map[string]string{"type": "string"},
+						"summary":      map[string]string{"type": "string"},
 						"group": map[string]interface{}{
 							"type": "object",
 							"properties": map[string]interface{}{
@@ -5279,7 +5280,7 @@ func openAPISpec() map[string]interface{} {
 						"next": map[string]interface{}{"$ref": "#/components/schemas/FoxxyCodeDocsPageRef", "nullable": true},
 						"url":  map[string]string{"type": "string", "description": "The public address of the page in its language, https://hijera.github.io/foxxy-agent/<slug>.md or https://hijera.github.io/foxxy-agent/ru/<slug>.md."},
 					},
-					"required": []string{"object", "version", "lang", "slug", "title", "markdown", "headings", "url"},
+					"required": []string{"object", "version", "lang", "slug", "title", "source_title", "markdown", "headings", "url"},
 				},
 				"FoxxyCodeDocsSearch": map[string]interface{}{
 					"type": "object",

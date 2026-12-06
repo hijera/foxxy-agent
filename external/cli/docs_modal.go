@@ -440,7 +440,7 @@ func (a *App) openDocsOverlay(arg string) {
 	m.OnClose = a.closeModal
 	arg = strings.TrimSpace(arg)
 	if arg != "" {
-		if page, anchor, err := lib.Resolve(arg); err == nil && (strings.ContainsAny(arg, "/#:") || strings.EqualFold(arg, page.Title)) {
+		if page, anchor, err := lib.Resolve(arg); err == nil && (strings.ContainsAny(arg, "/#:") || strings.EqualFold(arg, page.Title) || strings.EqualFold(arg, page.SourceTitle())) {
 			m.OpenPage(page, anchor)
 		} else {
 			m.SetQuery(arg)

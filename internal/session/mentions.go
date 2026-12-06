@@ -878,6 +878,12 @@ func withoutMentions(text string) string {
 	return words.String()
 }
 
+// DocumentationLangForText selects the turn's documentation language from
+// the surface locale and the user's own text, before adding reply context.
+func DocumentationLangForText(surfaceLang, text string) string {
+	return turnDocumentationLang(surfaceLang, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}})
+}
+
 // turnDocumentationLang uses the surface's language when supported and
 // otherwise infers it from the prompt's words, leaving mentions out.
 func turnDocumentationLang(surfaceLang string, blocks []acp.ContentBlock) string {

@@ -216,6 +216,10 @@ providers:
 
 Описание полей - [`agent`](../reference/config.md#agent), [`providers`](../reference/config.md#providers).
 
+## Ход за прокси зависает на сообщении о недоступности провайдера
+
+Если прокси потерял туннель HTTP/2, сохранив открытое соединение, повторные запросы могли использовать тот же туннель. FoxxyCode проверяет соединение после 15 секунд без данных и закрывает его, если ещё за 15 секунд не получает ответ на проверку. Ожидающий запрос повторяется на новом соединении.
+
 ## Ход не отвечает или заканчивается `stream stalled`
 
 **Симптом.** Модель начинает отвечать, и текст обрывается на полуслове; через некоторое время ход заканчивается сообщением `LLM error: provider "<name>" (<address>): ... stream stalled: no data from the model for 5m0s`, а успевший прийти текст остаётся в транскрипте. Или разовый запуск (`foxxycode -p`) долго висит вообще без вывода, а когда его убивают, лог сессии сообщает `generation was interrupted before producing a response (the model had been silent for 25m0s)`.
@@ -346,35 +350,6 @@ file ./foxxycode-from-image   # ARM aarch64 on an arm64 host
 - **Обновления из скриптов.** `foxxycode update -y --no-restart` устанавливает обновление, не запуская FoxxyCode заново, для шага CI, где нет консоли;
 - **Правка `config.yaml`.** Окончания строк Windows и метка порядка байтов, которую пишет Блокнот, при чтении отбрасываются, а сохранение возвращает файлу его окончания строк, поэтому файл безопасно править в любом редакторе Windows. Исключение составляет кодировка. Файл, сохранённый как **Unicode** (UTF-16), а не **UTF-8**, отвергается с прямым указанием причины - `the file is UTF-16 LE text, not UTF-8` - и его нужно пересохранить. В диалоге "Сохранить как" Блокнота кодировка выбирается рядом с кнопкой "Сохранить"; большинство других редакторов называют нужную "UTF-8 without BOM";
 - **Редакторы.** Настраивайте ACP-клиенты с абсолютным путём к `foxxycode.exe` (см. первый раздел).
-
-## Сбор диагностики
-
-Прежде чем просить помощи, соберите то, что нужно читателю, чтобы воспроизвести вашу установку, без секретов.
-
-```bash
-foxxycode -v                          # the version (dev when the build embedded none)
-foxxycode -t                          # the config report; api_key and token values are never echoed
-foxxycode --dry-run --test-config     # every probe, the ones that passed included
-foxxycode providers list              # providers and the credential source each one uses
-foxxycode mcp list                    # MCP servers, scope and trust state
-foxxycode hooks list                  # hook files and their trust state
-foxxycode agents list                 # subagent definitions and their trust state
-foxxycode serve status                # the daemon: pid, config, log and worker
-```
-
-Логи у всех долгоживущих команд настраиваются одинаково. `--log-level` принимает просто уровень (`debug`, `info`, `warn`, `error`) или спецификацию, которая поднимает уровень одного компонента, например `info,gateway.telegram=debug`; `foxxycode acp` и `foxxycode serve` принимают ещё `--log-output stdout|stderr|file|both`, `--log-file` и `--log-format text|json`. Консоль никогда не пишет лог в терминал, её записи идут в `<home>/logs/cli.log` (`--log-file` меняет место). Демон дописывает лог в `~/.foxxycode/logs/serve.log`. Чтобы воспроизвести проблему через протокол, запустите агент так.
-
-```bash
-foxxycode acp --log-level debug
-```
-
-Те же настройки можно сохранить в разделе `logger` файла `config.yaml` (`level`, `levels`, `outputs`, `file`, `format`). Справка - [Конфигурация](configuration.md), [`logger`](../reference/config.md#logger).
-
-
-
-
-
-
 
 ## Сбор диагностики
 

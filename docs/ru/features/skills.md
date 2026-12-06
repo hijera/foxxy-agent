@@ -147,52 +147,13 @@ foxxycode skills add <src>  |  sync  |  remove <name>      # add a source, sync 
 HTTP-маршруты всех трёх перечислены под **`/foxxycode/skills*`** в [http-api.md](https://agents.md).
 
 
-### skills.sh - реестр сообщества
+### Версии и обновления
 
-Открытая экосистема скилов для агентов живёт на **[https://skills.sh](../reference/http-api.md)**. Скилы там - обычные репозитории GitHub с файлом `SKILL.md`, совместимые со всеми агентами, которые поддерживают этот формат (Cursor, Codex, Claude Code, FoxxyCode и другие).
+Манифест `marketplace.json` может задавать версию плагина, а заголовок `SKILL.md` - версию скила. Установленная версия записывается в `${FOXXYCODE_HOME}/skills/.remote.json`. Синхронизация устанавливает версию, которую источник публикует в этот момент. `GET /foxxycode/skills/updates` проверяет обновления без установки.
 
-Ставятся они через **`npx skills`** (нужен Node.js).
+### Как разрешается источник
 
-```bash
-# Search the registry
-npx skills find [query]
-
-# Install a skill globally into ~/.agents/skills/
-npx skills add <owner/repo@skill>
-
-# Update all installed skills
-npx skills update
-
-# Check for updates
-npx skills check
-```
-
-Глобальные скилы попадают в **`~/.agents/skills/`**, и их видит любой агент, который читает эту папку.
-
-### skillsbd - реестр, который ведут для FoxxyCode
-
-**[https://neuraldeep.ru/skills](https://agents.md)** - реестр **skillsbd**, который отбирают специально для FoxxyCode. Установите его CLI.
-
-```bash
-npm install -g skillsbd
-```
-
-Основные команды.
-
-```bash
-# Search the registry
-npx skillsbd search [query]
-
-# Install a skill
-npx skillsbd install <name>
-
-# List installed skills
-npx skillsbd list
-```
-
-Скилы из skillsbd по умолчанию тоже ставятся в **`~/.agents/skills/`**, поэтому FoxxyCode подхватывает их автоматически через `skills.dirs` по умолчанию.
-
-Просматривать и ставить скилы можно и в веб-интерфейсе FoxxyCode - в поиске для установки блока **Установленные скилы** в разделе **Настройки → Навыки**.
+Ссылка `owner/repo` или Git URL клонируется во временный каталог, а API URL загружается как JSON. Внешние источники из манифеста клонируются отдельно, относительные читаются внутри репозитория маркетплейса. Если манифеста нет, FoxxyCode ищет `SKILL.md` в репозитории. Найденный каталог копируется вместе со скриптами, справкой и примерами. Прежняя версия заменяется после успешного копирования.
 
 ## Маркетплейсы и источники
 
@@ -321,7 +282,7 @@ description: ...
 1. Сокращения `owner/repo` и git URL клонируются без истории (shallow clone) и обновляются. FoxxyCode использует Git CLI, если он есть, а иначе встроенный бэкенд go-git; URL API скачивается как JSON;
 2. Если репозиторий (или ответ API) - **маркетплейс** стандарта agents (`.agents/plugins/marketplace.json` или `.claude-plugin/marketplace.json`), разрешается каждый плагин из его списка:
    - **внешний** источник (`{"source":"github","repo":"owner/repo"}` / `{"source":"url","url":"…","ref":"…"}`) клонируется;
-   - источник-**архив** (`{"source":"archive","url":"https://…/plugin.zip","sha256":"…"}`) скачивается и распаковывается без git (см. [ниже](#skillssh---реестр-сообщества-1));
+   - источник-**архив** (`{"source":"archive","url":"https://…/plugin.zip","sha256":"…"}`) скачивается и распаковывается без git (см. [ниже](#плагины-опубликованные-zip-архивами));
    - **относительный** источник (`"./plugins/foo"`) читается изнутри репозитория маркетплейса;
 3. Если **манифеста нет**, репозиторий напрямую просматривается в поисках `SKILL.md`;
 4. Каждая найденная папка скила (корневой `SKILL.md`, `skills/<name>/`, `.claude/skills/<name>/` или `plugins/<p>/skills/<s>/`) копируется вместе с соседними `scripts/`, `references/`, `examples/` в `${FOXXYCODE_HOME}/skills/<name>/`, где её подхватывает обычный загрузчик.

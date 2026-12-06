@@ -23,6 +23,7 @@ export type DocsPage = {
   version: string;
   slug: string;
   title: string;
+  source_title?: string;
   summary: string;
   group: { id: string; title: string };
   anchor: string;
@@ -49,7 +50,10 @@ export type DocsResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
-async function getJSON<T>(path: string, signal?: AbortSignal): Promise<DocsResult<T>> {
+async function getJSON<T>(
+  path: string,
+  signal?: AbortSignal,
+): Promise<DocsResult<T>> {
   const init: RequestInit = { headers: { Accept: "application/json" } };
   if (signal) {
     init.signal = signal;

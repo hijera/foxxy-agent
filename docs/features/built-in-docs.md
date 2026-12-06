@@ -34,7 +34,7 @@ The documentation is written in English and translated into Russian: every page 
 | The agent's tools | the `lang` the call names, else the language of the turn: the surface's, else the language the person wrote the prompt in |
 | `@foxxycode:` in a prompt | the language of the surface the turn came from, else the language you wrote the prompt in |
 
-A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt, and a prompt in neither reads English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://foxxycode.dev/ru/docs/<page>`.
+A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt, and a prompt in neither reads English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<page>.md`.
 
 ## Search
 

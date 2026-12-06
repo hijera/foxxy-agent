@@ -354,12 +354,16 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 	}
 
 	// Nothing but translations and the translation's own files.
+	ignored := gitIgnored(root, dir)
 	_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
+		if ignored.has(rel) {
+			return nil
+		}
 		switch {
 		case siteOnlyFiles[rel]:
 		case translationMeta(lang)[rel]:
@@ -429,6 +433,7 @@ func checkHeadings(rel, source, text, en string) []Problem {
 	}
 	var problems []Problem
 	sharedAt := map[string]int{}
+	localTitles := map[string]int{}
 	for i, h := range shared {
 		sharedAt[h.Anchor] = i
 	}
@@ -436,6 +441,12 @@ func checkHeadings(rel, source, text, en string) []Problem {
 		if local[i].Level != shared[i].Level {
 			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q) is level %d, level %d in %s", i+1, local[i].Text, local[i].Level, shared[i].Level, source)})
 			break
+		}
+		title := strings.ToLower(local[i].Text)
+		if j, ok := localTitles[title]; ok && !strings.EqualFold(shared[i].Text, shared[j].Text) {
+			problems = append(problems, Problem{rel, fmt.Sprintf("headings %d and %d both say %q but translate different headings in %s", j+1, i+1, local[i].Text, source)})
+		} else if !ok {
+			localTitles[title] = i
 		}
 		if source == ConfigRefFile && configHeadingKey(shared[i].Text) != "" &&
 			configHeadingKey(local[i].Text) != configHeadingKey(shared[i].Text) {

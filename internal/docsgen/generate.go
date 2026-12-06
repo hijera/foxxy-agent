@@ -228,7 +228,7 @@ func Generate(o Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	res.Problems = append(res.Problems, CheckLinks(o.Root, linkFiles)...)
+	res.Problems = append(res.Problems, checkLinks(linkFiles, read, existsNow)...)
 	return res, nil
 }
 

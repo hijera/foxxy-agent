@@ -81,7 +81,7 @@ func TestCodeFencesAndAssetSizesWithCRLF(t *testing.T) {
 			if problems := CheckLinks(root, []string{"docs/page.md"}); len(problems) != 0 {
 				t.Fatalf("fenced example treated as a link: %v", problems)
 			}
-			if headingAnchors(filepath.Join(root, "docs/page.md"))["fake"] {
+			if anchorsInMarkdown(body)["fake"] {
 				t.Fatal("fenced heading became a page anchor")
 			}
 			svg := "<svg>\n</svg>\n"
