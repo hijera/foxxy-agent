@@ -1,5 +1,5 @@
-# Run the full test matrix (one job per tag combination), the race detector and
-# golangci-lint on pull requests.
+# Run the full test matrix (one job per tag combination), the Telegram stand
+# against tgfake, the race detector and golangci-lint on pull requests.
 
 name: Tests on PR
 
@@ -151,6 +151,10 @@ jobs:
             sleep 15
           done
 
+      - name: Verify Chrome for chromedp
+        if: contains(matrix.tags, 'browser')
+        run: bash scripts/ci-check-chrome.sh
+
       - name: Run tests
         run: go test -tags=${{ matrix.tags }} ./...
 
@@ -240,18 +244,83 @@ jobs:
         if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:queue
 
-      # The gateway suite runs the bot against the fake Bot API in-process. In
-      # the combination that is the gateway alone, the real binary is started
-      # against cmd/tgfake on a port and has to answer a message, so the
-      # offline stand of docs/surfaces/gateway.md is proven on every pull
-      # request without a Telegram token or a model.
+      # The views of a chat through the same kind of stand, the node asking for
+      # a token of its own: the header's views menu, the edits and the
+      # background tasks in the dock without a tab strip, and the Files window -
+      # its tree, its tabs, a search over the whole workspace, every tier of the
+      # grid in English and in Russian, and a sound playing through the relay
+      # from its signed address alone.
+      - name: Drive the views of a chat through a swarm relay
+        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:files
+
+      # The composer's height, its expanded state, the Quote button and where a
+      # conversation opens (issue #342), through the stand the script itself
+      # raises: two seeded sessions, a desktop with a mouse and phones held
+      # both ways.
+      - name: Drive the composer height and the quote button in a browser
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:long-prompts
+
+      # The unsaved-changes state of Settings (issue #485): the highlighted
+      # Save and the line before the buttons fit the footer and take a tap,
+      # from a 320px phone held both ways to a 1280px desktop, in English and
+      # Russian, through the same kind of stand.
+      - name: Drive the settings save state in a browser
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-unsaved
+
+  # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),
+  # the fake Telegram Bot API and scripted model this repository tests its
+  # bot with. The gateway suite above runs tgfake in-process at the version
+  # go.mod pins; here the release binary of that same version, installed by
+  # tgfake's own action, stands in for Telegram and for the model while the
+  # real foxxycode serve answers a message, comes back to a session with /resume
+  # and is woken by a background task - the offline stand of
+  # docs/surfaces/gateway.md, proven without a token or a key. A bump of
+  # tgfake changes go.mod and the action ref below together; the first step
+  # fails when they drift. Guide: docs/contributing/tgfake.md.
+  telegram-stand:
+    name: Telegram stand (tgfake)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Read the tgfake version go.mod pins
+        id: pin
+        run: |
+          version="$(go list -m -f '{{.Version}}' github.com/EvilFreelancer/tgfake)"
+          grep -q "uses: EvilFreelancer/tgfake@${version}\$" .github/workflows/tests-on-pr.yaml || {
+            echo "go.mod pins tgfake ${version}, the action below is used at another ref" >&2
+            exit 1
+          }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Install tgfake
+        id: tgfake
+        uses: EvilFreelancer/tgfake@v1.0.0
+        with:
+          version: ${{ steps.pin.outputs.version }}
+
       - name: Build the gateway
-        if: matrix.tags == 'gateway'
         run: make build TAGS=gateway
 
-      - name: Run the bot against the offline Telegram stand
-        if: matrix.tags == 'gateway'
-        run: FOXXYCODE_BIN="$PWD/build/foxxycode" examples/gateway/tg_e2e_offline.sh
+      # The script builds tgfake from source when FOXXYCODE_TGFAKE_BIN is empty,
+      # which would prove nothing about the release binary.
+      - name: Run the bot against tgfake
+        env:
+          FOXXYCODE_TGFAKE_BIN: ${{ steps.tgfake.outputs.path }}
+        run: |
+          test -x "$FOXXYCODE_TGFAKE_BIN" || { echo "the action gave no tgfake binary" >&2; exit 1; }
+          FOXXYCODE_BIN="$PWD/build/foxxycode" examples/gateway/tg_e2e_offline.sh
 
   # The suite above runs on Linux, so nothing behind //go:build windows is ever
   # compiled by it. This job type-checks that half across every tag combination
@@ -387,7 +456,7 @@ jobs:
 
       # These tests cover file handles, CRLF and Windows path expectations.
       - name: Run file and path tests
-        run: go test ./cmd/foxxycode/... ./internal/config/... ./internal/dryrun/... ./internal/swarm/...
+        run: go test ./cmd/foxxycode/... ./internal/config/... ./internal/dryrun/... ./internal/swarm/... ./internal/textenc/... ./internal/gitws/...
 
   # Nothing gated formatting before: `gofmt -l` is unusable on a Windows checkout
   # (core.autocrlf=true rewrites .go files to CRLF, which gofmt reports as
@@ -458,6 +527,9 @@ jobs:
             echo "go mod download failed (attempt $attempt of 3); retrying in 15s"
             sleep 15
           done
+
+      - name: Verify Chrome for chromedp
+        run: bash scripts/ci-check-chrome.sh
 
       - name: Run tests under the race detector
         env:
@@ -581,6 +653,41 @@ jobs:
       # published tag; parsing does not, and the placeholders sit inside strings.
       - name: Parse the Homebrew templates
         run: ruby -c packaging/homebrew/foxxycode.rb.tmpl && ruby -c packaging/homebrew/foxxycode-formula.rb.tmpl
+
+  # The image is built only on a release tag, for linux/amd64 and linux/arm64 in
+  # one push, and nothing started the arm64 variant before users did: it carried
+  # an x86-64 binary for months (issue #482). This job builds both variants the
+  # way the release does and reads the ELF header of each binary, and it catches
+  # a Dockerfile that stopped building at all. The build stages run natively and
+  # cross-compile, so the runner needs no emulation for the arm64 variant.
+  #
+  # It runs on every pull request rather than behind a path filter, because the
+  # image can stop building from a change outside the Dockerfile - a new module
+  # in go.mod, an import in the SPA that external/ui/package.json does not carry,
+  # a picture the docs embed. The layers are cached instead
+  # (scripts/check-image.sh --gha-cache, one scope per platform), so a pull
+  # request that touches none of them rebuilds from cache.
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    # A cold cache makes this a full build of the image for two platforms,
+    # which is minutes; a warm one rebuilds nothing. The bound stands against
+    # a buildx that hangs on a daemon that never answers, which would else
+    # hold the runner for the default six hours.
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The docker driver of a plain install cannot export to the Actions cache;
+      # the container driver this creates can, and it still builds on the build
+      # platform, so the arm64 variant needs no emulation.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the image for every platform the release pushes, check each binary
+        run: scripts/check-image.sh --version "pr-$GITHUB_SHA" --gha-cache
 
   # The documentation follows the code: docs/nav.yaml, the config schema and the
   # --help screens drive the generated pages, every relative link and anchor must

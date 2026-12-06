@@ -15,6 +15,8 @@ import type { ToolArtifact } from "../chat/toolArtifacts";
 
 function AssistantMessageBase(props: {
   content: string;
+  /** Opening fence carried from an earlier reasoning or answer row. */
+  markdownPrefix?: string;
   /** The transcript row id, stamped on the row so the transcript window can
    *  find it on screen. */
   rowId?: string;
@@ -44,13 +46,33 @@ function AssistantMessageBase(props: {
         tokenizeAssistantArtifacts(props.content, props.artifacts),
       )
     : [{ type: "markdown" as const, text: props.content }];
+  const prefixTokenIndex = contentTokens.findIndex(
+    (token) => token.type === "markdown" && token.text,
+  );
   return (
     <div className="msg-assistant-stack" data-row-id={props.rowId}>
       <div className="msg msg-assistant">
         {contentTokens.map((token, index) =>
           token.type === "artifacts" ? (
-            <ToolArtifactCards key={`${token.artifacts.map((artifact) => artifact.id).join("-")}-${index}`} artifacts={token.artifacts} inline {...(props.onMentionArtifact ? { onMention: props.onMentionArtifact } : {})} />
-          ) : token.text ? <Markdown key={index} text={token.text} {...(props.streaming ? { streaming: true } : {})} /> : null,
+            <ToolArtifactCards
+              key={`${token.artifacts.map((artifact) => artifact.id).join("-")}-${index}`}
+              artifacts={token.artifacts}
+              inline
+              beforeFoot={showFoot && index === contentTokens.length - 1}
+              {...(props.onMentionArtifact
+                ? { onMention: props.onMentionArtifact }
+                : {})}
+            />
+          ) : token.text ? (
+            <Markdown
+              key={index}
+              text={
+                (index === prefixTokenIndex ? props.markdownPrefix || "" : "") +
+                token.text
+              }
+              {...(props.streaming ? { streaming: true } : {})}
+            />
+          ) : null,
         )}
         {showFoot ? (
           <div className="msg-assistant-foot">

@@ -76,11 +76,12 @@ class RebrandTests(GitRepoCase):
     def test_allowlisted_paths_keep_naming_the_upstream(self):
         self.write(".claude/rules/upstream-divergences.md", "Keep the coddy spelling here only.\n")
         self.write("UPSTREAM_SYNC.md", "Sync through coddy 1.2.27.\n")
+        self.write("upstream-state.yaml", "upstream: https://github.com/coddy-project/coddy-agent\n")
         self.write("README.md", "Based on [coddy-agent](https://github.com/coddy-project/coddy-agent).\n")
         self.write("editors/intellij/CHANGELOG.md", "Подготовка интерфейса к обновлениям Coddy.\n")
         self.write("docs/getting-started/foxxycode-and-coddy.md", "What FoxxyCode adds over coddy-agent.\n")
         self.commit("documents")
         report = self.report("--all")
         self.assertEqual(report["findings"], [])
-        # The baseline registry plus the five documents written above.
-        self.assertEqual(report["skipped_allowlisted"], 6)
+        # The baseline registry plus the six documents written above.
+        self.assertEqual(report["skipped_allowlisted"], 7)

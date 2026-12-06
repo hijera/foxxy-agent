@@ -1,4 +1,4 @@
-import type { CSSProperties, Dispatch, SetStateAction, ReactNode } from "react";
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import { HeroFooter } from "./HeroFooter";
 import {
   useCallback,
@@ -12,9 +12,12 @@ import {
 import type { HeroAccentVerb } from "./heroTitleWords";
 import type { PermissionResolvedState } from "./permissionTypes";
 import type { TurnOverride } from "./sessionSettings";
+import type { SessionGoal } from "./goal";
+import type { GoalActions } from "./GoalPopover";
 import type { QuestionResolvedState } from "./questionTypes";
 import type { TokenUsage, TranscriptItem } from "./types";
 import { UsageBanner } from "./UsageBanner";
+import { usageBannerKey } from "./providerUsage";
 import type { ProviderUsage } from "./providerUsage";
 import { ChatHeader } from "./ChatHeader";
 import { SessionExportMenu, type ExportFormat } from "./SessionExportMenu";
@@ -26,6 +29,15 @@ import type { QueuedMessage, QueueMode } from "./Composer";
 import type { MessageListProps } from "../messages/MessageList";
 import type { BackgroundTask } from "../tasks/types";
 import { countRunningTasks, isAwaitingPermission } from "../tasks/taskStatus";
+import { finishedToolCalls } from "../changes/toolActivity";
+import { useWorkingCopy } from "../changes/workingCopy";
+import { useEditsPresentation } from "../changes/editsPresentation";
+import { editorEmbedId } from "../embedShell";
+import {
+  SessionChangesCard,
+  useChangesCard,
+} from "../changes/SessionChangesCard";
+import { WorkspaceBar } from "./WorkspaceBar";
 import type { TurnProgress } from "./turnProgress";
 import { useT } from "../i18n/I18nProvider";
 import { ArchivedSessionNotice } from "./ArchivedSessionNotice";
@@ -33,7 +45,13 @@ import {
   subscribeShellStack,
   snapshotShellStack,
   serverSnapshotShellStack,
+  subscribeTouchOnly,
+  snapshotTouchOnly,
+  serverSnapshotTouchOnly,
 } from "../shellBreakpoint";
+import { ComposerExpandButton } from "./ComposerExpandButton";
+import { appendQuoteToDraft, quoteMarkdown } from "./quoteDraft";
+import { TranscriptQuoteButton } from "./TranscriptQuoteButton";
 import { transcriptItemsAffectAutoScroll } from "./transcriptAutoScroll";
 import {
   documentScrollBottom,
@@ -47,7 +65,11 @@ import {
 } from "./transcriptScrollPosition";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useTranscriptResizeAnchor } from "./useTranscriptResizeAnchor";
+import { openWorkspaceFile } from "../files/fileBus";
 import { TranscriptList, type TranscriptListHandle } from "./TranscriptList";
+
+/** The composer's expand control: the scroll-to-bottom circle's size. */
+const COMPOSER_EXPAND_BUTTON_PX = 34;
 
 export function ChatScreen(props: {
   title: string;
@@ -98,6 +120,7 @@ export function ChatScreen(props: {
   llmModelMultimodal?: boolean;
   /** Reasoning levels offered by the current model (empty hides the selector). */
   llmReasoningLevels?: string[];
+  llmReasoningLevelsByModel?: Readonly<Record<string, readonly string[]>>;
   llmReasoning?: string;
   onLlmReasoningChange?: (level: string) => void;
   onModeChange: (mode: string) => void;
@@ -107,6 +130,10 @@ export function ChatScreen(props: {
   configuredPermissionMode?: string;
   onPermissionModeChange?: ((mode: string) => void) | undefined;
   settingsOverrides?: TurnOverride[];
+  /** The session goal and what the composer's goal mark and popover can do
+   *  with it (chat/goal.ts); passed through to the composer. */
+  goal?: SessionGoal | null;
+  goalActions?: GoalActions;
   onDraftChange: (v: string) => void;
   onMentionArtifact?: (path: string) => void;
   onSend: (text: string, files?: File[]) => void;
@@ -175,6 +202,13 @@ export function ChatScreen(props: {
   /** The Tasks panel is showing, for the header control's expanded state. */
   backgroundTasksOpen?: boolean;
   onCloseBackgroundTasks?: () => void;
+  /** Opens the edits window: what git reports for the chat's folder. */
+  onOpenEdits?: () => void;
+  onOpenEditFile?: (path: string) => void;
+  /** Opens (or puts away) the Files window from the header. */
+  onOpenFiles?: () => void;
+  /** The Files window is open. */
+  filesOpen?: boolean;
   /** Re-read the task rows: a background subagent's prompt was answered here. */
   onBackgroundTasksChanged?: () => void;
   /** Roots this session works in - its own directory, then its worktrees -
@@ -184,6 +218,7 @@ export function ChatScreen(props: {
   turnProgress?: TurnProgress | null;
   /** Workspace context chips (folder / branch / worktree) above the composer field. */
   workspaceCtx?: import("./workspaceContext").WorkspaceContext | null;
+  workspaceError?: string;
   /** The folder the chat runs in (the picked one before a session exists). */
   chatWorkspacePath?: string;
   worktreePref?: boolean;
@@ -191,10 +226,18 @@ export function ChatScreen(props: {
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
   onWorkspacePickFolder?: (path: string) => void;
-  onWorkspacePickBranch?: (branch: string, worktree: boolean) => void;
+  onWorkspacePickBranch?: (
+    branch: string,
+    worktree: boolean,
+    remoteRef?: string,
+  ) => void;
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
+  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  onWorkspaceRefreshBranches?: () => Promise<
+    import("./workspaceContext").WorkspaceBranchFetch | null
+  >;
   /** Set when this session is a subagent's transcript: the composer gives way to a read-only notice. */
   subagentTranscript?: SubagentTranscriptMeta | null;
   /** True when the conversation on screen is archived: the composer gives way to the notice that offers to take it back out. */
@@ -222,6 +265,14 @@ export function ChatScreen(props: {
   );
   const showSkeleton = isEmpty && !!props.sessionLoading;
   const stickToBottomRef = useRef(true);
+  // Another conversation is opening: until its rows land on their end, no
+  // scroll event - the old rows fading out, the old window still anchoring -
+  // may decide the reader left the newest message. It is set by the session-id
+  // layout effect below and cleared by the only follow that lands, which is why
+  // that effect cancels a jump first: `syncTranscriptPosition` stands back while
+  // a jump owns the position, and a jump surviving into an open would leave this
+  // flag (and the follow) waiting for an event that never comes.
+  const openingRef = useRef(false);
   const prevItemsForScrollRef = useRef<TranscriptItem[]>([]);
   const prevPermissionsForScrollRef = useRef(new Set<string>());
   // The scroll-tail reserve is written straight to this element, never held as
@@ -232,6 +283,10 @@ export function ChatScreen(props: {
   // The jump owns the scroll position while it travels; a frame id says so.
   const jumpFrameRef = useRef<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  // The docked composer expanded over the chat (issue #342): its control
+  // stands under the jump to the newest message, which an expanded composer
+  // hides.
+  const [composerExpanded, setComposerExpanded] = useState(false);
   // Shared by hero and docked composers so disabled files survive the first text turn.
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
   const attachedFiles = props.attachedFiles ?? localAttachedFiles;
@@ -241,6 +296,56 @@ export function ChatScreen(props: {
     snapshotShellStack,
     serverSnapshotShellStack,
   );
+  const touchOnly = useSyncExternalStore(
+    subscribeTouchOnly,
+    snapshotTouchOnly,
+    serverSnapshotTouchOnly,
+  );
+  const usageKey = usageBannerKey(props.providerUsage, props.llmModel ?? "");
+  const usageBannerVisible =
+    usageKey !== "" && props.usageBannerDismissedKey !== usageKey;
+  const titleColumnRef = useRef<HTMLDivElement | null>(null);
+  // A quote taken from the transcript goes after the draft, and the caret
+  // after the quote (issue #342).
+  const draftRef = useRef(props.draft);
+  draftRef.current = props.draft;
+  const onDraftChangeRef = useRef(props.onDraftChange);
+  onDraftChangeRef.current = props.onDraftChange;
+  const [quoteEpoch, setQuoteEpoch] = useState(0);
+  const quoteSelection = useCallback((text: string) => {
+    const quote = quoteMarkdown(text);
+    if (!quote) return;
+    onDraftChangeRef.current(appendQuoteToDraft(draftRef.current, quote));
+    setQuoteEpoch((n) => n + 1);
+  }, []);
+  // The band between the chat header and the docked block: the quote button
+  // keeps in it, and the expanded composer grows up to its top.
+  const headerBottom = useCallback(
+    () => titleColumnRef.current?.getBoundingClientRect().bottom ?? 0,
+    [],
+  );
+  const dockTop = useCallback(
+    () =>
+      composerHostRef.current?.getBoundingClientRect().top ??
+      window.innerHeight,
+    [],
+  );
+  // The control is anchored to the whole dock, including any workspace bar,
+  // queue or banner above the textarea. The height hook resets the textarea
+  // to its floor before measuring, so the dock's position stays stable across
+  // fits. Leave a gap on each side of the control, below the header or the
+  // top of the visible area when an on-screen keyboard overlays the page.
+  const expandRoomPx = useCallback(() => {
+    const rhythm =
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(
+          "--foxxycode-top-rhythm",
+        ),
+      ) || 10;
+    const visibleTop = window.visualViewport?.offsetTop ?? 0;
+    const top = Math.max(headerBottom(), visibleTop);
+    return dockTop() - top - rhythm - COMPOSER_EXPAND_BUTTON_PX - rhythm;
+  }, [dockTop, headerBottom]);
   const readerAtTailRef = useRef<boolean | null>(null);
   const onReaderAtTailChangeRef = useRef(props.onReaderAtTailChange);
   onReaderAtTailChangeRef.current = props.onReaderAtTailChange;
@@ -264,7 +369,8 @@ export function ChatScreen(props: {
     const host = composerHostRef.current;
     if (!host) return;
     const extra = 10;
-    const measure = () => Math.max(140, Math.ceil(host.getBoundingClientRect().height) + extra);
+    const measure = () =>
+      Math.max(140, Math.ceil(host.getBoundingClientRect().height) + extra);
     // The reserve is the height of `.chat-scroll-tail` inside the scroll
     // container. Writing it from inside the ResizeObserver callback relayouts
     // the transcript in the same delivery loop, and when the rows still used
@@ -299,7 +405,9 @@ export function ChatScreen(props: {
       });
     };
     const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
     ro?.observe(host);
     return () => {
       if (frame) cancelAnimationFrame(frame);
@@ -353,18 +461,18 @@ export function ChatScreen(props: {
   const syncTranscriptPosition = useCallback(() => {
     // A jump owns the position while it travels. Reading it mid-flight would
     // put the button back on screen for every frame above the band.
-    if (jumpFrameRef.current !== null) return;
+    if (jumpFrameRef.current !== null || openingRef.current) return;
     // A shell switch briefly exposes the new scrollport at its old offset.
     // It is a resize, not the reader leaving the tail.
     if (isResizing()) return;
-    let atBottom: boolean;
-    if (mobileDocScroll) {
-      atBottom = isTranscriptAtBottom(documentTranscriptMetrics(window));
-    } else {
-      const el = messagesRef.current;
-      if (!el) return;
-      atBottom = isTranscriptAtBottom(elementTranscriptMetrics(el));
-    }
+    const el = messagesRef.current;
+    const metrics = mobileDocScroll
+      ? documentTranscriptMetrics(window)
+      : el
+        ? elementTranscriptMetrics(el)
+        : null;
+    if (!metrics) return;
+    const atBottom = isTranscriptAtBottom(metrics);
     // A window cut short of the newest rows is not at the newest message,
     // wherever its own end is.
     const atNewest = atBottom && transcriptAttached();
@@ -456,6 +564,21 @@ export function ChatScreen(props: {
     };
   }, [cancelTranscriptJump]);
 
+  // Another conversation opens on its newest message, wherever the reader left
+  // the last one: the follow below then lands on the end of the new rows
+  // instead of keeping the offset the previous transcript was read at. It runs
+  // before that follow (a layout effect), in the render the id changes.
+  const openedSessionIdRef = useRef(props.sessionId);
+  useLayoutEffect(() => {
+    if (openedSessionIdRef.current === props.sessionId) return;
+    openedSessionIdRef.current = props.sessionId;
+    cancelTranscriptJump();
+    stickToBottomRef.current = true;
+    openingRef.current = true;
+    setShowScrollToBottom(false);
+    setComposerExpanded(false);
+  }, [props.sessionId, cancelTranscriptJump]);
+
   useEffect(() => {
     if (isEmpty) return;
     const prev = prevItemsForScrollRef.current;
@@ -477,7 +600,12 @@ export function ChatScreen(props: {
       (key) => !prevPermissionsForScrollRef.current.has(key),
     );
     prevPermissionsForScrollRef.current = permissions;
-    if (!newPermission && !transcriptItemsAffectAutoScroll(prev, props.items)) {
+    const opening = openingRef.current;
+    if (
+      !opening &&
+      !newPermission &&
+      !transcriptItemsAffectAutoScroll(prev, props.items)
+    ) {
       return;
     }
     // A jump already chases the end of a growing transcript; a hard scroll here
@@ -485,11 +613,13 @@ export function ChatScreen(props: {
     if (jumpFrameRef.current !== null) return;
     // Content grew under a reader who scrolled away: leave them where they are
     // and re-read the position, which is what reveals the button mid-stream.
-    if (!stickToBottomRef.current) {
+    if (!opening && !stickToBottomRef.current) {
       syncTranscriptPosition();
       return;
     }
     const follow = () => {
+      openingRef.current = false;
+      stickToBottomRef.current = true;
       writeTranscriptScrollTop(transcriptScrollBottom());
       syncTranscriptPosition();
     };
@@ -512,7 +642,8 @@ export function ChatScreen(props: {
   // The reserve is written outside React to avoid a ResizeObserver loop in
   // JCEF. Follow its next layout only while the reader stays at the tail.
   followReserveRef.current = () => {
-    if (isEmpty || !stickToBottomRef.current || jumpFrameRef.current !== null) return;
+    if (isEmpty || !stickToBottomRef.current || jumpFrameRef.current !== null)
+      return;
     writeTranscriptScrollTop(transcriptScrollBottom());
   };
 
@@ -573,6 +704,55 @@ export function ChatScreen(props: {
     />
   ) : null;
 
+  // Every finished tool call may have changed the working copy.
+  const canReviewChanges =
+    !readOnlyNotice &&
+    !!props.onOpenEdits &&
+    (props.workspaceCtx?.is_git_repo !== false ||
+      props.workspaceCtx?.is_svn_repo === true);
+  const workingCopy = useWorkingCopy(props.sessionId ?? "", {
+    enabled: canReviewChanges,
+    toolActivity: finishedToolCalls(props.items),
+  });
+  const editsPresentation = useEditsPresentation();
+  const useCard = editsPresentation === "card";
+  const showChangesCard = useChangesCard(
+    props.sessionId ?? "",
+    useCard && canReviewChanges,
+    workingCopy,
+  );
+  const workspaceAlert = props.workspaceError ? (
+    <p className="composer-enhance-err" role="alert">
+      {props.workspaceError}
+    </p>
+  ) : null;
+  // Once the chat runs, where it works is a fact rather than a choice: a plate
+  // joined to the top of the composer card names it.
+  // The plate of a running chat carries the goal mark (left of the count),
+  // even outside a repository; SVN keeps its branch plate as before.
+  const hasGoal = !!props.goalActions && !!props.goal;
+  const workspaceCtx = props.workspaceCtx;
+  const workspaceBar =
+    !readOnlyNotice &&
+    props.sessionId &&
+    props.workspaceLocked &&
+    workspaceCtx &&
+    (workspaceCtx.is_git_repo || workspaceCtx.is_svn_repo || hasGoal)
+      ? (goalMark: ReactNode) => (
+          <WorkspaceBar
+            context={workspaceCtx}
+            workingCopy={useCard ? undefined : workingCopy}
+            onOpenEdits={useCard ? undefined : props.onOpenEdits}
+            goal={goalMark}
+          />
+        )
+      : undefined;
+  const embedId = editorEmbedId();
+  const openFiles =
+    props.sessionId && embedId !== "vscode" && embedId !== "intellij"
+      ? (props.onOpenFiles ?? (() => openWorkspaceFile()))
+      : undefined;
+
   const messageListProps: Omit<
     MessageListProps,
     "items" | "renderStart" | "renderEnd"
@@ -589,8 +769,12 @@ export function ChatScreen(props: {
       ? { onOpenTasks: props.onOpenBackgroundTasks }
       : {}),
     turnActive: props.turnActive,
-    ...(props.workspaceCtx?.path ? { workspacePath: props.workspaceCtx.path } : {}),
-    ...(props.onOpenSession ? { onOpenSubagentTranscript: props.onOpenSession } : {}),
+    ...(props.workspaceCtx?.path
+      ? { workspacePath: props.workspaceCtx.path }
+      : {}),
+    ...(props.onOpenSession
+      ? { onOpenSubagentTranscript: props.onOpenSession }
+      : {}),
     ...(props.onFetchToolCallFull
       ? { onFetchToolCallFull: props.onFetchToolCallFull }
       : {}),
@@ -634,14 +818,18 @@ export function ChatScreen(props: {
       ? { backgroundNowMs: props.backgroundNowMs }
       : {}),
     ...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {}),
-    ...(props.onMentionArtifact ? { onMentionArtifact: props.onMentionArtifact } : {}),
+    ...(props.onMentionArtifact
+      ? { onMentionArtifact: props.onMentionArtifact }
+      : {}),
   };
 
   const mainClassName = [
     "main",
     isEmpty && !showSkeleton ? "is-empty" : "",
     props.sessionFadingOut ? "session-fading-out" : "",
-  ].filter(Boolean).join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <main className={mainClassName}>
@@ -660,23 +848,55 @@ export function ChatScreen(props: {
           </div>
           <div className="chat-skeleton-bars" aria-hidden="true">
             <div className="chat-skeleton-header">
-              <div className="chat-skeleton-bar" style={{ width: "180px", height: "18px", borderRadius: "6px" }} />
+              <div
+                className="chat-skeleton-bar"
+                style={{ width: "180px", height: "18px", borderRadius: "6px" }}
+              />
             </div>
             <div className="chat-skeleton-messages">
               <div className="chat-skeleton-row chat-skeleton-row--user">
-                <div className="chat-skeleton-bar" style={{ width: "220px", height: "38px", borderRadius: "12px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{
+                    width: "220px",
+                    height: "38px",
+                    borderRadius: "12px",
+                  }}
+                />
               </div>
               <div className="chat-skeleton-row">
-                <div className="chat-skeleton-bar" style={{ width: "78%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "62%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "70%", height: "14px", borderRadius: "6px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "78%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "62%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "70%", height: "14px", borderRadius: "6px" }}
+                />
               </div>
               <div className="chat-skeleton-row chat-skeleton-row--user">
-                <div className="chat-skeleton-bar" style={{ width: "160px", height: "38px", borderRadius: "12px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{
+                    width: "160px",
+                    height: "38px",
+                    borderRadius: "12px",
+                  }}
+                />
               </div>
               <div className="chat-skeleton-row">
-                <div className="chat-skeleton-bar" style={{ width: "72%", height: "14px", borderRadius: "6px" }} />
-                <div className="chat-skeleton-bar" style={{ width: "50%", height: "14px", borderRadius: "6px" }} />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "72%", height: "14px", borderRadius: "6px" }}
+                />
+                <div
+                  className="chat-skeleton-bar"
+                  style={{ width: "50%", height: "14px", borderRadius: "6px" }}
+                />
               </div>
             </div>
           </div>
@@ -718,6 +938,7 @@ export function ChatScreen(props: {
                   : {})}
               />
             )}
+            {!readOnlyNotice && workspaceAlert}
             {readOnlyNotice ?? (
               <Composer
                 value={props.draft}
@@ -751,6 +972,12 @@ export function ChatScreen(props: {
                       llmModel: props.llmModel,
                       onLlmModelChange: props.onLlmModelChange,
                       llmModelMultimodal: props.llmModelMultimodal,
+                      ...(props.llmReasoningLevelsByModel !== undefined
+                        ? {
+                            llmReasoningLevelsByModel:
+                              props.llmReasoningLevelsByModel,
+                          }
+                        : {}),
                       ...(props.llmReasoningLevels !== undefined &&
                       props.llmReasoningLevels.length > 0 &&
                       props.onLlmReasoningChange !== undefined
@@ -775,13 +1002,20 @@ export function ChatScreen(props: {
                 {...(props.settingsOverrides
                   ? { settingsOverrides: props.settingsOverrides }
                   : {})}
+                {...(props.goalActions
+                  ? { goal: props.goal ?? null, goalActions: props.goalActions }
+                  : {})}
                 onChange={props.onDraftChange}
                 onSend={props.onSend}
                 {...(props.onPasteChipCaptured
                   ? { onPasteChipCaptured: props.onPasteChipCaptured }
                   : {})}
-                {...(props.onDocsCommand ? { onDocsCommand: props.onDocsCommand } : {})}
-                {...(props.onMCPCommand ? { onMCPCommand: props.onMCPCommand } : {})}
+                {...(props.onDocsCommand
+                  ? { onDocsCommand: props.onDocsCommand }
+                  : {})}
+                {...(props.onMCPCommand
+                  ? { onMCPCommand: props.onMCPCommand }
+                  : {})}
                 {...(props.onContextRingOpen
                   ? { onContextRingOpen: props.onContextRingOpen }
                   : {})}
@@ -806,7 +1040,9 @@ export function ChatScreen(props: {
                         : {}),
                     }
                   : {})}
-                {...(props.knownSkillNames ? { knownSkillNames: props.knownSkillNames } : {})}
+                {...(props.knownSkillNames
+                  ? { knownSkillNames: props.knownSkillNames }
+                  : {})}
                 {...(props.onWorkspacePickFolder
                   ? {
                       workspaceCtx: props.workspaceCtx ?? null,
@@ -815,6 +1051,8 @@ export function ChatScreen(props: {
                       workspaceLocked: props.workspaceLocked ?? false,
                       onWorkspacePickFolder: props.onWorkspacePickFolder,
                       onWorkspacePickBranch: props.onWorkspacePickBranch,
+                      onWorkspaceRefreshBranches:
+                        props.onWorkspaceRefreshBranches,
                       onWorktreeToggle: props.onWorktreeToggle,
                       onWorkspacePickSvnBranch: props.onWorkspacePickSvnBranch,
                       onSvnFolderToggle: props.onSvnFolderToggle,
@@ -834,7 +1072,7 @@ export function ChatScreen(props: {
             ref={messagesRef}
           >
             <div className="chat-scroll-sticky-head">
-              <div className="chat-title-column">
+              <div className="chat-title-column" ref={titleColumnRef}>
                 <ChatHeader
                   title={props.title}
                   editable={true}
@@ -860,14 +1098,21 @@ export function ChatScreen(props: {
                   {...(props.onOpenBackgroundTasks
                     ? {
                         tasks: props.backgroundTasks ?? [],
-                        // The header control is where the panel was opened
-                        // from, so a second click puts it away again.
+                        // The header menu is where a view was opened from, so
+                        // picking it again puts it away.
                         onOpenTasks:
                           props.backgroundTasksOpen === true &&
                           props.onCloseBackgroundTasks
                             ? props.onCloseBackgroundTasks
                             : props.onOpenBackgroundTasks,
                         tasksOpen: props.backgroundTasksOpen === true,
+
+                        ...(openFiles
+                          ? {
+                              onOpenFiles: openFiles,
+                              filesOpen: props.filesOpen === true,
+                            }
+                          : {}),
                       }
                     : {})}
                 />
@@ -893,25 +1138,70 @@ export function ChatScreen(props: {
                 isAwaitingPermission,
               )}
               tail={
-                props.backgroundTasks ? (
-                  <SubagentPermissionCards
-                    tasks={props.backgroundTasks}
-                    onAnswered={() => props.onBackgroundTasksChanged?.()}
-                  />
-                ) : null
+                <>
+                  {showChangesCard && props.sessionId && props.onOpenEdits ? (
+                    <SessionChangesCard
+                      key={props.sessionId}
+                      sessionId={props.sessionId}
+                      workingCopy={workingCopy}
+                      onReview={props.onOpenEdits}
+                      onFile={props.onOpenEditFile ?? props.onOpenEdits}
+                    />
+                  ) : null}
+                  {props.backgroundTasks ? (
+                    <SubagentPermissionCards
+                      tasks={props.backgroundTasks}
+                      onAnswered={() => props.onBackgroundTasksChanged?.()}
+                    />
+                  ) : null}
+                </>
               }
             />
             <div className="chat-scroll-tail" aria-hidden />
           </div>
+          {readOnlyNotice ? null : (
+            <TranscriptQuoteButton
+              root={() =>
+                messagesRef.current?.querySelector<HTMLElement>(
+                  ".messages-inner",
+                ) ?? null
+              }
+              topLimit={headerBottom}
+              bottomLimit={dockTop}
+              touch={touchOnly}
+              onQuote={quoteSelection}
+              watch={() => [
+                messagesRef.current?.querySelector(".messages-inner") ?? null,
+                composerHostRef.current,
+              ]}
+            />
+          )}
 
           {/* Composer here always renders composer-wrap-docked (isEmpty={false});
               the marker class replaces :has(), unsupported in JCEF Chromium 104 */}
           <div className="chat-bottom chat-bottom--docked">
-            <div className="chat-bottom-inner" ref={composerHostRef}>
+            <div
+              className={[
+                "chat-bottom-inner",
+                readOnlyNotice ? "" : "chat-bottom-inner--expandable",
+                !readOnlyNotice && usageBannerVisible
+                  ? "chat-bottom-inner--usage"
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              ref={composerHostRef}
+            >
               <ScrollToBottomButton
-                visible={showScrollToBottom}
+                visible={showScrollToBottom && !composerExpanded}
                 onClick={jumpToNewestMessage}
               />
+              {readOnlyNotice ? null : (
+                <ComposerExpandButton
+                  expanded={composerExpanded}
+                  onToggle={() => setComposerExpanded((v) => !v)}
+                />
+              )}
               {readOnlyNotice ? null : (
                 <UsageBanner
                   usage={props.providerUsage}
@@ -924,8 +1214,10 @@ export function ChatScreen(props: {
                     : {})}
                 />
               )}
+              {!readOnlyNotice && workspaceAlert}
               {readOnlyNotice ?? (
                 <Composer
+                  cardTop={workspaceBar}
                   value={props.draft}
                   providerUsage={props.providerUsage ?? null}
                   attachedFiles={attachedFiles}
@@ -956,6 +1248,12 @@ export function ChatScreen(props: {
                         llmModel: props.llmModel,
                         onLlmModelChange: props.onLlmModelChange,
                         llmModelMultimodal: props.llmModelMultimodal,
+                        ...(props.llmReasoningLevelsByModel !== undefined
+                          ? {
+                              llmReasoningLevelsByModel:
+                                props.llmReasoningLevelsByModel,
+                            }
+                          : {}),
                         ...(props.llmReasoningLevels !== undefined &&
                         props.llmReasoningLevels.length > 0 &&
                         props.onLlmReasoningChange !== undefined
@@ -983,13 +1281,27 @@ export function ChatScreen(props: {
                   {...(props.settingsOverrides
                     ? { settingsOverrides: props.settingsOverrides }
                     : {})}
+                  {...(props.goalActions
+                    ? {
+                        goal: props.goal ?? null,
+                        goalActions: props.goalActions,
+                      }
+                    : {})}
                   onChange={props.onDraftChange}
                   onSend={props.onSend}
                   {...(props.onPasteChipCaptured
                     ? { onPasteChipCaptured: props.onPasteChipCaptured }
                     : {})}
-                  {...(props.onDocsCommand ? { onDocsCommand: props.onDocsCommand } : {})}
-                  {...(props.onMCPCommand ? { onMCPCommand: props.onMCPCommand } : {})}
+                  expandRoomPx={expandRoomPx}
+                  expanded={composerExpanded}
+                  onExpandedChange={setComposerExpanded}
+                  caretToEndEpoch={quoteEpoch}
+                  {...(props.onDocsCommand
+                    ? { onDocsCommand: props.onDocsCommand }
+                    : {})}
+                  {...(props.onMCPCommand
+                    ? { onMCPCommand: props.onMCPCommand }
+                    : {})}
                   {...(props.onContextRingOpen
                     ? { onContextRingOpen: props.onContextRingOpen }
                     : {})}
@@ -1014,7 +1326,9 @@ export function ChatScreen(props: {
                           : {}),
                       }
                     : {})}
-                  {...(props.knownSkillNames ? { knownSkillNames: props.knownSkillNames } : {})}
+                  {...(props.knownSkillNames
+                    ? { knownSkillNames: props.knownSkillNames }
+                    : {})}
                   {...(props.editingFiles && props.editingFiles.length > 0
                     ? { editingFiles: props.editingFiles }
                     : {})}
@@ -1046,8 +1360,11 @@ export function ChatScreen(props: {
                         workspaceLocked: props.workspaceLocked ?? false,
                         onWorkspacePickFolder: props.onWorkspacePickFolder,
                         onWorkspacePickBranch: props.onWorkspacePickBranch,
+                        onWorkspaceRefreshBranches:
+                          props.onWorkspaceRefreshBranches,
                         onWorktreeToggle: props.onWorktreeToggle,
-                        onWorkspacePickSvnBranch: props.onWorkspacePickSvnBranch,
+                        onWorkspacePickSvnBranch:
+                          props.onWorkspacePickSvnBranch,
                         onSvnFolderToggle: props.onSvnFolderToggle,
                       }
                     : {})}

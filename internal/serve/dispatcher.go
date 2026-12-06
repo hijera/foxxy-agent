@@ -208,6 +208,8 @@ type Record struct {
 	// Args are the `foxxycode serve` arguments it was started with, so a restart
 	// brings back the same daemon rather than a default one.
 	Args []string `json:"args,omitempty"`
+	// HTTPAlias records whether the daemon was started as foxxycode http.
+	HTTPAlias bool `json:"http_alias,omitempty"`
 	// WorkerPID is the process the surfaces are actually running in, or 0 while
 	// there is none - the last one failed and the dispatcher is waiting to try
 	// again. A dispatcher that is up says nothing about whether anything is

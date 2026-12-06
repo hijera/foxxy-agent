@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { markdownFencePrefixes } from "../markdown/fenceContinuation";
 import {
   applyToolCallRows,
   transcriptItemsFromMessages,
@@ -31,14 +32,47 @@ function history(spec: string): RawSessionMessage[] {
         out.push({
           role: "user",
           content: "woken",
-          background_wake: { tasks: [{ id: `bg${n}`, kind: "command", label: "x", status: "succeeded" }] },
+          background_wake: {
+            tasks: [
+              {
+                id: `bg${n}`,
+                kind: "command",
+                label: "x",
+                status: "succeeded",
+              },
+            ],
+          },
         });
         break;
       case "C":
-        out.push({ role: "user", content: `Summary of the compacted part: s${n}`, compaction_summary: true });
+        out.push({
+          role: "user",
+          content: `Summary of the compacted part: s${n}`,
+          compaction_summary: true,
+        });
+        break;
+      case "G":
+        // A turn the session supervisor started: the content is the
+        // instruction the model read, the marker says what the row shows.
+        out.push({
+          role: "user",
+          content: `You are working toward a goal (message ${n}).`,
+          goal_turn: {
+            kind: "continue",
+            index: n,
+            limit: 99,
+            objective: "ship",
+            reason: `left ${n}`,
+            remaining: [`step ${n}`],
+          },
+        });
         break;
       case "A":
-        out.push({ role: "assistant", content: `answer ${n}`, reasoning: `thought ${n}` });
+        out.push({
+          role: "assistant",
+          content: `answer ${n}`,
+          reasoning: `thought ${n}`,
+        });
         break;
       case "S":
         call++;
@@ -46,11 +80,20 @@ function history(spec: string): RawSessionMessage[] {
           role: "assistant",
           content: "",
           reasoning: `plan ${n}`,
-          tool_calls: [{ id: `c${call}`, function: { name: "read_file", arguments: "{}" } }],
+          tool_calls: [
+            {
+              id: `c${call}`,
+              function: { name: "read_file", arguments: "{}" },
+            },
+          ],
         });
         break;
       case "T":
-        out.push({ role: "tool", content: `result ${call}`, tool_call_id: `c${call}` });
+        out.push({
+          role: "tool",
+          content: `result ${call}`,
+          tool_call_id: `c${call}`,
+        });
         break;
       default:
         throw new Error(`unknown letter ${ch}`);
@@ -123,6 +166,8 @@ function shape(items: TranscriptItem[]): string[] {
         return `compaction:${it.summary}`;
       case "background_wake":
         return `wake:${it.tasks.map((t) => t.id).join(",")}`;
+      case "goal_turn":
+        return `goal:${it.turn.kind}:${it.turn.index}`;
       default:
         return it.type;
     }
@@ -190,8 +235,60 @@ test("pages read from the end join into what a whole read shows", () => {
     const joined = [...older, ...newer];
     expect(shape(joined), `cut at ${cut}`).toEqual(shape(full));
     const ids = joined.map((it) => it.id);
-    expect(new Set(ids).size, `unique ids with a cut at ${cut}`).toBe(ids.length);
+    expect(new Set(ids).size, `unique ids with a cut at ${cut}`).toBe(
+      ids.length,
+    );
   }
+});
+
+test("a goal turn after a reload is a goal row, never a user bubble, and opens a turn of its own", () => {
+  const msgs = history("U A G S T A U A");
+  const items = mapPage(msgs, 0, msgs.length);
+  expect(shape(items)).toEqual([
+    "user:prompt 1",
+    "thinking:thought 2",
+    "answer:answer 2",
+    "goal:continue:3",
+    "thinking:plan 4",
+    "tool:c1:completed",
+    "thinking:thought 6",
+    "answer:answer 6",
+    "user:prompt 7",
+    "thinking:thought 8",
+    "answer:answer 8",
+  ]);
+  // The instruction the model read is shown nowhere.
+  expect(JSON.stringify(items)).not.toContain("You are working toward a goal");
+  // The goal turn is turn 2, so the prompt after it is turn 3, as the server
+  // counts user-role messages.
+  expect(items.find((it) => it.type === "goal_turn")?.id).toBe("goal_2");
+  expect(
+    items.find((it) => it.type === "user_message" && it.id === "u_3"),
+  ).toBeTruthy();
+  const goal = items.find((it) => it.type === "goal_turn");
+  expect(goal?.type === "goal_turn" && goal.turn.remaining).toEqual(["step 3"]);
+});
+
+test("pages around a goal turn join into what a whole read shows", () => {
+  const msgs = history("U A G S T A G A U S T A");
+  const full = mapPage(msgs, 0, msgs.length);
+  const cuts = msgs
+    .map((m, i) => (m.role === "tool" || i === 0 ? -1 : i))
+    .filter((i) => i > 0);
+  for (const cut of cuts) {
+    const joined = [
+      ...mapPage(msgs, 0, cut),
+      ...mapPage(msgs, cut, msgs.length),
+    ];
+    expect(shape(joined), `cut at ${cut}`).toEqual(shape(full));
+    const ids = joined.map((it) => it.id);
+    expect(new Set(ids).size, `unique ids with a cut at ${cut}`).toBe(
+      ids.length,
+    );
+  }
+  // A page that opens after both goal turns numbers its prompt after them.
+  const page = mapPage(msgs, 8, msgs.length);
+  expect(page[0]).toMatchObject({ id: "u_4", type: "user_message" });
 });
 
 test("the notice ending the turn before a page opens that page", () => {
@@ -200,7 +297,10 @@ test("the notice ending the turn before a page opens that page", () => {
     { id: "n1", level: "error", message: "turn one failed", userTurnIndex: 1 },
   ];
   const tail = mapPage(msgs, 2, msgs.length, log);
-  expect(shape(tail).slice(0, 2)).toEqual(["notice:turn one failed", "user:prompt 3"]);
+  expect(shape(tail).slice(0, 2)).toEqual([
+    "notice:turn one failed",
+    "user:prompt 3",
+  ]);
   const older = mapPage(msgs, 0, 2, log);
   expect(shape(older)).not.toContain("notice:turn one failed");
 });
@@ -215,7 +315,9 @@ test("rows no content identifies keep their ids across reads", () => {
   const a = mapPage(msgs, 0, msgs.length);
   const b = mapPage(msgs, 0, msgs.length);
   const ids = (xs: TranscriptItem[]) =>
-    xs.filter((it) => it.type === "compaction" || it.type === "plan_document").map((it) => it.id);
+    xs
+      .filter((it) => it.type === "compaction" || it.type === "plan_document")
+      .map((it) => it.id);
   expect(ids(a)).toEqual(["cmp_m2", "pd_m3"]);
   expect(ids(b)).toEqual(ids(a));
 });
@@ -242,7 +344,11 @@ test("tool previews enrich only the rows of the page", () => {
     { toolCallId: "elsewhere", status: "completed", resultPreview: "not here" },
   ]);
   const tool = mapped.items.find((it) => it.type === "tool_call");
-  expect(tool).toMatchObject({ kind: "read", resultText: "short", durationMs: 2000 });
+  expect(tool).toMatchObject({
+    kind: "read",
+    resultText: "short",
+    durationMs: 2000,
+  });
   expect(mapped.items.filter((it) => it.type === "tool_call")).toHaveLength(1);
 });
 
@@ -252,13 +358,27 @@ test("a tool result carries the pictures its call showed the model", () => {
     {
       role: "assistant",
       content: "",
-      tool_calls: [{ id: "r1", type: "function", function: { name: "read", arguments: '{"path":"shot.png"}' } }],
+      tool_calls: [
+        {
+          id: "r1",
+          type: "function",
+          function: { name: "read", arguments: '{"path":"shot.png"}' },
+        },
+      ],
     },
     {
       role: "tool",
       tool_call_id: "r1",
-      content: "shot.png: PNG image, 4x3, 83 bytes. The picture is attached for you to look at.",
-      files: [{ name: "shot.png", mime_type: "image/png", preview_url: "/p/thumbnail", url: "/p" }],
+      content:
+        "shot.png: PNG image, 4x3, 83 bytes. The picture is attached for you to look at.",
+      files: [
+        {
+          name: "shot.png",
+          mime_type: "image/png",
+          preview_url: "/p/thumbnail",
+          url: "/p",
+        },
+      ],
     },
     { role: "assistant", content: "red" },
   ];
@@ -272,9 +392,20 @@ test("a tool result carries the pictures its call showed the model", () => {
   const tool = items.find((it) => it.type === "tool_call");
   expect(tool).toMatchObject({
     toolCallId: "r1",
-    images: [{ name: "shot.png", mimeType: "image/png", previewUrl: "/p/thumbnail", url: "/p" }],
+    images: [
+      {
+        name: "shot.png",
+        mimeType: "image/png",
+        previewUrl: "/p/thumbnail",
+        url: "/p",
+      },
+    ],
   });
-  expect(shape(items)).toEqual(["user:look", "tool:r1:completed", "answer:red"]);
+  expect(shape(items)).toEqual([
+    "user:look",
+    "tool:r1:completed",
+    "answer:red",
+  ]);
 });
 
 test("a tool result without pictures names none", () => {
@@ -301,11 +432,22 @@ test("a notice a turn recovered from stands where it happened, not after the ans
       content: "",
       reasoning: "merging",
       created_at: "2026-10-05T11:20:17Z",
-      tool_calls: [{ id: "c1", function: { name: "run_command", arguments: "{}" } }],
+      tool_calls: [
+        { id: "c1", function: { name: "run_command", arguments: "{}" } },
+      ],
     },
     { role: "tool", content: "merged", tool_call_id: "c1" },
-    { role: "assistant", content: "", reasoning: "checking", created_at: "2026-10-05T11:21:09Z" },
-    { role: "assistant", content: "PR merged.", created_at: "2026-10-05T11:22:11Z" },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "checking",
+      created_at: "2026-10-05T11:21:09Z",
+    },
+    {
+      role: "assistant",
+      content: "PR merged.",
+      created_at: "2026-10-05T11:22:11Z",
+    },
   ];
   const items = mapPage(msgs, 0, msgs.length, [
     {
@@ -329,12 +471,22 @@ test("a notice a turn recovered from stands where it happened, not after the ans
 test("a notice later than every message of its turn still ends the turn", () => {
   const msgs: RawSessionMessage[] = [
     { role: "user", content: "go", created_at: "2026-10-05T11:00:00Z" },
-    { role: "assistant", content: "partial", created_at: "2026-10-05T11:00:05Z" },
+    {
+      role: "assistant",
+      content: "partial",
+      created_at: "2026-10-05T11:00:05Z",
+    },
     { role: "user", content: "again", created_at: "2026-10-05T11:05:00Z" },
     { role: "assistant", content: "done", created_at: "2026-10-05T11:05:05Z" },
   ];
   const items = mapPage(msgs, 0, msgs.length, [
-    { id: "e1", level: "error", message: "HTTP 500", userTurnIndex: 1, createdAt: "2026-10-05T11:00:09Z" },
+    {
+      id: "e1",
+      level: "error",
+      message: "HTTP 500",
+      userTurnIndex: 1,
+      createdAt: "2026-10-05T11:00:09Z",
+    },
   ]);
   expect(shape(items)).toEqual([
     "user:go",
@@ -343,4 +495,86 @@ test("a notice later than every message of its turn still ends the turn", () => 
     "user:again",
     "answer:done",
   ]);
+});
+
+test("segments keep a fence that the answer opened for reasoning that follows it", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "```ts\nconst first = 1",
+      reasoning: "const second = 2\n```\n\nDone.",
+      segments: [
+        { kind: "content", text: "```ts\nconst first = 1" },
+        { kind: "reasoning", text: "const second = 2\n```\n\nDone." },
+      ],
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  // The hoisted reasoning row stands above the answer, as it does live.
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:const second = 2\n```\n\nDone.",
+    "answer:```ts\nconst first = 1",
+  ]);
+  const [thinking, answer] = [items[1]!, items[2]!];
+  if (thinking.type !== "thinking" || answer.type !== "assistant_message") {
+    throw new Error("unexpected rows");
+  }
+  expect(thinking.afterAssistantId).toBe(answer.id);
+
+  const prefixes = markdownFencePrefixes(items);
+  expect(prefixes.has(answer.id)).toBe(false);
+  expect(prefixes.get(thinking.id)).toBe("```ts\n");
+});
+
+test("a second reasoning run after answer text is its own row, read after the answer", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "answer text",
+      reasoning: "think onethink two",
+      segments: [
+        { kind: "reasoning", text: "think one" },
+        { kind: "content", text: "answer text" },
+        { kind: "reasoning", text: "think two" },
+      ],
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:think one",
+    "thinking:think two",
+    "answer:answer text",
+  ]);
+  const first = items[1]!;
+  const second = items[2]!;
+  const answer = items[3]!;
+  if (first.type !== "thinking" || second.type !== "thinking") {
+    throw new Error("unexpected rows");
+  }
+  expect(first.afterAssistantId).toBeUndefined();
+  expect(second.afterAssistantId).toBe(answer.id);
+});
+
+test("without segments the thinking row keeps its place and carries no mark", () => {
+  const msgs: RawSessionMessage[] = [
+    { role: "user", content: "prompt" },
+    {
+      role: "assistant",
+      content: "answer 1",
+      reasoning: "thought 1",
+    },
+  ];
+  const items = mapPage(msgs, 0, msgs.length);
+  expect(shape(items)).toEqual([
+    "user:prompt",
+    "thinking:thought 1",
+    "answer:answer 1",
+  ]);
+  const thinking = items[1]!;
+  if (thinking.type !== "thinking") throw new Error("unexpected rows");
+  expect(thinking.afterAssistantId).toBeUndefined();
 });

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -131,7 +132,7 @@ type Agent struct {
 	toolCallGuard           func(name, argsJSON, cwd string) error
 
 	imgMu             sync.Mutex
-	pendingToolImages []llm.ImagePart
+	pendingToolImages []browserScreenshot
 
 	// subagentRuntime owns child sessions; nil when this surface cannot spawn.
 	subagentRuntime SubagentRuntime
@@ -191,14 +192,14 @@ type Agent struct {
 
 // addToolImage buffers an image produced by a tool (e.g. a browser screenshot) so the
 // ReAct loop can inject it as a user-role vision block for the next model turn.
-func (a *Agent) addToolImage(part llm.ImagePart) {
+func (a *Agent) addToolImage(part llm.ImagePart, prompt string) {
 	a.imgMu.Lock()
 	defer a.imgMu.Unlock()
-	a.pendingToolImages = append(a.pendingToolImages, part)
+	a.pendingToolImages = append(a.pendingToolImages, browserScreenshot{part: part, prompt: prompt})
 }
 
 // takeToolImages returns and clears the buffered tool images.
-func (a *Agent) takeToolImages() []llm.ImagePart {
+func (a *Agent) takeToolImages() []browserScreenshot {
 	a.imgMu.Lock()
 	defer a.imgMu.Unlock()
 	if len(a.pendingToolImages) == 0 {
@@ -416,12 +417,18 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		a.markWokeTasks(wake)
 		_ = a.server.SendSessionUpdate(a.state.GetID(), session.BackgroundWakeUpdate(wake))
 	}
+	// A goal turn the supervisor started opens with its marker the same way:
+	// the clients show a one-line row, never the instruction text.
+	goalTurn := a.takeTurnGoal()
+	if goalTurn != nil {
+		_ = a.server.SendSessionUpdate(a.state.GetID(), session.GoalTurnUpdate(goalTurn))
+	}
 	// A prompt the turn boundary started from the queue was typed into no
 	// client's view of this run, unlike an ordinary prompt, which its surface
 	// shows the moment it is sent. It is announced the way a steer read is
 	// (message_queue.go), before it is persisted, so a live transcript shows
 	// the operator's message above the answer to it.
-	if wake == nil && session.PromptEcho(ctx, a.state.GetID()) {
+	if wake == nil && goalTurn == nil && session.PromptEcho(ctx, a.state.GetID()) {
 		_ = a.server.SendSessionUpdate(a.state.GetID(), acp.MessageChunkUpdate{
 			SessionUpdate: acp.UpdateTypeUserMessageChunk,
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: messageContent},
@@ -433,6 +440,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		ImageParts:     imageParts,
 		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
 		BackgroundWake: wake,
+		GoalTurn:       goalTurn,
 	})
 	a.setHookTurn(session.CountUserTurns(a.state.GetMessages()))
 	// The turn's clock is announced before anything slow happens - the memory
@@ -552,6 +560,11 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		ImageRefusal:      a.toolImageRefusal,
 	}
 	httpRequestEnv(toolEnv, a.cfg)
+	if owner, ok := a.state.(interface {
+		SessionBrowser(func() io.Closer) io.Closer
+	}); ok {
+		toolEnv.SessionBrowser = owner.SessionBrowser
+	}
 	a.wireWorkspaceTool(toolEnv)
 	// The model's own model switch; a subagent runs on what its parent chose.
 	if a.subagent == nil && a.settings() != nil {
@@ -576,7 +589,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		tools.SendDesignPlanUpdate(toolEnv, doc)
 	}
 	toolEnv.AddToolImage = func(dataURL, filePath, name string) {
-		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name})
+		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name}, "")
+	}
+	toolEnv.AddBrowserScreenshot = func(dataURL, filePath, name, prompt string) {
+		a.addToolImage(llm.ImagePart{DataURL: dataURL, FilePath: filePath, Name: name}, prompt)
 	}
 	a.wireFileEditHook(toolEnv)
 
@@ -855,7 +871,7 @@ func (a *Agent) runReActLoop(
 		maxTurns = a.maxTurnsOverride
 	}
 
-	var totalInputTokens, totalOutputTokens int
+	var totalInputTokens, totalOutputTokens, totalCachedInputTokens int
 	var lastStatsWrite time.Time
 	// Session-global index for the turn this loop is running, resolved once so every
 	// mid-turn stats write lands on the same row instead of appending a new one.
@@ -1109,6 +1125,10 @@ func (a *Agent) runReActLoop(
 		// what a provider failure mid-answer keeps (keepInterruptedAnswer),
 		// since the reader may hand back no response once the stream broke.
 		var answerBuf strings.Builder
+		// segments records the reasoning and content runs of this call in the
+		// order the stream produced them, so the assistant message it becomes
+		// can keep an interleaving the two buffers flatten.
+		var segments segmentLedger
 		maybeMarkReasonEnd := func(now time.Time) {
 			if reasonClockStart.IsZero() || !reasonClockEnd.IsZero() {
 				return
@@ -1129,6 +1149,9 @@ func (a *Agent) runReActLoop(
 		// too. firstTokenTimedOut records that this timer, and not the user or the loop
 		// guard, did the cancelling, which the error paths below cannot otherwise tell
 		// apart.
+		// A tool can switch models. Apply the screenshot budget once the
+		// transport for this request has been settled.
+		a.fitBrowserScreenshots(ctx, transport, messages)
 		firstTokenTimeout := a.cfg.Agent.EffectiveLLMFirstTokenTimeout()
 		if retryAllowance == nil {
 			retryAllowance = llm.NewRetryAllowance(a.cfg.Agent.EffectiveLLMRetryMax())
@@ -1203,6 +1226,7 @@ func (a *Agent) runReActLoop(
 			sawDelta.Store(true)
 			streamedAny = true
 			reasoningBuf.WriteString(d)
+			segments.add(llm.SegmentKindReasoning, d)
 			a.progress.streamed(d)
 			// The clock measures wall time between the first reasoning delta and the
 			// first answer text. A blocking response replays both back to back once
@@ -1223,6 +1247,7 @@ func (a *Agent) runReActLoop(
 			sawDelta.Store(true)
 			streamedAny = true
 			answerBuf.WriteString(delta)
+			segments.add(llm.SegmentKindContent, delta)
 			if markReasonEnd && strings.TrimSpace(delta) != "" {
 				maybeMarkReasonEnd(now)
 			}
@@ -1501,7 +1526,7 @@ func (a *Agent) runReActLoop(
 		// user Stop. A real cancellation racing the guard wins: the user asked to stop,
 		// so the turn must not be re-prompted.
 		if loopAbort != loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles)
+			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd, streamRepeatCycles)
 			if loopNudges >= loopNudgeBudget {
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
@@ -1530,7 +1555,7 @@ func (a *Agent) runReActLoop(
 		// nothing to continue from, so it is handled as a silent call below and the
 		// identical request is replayed.
 		if stalled && loopAbort == loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			if a.persistStalledMessage(response, &reasoningBuf, reasonClockStart, reasonClockEnd) {
+			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd) {
 				// fork(continue-path): the partial answer is kept either way; with
 				// agent.llm_continue off, or its budget at 0, the turn ends here and
 				// says why, which is what upstream 1.1.47 always does.
@@ -1652,6 +1677,13 @@ func (a *Agent) runReActLoop(
 		}
 
 		if streamErr != nil {
+			if !hasAnyOutput && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
+				browserImageLimitError(streamErr) && reduceBrowserImagesAfterRejection(messages) {
+				a.log.Info("retrying model request with fewer browser screenshots after image limit", "session", sessionID)
+				turn--
+				replaying = true
+				continue
+			}
 			// The provider named the moment its limit lifts and the operator
 			// asked the turn to wait for it: the countdown reaches the client,
 			// then the same call runs again (nothing was persisted for the
@@ -1683,7 +1715,7 @@ func (a *Agent) runReActLoop(
 			// and the limit wait's.
 			if hasAnyOutput && !stalled && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
 				a.cfg.Agent.LLMContinueEnabled() && llm.IsTransientProviderError(streamErr) {
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd)
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd)
 				if stallContinues >= a.continuationBudget() {
 					return string(acp.StopReasonRefused), providerGaveUpError(streamErr, stallContinues)
 				}
@@ -1778,6 +1810,7 @@ func (a *Agent) runReActLoop(
 						Reasoning:           reasonStore,
 						ReasoningSignature:  reasonSig,
 						ReasoningDurationMs: reasoningMs,
+						Segments:            segmentsFromLedger(&segments, reasonStore, response.Content),
 						Model:               transport.model,
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 					}
@@ -1848,14 +1881,18 @@ func (a *Agent) runReActLoop(
 		// Accumulate and broadcast token usage after each LLM call.
 		totalInputTokens += response.InputTokens
 		totalOutputTokens += response.OutputTokens
-		// All three counters are cumulative for this turn. Sending the last call's
-		// input/output next to a cumulative total would make Input + Output != Total in
-		// every client that renders the three together.
+		totalCachedInputTokens += response.CachedInputTokens
+		// fork(cumulative-turn-usage): all three counters are cumulative for this
+		// turn and consumers keep the latest update instead of summing the
+		// snapshots. Sending the last call's input/output next to a cumulative
+		// total would make Input + Output != Total in every client that renders
+		// the three together.
 		_ = a.server.SendSessionUpdate(sessionID, acp.TokenUsageUpdate{
-			SessionUpdate: acp.UpdateTypeTokenUsage,
-			InputTokens:   totalInputTokens,
-			OutputTokens:  totalOutputTokens,
-			TotalTokens:   totalInputTokens + totalOutputTokens,
+			SessionUpdate:     acp.UpdateTypeTokenUsage,
+			InputTokens:       totalInputTokens,
+			OutputTokens:      totalOutputTokens,
+			TotalTokens:       totalInputTokens + totalOutputTokens,
+			CachedInputTokens: totalCachedInputTokens,
 		})
 		a.progress.finishCall(response.OutputTokens)
 
@@ -1915,6 +1952,7 @@ func (a *Agent) runReActLoop(
 			ReasoningSignature:  reasonSig,
 			ToolCalls:           response.ToolCalls,
 			ReasoningDurationMs: reasoningMs,
+			Segments:            segmentsFromLedger(&segments, reasonStore, response.Content),
 			Model:               transport.model,
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		}
@@ -2105,8 +2143,8 @@ func (a *Agent) runReActLoop(
 			case repeatTripped && loopNudges >= loopNudgeBudget:
 				if stuckAction == config.AgentLoopStuckActionStop {
 					a.recordSkippedToolCalls(&messages, response.ToolCalls[i:], toolLoopSkippedResult)
-					return string(acp.StopReasonRefused), fmt.Errorf(
-						"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)
+					return string(acp.StopReasonRefused), &session.LoopStopError{Msg: fmt.Sprintf(
+						"stopped: the model kept requesting the same %s call with identical arguments", tc.Name)}
 				}
 				a.log.Warn("loop guard quarantined a repeated tool call", "tool", tc.Name)
 				if !a.quarantineLoop(tc, nil) {
@@ -2253,13 +2291,8 @@ func (a *Agent) runReActLoop(
 		// UI renders the screenshot from the tool-call result's saved path, and keeping
 		// it out of history avoids a spurious user bubble in the transcript and re-sending
 		// every screenshot on later turns.
-		if imgs := a.takeToolImages(); len(imgs) > 0 {
-			messages = append(messages, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    browserVisionNote,
-				ImageParts: imgs,
-				CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-			})
+		if screenshots := a.takeToolImages(); len(screenshots) > 0 {
+			messages = addBrowserScreenshots(messages, screenshots)
 		}
 	}
 
@@ -2279,6 +2312,7 @@ func (a *Agent) persistLoopAbortedMessage(
 	model string,
 	response *llm.Response,
 	reasoningBuf *strings.Builder,
+	segments *segmentLedger,
 	reasonClockStart, reasonClockEnd time.Time,
 	minCycles int,
 ) {
@@ -2333,6 +2367,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		Reasoning:           reasonStore,
 		ReasoningSignature:  reasonSig,
 		ReasoningDurationMs: reasoningMs,
+		Segments:            segmentsFromLedger(segments, reasonStore, content),
 		Model:               model,
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 	}
@@ -2446,9 +2481,9 @@ func loopAbortChannelName(c loopAbortChannel) string {
 // nudge. The session manager records it as a UI log entry with a Retry control.
 func loopAbortError(c loopAbortChannel) error {
 	if c == loopAbortReasoning {
-		return fmt.Errorf("stopped: the model kept repeating the same reasoning without reaching an answer")
+		return &session.LoopStopError{Msg: "stopped: the model kept repeating the same reasoning without reaching an answer"}
 	}
-	return fmt.Errorf("stopped: the model kept repeating the same output instead of finishing the task")
+	return &session.LoopStopError{Msg: "stopped: the model kept repeating the same output instead of finishing the task"}
 }
 
 // executeToolCall runs a single tool call and reports updates to the client.
@@ -2843,6 +2878,21 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		// Telegram chat as photos. After a reload they come from the result
 		// message itself, which keeps them.
 		previewMeta = session.ToolImagesMeta(previewMeta, toolImagesForSurfaces(sessionID, a.callImages))
+	}
+
+	// The digest of the whole result, not of the preview the update carries:
+	// the session supervisor tells a repeated call that returned the same
+	// thing from one whose output changed past the preview's lines.
+	if payload != "" {
+		if previewMeta == nil {
+			previewMeta = map[string]interface{}{}
+		}
+		foxxycodeMeta, _ := previewMeta["foxxycode"].(map[string]interface{})
+		if foxxycodeMeta == nil {
+			foxxycodeMeta = map[string]interface{}{}
+			previewMeta["foxxycode"] = foxxycodeMeta
+		}
+		foxxycodeMeta[session.ToolResultDigestMetaKey] = session.ToolResultDigest(payload)
 	}
 
 	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{

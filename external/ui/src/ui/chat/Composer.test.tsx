@@ -7,11 +7,17 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { Composer } from "./Composer";
+import {
+  installEmbedHostBridge,
+  INSERT_FILE_MENTION_MESSAGE_TYPE,
+} from "../embedHostBridge";
 import { setSendMode, DEFAULT_SEND_MODE } from "../i18n/sendModeConfig";
-import { emitFileMention } from "../skills/fileMentionBus";
+import { emitFileMentions } from "../skills/fileMentionBus";
+import { installFoxxyCodeUiApi } from "../theme/foxxycodeUiApi";
 import {
   recordWorkspaceAtRecent,
   WORKSPACE_AT_RECENTS_NO_SESSION_KEY,
@@ -20,6 +26,7 @@ import {
 afterEach(() => {
   cleanup();
   setSendMode(DEFAULT_SEND_MODE);
+  localStorage.removeItem("foxxycode.chat-layout");
   delete document.documentElement.dataset.embed;
 });
 
@@ -127,7 +134,9 @@ test("mode menu renders Debug and applies its mode class", () => {
       onSend={() => {}}
     />,
   );
-  expect(screen.getByRole("button", { name: "Mode" })).toHaveClass("mode-debug");
+  expect(screen.getByRole("button", { name: "Mode" })).toHaveClass(
+    "mode-debug",
+  );
 });
 
 test("switching session refocuses textarea in active chat", () => {
@@ -164,9 +173,7 @@ test("switching session refocuses textarea in active chat", () => {
 test("menu flips up on start screen when the window is too short below the trigger", () => {
   // Simulate a short desktop window with the composer near the bottom: the
   // trigger sits low, so a downward menu would be clipped and must open up.
-  const innerH = vi
-    .spyOn(window, "innerHeight", "get")
-    .mockReturnValue(360);
+  const innerH = vi.spyOn(window, "innerHeight", "get").mockReturnValue(360);
   const rectSpy = vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockReturnValue({
@@ -199,21 +206,45 @@ test("a touch-only device keeps the keyboard closed on the start screen and in a
   stubViewport({ narrow: true, touchOnly: true });
   try {
     const hero = render(
-      <Composer value="" isEmpty sessionId="" mode="agent" modes={["agent"]}
-        onModeChange={() => {}} onChange={() => {}} onSend={() => {}} />,
+      <Composer
+        value=""
+        isEmpty
+        sessionId=""
+        mode="agent"
+        modes={["agent"]}
+        onModeChange={() => {}}
+        onChange={() => {}}
+        onSend={() => {}}
+      />,
     );
     expect(screen.getByRole("textbox", { name: "Message" })).not.toHaveFocus();
     hero.unmount();
 
     const { rerender } = render(
-      <Composer value="" isEmpty={false} sessionId="sess-a" mode="agent" modes={["agent"]}
-        onModeChange={() => {}} onChange={() => {}} onSend={() => {}} />,
+      <Composer
+        value=""
+        isEmpty={false}
+        sessionId="sess-a"
+        mode="agent"
+        modes={["agent"]}
+        onModeChange={() => {}}
+        onChange={() => {}}
+        onSend={() => {}}
+      />,
     );
     const ta = screen.getByRole("textbox", { name: "Message" });
     expect(ta).not.toHaveFocus();
     rerender(
-      <Composer value="" isEmpty={false} sessionId="sess-b" mode="agent" modes={["agent"]}
-        onModeChange={() => {}} onChange={() => {}} onSend={() => {}} />,
+      <Composer
+        value=""
+        isEmpty={false}
+        sessionId="sess-b"
+        mode="agent"
+        modes={["agent"]}
+        onModeChange={() => {}}
+        onChange={() => {}}
+        onSend={() => {}}
+      />,
     );
     expect(ta).not.toHaveFocus();
   } finally {
@@ -225,8 +256,16 @@ test("a narrow desktop window still focuses the field: it has a keyboard", () =>
   stubViewport({ narrow: true, touchOnly: false });
   try {
     render(
-      <Composer value="" isEmpty sessionId="" mode="agent" modes={["agent"]}
-        onModeChange={() => {}} onChange={() => {}} onSend={() => {}} />,
+      <Composer
+        value=""
+        isEmpty
+        sessionId=""
+        mode="agent"
+        modes={["agent"]}
+        onModeChange={() => {}}
+        onChange={() => {}}
+        onSend={() => {}}
+      />,
     );
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveFocus();
   } finally {
@@ -257,58 +296,58 @@ test("send play disabled when input empty", () => {
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 });
 
-  test("send play enabled when draft has text", () => {
-    render(
-      <Composer
-        value="hi"
-        isEmpty={true}
-        mode="agent"
-        modes={["agent", "plan"]}
-        onModeChange={() => {}}
-        onChange={() => {}}
-        onSend={() => {}}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
-  });
+test("send play enabled when draft has text", () => {
+  render(
+    <Composer
+      value="hi"
+      isEmpty={true}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={() => {}}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
+});
 
-  test("click Send button calls onSend with trimmed text", () => {
-    const onSend = vi.fn();
-    render(
-      <Composer
-        value="  hello world  "
-        isEmpty={true}
-        mode="agent"
-        modes={["agent", "plan"]}
-        onModeChange={() => {}}
-        onChange={() => {}}
-        onSend={onSend}
-      />,
-    );
-    const btn = screen.getByRole("button", { name: "Send" });
-    fireEvent.click(btn);
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith("hello world");
-  });
+test("click Send button calls onSend with trimmed text", () => {
+  const onSend = vi.fn();
+  render(
+    <Composer
+      value="  hello world  "
+      isEmpty={true}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={onSend}
+    />,
+  );
+  const btn = screen.getByRole("button", { name: "Send" });
+  fireEvent.click(btn);
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSend).toHaveBeenCalledWith("hello world");
+});
 
-  test("pressing Enter calls onSend with trimmed text", () => {
-    const onSend = vi.fn();
-    render(
-      <Composer
-        value="  test input  "
-        isEmpty={false}
-        mode="agent"
-        modes={["agent", "plan"]}
-        onModeChange={() => {}}
-        onChange={() => {}}
-        onSend={onSend}
-      />,
-    );
-    const ta = screen.getByRole("textbox", { name: "Message" });
-    fireEvent.keyDown(ta, { key: "Enter", code: "Enter", charCode: 13 });
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith("test input");
-  });
+test("pressing Enter calls onSend with trimmed text", () => {
+  const onSend = vi.fn();
+  render(
+    <Composer
+      value="  test input  "
+      isEmpty={false}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={onSend}
+    />,
+  );
+  const ta = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.keyDown(ta, { key: "Enter", code: "Enter", charCode: 13 });
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSend).toHaveBeenCalledWith("test input");
+});
 
 function renderSendModeComposer(onSend: () => void) {
   render(
@@ -372,7 +411,10 @@ test("the slash menu lists /docs where the reader can open", async () => {
         ok: true,
         json: async () =>
           String(url).includes("/foxxycode/slash-commands")
-            ? { object: "foxxycode.commands", items: [{ name: "compact", description: "Summarize" }] }
+            ? {
+                object: "foxxycode.commands",
+                items: [{ name: "compact", description: "Summarize" }],
+              }
             : { items: [], has_more: false, page: 1 },
       }),
     ),
@@ -394,12 +436,16 @@ test("the slash menu lists /docs where the reader can open", async () => {
   }
   render(<Harness />);
   const ta = screen.getByRole("textbox", { name: "Message" });
-  fireEvent.change(ta, { target: { value: "/do", selectionStart: 3, selectionEnd: 3 } });
+  fireEvent.change(ta, {
+    target: { value: "/do", selectionStart: 3, selectionEnd: 3 },
+  });
   // No skill matches "do", yet the menu stays open on the command.
   await waitFor(() => {
-      expect(screen.getByTestId("slash-command-row-docs")).toBeTruthy();
+    expect(screen.getByTestId("slash-command-row-docs")).toBeTruthy();
   });
-  expect(screen.getByTestId("slash-command-row-docs").textContent).toContain("documentation");
+  expect(screen.getByTestId("slash-command-row-docs").textContent).toContain(
+    "documentation",
+  );
   vi.unstubAllGlobals();
 });
 
@@ -434,7 +480,10 @@ test("Tab key selects first slash command from picker", async () => {
         mode="agent"
         modes={["agent", "plan"]}
         onModeChange={() => {}}
-        onChange={(v) => { setValue(v); onChange(v); }}
+        onChange={(v) => {
+          setValue(v);
+          onChange(v);
+        }}
         onSend={() => {}}
       />
     );
@@ -442,10 +491,14 @@ test("Tab key selects first slash command from picker", async () => {
 
   render(<Harness />);
   const ta = screen.getByRole("textbox", { name: "Message" });
-  fireEvent.change(ta, { target: { value: "/gen", selectionStart: 4, selectionEnd: 4 } });
+  fireEvent.change(ta, {
+    target: { value: "/gen", selectionStart: 4, selectionEnd: 4 },
+  });
 
   await waitFor(() => {
-    expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeTruthy();
+    expect(
+      screen.queryByRole("listbox", { name: "Slash commands" }),
+    ).toBeTruthy();
   });
 
   fireEvent.keyDown(ta, { key: "Tab", code: "Tab" });
@@ -480,6 +533,39 @@ test("composer highlights only the active slash draft at caret", () => {
 
   const chip = screen.getByTestId("composer-skill-chip");
   expect(chip).toHaveTextContent("/find-skil");
+});
+
+test("composer mirror leaves the prompt inset to the stylesheet when a pasted draft gets a scrollbar", () => {
+  function Harness() {
+    const [value, setValue] = useState("");
+    return (
+      <Composer
+        value={value}
+        isEmpty={false}
+        mode="agent"
+        modes={["agent", "plan"]}
+        onModeChange={() => {}}
+        onChange={setValue}
+        onSend={() => {}}
+      />
+    );
+  }
+
+  render(<Harness />);
+  const ta = screen.getByRole("textbox", { name: "Message" });
+  Object.defineProperty(ta, "offsetWidth", { configurable: true, value: 720 });
+  Object.defineProperty(ta, "clientWidth", { configurable: true, value: 705 });
+  fireEvent.change(ta, {
+    target: {
+      value:
+        '[{"title":"Текущие остатки на счетах","url":"/reportserver?report_name=acc_prepay"}]',
+    },
+  });
+
+  const mirror = document.querySelector(
+    ".composer-mirror-inner",
+  ) as HTMLElement;
+  expect(mirror.style.paddingRight).toBe("");
 });
 
 test("no slash chip and no menu after API returns zero commands for prefix", async () => {
@@ -618,7 +704,10 @@ test("opening the @ menu fetches the IDE terminal list", async () => {
 // /docs is the console's help command; in the web UI it opens the reader
 // instead of going to the agent as a prompt.
 describe("/docs", () => {
-  function renderWith(value: string, extra: Partial<Parameters<typeof Composer>[0]> = {}) {
+  function renderWith(
+    value: string,
+    extra: Partial<Parameters<typeof Composer>[0]> = {},
+  ) {
     const onSend = vi.fn();
     const onDocsCommand = vi.fn();
     const onQueue = vi.fn();
@@ -641,7 +730,9 @@ describe("/docs", () => {
 
   test("opens the reader with what follows it, and sends nothing", () => {
     const { onSend, onDocsCommand } = renderWith("  /docs telegram proxy ");
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+      key: "Enter",
+    });
     expect(onDocsCommand).toHaveBeenCalledWith("telegram proxy");
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -654,17 +745,24 @@ describe("/docs", () => {
   });
 
   test("works while a turn runs instead of joining the queue", () => {
-    const { onQueue, onDocsCommand } = renderWith("/docs features/mentions#completion", {
-      generating: true,
+    const { onQueue, onDocsCommand } = renderWith(
+      "/docs features/mentions#completion",
+      {
+        generating: true,
+      },
+    );
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+      key: "Enter",
     });
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
     expect(onDocsCommand).toHaveBeenCalledWith("features/mentions#completion");
     expect(onQueue).not.toHaveBeenCalled();
   });
 
   test("a word that only starts like it is an ordinary prompt", () => {
     const { onSend, onDocsCommand } = renderWith("/docsify the readme");
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+      key: "Enter",
+    });
     expect(onDocsCommand).not.toHaveBeenCalled();
     expect(onSend).toHaveBeenCalledWith("/docsify the readme");
   });
@@ -685,7 +783,9 @@ test("/mcp opens MCP settings without sending a prompt", () => {
       onMCPCommand={onMCPCommand}
     />,
   );
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+    key: "Enter",
+  });
   expect(onMCPCommand).toHaveBeenCalledOnce();
   expect(onSend).not.toHaveBeenCalled();
 });
@@ -713,7 +813,9 @@ test.each([
       onMCPCommand={onMCPCommand}
     />,
   );
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+    key: "Enter",
+  });
   expect(onMCPCommand).toHaveBeenCalledTimes(opens ? 1 : 0);
   expect(onSend).toHaveBeenCalledTimes(opens ? 0 : 1);
 });
@@ -738,7 +840,9 @@ test("generating shows stop and calls onStop", () => {
   const b = screen.getByRole("button", { name: "Stop generation" });
   expect(b).not.toBeDisabled();
   expect(b).toHaveClass("composer-send-stop");
-  expect(b.querySelector(".composer-send-glyph .composer-stop-square")).toBeTruthy();
+  expect(
+    b.querySelector(".composer-send-glyph .composer-stop-square"),
+  ).toBeTruthy();
   expect(b.closest(".composer-bar-actions")).toBeTruthy();
   fireEvent.click(b);
   expect(stopped).toBe(true);
@@ -874,7 +978,11 @@ test("context popover percent follows breakdown not cumulative tokenUsage pct", 
       isEmpty={false}
       mode="agent"
       modes={["agent", "plan"]}
-      tokenUsage={{ inputTokens: 800000, outputTokens: 20000, totalTokens: 820000 }}
+      tokenUsage={{
+        inputTokens: 800000,
+        outputTokens: 20000,
+        totalTokens: 820000,
+      }}
       contextPct={100}
       maxContextTokens={128000}
       contextBreakdown={breakdown}
@@ -885,7 +993,9 @@ test("context popover percent follows breakdown not cumulative tokenUsage pct", 
   );
   fireEvent.click(screen.getByTestId("composer-context-ring-host"));
   expect(screen.getByText(/18\.6% [Uu]sed/)).toBeTruthy();
-  const fg = document.querySelector(".context-ring-fg") as SVGCircleElement | null;
+  const fg = document.querySelector(
+    ".context-ring-fg",
+  ) as SVGCircleElement | null;
   expect(fg).toBeTruthy();
   const c = 2 * Math.PI * 12;
   const off = Number.parseFloat(fg!.getAttribute("stroke-dashoffset") || "0");
@@ -935,7 +1045,9 @@ function stubMatchMediaMobile(isMobile: boolean) {
   }));
 }
 
-test("desktop: Ctrl+Enter calls onSend", () => {
+// The card holds the field and the bar, nothing above the field: the wand
+// stands in the field's top right corner, so the placeholder starts at the top.
+test("the improve-prompt button stands in the field's corner and the card has no chip row", () => {
   stubMatchMediaMobile(false);
   setSendMode("ctrl_enter");
   const onSend = vi.fn();
@@ -950,30 +1062,96 @@ test("desktop: Ctrl+Enter calls onSend", () => {
       onSend={onSend}
     />,
   );
-  const ta = screen.getByRole("textbox", { name: "Message" });
-  fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true });
-  expect(onSend).toHaveBeenCalledTimes(1);
-  expect(onSend).toHaveBeenCalledWith("hello");
+  const button = screen.getByTestId("composer-enhance-btn");
+  expect(button).toHaveAttribute("title", "Enhance prompt");
+  expect(button.parentElement).toHaveClass("composer-field-wrap");
+  expect(button.closest(".composer-bar")).toBeNull();
+  expect(document.querySelector(".composer-context-row")).toBeNull();
+  // The environment is an item of the nav rail, not a chip of the composer.
+  expect(screen.queryByTestId("nav-environment")).toBeNull();
   vi.unstubAllGlobals();
 });
 
-test("desktop: Shift+Enter does not call onSend", () => {
+const pickCtx = {
+  path: "/w/demo",
+  name: "demo",
+  is_git_repo: true,
+  is_worktree: false,
+  repo_root: "/w/demo",
+  branch: "main",
+  branches: ["main", "feat/x"],
+};
+
+// Before the chat starts, where it will work is still a choice: the plate over
+// the card offers the folder and the branch as picks and the worktree as a
+// checkbox. Git's count waits for a session.
+test("before a chat starts the folder, branch and worktree are picks on the plate over the card", () => {
   stubMatchMediaMobile(false);
-  const onSend = vi.fn();
+  const onWorkspacePickBranch = vi.fn();
   render(
     <Composer
-      value="hello"
-      isEmpty={false}
+      value=""
+      isEmpty={true}
       mode="agent"
       modes={["agent", "plan"]}
       onModeChange={() => {}}
       onChange={() => {}}
-      onSend={onSend}
+      onSend={() => {}}
+      workspaceCtx={pickCtx}
+      onWorkspacePickFolder={() => {}}
+      onWorkspacePickBranch={onWorkspacePickBranch}
+      onWorktreeToggle={() => {}}
     />,
   );
-  const ta = screen.getByRole("textbox", { name: "Message" });
-  fireEvent.keyDown(ta, { key: "Enter", shiftKey: true });
-  expect(onSend).not.toHaveBeenCalled();
+  const plate = screen.getByTestId("workspace-bar");
+  expect(plate).toHaveClass("workspace-bar--pick");
+  const card = document.querySelector(".composer-card")!;
+  expect(plate.nextElementSibling).toBe(card);
+  expect(card).toHaveClass("composer-card--joined");
+  const folder = within(plate).getByTestId("composer-workspace-chip");
+  expect(folder.tagName).toBe("BUTTON");
+  expect(folder.textContent).toBe("demo");
+  const branch = within(plate).getByTestId("composer-branch-chip");
+  expect(branch.textContent).toBe("main");
+  expect(within(plate).getByTestId("composer-worktree-checkbox")).toBeTruthy();
+  expect(within(plate).queryByTestId("workspace-bar-edits")).toBeNull();
+  fireEvent.click(branch);
+  fireEvent.click(screen.getByTestId("workspace-branch-row-feat/x"));
+  expect(onWorkspacePickBranch).toHaveBeenCalledWith("feat/x", false);
+  vi.unstubAllGlobals();
+});
+
+// The worktree choice is the browser's for every folder, but a folder with no
+// git index has no branch to switch: the plate offers the folder alone, even
+// with the worktree checkbox switched on.
+test("a folder in no repository: the plate offers the folder alone", () => {
+  stubMatchMediaMobile(false);
+  render(
+    <Composer
+      worktreePref={true}
+      value=""
+      isEmpty={true}
+      mode="agent"
+      modes={["agent", "plan"]}
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={() => {}}
+      workspaceCtx={{
+        path: "/tmp/plain",
+        name: "plain",
+        is_git_repo: false,
+        is_worktree: false,
+      }}
+      onWorkspacePickFolder={() => {}}
+    />,
+  );
+  const plate = screen.getByTestId("workspace-bar");
+  expect(within(plate).getByTestId("composer-workspace-chip").textContent).toBe(
+    "plain",
+  );
+  expect(within(plate).queryByTestId("composer-branch-chip")).toBeNull();
+  expect(within(plate).queryByTestId("composer-worktree-checkbox")).toBeNull();
+  expect(within(plate).queryByTestId("workspace-bar-edits")).toBeNull();
   vi.unstubAllGlobals();
 });
 
@@ -1086,15 +1264,28 @@ test("narrow editor embed: off mode — no keyboard send", () => {
   fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true });
   expect(onSend).not.toHaveBeenCalled();
 
-
   vi.unstubAllGlobals();
 });
 
 test("Ctrl+Enter expands a fence marker into an editable monospace code block", () => {
   stubViewport({ narrow: false, touchOnly: false });
-  const onSend = vi.fn(); const onChange = vi.fn();
-  render(<Composer value={"before\n```"} isEmpty={false} generating={false} mode="agent" modes={["agent"]} onModeChange={() => {}} onChange={onChange} onSend={onSend} />);
-  const ta = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const onSend = vi.fn();
+  const onChange = vi.fn();
+  render(
+    <Composer
+      value={"before\n```"}
+      isEmpty={false}
+      generating={false}
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onChange={onChange}
+      onSend={onSend}
+    />,
+  );
+  const ta = screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
   ta.setSelectionRange("before\n```".length, "before\n```".length);
   fireEvent.keyDown(ta, { key: "Enter", ctrlKey: true });
 
@@ -1160,7 +1351,9 @@ test("selecting a file shows attachment chip", async () => {
       onSend={() => {}}
     />,
   );
-  const fileInput = screen.getByTestId("composer-file-input") as HTMLInputElement;
+  const fileInput = screen.getByTestId(
+    "composer-file-input",
+  ) as HTMLInputElement;
   const file = new File(["content"], "photo.png", { type: "image/png" });
   fireEvent.change(fileInput, { target: { files: [file] } });
   await waitFor(() => {
@@ -1184,7 +1377,9 @@ test("send with attached file passes files to onSend", async () => {
       onSend={onSend}
     />,
   );
-  const fileInput = screen.getByTestId("composer-file-input") as HTMLInputElement;
+  const fileInput = screen.getByTestId(
+    "composer-file-input",
+  ) as HTMLInputElement;
   const file = new File(["data"], "img.png", { type: "image/png" });
   fireEvent.change(fileInput, { target: { files: [file] } });
   await waitFor(() => screen.getByText("img.png"));
@@ -1196,11 +1391,29 @@ test("send with attached file passes files to onSend", async () => {
 test("Tab queues the alternate mode and clears attached images", async () => {
   stubMatchMediaMobile(false);
   const onQueue = vi.fn();
-  render(<Composer value="inspect this" isEmpty={false} generating={true} mode="agent" modes={["agent"]} llmModelMultimodal={true} queueMode="steer" onModeChange={() => {}} onChange={() => {}} onSend={() => {}} onQueue={onQueue} />);
+  render(
+    <Composer
+      value="inspect this"
+      isEmpty={false}
+      generating={true}
+      mode="agent"
+      modes={["agent"]}
+      llmModelMultimodal={true}
+      queueMode="steer"
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={() => {}}
+      onQueue={onQueue}
+    />,
+  );
   const file = new File(["image"], "img.png", { type: "image/png" });
-  fireEvent.change(screen.getByTestId("composer-file-input"), { target: { files: [file] } });
+  fireEvent.change(screen.getByTestId("composer-file-input"), {
+    target: { files: [file] },
+  });
   await waitFor(() => screen.getByText("img.png"));
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "Tab" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), {
+    key: "Tab",
+  });
   expect(onQueue).toHaveBeenCalledWith("inspect this", "after_turn", [file]);
   expect(screen.queryByText("img.png")).toBeNull();
   vi.unstubAllGlobals();
@@ -1246,7 +1459,10 @@ test("enhance button posts draft and replaces text with the result", async () =>
   const onChange = vi.fn();
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
-    json: async () => ({ object: "foxxycode.enhance_prompt", text: "Refactor the memory endpoint and add tests." }),
+    json: async () => ({
+      object: "foxxycode.enhance_prompt",
+      text: "Refactor the memory endpoint and add tests.",
+    }),
   });
   vi.stubGlobal("fetch", fetchMock);
   render(
@@ -1262,11 +1478,15 @@ test("enhance button posts draft and replaces text with the result", async () =>
   );
   fireEvent.click(screen.getByTestId("composer-enhance-btn"));
   await waitFor(() => {
-    expect(onChange).toHaveBeenCalledWith("Refactor the memory endpoint and add tests.");
+    expect(onChange).toHaveBeenCalledWith(
+      "Refactor the memory endpoint and add tests.",
+    );
   });
   const call = fetchMock.mock.calls[0] ?? [];
   expect(call[0]).toBe("/foxxycode/enhance-prompt");
-  expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ text: "fix memory thing" });
+  expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({
+    text: "fix memory thing",
+  });
   vi.unstubAllGlobals();
 });
 
@@ -1274,7 +1494,10 @@ test("enhance sends the session id so the backend can use the session model", as
   stubMatchMediaMobile(false);
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
-    json: async () => ({ object: "foxxycode.enhance_prompt", text: "Better draft." }),
+    json: async () => ({
+      object: "foxxycode.enhance_prompt",
+      text: "Better draft.",
+    }),
   });
   vi.stubGlobal("fetch", fetchMock);
   render(
@@ -1292,9 +1515,9 @@ test("enhance sends the session id so the backend can use the session model", as
   fireEvent.click(screen.getByTestId("composer-enhance-btn"));
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   const init = (fetchMock.mock.calls[0] ?? [])[1] as RequestInit;
-  expect((init.headers as Record<string, string>)["X-FoxxyCode-Session-ID"]).toBe(
-    "sess_abc123",
-  );
+  expect(
+    (init.headers as Record<string, string>)["X-FoxxyCode-Session-ID"],
+  ).toBe("sess_abc123");
   vi.unstubAllGlobals();
 });
 
@@ -1386,7 +1609,7 @@ test("a dropped file lands in the draft as its full relative path and is sent ve
   }
   render(<Harness />);
 
-  emitFileMention("external/ui/src/ui/chat/Composer.tsx");
+  emitFileMentions(["external/ui/src/ui/chat/Composer.tsx"]);
 
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
   await waitFor(() => {
@@ -1416,9 +1639,9 @@ test("a dropped directory keeps its trailing slash in the sent mention", async (
   render(<Harness />);
 
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
-  emitFileMention("src/");
+  emitFileMentions(["src/"]);
   await waitFor(() => expect(ta.value).toBe("@src/ "));
-  emitFileMention("src/my dir/");
+  emitFileMentions(["src/my dir/"]);
   await waitFor(() => expect(ta.value).toBe('@src/ @"src/my dir/" '));
 
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1442,10 +1665,10 @@ test("a second dropped file keeps the first mention's full path", async () => {
   }
   render(<Harness />);
 
-  emitFileMention("a/foo.ts");
+  emitFileMentions(["a/foo.ts"]);
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
   await waitFor(() => expect(ta.value).toBe("@a/foo.ts "));
-  emitFileMention("b/foo.ts");
+  emitFileMentions(["b/foo.ts"]);
   await waitFor(() => expect(ta.value).toBe("@a/foo.ts @b/foo.ts "));
 });
 
@@ -1459,16 +1682,23 @@ function fileDropTransfer(uriList: string): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
-  const ev = new Event("drop", { bubbles: true, cancelable: true }) as Event & {
-    dataTransfer: DataTransfer;
-  };
-  Object.defineProperty(ev, "dataTransfer", { value: fileDropTransfer(uriList) });
-  document.dispatchEvent(ev);
+function dispatchTransfer(target: EventTarget, transfer: DataTransfer) {
+  const ev = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "dataTransfer", { value: transfer });
+  target.dispatchEvent(ev);
   return { defaultPrevented: ev.defaultPrevented };
 }
 
-function renderDropComposer() {
+function dispatchDrop(uriList: string): { defaultPrevented: boolean } {
+  return dispatchTransfer(document, fileDropTransfer(uriList));
+}
+
+function renderDropComposer(
+  opts: {
+    multimodal?: boolean;
+    onSend?: (text: string, files?: File[]) => void;
+  } = {},
+) {
   function Harness() {
     const [value, setValue] = useState("");
     return (
@@ -1478,9 +1708,10 @@ function renderDropComposer() {
         sessionId="sess_1"
         mode="agent"
         modes={["agent", "plan"]}
+        llmModelMultimodal={opts.multimodal === true}
         onModeChange={() => {}}
         onChange={setValue}
-        onSend={() => {}}
+        onSend={opts.onSend ?? (() => {})}
       />
     );
   }
@@ -1498,7 +1729,9 @@ test("a file dropped outside the composer is claimed and becomes a mention", asy
   vi.stubGlobal("fetch", fetchMock);
   renderDropComposer();
 
-  const { defaultPrevented } = dispatchDrop("file:///C:/project/src/app/main.ts");
+  const { defaultPrevented } = dispatchDrop(
+    "file:///C:/project/src/app/main.ts",
+  );
 
   expect(defaultPrevented).toBe(true);
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
@@ -1514,7 +1747,10 @@ test("a drag that carries no files is left alone", () => {
     dataTransfer: DataTransfer;
   };
   Object.defineProperty(ev, "dataTransfer", {
-    value: { types: ["text/plain"], getData: () => "hello" } as unknown as DataTransfer,
+    value: {
+      types: ["text/plain"],
+      getData: () => "hello",
+    } as unknown as DataTransfer,
   });
   document.dispatchEvent(ev);
   expect(ev.defaultPrevented).toBe(false);
@@ -1529,7 +1765,9 @@ test("in the IntelliJ embed the drop is claimed but left to the host", async () 
   vi.stubGlobal("fetch", fetchMock);
   renderDropComposer();
 
-  const { defaultPrevented } = dispatchDrop("file:///C:/project/src/app/main.ts");
+  const { defaultPrevented } = dispatchDrop(
+    "file:///C:/project/src/app/main.ts",
+  );
 
   expect(defaultPrevented).toBe(true);
   await waitFor(() => {
@@ -1540,9 +1778,96 @@ test("in the IntelliJ embed the drop is claimed but left to the host", async () 
   vi.unstubAllGlobals();
 });
 
-// The VS Code webview shares the intellij flat chrome but not the drop gate: its drops carry
-// a text/uri-list the page can relativize itself, and the extension has no JS bridge into the
-// cross-origin iframe to insert the mention for it.
+test("an IntelliJ host drop inserts the whole selection before the composer mounts", () => {
+  document.documentElement.dataset.embed = "intellij";
+  installFoxxyCodeUiApi();
+  try {
+    expect(window.foxxycodeUi!.insertFileMentions(["src/", "README.md"])).toBe(
+      true,
+    );
+    renderDropComposer();
+    expect(
+      (screen.getByLabelText("Message") as HTMLTextAreaElement).value,
+    ).toBe("@src/ @README.md ");
+  } finally {
+    delete window.foxxycodeUi;
+  }
+});
+
+test("a VS Code host message inserts the whole selection into the composer", () => {
+  document.documentElement.dataset.embed = "vscode";
+  const originalParent = window.parent;
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  Object.defineProperty(window, "parent", {
+    value: parent,
+    configurable: true,
+  });
+  const uninstall = installEmbedHostBridge();
+  try {
+    renderDropComposer();
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: parent,
+          data: {
+            type: INSERT_FILE_MENTION_MESSAGE_TYPE,
+            paths: ["src/", "README.md"],
+          },
+        }),
+      );
+    });
+    expect(
+      (screen.getByLabelText("Message") as HTMLTextAreaElement).value,
+    ).toBe("@src/ @README.md ");
+  } finally {
+    uninstall?.();
+    Object.defineProperty(window, "parent", {
+      value: originalParent,
+      configurable: true,
+    });
+  }
+});
+
+for (const multimodal of [false, true]) {
+  test(`an IntelliJ directory drop stays a mention with multimodal=${multimodal}`, async () => {
+    document.documentElement.dataset.embed = "intellij";
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const ev = new Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    }) as Event & {
+      dataTransfer: DataTransfer;
+    };
+    Object.defineProperty(ev, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [new File([""], "sample-dir")],
+        dropEffect: "none",
+        getData: () => "",
+      } as unknown as DataTransfer,
+    });
+    document.querySelector(".composer-card")!.dispatchEvent(ev);
+
+    expect(ev.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("composer-attachment-chip")).toHaveLength(
+        0,
+      );
+      expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    });
+
+    // The host's half of the same drop inserts the mention over the JS bridge.
+    emitFileMentions(["sample-dir/"]);
+    const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    await waitFor(() => expect(ta.value).toBe("@sample-dir/ "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("@sample-dir/");
+    expect(onSend.mock.calls[0]).toHaveLength(1);
+  });
+}
+
+// VS Code sends paths to the page, which resolves them through the backend.
 test("in the VS Code embed the page resolves the drop itself", async () => {
   document.documentElement.dataset.embed = "vscode";
   const fetchMock = vi.fn().mockResolvedValue({
@@ -1552,7 +1877,9 @@ test("in the VS Code embed the page resolves the drop itself", async () => {
   vi.stubGlobal("fetch", fetchMock);
   renderDropComposer();
 
-  const { defaultPrevented } = dispatchDrop("file:///C:/project/src/app/main.ts");
+  const { defaultPrevented } = dispatchDrop(
+    "file:///C:/project/src/app/main.ts",
+  );
 
   expect(defaultPrevented).toBe(true);
   const ta = screen.getByLabelText("Message") as HTMLTextAreaElement;
@@ -1566,25 +1893,65 @@ test("in the VS Code embed the page resolves the drop itself", async () => {
   vi.unstubAllGlobals();
 });
 
-test("enhance button shares the composer context row with workspace controls", () => {
-  render(
-    <Composer
-      value="fix memory thing"
-      isEmpty={false}
-      mode="agent"
-      modes={["agent", "plan"]}
-      onModeChange={() => {}}
-      onChange={() => {}}
-      onSend={() => {}}
-    />,
-  );
+test.each(["intellij", "vscode"])(
+  "plain-text drops in the %s textarea keep the browser default",
+  (embed) => {
+    document.documentElement.dataset.embed = embed;
+    renderDropComposer();
+    const ta = screen.getByLabelText("Message");
+    const { defaultPrevented } = dispatchTransfer(ta, {
+      types: ["text/plain"],
+      files: [],
+      getData: () => "C:\\project\\just text",
+    } as unknown as DataTransfer);
+    expect(defaultPrevented).toBe(false);
+  },
+);
 
-  const button = screen.getByTestId("composer-enhance-btn");
-  expect(button).toHaveAttribute("title", "Enhance prompt");
-  expect(button.closest(".composer-context-row")).not.toBeNull();
-  expect(button.closest(".composer-field-wrap")).toBeNull();
-  expect(button.closest(".composer-bar")).toBeNull();
-});
+test.each([false, true])(
+  "the VS Code Explorer drop inserts only mentions with multimodal=%s",
+  async (multimodal) => {
+    document.documentElement.dataset.embed = "vscode";
+    const paths = ["C:\\project\\sample dir", "C:\\project\\example.ts"];
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        items: [
+          { path_rel: "sample dir/", ok: true },
+          { path_rel: "example.ts", ok: true },
+        ],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onSend = vi.fn();
+    renderDropComposer({ multimodal, onSend });
+    const { defaultPrevented } = dispatchTransfer(
+      screen.getByLabelText("Message"),
+      {
+        types: ["codefiles", "Files"],
+        files: [new File([""], "sample dir")],
+        dropEffect: "none",
+        getData: (type: string) =>
+          type.toLowerCase() === "codefiles" ? JSON.stringify(paths) : "",
+      } as unknown as DataTransfer,
+    );
+
+    expect(defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByLabelText("Message")).toHaveValue(
+        '@"sample dir/" @example.ts ',
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/foxxycode/workspace/relativize",
+      expect.objectContaining({ body: JSON.stringify({ paths }) }),
+    );
+    expect(screen.queryByTestId("composer-attachment-chip")).toBeNull();
+    expect(screen.queryByTestId("composer-attach-hint")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith('@"sample dir/" @example.ts');
+  },
+);
 
 // --- @path:N-M line-range picker ---
 
@@ -1621,7 +1988,10 @@ function stubWorkspaceFileFetch(lines: string[]) {
   return fetchMock;
 }
 
-function RangeHarness(props: { initial: string; onChange: (v: string) => void }) {
+function RangeHarness(props: {
+  initial: string;
+  onChange: (v: string) => void;
+}) {
   const [value, setValue] = useState(props.initial);
   return (
     <Composer
@@ -1752,7 +2122,9 @@ test("prose that never resolves to a file leaves the picker closed", async () =>
   stubWorkspaceFileFetch([]);
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve({ ok: false, status: 404, json: async () => ({}) })),
+    vi.fn(() =>
+      Promise.resolve({ ok: false, status: 404, json: async () => ({}) }),
+    ),
   );
   render(<RangeHarness initial="" onChange={() => {}} />);
 
@@ -1762,7 +2134,9 @@ test("prose that never resolves to a file leaves the picker closed", async () =>
   });
 
   await waitFor(() => {
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0);
+    expect(
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length,
+    ).toBeGreaterThan(0);
   });
   expect(screen.queryByTestId("at-range-picker")).toBeNull();
   vi.unstubAllGlobals();
@@ -1904,7 +2278,9 @@ test("switching sessions closes the range picker and refetches on the next digit
     expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
   });
   const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
-  expect(String(lastCall?.[0]).startsWith("/foxxycode/workspace/file?")).toBe(true);
+  expect(String(lastCall?.[0]).startsWith("/foxxycode/workspace/file?")).toBe(
+    true,
+  );
   await waitFor(() => {
     expect(screen.queryByTestId("at-range-picker")).toBeTruthy();
   });
@@ -1922,7 +2298,9 @@ type MentionStubRow = {
 };
 
 /** Answers GET /foxxycode/mentions from a map keyed by the query; records every URL. */
-function stubMentionsFetch(answers: Record<string, { items: MentionStubRow[]; total?: number }>) {
+function stubMentionsFetch(
+  answers: Record<string, { items: MentionStubRow[]; total?: number }>,
+) {
   const urls: string[] = [];
   const fetchMock = vi.fn((input: string) => {
     urls.push(String(input));
@@ -1931,7 +2309,10 @@ function stubMentionsFetch(answers: Record<string, { items: MentionStubRow[]; to
       const a = answers[u.searchParams.get("q") ?? ""] ?? { items: [] };
       return Promise.resolve({
         ok: true,
-        json: async () => ({ items: a.items, total: a.total ?? a.items.length }),
+        json: async () => ({
+          items: a.items,
+          total: a.total ?? a.items.length,
+        }),
       });
     }
     return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
@@ -1974,8 +2355,18 @@ test("the @ picker asks the server's search and names each candidate's kind", as
   const urls = stubMentionsFetch({
     app: {
       items: [
-        { kind: "file", insert: "@external/cli/app.go", label: "external/cli/app.go", detail: "external/cli/" },
-        { kind: "session", insert: "@session:sess_1", label: "App refactor", detail: "sess_1" },
+        {
+          kind: "file",
+          insert: "@external/cli/app.go",
+          label: "external/cli/app.go",
+          detail: "external/cli/",
+        },
+        {
+          kind: "session",
+          insert: "@session:sess_1",
+          label: "App refactor",
+          detail: "sess_1",
+        },
       ],
       total: 7,
     },
@@ -1984,14 +2375,20 @@ test("the @ picker asks the server's search and names each candidate's kind", as
   typeDraft(screen.getByRole("textbox", { name: "Message" }), "@app");
 
   await waitFor(() => {
-    expect(screen.getByTestId("mention-row-file-external_cli_app_go")).toBeTruthy();
+    expect(
+      screen.getByTestId("mention-row-file-external_cli_app_go"),
+    ).toBeTruthy();
   });
   const first = urls.find((u) => u.startsWith("/foxxycode/mentions?"));
   expect(first).toContain("q=app");
   // The picker just opened: the server rebuilds its workspace index.
   expect(first).toContain("refresh=1");
-  expect(screen.getByTestId("mention-row-session-App_refactor")).toHaveTextContent("session");
-  expect(screen.getByTestId("mention-more")).toHaveTextContent("2 of 7, type to narrow");
+  expect(
+    screen.getByTestId("mention-row-session-App_refactor"),
+  ).toHaveTextContent("session");
+  expect(screen.getByTestId("mention-more")).toHaveTextContent(
+    "2 of 7, type to narrow",
+  );
   vi.unstubAllGlobals();
 });
 
@@ -2001,7 +2398,11 @@ test("arrow keys pick the row that enter inserts, with a space after it", async 
     rea: {
       items: [
         { kind: "file", insert: "@README.md", label: "README.md" },
-        { kind: "file", insert: "@internal/agent/react.go", label: "internal/agent/react.go" },
+        {
+          kind: "file",
+          insert: "@internal/agent/react.go",
+          label: "internal/agent/react.go",
+        },
       ],
     },
   });
@@ -2027,8 +2428,14 @@ test("arrow keys pick the row that enter inserts, with a space after it", async 
 test("the server's answer keeps the row the arrows moved to among the recent picks", async () => {
   stubShell(true);
   localStorage.clear();
-  recordWorkspaceAtRecent(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, { path_rel: "b.go", kind: "file" });
-  recordWorkspaceAtRecent(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, { path_rel: "a.go", kind: "file" });
+  recordWorkspaceAtRecent(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, {
+    path_rel: "b.go",
+    kind: "file",
+  });
+  recordWorkspaceAtRecent(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, {
+    path_rel: "a.go",
+    kind: "file",
+  });
   let answer: (v: unknown) => void = () => {};
   const pending = new Promise((resolve) => {
     answer = resolve;
@@ -2040,7 +2447,14 @@ test("the server's answer keeps the row the arrows moved to among the recent pic
         ? pending.then(() => ({
             ok: true,
             json: async () => ({
-              items: [{ kind: "scheme", insert: "@session:", label: "session:", continue: true }],
+              items: [
+                {
+                  kind: "scheme",
+                  insert: "@session:",
+                  label: "session:",
+                  continue: true,
+                },
+              ],
               total: 1,
             }),
           }))
@@ -2055,13 +2469,19 @@ test("the server's answer keeps the row the arrows moved to among the recent pic
   });
   fireEvent.keyDown(ta, { key: "ArrowDown" });
   await waitFor(() => {
-    expect(screen.getByTestId("mention-row-file-b_go")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("mention-row-file-b_go")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
   answer(null);
   await waitFor(() => {
     expect(screen.getByTestId("mention-row-scheme-session_")).toBeTruthy();
   });
-  expect(screen.getByTestId("mention-row-file-b_go")).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("mention-row-file-b_go")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -2085,7 +2505,10 @@ test("the composer chips only the mentions the server says a send would attach",
           }),
         });
       }
-      return Promise.resolve({ ok: true, json: async () => ({ items: [], total: 0 }) });
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ items: [], total: 0 }),
+      });
     }),
   );
   render(<MentionHarness onChange={() => {}} />);
@@ -2108,8 +2531,14 @@ test("the composer chips only the mentions the server says a send would attach",
 test("a folder row keeps the picker open on what it holds", async () => {
   stubShell(true);
   const urls = stubMentionsFetch({
-    src: { items: [{ kind: "directory", insert: "@src/", label: "src/", continue: true }] },
-    "src/": { items: [{ kind: "file", insert: "@src/app.go", label: "src/app.go" }] },
+    src: {
+      items: [
+        { kind: "directory", insert: "@src/", label: "src/", continue: true },
+      ],
+    },
+    "src/": {
+      items: [{ kind: "file", insert: "@src/app.go", label: "src/app.go" }],
+    },
   });
   const onChange = vi.fn();
   render(<MentionHarness onChange={onChange} />);
@@ -2126,24 +2555,35 @@ test("a folder row keeps the picker open on what it holds", async () => {
   vi.unstubAllGlobals();
 });
 
-test.each([true, false])("clicking a folder and its file inserts mentions (empty chat: %s)", async (isEmpty) => {
-  stubShell(true);
-  localStorage.clear();
-  stubMentionsFetch({
-    src: { items: [{ kind: "directory", insert: "@src/", label: "src/", continue: true }] },
-    "src/": { items: [{ kind: "file", insert: "@src/app.go", label: "src/app.go" }] },
-  });
-  const onChange = vi.fn();
-  render(<MentionHarness onChange={onChange} isEmpty={isEmpty} />);
-  typeDraft(screen.getByRole("textbox", { name: "Message" }), "@src");
-  fireEvent.click(await screen.findByTestId("mention-row-directory-src_"));
-  expect(onChange).toHaveBeenLastCalledWith("@src/");
-  fireEvent.click(await screen.findByTestId("mention-row-file-src_app_go"));
-  expect(onChange).toHaveBeenLastCalledWith("@src/app.go ");
-  await waitFor(() => expect(screen.queryByTestId("workspace-files-menu")).toBeNull());
-  localStorage.clear();
-  vi.unstubAllGlobals();
-});
+test.each([true, false])(
+  "clicking a folder and its file inserts mentions (empty chat: %s)",
+  async (isEmpty) => {
+    stubShell(true);
+    localStorage.clear();
+    stubMentionsFetch({
+      src: {
+        items: [
+          { kind: "directory", insert: "@src/", label: "src/", continue: true },
+        ],
+      },
+      "src/": {
+        items: [{ kind: "file", insert: "@src/app.go", label: "src/app.go" }],
+      },
+    });
+    const onChange = vi.fn();
+    render(<MentionHarness onChange={onChange} isEmpty={isEmpty} />);
+    typeDraft(screen.getByRole("textbox", { name: "Message" }), "@src");
+    fireEvent.click(await screen.findByTestId("mention-row-directory-src_"));
+    expect(onChange).toHaveBeenLastCalledWith("@src/");
+    fireEvent.click(await screen.findByTestId("mention-row-file-src_app_go"));
+    expect(onChange).toHaveBeenLastCalledWith("@src/app.go ");
+    await waitFor(() =>
+      expect(screen.queryByTestId("workspace-files-menu")).toBeNull(),
+    );
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  },
+);
 
 test("the permission chip names the session's mode and switches it (#292)", () => {
   const picked: string[] = [];
@@ -2183,7 +2623,12 @@ test("the settings armed for the next turns are shown next to the selectors", ()
       mode="agent"
       modes={["agent", "plan"]}
       settingsOverrides={[
-        { setting: "model", value: "nd/gpt-oss-120b", turnsLeft: 2, active: true },
+        {
+          setting: "model",
+          value: "nd/gpt-oss-120b",
+          turnsLeft: 2,
+          active: true,
+        },
         { setting: "reasoning", value: "off", turnsLeft: 1 },
       ]}
       onModeChange={() => {}}
@@ -2248,7 +2693,9 @@ test("picking /plan in the / menu switches the mode instead of typing it", async
     );
   }
   render(<Harness />);
-  const ta = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const ta = screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
   fireEvent.change(ta, {
     target: { value: "/pl", selectionStart: 3, selectionEnd: 3 },
   });
@@ -2345,7 +2792,6 @@ test("removing a preview card drops the attachment and opens nothing", () => {
   }
 });
 
-
 // An input method confirming a candidate reports its keys too: isComposing,
 // or in Safari a keyCode 229 keydown right after compositionend. They belong
 // to it, so a picker takes no row, keeps its highlight and stays open, the way
@@ -2394,10 +2840,9 @@ test("keys an input method is composing with leave the slash picker alone", asyn
   const ta = screen.getByRole("textbox", { name: "Message" });
   typeDraft(ta, "/gen");
   await waitFor(() => {
-    expect(screen.getByTestId("slash-command-row-rpa-gen-rules")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      screen.getByTestId("slash-command-row-rpa-gen-rules"),
+    ).toHaveAttribute("aria-selected", "true");
   });
   onChange.mockClear();
   fireEvent.keyDown(ta, { key: "ArrowDown", isComposing: true });
@@ -2455,7 +2900,9 @@ test("keys an input method is composing with leave the @ picker alone", async ()
 test("a keyCode 229 with no composition behind it still takes the @ row", async () => {
   stubShell(true);
   stubMentionsFetch({
-    rea: { items: [{ kind: "file", insert: "@README.md", label: "README.md" }] },
+    rea: {
+      items: [{ kind: "file", insert: "@README.md", label: "README.md" }],
+    },
   });
   const onChange = vi.fn();
   render(<MentionHarness onChange={onChange} />);
@@ -2496,7 +2943,9 @@ test("an Escape the input method is composing with leaves the line-range picker 
 test("a keyCode 229 long after a composition ended still takes the @ row", async () => {
   stubShell(true);
   stubMentionsFetch({
-    rea: { items: [{ kind: "file", insert: "@README.md", label: "README.md" }] },
+    rea: {
+      items: [{ kind: "file", insert: "@README.md", label: "README.md" }],
+    },
   });
   const onChange = vi.fn();
   render(<MentionHarness onChange={onChange} />);
@@ -2527,10 +2976,17 @@ test("a keyCode 229 long after a composition ended still takes the @ row", async
 
 function stubViewport(opts: { narrow: boolean; touchOnly: boolean }) {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("max-width") ? opts.narrow : query.includes("hover") || query.includes("pointer") ? opts.touchOnly : false,
+    matches: query.includes("max-width")
+      ? opts.narrow
+      : query.includes("hover") || query.includes("pointer")
+        ? opts.touchOnly
+        : false,
     media: query,
-    addEventListener: () => {}, removeEventListener: () => {},
-    addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
   }));
 }
 
@@ -2560,7 +3016,10 @@ test("files picked from the dialog survive the input being cleared before the up
   const input = screen.getByTestId("composer-file-input") as HTMLInputElement;
   const file = new File(["image"], "shot.png", { type: "image/png" });
   const live: File[] = [file];
-  Object.defineProperty(input, "files", { configurable: true, get: () => live });
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    get: () => live,
+  });
   Object.defineProperty(input, "value", {
     configurable: true,
     get: () => (live.length ? "C:\\fakepath\\shot.png" : ""),
@@ -2570,7 +3029,10 @@ test("files picked from the dialog survive the input being cleared before the up
   });
   fireEvent.change(input);
   // The update runs only now, after the handler cleared the input.
-  const next = typeof updater === "function" ? (updater as (p: File[]) => File[])([]) : updater;
+  const next =
+    typeof updater === "function"
+      ? (updater as (p: File[]) => File[])([])
+      : updater;
   expect(next).toEqual([file]);
   vi.unstubAllGlobals();
 });
@@ -2641,7 +3103,11 @@ function SentDraftHarness(props: {
 
 async function openCommandMenu(ta: HTMLElement, draft: string) {
   fireEvent.change(ta, {
-    target: { value: draft, selectionStart: draft.length, selectionEnd: draft.length },
+    target: {
+      value: draft,
+      selectionStart: draft.length,
+      selectionEnd: draft.length,
+    },
   });
   await waitFor(() => {
     expect(screen.getByTestId("slash-command-row-compact")).toBeTruthy();
@@ -2682,10 +3148,7 @@ test("a draft queued while the slash menu is open closes the menu", async () => 
 });
 
 describe("cwd-scoped requests follow the chat workspace", () => {
-  function slashHarness(props: {
-    sessionId?: string;
-    workspacePath?: string;
-  }) {
+  function slashHarness(props: { sessionId?: string; workspacePath?: string }) {
     function Harness() {
       const [value, setValue] = useState("");
       return (
@@ -2749,7 +3212,9 @@ describe("cwd-scoped requests follow the chat workspace", () => {
     expect(new URL(url, "http://x").searchParams.get("cwd")).toBe(
       "/projects/other",
     );
-    expect(new Headers(init?.headers).get("X-FoxxyCode-Session-ID")).toBe("sess_1");
+    expect(new Headers(init?.headers).get("X-FoxxyCode-Session-ID")).toBe(
+      "sess_1",
+    );
     vi.unstubAllGlobals();
   });
 
@@ -2783,7 +3248,9 @@ describe("cwd-scoped requests follow the chat workspace", () => {
     });
     const slashCwds = () =>
       fetchMock.mock.calls
-        .filter((c: unknown[]) => String(c[0]).includes("/foxxycode/slash-commands"))
+        .filter((c: unknown[]) =>
+          String(c[0]).includes("/foxxycode/slash-commands"),
+        )
         .map((c: unknown[]) =>
           new URL(String(c[0]), "http://x").searchParams.get("cwd"),
         );
@@ -2902,5 +3369,119 @@ describe("cwd-scoped requests follow the chat workspace", () => {
       "/projects/data",
     );
     vi.unstubAllGlobals();
+  });
+});
+
+test("a saved classic preference opens the current layout", () => {
+  localStorage.setItem("foxxycode.chat-layout", "classic");
+  render(
+    <Composer
+      value=""
+      isEmpty={true}
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={vi.fn()}
+      onChange={vi.fn()}
+      onSend={vi.fn()}
+      workspaceCtx={pickCtx}
+      onWorkspacePickFolder={vi.fn()}
+    />,
+  );
+
+  expect(
+    screen.getByTestId("composer-enhance-btn").closest(".composer-field-wrap"),
+  ).toBeTruthy();
+  expect(screen.getByTestId("workspace-bar")).toContainElement(
+    screen.getByTestId("composer-workspace-chip"),
+  );
+});
+
+// The mirror under the masked textarea draws the draft; the caret is the
+// textarea's. jsdom has no layout, so these pin the wiring that keeps the two
+// together, and npm run check:caret measures the pixels in a real engine.
+describe("the mirror follows the textarea", () => {
+  function renderDraft() {
+    const view = render(
+      <Composer
+        value={"first line\nsecond line"}
+        isEmpty={false}
+        mode="agent"
+        modes={["agent", "plan"]}
+        onModeChange={() => {}}
+        onChange={() => {}}
+        onSend={() => {}}
+      />,
+    );
+    const ta = view.container.querySelector("#composer") as HTMLTextAreaElement;
+    const mirror = view.container.querySelector(
+      ".composer-mirror",
+    ) as HTMLDivElement;
+    const inner = view.container.querySelector(
+      ".composer-mirror-inner",
+    ) as HTMLDivElement;
+    return { ta, mirror, inner };
+  }
+
+  test("the mirror keeps the stylesheet's padding and takes the textarea's height", () => {
+    const { ta, mirror, inner } = renderDraft();
+    // The right padding is the stylesheet's, the same as the textarea's; a
+    // width measured in script (the old 16px plus the scrollbar) left the
+    // mirror 28px wider than the field it draws for.
+    expect(inner.style.paddingRight).toBe("");
+    expect(inner.style.transform).toBe("");
+    // The stack under the inline textarea is a few pixels taller than it, so
+    // the mirror is cut to the field's own height, fraction included.
+    ta.style.height = "131.5px";
+    fireEvent(window, new Event("resize"));
+    expect(mirror.style.height).toBe("131.5px");
+  });
+
+  test("the mirror scrolls with the textarea", () => {
+    const { ta, mirror } = renderDraft();
+    ta.scrollTop = 42;
+    fireEvent.scroll(ta);
+    expect(mirror.scrollTop).toBe(42);
+  });
+
+  test("a page zoom or another screen density lines the mirror up again", () => {
+    const listeners = new Map<string, () => void>();
+    const matchMedia = vi.mocked(window.matchMedia);
+    const setupImplementation = matchMedia.getMockImplementation();
+    matchMedia.mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: (_: string, fn: () => void) =>
+            listeners.set(query, fn),
+          removeEventListener: () => listeners.delete(query),
+          dispatchEvent: vi.fn(),
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      const { ta, mirror } = renderDraft();
+      const density = [...listeners.keys()].find((q) =>
+        q.startsWith("(resolution:"),
+      );
+      expect(density).toBe(`(resolution: ${window.devicePixelRatio}dppx)`);
+      // The window moved to another screen: the field scrolled while
+      // laying its text out again, and no scroll event says so.
+      ta.scrollTop = 17;
+      listeners.get(density!)!();
+      expect(mirror.scrollTop).toBe(17);
+      // It goes on listening on the new density.
+      expect(listeners.has(density!)).toBe(true);
+      // A page zoom resizes the window.
+      ta.scrollTop = 23;
+      fireEvent(window, new Event("resize"));
+      expect(mirror.scrollTop).toBe(23);
+    } finally {
+      if (setupImplementation) {
+        matchMedia.mockImplementation(setupImplementation);
+      }
+    }
   });
 });

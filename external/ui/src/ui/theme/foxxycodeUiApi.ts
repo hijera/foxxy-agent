@@ -6,7 +6,7 @@ import {
   setLocale as setUiI18nLocale,
 } from "../i18n/i18n";
 import type { UiLocale } from "../i18n/localeCookie";
-import { emitFileMention } from "../skills/fileMentionBus";
+import { emitFileMentions } from "../skills/fileMentionBus";
 
 /**
  * Stable global API for host embeddings (IntelliJ/PhpStorm plugin via JCEF).
@@ -39,6 +39,8 @@ export type FoxxyCodeUiApi = {
    * mounted are queued by the file-mention bus, not dropped.
    */
   insertFileMention(pathRel: string): boolean;
+  /** Inserts a selection in one draft update, returning false if it has no paths. */
+  insertFileMentions(paths: readonly string[]): boolean;
 };
 
 declare global {
@@ -90,6 +92,15 @@ export function installFoxxyCodeUiApi(): void {
     }
   });
 
+  const insertFileMentions = (paths: readonly string[]): boolean => {
+    const clean = paths.map((path) => (path || "").trim()).filter(Boolean);
+    if (clean.length === 0) {
+      return false;
+    }
+    emitFileMentions(clean);
+    return true;
+  };
+
   window.foxxycodeUi = {
     version: 1,
     setTheme(theme: string): boolean {
@@ -126,12 +137,8 @@ export function installFoxxyCodeUiApi(): void {
       };
     },
     insertFileMention(pathRel: string): boolean {
-      const p = (pathRel || "").trim();
-      if (p === "") {
-        return false;
-      }
-      emitFileMention(p);
-      return true;
+      return insertFileMentions([pathRel]);
     },
+    insertFileMentions,
   };
 }

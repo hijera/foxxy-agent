@@ -3,6 +3,7 @@
 import json
 
 from test_upstream import GitRepoCase
+from upstream_wave import numstat_paths
 
 
 class WaveTests(GitRepoCase):
@@ -102,3 +103,142 @@ class WaveTests(GitRepoCase):
             self.assertFalse(covered & actual)
             covered.update(actual)
         self.assertEqual(covered, set(self.git("rev-list", self.base + "..HEAD").splitlines()))
+
+    def test_wave_recognizes_a_squash_pull_request(self):
+        self.write("feature.txt", "feature\n")
+        self.commit("feat: one squash commit (#77)")
+        self.git("tag", "v-squash")
+        report = json.loads(self.wave("--max-commits", "50").stdout)
+        squash = self.git("rev-parse", "HEAD").strip()
+        self.assertEqual(report["waves"][0]["pull_requests"], [
+            {"number": 77, "merge": squash, "commits": [squash], "squash": True}])
+
+    def test_wave_does_not_double_list_a_squash_commit_inside_a_merge_pr(self):
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.write("trunk.txt", "trunk\n")
+        self.commit("trunk change")
+        self.git("checkout", "-qb", "feature")
+        self.write("feature.txt", "feature\n")
+        self.commit("feat: one squash commit (#77)")
+        feature = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", trunk)
+        self.git("merge", "--no-ff", "-m", "Merge pull request #42 from test/feature", "feature")
+        merge = self.git("rev-parse", "HEAD").strip()
+        report = json.loads(self.wave("--max-commits", "50").stdout)
+        self.assertEqual(report["waves"][0]["pull_requests"],
+                         [{"number": 42, "merge": merge, "commits": [feature]}])
+
+    def test_wave_holds_a_cost_cut_for_the_next_release_tag(self):
+        for number in range(1, 4):
+            self.write(f"file{number}.txt", f"content {number}\n")
+            self.commit(f"change {number}")
+        self.git("tag", "v-third")
+        report = json.loads(self.wave("--max-files", "1").stdout)
+        self.assertEqual(len(report["waves"]), 1)
+        wave = report["waves"][0]
+        self.assertEqual(wave["tags"], ["v-third"])
+        self.assertEqual(wave["commits"], 3)
+        self.assertTrue(wave["over_budget"])
+        self.assertFalse(any("without a release tag" in item for item in report["warnings"]))
+
+    def test_wave_warns_when_a_cost_cut_has_no_tag_in_reach(self):
+        self.tagged(5, tag=False)
+        report = json.loads(self.wave("--max-commits", "1", "--max-files", "1").stdout)
+        self.assertEqual([item["commits"] for item in report["waves"]], [3, 2])
+        self.assertTrue(any("without a release tag" in item for item in report["warnings"]))
+
+    def test_wave_cost_excludes_generated_media_and_flags_an_oversized_pr(self):
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['docs/assets/**']
+    reason: Recapture real fork media.
+    cost: false
+""")
+        self.commit("policy")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("one.txt", "one\n")
+        self.write("two.txt", "two\n")
+        self.write("docs/assets/upstream.png", "not really an image\n")
+        self.commit("feat: oversized squash (#78)")
+        self.git("tag", "v-large")
+        report = json.loads(self.wave("--max-commits", "50", "--max-files", "1").stdout)
+        wave = report["waves"][0]
+        self.assertEqual(wave["cost"]["files"], 3)
+        self.assertEqual(wave["cost"]["review_files"], 2)
+        self.assertEqual(wave["cost"]["changed_lines"], 2)
+        self.assertTrue(wave["over_budget"])
+        self.assertTrue(any("cannot be split" in warning for warning in report["warnings"]))
+
+    def test_wave_measures_conflicts_against_the_selected_fork_ref(self):
+        self.write("internal/agent/old name.go", "upstream\n")
+        self.commit("upstream change")
+        self.git("tag", "v-conflict")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write("internal/agent/old name.go", "fork\n")
+        self.commit("fork change")
+        fork = self.git("rev-parse", "HEAD").strip()
+        report = json.loads(self.run_script(
+            "wave", "--from", self.base, "--to", target, "--fork-base", fork,
+            "--max-conflict-blocks", "1", "--format", "json").stdout)
+        self.assertEqual(report["waves"][0]["cost"]["conflict_blocks"], 1)
+        self.assertIn("keep-budget", report["waves"][0]["cost"]["divergences"])
+
+    def test_wave_rejects_nonpositive_cost_budgets(self):
+        self.tagged(1)
+        self.wave("--max-files", "0", expected=2)
+        self.wave("--max-conflict-blocks", "0", expected=2)
+        self.wave("--max-divergences", "0", expected=2)
+
+    def test_numstat_paths_split_both_sides_of_a_rename(self):
+        self.assertEqual(numstat_paths("internal/agent/react.go"), ["internal/agent/react.go"])
+        self.assertEqual(numstat_paths("old.txt => new.txt"), ["old.txt", "new.txt"])
+        self.assertEqual(numstat_paths("dir/{a => b}/file.go"), ["dir/a/file.go", "dir/b/file.go"])
+        self.assertEqual(numstat_paths("docs/{ => assets}/img.png"),
+                         ["docs/img.png", "docs/assets/img.png"])
+
+    def test_numstat_paths_keeps_a_literal_arrow_name_whole(self):
+        # A committed file name may itself carry " => ". The unambiguous
+        # name-status listing of the same delta settles the reading: a rename
+        # is trusted only when both of its sides are known paths, and a field
+        # equal to one whole known path is never split.
+        literal = "notes/a => b.txt"
+        self.assertEqual(numstat_paths(literal, {literal, "keep.txt"}), [literal])
+        self.assertEqual(numstat_paths("old.txt => new.txt", {"old.txt", "new.txt"}),
+                         ["old.txt", "new.txt"])
+        self.assertEqual(numstat_paths("dir/{a => b}/file.go",
+                                       {"dir/a/file.go", "dir/b/file.go"}),
+                         ["dir/a/file.go", "dir/b/file.go"])
+        # A rename whose split sides are not both in the delta is a literal
+        # name; without `known` the heuristic alone decides, as before.
+        self.assertEqual(numstat_paths(literal, {"keep.txt"}), [literal])
+        self.assertEqual(numstat_paths(literal), ["notes/a", "b.txt"])
+
+    def test_wave_cost_excludes_a_renamed_generated_path(self):
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['external/ui/chunks/**']
+    reason: Generated assets are rebuilt, not merged.
+    cost: false
+""")
+        self.write("external/ui/chunks/app.js", "".join(f"line {number}\n" for number in range(1, 13)))
+        self.write("keep.txt", "keep\n")
+        self.commit("policy and generated asset")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        # A rename that also edits content: the row names both sides in one
+        # numstat field, and its generated source must keep the edit out of cost.
+        self.git("mv", "external/ui/chunks/app.js", "chunks-app.js")
+        self.write("chunks-app.js", "line changed\n" + "".join(
+            f"line {number}\n" for number in range(2, 13)))
+        self.write("keep.txt", "keep changed\n")
+        self.commit("move the generated asset out and edit it")
+        self.git("tag", "v-renamed")
+        report = json.loads(self.wave("--max-commits", "50", "--max-files", "10").stdout)
+        cost = report["waves"][0]["cost"]
+        # Only `keep.txt` costs its one deletion and one addition. The moved file
+        # still counts as a review file (its destination is not gated), while the
+        # generated source vetoes the edit it carries: counting it would report 4.
+        self.assertEqual(cost["review_files"], 2)
+        self.assertEqual(cost["changed_lines"], 2)

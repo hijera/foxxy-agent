@@ -72,11 +72,14 @@ export function parseBackgroundWakeTasks(raw: unknown): BackgroundWakeTask[] {
 
 /**
  * The transcript item of a `background_wake` stream frame, or null for a frame
- * that is not JSON or names no task.
+ * that is not JSON or names no task. `createdAtUtc` is the frame's own clock
+ * (`eventNow()` in the reader): a row dated on arrival would stamp a reconnect
+ * replay with the replay's time and restart the live status line's turn clock.
  */
 export function backgroundWakeItem(
   data: string,
   id: string,
+  createdAtUtc: string,
 ): Extract<TranscriptItem, { type: "background_wake" }> | null {
   let raw: unknown;
   try {
@@ -86,10 +89,29 @@ export function backgroundWakeItem(
   }
   const tasks = parseBackgroundWakeTasks(raw);
   if (tasks.length === 0) return null;
-  return { id, type: "background_wake", tasks, createdAtUtc: new Date().toISOString() };
+  return {
+    id,
+    type: "background_wake",
+    tasks,
+    createdAtUtc,
+  };
 }
 
-/** Whether a transcript item opens a turn: a message typed, or a wake. */
-export function opensTurn(it: TranscriptItem | undefined): boolean {
-  return !!it && (it.type === "user_message" || it.type === "background_wake");
+/** A transcript item that opens a turn. */
+export type TurnOpener = Extract<
+  TranscriptItem,
+  { type: "user_message" | "background_wake" | "goal_turn" }
+>;
+
+/**
+ * Whether a transcript item opens a turn: a message typed, a wake, or a turn
+ * the session supervisor started for the goal (chat/goal.ts).
+ */
+export function opensTurn(it: TranscriptItem | undefined): it is TurnOpener {
+  return (
+    !!it &&
+    (it.type === "user_message" ||
+      it.type === "background_wake" ||
+      it.type === "goal_turn")
+  );
 }

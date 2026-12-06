@@ -1,5 +1,9 @@
-import { appendDeferredAssistant, emptyDeferredAssistant } from "./transcriptDeferredAssistant";
+import {
+  appendDeferredAssistant,
+  emptyDeferredAssistant,
+} from "./transcriptDeferredAssistant";
 import { parseBackgroundWakeTasks } from "./backgroundWake";
+import { parseGoalTurn } from "./goal";
 import { pickRicherQuestionToolArgs } from "./questionPromptSessionStore";
 import { sessionMessageFiles } from "./sessionMessageFiles";
 import { normalizeTodoPlanSnapshot } from "./todoToolPreview";
@@ -10,6 +14,7 @@ import {
   partialTurnThinkingItemId,
   stableAssistantItemId,
   stableCompactionItemId,
+  stableGoalTurnItemId,
   stablePlanDocumentItemId,
   stableThinkingItemId,
   stableToolCallItemId,
@@ -22,6 +27,30 @@ import { uiLogNoticeFeed, type RawUiLogRow } from "./uiLogNotices";
 
 /** One row of GET /foxxycode/sessions/{id}/messages, as the server sends it. */
 export type RawSessionMessage = any;
+
+/**
+ * One reasoning or content run of an assistant message, as the stream produced
+ * them (`segments` on the message). The field is persisted only when the order
+ * is not the plain "reasoning, then content" the flat fields already describe.
+ */
+type MessageSegment = { kind: "reasoning" | "content"; text: string };
+
+function parseMessageSegments(
+  m: Record<string, unknown>,
+): MessageSegment[] | null {
+  const raw = m.segments;
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: MessageSegment[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") return null;
+    const kind = (entry as { kind?: unknown }).kind;
+    const text = (entry as { text?: unknown }).text;
+    if (typeof text !== "string") return null;
+    if (kind !== "reasoning" && kind !== "content") return null;
+    out.push({ kind, text });
+  }
+  return out;
+}
 
 /** One row of GET /foxxycode/sessions/{id}/tool-calls. */
 export type ToolCallListRow = {
@@ -66,7 +95,9 @@ const COMPACTION_PREAMBLE = "Summary of the compacted part:";
 
 function stripCompactionPreamble(s: string): string {
   const i = s.indexOf(COMPACTION_PREAMBLE);
-  return i >= 0 ? s.slice(i + COMPACTION_PREAMBLE.length).trimStart() : s.trim();
+  return i >= 0
+    ? s.slice(i + COMPACTION_PREAMBLE.length).trimStart()
+    : s.trim();
 }
 
 /**
@@ -106,9 +137,9 @@ export function transcriptItemsFromMessages(p: {
   // Until the page reaches a prompt, its rows continue a turn that started
   // on an older page.
   let partialTurn = p.window.offset > 0;
-  const thinkingId = (abs: number) =>
+  const thinkingId = (abs: number, indexInMessage = 0) =>
     partialTurn
-      ? partialTurnThinkingItemId(userTurnIdx, abs)
+      ? partialTurnThinkingItemId(userTurnIdx, abs, indexInMessage)
       : stableThinkingItemId(userTurnIdx, thinkingInTurn++);
   const assistantId = (abs: number) =>
     partialTurn
@@ -116,9 +147,27 @@ export function transcriptItemsFromMessages(p: {
       : stableAssistantItemId(userTurnIdx, assistantInTurn++);
   let pendingAssistant = emptyDeferredAssistant();
   let pendingAbsoluteIndex = p.window.offset;
+  // Indices of hoisted reasoning rows that arrived after the pending answer's
+  // text began; they take `afterAssistantId` when the bubble is pushed.
+  let pendingAfterMarks: number[] = [];
   const flushAssistant = () => {
-    if (!pendingAssistant.content) return;
-    next.push({ id: assistantId(pendingAbsoluteIndex), type: "assistant_message", ...pendingAssistant });
+    if (!pendingAssistant.content) {
+      pendingAfterMarks = [];
+      return;
+    }
+    const id = assistantId(pendingAbsoluteIndex);
+    next.push({
+      id,
+      type: "assistant_message",
+      ...pendingAssistant,
+    });
+    for (const idx of pendingAfterMarks) {
+      const row = next[idx];
+      if (row && row.type === "thinking") {
+        next[idx] = { ...row, afterAssistantId: id };
+      }
+    }
+    pendingAfterMarks = [];
     pendingAssistant = emptyDeferredAssistant();
   };
   p.messages.forEach((m: RawSessionMessage, i: number) => {
@@ -157,6 +206,20 @@ export function transcriptItemsFromMessages(p: {
           id: stableWakeItemId(userTurnIdx),
           type: "background_wake",
           tasks: wakeTasks,
+          ...(cat ? { createdAtUtc: cat } : {}),
+        });
+        return;
+      }
+      // Nobody typed the first message of a turn the session supervisor
+      // started for the goal either: its content is the instruction the model
+      // read, and a goal row stands in its place. It opens a turn of its own,
+      // as the server counts it.
+      const goalTurn = parseGoalTurn((m as Record<string, unknown>).goal_turn);
+      if (goalTurn) {
+        next.push({
+          id: stableGoalTurnItemId(userTurnIdx),
+          type: "goal_turn",
+          turn: goalTurn,
           ...(cat ? { createdAtUtc: cat } : {}),
         });
         return;
@@ -205,42 +268,75 @@ export function transcriptItemsFromMessages(p: {
         }
       }
       const reasoning = (m.reasoning || "").trim();
-      if (reasoning) {
+      const segments = parseMessageSegments(m as Record<string, unknown>);
+      const contentText = m.content || "";
+      const contentUsable = contentText.trim() !== "";
+      // Without persisted segments the two channels are all the history holds,
+      // and the thinking row stands before the answer as it always did. With
+      // them the runs come in the order the stream produced them: one thinking
+      // row per reasoning run, and the runs that arrived after the answer began
+      // are marked so the fence scan reads them in that same order.
+      const runs: Array<{ kind: "reasoning" | "content"; text: string }> =
+        segments ?? [
+          ...(reasoning
+            ? [{ kind: "reasoning" as const, text: reasoning }]
+            : []),
+          ...(contentUsable
+            ? [{ kind: "content" as const, text: contentText }]
+            : []),
+        ];
+      if (runs.some((run) => run.kind === "reasoning" && run.text.trim())) {
         flushAssistant();
-        const dk = reasoningDurationCacheKey(reasoning);
-        const cachedMs = dk ? p.reasoningDurations.get(dk) : undefined;
-        const durRaw = (m as { reasoning_duration_ms?: unknown })
-          .reasoning_duration_ms;
-        let fromApi: number | undefined;
-        if (
-          typeof durRaw === "number" &&
-          Number.isFinite(durRaw) &&
-          durRaw >= 0
-        ) {
-          fromApi = Math.round(durRaw);
-        } else if (typeof durRaw === "string" && durRaw.trim() !== "") {
-          const n = Number(durRaw);
-          if (Number.isFinite(n) && n >= 0) {
-            fromApi = Math.round(n);
-          }
+      }
+      const acat = readMessageCreatedAtUTC(m as Record<string, unknown>);
+      const durRaw = (m as { reasoning_duration_ms?: unknown })
+        .reasoning_duration_ms;
+      let fromApi: number | undefined;
+      if (
+        typeof durRaw === "number" &&
+        Number.isFinite(durRaw) &&
+        durRaw >= 0
+      ) {
+        fromApi = Math.round(durRaw);
+      } else if (typeof durRaw === "string" && durRaw.trim() !== "") {
+        const n = Number(durRaw);
+        if (Number.isFinite(n) && n >= 0) {
+          fromApi = Math.round(n);
         }
-        const durationMs = fromApi !== undefined ? fromApi : cachedMs;
-        if (fromApi !== undefined && dk.length > 0) {
+      }
+      let reasoningRun = 0;
+      let contentStarted = false;
+      for (const run of runs) {
+        if (run.kind === "content") {
+          if (!contentUsable || !run.text) continue;
+          if (!pendingAssistant.content) pendingAbsoluteIndex = abs;
+          pendingAssistant = appendDeferredAssistant(
+            pendingAssistant,
+            run.text,
+            acat,
+          );
+          contentStarted = true;
+          continue;
+        }
+        const text = segments ? run.text : run.text.trim();
+        if (!text.trim()) continue;
+        const firstRun = reasoningRun === 0;
+        const dk = reasoningDurationCacheKey(text);
+        const cachedMs = dk ? p.reasoningDurations.get(dk) : undefined;
+        const durationMs =
+          firstRun && fromApi !== undefined ? fromApi : cachedMs;
+        if (firstRun && fromApi !== undefined && dk.length > 0) {
           p.reasoningDurations.set(dk, fromApi);
         }
         next.push({
-          id: thinkingId(abs),
+          id: thinkingId(abs, reasoningRun),
           type: "thinking",
           status: "completed",
-          content: reasoning,
+          content: text,
           ...(durationMs !== undefined ? { durationMs } : {}),
         });
-      }
-      const content = m.content || "";
-      if (content.trim()) {
-        const acat = readMessageCreatedAtUTC(m as Record<string, unknown>);
-        if (!pendingAssistant.content) pendingAbsoluteIndex = abs;
-        pendingAssistant = appendDeferredAssistant(pendingAssistant, content, acat);
+        reasoningRun++;
+        if (contentStarted) pendingAfterMarks.push(next.length - 1);
       }
       const tcs = Array.isArray(m.tool_calls) ? m.tool_calls : [];
       if (tcs.length > 0) flushAssistant();

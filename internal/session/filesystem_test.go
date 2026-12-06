@@ -128,6 +128,61 @@ func TestFileStoreRoundTripMessages(t *testing.T) {
 	}
 }
 
+// The segment runs of an assistant message survive the round trip through
+// messages.json: the transcript rebuild needs the order the stream produced.
+func TestFileStoreRoundTripMessageSegments(t *testing.T) {
+	root := t.TempDir()
+	fs := &FileStore{Root: root}
+
+	id := "sess_seg"
+	dir, err := fs.EnsureLayout(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st := &State{
+		ID:         id,
+		CWD:        "/tmp/unit",
+		Mode:       ModeAgent,
+		SessionDir: dir,
+	}
+	st.AddMessage(llm.Message{
+		Role:    llm.RoleAssistant,
+		Content: "hello world",
+		Segments: []llm.MessageSegment{
+			{Kind: llm.SegmentKindContent, Text: "hello "},
+			{Kind: llm.SegmentKindReasoning, Text: "think"},
+			{Kind: llm.SegmentKindContent, Text: "world"},
+		},
+	})
+
+	if err := fs.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := fs.ReadSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Messages) != 1 {
+		t.Fatalf("messages roundtrip len=%d", len(snap.Messages))
+	}
+	got := snap.Messages[0].Segments
+	want := []llm.MessageSegment{
+		{Kind: llm.SegmentKindContent, Text: "hello "},
+		{Kind: llm.SegmentKindReasoning, Text: "think"},
+		{Kind: llm.SegmentKindContent, Text: "world"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("segments roundtrip %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("segments roundtrip %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestActiveTodoPersistence(t *testing.T) {
 	root := t.TempDir()
 	fs := &FileStore{Root: root}

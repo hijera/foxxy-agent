@@ -32,16 +32,20 @@ import (
 )
 
 type wsFeatureState struct {
-	root      string
-	sessRoot  string
-	ts        *httptest.Server
-	mgr       *session.Manager
-	srv       *Server
-	cfg       *config.Config
-	folders   map[string]string
-	sessionID string
-	status    int
-	body      map[string]interface{}
+	pickedRemoteRef string
+	root            string
+	sessRoot        string
+	ts              *httptest.Server
+	mgr             *session.Manager
+	srv             *Server
+	cfg             *config.Config
+	folders         map[string]string
+	sessionID       string
+	status          int
+	body            map[string]interface{}
+	// localState is a repository's uncommitted state recorded before a
+	// refresh of its remote branches.
+	localState string
 
 	// turnGate parks the fake runner while a prompt turn is in flight, so the
 	// scenario can poke at the session while it reports a live turn.
@@ -62,6 +66,8 @@ func (s *wsFeatureState) reset() error {
 	s.sessionID = ""
 	s.status = 0
 	s.body = nil
+	s.localState = ""
+	s.pickedRemoteRef = ""
 	return nil
 }
 
@@ -314,6 +320,28 @@ func (s *wsFeatureState) do(req *http.Request) error {
 	var parsed map[string]interface{}
 	if err := json.NewDecoder(res.Body).Decode(&parsed); err == nil {
 		s.body = parsed
+	}
+	return nil
+}
+
+func (s *wsFeatureState) relativizeDroppedPath(name, folder string) error {
+	payload, err := json.Marshal(relativizeRequest{Paths: []string{filepath.Join(s.folders[folder], name)}})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, s.ts.URL+"/foxxycode/workspace/relativize", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-FoxxyCode-Session-ID", s.sessionID)
+	return s.do(req)
+}
+
+func (s *wsFeatureState) droppedPathIs(rel string) error {
+	want := []any{map[string]any{"ok": true, "path_rel": rel}}
+	if s.status != http.StatusOK || !reflect.DeepEqual(s.body["items"], want) {
+		return fmt.Errorf("status %d, drop result %v, want %v", s.status, s.body["items"], want)
 	}
 	return nil
 }
@@ -892,6 +920,8 @@ func initializeWorkspaceScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the host reports drives "([^"]+)"$`, s.hostReportsDrives)
 
 	sc.Step(`^I request the workspace context$`, s.requestContext)
+	sc.Step(`^I relativize the dropped path "([^"]+)" from folder "([^"]+)"$`, s.relativizeDroppedPath)
+	sc.Step(`^the drop resolves to "([^"]+)"$`, s.droppedPathIs)
 	sc.Step(`^I switch the session workspace to folder "([^"]+)"$`, s.switchToFolder)
 	sc.Step(`^I switch the session workspace to a folder that does not exist$`, s.switchToMissingFolder)
 	sc.Step(`^a fresh session id switches its workspace to a folder that does not exist$`, s.freshSessionSwitchesToMissingFolder)
@@ -923,12 +953,15 @@ func initializeWorkspaceScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^I activate the session transcript$`, s.activateSessionTranscript)
 	sc.Step(`^I reopen the session transcript$`, s.reopenSessionTranscript)
 	sc.Step(`^the persisted session cwd remains the removed worktree$`, s.persistedCwdRemainsRemovedWorktree)
+	sc.Step(`^I remember the remote branch row "([^"]+)"$`, s.rememberRemoteBranch)
+	sc.Step(`^I switch to the remembered remote branch in a worktree$`, s.switchToRememberedRemoteBranch)
 	sc.Step(`^the workspace request fails with status (\d+)$`, s.requestFailsWithStatus)
 	sc.Step(`^no session was created$`, s.noSessionWasCreated)
 	sc.Step(`^the folder listing contains "([^"]+)"$`, s.folderListingContains)
 	sc.Step(`^the folder listing points at "([^"]+)" inside "([^"]+)"$`, s.folderListingPointsAtNewFolder)
 	sc.Step(`^the folder listing has no folder above it$`, s.folderListingHasNoParent)
 	sc.Step(`^the folder listing offers the drive list above it$`, s.folderListingParentIsDriveList)
+	registerWorkspaceFetchSteps(sc, s)
 }
 
 func TestWorkspaceSwitchingFeature(t *testing.T) {

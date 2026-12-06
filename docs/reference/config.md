@@ -72,6 +72,7 @@ Named model entries the agent and UI can select.
 | `models[].temperature` | number |  | Sampling temperature (0 = deterministic; higher = more random). |
 | `models[].max_context_tokens` | integer | 0 | Context window of the model in tokens: what the web UI context ring, the console context percentage and the automatic compaction trigger measure against. 0 reads it from the provider's model listing when the provider reports one (the NeuralDeep hub, vLLM, OpenRouter, LM Studio), else 128000. |
 | `models[].multimodal` | boolean | false | Model accepts image/file inputs in addition to text; the UI shows a file attachment button for this model, and read shows it the picture in a PNG, JPEG, GIF or WebP file instead of refusing it as binary. |
+| `models[].max_screenshots` | integer or null |  | Per-request image budget for browser screenshot delivery with this model. User images reserve their slots first. Zero disables the cap. Omit or set null to send every screenshot the mode keeps. |
 | `models[].reasoning_levels` | list of strings |  | Override the reasoning levels offered for this model. Omit to auto-detect from the model id (gpt-5* -> minimal,low,medium,high; OpenAI o-series, gpt-oss*, qwen3*, kimi-* except the non-thinking kimi-k2-instruct checkpoints, including vendor-namespace ids such as moonshotai/kimi-k2-thinking, and Claude extended-thinking models -> low,medium,high). An explicit empty list hides the selector. Settings fills this field from GET /foxxycode/config/reasoning-levels behind its Fetch reasoning levels button. |
 | `models[].reasoning_default` | string |  | Reasoning level pre-selected for new chats; must be one of the resolved levels, otherwise ignored. |
 | `models[].allow_reasoning_off` | boolean | false | Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically. |
@@ -343,9 +344,10 @@ OpenAI-compatible HTTP API defaults (used only by binaries built with -tags http
 | `httpserver.login.session_ttl_hours` | integer | 0 | How long a browser stays signed in. 0 means the cookie is dropped when the browser closes; the server still expires the session itself after 30 days, because a record it keeps forever is not a session. |
 | `httpserver.public_docs` | boolean | false | Keep /docs and /openapi.* reachable without a token even when auth is enabled. |
 | `httpserver.stream_tickets_only` | boolean | false | Refuse the durable auth token in ?access_token= on the SSE routes, so an EventSource must first mint a single-use ticket via POST /foxxycode/stream-tickets. Keeps the lasting credential out of access logs, proxy logs and browser history; breaks clients that pass the token in the URL. |
-| `httpserver.allow_insecure` | boolean | false | Silence the startup warning about a non-loopback bind without authentication. |
-| `httpserver.cors` | object |  | Cross-origin policy so a browser UI on another origin can call this API. |
+| `httpserver.allow_insecure` | boolean | false | Silence the two startup warnings about a server without authentication - a non-loopback bind, and CORS that admits pages nobody listed (allow_loopback or "*") - and the --dry-run findings that mirror them. |
+| `httpserver.cors` | object |  | Cross-origin access so a browser UI on another origin can call this API (e.g. the bundled UI pointed at a remote server). Bearer auth still applies: CORS decides whether a browser shows a page the answer, never whether the server gives one. |
 | `httpserver.cors.enable` | boolean | false | Turn on CORS handling (preflight + Access-Control-* headers). |
+| `httpserver.cors.allow_loopback` | boolean | false | Also allow any page served from the browser's own machine: an http or https origin whose host is localhost, a *.localhost name, 127.0.0.0/8 or [::1], on any port. The laptop case of a remote foxxycode serve, where the web UI comes from the laptop's own foxxycode serve and its port moves. Narrower than "*", and like "*" only as safe as the token or sign-in behind the API. |
 | `httpserver.cors.allowed_origins` | list of strings |  | Exact origins permitted to call the API. A single "*" allows any origin (bearer auth still applies). |
 | `httpserver.remotes` | list of objects |  | Remote foxxycode http servers offered in the UI environment selector. Tokens are not stored here; the UI keeps them client-side per remote. |
 | `httpserver.remotes[].name` | string |  | Display name in the environment selector. |
@@ -369,6 +371,7 @@ Stateless relay that nodes register into and that chains into other relays. The 
 | `swarm.allow_private_upstreams` | list of strings | [] | Hosts a node may advertise even though they resolve into loopback or private ranges, which are otherwise refused so a registration cannot turn the relay into a probe of its own network. |
 | `swarm.cors` | object |  | Cross-origin access for the relay API. The SPA reaches a relay from another origin by construction, so this usually has to be on. Allow-Headers includes Last-Event-ID so an SSE stream can be resumed through the relay. |
 | `swarm.cors.enable` | boolean | false | Handle CORS preflight and emit Access-Control-* headers for allowed origins. |
+| `swarm.cors.allow_loopback` | boolean | false | Also allow any page served from the browser's own machine: an http or https origin whose host is localhost, a *.localhost name, 127.0.0.0/8 or [::1], on any port. A laptop's web UI reaching this relay, whatever port its own foxxycode serve took. Narrower than "*"; the client token still applies. |
 | `swarm.cors.allowed_origins` | list of strings | [] | Exact origins permitted to call the API, e.g. "http://localhost:5173". A single "*" allows any origin. |
 | `swarm.tls` | object |  | Serve the relay over HTTPS. Set both files or neither. Minimum TLS 1.2; certificates are startup state, so rotating them needs a restart. |
 | `swarm.tls.cert_file` | string | "" | PEM certificate chain. |
@@ -442,7 +445,7 @@ Messenger bot adapters (used only by binaries built with -tags gateway, or -tags
 | `gateways.telegram.chats[].isolation` | string, one of `individual`, `shared`, `admin` |  | Per-chat session isolation override. |
 | `gateways.telegram.chats[].access` | string |  | Per-chat access override: "all", "admins", or "group:<name>". |
 | `gateways.telegram.mini_app` | object |  | Makes the web UI of this foxxycode serve the bot's Telegram Mini App. The web UI adapts to Telegram by itself; these keys tell the bot where it is, so it can set its menu button and answer /app with a button that opens the chat's own conversation. Telegram opens Mini Apps over https only, so the web UI has to be published behind a TLS proxy, with sign-in on (httpserver.login). See https://foxxycode.dev/docs/surfaces/gateway#mini-app. |
-| `gateways.telegram.mini_app.url` | string | "" | The public https address the web UI is served at, for example https://foxxycode.example.com/. Plain http is accepted only for a loopback host (the offline stand cmd/tgfake). No fragment: Telegram puts its launch parameters there. Empty: the bot offers no Mini App and leaves a menu button set in @BotFather alone. |
+| `gateways.telegram.mini_app.url` | string | "" | The public https address the web UI is served at, for example https://foxxycode.example.com/. Plain http is accepted only for a loopback host (an offline stand such as tgfake). No fragment: Telegram puts its launch parameters there. Empty: the bot offers no Mini App and leaves a menu button set in @BotFather alone. |
 | `gateways.telegram.mini_app.menu_button` | boolean or null | true | Make the bot's menu button (beside the message field) open the web UI. Turned off, with url emptied or while the web UI asks for no sign-in, the bot puts back the menu button it replaced (a Mini App set in @BotFather, else the commands), as long as the button still opens the address the bot set. |
 | `gateways.pachca` | object |  | Pachca integration bot adapter: reads the bot's events history and answers through the Pachca REST API. Turn on Save events history (events_history_enabled) in the bot's outgoing webhook settings. See https://foxxycode.dev/docs/surfaces/pachca. |
 | `gateways.pachca.enable` | boolean | false | Run the Pachca bot in this foxxycode serve process. |
@@ -471,6 +474,9 @@ Interactive browser automation tool (requires the browser build tag; drives a lo
 | `browser.executable_path` | string | "" | Optional path to a specific Chrome/Chromium binary. Empty lets chromedp auto-detect an installed browser. |
 | `browser.timeout_seconds` | integer | 30 | Per-action timeout for navigation, clicks, and other browser operations. |
 | `browser.screenshots` | boolean | true | Capture a screenshot after each browser action and show it to the model. Enabled by default. Turn it off to drive the browser text-only: actions still report the URL and the page log, and foxxycode_browser_read_page plus foxxycode_browser_evaluate read the page as text - which is all a model without vision can use anyway, and it saves the base64 image on every request. |
+| `browser.screenshot_settings` | object |  | Delivery and capture policy for browser screenshots. |
+| `browser.screenshot_settings.mode` | string, one of `keep`, `latest`, `replace_old`, `separate_session` | keep | Keep screenshots in context, replace all but the latest with descriptions, replace old screenshots when the limit is reached, or send each screenshot to a separate child session. |
+| `browser.screenshot_settings.model_decides` | boolean | false | Capture only when a browser call sets screenshot to true or uses the dedicated screenshot tool. |
 
 ### `vcs`
 
@@ -522,6 +528,21 @@ Operator-approved command profiles: narrow tools that run one fixed binary with 
 | `commands[].install.brew` | string |  | Homebrew formula name. |
 | `commands[].install.apt` | string |  | apt package name (install typically needs root). |
 | `commands[].install.dnf` | string |  | dnf package name (install typically needs root). |
+
+### `supervisor`
+
+Checks a session goal (/goal) after every turn with a second model, continues unfinished work within bounds, and watches for stalled or looping turns; see https://github.com/hijera/foxxy-agent/blob/main/docs/features/session-supervisor.md.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `supervisor.enable` | boolean | false | Check ordinary turns against the latest request even without a /goal. A session goal is checked whatever this switch says. |
+| `supervisor.model` | string | "" | Configured models[].model that checks the work. Empty uses the session's own model, which then grades its own work; a model of another family is the better judge. |
+| `supervisor.verify` | boolean or null | true | Confirm a met verdict before the goal is closed: the goal-verifier subagent reads the workspace with read-only tools and checks every requirement. Unset means true. |
+| `supervisor.stall_seconds` | integer or null | 300 | Seconds of inactivity before the goal watchdog starts recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one additional interval of the same length. 0 disables the stall timer. |
+| `supervisor.max_nudges` | integer or null | 2 | Recovery turns after a stall, a tool loop or a failed turn, per run of the supervisor. |
+| `supervisor.max_continuations` | integer or null | 10 | Automatic continuation turns one goal may use; when they run out the goal gets one wrap-up turn and stops as limited. |
+| `supervisor.loop_repeat` | integer or null | 3 | How many times a repeating cycle of identical tool operations (same call, same result) may come round before the watchdog cuts the turn. 0 disables loop detection. |
+| `supervisor.token_budget` | integer or null | 0 | Uncached input plus output tokens one goal's turns may spend; 0 means no cap. |
 <!-- docsgen:config:end -->
 
 ## Notes
@@ -579,8 +600,6 @@ Codex is only a model backend: the agent keeps FoxxyCode's own system prompt, to
 **Token lifetime.** The access token is refreshed transparently shortly before it expires, and the refreshed tokens are written back to the file they came from. When the credential is the Codex CLI login, that file is `~/.codex/auth.json` itself - the same file the `codex` CLI reads, so both tools keep working off one login, and a refresh performed by FoxxyCode is visible to the CLI (and vice versa). A FoxxyCode-managed credential is refreshed in place under `$FOXXYCODE_HOME/providers/<name>/` and never touches the CLI login. Signing out (`foxxycode providers logout codex`, or **Sign Out** in Settings) removes only the FoxxyCode-managed file.
 
 **Startup report.** When at least one `type: codex` provider is configured, `foxxycode acp` and `foxxycode serve` log one `codex credential` line per provider at startup: where the credential came from and how long the access token is still valid. A missing credential, an unusable `auth_mode`, or an expired token with no refresh token left is logged as a **warning** naming `foxxycode providers login <name>`; an expired but refreshable token is only an informational line, since the next request renews it. Setups without a codex provider log nothing.
-
-**Streaming.** Codex ignores keepalive comments, empty data frames and events without a data payload. These frames do not count as model output or progress. Nonempty events still require valid JSON, and a response cut before its terminal event remains a truncation error.
 
 **Reasoning.** The Codex backend serves `gpt-5*` and `gpt-6*` model ids but accepts only `none`, `low`, `medium`, `high`, and `xhigh`, so codex-backed models offer **`none`** where other providers offer `minimal` (an explicit `reasoning_levels: [minimal]` is remapped as well). Reasoning turns request summaries (`summary: auto`) so thinking streams into the UI, and encrypted reasoning (`include: reasoning.encrypted_content`) so the model's own chain of thought is replayed verbatim on the next request of the same turn - the same flow the Codex CLI uses. Replayed reasoning is tagged with the model that produced it and is skipped when the session switches models. The items are stored opaquely in `messages.json` (`reasoning_signature`, ~1 KB per assistant turn) and are not exposed by `GET /foxxycode/sessions/{id}/messages`.
 
@@ -657,38 +676,6 @@ headers), so rewriting an approved entry asks again. Approve with `foxxycode mcp
 `POST /foxxycode/mcp/{name}/trust`, or the shield button in **Settings → MCP servers**. That tab
 also edits this policy itself (`POST /foxxycode/mcp/project-trust`), so it is not rendered as a
 separate settings section. See `docs/features/mcp.md`.
-
-### `commands`
-
-Command profiles (`[]cmdprofile.ProfileSpec`, `internal/cmdprofile/spec.go`): each entry
-registers one `cmd_<name>` tool that executes a single fixed binary with an argv template
-and typed parameters. Execution is argv-style (`exec.CommandContext`) and never passes
-through a shell, so shell metacharacters in values are plain characters. Mini Apps
-distillation rewrites matching `run_command` session steps into these tools.
-
-| Field | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `name` | string | yes | - | Lowercase snake_case; tool registers as `cmd_<name>`. Must not contain `__` or end in `_create`/`_update`/`_delete`. |
-| `binary` | string | yes | - | Bare executable name resolved on PATH, or an absolute path. Batch files (`.bat`/`.cmd`) are refused. |
-| `description` | string | no | - | Shown to the model and in the UI. |
-| `permission` | string | no | `ask` | `ask` prompts in chat like any permission-bearing tool; `allow` runs without a prompt and is the only level Mini Apps accept. |
-| `timeout_seconds` | int | no | `120` | Per-run timeout; maximum 3600. |
-| `template` | list of string | yes | - | Argv tokens; `{param}` slots substitute typed values. |
-| `params` | list | no | - | Typed parameters: `name`, `type` (`file`/`enum`/`int`/`flag`/`string`), `enum`, `min`/`max`, `pattern` (anchored, string type), `literal` (flag type), `required` (flags only), `description`. File params must be named `*_path`/`*_file`/`*_dir`. |
-| `install` | object | no | - | Package coordinates per manager: `winget`, `scoop`, `brew`, `apt`, `dnf`. Offered when the binary is missing. |
-
-```yaml
-commands:
-  - name: ffmpeg_extract_audio
-    binary: ffmpeg
-    permission: allow
-    template: ["-i", "{input_path}", "-vn", "-acodec", "{codec}", "{output_path}"]
-    params:
-      - {name: input_path, type: file}
-      - {name: codec, type: enum, enum: [libmp3lame, aac]}
-      - {name: output_path, type: file}
-    install: {winget: Gyan.FFmpeg, scoop: ffmpeg, apt: ffmpeg, brew: ffmpeg}
-```
 
 ### `tools`
 

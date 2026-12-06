@@ -18,6 +18,20 @@ project's servers run once per workspace ([MCP](../features/mcp.md#shared-server
 
 This page is about keeping that process running and keeping it current.
 
+## Starting through the HTTP alias
+
+`foxxycode http` uses the same runtime, configuration watcher and enabled subsystems as
+`foxxycode serve`. It accepts the same startup flags and control verbs and keeps
+`--scheduler-enabled` as a legacy way to enable the scheduler.
+
+The alias starts the HTTP API even when `httpserver.enable: false` is in the file.
+Pass `--http=false` to override that default. The HTTP listener falls back to
+`0.0.0.0` with the alias and to `127.0.0.1` with `serve` when the host is unset.
+The alias keeps recent projects and direct loopback sign-in for editor panels.
+With messenger gateways enabled, the panel can follow their turns and answer
+detached subagent permission requests. With the `swarm` build tag, the alias also
+honours `swarm.join`.
+
 ## Checking before starting
 
 `foxxycode serve -t` (long form `--test-config`) checks the config file a start

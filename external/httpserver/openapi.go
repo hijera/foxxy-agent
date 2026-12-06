@@ -26,7 +26,7 @@ func openAPISpec() map[string]interface{} {
 				"**`metadata.model`** may appear only on agent/plan/docs/ask/debug requests to set the session **`SelectedModelID`**; it is **not** allowed on direct completion. " +
 				"**`metadata.reasoning`** (optional, agent/plan/docs/ask/debug only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`** (or null/empty to clear). Levels map to provider controls (**`reasoning_effort`**; **`qwen3*`** models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`** on). " +
 				"JSON and SSE responses include **`metadata`** with the effective YAML model selector (**`metadata.model`**); streamed runs over **`POST /v1/responses`** emit a final **`event: foxxycode_meta`** JSON payload with the same map before **`data: [DONE]`**, while **`POST /v1/chat/completions`** streams the plain OpenAI contract (see that operation). " +
-				"For an agent turn, **`metadata.settingsVersion`** fences stale mode, model and reasoning selections from another tab. A prompt beginning with settings commands applies them before the turn; a command-only prompt produces a notice without running the model. " +
+				"A superseded check of an interrupted goal turn adds the string-valued metadata fields **goal_interruption_stop_reason**, **goal_interruption_reason**, and **goal_interruption_queue_allowed**. The final **stop_reason** describes the last turn to run. For an agent turn, **`metadata.settingsVersion`** fences stale mode, model and reasoning selections from another tab. A prompt beginning with settings commands applies them before the turn; a command-only prompt produces a notice without running the model. " +
 				"Optional header **X-FoxxyCode-Session-ID** continues an existing session; omit it to create one according to project docs.",
 			"version": ver,
 		},
@@ -74,6 +74,7 @@ func openAPISpec() map[string]interface{} {
 						"Optional **`metadata`** on agent/plan/docs/ask/debug only: **`metadata.model`** sets the backed LLM (**`models[].model`**); omit or omit the key to use session defaults. " +
 						"**`metadata`** must not carry **`model`** for direct-completion **`model`** values. " +
 						"When **stream** is true the response is **text/event-stream** in the strict OpenAI **`chat.completion.chunk`** contract a third-party client parses literally (VS Code Copilot, the openai SDKs): a first chunk with **`delta.role`** `assistant`, **`delta.content`**, **`delta.reasoning_content`** and **`delta.tool_calls`** deltas with **`finish_reason: null`**, a final chunk whose **`finish_reason`** is **`stop`** (**`length`** when the turn hit **`max_turns`** / **`max_tokens`**, **`tool_calls`** when a direct model called one of the client's tools, **`content_filter`** when the provider's content filter cut a direct answer short), a usage chunk with an empty **`choices`** array when **`stream_options.include_usage`** is true, then **`data: [DONE]`**. No named **`event:`** frame is sent here (each leaves an SSE comment in its place, so the connection stays busy through a tool phase); the FoxxyCode events (**`tool_call`**, **`token_usage`**, **`foxxycode_meta`**, ...) are the **`POST /v1/responses`** stream and the composer relay. Otherwise JSON. " +
+						"A non-streaming JSON completion includes **`usage`** with **`prompt_tokens`**, **`completion_tokens`** and **`total_tokens`** when the provider reported token counts, summing the model calls of a turn's own loop in any mode - agent, plan, ask, docs or debug (a spawned subagent, a compaction and the memory run are not counted); **`prompt_tokens_details.cached_tokens`** is included when positive. If no counts were reported, **`usage`** is omitted rather than invented as zero. " +
 						"A direct **`models[].model`** id is FoxxyCode standing in for the provider: the client's **`tools`** are offered to the model as they are (**`tool_choice`** `none` withholds them, any other value leaves the choice to the model), a call the model makes comes back as **`delta.tool_calls`** chunks (streamed) or **`message.tool_calls`** (JSON) with **`finish_reason`** **`tool_calls`**, the client replays the assistant's **`tool_calls`** and answers with **`tool`** messages, which may end the request, and **`content`** parts of type **`image_url`** reach a model configured **`multimodal`** as images (dropped otherwise; an https address is handed to the provider, never fetched). Bounds: 128 tools, 256 KiB of **`parameters`** per tool, 16 images per message, 20 MiB per image URL string, else **400**. The **agent** / **plan** / **docs** / **ask** / **debug** profiles run FoxxyCode's own tools, never read the client's, and take no trailing **`tool`** message. " +
 						"**409** when **X-FoxxyCode-Session-ID** names a child session spawned by **spawn_agent**: those transcripts are read-only for every model kind, and the error names the parent session to prompt instead. " +
 						"A streamed response that has produced no frame for 15s sends an SSE comment keepalive, so an idle-timeout proxy does not drop a turn whose model is answering slowly. " +
@@ -101,7 +102,7 @@ func openAPISpec() map[string]interface{} {
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
-							"description": "Completion JSON, or the strict OpenAI SSE stream: `chat.completion.chunk` lines only, every choice carrying `finish_reason`, exactly one of them non-null (`stop`, `length` for a turn cut by `max_turns` / `max_tokens`, `tool_calls`, or `content_filter`), an optional usage chunk, then `data: [DONE]`. A provider stream cut before its terminal event is an error, not a finished choice.",
+							"description": "Completion JSON with `usage` when provider token counts are known, or the strict OpenAI SSE stream: `chat.completion.chunk` lines only, every choice carrying `finish_reason`, exactly one of them non-null (`stop`, `length` for a turn cut by `max_turns` / `max_tokens`, `tool_calls`, or `content_filter`), an optional usage chunk, then `data: [DONE]`. A provider stream cut before its terminal event is an error, not a finished choice.",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -159,7 +160,7 @@ func openAPISpec() map[string]interface{} {
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
-							"description": "Completed JSON or streamed SSE (when **stream** is true). SSE default lines are OpenAI-style `data: { ... chat.completion.chunk ... }`. Named events: **tool_call**, **tool_call_update** (pending file-writing calls may include `_meta.foxxycode.toolInputProgress`: `path`, decoded `bytes` and `lines`, raw `argumentBytes`, and a bounded draft `preview`; at most five updates per second per call plus a final flush; this never authorizes execution; a completed call that showed the model a picture, **read** on an image file, carries `_meta.foxxycode.images` with each picture's `name`, `mime_type`, `asset`, `url` and `preview_url`), **plan**, **token_usage** (provider counters accumulated over the turn so far, so `inputTokens` + `outputTokens` == `totalTokens`), **usage_update** (`used` / `size` for the current context window), **turn_progress** (`startedAt`, `elapsedMs`, `outputTokens`, `estimated` for the running turn, sent at start and while model output arrives), **mcp_phase** (`{\"phase\":\"connecting\"}` then `{\"phase\":\"ready\"}`, emitted only when the turn has to wait for the session's configured MCP servers to finish connecting — transient status, not a transcript row), **llm_retry** (`{\"phase\":\"waiting\",\"attempt\":1,\"delayMs\":60000}` then `{\"phase\":\"retrying\"}`, emitted only while a turn is parked between two attempts at the same model call because the provider produced no output — transient status, not a transcript row), **background_wake** (background tasks finished with **notify_on_finish**, enabled by default, and the server started a new agent turn carrying their outcomes), **`foxxycode_meta`** (effective **`metadata`** map last; for agent/plan/docs/ask/debug turns it also carries **`stop_reason`** - `end_turn`, `cancelled`, `max_turns`, ... - so remote clients recover the ACP stop reason, and **`stop_notice`** when the turn stopped before its answer: the notice the answer has already streamed), then **`[DONE]`**.",
+							"description": "Completed JSON or streamed SSE (when **stream** is true). SSE default lines are OpenAI-style `data: { ... chat.completion.chunk ... }`. Named events: **tool_call**, **tool_call_update** (pending file-writing calls may include `_meta.foxxycode.toolInputProgress`: `path`, decoded `bytes` and `lines`, raw `argumentBytes`, and a bounded draft `preview`; at most five updates per second per call plus a final flush; this never authorizes execution; a completed call that showed the model a picture, **read** on an image file, carries `_meta.foxxycode.images` with each picture's `name`, `mime_type`, `asset`, `url` and `preview_url`), **plan**, **token_usage** (provider counters accumulated over the turn so far, so `inputTokens` + `outputTokens` == `totalTokens`), **usage_update** (`used` / `size` for the current context window), **turn_progress** (`startedAt`, `elapsedMs`, `outputTokens`, `estimated` for the running turn, sent at start and while model output arrives), **mcp_phase** (`{\"phase\":\"connecting\"}` then `{\"phase\":\"ready\"}`, emitted only when the turn has to wait for the session's configured MCP servers to finish connecting — transient status, not a transcript row), **llm_retry** (`{\"phase\":\"waiting\",\"attempt\":1,\"delayMs\":60000}` then `{\"phase\":\"retrying\"}`, emitted only while a turn is parked between two attempts at the same model call because the provider produced no output — transient status, not a transcript row), **background_wake** (background tasks finished with **notify_on_finish**, enabled by default, and the server started a new agent turn carrying their outcomes), **session_goal** (the session goal whenever it changes during the stream: **`{goal, version, notice}`** in the shape of **GET /foxxycode/sessions/{id}/goal**), **goal_turn** (the first frame of a supervisor-started turn: **`kind`**, **`index`** of **`limit`**, **`objective`**, **`reason`**, **`remaining`**; the persisted user row carries the same marker), **`foxxycode_meta`** (effective **`metadata`** map last; for agent/plan/docs/ask/debug turns it also carries **`stop_reason`** - `end_turn`, `cancelled`, `max_turns`, ... - so remote clients recover the ACP stop reason, and **`stop_notice`** when the turn stopped before its answer: the notice the answer has already streamed; a superseded check of an interrupted goal turn adds **`goal_interruption_stop_reason`**, **`goal_interruption_reason`** and **`goal_interruption_queue_allowed`**, while **`stop_reason`** then describes the last turn to run), then **`[DONE]`**.",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -588,8 +589,8 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/commands": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary": "List built-in slash commands",
-					"description": "Returns session settings commands with **`kind`**, **`setting`**, **`hint`**, **`choices`** and **`value`**, followed by deterministic actions (**`/compact`**, **`/export`**, **`/plugin`**). **GET /foxxycode/slash-commands** includes the same command names ahead of skills. " +
-						"**`compact`** appears only while **`compaction.enable`** is true; **`export`** and **`plugin`** are always present. " +
+					"description": "Returns session settings commands with **`kind`**, **`setting`**, **`hint`**, **`choices`** and **`value`**, followed by deterministic actions (**`/compact`**, **`/goal`**, **`/export`**, **`/plugin`**). **GET /foxxycode/slash-commands** includes the same command names ahead of skills. " +
+						"**`compact`** appears only while **`compaction.enable`** is true; **`goal`**, **`export`** and **`plugin`** are always present. " +
 						"Optional **`prefix`** filters by case-insensitive name prefix.",
 					"operationId": "listBuiltinCommands",
 					"parameters": []interface{}{
@@ -691,7 +692,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/workspace/relativize": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Relativize absolute paths to session cwd",
-					"description": "Converts absolute filesystem **`paths`** and/or **`file://`** / **`vscode-file://`** **`uris`** into workspace-relative POSIX paths under the session **cwd**. Backs the IDE drag-and-drop flow (a dropped file becomes an **`@`**-mention). Each result carries **`ok`**; paths outside the workspace (or the cwd root itself) return **`ok:false`**. Session **cwd** is selected by **X-FoxxyCode-Session-ID** (default session cwd otherwise).",
+					"description": "Converts absolute filesystem **`paths`** and/or **`file://`** / **`vscode-file://`** **`uris`** into workspace-relative POSIX paths under the session **cwd**. Backs IDE drag-and-drop. An existing directory has a trailing slash in **`path_rel`**. Each result carries **`ok`**; paths outside the workspace (or the cwd root itself) return **`ok:false`**. Session **cwd** is selected by **X-FoxxyCode-Session-ID** (default session cwd otherwise).",
 					"operationId": "foxxycodeWorkspaceRelativize",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -1102,7 +1103,7 @@ func openAPISpec() map[string]interface{} {
 					"description": "Describes the workspace of the session in **`X-FoxxyCode-Session-ID`** (or the server default cwd without the header). " +
 						"A loaded ordinary session whose managed worktree was removed falls back to the main checkout under the turn lock, refreshing workspace catalogs while preserving its persisted path. This read does not start MCP connections. " +
 						"With **`path`** the given folder is described instead (pre-session preview); a missing folder yields **400**. " +
-						"Inside a git repository the payload adds **`repo_root`**, **`branch`**, **`branches`**, and **`worktrees`** (from `git worktree list`); **`is_worktree`** is true when the workspace is a linked (non-main) worktree. **`shell`** is the interpreter `run_command` executes through on the server host. " +
+						"Inside a git repository the payload adds **`repo_root`** (the main checkout path), **`base_branch`** (the branch named by origin/HEAD, when available), **`branch`**, **`branches`** (local), **`remote_branches`** (branches that exist on a configured remote and not locally, named as a local branch would be, each once, as the last fetch left them; **POST /foxxycode/workspace/fetch** refreshes them), **`remote_branch_refs`** (the exact ref to submit for each remote-only display name), and **`worktrees`** (from `git worktree list`); **`is_worktree`** is true when the workspace is a linked (non-main) worktree. **`shell`** is the interpreter `run_command` executes through on the server host. " +
 						"Subversion is detected independently of git, so a branch folder that also holds a git repository reports both: **`is_svn_repo`** plus an **`svn`** object with **`available`**, **`wc_root`**, **`url`**, **`relative_url`**, **`repository_root`**, **`revision`**, **`branch`** (`trunk`, `branches/<name>`), **`branches`** (when `vcs.svn.branch_lookup` is on), and **`nested`** (the working copy root sits above the folder). " +
 						"With **`vcs.svn.enable: false`** or no svn client installed, **`is_svn_repo`** is false.",
 					"operationId": "foxxycodeWorkspaceContextGet",
@@ -1121,6 +1122,44 @@ func openAPISpec() map[string]interface{} {
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
 							"description": "Workspace context",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"$ref": "#/components/schemas/FoxxyCodeWorkspaceContext",
+									},
+								},
+							},
+						},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/workspace/fetch": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary": "Refresh the remote branches before the branch list opens",
+					"description": "Fetches every configured remote of the workspace's git repository, the way `git fetch --all --prune` does, and answers with the workspace context read afterwards plus a **`fetch`** block. " +
+						"Only remote-tracking refs move: the working tree, the index, HEAD, local branches and tags are never touched (tags are not fetched, a remote whose fetch refspec writes outside `refs/remotes/` is left out and reported, remotes with `skipFetchAll` are left out). " +
+						"Credentials come from the repository's own git configuration (credential helpers, the ssh agent); nothing is prompted for, no askpass program included. Without the git binary (the go-git fallback) only remotes that need no credentials, or take ssh keys from the agent, can be refreshed. Concurrent calls for one repository share a single fetch; the whole refresh is bounded to 20 seconds. " +
+						"**`fetch.status`** is **`ok`** (with **`remotes`** and **`fetched_at`**), **`failed`** (with **`remotes`** it set out to fetch and **`error`**, credentials in URLs masked; the branches in the context are the cached ones and must not be presented as fresh), or **`skipped`** (with **`reason`**: **`not a git repository`**, or **`no remotes to fetch`** when there is none or every one is marked **`skipFetchAll`**). A failed fetch is still **200**. " +
+						"The folder is chosen like **GET /foxxycode/workspace/context**: **`path`** when given (a new chat before its session exists), else the session in **`X-FoxxyCode-Session-ID`**, else the server default cwd. A missing folder yields **400**.",
+					"operationId": "foxxycodeWorkspaceFetchPost",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "X-FoxxyCode-Session-ID", "in": "header", "required": false,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Session whose **cwd** is refreshed (ignored when **`path`** is set).",
+						},
+						map[string]interface{}{
+							"name": "path", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Absolute folder to refresh instead of the session cwd.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "Workspace context after the refresh, with the **`fetch`** outcome",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
@@ -1325,7 +1364,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/info": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Which build serves this API, and where",
-					"description": "Names the version of the foxxycode binary serving this API, the same string `foxxycode -v` prints, and the host name of the machine it runs on. The web UI shows the version in the start screen's footer, for the server the page is talking to (the local one, a remote or a node reached through a relay), and names the machine the page runs on by its host name on the swarm map.",
+					"description": "Names the version of the foxxycode binary serving this API, the same string `foxxycode -v` prints, the host name of the machine it runs on, and the permission mode a new session starts under (**`tools.permission_mode`** of the live configuration, **`ask`** when it names none - the **configuredPermissionMode** of a session's settings snapshot). The web UI shows the version in the start screen's footer, for the server the page is talking to (the local one, a remote or a node reached through a relay), and names the machine the page runs on by its host name on the swarm map. Its start screen has no session yet, so its permission chip shows **permissionMode** and sends an explicit choice with the first message as **`/permissions <mode>`**; the answer follows every reload of the configuration (**event: config_reloaded** on **GET /foxxycode/events**).",
 					"operationId": "foxxycodeInfoGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -1334,11 +1373,16 @@ func openAPISpec() map[string]interface{} {
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
 										"type":     "object",
-										"required": []string{"object", "version", "hostname"},
+										"required": []string{"object", "version", "hostname", "permissionMode"},
 										"properties": map[string]interface{}{
 											"object":   map[string]interface{}{"type": "string", "enum": []string{"foxxycode.info"}},
 											"version":  map[string]interface{}{"type": "string", "example": "1.2.35"},
 											"hostname": map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
+											"permissionMode": map[string]interface{}{
+												"type":        "string",
+												"enum":        []string{"ask", "accept_edits", "bypass"},
+												"description": "The permission mode a new session starts under: `tools.permission_mode` of the live configuration, `ask` when it names none.",
+											},
 										},
 									},
 								},
@@ -1569,7 +1613,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"post": map[string]interface{}{
 					"summary":     "Queue a follow-up for the running turn",
-					"description": "Adds a message to the queue of the turn in flight and answers **201** with the stored **message** and whole **messages** list. **mode** is **steer** (default, read at the next ReAct step) or **after_turn** (a new prompt after the current answer or model output-token cap; provider/context errors and Stop leave it waiting). **inline_files** carries files with the text as base64 **data:&lt;media type&gt;;base64,...** URIs - images and documents alike, the set **POST /v1/responses** takes; any other value is a **400** with code **invalid_request**, a session model without **multimodal: true** gets the text without the images, as **POST /v1/responses** does, and the answer names the count under **images_dropped**; a body whose images were all it carried is a **400** with code **model_not_multimodal**. Settings commands at the start of **text** apply at once and only the rest is queued, with what they changed answered as **notice** beside the message; a command-only request without images answers **200**, and one with images queues the images. A **`--once`** or **`--count=N`** command followed by a message answers **409** with code **turn_scoped_follow_up**. A turn owned by another process answers **409** with **session_busy**. No active turn answers **409** with **no_active_turn**; past " + strconv.Itoa(session.MaxQueuedMessages) + " messages answers **queue_full**; a child session answers **subagent_read_only**. Stop drops steer messages but leaves after_turn messages waiting without auto-starting them.",
+					"description": "Adds a message to the queue of the turn in flight and answers **201** with the stored **message** and whole **messages** list. **mode** is **steer** (default, read at the next ReAct step) or **after_turn** (a new prompt after the current answer or model output-token cap; provider/context errors and Stop leave it waiting). A **/goal** command is stored as **after_turn**, including when it has images. **inline_files** carries files with the text as base64 **data:&lt;media type&gt;;base64,...** URIs - images and documents alike, the set **POST /v1/responses** takes; any other value is a **400** with code **invalid_request**, a session model without **multimodal: true** gets the text without the images, as **POST /v1/responses** does, and the answer names the count under **images_dropped**; a body whose images were all it carried is a **400** with code **model_not_multimodal**. Settings commands at the start of **text** apply at once and only the rest is queued, with what they changed answered as **notice** beside the message; a command-only request without images answers **200**, and one with images queues the images. A **`--once`** or **`--count=N`** command followed by a message answers **409** with code **turn_scoped_follow_up**. A turn owned by another process answers **409** with **session_busy**. No active turn answers **409** with **no_active_turn**; past " + strconv.Itoa(session.MaxQueuedMessages) + " messages answers **queue_full**; a child session answers **subagent_read_only**. Stop drops steer messages but leaves after_turn messages waiting without auto-starting them.",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name": "id", "in": "path", "required": true,
@@ -1616,10 +1660,64 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/foxxycode/sessions/{id}/goal": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary":     "The session goal",
+					"description": "Answers **{object: \"foxxycode.session_goal\", sessionId, goal, version, notice}**: **goal** is null without one, else **id**, **objective**, **status** (**active**, **paused**, **blocked**, **complete**, **limited**), **statusReason**, **setAt**, **updatedAt**, **continuations** of **maxContinuations**, **checks**, **activeMs**, **tokensUsed** and **tokenBudget** (0 for none), **lastCheck** (**verdict** met / not_met / needs_user / impossible, **reason**, **remaining**, **verified**, **at**, **model**) and **checklist** (**text**, **status** met / not_met / unverified, **evidence**), and **model** / **reasoning**, the checker **/goal --model** and **--reasoning** chose (absent when the goal follows the configuration), and **checkModel** / **checkReasoning**, what the next check runs on: **model**, else **supervisor.model**, else the session's model, at **reasoning**, else that model's **reasoning_default** (**default** when the model offers levels but configures none, absent when it offers none). **version** orders it against the **session_goal** frames of **GET /foxxycode/events** and of a turn's stream; **notice** is empty here and carries what a change answered on those frames. A notice answered by a queued command also includes **queueMessageId** on both event streams. Setting a goal and starting work on it is a prompt, **/goal <objective>**, sent through **POST /v1/responses**; so is **/goal resume**.",
+					"parameters": []interface{}{
+						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "The goal and its version"},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+					},
+				},
+				"patch": map[string]interface{}{
+					"summary":     "Pause the goal or set its objective",
+					"description": "Send exactly one of **status** or **objective**. **status: \"paused\"** stops automatic continuations and keeps the goal. A working turn finishes its step. Pausing a missing or complete goal answers **409 no_goal**. **objective** sets a fresh active goal for the next prompt without starting a turn. Invalid input answers **400 invalid_request**. A child transcript answers **409 session_read_only**. A missing or concurrently deleted session answers **404**. Answers like **GET**.",
+					"parameters": []interface{}{
+						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
+					},
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type": "object",
+									"properties": map[string]interface{}{
+										"status":    map[string]interface{}{"type": "string", "enum": []interface{}{"paused"}},
+										"objective": map[string]interface{}{"type": "string", "maxLength": 4000},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "The goal and its version"},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"409": errorResponseRef(),
+					},
+				},
+				"delete": map[string]interface{}{
+					"summary":     "Clear the goal",
+					"description": "Removes the goal. A working turn finishes its step and gets no continuation. Answers like **GET** with **goal: null**. A child transcript answers **409 session_read_only** and a missing session answers **404**.",
+					"parameters": []interface{}{
+						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}, "description": "Session id."},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{"description": "The goal (null) and its version"},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"409": errorResponseRef(),
+					},
+				},
+			},
 			"/foxxycode/sessions/{id}/queue/{message_id}": map[string]interface{}{
 				"patch": map[string]interface{}{
 					"summary":     "Change a queued message's mode",
-					"description": "Switches a message the agent has not read yet between **steer** and **after_turn** and answers with the whole queue and its **version**. Another mode is a **400** with code **invalid_request**; a message the turn read a moment ago answers **404** with code **not_found**.",
+					"description": "Switches a message the agent has not read yet between **steer** and **after_turn** and answers with the whole queue and its **version**. Another mode or moving a **/goal** command to **steer** is a **400** with code **invalid_request**. A message the turn read a moment ago answers **404** with code **not_found**.",
 					"parameters":  []interface{}{map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}}, map[string]interface{}{"name": "message_id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}}},
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -2176,6 +2274,196 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/foxxycode/sessions/{id}/changes": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary": "List working copy changes for the session's folder",
+					"description": "List changes whoever made them: the agent, a shell command or an editor next to it. Git uses **`HEAD`** (including staged changes) and SVN uses the working copy's local **`BASE`** revision. The closest checkout takes precedence, with Git winning a tie. " +
+						"When the session runs in a subfolder of a repository only that folder is reported, by paths relative to it. Without the git binary on PATH the server answers through its built-in implementation, which does not detect renames (a staged rename reads as a deletion plus an addition). " +
+						"SVN uses the configured client, lists file entries reported by local status, and excludes directory operations, replacements, conflicts, and externals. Both backends honor ignored paths. " +
+						"**`status`** is **`added`**, **`modified`**, or **`deleted`**; a **`binary`** file carries no line counts and no patch. " +
+						"By default only stats are returned - **`include=patch`** adds the unified diff and **`include=content`** the decoded before/after sides (both may be combined, comma separated). " +
+						"A patch cut short at 256 KB sets **`truncated`**; **`additions`** and **`deletions`** still describe the whole file. " +
+						"Unversioned files are read up to 500 of them and 2 MB each. **`skipped`** counts unversioned entries omitted by the backend's review limits. In a Git repository with no commit yet, every file of the index is an addition. **`vcs`** is **`git`**, **`svn`**, or empty when the list has no VCS. " +
+						"This is what the SPA's edits window and the count above the composer read.",
+					"operationId": "foxxycodeSessionChangesList",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "id", "in": "path", "required": true,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Session id.",
+						},
+						map[string]interface{}{
+							"name": "include", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Comma-separated extras: `patch`, `content`.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "Working copy changes",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"type": "object",
+										"properties": map[string]interface{}{
+											"object":    map[string]string{"type": "string"},
+											"sessionId": map[string]string{"type": "string"},
+											"vcs": map[string]interface{}{
+												"type":        "string",
+												"enum":        []interface{}{"git", "svn", ""},
+												"description": "Version control for the working copy, empty for a plain folder.",
+											},
+											"skipped": map[string]interface{}{
+												"type":        "integer",
+												"description": "Unversioned entries omitted by the backend's review limits.",
+											},
+											"files": map[string]interface{}{
+												"type":  "array",
+												"items": sessionChangeFileSchema(),
+											},
+											"totals": map[string]interface{}{
+												"type": "object",
+												"properties": map[string]interface{}{
+													"files":     map[string]string{"type": "integer"},
+													"additions": map[string]string{"type": "integer"},
+													"deletions": map[string]string{"type": "integer"},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/sessions/{id}/changes/file": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary": "Read one changed file of the session's folder",
+					"description": "One file of **GET .../changes**, always carrying **`patch`**, **`before`** and **`after`**; only that file is read. " +
+						"**`path`** is matched against the working copy change set. An unchanged, ignored, unknown or traversing path yields **404**. Either separator names the same file on Windows.",
+					"operationId": "foxxycodeSessionChangeFile",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "id", "in": "path", "required": true,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Session id.",
+						},
+						map[string]interface{}{
+							"name": "path", "in": "query", "required": true,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Path relative to the session's folder, as listed by GET .../changes.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "One changed file",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": sessionChangeFileSchema(),
+								},
+							},
+						},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/sessions/{id}/changes/open-in-ide": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":     "Open a working-copy diff in the local editor",
+					"description": "Broadcasts an open_diff event with both text snapshots through the local IDE stream. The path must be in the session's working copy changes.",
+					"operationId": "foxxycodeSessionChangeOpenInIDE",
+					"parameters": []interface{}{
+						map[string]interface{}{"name": "id", "in": "path", "required": true, "schema": map[string]string{"type": "string"}},
+					},
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type": "object", "required": []string{"path"},
+									"properties": map[string]interface{}{"path": map[string]string{"type": "string"}},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"204": map[string]string{"description": "Native diff dispatched"},
+						"400": errorResponseRef(), "403": errorResponseRef(), "404": errorResponseRef(),
+						"409": errorResponseRef(), "415": errorResponseRef(), "422": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/sessions/{id}/changes/revert": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary": "Discard uncommitted changes of the session's folder",
+					"description": "Restores the selected files or all reviewable files. Git restores tracked content and index entries from **`HEAD`** and cleans up empty folders left by deleted additions. SVN restores tracked files through a file-scoped revert to **`BASE`**. Both delete selected additions and leave ignored paths in place. " +
+						"The body says what it means: **`{\"paths\":[...]}`** with at least one path as **GET .../changes** lists them, or **`{\"all\":true}`**; an empty, malformed or ambiguous body (both keys, an empty or null list, an unknown key, anything after the object) is **400** and nothing is discarded. **`all`** also clears index entries that differ from **`HEAD`** where the disk does not. " +
+						"For one path, pass its **revision** to reject only the reviewed contents. A different revision or a path outside the current review set yields **409** and nothing of the request is applied. A folder with no supported working copy is **400**. " +
+						"While a turn runs in this session, or in any other session of this process whose folder is this one or lies inside or around it, the request yields **409**; the discard holds the session turn lock. " +
+						"A **`session_changes`** event is published on **`GET /foxxycode/events`** so every watcher of the session reads its working copy again.",
+					"operationId": "foxxycodeSessionChangesRevert",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "id", "in": "path", "required": true,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Session id.",
+						},
+					},
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type": "object",
+									"properties": map[string]interface{}{
+										"paths": map[string]interface{}{
+											"type":        "array",
+											"items":       map[string]string{"type": "string"},
+											"minItems":    1,
+											"description": "Files to discard, relative to the session's folder. Not with `all`.",
+										},
+										"revision": map[string]string{
+											"type": "string", "description": "Optional revision from the reviewed file. Requires exactly one path.",
+										},
+										"all": map[string]interface{}{
+											"type":        "boolean",
+											"description": "Discard every change git reports for the folder.",
+										},
+									},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "Changes discarded",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"type": "object",
+										"properties": map[string]interface{}{
+											"object":    map[string]string{"type": "string"},
+											"sessionId": map[string]string{"type": "string"},
+											"at":        map[string]string{"type": "string"},
+										},
+									},
+								},
+							},
+						},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"409": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
 			"/foxxycode/sessions/{id}/rewind/undo": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Undo the last rewind of the session",
@@ -2240,6 +2528,7 @@ func openAPISpec() map[string]interface{} {
 					"description": "Body **`{\"path\": dir}`** switches the session cwd to an existing folder — validated before the session exists, so a fresh session is created straight in the target workspace — and re-derives workspace-scoped state: skills, project rules, slash commands, the SessionStart hook context (re-fired with source `workspace`), and the configured MCP servers, which are re-dialed for the new cwd through the trust gate (the new workspace's `.foxxycode/mcp.json` is merged and freshly gated) while the previous workspace's configured clients are closed and ACP client-supplied servers are preserved. " +
 						"Body **`{\"branch\": b}`** checks the branch out in place and runs the same workspace-scoped reload; when the branch is already checked out in another worktree (including the main one) the session cwd jumps there instead. " +
 						"Body **`{\"branch\": b, \"worktree\": true}`** ensures a dedicated worktree for the branch (created on demand under **`<repo>/.foxxycode/worktrees/<branch>/`**, below a self-ignoring folder) and moves the session cwd into it. " +
+						"A **`b`** that exists only on a remote (an entry of **`remote_branches`**) creates the local branch tracking the remote one, **origin**'s when origin has it, else that of the first remote by name. A **`b`** written as a remote-tracking branch (`<remote>/<branch>`) with no local branch of that name means the local **`<branch>`** tracking that remote: created when it does not exist, the existing one when it already tracks that remote branch, and **409** when an unrelated local **`<branch>`** is in the way. The full reference from **`remote_branch_refs`** selects that exact remote branch and returns **409** if it disappeared. The same in-place or worktree rules apply to the resolved local branch. " +
 						"**`vcs`** selects the version control system: **`git`** (default) or **`svn`**. With **`{\"vcs\": \"svn\", \"branch\": b}`** the working copy is switched in place (`svn switch`); " +
 						"Subversion has no worktrees, so **`{\"vcs\": \"svn\", \"branch\": b, \"worktree\": true}`** checks the branch out into its own folder under **`<home>/worktrees/<wc>/`** and moves the session cwd there. An existing checkout of that branch is reused. " +
 						"The workspace is chosen **once per session**: as soon as the conversation has messages or a turn is running, switching yields **409** (`workspace is locked once the conversation starts`). " +
@@ -2304,7 +2593,7 @@ func openAPISpec() map[string]interface{} {
 					"description": "Top-level **model** is the effective YAML backend for this session (**`selectedModelId`** when set, else configured **`agent.model`**). **selectedModelId** echoes the stored session override (may be empty). **mode** is the stored session profile (**`agent`**, **`plan`**, **`docs`**, **`ask`** or **`debug`**), so a client restores the composer's Mode on load instead of dropping every reopened session back to **agent**. Assistant rows in **messages** may include **`model`** (YAML selector used for that reply). " +
 						"**user** and **assistant** rows may include **created_at** (RFC3339 UTC) when the server appended that message to history. " +
 						"A **tool** row whose call published files through **share_file** carries **artifacts** descriptors (`id`, `name`, `sha256`, `size`, `sourcePath`, `relativePath`, `url`, `revealUrl`, optional `previewUrl` for image names) - metadata only, never file bytes. " +
-						"A **user** row that opened a turn nobody typed - finished background tasks the model started woke the agent (**notify_on_finish**, on by default) - carries **`background_wake`** **`{tasks: [{id, kind, label, agent, status, exit_code, duration_ms, error}]}`**; its **content** is the instruction the model read, and a UI does not render the row as a message from the user (the bundled UI shows nothing for it: the turn reads as the agent carrying on). " +
+						"A **user** row that opened a turn nobody typed - finished background tasks the model started woke the agent (**notify_on_finish**, on by default) - carries **`background_wake`** **`{tasks: [{id, kind, label, agent, status, exit_code, duration_ms, error}]}`**; its **content** is the instruction the model read, and a UI does not render the row as a message from the user (the bundled UI shows nothing for it: the turn reads as the agent carrying on). A supervisor-started **user** row instead carries **`goal_turn`** **`{kind, index, limit, objective, reason, remaining}`** and renders as a one-line goal row. The answer also carries **goal** in the shape of **GET /foxxycode/sessions/{id}/goal**. " +
 						"A memory subagent run leaves nothing in this payload: its record is the **agent** task of kind agent with **`agent.system`** true under **GET /foxxycode/sessions/{id}/background-tasks**, and its transcript is the child session named there. " +
 						"**uiLog** (optional) lists UI-only rows such as persisted LLM/request errors keyed by **userTurnIndex**; these are not part of **messages** and are not sent to the model. " +
 						"**messagesRev** is the revision of the history these **messages** were read at; pass it to **GET /foxxycode/sessions/{id}/composer-stream** as **`?since_rev=`** to be replayed only the frames of a running turn this transcript does not already hold. " +
@@ -2539,7 +2828,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/events": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Subscribe to server-wide session events",
-					"description": "Server-Sent Events for activity that is not tied to one session, so a client can be told a turn started in a session it is not driving instead of polling **GET /foxxycode/sessions**. Emits **event: turn_started** and **event: turn_ended** (**`{object, sessionId, phase, at}`**) for every turn in this server process, whichever surface started it; **event: provider_usage** (**`{object, sessionId, usage}`**) whenever a fresh account-usage snapshot was built outside a request; **event: session_question_pending** (**`{object:\"foxxycode.session_question_pending\", sessionId}`**) when an interactive `question` wait is registered or settled (both edges use the same notification and carry no question text; this event and **questionPending** are process-local to the FoxxyCode server process that owns the wait; clients re-read **GET /foxxycode/sessions** or **GET /foxxycode/sessions/{id}/activity** for **questionPending**); and **event: config_reloaded** (**`{object:\"foxxycode.config_reloaded\", at}`**) after every swap of the live configuration - a **PUT /foxxycode/config** save, the agent's **config_commit** or **config_rollback**, a skill install. The reload event names nothing that changed: what a reload moved is already behind **GET /v1/models** and **GET /foxxycode/slash-commands**, and it is published only once the new configuration is live, so a client re-reads those and cannot catch the outgoing one. **event: session_rewound** (**`{object:\"foxxycode.session_rewound\", sessionId, messagesRev}`**) after a **POST /foxxycode/sessions/{id}/rewind** truncated the session's history in place, so a watcher of that session refetches its transcript instead of keeping a tail that no longer exists. **event: session_settings** (**`{object:\"foxxycode.session_settings\", sessionId, settings, notice, source}`**) whenever a session's settings change from any surface - a command, **PATCH /foxxycode/sessions/{id}**, the permission dialog, the model's own **switch_model**, a console or an editor, with a **notice** of the change only when the agent made it itself: **settings** is the whole snapshot (**model**, **reasoning**, **reasoningChoices**, **mode**, **permissionMode**, **configuredPermissionMode**, **overrides** for the running and the next turns, and a **version** a client keeps the highest of; the turn stream carries the same frame). **event: background_wake** (**`{object:\"foxxycode.background_wake\", sessionId, phase:\"woken\", at, tasks}`**, the tasks in the shape of the turn stream's **background_wake** frame) says the turn now holding a session was started by finished background tasks rather than typed: a client that reads only the turns it starts - a console attached over **--remote** - follows it on **GET /foxxycode/sessions/{id}/composer-stream**, where a permission prompt the woken turn raises is asked and answered through **POST /foxxycode/sessions/{id}/permission** like any other. **event: subagent_permission** tracks the permission prompt of a **detached** subagent - one whose spawning turn has ended: phase **asked** (**`{object:\"foxxycode.subagent_permission\", phase, parentSessionId, childSessionId, taskId, toolCallId, agentName, askedAt, request}`**, where **request** is the payload of the SSE **permission** event with the *child* session id) when it starts waiting, and phase **settled** (the same ids, no request) once it is answered anywhere, withdrawn or its run ends, so a client that did not answer takes its copy down. The answer goes to **POST /foxxycode/sessions/{childSessionId}/permission**; the first answer from any surface wins. On connect it replays one **turn_started** per turn already running, whose **at** is when that turn started rather than when the client connected - followed, for a turn finished background tasks started, by its **background_wake** with the same **at** (a live **background_wake** is dated at the turn's start too, so a client that hears of a wake twice knows it is the same turn) - and one **subagent_permission** (**asked**) per prompt still waiting, then **event: ready** to mark the snapshot complete; an idle stream sends **SSE comments** as keepalives. Like the composer stream, this route also accepts the bearer token as **`?access_token=`**.",
+					"description": "Server-Sent Events for activity that is not tied to one session, so a client can be told a turn started in a session it is not driving instead of polling **GET /foxxycode/sessions**. Emits **event: turn_started** and **event: turn_ended** (**`{object, sessionId, phase, at}`**) for every turn in this server process, whichever surface started it; **event: provider_usage** (**`{object, sessionId, usage}`**) whenever a fresh account-usage snapshot was built outside a request; **event: session_question_pending** (**`{object:\"foxxycode.session_question_pending\", sessionId}`**) when an interactive `question` wait is registered or settled (both edges use the same notification and carry no question text; this event and **questionPending** are process-local to the FoxxyCode server process that owns the wait; clients re-read **GET /foxxycode/sessions** or **GET /foxxycode/sessions/{id}/activity** for **questionPending**); and **event: config_reloaded** (**`{object:\"foxxycode.config_reloaded\", at}`**) after every swap of the live configuration - a **PUT /foxxycode/config** save, the agent's **config_commit** or **config_rollback**, a skill install. The reload event names nothing that changed: what a reload moved is already behind **GET /v1/models** and **GET /foxxycode/slash-commands**, and it is published only once the new configuration is live, so a client re-reads those and cannot catch the outgoing one. It emits **event: session_changes** (**`{object:\"foxxycode.session_changes\", sessionId, at}`**) after **POST /foxxycode/sessions/{id}/changes/revert** discarded changes of the session's folder, so every Edits view of the session reads **GET /foxxycode/sessions/{id}/changes** again; after a turn, which may have edited the folder too, **turn_ended** is that signal. **event: session_rewound** (**`{object:\"foxxycode.session_rewound\", sessionId, messagesRev}`**) after a **POST /foxxycode/sessions/{id}/rewind** truncated the session's history in place, so a watcher of that session refetches its transcript instead of keeping a tail that no longer exists. **event: session_settings** (**`{object:\"foxxycode.session_settings\", sessionId, settings, notice, source}`**) whenever a session's settings change from any surface - a command, **PATCH /foxxycode/sessions/{id}**, the permission dialog, the model's own **switch_model**, a console or an editor, with a **notice** of the change only when the agent made it itself: **settings** is the whole snapshot (**model**, **reasoning**, **reasoningChoices**, **mode**, **permissionMode**, **configuredPermissionMode**, **overrides** for the running and the next turns, and a **version** a client keeps the highest of; the turn stream carries the same frame). **event: background_wake** (**`{object:\"foxxycode.background_wake\", sessionId, phase:\"woken\", at, tasks}`**, the tasks in the shape of the turn stream's **background_wake** frame) says the turn now holding a session was started by finished background tasks rather than typed: a client that reads only the turns it starts - a console attached over **--remote** - follows it on **GET /foxxycode/sessions/{id}/composer-stream**, where a permission prompt the woken turn raises is asked and answered through **POST /foxxycode/sessions/{id}/permission** like any other. Both **foxxycode http** and **foxxycode serve** deliver these woken turns. **event: subagent_permission** tracks the permission prompt of a **detached** subagent - one whose spawning turn has ended: phase **asked** (**`{object:\"foxxycode.subagent_permission\", phase, parentSessionId, childSessionId, taskId, toolCallId, agentName, askedAt, request}`**, where **request** is the payload of the SSE **permission** event with the *child* session id) when it starts waiting, and phase **settled** (the same ids, no request) once it is answered anywhere, withdrawn or its run ends, so a client that did not answer takes its copy down. The answer goes to **POST /foxxycode/sessions/{childSessionId}/permission**; the first answer from any surface wins. On connect it replays one **turn_started** per turn already running, whose **at** is when that turn started rather than when the client connected - followed, for a turn finished background tasks started, by its **background_wake** with the same **at** (a live **background_wake** is dated at the turn's start too, so a client that hears of a wake twice knows it is the same turn) - and one **subagent_permission** (**asked**) per prompt still waiting, then **event: ready** to mark the snapshot complete; an idle stream sends **SSE comments** as keepalives. **event: session_goal** (**`{object:\"foxxycode.session_goal\", sessionId, goal, version, notice}`**, **goal** null once cleared) follows every goal change in the shape of **GET /foxxycode/sessions/{id}/goal**. Like the composer stream, this route also accepts the bearer token as **`?access_token=`**.",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{"description": "text/event-stream of session turn events"},
 						"500": errorResponseRef(),
@@ -3802,7 +4091,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/sessions/{id}/compact": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Compact (summarize) older session history",
-					"description": "Summarizes conversation history into a single summary row inserted into the transcript by Coddy. As a manual trigger it forces compaction, folding whatever exists even below the keep-recent boundary (**compaction.keep_recent_turns**, default 2 user turns) by reducing the kept tail as needed; nothing_to_compact is returned only when there is no prior conversation. Later LLM prompts replay only the summary plus the kept tail; the persisted transcript keeps every original message. Equivalent to the built-in **/compact** prompt command (**model** is its **--model** option). **400** when model names no single configured model, before a turn starts. It runs as a turn of the session: **GET /foxxycode/events** publishes **turn_started** and **turn_ended** for it, so a client watching the session reloads the smaller context usage, and a second turn meanwhile is refused. **409** with code **session_busy** when another agent turn is running or the session is being deleted; a child session spawned by **spawn_agent** is a read-only transcript and answers **409** as well. A history larger than the summarizer's own context window is folded in several passes rather than refused, each pass carrying the summary so far; **steps** reports how many it took, and the progress is published as a **compact_context** tool-call row on the session stream.",
+					"description": "Summarizes conversation history into a single summary row inserted into the transcript by FoxxyCode. As a manual trigger it forces compaction, folding whatever exists even below the keep-recent boundary (**compaction.keep_recent_turns**, default 2 user turns) by reducing the kept tail as needed; nothing_to_compact is returned only when there is no prior conversation. Later LLM prompts replay only the summary plus the kept tail; the persisted transcript keeps every original message. Equivalent to the built-in **/compact** prompt command (**model** is its **--model** option, **reasoning** its **--reasoning**). **400** when model names no single configured model or reasoning is a level the summarizer does not offer, before a turn starts. It runs as a turn of the session: **GET /foxxycode/events** publishes **turn_started** and **turn_ended** for it, so a client watching the session reloads the smaller context usage, and a second turn meanwhile is refused. **409** with code **session_busy** when another agent turn is running or the session is being deleted; a child session spawned by **spawn_agent** is a read-only transcript and answers **409** as well. A history larger than the summarizer's own context window is folded in several passes rather than refused, each pass carrying the summary so far; **steps** reports how many it took, and the progress is published as a **compact_context** tool-call row on the session stream.",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name":        "id",
@@ -3826,6 +4115,10 @@ func openAPISpec() map[string]interface{} {
 										"model": map[string]string{
 											"type":        "string",
 											"description": "Optional configured summarizer id, its model name, or a case-insensitive substring matching exactly one model. The configured chain remains as fallback; an unknown or ambiguous model is refused with 400.",
+										},
+										"reasoning": map[string]string{
+											"type":        "string",
+											"description": "Optional reasoning level for this summary: one the summarizer offers, or default for its own. Fallback models without that level run at their own. An unsupported level is refused with 400 before compaction starts.",
 										},
 									},
 								},
@@ -4360,6 +4653,18 @@ func openAPISpec() map[string]interface{} {
 					"type":        "object",
 					"description": "FoxxyCode configuration as JSON (same logical fields as **config.yaml**). See **GET** `/foxxycode/config/schema` for the machine-readable JSON Schema.",
 					"properties": map[string]interface{}{
+						"models": map[string]interface{}{
+							"type": "array",
+							"items": map[string]interface{}{
+								"type": "object",
+								"properties": map[string]interface{}{
+									"max_screenshots": map[string]interface{}{
+										"type": "integer", "minimum": 0, "nullable": true,
+										"description": "Image budget for browser screenshot delivery per request to this model. User image attachments reserve slots. Zero disables the cap. Omit or send null to inherit the legacy browser-wide limit.",
+									},
+								},
+							},
+						},
 						"revision": map[string]interface{}{
 							"type":        "string",
 							"description": "The configuration a **GET** document was read from; not a setting. Sent back unchanged with a **PUT**, it makes the save measure the values a client left alone against what that client read, so a save does not put back what another save changed in between.",
@@ -4537,6 +4842,19 @@ func openAPISpec() map[string]interface{} {
 							"format":      "int64",
 							"description": "Wall-clock thinking span (ms). FoxxyCode persists this for UI restores.",
 						},
+						"segments": map[string]interface{}{
+							"type":        "array",
+							"readOnly":    true,
+							"description": "FoxxyCode transcript extension: the reasoning and content runs of an assistant message in the order the stream produced them (`kind` is `reasoning` or `content`). Concatenating the runs of one kind reproduces `reasoning` / `content`. Present only when that order is not the trivial one the flat fields already reconstruct - nothing, one run, or reasoning then content - so a client rebuilds the rows the way the model wrote them (a code fence opened in the answer and closed in the thinking channel, for example).",
+							"items": map[string]interface{}{
+								"type": "object",
+								"properties": map[string]interface{}{
+									"kind": map[string]interface{}{"type": "string", "enum": []interface{}{"reasoning", "content"}},
+									"text": map[string]string{"type": "string"},
+								},
+								"required": []string{"kind", "text"},
+							},
+						},
 						"model": map[string]interface{}{
 							"type":        "string",
 							"description": "YAML `models[].model` selector persisted on assistant replies (FoxxyCode extension).",
@@ -4592,7 +4910,7 @@ func openAPISpec() map[string]interface{} {
 						"stream": map[string]string{"type": "boolean"},
 						"stream_options": map[string]interface{}{
 							"type":        "object",
-							"description": "OpenAI stream options. `include_usage: true` appends a chunk with an empty `choices` array and the turn's `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) after the choice finishes. Streamed responses only.",
+							"description": "OpenAI stream options. `include_usage: true` appends a chunk with an empty `choices` array and the turn's `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, summed over the model calls of the turn by the same rule as the JSON answer - a spawned subagent, a compaction and the memory run are not counted - zero when the provider reported none, plus `prompt_tokens_details.cached_tokens` only when it reported cached input) after the choice finishes. Streamed responses only.",
 							"properties": map[string]interface{}{
 								"include_usage": map[string]string{"type": "boolean"},
 							},
@@ -4659,6 +4977,20 @@ func openAPISpec() map[string]interface{} {
 						"object":  map[string]string{"type": "string", "example": "chat.completion"},
 						"created": map[string]string{"type": "integer", "format": "int64"},
 						"model":   map[string]string{"type": "string"},
+						"usage": map[string]interface{}{
+							"type":        "object",
+							"description": "Provider-reported counters for this request; omitted when the provider returned no counts.",
+							"properties": map[string]interface{}{
+								"prompt_tokens":     map[string]string{"type": "integer"},
+								"completion_tokens": map[string]string{"type": "integer"},
+								"total_tokens":      map[string]string{"type": "integer"},
+								"prompt_tokens_details": map[string]interface{}{
+									"type":       "object",
+									"properties": map[string]interface{}{"cached_tokens": map[string]string{"type": "integer"}},
+								},
+							},
+							"required": []string{"prompt_tokens", "completion_tokens", "total_tokens"},
+						},
 						"metadata": map[string]interface{}{
 							"type":                 "object",
 							"description":          "Effective YAML model selector under `model`, optional `api_model`, and for a direct completion that reasoned, the level the provider was asked for under `reasoning_effort`.",
@@ -5043,8 +5375,37 @@ func openAPISpec() map[string]interface{} {
 						"base_branch": map[string]string{"type": "string"},
 						"branch":      map[string]string{"type": "string"},
 						"branches": map[string]interface{}{
-							"type":  "array",
-							"items": map[string]string{"type": "string"},
+							"type":        "array",
+							"items":       map[string]string{"type": "string"},
+							"description": "Local branches.",
+						},
+						"remote_branches": map[string]interface{}{
+							"type":        "array",
+							"items":       map[string]string{"type": "string"},
+							"description": "Branches that exist on a configured remote and not locally, named as a local branch would be (feature/x, not origin/feature/x), each once however many remotes have it, sorted, as the last fetch left them. Picking one in POST /foxxycode/sessions/{id}/workspace creates the local branch tracking the remote one (origin's when origin has it).",
+							"example":     []string{"feature/search", "fix/typo"},
+						},
+						"remote_branch_refs": map[string]interface{}{
+							"type":                 "object",
+							"additionalProperties": map[string]string{"type": "string"},
+							"description":          "Exact refs/remotes/ names keyed by remote-only display name. Submit the full ref to require that exact remote branch.",
+							"example":              map[string]string{"feature/search": "refs/remotes/origin/feature/search"},
+						},
+						"fetch": map[string]interface{}{
+							"type":        "object",
+							"description": "Present on POST /foxxycode/workspace/fetch answers only: the outcome of the refresh of the remote branches.",
+							"properties": map[string]interface{}{
+								"status": map[string]interface{}{"type": "string", "enum": []string{"ok", "failed", "skipped"}},
+								"remotes": map[string]interface{}{
+									"type":        "array",
+									"items":       map[string]string{"type": "string"},
+									"description": "The remotes fetched (ok), or the ones it set out to fetch (failed): after a timeout some of them may not have been tried.",
+								},
+								"fetched_at": map[string]interface{}{"type": "string", "format": "date-time", "description": "When the refresh finished (ok only)."},
+								"error":      map[string]string{"type": "string", "description": "Why the refresh failed, credentials in URLs masked (failed only)."},
+								"reason":     map[string]string{"type": "string", "description": "Why nothing was fetched: `not a git repository`, or `no remotes to fetch` (skipped only)."},
+							},
+							"required": []string{"status"},
 						},
 						"worktrees": map[string]interface{}{
 							"type": "array",
@@ -5098,6 +5459,7 @@ func openAPISpec() map[string]interface{} {
 	mergeOpenAPISchedulerDoc(&doc)
 	mergeOpenAPIMemoryDoc(&doc)
 	mergeOpenAPIMiniAppsDoc(&doc)
+	mergeWorkspaceViewerOpenAPI(doc)
 	return doc
 }
 
@@ -5134,6 +5496,48 @@ func errorResponseRef() map[string]interface{} {
 				"schema": map[string]interface{}{
 					"$ref": "#/components/schemas/ErrorEnvelope",
 				},
+			},
+		},
+	}
+}
+
+// sessionChangeFileSchema describes one file in a session change set. Patch,
+// before and after are absent unless the caller asked for them via `include`.
+func sessionChangeFileSchema() map[string]interface{} {
+	return map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"path": map[string]string{
+				"type":        "string",
+				"description": "Workspace-relative path.",
+			},
+			"status": map[string]interface{}{
+				"type":        "string",
+				"enum":        []string{"added", "modified", "deleted"},
+				"description": "How the working copy differs from HEAD: added (HEAD does not hold it), modified, or deleted.",
+			},
+			"additions": map[string]string{"type": "integer"},
+			"deletions": map[string]string{"type": "integer"},
+			"binary": map[string]string{
+				"type":        "boolean",
+				"description": "No line diff exists; additions, deletions and patch are empty.",
+			},
+			"revision": map[string]string{"type": "string", "description": "Opaque revision of both raw file snapshots."},
+			"truncated": map[string]string{
+				"type":        "boolean",
+				"description": "The patch was cut short at 256 KB; the line counts still cover the whole file.",
+			},
+			"patch": map[string]string{
+				"type":        "string",
+				"description": "Unified diff. Present with include=patch.",
+			},
+			"before": map[string]string{
+				"type":        "string",
+				"description": "Decoded content at HEAD. Present with include=content.",
+			},
+			"after": map[string]string{
+				"type":        "string",
+				"description": "Decoded content in the working copy. Present with include=content.",
 			},
 		},
 	}

@@ -205,6 +205,7 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.mux.HandleFunc("GET /foxxycode/info", s.foxxycodeInfoGet)
 	s.mux.HandleFunc("GET /foxxycode/workspace/files", s.foxxycodeWorkspaceFilesGet)
 	s.mux.HandleFunc("GET /foxxycode/workspace/context", s.foxxycodeWorkspaceContextGet)
+	s.mux.HandleFunc("POST /foxxycode/workspace/fetch", s.foxxycodeWorkspaceFetchPost)
 	s.mux.HandleFunc("GET /foxxycode/workspace/folders", s.foxxycodeWorkspaceFoldersGet)
 	s.mux.HandleFunc("POST /foxxycode/workspace/folders", s.foxxycodeWorkspaceFoldersPost)
 	s.mux.HandleFunc("GET /foxxycode/workspace/file", s.foxxycodeWorkspaceFileGet)
@@ -253,11 +254,14 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.registerMemoryRoutes()
 	s.registerBackgroundRoutes()
 	s.registerQueueRoutes()
+	s.registerGoalRoutes()
 	s.registerSubagentRoutes()
 	s.registerHookRoutes()
 	s.registerDocsRoutes()
 	s.registerSchedulerRoutes()
 	s.registerRewindRoute()
+	s.registerChangesRoutes()
+	s.registerWorkspaceViewerRoutes()
 	s.registerSkillsManagementRoutes()
 	s.registerMCPManagementRoutes()
 	s.registerMiniAppsRoutes()
@@ -1455,6 +1459,13 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
+		if len(m.Segments) > 0 {
+			segs := make([]map[string]interface{}, 0, len(m.Segments))
+			for _, s := range m.Segments {
+				segs = append(segs, map[string]interface{}{"kind": s.Kind, "text": s.Text})
+			}
+			item["segments"] = segs
+		}
 		if m.Role == llm.RoleTool && m.ToolCallID != "" {
 			item["tool_call_id"] = m.ToolCallID
 		}
@@ -1499,6 +1510,11 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.Role == llm.RoleUser && m.BackgroundWake != nil {
 			// Nobody typed this message: a woken turn opened with it.
 			item["background_wake"] = m.BackgroundWake
+		}
+		if m.Role == llm.RoleUser && m.GoalTurn != nil {
+			// Nobody typed this message either: the supervisor opened a
+			// goal turn with it.
+			item["goal_turn"] = m.GoalTurn
 		}
 		// A prompt's attachments, and the pictures a tool call showed the
 		// model (read on an image file), which stay on that call's result.
@@ -1831,6 +1847,11 @@ func (s *Server) foxxycodeSessionMessagesGet(w http.ResponseWriter, r *http.Requ
 		if snap, err := s.mgr.SessionSettings(id); err == nil {
 			out["settings"] = snap
 		}
+	}
+	// The session goal, versioned like the session_goal frames: null when
+	// there is none.
+	if u, err := s.mgr.SessionGoal(id); err == nil {
+		out["goal"] = goalPayload(u)
 	}
 	// A session saved before only the agent's own settings changes were
 	// noted keeps the notices of the operator's: they are not shown.

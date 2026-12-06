@@ -8,14 +8,20 @@
 services:
   foxxycode:
     image: ${FOXXYCODE_IMAGE:-ghcr.io/hijera/foxxy-agent:latest}
-    # Default runs `foxxycode http`. Override to run another mode, e.g. the messenger gateway:
-    #   FOXXYCODE_COMMAND="gateway --cwd /workspace" docker compose up -d
-    # Note: the published GHCR image is built WITHOUT the `gateway` tag, so gateway mode
-    # needs an image built with it (docker-compose.dev.yml, or a custom BUILD_TAGS).
+    # Default runs `foxxycode serve`, which starts whatever config.yaml enables:
+    # the web UI, the Telegram bot, the swarm relay, the scheduler. Turning the
+    # bot on is `gateways.telegram.enable: true` in the mounted config, not a
+    # second container. Override only to change the flags:
+    #   FOXXYCODE_COMMAND="serve -H 0.0.0.0 -P 12345 --cwd /workspace" docker compose up -d
+    # The published GHCR image carries every surface, the messenger gateway
+    # included (BUILD_TAGS in .github/workflows/docker-build-push.yaml).
     command: ${FOXXYCODE_COMMAND:-serve -H 0.0.0.0 -P 12345}
     ports:
       - "${FOXXYCODE_HTTP_PORT:-12345}:12345"
     working_dir: /workspace
+    # The image runs as uid/gid 1000; set FOXXYCODE_UID / FOXXYCODE_GID to the owner of
+    # the mounted folders when that is someone else (`id -u`, `id -g`).
+    user: "${FOXXYCODE_UID:-1000}:${FOXXYCODE_GID:-1000}"
     environment:
       FOXXYCODE_HOME: /home/user/.foxxycode
       FOXXYCODE_CWD: /workspace

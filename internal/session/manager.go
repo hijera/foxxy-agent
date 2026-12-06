@@ -59,7 +59,11 @@ type Manager struct {
 	// (context_window.go).
 	windows contextWindowState
 	runner  AgentRunner
-	log     *slog.Logger
+	// goalJudge and goalVerifier check a goal turn's result
+	// (supervisor.go); nil judge means the model-based default.
+	goalJudge    GoalJudge
+	goalVerifier GoalVerifier
+	log          *slog.Logger
 	// defaultCWD is used when session/new passes an empty cwd (from CLI default or os.Getwd).
 	defaultCWD string
 	store      *FileStore
@@ -77,8 +81,9 @@ type Manager struct {
 	// loadFlights deduplicates concurrent loads of the same session id (manager_load_flight.go).
 	loadFlights sync.Map // sessionID -> *loadFlight
 
-	sessions map[string]*State
-	mu       sync.RWMutex
+	sessions        map[string]*State
+	closingSessions map[string]chan struct{} // guarded by mu
+	mu              sync.RWMutex
 
 	// backgroundMCP moves the configured MCP dial of the sessions the manager
 	// opens, new or restored, to a worker the state owns
@@ -136,6 +141,8 @@ type Manager struct {
 	// settingsObs fans every change of a session's settings out the same way
 	// (settings.go).
 	settingsObs settingsObservers
+	// goalObs fans every goal change out to the surfaces (goal.go).
+	goalObs goalObservers
 
 	// deleting counts the DeleteSessionTree calls currently covering a
 	// session, so a turn racing the delete is refused instead of recreating
@@ -714,10 +721,7 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		}
 	}
 
-	m.mu.RLock()
-	_, occupied := m.sessions[id]
-	m.mu.RUnlock()
-	if occupied {
+	if m.getSession(id) != nil {
 		return nil, fmt.Errorf("session/new: session id already active: %s", id)
 	}
 
@@ -770,7 +774,8 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		return nil, err
 	}
 
-	m.mu.Lock()
+	m.attachGoalNotifier(state)
+	m.lockAfterSessionClose(id, &m.mu)
 	prev := m.sessions[id]
 	m.sessions[id] = state
 	m.mu.Unlock()
@@ -908,6 +913,9 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
+	if snap.Meta.Goal != nil {
+		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
+	}
 	jobSession := false
 	if snap.Meta.IsSubagentRun() {
 		// A restored child is a read-only transcript; the meta keeps the guard
@@ -1022,24 +1030,38 @@ func (m *Manager) EnsureHTTPSession(ctx context.Context, sessionID string, defau
 	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, true)
 }
 
-// ForgetLiveSession disconnects MCP clients for the id and removes it from the
-// active map (does not touch disk). What the session keeps in process memory
-// only is set aside for the next load of the same id, unless the session is
-// being deleted.
-// The store's remembered copy of the history it last wrote for the session goes with it, outside
-// the manager lock: that drop waits for a save of the same file already in flight.
+// ForgetLiveSession removes the live state and closes its browser and MCP clients.
+// The next load of this id waits for cleanup and recovers its process-only settings
+// unless the session is being deleted. Other sessions can continue during cleanup.
 func (m *Manager) ForgetLiveSession(sessionID string) {
 	m.mu.Lock()
 	st := m.sessions[sessionID]
 	m.keepProcessSettings(sessionID, st)
-	if st != nil {
-		st.CloseAll()
-		delete(m.sessions, sessionID)
+	if st == nil {
+		done := m.closingSessions[sessionID]
+		m.mu.Unlock()
+		if done != nil {
+			<-done
+		}
+		return
 	}
+	done := make(chan struct{})
+	if m.closingSessions == nil {
+		m.closingSessions = make(map[string]chan struct{})
+	}
+	m.closingSessions[sessionID] = done
+	delete(m.sessions, sessionID)
 	m.mu.Unlock()
-	if st != nil && m.store != nil {
+
+	st.CloseAll()
+	if m.store != nil {
 		m.store.ForgetPersistedMessages(st.GetPersistedSessionDir())
 	}
+
+	m.mu.Lock()
+	delete(m.closingSessions, sessionID)
+	close(done)
+	m.mu.Unlock()
 }
 
 // keepProcessSettings sets aside the process-memory settings of an ordinary
@@ -1626,6 +1648,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// plan mention below stays material to read (HydrateSessionPlanMentions
 	// inlines the document) instead of turning into a run request.
 	askMode := state.GetMode() == string(ModeAsk)
+	var goalCmd GoalCommand
+	if operatorTurn {
+		goalCmd = goalCommandOf(params.Prompt)
+	}
 
 	// A restricted turn (a messenger user who is not the bot's admin) does not
 	// run a plan: running one switches the session's mode, which is the
@@ -1657,7 +1683,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
-	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !askMode && !restricted {
+	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !askMode && !restricted && goalCmd.Kind == GoalCommandNone {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
 			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
 		}
@@ -1684,9 +1710,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
-	stopReason, err := m.runner(turnCtx, state, hydrated, sender)
+	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd, "")
 	if err != nil {
 		state.TakeTurnStopNotice()
+		state.takeGoalCommandNotice()
 		if errors.Is(err, context.Canceled) {
 			outcome = ActivityOutcomeCanceled
 		} else {
@@ -1700,6 +1727,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, err
 	}
 
+	// A /goal command answers like a settings command: its notice is the
+	// reply of a surface that shows no session update (the HTTP JSON answer).
+	// Take it per run - the first turn here, then every drained batch - so a
+	// later batch cannot answer with an earlier command's notice and an
+	// erroring batch cannot leave one for the next prompt.
+	goalNotice := state.takeGoalCommandNotice()
+	interruption := run.interruption
+
 	// The ReAct loop reads the queue between its own steps, which is where a
 	// follow-up is meant to land. What it cannot catch is the last moment of
 	// the turn: a message written while the answer was already being returned.
@@ -1711,6 +1746,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// An ordinary answer or an output cap can continue either queue mode:
 	// unread steering is answered before any deferred prompt. Other endings
 	// (Stop, the step cap, a refusal or an error) leave deferred work waiting.
+	// The exception is a goal turn the supervisor cut while its check was
+	// superseded: the reported GoalInterruption carries the queue decision,
+	// and when it allows the queue, the deferred prompts run after it - the
+	// reason it was cut rides in the interruption, not in the stop reason.
 	// The run count is
 	// bounded for the same reason the ReAct loop is: each continuation is a
 	// fresh Agent.Run with its own budget, so without a cap one admission
@@ -1720,8 +1759,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// them is covered by its own bound (maxQueuedAfterTurnRuns) rather than by
 	// raising the shared one.
 	var followUps, afterTurns int
+	// queuedAnswered says a drained run recorded its answer, which makes it -
+	// not the cut turn before it - the last turn to answer.
+	var queuedAnswered bool
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
-	for (stopReason == string(acp.StopReasonEndTurn) || stopReason == string(acp.StopReasonMaxTokens)) && turnCtx.Err() == nil {
+	for run.allowsQueue() && turnCtx.Err() == nil {
 		queued, more := state.TakeQueuedMessagesOrClose()
 		if !more {
 			break
@@ -1783,17 +1825,29 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// The capped answer and its notice are already in the transcript. A
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
-		prompt := state.ResolveQueuedMentions(QueuedPromptBlocks(queued))
+		prompt := QueuedPromptBlocks(queued)
+		var queuedGoalCmd GoalCommand
+		if len(queued) == 1 {
+			queuedGoalCmd = goalCommandOf(prompt)
+			queuedGoalCmd.queueMessageID = queued[0].ID
+		}
+		prompt = state.ResolveQueuedMentions(prompt)
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
-		stopReason, err = m.runner(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender)
+		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd, run.deferredGoalID)
+		if run.interruption != nil {
+			interruption = run.interruption
+		}
 		state.ClearNextPromptQueued()
 		// The run ended before its prompt entered the conversation - a Stop that
 		// landed first, a hook that refused the text - and the check is the
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
-		unread := state.MessagesRev() == rev
+		unread := !run.handledGoal && state.MessagesRev() == rev
+		if !unread {
+			queuedAnswered = true
+		}
 		if unread {
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
@@ -1809,6 +1863,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 		if err != nil {
 			state.TakeTurnStopNotice()
+			state.takeGoalCommandNotice()
 			if errors.Is(err, context.Canceled) {
 				outcome = ActivityOutcomeCanceled
 			} else {
@@ -1821,6 +1876,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 			return nil, err
 		}
+		if notice := state.takeGoalCommandNotice(); notice != "" {
+			goalNotice = notice
+		}
 		if unread {
 			// A run that recorded nothing answered nothing. Continuing would take
 			// the very messages just put back and hand them to the same refusal.
@@ -1828,6 +1886,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}
 
+	res := &acp.SessionPromptResult{StopReason: acp.StopReason(run.stopReason), GoalInterruption: interruption}
+	if goalNotice != "" {
+		res.SettingsNotice = goalNotice
+	}
 	if turnCtx.Err() != nil && outcome == ActivityOutcomeSuccess {
 		outcome = ActivityOutcomeCanceled
 	}
@@ -1838,7 +1900,19 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// streamed the notice into the answer and stored it in the transcript
 	// (fork(stop-notice-transcript)), so it is handed to the caller only, not
 	// written to the UI log a second time.
-	return &acp.SessionPromptResult{StopReason: acp.StopReason(stopReason), StopNotice: state.TakeTurnStopNotice()}, nil
+	res.StopNotice = state.TakeTurnStopNotice()
+	if res.StopNotice == "" && interruption != nil && (run.interruption != nil || !queuedAnswered) {
+		// The interrupted turn is the last one to answer: say why in words, on
+		// the channel a max_turns or max_tokens turn already uses (the gateways
+		// relay it). That is so when the last run was itself interrupted, and
+		// when a drained follow-up recorded no answer at all - a Stop that
+		// landed first, a hook that refused the text. A follow-up that did
+		// answer ends with its own notice, so an earlier interruption reaches
+		// the operator through GoalInterruption, the transcript notice and the
+		// HTTP/ACP metadata instead of being repeated on top of it.
+		res.StopNotice = interruption.Reason
+	}
+	return res, nil
 }
 
 // maxQueuedFollowUpRuns bounds how many times one admitted turn is continued by
@@ -1923,9 +1997,21 @@ func (m *Manager) HandleSessionCancel(params acp.SessionCancelParams) {
 	m.log.Info("session cancelled", "id", params.SessionID)
 }
 
-// getSession returns the in-memory state for id, or nil.
+// lockAfterSessionClose acquires the given read or write lock on m.mu. While
+// resources such as the browser profile are being released, only callers for
+// the same id wait.
+func (m *Manager) lockAfterSessionClose(id string, lock sync.Locker) {
+	lock.Lock()
+	for done := m.closingSessions[id]; done != nil; done = m.closingSessions[id] {
+		lock.Unlock()
+		<-done
+		lock.Lock()
+	}
+}
+
+// getSession returns the in-memory state for id, or nil after any cleanup.
 func (m *Manager) getSession(id string) *State {
-	m.mu.RLock()
+	m.lockAfterSessionClose(id, m.mu.RLocker())
 	defer m.mu.RUnlock()
 	return m.sessions[id]
 }
@@ -1936,12 +2022,13 @@ func (m *Manager) getSession(id string) *State {
 // would both write to the same bundle, and the one holding an older snapshot
 // rewrites history the other is still producing.
 func (m *Manager) registerSession(id string, st *State) (winner *State, registered bool) {
-	m.mu.Lock()
+	m.lockAfterSessionClose(id, &m.mu)
 	defer m.mu.Unlock()
 	if existing, ok := m.sessions[id]; ok {
 		return existing, false
 	}
 	m.sessions[id] = st
+	m.attachGoalNotifier(st)
 	// What a surface let go of is the live state's again (loadSessionFromDisk
 	// restored it). Taken under the lock ForgetLiveSession sets it aside under,
 	// so a let-go right after this registration keeps what it reads.
@@ -1982,6 +2069,11 @@ func (m *Manager) HandleSessionReady(sessionID string) {
 		}
 	}
 	m.sendAvailableSlashCommands(sessionID, st)
+	// A goal the session carries is on screen from the start: a client that
+	// opens or loads it learns where the supervisor stands.
+	if st != nil && st.GetGoal().Set() && m.server != nil {
+		_ = m.server.SendSessionUpdate(sessionID, m.goalUpdate(st, ""))
+	}
 	// The footer is populated before the first prompt: an automatic read,
 	// served from the cache when it is warm.
 	m.publishProviderUsageOnReady(sessionID, st)

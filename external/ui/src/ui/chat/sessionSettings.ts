@@ -71,6 +71,25 @@ export function parseSessionSettings(raw: unknown): SessionSettings | null {
   };
 }
 
+/**
+ * permissionModeOfInfo reads the permission mode a new session starts under
+ * off an answer of `GET /foxxycode/info` (`permissionMode`: the server's
+ * `tools.permission_mode`, the same value a snapshot names as
+ * `configuredPermissionMode`). The start screen has no session and so no
+ * snapshot; this is how it knows which mode its first turn will run under.
+ * Null when the answer names no mode this page knows - a server from before
+ * the field, a relay's own page, an error - and never a guess, because a mode
+ * picked on the start screen is compared with it before it is left out of the
+ * first message.
+ */
+export function permissionModeOfInfo(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const mode = str((raw as Record<string, unknown>).permissionMode);
+  return (PERMISSION_MODES as readonly string[]).includes(mode) ? mode : null;
+}
+
 /** The payload of `event: session_settings`. */
 export type SessionSettingsEvent = {
   sessionId: string;
@@ -117,4 +136,112 @@ export function isNewerSettings(
     return false;
   }
   return next.version > heldVersion;
+}
+
+/**
+ * The field group of the composer selection a write of this tab guards.
+ * `"mode"` is the profile; `"selection"` is the model/reasoning pair - one
+ * group because a snapshot applies them together, and a model change moves
+ * the effective level with it.
+ */
+export type SelectionField = "mode" | "selection";
+
+/** The selection a held-back snapshot carried, replayed when writes settle. */
+export type SelectionRow = {
+  version: number;
+  mode: string;
+  model: string;
+  reasoning: string;
+  choices?: string[];
+};
+
+/**
+ * SelectionGuard keeps the composer's selection - Mode, Model, Reasoning -
+ * still while a pick of this tab is being written to its session. A settings
+ * snapshot that races with the write still carries the value of before the
+ * pick, and mirroring it would silently undo what the chip already shows; the
+ * write's own answer, which always comes later, is the truth it must not
+ * preempt. So the snapshot's fields are held back instead, and replayed when
+ * the last write of their group settles - a change the server settled after
+ * the pick outranks the pick and must not be version-consumed into silence.
+ */
+export class SelectionGuard {
+  /** In-flight writes per session and field group. */
+  private readonly writes = new Map<
+    string,
+    Partial<Record<SelectionField, { count: number; restore: () => void }>>
+  >();
+  /** The newest held-back row per session and field group. */
+  private readonly held = new Map<
+    string,
+    Partial<Record<SelectionField, SelectionRow>>
+  >();
+
+  /** How many writes of the group are in flight for the session. */
+  inFlight(sessionId: string, field: SelectionField): number {
+    return this.writes.get(sessionId)?.[field]?.count ?? 0;
+  }
+
+  /** A write started. Keep the latest local pick in case the chat is reopened. */
+  start(sessionId: string, field: SelectionField, restore: () => void): void {
+    const w = this.writes.get(sessionId) ?? {};
+    w[field] = { count: (w[field]?.count ?? 0) + 1, restore };
+    this.writes.set(sessionId, w);
+  }
+
+  restorePending(sessionId: string): void {
+    const w = this.writes.get(sessionId);
+    w?.mode?.restore();
+    w?.selection?.restore();
+  }
+
+  /**
+   * Holds a snapshot's row back while a write of the group is in flight,
+   * keeping the newest by version: the replay is the latest truth the server
+   * published, not the first row that raced.
+   */
+  suppress(sessionId: string, field: SelectionField, row: SelectionRow): void {
+    const held = this.held.get(sessionId) ?? {};
+    const prev = held[field];
+    if (!prev || row.version > prev.version) {
+      held[field] = row;
+      this.held.set(sessionId, held);
+    }
+  }
+
+  /**
+   * A write of the group settled. When it was the group's last writer,
+   * returns the newest row held back for it - replayed exactly once - and
+   * null otherwise.
+   */
+  settle(sessionId: string, field: SelectionField): SelectionRow | null {
+    const w = this.writes.get(sessionId);
+    const write = w?.[field];
+    if (!w || !write) {
+      return null;
+    }
+    write.count -= 1;
+    if (write.count > 0) {
+      return null;
+    }
+    delete w[field];
+    if (!w.mode && !w.selection) {
+      this.writes.delete(sessionId);
+    }
+    const held = this.held.get(sessionId);
+    const row = held?.[field] ?? null;
+    if (held) {
+      delete held[field];
+      if (!held.mode && !held.selection) {
+        this.held.delete(sessionId);
+      }
+    }
+    return row;
+  }
+
+  /** Forgets a session: its write counts and held rows alike. */
+  clear(sessionId: string): void {
+    this.writes.delete(sessionId);
+    this.held.delete(sessionId);
+  }
 }

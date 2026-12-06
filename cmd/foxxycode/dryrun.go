@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/hijera/foxxycode-agent/external/gateway"
+	"github.com/hijera/foxxycode-agent/external/httpserver"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/dryrun"
 	"github.com/hijera/foxxycode-agent/internal/serve"
@@ -16,7 +17,7 @@ func runConsoleDryRun(cli config.CLIPaths, verbose bool, remoteArg, remoteToken 
 // runServeDryRun resolves the subsystems exactly as a start would - the
 // configuration with the typed flags applied - and probes the addresses they
 // would bind, on top of everything the config names.
-func runServeDryRun(cli config.CLIPaths, verbose bool, apply func(*config.Config) error, httpListenAddr, swarmListenAddr func(*config.Config) string, extraAuth bool) error {
+func runServeDryRun(cli config.CLIPaths, verbose bool, apply func(*config.Config) error, httpListenAddr, swarmListenAddr func(*config.Config) string, authToken string) error {
 	return dryrun.RunAndReport(configTestOutput, cli, verbose, apply, func(prep *dryrun.Prepared) (dryrun.Request, error) {
 		rt := &serve.Runtime{}
 		all := subsystems(rt, subsystemDeps{
@@ -25,6 +26,7 @@ func runServeDryRun(cli config.CLIPaths, verbose bool, apply func(*config.Config
 			home:            prep.Paths.Home,
 		})
 		enabled, rerr := serve.Resolve(prep.Cfg, all)
+		extraAuth := len(outOfBandTokens(authToken, httpserver.TokenEnvVar)) > 0
 		req := dryrun.Request{Surface: dryrun.SurfaceServe, SubsystemErr: rerr,
 			WebUIOpen: webUIAccess(prep.Cfg, extraAuth, outOfBandLogin().IsSet()) == gateway.WebUIOpen}
 		for _, sub := range enabled {

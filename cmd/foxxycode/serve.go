@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -22,7 +23,9 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/dryrun"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/logger"
+	"github.com/hijera/foxxycode-agent/internal/netx"
 	"github.com/hijera/foxxycode-agent/internal/serve"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -40,6 +43,11 @@ import (
 const serveVerbList = "install, uninstall, status, stop, restart, set-password"
 
 func runServe(args []string) error {
+	return runServeCommand("serve", args)
+}
+
+func runServeCommand(command string, args []string) error {
+	httpAlias := command == "http"
 	// The control verbs come before the flag set, because they are about a
 	// daemon that is already running and share none of its options.
 	if len(args) > 0 {
@@ -59,7 +67,7 @@ func runServe(args []string) error {
 		}
 	}
 
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	cfgPath := fs.String("config", "", "path to config.yaml (FOXXYCODE_CONFIG, else <home>/config.yaml or legacy search paths)")
 	logLevel := fs.String("log-level", "", "log level: a bare level (debug|info|warn|error), or a comma-separated spec with per-component overrides such as info,gateway.telegram=debug (default from config)")
@@ -71,7 +79,11 @@ func runServe(args []string) error {
 	sessionsRoot := fs.String("sessions-dir", "", "sessions root (empty uses config sessions.dir or ~/.foxxycode/sessions)")
 	persistedSession := fs.String("session-id", "", "optional session id for new sessions (folder name)")
 
-	host := fs.String("H", "", "bind address for the HTTP API (default httpserver.host, else 127.0.0.1)")
+	defaultHTTPHost := "127.0.0.1"
+	if httpAlias {
+		defaultHTTPHost = "0.0.0.0"
+	}
+	host := fs.String("H", "", "bind address for the HTTP API (default httpserver.host, else "+defaultHTTPHost+")")
 	port := fs.String("P", "", "listen port for the HTTP API (default httpserver.port, else 12345)")
 	fs.StringVar(host, "host", "", "alias of -H")
 	fs.StringVar(port, "port", "", "alias of -P")
@@ -96,8 +108,18 @@ func runServe(args []string) error {
 	testConfig := config.AddCheckFlag(fs)
 	dryRun := dryrun.AddFlag(fs)
 
+	var schedulerEnabled, planNoSelfRun, debug bool
+	if httpAlias {
+		fs.BoolVar(&schedulerEnabled, "scheduler-enabled", false, "enable the cron scheduler (legacy alias for --scheduler)")
+		fs.BoolVar(&planNoSelfRun, config.PlanNoSelfRunFlagName, false, "forbid the model from leaving plan mode itself; overrides tools.plan_no_self_run")
+		fs.BoolVar(&debug, config.DebugFlagName, false, "enable diagnostics (sets debug.enable=true)")
+	}
 	fs.Usage = func() {
-		_, _ = fmt.Fprintf(fs.Output(), "Usage of serve (runs every subsystem enabled in config.yaml):\n")
+		if httpAlias {
+			_, _ = fmt.Fprintln(fs.Output(), "Usage of http (like serve, with the HTTP API enabled by default):")
+		} else {
+			_, _ = fmt.Fprintln(fs.Output(), "Usage of serve (runs every subsystem enabled in config.yaml):")
+		}
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -110,7 +132,7 @@ func runServe(args []string) error {
 	// not exist - a typo, or one a release renamed. Starting a server in the
 	// foreground over it would be the worst possible reading.
 	if fs.NArg() > 0 {
-		return fmt.Errorf("foxxycode serve: unknown verb %q (the verbs are %s; serve itself takes flags only)", fs.Arg(0), serveVerbList)
+		return fmt.Errorf("foxxycode %s: unknown verb %q (the verbs are %s; startup takes flags only)", command, fs.Arg(0), serveVerbList)
 	}
 
 	cli := config.CLIPaths{
@@ -124,18 +146,6 @@ func runServe(args []string) error {
 	if *testConfig && !*dryRun {
 		return runConfigTest(cli)
 	}
-	paths, err := config.Resolve(cli)
-	if err != nil {
-		return err
-	}
-	if err := serve.EnsureHomeLayout(paths.Home); err != nil {
-		return err
-	}
-	cfg, err := loadRunConfig(cli)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
-
 	// applyProcessOverrides re-applies everything the operator decided outside
 	// config.yaml: the flags they typed and the credentials they kept in the
 	// environment. It runs on the document this process loaded and again on
@@ -146,6 +156,24 @@ func runServe(args []string) error {
 	// Flags override the file only where the operator actually typed one, so a
 	// default in the flag set never silently outvotes a decision in config.yaml.
 	applyProcessOverrides := func(c *config.Config) error {
+		// The http alias has always started HTTP even when YAML disables it.
+		// An explicit --http=false still wins, just as it does on serve.
+		if httpAlias {
+			on := true
+			c.HTTPServer.Enabled = &on
+		}
+		if schedulerEnabled {
+			c.Scheduler.Enabled = true
+		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == config.PlanNoSelfRunFlagName {
+				v := planNoSelfRun
+				c.Tools.PlanNoSelfRun = &v
+			}
+		})
+		if debug {
+			c.Debug.Enabled = true
+		}
 		applySubsystemFlags(fs, c, subsystemFlags{
 			http: httpOn, gateway: gatewayOn, swarm: swarmOn, scheduler: schedulerOn,
 		})
@@ -180,27 +208,18 @@ func runServe(args []string) error {
 		c.Swarm.Host = firstNonEmpty(strings.TrimSpace(*swarmHost), c.Swarm.EffectiveHost())
 		return nil
 	}
-	if err := applyProcessOverrides(cfg); err != nil {
-		return err
-	}
-
-	log, levelVar, logCloser, err := logger.New(cfg.Logger)
-	if err != nil {
-		return fmt.Errorf("log: %w", err)
-	}
-	// The fork raises the level for the debug layer the same way every other
-	// entry point does.
-	levelVar.Set(logger.EffectiveLevel(cfg.Debug.Enabled, cfg.Logger.Level))
-	defer func() { _ = logCloser.Close() }()
-
 	// The listen addresses are read from a configuration rather than captured,
 	// because the supervisor asks the same questions of a reloaded one: an
 	// address that moved is the one change a running process cannot adopt, and
 	// answering it needs the flags weighed against the new file exactly as they
 	// were against the old.
 	httpListenAddr := func(c *config.Config) string {
+		fallback := c.HTTPServer.ServeListenHost()
+		if httpAlias {
+			fallback = c.HTTPServer.DefaultListenHost()
+		}
 		return net.JoinHostPort(
-			firstNonEmpty(strings.TrimSpace(*host), c.HTTPServer.ServeListenHost()),
+			firstNonEmpty(strings.TrimSpace(*host), fallback),
 			firstNonEmpty(strings.TrimSpace(*port), c.HTTPServer.DefaultListenPortString()),
 		)
 	}
@@ -210,13 +229,41 @@ func runServe(args []string) error {
 	// A dry run resolves the subsystems and their addresses as a start would,
 	// probes them together with everything the file names, and leaves.
 	if *dryRun {
-		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr,
-			len(outOfBandTokens(*authToken, httpserver.TokenEnvVar)) > 0)
+		return runServeDryRun(cli, *testConfig, applyProcessOverrides, httpListenAddr, swarmListenAddr, *authToken)
 	}
+
+	paths, err := config.Resolve(cli)
+	if err != nil {
+		return err
+	}
+	if err := serve.EnsureHomeLayout(paths.Home); err != nil {
+		return err
+	}
+	cfg, err := loadRunConfig(cli)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	if err := applyProcessOverrides(cfg); err != nil {
+		return err
+	}
+
+	log, levelVar, logCloser, err := logger.New(cfg.Logger)
+	if err != nil {
+		return fmt.Errorf("log: %w", err)
+	}
+	levelVar.Set(logger.EffectiveLevel(cfg.Debug.Enabled, cfg.Logger.Level))
+	defer func() { _ = logCloser.Close() }()
+
 	httpAddr := httpListenAddr(cfg)
 	swarmAddr := swarmListenAddr(cfg)
 
 	httpTokens := outOfBandTokens(*authToken, httpserver.TokenEnvVar)
+	var editor *httpserver.LocalEditorOptions
+	if httpAlias {
+		editor = &httpserver.LocalEditorOptions{
+			ExplicitCWD: cli.CWD != "" || strings.TrimSpace(os.Getenv(config.EnvFOXXYCODECWD)) != "",
+		}
+	}
 
 	rt := &serve.Runtime{}
 	all := subsystems(rt, subsystemDeps{
@@ -225,6 +272,8 @@ func runServe(args []string) error {
 		home:            paths.Home,
 		httpAuthTokens:  httpTokens,
 		httpLogin:       outOfBandLogin(),
+		logLevel:        levelVar,
+		editor:          editor,
 		swarmAuthTokens: outOfBandTokens(*swarmAuthToken, swarm.TokenEnvVar),
 		adjust:          applyProcessOverrides,
 	})
@@ -239,10 +288,11 @@ func runServe(args []string) error {
 	// configuration this binary cannot honour is refused in the terminal that
 	// typed the command, not in a log file nobody is tailing yet.
 	daemonOpts := serve.DaemonOptions{
-		Home:   paths.Home,
-		Config: paths.ConfigPath,
-		Args:   typedServeFlags(fs),
-		Log:    log,
+		Home:      paths.Home,
+		Config:    paths.ConfigPath,
+		HTTPAlias: httpAlias,
+		Args:      typedServeFlags(fs),
+		Log:       log,
 	}
 	switch {
 	case serve.Role() == serve.RoleDispatcher:
@@ -285,7 +335,11 @@ func runServe(args []string) error {
 		return err
 	}
 
-	log.Info("starting foxxycode serve", "version", version.Get(), "config", paths.ConfigPath, "workspace", paths.CWD)
+	llm.SetDebugLogger(log)
+	llm.ApplyDebugConfig(cfg.Debug)
+	netx.LogSystemProxy(log)
+
+	log.Info("starting foxxycode "+command, "version", version.Get(), "config", paths.ConfigPath, "workspace", paths.CWD)
 	printServeBanner(cfg, enabled, httpAddr, swarmAddr, len(httpTokens) > 0, outOfBandLogin().IsSet())
 
 	if rt.Mgr != nil {
@@ -475,6 +529,8 @@ type subsystemDeps struct {
 	home            string
 	httpAuthTokens  []string
 	httpLogin       httpserver.LoginCredentials
+	logLevel        *slog.LevelVar
+	editor          *httpserver.LocalEditorOptions
 	swarmAuthTokens []string
 	// adjust re-applies the command-line overrides to a configuration loaded
 	// from the file, the way the file watcher does, before it is installed.
@@ -506,8 +562,8 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 				// both from this instance's goroutine.
 				withdrawPrompts := func() {}
 				return httpserver.Serve(ctx, httpserver.Options{
-					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
-					DefaultCWD: rt.Paths.CWD, Home: deps.home,
+					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log, LogLevel: deps.logLevel,
+					DefaultCWD: rt.Paths.CWD, Home: deps.home, LocalEditor: deps.editor,
 					ListenAddr: deps.httpListenAddr(cfg), ExtraAuthTokens: deps.httpAuthTokens,
 					ExtraLogin: deps.httpLogin, DetachedPrompts: rt, Wakes: rt,
 					OnServer: func(s *httpserver.Server) {

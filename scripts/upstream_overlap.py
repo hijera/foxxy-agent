@@ -45,6 +45,8 @@ def build_overlap(repo, base: str, target: str, fork: str, changes, fork_path) -
             row["status"] = "non_utf8"
         elif t is None:
             row["status"] = "already_absent" if o is None else "remains_in_fork"
+        elif row["ours_path"] != row["fork_path"]:
+            row["status"] = "rename_pending"
         elif o is None:
             row["status"] = "absent"
         elif o == t:

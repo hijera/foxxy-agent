@@ -39,6 +39,19 @@ type ImagePart struct {
 	Size     int    `json:"size,omitempty"`
 }
 
+// MessageSegment is one run of an assistant message's streamed text: what the
+// model produced on one channel consecutively, before the stream switched.
+type MessageSegment struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// Segment kinds of MessageSegment.Kind.
+const (
+	SegmentKindReasoning = "reasoning"
+	SegmentKindContent   = "content"
+)
+
 // Message is a single turn in a conversation.
 type Message struct {
 	Role    Role   `json:"role"`
@@ -50,16 +63,24 @@ type Message struct {
 	// Artifacts are downloadable session-owned files published by a completed
 	// share_file call. They are metadata only and never provider prompt content.
 	Artifacts []Artifact `json:"artifacts,omitempty"`
-	Reasoning string     `json:"reasoning,omitempty"`
+	// BrowserScreenshot marks a synthetic live message for screenshot budgeting.
+	BrowserScreenshot bool   `json:"-"`
+	Reasoning         string `json:"reasoning,omitempty"`
 	// ReasoningSignature is the provider signature for the reasoning block (Anthropic extended
 	// thinking). It is replayed unmodified with the exact Reasoning text on later requests when
 	// thinking is enabled and the turn has tool calls; otherwise the Anthropic API rejects it.
 	ReasoningSignature string `json:"reasoning_signature,omitempty"`
 	// ReasoningDurationMs wall clock between first streamed reasoning delta and UI-equivalent finish
 	// (first non-whitespace text delta or first tool-call chunk); omitted when unset or zero.
-	ReasoningDurationMs int64      `json:"reasoning_duration_ms,omitempty"`
-	ToolCalls           []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID          string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	ReasoningDurationMs int64 `json:"reasoning_duration_ms,omitempty"`
+	// Segments are the reasoning and content runs of an assistant message in
+	// the order the stream produced them; concatenating the runs of one kind
+	// reproduces Reasoning / Content. Stored only when that order is not one
+	// of the trivial ones the flat fields already reconstruct - nothing, one
+	// run, reasoning then content - so an ordinary message stays a flat pair.
+	Segments   []MessageSegment `json:"segments,omitempty"`
+	ToolCalls  []ToolCall       `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"` // for RoleTool messages
 	// Rules, on a RoleTool message, are the project rules the call brought
 	// into play for the first time, rendered as the model reads them after
 	// Content. They are kept apart from the output, which every surface shows
@@ -88,6 +109,12 @@ type Message struct {
 	// finished notify_on_finish task started a turn with (excluded from what
 	// the provider is sent; the Content still is).
 	BackgroundWake *BackgroundWake `json:"background_wake,omitempty"`
+	// GoalTurn marks a user-role message no person typed: the one the session
+	// supervisor opened a goal turn with - the kickoff of a new goal, a
+	// continuation after a check found work left, a recovery after a stalled
+	// or failed turn. Surfaces show a one-line row instead of the text, which
+	// the model reads like any other user message.
+	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
 }
 
 type Artifact struct {
@@ -157,7 +184,9 @@ type Response struct {
 	// StopReason explains why generation stopped.
 	// "end_turn" | "tool_use" | "max_tokens"
 	StopReason string
-	// InputTokens and OutputTokens are for usage tracking.
+	// InputTokens and OutputTokens are for usage tracking. InputTokens is the
+	// whole prompt, like OpenAI prompt_tokens: a provider that reports cache
+	// reads and cache writes apart from the rest (Anthropic, Devin) adds them in.
 	InputTokens  int
 	OutputTokens int
 	// CachedInputTokens is the part of InputTokens the provider served from its
