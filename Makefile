@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp build-desktop msi brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -200,6 +200,15 @@ deb:
 
 rpm:
 	TAGS="$(PKG_TAGS)" scripts/build-packages.sh --version "$(VERSION)" --arch "$(PKG_ARCHS)" --out "$(DIST_DIR)" --formats rpm
+
+# Windows-only desktop MSI. The script uses installed WiX v3 or a pinned portable
+# copy under build/tools; installation itself is per-user and updates user Path.
+msi: build-desktop
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+	go build -tags "$(FULL_TAGS)" -trimpath \
+	  -ldflags "$(LDFLAGS)" \
+	  -o $(BUILD_DIR)/foxxycode.exe ./cmd/foxxycode/
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msi.ps1 -Version "$(VERSION)" -CLIBinary "$(BUILD_DIR)/foxxycode.exe" -DesktopBinary "$(BUILD_DIR)/foxxycode-desktop.exe" -OutputDir "$(DIST_DIR)"
 
 brew:
 	scripts/build-homebrew-cask.sh --version "$(VERSION)" --out "$(DIST_DIR)"
