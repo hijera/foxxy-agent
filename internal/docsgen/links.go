@@ -39,19 +39,35 @@ var inlineCodeRE = regexp.MustCompile("`[^`\n]*`")
 // CheckLinks verifies that every relative link and image in the given
 // markdown files (paths relative to root) points at an existing file, and
 // that a "#fragment" on a markdown target names a heading of that file.
-// Absolute URLs, mailto: and bare fragments are not checked.
+// Absolute URLs and mailto: are not checked.
 func CheckLinks(root string, files []string) []Problem {
+	return checkLinks(files, func(rel string) (string, error) {
+		data, err := readFile(filepath.Join(root, rel))
+		return string(data), err
+	}, func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, rel))
+		return err == nil
+	})
+}
+
+func checkLinks(files []string, read func(string) (string, error), exists func(string) bool) []Problem {
 	var problems []Problem
 	headings := map[string]map[string]bool{}
+	anchors := func(rel string) map[string]bool {
+		if headings[rel] == nil {
+			data, _ := read(rel)
+			headings[rel] = anchorsInMarkdown(data)
+		}
+		return headings[rel]
+	}
 	for _, rel := range files {
-		data, err := readFile(filepath.Join(root, rel))
+		data, err := read(rel)
 		if err != nil {
 			problems = append(problems, Problem{rel, err.Error()})
 			continue
 		}
-		text := inlineCodeRE.ReplaceAllString(fencedRE.ReplaceAllString(string(data), ""), "")
+		text := inlineCodeRE.ReplaceAllString(fencedRE.ReplaceAllString(data, ""), "")
 		dir := filepath.Dir(rel)
-		self := filepath.ToSlash(filepath.Join(root, rel))
 		for _, m := range linkRE.FindAllStringSubmatch(text, -1) {
 			target := m[1]
 			if target == "" {
@@ -62,10 +78,7 @@ func CheckLinks(root string, files []string) []Problem {
 			}
 			if strings.HasPrefix(target, "#") {
 				// A fragment of this very page.
-				if headings[self] == nil {
-					headings[self] = headingAnchors(self)
-				}
-				if !headings[self][strings.ToLower(target[1:])] {
+				if !anchors(rel)[normalFragment(target[1:])] {
 					problems = append(problems, Problem{rel, "link " + target + ": no heading with that anchor on this page"})
 				}
 				continue
@@ -78,19 +91,15 @@ func CheckLinks(root string, files []string) []Problem {
 			}
 			path, frag, _ := strings.Cut(target, "#")
 			path, _ = url.PathUnescape(path)
-			abs := filepath.Clean(filepath.Join(root, dir, path))
-			if _, err := os.Stat(abs); err != nil {
+			dest := filepath.ToSlash(filepath.Join(dir, path))
+			if !exists(dest) {
 				problems = append(problems, Problem{rel, "broken link " + target})
 				continue
 			}
 			if frag == "" || !strings.HasSuffix(strings.ToLower(path), ".md") {
 				continue
 			}
-			key := filepath.ToSlash(abs)
-			if headings[key] == nil {
-				headings[key] = headingAnchors(abs)
-			}
-			if !headings[key][strings.ToLower(frag)] {
+			if !anchors(dest)[normalFragment(frag)] {
 				problems = append(problems, Problem{rel, fmt.Sprintf("link %s: no heading with anchor #%s in %s", target, frag, path)})
 			}
 		}
@@ -99,16 +108,21 @@ func CheckLinks(root string, files []string) []Problem {
 	return problems
 }
 
+// normalFragment is a link's fragment as anchors are written: percent-decoded
+// (a Cyrillic anchor may be written either way) and lower-cased.
+func normalFragment(frag string) string {
+	if u, err := url.PathUnescape(frag); err == nil {
+		frag = u
+	}
+	return strings.ToLower(frag)
+}
+
 // headingAnchors returns the GitHub-style anchors of every heading in a file,
 // read the way the binary's documentation reader reads them (internal/docs),
 // so an anchor this check accepts is one every reader finds.
-func headingAnchors(path string) map[string]bool {
+func anchorsInMarkdown(data string) map[string]bool {
 	out := map[string]bool{}
-	data, err := readFile(path)
-	if err != nil {
-		return out
-	}
-	text := fencedRE.ReplaceAllString(string(data), "")
+	text := fencedRE.ReplaceAllString(data, "")
 	// An explicit HTML anchor is a target GitHub honours as well; the Russian
 	// README uses them where a heading's generated anchor is not stable.
 	for _, m := range htmlAnchorRE.FindAllStringSubmatch(text, -1) {

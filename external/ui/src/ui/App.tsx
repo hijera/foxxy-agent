@@ -6475,6 +6475,9 @@ export function App() {
       // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
       // (external/httpserver/webui_prompt.go).
       const meta: Record<string, string> = { surface: "webui" };
+      // The turn's @foxxycode: mentions and the agent's documentation tools
+      // follow the interface's language (webui_prompt.go, langFromHTTP).
+      meta.lang = locale;
       if (yamlSel) meta.model = yamlSel;
       if (sendReasoning) meta.reasoning = reasoningSel;
       if (runSlug) meta.runPlanSlug = runSlug;
@@ -7997,8 +8000,8 @@ export function App() {
         openDocsFromNav();
         return;
       }
-      void fetchDocsPage(arg).then((res) => {
-        if (res.ok && docsCommandOpensPage(arg, res.data.title)) {
+      void fetchDocsPage(arg, locale).then((res) => {
+        if (res.ok && docsCommandOpensPage(arg, res.data.title, res.data.source_title)) {
           setDocsSearchSeed(null);
           openDocsAt(res.data.slug, res.data.anchor || null);
           return;
@@ -8007,7 +8010,7 @@ export function App() {
         openDocsFromNav();
       });
     },
-    [openDocsAt, openDocsFromNav],
+    [openDocsAt, openDocsFromNav, locale],
   );
 
   /** Following a link of the reader adds a history entry, so Back returns to
@@ -8413,7 +8416,7 @@ export function App() {
           {
             method: "POST",
             headers: { [HDR]: sid, "Content-Type": "application/json" },
-            body: JSON.stringify({ text: body, mode, inline_files: inlineFiles }),
+            body: JSON.stringify({ text: body, mode, inline_files: inlineFiles, lang: locale }),
           },
         );
         status = res.status;

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mention"
 )
 
@@ -23,6 +24,7 @@ type MentionCheck struct {
 	SessionID string
 	CWD       string
 	Text      string
+	Lang      string
 }
 
 // CheckedMention is one "@" token of a checked draft, in document order.
@@ -62,7 +64,8 @@ func (m *Manager) CheckMentions(ctx context.Context, req MentionCheck) []Checked
 	if abs, err := filepath.Abs(cwd); err == nil {
 		cwd = abs
 	}
-	r := &mentionResolver{ctx: ctx, cwd: cwd, home: mention.HomeDir(), dry: true, seen: map[string]bool{}}
+	lang, _ := docs.KnownLang(req.Lang)
+	r := &mentionResolver{ctx: ctx, cwd: cwd, home: mention.HomeDir(), dry: true, seen: map[string]bool{}, lang: lang}
 	switch {
 	case st != nil:
 		r.sessionID = st.GetID()

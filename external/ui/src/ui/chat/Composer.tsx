@@ -564,7 +564,7 @@ export function Composer(props: {
    *  a goal): the mark stands on the plate, left of git's count. */
   cardTop?: ReactNode | ((goalMark: ReactNode) => ReactNode);
 }) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   const [attachHint, setAttachHint] = useState("");
   const isMobileShell = useSyncExternalStore(
     subscribeShellStack,
@@ -1335,6 +1335,7 @@ export function Composer(props: {
       }
       const scope = workspaceScope(props.sessionId, props.workspacePath);
       applyWorkspaceQuery(sp, scope);
+      sp.set("lang", locale);
       const res = await fetch(`/foxxycode/mentions?${sp.toString()}`, {
         headers: scope.headers,
       });
@@ -1343,7 +1344,7 @@ export function Composer(props: {
       }
       return (await res.json()) as MentionSearchBody;
     },
-    [props.sessionId, props.workspacePath],
+    [props.sessionId, props.workspacePath, locale],
   );
 
   /** Clears the range panel; the composer text is left exactly as typed. */
@@ -1899,7 +1900,7 @@ export function Composer(props: {
       fetch(`/foxxycode/mentions/check${query ? `?${query}` : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...scope.headers },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, lang: locale }),
       })
         .then(async (res) => {
           if (!res.ok) {
@@ -1929,7 +1930,7 @@ export function Composer(props: {
         });
     }, MENTION_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [props.value, props.sessionId, props.workspacePath]);
+  }, [props.value, props.sessionId, props.workspacePath, locale]);
 
   const maskComposerText = props.value.length > 0;
   const codeFenceEditing = inMarkdownFenceBeforeCaret(props.value, caretPos);

@@ -5,10 +5,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -249,7 +251,11 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		var queued bool
 		var message session.QueuedMessage
 		var err error
-		if withMode, ok := mgr.(interface {
+		if withLocale, ok := mgr.(interface {
+			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
+		}); ok {
+			message, queued, _, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
 			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)

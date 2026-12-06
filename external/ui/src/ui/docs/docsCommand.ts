@@ -11,13 +11,22 @@ export function parseDocsCommand(text: string): string | null {
 
 /**
  * Whether `/docs <arg>` opens the page the server resolved it to, or searches:
- * the console's rule (external/cli/docs_modal.go). A reference names a page -
- * it has a `/`, a `#` or a scheme - and so does the page's exact title; one
- * word such as "proxy" is a search even when some page is called that.
+ * the console's rule (external/cli/docs_modal.go). A reference (it has a `/`,
+ * a `#` or a `:`) opens the page. Otherwise the argument opens the page when
+ * it equals the title of the page it was resolved to, in the language the page
+ * is served in or in its English source title; anything else is a search.
  */
-export function docsCommandOpensPage(arg: string, resolvedTitle: string): boolean {
+export function docsCommandOpensPage(
+  arg: string,
+  resolvedTitle: string,
+  sourceTitle?: string,
+): boolean {
   if (/[/#:]/.test(arg)) {
     return true;
   }
-  return arg.trim().toLowerCase() === resolvedTitle.trim().toLowerCase();
+  const title = arg.trim().toLowerCase();
+  return (
+    title === resolvedTitle.trim().toLowerCase() ||
+    title === sourceTitle?.trim().toLowerCase()
+  );
 }

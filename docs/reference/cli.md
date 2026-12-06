@@ -67,9 +67,10 @@ Usage:
   foxxycode mcp list [--cwd DIR]
   foxxycode mcp trust <name> [--cwd DIR] (approve a project-local MCP server)
   foxxycode mcp untrust <name> [--cwd DIR]
-  foxxycode docs [list] | search <words> [--limit N] | show <page>[#section] (the
+  foxxycode docs [list] [--lang en|ru] | search <words> [--limit N] [--lang en|ru] | show <page>[#section] [--lang en|ru] (the
         documentation built into this binary; F1 in the console, Docs in the
-        web UI)
+        web UI; without --lang it speaks the terminal's language: FOXXYCODE_LANG,
+        then LC_ALL, LC_MESSAGES, LANG)
   foxxycode update [flags]
 ```
 

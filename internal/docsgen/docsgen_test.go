@@ -81,7 +81,7 @@ func TestCodeFencesAndAssetSizesWithCRLF(t *testing.T) {
 			if problems := CheckLinks(root, []string{"docs/page.md"}); len(problems) != 0 {
 				t.Fatalf("fenced example treated as a link: %v", problems)
 			}
-			if headingAnchors(filepath.Join(root, "docs/page.md"))["fake"] {
+			if anchorsInMarkdown(body)["fake"] {
 				t.Fatal("fenced heading became a page anchor")
 			}
 			svg := "<svg>\n</svg>\n"
@@ -369,6 +369,9 @@ func TestRenderHubAndLLMSIndex(t *testing.T) {
 		t.Fatalf("hub:\n%s", hub)
 	}
 	idx := RenderLLMSIndex(nav, "# FoxxyCode documentation\n\nOne binary.\n\n<!-- docsgen:nav:start -->\n", "https://raw.example/main/")
+	if !strings.Contains(idx, "- [Russian documentation](https://hijera.github.io/foxxy-agent/ru/llms.txt)") {
+		t.Fatalf("llms index does not name the Russian one:\n%s", idx)
+	}
 	if !strings.Contains(idx, "> One binary.") || !strings.Contains(idx, "(https://raw.example/main/docs/getting-started/install.md): How.") || !strings.Contains(idx, "(https://raw.example/main/CONTRIBUTING.md): Why.") {
 		t.Fatalf("llms index:\n%s", idx)
 	}

@@ -15156,3 +15156,69 @@ ports:
     settleUnknownSession) without resetting a first message''s start-page picks.
   - Port the latest-render queue fallback (sendLatest) and the Composer admission
     guard while session settings load.
+- upstream_sha: 6d7dcdd5e9ffcacdf56ec5887e14fd1ebe5d9723
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted the Russian documentation tree to current FoxxyCode pages,
+    navigation, assets, schema descriptions and source stamps.'
+  remaining: []
+- upstream_sha: fe17dd7a509c08a48212c37513faecc515636e85
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted language-specific documentation libraries, Russian stemming,
+    shared anchors, translation checks and generated bilingual documentation.'
+  remaining: []
+- upstream_sha: a83033c7b4f1f87575824dde3466f88a717d5177
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted surface-language selection and translation workflow while
+    preserving FoxxyCode routes, headers, tools, remote plumbing and GitHub Pages.'
+  remaining: []
+- upstream_sha: db218a07e4e3c8d1a3b719494d200266cf670a2d
+  status: skipped
+  fork_commits: []
+  reason: Redundant integration merge with the already recorded 1.2.88 base;
+    constituent changes are represented by their individual decisions.
+  remaining: []
+- upstream_sha: b63f003fed32c400adb6fff8ac8ef6f9be6ccc4c
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted documentation code-review fixes to the fork translation
+    generator, embedded libraries, HTTP routes and localized UI.'
+  remaining: []
+- upstream_sha: a3991f8c84c5b28dabc70e5da730391e502f13b8
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted documentation reader insets and second-review fixes to the
+    existing FoxxyCode SPA and Chromium 104 baseline.'
+  remaining: []
+- upstream_sha: 1a8bdfad9da1a20bb252638e00d696bf1708abd1
+  status: skipped
+  fork_commits: []
+  reason: 'Carried the Go toolchain link fix into the FoxxyCode build; the
+    current module/toolchain state is preserved.'
+  remaining: []
+- upstream_sha: f4a9da2624decd6f6391862ad226e74478968ec1
+  status: skipped
+  fork_commits: []
+  reason: 'Reviewed the x/net dependency update; the current FoxxyCode module
+    state already carries the required compatible dependency set.'
+  remaining: []
+- upstream_sha: eccd0879fb57903d446161c85dfd5d3040c0f104
+  status: adapted
+  fork_commits:
+  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  reason: 'Adapted the Telegram polling regression so the test waits for the
+    final bot answer under the fork gateway behavior.'
+  remaining: []
+- upstream_sha: 8fd087c88f2c7c645a4db5b291dc42afb3cb08e7
+  status: skipped
+  fork_commits: []
+  reason: Redundant PR integration merge; every constituent change through
+    1.2.89 is represented by the adapted decisions above.
+  remaining: []

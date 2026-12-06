@@ -415,6 +415,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 		}
 	}
 
+	lang := session.DocumentationLangForText("", text)
 	tctx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
 	// A reply asks about the message it answers: the session receives that
@@ -452,6 +453,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 		SkipUsagePublish:    true,
 		SurfaceSystemPrompt: surfaceSystemPrompt(),
 		Restriction:         restriction,
+		Lang:                lang,
 	})
 	sender.Flush()
 

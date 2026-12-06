@@ -17,6 +17,10 @@ type Options struct {
 	Tags    string // build tags for that build
 	RawBase string // base URL of the Markdown twins for llms.txt
 	SkipCLI bool   // leave the CLI reference as it is (no binary needed)
+	// StaleTranslationsWarn reports a translation behind its English page as
+	// a warning instead of a problem: the pre-commit hook lets a commit of an
+	// English page through and CI holds the pull request.
+	StaleTranslationsWarn bool
 }
 
 // Result holds the generated files (repository-relative path to content) and
@@ -24,6 +28,7 @@ type Options struct {
 type Result struct {
 	Files    map[string]string
 	Problems []Problem
+	Warnings []Problem
 }
 
 // Generated files that carry a spliced block.
@@ -72,6 +77,38 @@ func Generate(o Options) (*Result, error) {
 	hub := res.Files[HubFile]
 	res.Files[LLMSFile] = RenderLLMSIndex(nav, hub, o.RawBase)
 
+	// Each translation has its hub, its generated blocks and its changelog,
+	// generated from its map and the same sources as the English ones. A
+	// translated file that is missing is left to CheckTranslation.
+	exists := func(rel string) bool {
+		_, err := os.Stat(filepath.Join(o.Root, rel))
+		return err == nil
+	}
+	translated := map[string]*TranslatedNav{}
+	descriptions := map[string]map[string]string{}
+	for _, lang := range Translations {
+		tr, err := LoadTranslatedNav(o.Root, lang)
+		if err != nil {
+			continue // CheckTranslation reports it
+		}
+		translated[lang] = tr
+		if rel := TranslationDir(lang) + "README.md"; exists(rel) {
+			if err := splice(rel, MarkerNav, RenderHubLang(nav, tr)); err != nil {
+				return nil, err
+			}
+		}
+		if d, err := LoadConfigDescriptions(o.Root, lang); err == nil {
+			descriptions[lang] = d
+		}
+		if exists(ChangelogFile) {
+			en, err := read(ChangelogFile)
+			if err != nil {
+				return nil, err
+			}
+			res.Files[TranslationDir(lang)+strings.TrimPrefix(ChangelogFile, "docs/")] = translatedChangelog(lang, en)
+		}
+	}
+
 	// The config reference follows the embedded schema and the code's defaults.
 	defaults, err := FlattenDefaults(config.DocDefaults(config.Paths{Home: "~/.foxxycode", CWD: "${CWD}"}))
 	if err != nil {
@@ -83,6 +120,19 @@ func Generate(o Options) (*Result, error) {
 	}
 	if err := splice(ConfigRefFile, MarkerConfig, configRef); err != nil {
 		return nil, err
+	}
+	for lang := range translated {
+		rel := TranslationDir(lang) + strings.TrimPrefix(ConfigRefFile, "docs/")
+		if !exists(rel) {
+			continue
+		}
+		ref, err := ConfigReferenceLang(config.ConfigSchemaJSON(), defaults, lang, descriptions[lang])
+		if err != nil {
+			return nil, err
+		}
+		if err := splice(rel, MarkerConfig, ref); err != nil {
+			return nil, err
+		}
 	}
 
 	if !o.SkipCLI {
@@ -105,6 +155,14 @@ func Generate(o Options) (*Result, error) {
 		if err := splice(CLIRefFile, MarkerCLI, cliRef); err != nil {
 			return nil, err
 		}
+		// The help screens are the binary's output, the same in every language.
+		for lang := range translated {
+			if rel := TranslationDir(lang) + strings.TrimPrefix(CLIRefFile, "docs/"); exists(rel) {
+				if err := splice(rel, MarkerCLI, cliRef); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 
 	assets, err := AssetInventory(o.Root)
@@ -122,13 +180,59 @@ func Generate(o Options) (*Result, error) {
 	}
 	res.Files[LLMSFullFile] = full
 
+	// A translated page's links are written the way its English page writes
+	// them and made right for the translation's folder here.
+	existsNow := func(rel string) bool {
+		if _, ok := res.Files[rel]; ok {
+			return true
+		}
+		return exists(rel)
+	}
+	for _, lang := range Translations {
+		for _, rel := range translatedPages(nav, lang) {
+			text, err := read(rel)
+			if err != nil {
+				continue // CheckTranslation reports it
+			}
+			if out := localizeLinks(rel, text, read, existsNow); out != text {
+				res.Files[rel] = out
+			}
+		}
+		tr := translated[lang]
+		if tr == nil {
+			continue
+		}
+		prefix := TranslationDir(lang)
+		hub := res.Files[prefix+"README.md"]
+		res.Files[prefix+"llms.txt"] = RenderLLMSIndexLang(nav, tr, lang, hub, o.RawBase)
+		full, err := RenderLLMSFullLang(nav, tr, lang, read, o.RawBase)
+		if err != nil {
+			return nil, err
+		}
+		res.Files[prefix+"llms-full.txt"] = full
+	}
+
 	res.Problems = append(res.Problems, CheckNav(o.Root, nav)...)
+	for _, lang := range Translations {
+		// Every problem that only says a translation is behind its English
+		// page, from the pages and from the translated schema descriptions
+		// alike, is what -stale-translations warn downgrades to a warning.
+		problems := CheckTranslation(o.Root, nav, lang, read)
+		problems = append(problems, CheckConfigDescriptions(o.Root, lang, config.ConfigSchemaJSON())...)
+		for _, p := range problems {
+			if o.StaleTranslationsWarn && IsStaleTranslation(p) {
+				res.Warnings = append(res.Warnings, p)
+				continue
+			}
+			res.Problems = append(res.Problems, p)
+		}
+	}
 	res.Problems = append(res.Problems, CheckAssets(assets)...)
 	linkFiles, err := markdownToCheck(o.Root)
 	if err != nil {
 		return nil, err
 	}
-	res.Problems = append(res.Problems, CheckLinks(o.Root, linkFiles)...)
+	res.Problems = append(res.Problems, checkLinks(linkFiles, read, existsNow)...)
 	return res, nil
 }
 
@@ -197,8 +301,10 @@ func markdownToCheck(root string) ([]string, error) {
 // it is, so its build renders them into the checkout it assembles from
 // (WritePublished, `docsgen -publish`); they are gitignored and never committed.
 var siteOnlyFiles = map[string]bool{
-	LLMSFile:     true,
-	LLMSFullFile: true,
+	LLMSFile:                true,
+	LLMSFullFile:            true,
+	"docs/ru/llms.txt":      true,
+	"docs/ru/llms-full.txt": true,
 }
 
 // Write stores the generated files that belong in the repository.

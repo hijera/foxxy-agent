@@ -1,0 +1,195 @@
+package session_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/mention"
+	"github.com/hijera/foxxycode-agent/internal/session"
+)
+
+func TestDeferredPromptUsesItsOwnDocumentationLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		if len(languages) == 1 {
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID, "explain this", "web", session.QueueModeAfterTurn, nil, "ru-RU"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
+}
+
+// A "@foxxycode:" mention attaches the page in the language of the surface that
+// started the turn, else in the language the person wrote the prompt in; the
+// address stays the shared one either way.
+func TestDocMentionFollowsTheTurnLanguageThenThePrompt(t *testing.T) {
+	root := t.TempDir()
+	m, sid := mentionTestManager(t, root)
+	st := m.SessionByID(sid)
+	resolve := func(text string) *acp.Resource {
+		t.Helper()
+		blocks := m.ResolvePromptMentions(context.Background(), st, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, session.MentionScope{})
+		for _, b := range blocks {
+			if b.Resource != nil && b.Resource.Mention != nil && b.Resource.Mention.Kind == mention.KindDoc {
+				return b.Resource
+			}
+		}
+		t.Fatalf("no documentation attachment for %q", text)
+		return nil
+	}
+	en := resolve("explain @foxxycode:features/mentions#what-the-model-receives")
+	if en.URI != "foxxycode:features/mentions#what-the-model-receives" || !strings.HasPrefix(en.Text, "## What the model receives") || en.Mention.Name != "Mentions > What the model receives" {
+		t.Fatalf("an English prompt gets the English section: %s %q\n%.200s", en.URI, en.Mention.Name, en.Text)
+	}
+	ru := resolve("объясни @foxxycode:features/mentions#what-the-model-receives")
+	if ru.URI != en.URI || !strings.HasPrefix(ru.Text, "## Что получает модель") || ru.Mention.Name != "Упоминания > Что получает модель" {
+		t.Fatalf("a Russian prompt gets the Russian section at the same address: %s %q\n%.200s", ru.URI, ru.Mention.Name, ru.Text)
+	}
+	st.SetTurnLang("ru")
+	if got := resolve("explain @foxxycode:features/mentions#what-the-model-receives"); !strings.HasPrefix(got.Text, "## Что получает модель") {
+		t.Fatalf("the surface's language wins over the prompt's:\n%.200s", got.Text)
+	}
+	st.SetTurnLang("en")
+	if got := resolve("объясни @foxxycode:features/mentions#what-the-model-receives"); !strings.HasPrefix(got.Text, "## What the model receives") {
+		t.Fatalf("an English surface gets English:\n%.200s", got.Text)
+	}
+	st.SetTurnLang("")
+	if got := st.GetTurnLang(); got != "" {
+		t.Fatalf("GetTurnLang = %q after clearing", got)
+	}
+}
+
+// Completion of "@foxxycode:" names the pages and sections in the surface's
+// language, and inserts the shared address; a Cyrillic query with no language
+// searches the Russian titles.
+func TestSearchMentionsDocumentationInRussian(t *testing.T) {
+	root := t.TempDir()
+	m, sid := mentionTestManager(t, root)
+	search := func(q, lang string) []session.MentionCandidate {
+		t.Helper()
+		res, _ := m.SearchMentions(context.Background(), session.MentionSearch{SessionID: sid, Query: q, Lang: lang})
+		return res.Items
+	}
+	all := search("foxxycode:", "ru")
+	if len(all) == 0 || all[0].Insert != "@foxxycode:getting-started/quickstart" || all[0].Detail != "Быстрый старт" {
+		t.Fatalf("the pages in Russian: %+v", all)
+	}
+	if got := search("foxxycode:features/mentions#what", "ru"); len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions#what-the-model-receives" || got[0].Detail != "Упоминания › Что получает модель" {
+		t.Fatalf("a section in Russian under its shared anchor: %+v", got)
+	}
+	if got := search("foxxycode:упоминания", ""); len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions" {
+		t.Fatalf("a Cyrillic query finds the Russian title: %+v", got)
+	}
+	if got := search("foxxycode:", ""); len(got) == 0 || got[0].Detail != "Quickstart" {
+		t.Fatalf("no language is English: %+v", got)
+	}
+	// A surface locale the documentation is not written in is no clamp to
+	// English, and neither is a named one when the query is Russian: the
+	// picker searches the language the words are written in, the page the
+	// draft would attach when it is sent.
+	for _, lang := range []string{"uk", "en"} {
+		if got := search("foxxycode:упоминания", lang); len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions" {
+			t.Fatalf("a Cyrillic query on a %q surface finds the Russian page: %+v", lang, got)
+		}
+	}
+}
+
+// A steer batch queued while a deferred prompt runs answers the turn it was
+// written for and keeps that turn's language: the deferred prompt's language
+// is its own and lasts its run only.
+func TestSteerAfterADeferredPromptKeepsTheTurnLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		switch len(languages) {
+		case 1:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeSteer, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
+}
+
+// A turn carries a language: the surface's when it names one the
+// documentation is written in, else the language the person wrote the prompt
+// in, its mentions aside. It lasts exactly the turn.
+func TestTurnLanguageIsTheSurfacesElseThePrompts(t *testing.T) {
+	seen := make(chan string, 1)
+	runner := func(_ context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		seen <- st.GetTurnLang()
+		return string(acp.StopReasonEndTurn), nil
+	}
+	m, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, m, root)
+	for _, tc := range []struct {
+		text, surface, want string
+	}{
+		{"explain @foxxycode:features/mentions", "", "en"},
+		{"объясни @foxxycode:features/mentions", "", "ru"},
+		{"explain @foxxycode:features/mentions", "ru-RU", "ru"},
+		{"объясни это", "en_US.UTF-8", "en"},
+		// A locale the documentation is not written in does not clamp a
+		// Cyrillic prompt to English.
+		{"объясни это", "uk", "ru"},
+		{"explain this", "de", "en"},
+	} {
+		var opts *session.PromptRunOpts
+		if tc.surface != "" {
+			opts = &session.PromptRunOpts{Lang: tc.surface}
+		}
+		prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: tc.text}}
+		if _, err := m.HandleSessionPromptWithSender(context.Background(),
+			acp.SessionPromptParams{SessionID: parent.ID, Prompt: prompt}, noopSender{}, opts); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-seen; got != tc.want {
+			t.Errorf("prompt %q from a %q surface: turn language %q, want %q", tc.text, tc.surface, got, tc.want)
+		}
+		if got := parent.GetTurnLang(); got != "" {
+			t.Fatalf("the turn language outlived its turn: %q", got)
+		}
+	}
+}
