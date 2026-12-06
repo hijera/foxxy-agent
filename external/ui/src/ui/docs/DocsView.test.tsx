@@ -29,7 +29,11 @@ const contents = {
       summary: "What it does.",
       pages: [
         { slug: "features/modes", title: "Operating modes", summary: "Modes." },
-        { slug: "features/mentions", title: "Mentions", summary: "At mentions." },
+        {
+          slug: "features/mentions",
+          title: "Mentions",
+          summary: "At mentions.",
+        },
       ],
     },
   ],
@@ -47,7 +51,11 @@ const mentionsPage = {
     "# Mentions\n\nIntro text.\n\n![The picker](https://raw.githubusercontent.com/x/y/main/docs/assets/p.png)\n\n## What a prompt can mention\n\nFiles and [modes](foxxycode:features/modes#agent).\n\n```bash\n# not a heading\n```\n\n### Line ranges\n\nRanges.\n\n## Completion\n\nThe picker.\n",
   headings: [
     { level: 1, text: "Mentions", anchor: "mentions" },
-    { level: 2, text: "What a prompt can mention", anchor: "what-a-prompt-can-mention" },
+    {
+      level: 2,
+      text: "What a prompt can mention",
+      anchor: "what-a-prompt-can-mention",
+    },
     { level: 3, text: "Line ranges", anchor: "line-ranges" },
     { level: 2, text: "Completion", anchor: "completion" },
   ],
@@ -105,7 +113,9 @@ describe("DocsView", () => {
     const onOpen = vi.fn();
     render(<DocsView slug={null} anchor={null} onOpen={onOpen} />);
     await waitFor(() =>
-      expect(onOpen).toHaveBeenCalledWith("features/modes", null, { replace: true }),
+      expect(onOpen).toHaveBeenCalledWith("features/modes", null, {
+        replace: true,
+      }),
     );
     // The version alone under the title: where the pages come from goes without saying.
     expect(await screen.findByText("FoxxyCode 1.2.3")).toBeTruthy();
@@ -119,7 +129,9 @@ describe("DocsView", () => {
     const active = screen.getByText("Mentions", { selector: ".docs-toc-page" });
     expect(active.getAttribute("aria-current")).toBe("page");
     // Headings carry the anchors the server computed; a # line in code is not one.
-    expect(document.getElementById("what-a-prompt-can-mention")?.tagName).toBe("H2");
+    expect(document.getElementById("what-a-prompt-can-mention")?.tagName).toBe(
+      "H2",
+    );
     expect(document.getElementById("line-ranges")?.tagName).toBe("H3");
     expect(document.getElementById("completion")?.tagName).toBe("H2");
     // A link to another page opens it in the reader.
@@ -152,16 +164,26 @@ describe("DocsView", () => {
         disconnect() {}
       },
     );
-    render(<DocsView slug="features/mentions" anchor={null} onOpen={() => {}} />);
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={() => {}} />,
+    );
     await screen.findByText("Intro text.");
     const view = screen.getByTestId("docs-view");
     const body = view.querySelector(".docs-body") as HTMLElement;
     expect(view.style.getPropertyValue("--docs-scrollbar")).toBe("0px");
     // A classic scrollbar appears once the page is taller than the body.
-    Object.defineProperty(body, "offsetWidth", { value: 1066, configurable: true });
-    Object.defineProperty(body, "clientWidth", { value: 1056, configurable: true });
+    Object.defineProperty(body, "offsetWidth", {
+      value: 1066,
+      configurable: true,
+    });
+    Object.defineProperty(body, "clientWidth", {
+      value: 1056,
+      configurable: true,
+    });
     callbacks.forEach((fire) => fire());
-    await waitFor(() => expect(view.style.getPropertyValue("--docs-scrollbar")).toBe("10px"));
+    await waitFor(() =>
+      expect(view.style.getPropertyValue("--docs-scrollbar")).toBe("10px"),
+    );
   });
 
   it("folds On this page into a button that a section link closes", async () => {
@@ -177,7 +199,9 @@ describe("DocsView", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(outline.className).toContain("is-open");
     // Going to a section is what the fold was opened for: it closes behind it.
-    fireEvent.click(screen.getByText("Completion", { selector: ".docs-outline a" }));
+    fireEvent.click(
+      screen.getByText("Completion", { selector: ".docs-outline a" }),
+    );
     expect(onOpen).toHaveBeenCalledWith("features/mentions", "completion");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
@@ -226,7 +250,9 @@ describe("DocsView", () => {
         target: { value: "picker" },
       });
       await screen.findByTestId("docs-hits");
-      expect(urls()).toContain("/foxxycode/docs/search?q=picker&limit=20&lang=ru");
+      expect(urls()).toContain(
+        "/foxxycode/docs/search?q=picker&limit=20&lang=ru",
+      );
       // A change of the interface's language reads the documentation again
       // in the new one: there is no switch of its own in the reader.
       act(() => {
@@ -243,53 +269,171 @@ describe("DocsView", () => {
     }
   });
 
+  it("keeps the folds and the place when the interface language changes", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.startsWith("/foxxycode/docs/page")) {
+        // The same page in the other language, told apart by its text.
+        return json(
+          url.includes("lang=ru")
+            ? {
+                ...mentionsPage,
+                markdown: mentionsPage.markdown.replace(
+                  "Intro text.",
+                  "Intro text ru.",
+                ),
+              }
+            : mentionsPage,
+        );
+      }
+      return json(contents);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const urls = () => fetchMock.mock.calls.map((c) => String(c[0]));
+    setLocale("en");
+    try {
+      const { rerender } = render(
+        <I18nProvider>
+          <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await screen.findByText("Intro text.");
+      const body = document.querySelector(".docs-body") as HTMLElement;
+      const scrollTo = vi.fn();
+      Object.defineProperty(body, "scrollTo", {
+        value: scrollTo,
+        configurable: true,
+      });
+      // The reader is into the page with both folds open.
+      const tocToggle = document.querySelector(
+        ".docs-toc-toggle",
+      ) as HTMLElement;
+      fireEvent.click(tocToggle);
+      expect(tocToggle.getAttribute("aria-expanded")).toBe("true");
+      const outlineToggle = screen.getByTestId("docs-outline-toggle");
+      fireEvent.click(outlineToggle);
+      expect(outlineToggle.getAttribute("aria-expanded")).toBe("true");
+      act(() => {
+        setLocale("ru");
+      });
+      // The page is read again in the new language ...
+      await screen.findByText("Intro text ru.");
+      expect(urls()).toContain(
+        "/foxxycode/docs/page?ref=features%2Fmentions&lang=ru",
+      );
+      // ... and that is all: the folds stay open and the view is left alone.
+      expect(tocToggle.getAttribute("aria-expanded")).toBe("true");
+      expect(outlineToggle.getAttribute("aria-expanded")).toBe("true");
+      expect(scrollTo).not.toHaveBeenCalled();
+      // Going to a section is still a move; only a language reload keeps still.
+      const heading = document.getElementById("completion") as HTMLElement;
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(heading, "scrollIntoView", {
+        value: scrollIntoView,
+        configurable: true,
+      });
+      rerender(
+        <I18nProvider>
+          <DocsView
+            slug="features/mentions"
+            anchor="completion"
+            onOpen={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    } finally {
+      setLocale("en");
+    }
+  });
+
   it("lists a hit whose section has no text of its own", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         const body = url.startsWith("/foxxycode/docs/search")
-          ? { hits: [{ slug: "features/mentions", title: "Mentions", group: "Features", anchor: "completion", heading: "Completion", snippet: null }] }
+          ? {
+              hits: [
+                {
+                  slug: "features/mentions",
+                  title: "Mentions",
+                  group: "Features",
+                  anchor: "completion",
+                  heading: "Completion",
+                  snippet: null,
+                },
+              ],
+            }
           : url === "/foxxycode/docs" || url.startsWith("/foxxycode/docs?")
             ? contents
             : mentionsPage;
-        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }),
     );
-    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />,
+    );
     await screen.findByText("Intro text.");
-    fireEvent.change(screen.getByTestId("docs-search"), { target: { value: "completion" } });
-    expect((await screen.findByTestId("docs-hits")).textContent).toContain("Mentions › Completion");
+    fireEvent.change(screen.getByTestId("docs-search"), {
+      target: { value: "completion" },
+    });
+    expect((await screen.findByTestId("docs-hits")).textContent).toContain(
+      "Mentions › Completion",
+    );
   });
 
   it("says when a search finds nothing", async () => {
-    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />,
+    );
     await screen.findByText("Intro text.");
-    fireEvent.change(screen.getByTestId("docs-search"), { target: { value: "zzz" } });
+    fireEvent.change(screen.getByTestId("docs-search"), {
+      target: { value: "zzz" },
+    });
     expect(await screen.findByTestId("docs-search-empty")).toBeTruthy();
   });
 
   it("asks the agent about the page with the page mentioned", async () => {
     const onAsk = vi.fn();
     render(
-      <DocsView slug="features/mentions" anchor="completion" onOpen={vi.fn()} onAsk={onAsk} />,
+      <DocsView
+        slug="features/mentions"
+        anchor="completion"
+        onOpen={vi.fn()}
+        onAsk={onAsk}
+      />,
     );
     await screen.findByText("Intro text.");
     const ask = screen.getByTestId("docs-ask");
     expect(ask.textContent).toBe("Ask the agent");
     fireEvent.click(ask);
-    expect(onAsk).toHaveBeenCalledWith("@foxxycode:features/mentions#completion ");
+    expect(onAsk).toHaveBeenCalledWith(
+      "@foxxycode:features/mentions#completion ",
+    );
   });
 
   it("opens an image in a modal that zooms, and closes it", async () => {
-    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />,
+    );
     await screen.findByText("Intro text.");
     fireEvent.click(screen.getByAltText("The picker"));
     const dialog = screen.getByRole("dialog");
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.textContent).toContain("The picker");
     const img = dialog.querySelector("img")!;
-    expect(img.getAttribute("src")).toBe("https://raw.githubusercontent.com/x/y/main/docs/assets/p.png");
+    expect(img.getAttribute("src")).toBe(
+      "https://raw.githubusercontent.com/x/y/main/docs/assets/p.png",
+    );
     expect(dialog.getAttribute("data-zoom")).toBe("fit");
     // Fitted, the level is an icon; zoomed, the percentage. Both put the image back to fit.
     const level = screen.getByTestId("docs-lightbox-fit");
@@ -299,7 +443,9 @@ describe("DocsView", () => {
     fireEvent.click(screen.getByTestId("docs-lightbox-zoom-in"));
     expect(dialog.getAttribute("data-zoom")).toBe("1");
     expect(level.textContent).toBe("100%");
-    expect(level.getAttribute("aria-label")).toBe("100%, Fit to the window (0)");
+    expect(level.getAttribute("aria-label")).toBe(
+      "100%, Fit to the window (0)",
+    );
     fireEvent.click(img);
     expect(dialog.getAttribute("data-zoom")).toBe("fit");
     fireEvent.click(img);
@@ -309,7 +455,9 @@ describe("DocsView", () => {
   });
 
   it("has no ask button where there is no chat to start", async () => {
-    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    render(
+      <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />,
+    );
     await screen.findByText("Intro text.");
     expect(screen.queryByTestId("docs-ask")).toBeNull();
   });
@@ -325,8 +473,12 @@ describe("DocsView", () => {
 describe("/docs in the composer", () => {
   it("is the command alone or with an argument, nothing else", () => {
     expect(parseDocsCommand("/docs")).toBe("");
-    expect(parseDocsCommand("  /docs   telegram proxy  ")).toBe("telegram proxy");
-    expect(parseDocsCommand("/docs\nfeatures/mentions")).toBe("features/mentions");
+    expect(parseDocsCommand("  /docs   telegram proxy  ")).toBe(
+      "telegram proxy",
+    );
+    expect(parseDocsCommand("/docs\nfeatures/mentions")).toBe(
+      "features/mentions",
+    );
     expect(parseDocsCommand("/docsify")).toBeNull();
     expect(parseDocsCommand("see /docs")).toBeNull();
     expect(parseDocsCommand("/doc")).toBeNull();
@@ -334,9 +486,15 @@ describe("/docs in the composer", () => {
 
   it("opens a page named by its address or its title, and searches anything else", () => {
     // The console's rule: a reference, or the exact title of the page it found.
-    expect(docsCommandOpensPage("features/mentions#completion", "Mentions")).toBe(true);
-    expect(docsCommandOpensPage("foxxycode:features/modes", "Operating modes")).toBe(true);
-    expect(docsCommandOpensPage("operating MODES", "Operating modes")).toBe(true);
+    expect(
+      docsCommandOpensPage("features/mentions#completion", "Mentions"),
+    ).toBe(true);
+    expect(
+      docsCommandOpensPage("foxxycode:features/modes", "Operating modes"),
+    ).toBe(true);
+    expect(docsCommandOpensPage("operating MODES", "Operating modes")).toBe(
+      true,
+    );
     expect(docsCommandOpensPage("mentions", "Mentions")).toBe(true);
     expect(docsCommandOpensPage("proxy", "Telegram gateway")).toBe(false);
   });
@@ -386,7 +544,9 @@ describe("ImageLightbox zoom", () => {
 
   it("never scrolls before the start", () => {
     const img = { left: 0, top: 50, width: 100, height: 100 };
-    expect(scrollToKeep(focusAt(stage, img, 0, 50), stage, img, { left: 0, top: 0 })).toEqual({
+    expect(
+      scrollToKeep(focusAt(stage, img, 0, 50), stage, img, { left: 0, top: 0 }),
+    ).toEqual({
       left: 0,
       top: 0,
     });
@@ -395,8 +555,12 @@ describe("ImageLightbox zoom", () => {
 
 describe("docsReader", () => {
   it("quotes the selection above the mention of the section", () => {
-    expect(askDraftFor("features/mentions", null, "")).toBe("@foxxycode:features/mentions ");
-    expect(askDraftFor("features/mentions", "completion", "line one\n\nline two ")).toBe(
+    expect(askDraftFor("features/mentions", null, "")).toBe(
+      "@foxxycode:features/mentions ",
+    );
+    expect(
+      askDraftFor("features/mentions", "completion", "line one\n\nline two "),
+    ).toBe(
       "> line one\n>\n> line two\n\n@foxxycode:features/mentions#completion ",
     );
   });
@@ -422,7 +586,9 @@ describe("docsReader", () => {
       { level: 2, text: "Real x one", anchor: "real-x-one" },
       { level: 3, text: "Sub", anchor: "sub" },
     ]);
-    const ids = Array.from(root.querySelectorAll("h1, h2, h3")).map((el) => el.id);
+    const ids = Array.from(root.querySelectorAll("h1, h2, h3")).map(
+      (el) => el.id,
+    );
     expect(ids).toEqual(["title", "", "real-x-one", "sub"]);
   });
 
@@ -434,6 +600,8 @@ describe("docsReader", () => {
     expect(sectionAnchorAt(root, text("p0"))).toBeNull();
     expect(sectionAnchorAt(root, text("p1"))).toBe("a");
     expect(sectionAnchorAt(root, text("p2"))).toBe("b");
-    expect(sectionAnchorAt(root, root.querySelector("#a")!.firstChild!)).toBe("a");
+    expect(sectionAnchorAt(root, root.querySelector("#a")!.firstChild!)).toBe(
+      "a",
+    );
   });
 });

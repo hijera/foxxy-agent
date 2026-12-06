@@ -65,7 +65,8 @@ anchors to the translated heading at the same position.
   resolves the English section anchor. The live HTTP contents, search and page
   routes return the same Russian text as valid UTF-8. The real web reader renders
   that page and returns Russian search results. The PR evidence capture is
-  `build/pr-1.2.89-docs-reader-ru-dark-1280.png`, outside `docs/assets/`.
+  published on the `screenshots` branch as
+  `upstream-1.2.89/docs-reader-ru-dark-1280.png`, outside `docs/assets/`.
 
 The port is in `build/upstream-1.2.88` on `codex/upstream-1-2-89`. All ten
 source commits are recorded in `ports.yaml`, and `upstream-state.yaml` advances

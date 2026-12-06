@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/hijera/foxxycode-agent/internal/config"
 )
 
 // translatedTree writes a small documentation tree with its Russian twin:
@@ -458,5 +462,168 @@ func TestCheckLinksUsesGeneratedPagesAndAnchors(t *testing.T) {
 	}
 	if problems := checkLinks([]string{page}, read, exists); len(problems) != 0 {
 		t.Fatalf("generated links rejected: %v", problems)
+	}
+}
+
+// writeConfigDescriptions writes the translated schema descriptions the check
+// holds to the schema: en: as the schema says it, ru: a translation of its
+// own. enOverride replaces the English text of a key: a description that moved
+// and left its translation behind.
+func writeConfigDescriptions(t *testing.T, root string, schemaJSON []byte, enOverride map[string]string) {
+	t.Helper()
+	set, err := schemaDescriptions(schemaJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]configDescription{}
+	for _, k := range set.keys {
+		en := set.text[k]
+		if older, ok := enOverride[k]; ok {
+			en = older
+		}
+		entries[k] = configDescription{En: en, Tr: "Перевод описания."}
+	}
+	data, err := yaml.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ConfigDescriptionsFile("ru"), string(data))
+}
+
+// Every class that only says a translation is behind its English page is a
+// warning under -stale-translations warn: a translated title or summary still
+// following older English text, a schema description still translating the old
+// one. A translation that is missing is missing, not behind, and stays an
+// error; without the flag every one of them is an error.
+func TestStaleTranslationsWarnClassifiesEveryBehindClass(t *testing.T) {
+	schema := config.ConfigSchemaJSON()
+	tree := func(t *testing.T) string {
+		t.Helper()
+		root := translatedTree(t)
+		write(t, root, ConfigRefFile, "# Config\n\n<!-- docsgen:"+MarkerConfig+":start -->\n<!-- docsgen:"+MarkerConfig+":end -->\n")
+		write(t, root, AssetIndex, "# Assets\n\n<!-- docsgen:"+MarkerAssets+":start -->\n<!-- docsgen:"+MarkerAssets+":end -->\n")
+		// The config reference is a page of the map like any other: its entry,
+		// its translation and its stamp are part of the fixture, or the tree
+		// has problems of its own.
+		write(t, root, NavFile, readText(t, root, NavFile)+
+			"      - path: reference/config.md\n        title: Config\n        summary: The configuration.\n")
+		write(t, root, TranslatedNavFile("ru"), readText(t, root, TranslatedNavFile("ru"))+
+			"  reference/config.md:\n    title: Конфигурация\n    summary: Конфигурация.\n    en:\n      title: Config\n      summary: The configuration.\n")
+		write(t, root, TranslationDir("ru")+"reference/config.md",
+			"# Конфигурация\n\n<!-- docsgen:"+MarkerConfig+":start -->\n<!-- docsgen:"+MarkerConfig+":end -->\n\n"+
+				StampLine(SourceDigest(readText(t, root, ConfigRefFile)))+"\n")
+		writeConfigDescriptions(t, root, schema, nil)
+		return root
+	}
+	behind := func(t *testing.T) string {
+		t.Helper()
+		root := tree(t)
+		// The English text moved on under both translations: the summary of
+		// the map entry, the description of the schema key.
+		write(t, root, NavFile, strings.Replace(readText(t, root, NavFile), "summary: Run it.", "summary: Run it now.", 1))
+		set, err := schemaDescriptions(schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeConfigDescriptions(t, root, schema, map[string]string{set.keys[0]: "An older description."})
+		return root
+	}
+	generate := func(t *testing.T, root string, warn bool) *Result {
+		t.Helper()
+		res, err := Generate(Options{Root: root, SkipCLI: true, StaleTranslationsWarn: warn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	has := func(problems []Problem, fragment string) bool {
+		for _, p := range problems {
+			if strings.Contains(p.Message, fragment) {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("warn reports the drifts as warnings only", func(t *testing.T) {
+		res := generate(t, behind(t), true)
+		if len(res.Problems) != 0 {
+			t.Fatalf("fatal problems in warn mode: %v", res.Problems)
+		}
+		for _, want := range []string{"the English title or summary changed", "the English description changed"} {
+			if !has(res.Warnings, want) {
+				t.Errorf("no warning %q in: %v", want, res.Warnings)
+			}
+		}
+		if len(res.Warnings) != 2 {
+			t.Fatalf("warnings = %v, want the two drifts only", res.Warnings)
+		}
+	})
+
+	t.Run("warn keeps a missing translation an error", func(t *testing.T) {
+		root := tree(t)
+		if err := os.Remove(filepath.Join(root, "docs/ru/g/start.md")); err != nil {
+			t.Fatal(err)
+		}
+		res := generate(t, root, true)
+		if !has(res.Problems, "missing: the ru translation of docs/g/start.md") {
+			t.Fatalf("a missing translation was downgraded: %v", res.Problems)
+		}
+		if len(res.Warnings) != 0 {
+			t.Fatalf("a missing translation became a warning: %v", res.Warnings)
+		}
+	})
+
+	t.Run("error mode keeps the drifts errors", func(t *testing.T) {
+		res := generate(t, behind(t), false)
+		if len(res.Warnings) != 0 {
+			t.Fatalf("warnings without the flag: %v", res.Warnings)
+		}
+		for _, want := range []string{"the English title or summary changed", "the English description changed"} {
+			if !has(res.Problems, want) {
+				t.Errorf("no problem %q in: %v", want, res.Problems)
+			}
+		}
+	})
+}
+
+// A link destination the English page escapes stays escaped for the
+// translation: the lookup decodes it, but the recomputed relative path is
+// written back escaped, since a raw space ends the destination in every
+// Markdown parser. The fragment is left as it is written.
+func TestLocalizeLinksKeepsEscapedLinkPaths(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/assets/setup screen.png", "png")
+	ru := "# Начало\n\n![снимок](../assets/setup%20screen.png), [шот](../assets/setup%20screen.png#top).\n\n## Установка\n\nСкачайте.\n\n### Подробности\n\nЕщё.\n"
+	exists := func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, rel))
+		return err == nil
+	}
+	read := func(rel string) (string, error) {
+		if rel == "docs/ru/g/start.md" {
+			return ru, nil
+		}
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		return string(b), err
+	}
+	got := localizeLinks("docs/ru/g/start.md", ru, read, exists)
+	for _, want := range []string{
+		"![снимок](../../assets/setup%20screen.png)",
+		"[шот](../../assets/setup%20screen.png#top)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "setup screen.png") {
+		t.Fatalf("the destination holds a raw space:\n%s", got)
+	}
+	if again := localizeLinks("docs/ru/g/start.md", got, func(rel string) (string, error) {
+		if rel == "docs/ru/g/start.md" {
+			return got, nil
+		}
+		return read(rel)
+	}, exists); again != got {
+		t.Fatalf("not idempotent:\n%s", again)
 	}
 }

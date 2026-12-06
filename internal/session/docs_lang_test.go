@@ -107,6 +107,49 @@ func TestSearchMentionsDocumentationInRussian(t *testing.T) {
 	if got := search("foxxycode:", ""); len(got) == 0 || got[0].Detail != "Quickstart" {
 		t.Fatalf("no language is English: %+v", got)
 	}
+	// A surface locale the documentation is not written in is no clamp to
+	// English, and neither is a named one when the query is Russian: the
+	// picker searches the language the words are written in, the page the
+	// draft would attach when it is sent.
+	for _, lang := range []string{"uk", "en"} {
+		if got := search("foxxycode:упоминания", lang); len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions" {
+			t.Fatalf("a Cyrillic query on a %q surface finds the Russian page: %+v", lang, got)
+		}
+	}
+}
+
+// A steer batch queued while a deferred prompt runs answers the turn it was
+// written for and keeps that turn's language: the deferred prompt's language
+// is its own and lasts its run only.
+func TestSteerAfterADeferredPromptKeepsTheTurnLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		switch len(languages) {
+		case 1:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeSteer, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
 }
 
 // A turn carries a language: the surface's when it names one the

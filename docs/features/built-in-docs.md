@@ -24,7 +24,7 @@ Images, videos and links to files of the repository point at GitHub at the relea
 
 ## Languages
 
-The documentation is written in English and translated into Russian: every page has its translation under `docs/ru/`, at the same path, and the binary carries both. There is no language switch in the reader. Every surface shows the language it already knows you use:
+The documentation is written in English and translated into Russian: every page under `docs/` has its translation under `docs/ru/`, at the same path, and the binary carries both. There is no language switch in the reader. Every surface shows the language it already knows you use:
 
 | Surface | The language it shows |
 | --- | --- |
@@ -40,7 +40,7 @@ A surface whose language has no translation (a German terminal, a Ukrainian Tele
 
 The search ranks sections, not pages, so a hit lands on the paragraph that answers. It scores each section with BM25 over three fields - the page title, the section heading and the text - with the heading and the title counting more than the text, so a query that names a chapter finds the chapter. Words match regardless of case after stemming, a light English one (`sessions` finds `session`) and the Snowball stemmer for Russian (`сессиями` finds `сессия`, `ё` reads as `е`), an identifier is matched whole and by its parts (`max_turns` and `turns` both find `agent.max_turns`), and a word of three letters or more also finds the words it begins, so a query typed letter by letter finds pages before it is finished. At most three sections of one page are shown, so a long page does not push the others out. Each hit carries a snippet: the run of the section's text holding the most matched words, with those words marked.
 
-The index is built the first time something searches, in about a tenth of a second, and kept for the life of the process.
+The index of a language is built the first time something searches it, in about a tenth of a second, and kept for the life of the process.
 
 ## The web UI reader
 
@@ -98,7 +98,7 @@ A search that names no `lang` and finds nothing in the language of the turn trie
 
 Both need no permission and are offered in agent, plan and ask mode, to subagents, and to the built-in `explore` subagent. In the chat a call reads as what it does, with the query or the page beside it: *searching the documentation* and *reading the documentation* in the web UI, *Searching the docs* and *Reading the docs* in the console. A page is read in parts of about 24 thousand characters: a long one ends with the line to continue at and the list of its sections, so the model reads the section it needs rather than the whole page.
 
-Pointing a user at a page, the agent writes the mention `@foxxycode:<page>#<section>` or a `foxxycode:` link rather than an address: both open the page in the reader of the very binary that answered. The public address `https://github.com/hijera/foxxy-agent/blob/main/docs/<page>.md` is for what leaves FoxxyCode, and the only command line spelling is the one the binary answers, `foxxycode docs show <page>[#section]` beside `foxxycode docs search` and `foxxycode docs list`.
+Pointing a user at a page, the agent writes the mention `@foxxycode:<page>#<section>` or a `foxxycode:` link rather than an address: both open the page in the reader of the very binary that answered. The public address `https://hijera.github.io/foxxy-agent/<page>.md` (`https://hijera.github.io/foxxy-agent/ru/<page>.md` for the Russian page) is for what leaves FoxxyCode, and the only command line spelling is the one the binary answers, `foxxycode docs show <page>[#section]` beside `foxxycode docs search` and `foxxycode docs list`.
 
 ## Mentioning a page
 

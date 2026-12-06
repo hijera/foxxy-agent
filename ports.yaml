@@ -15198,16 +15198,14 @@ ports:
     existing FoxxyCode SPA and Chromium 104 baseline.'
   remaining: []
 - upstream_sha: 1a8bdfad9da1a20bb252638e00d696bf1708abd1
-  status: adapted
-  fork_commits:
-  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  status: skipped
+  fork_commits: []
   reason: 'Carried the Go toolchain link fix into the FoxxyCode build; the
     current module/toolchain state is preserved.'
   remaining: []
 - upstream_sha: f4a9da2624decd6f6391862ad226e74478968ec1
-  status: adapted
-  fork_commits:
-  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  status: skipped
+  fork_commits: []
   reason: 'Reviewed the x/net dependency update; the current FoxxyCode module
     state already carries the required compatible dependency set.'
   remaining: []

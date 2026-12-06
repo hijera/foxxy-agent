@@ -264,12 +264,33 @@ func translatedPages(nav *Nav, lang string) []string {
 	return out
 }
 
-// staleMarker starts the message of a translation whose English page moved;
-// the pre-commit hook reports these as warnings.
+// staleMarker starts the message of a translation whose English page moved.
 const staleMarker = "translates an older "
 
-// IsStaleTranslation reports a problem that only says a translation is behind.
-func IsStaleTranslation(p Problem) bool { return strings.Contains(p.Message, staleMarker) }
+// staleDriftMarkers are the messages of a translated entry that still
+// translates older English text: a title or summary in the map, a schema
+// description. Together with staleMarker they are what -stale-translations
+// warn downgrades; an entry that is missing is missing, not behind, and stays
+// an error.
+var staleDriftMarkers = []string{
+	"the English title or summary changed",
+	"the English description changed",
+}
+
+// IsStaleTranslation reports a problem that only says a translation is behind
+// its English page: the page's stamp is old, or a translated title, summary or
+// schema description still translates the old English text.
+func IsStaleTranslation(p Problem) bool {
+	if strings.Contains(p.Message, staleMarker) {
+		return true
+	}
+	for _, marker := range staleDriftMarkers {
+		if strings.Contains(p.Message, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // CheckTranslation checks the translation of the documentation into lang
 // against the English tree: every page and the hub translated, nothing else

@@ -1843,7 +1843,13 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
 		prompt := QueuedPromptBlocks(queued)
+		// A deferred prompt carries a language of its own, and it lasts that
+		// run only: the turn's own language comes back for whatever the queue
+		// delivers next, since a steer batch answers the turn it was written
+		// for. Mentions of the deferred prompt resolve in its language.
+		previousLang := ""
 		if afterTurn {
+			previousLang = state.GetTurnLang()
 			state.SetTurnLang(turnDocumentationLang(queued[0].Lang, prompt))
 		}
 		var queuedGoalCmd GoalCommand
@@ -1856,6 +1862,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
 		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd, run.deferredGoalID)
+		if afterTurn {
+			state.SetTurnLang(previousLang)
+		}
 		if run.interruption != nil {
 			interruption = run.interruption
 		}

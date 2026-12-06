@@ -483,17 +483,41 @@ func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc ment
 // docCandidates completes "@foxxycode:": the pages of the built-in documentation
 // in map order for an empty query; the pages whose slug or title the query
 // matches, then the sections its words find; the sections of one page once
-// the query names it and a "#". Titles and headings are in lang, or in the
-// language of the query when lang is empty; what is inserted is the address
-// every language shares.
+// the query names it and a "#". Titles and headings are in the language of the
+// surface when the documentation is written in it, else in the language of the
+// query; what is inserted is the address every language shares.
 func docCandidates(q string, limit int, lang string) MentionSearchResult {
-	if strings.TrimSpace(lang) == "" {
+	// The surface's locale names the language when the documentation is
+	// written in it; any other locale leaves the choice to the query's words,
+	// the way turnDocumentationLang and CheckMentions resolve a mention.
+	if known, ok := docs.KnownLang(lang); ok {
+		lang = known
+	} else {
 		lang = docs.LangOfText(q)
 	}
 	lib, err := docs.For(lang)
 	if err != nil {
 		return MentionSearchResult{Items: []MentionCandidate{}}
 	}
+	res := docLibraryCandidates(lib, q, limit)
+	// The pages of lang do not answer a query written in another language: the
+	// search then looks where the words are, the way executeDocsSearch falls
+	// back, so the picker offers the page the draft would attach when sent.
+	if len(res.Items) == 0 && docs.LangOfText(q) != docs.English {
+		if other := docs.LangOfText(q); other != lang {
+			if lib, err := docs.For(other); err == nil {
+				if found := docLibraryCandidates(lib, q, limit); len(found.Items) > 0 {
+					return found
+				}
+			}
+		}
+	}
+	return res
+}
+
+// docLibraryCandidates completes "@foxxycode:" in one library of the built-in
+// documentation.
+func docLibraryCandidates(lib *docs.Library, q string, limit int) MentionSearchResult {
 	pageRow := func(p *docs.Page) MentionCandidate {
 		return MentionCandidate{Kind: mention.KindDoc, Insert: "@foxxycode:" + p.Slug, Label: p.Slug, Detail: p.Title}
 	}

@@ -90,7 +90,10 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 			if tr := translationOf(rel, there); tr != "" && exists(tr) {
 				file = tr
 			}
-			p = relativePath(path.Dir(rel), file)
+			// The lookup needed the decoded name; the destination is written
+			// with it escaped again, since a raw space would end it in every
+			// Markdown parser. The fragment is left as it is written.
+			p = (&url.URL{Path: relativePath(path.Dir(rel), file)}).EscapedPath()
 		} else if here := path.Clean(path.Join(path.Dir(rel), unescaped)); !strings.HasPrefix(here, "../") && exists(here) {
 			file = here
 		} else {
