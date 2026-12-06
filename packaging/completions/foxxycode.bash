@@ -77,7 +77,7 @@ _foxxycode() {
                 COMPREPLY=($(compgen -W "list search show --lang" -- "${cur}"))
             elif [ "${verb}" = show ] && [ "${npos}" -eq 0 ]; then
                 # The pages the binary carries, from the binary itself.
-                COMPREPLY=($(compgen -W "$(foxxycode docs list --slugs 2>/dev/null)" -- "${cur}"))
+                COMPREPLY=($(compgen -W "--lang $(foxxycode docs list --slugs 2>/dev/null)" -- "${cur}"))
             elif [ "${verb}" = search ]; then
                 COMPREPLY=($(compgen -W "--limit --lang" -- "${cur}"))
             else

@@ -11,6 +11,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestRussianBuiltInDocsSharedAnchors(t *testing.T) {
+	lib, err := For(Russian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{
+		"reference/config#autocomplete-1": "autocomplete",
+		"reference/config#vcssvn":         "vcs.svn",
+		"reference/config#debug-1":        "debug",
+		"reference/tools#browser":         "Браузер",
+		"reference/tools#subversion":      "Subversion",
+	} {
+		page, anchor, err := lib.Resolve(ref)
+		if err != nil {
+			t.Errorf("%s: %v", ref, err)
+			continue
+		}
+		heading, _ := page.heading(anchor)
+		if heading.Text != want {
+			t.Errorf("%s: heading %q, want %q", ref, heading.Text, want)
+		}
+	}
+}
+
 func TestLangTakesEverySpellingOfALocale(t *testing.T) {
 	for in, want := range map[string]string{
 		"ru":          Russian,

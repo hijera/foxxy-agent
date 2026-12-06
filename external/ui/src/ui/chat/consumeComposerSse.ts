@@ -586,7 +586,12 @@ export async function consumeComposerSseReader(
             );
         next = [...prev];
         if (answerIdx >= 0) {
-          next.splice(answerIdx, 0, newRow);
+          // Hoisted above the bubble it continues: its text follows that
+          // bubble's text in the stream, and the fence scan reads it there.
+          next.splice(answerIdx, 0, {
+            ...newRow,
+            afterAssistantId: currentAssistantId,
+          });
         } else {
           next.push(newRow);
         }

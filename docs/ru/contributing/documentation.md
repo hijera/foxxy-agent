@@ -92,10 +92,10 @@
 | `docs/reference/config.md` | `docsgen:config` | описания из `internal/config/config.schema.json` и значения по умолчанию загрузчика (`config.DocDefaults`) |
 | `docs/reference/cli.md` | `docsgen:cli` | `foxxycode --help` и `--help` каждой команды с набором флагов |
 | `docs/assets/INDEX.md` | `docsgen:assets` | файлы в `docs/assets` и ссылки на них |
-| `docs/getting-started/changelog.md` | файл целиком | GitHub Releases, только через `make docs-changelog` |
 | `docs/ru/README.md`, `docs/ru/reference/config.md`, `docs/ru/reference/cli.md` | те же блоки | `docs/ru/nav.yaml`, схема вместе с `docs/ru/config-descriptions.yaml`, те же экраны `--help` |
-| `docs/ru/getting-started/changelog.md` | файл целиком | английский список изменений, русские заголовок и введение над текстами релизов |
 | ссылки каждой страницы в `docs/ru/` | только цели | ссылки английской страницы, подправленные под папку перевода |
+
+Заметки к версиям FoxxyCode публикуются в [GitHub Releases](https://github.com/hijera/foxxy-agent/releases). Сайт собирает заметки к плагинам из файлов `CHANGELOG.md` и `CHANGELOG.en.md` в папках редакторов. См. [сборку сайта](website.md).
 
 ```bash
 make docs            # regenerate everything (builds the full-tag binary first, which needs Node for the ui tag)

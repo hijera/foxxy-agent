@@ -81,12 +81,17 @@ _foxxycode() {
                             *) if [[ -z $verb ]]; then verb=$words[i]; else (( npos++ )); fi ;;
                         esac
                     done
-                    if [[ $words[CURRENT-1] == --lang ]]; then
+                    if compset -P 1 '--lang\='; then
                         _values 'language' en ru
+                    elif [[ $words[CURRENT-1] == --lang ]]; then
+                        _values 'language' en ru
+                    elif [[ $verb == search && $words[CURRENT-1] == --limit ]] || compset -P 1 '--limit\='; then
+                        _numbers -l 1 'section count'
                     elif [[ -z $verb ]]; then
                         compadd -- list search show --lang
                     elif [[ $verb == show ]] && (( npos == 0 )); then
                         # The pages the binary carries, from the binary itself.
+                        compadd -- --lang
                         _values 'page' ${(f)"$(foxxycode docs list --slugs 2>/dev/null)"}
                     elif [[ $verb == search ]]; then
                         compadd -- --limit --lang

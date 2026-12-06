@@ -878,9 +878,12 @@ func withoutMentions(text string) string {
 	return words.String()
 }
 
-// promptLang is the documentation language of a prompt nobody named one for:
-// the language of the words of its text blocks, mentions aside.
-func promptLang(blocks []acp.ContentBlock) string {
+// turnDocumentationLang uses the surface's language when supported and
+// otherwise infers it from the prompt's words, leaving mentions out.
+func turnDocumentationLang(surfaceLang string, blocks []acp.ContentBlock) string {
+	if lang, ok := docs.KnownLang(surfaceLang); ok {
+		return lang
+	}
 	var b strings.Builder
 	for _, block := range blocks {
 		if block.Type == acp.ContentTypeText {

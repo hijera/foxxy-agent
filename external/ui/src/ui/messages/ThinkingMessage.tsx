@@ -10,6 +10,8 @@ function ThinkingMessageBase(props: {
    *  find it on screen. */
   rowId?: string;
   content: string;
+  /** Opening fence carried from an earlier reasoning or answer row. */
+  markdownPrefix?: string;
   durationMs?: number;
   /** Wall clock ms when reasoning started (live elapsed until completed). */
   startedAtMs?: number;
@@ -68,7 +70,10 @@ function ThinkingMessageBase(props: {
         className="thinking-details"
         onToggle={(e) => setOpen(e.currentTarget.open)}
       >
-        <summary className="thinking-summary" aria-label={t("messages.thinkingSummaryAriaLabel")}>
+        <summary
+          className="thinking-summary"
+          aria-label={t("messages.thinkingSummaryAriaLabel")}
+        >
           <span className="thinking-left">
             <Chevron className="thinking-chevron" />
             <span className="thinking-label">{label}</span>
@@ -80,8 +85,14 @@ function ThinkingMessageBase(props: {
           </span>
         </summary>
         {open && text ? (
-          <div className="thinking-body" aria-label={t("messages.thinkingContentAriaLabel")}>
-            <Markdown text={text} {...(inProgress ? { streaming: true } : {})} />
+          <div
+            className="thinking-body"
+            aria-label={t("messages.thinkingContentAriaLabel")}
+          >
+            <Markdown
+              text={(props.markdownPrefix || "") + text}
+              {...(inProgress ? { streaming: true } : {})}
+            />
           </div>
         ) : null}
       </details>

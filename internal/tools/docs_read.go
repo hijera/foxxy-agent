@@ -90,8 +90,8 @@ func formatDocsReading(version string, r docs.Reading) string {
 	ref := docs.Ref(r.Page.Slug, anchor)
 	fmt.Fprintf(&b, "[FoxxyCode %s documentation] %s\n", version, title)
 	publicURL := r.Page.SiteURL()
-	if anchor != "" {
-		publicURL += "#" + anchor
+	if r.Heading != nil {
+		publicURL = r.Page.SectionURL(version, *r.Heading)
 	}
 	fmt.Fprintf(&b, "reference: %s, lines %d-%d of %d; public address: %s\n\n", ref, r.From, r.To, r.Total, publicURL)
 	b.WriteString(r.Text)

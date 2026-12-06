@@ -1053,9 +1053,12 @@ func openAPISpec() map[string]interface{} {
 						"content": map[string]interface{}{
 							"application/json": map[string]interface{}{
 								"schema": map[string]interface{}{
-									"type":       "object",
-									"properties": map[string]interface{}{"text": map[string]string{"type": "string"}},
-									"required":   []string{"text"},
+									"type": "object",
+									"properties": map[string]interface{}{
+										"text": map[string]string{"type": "string"},
+										"lang": map[string]string{"type": "string", "description": "Composer locale, matching metadata.lang when sending the prompt."},
+									},
+									"required": []string{"text"},
 								},
 							},
 						},
@@ -1653,6 +1656,7 @@ func openAPISpec() map[string]interface{} {
 									"type": "object",
 									"properties": map[string]interface{}{
 										"text":         map[string]interface{}{"type": "string", "description": "What the operator wrote. May be empty when inline_files is non-empty."},
+										"lang":         map[string]string{"type": "string", "description": "Optional documentation locale for a deferred prompt. Otherwise inferred from its text."},
 										"mode":         map[string]interface{}{"type": "string", "enum": []interface{}{"steer", "after_turn"}, "description": "When the message is read: **steer** (default) at the next step of the running turn, **after_turn** as a prompt of its own after the answer."},
 										"inline_files": map[string]interface{}{"type": "array", "description": "Files sent with the message, each a base64 **data:&lt;media type&gt;;base64,...** URI - an image or a document.", "items": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"name": map[string]string{"type": "string"}, "data_url": map[string]string{"type": "string"}}}},
 									},
@@ -4865,6 +4869,19 @@ func openAPISpec() map[string]interface{} {
 							"type":        "integer",
 							"format":      "int64",
 							"description": "Wall-clock thinking span (ms). FoxxyCode persists this for UI restores.",
+						},
+						"segments": map[string]interface{}{
+							"type":        "array",
+							"readOnly":    true,
+							"description": "FoxxyCode transcript extension: the reasoning and content runs of an assistant message in the order the stream produced them (`kind` is `reasoning` or `content`). Concatenating the runs of one kind reproduces `reasoning` / `content`. Present only when that order is not the trivial one the flat fields already reconstruct - nothing, one run, or reasoning then content - so a client rebuilds the rows the way the model wrote them (a code fence opened in the answer and closed in the thinking channel, for example).",
+							"items": map[string]interface{}{
+								"type": "object",
+								"properties": map[string]interface{}{
+									"kind": map[string]interface{}{"type": "string", "enum": []interface{}{"reasoning", "content"}},
+									"text": map[string]string{"type": "string"},
+								},
+								"required": []string{"kind", "text"},
+							},
 						},
 						"model": map[string]interface{}{
 							"type":        "string",

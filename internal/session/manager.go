@@ -16,7 +16,6 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
-	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
 	"github.com/hijera/foxxycode-agent/internal/skills"
@@ -1610,14 +1609,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// documentation is written in, else the language the person wrote the
 	// prompt in (its mentions aside), so every surface - ACP editors, API
 	// clients, a subagent's task - gets the documentation it asks in.
-	turnLang := ""
+	surfaceLang := ""
 	if opts != nil {
-		turnLang, _ = docs.KnownLang(opts.Lang)
+		surfaceLang = opts.Lang
 	}
-	if turnLang == "" {
-		turnLang = promptLang(params.Prompt)
-	}
-	state.SetTurnLang(turnLang)
+	state.SetTurnLang(turnDocumentationLang(surfaceLang, params.Prompt))
 	defer state.SetTurnLang("")
 	// A turn no person started says so, the same way: held for this turn
 	// only, taken by the agent for the first message, and announced to the
@@ -1847,6 +1843,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
 		prompt := QueuedPromptBlocks(queued)
+		if afterTurn {
+			state.SetTurnLang(turnDocumentationLang(queued[0].Lang, prompt))
+		}
 		var queuedGoalCmd GoalCommand
 		if len(queued) == 1 {
 			queuedGoalCmd = goalCommandOf(prompt)

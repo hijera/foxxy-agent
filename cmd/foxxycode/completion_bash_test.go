@@ -48,6 +48,7 @@ func TestBashCompletionOfDocsReadsLangWithAnEqualsSign(t *testing.T) {
 		// A bash whose COMP_WORDBREAKS has no "=" keeps the word whole.
 		{[]string{"foxxycode", "docs", "--lang=r"}, []string{"--lang=ru"}},
 		{[]string{"foxxycode", "docs", "--lang=ru", "search", ""}, []string{"--limit", "--lang"}},
+		{[]string{"foxxycode", "docs", "show", "--l"}, []string{"--lang"}},
 	} {
 		if got := completeBash(t, tc.words...); !slices.Equal(got, tc.want) {
 			t.Errorf("completing %q: %q, want %q", tc.words, got, tc.want)

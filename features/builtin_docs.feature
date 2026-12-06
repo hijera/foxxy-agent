@@ -51,6 +51,8 @@ Feature: The documentation built into the binary
     Then the contents list the group "Возможности" with the page "features/mentions" titled "Упоминания"
     When the browser opens the page "features/mentions#what-the-model-receives" in Russian
     Then it gets the section "Что получает модель" in Russian under the anchor "what-the-model-receives"
+    When the browser opens the page "reference/config#autocomplete-1" in Russian
+    Then it gets the section "autocomplete" in Russian under the anchor "autocomplete-1"
     When the browser searches the documentation for "упоминание файла" in Russian
     Then the results include the page "features/mentions"
 

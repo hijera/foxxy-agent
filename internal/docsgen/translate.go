@@ -361,6 +361,7 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
 		switch {
+		case siteOnlyFiles[rel]:
 		case translationMeta(lang)[rel]:
 		case strings.HasSuffix(rel, ".md"):
 			if _, ok := expected[rel]; !ok {
@@ -436,11 +437,24 @@ func checkHeadings(rel, source, text, en string) []Problem {
 			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q) is level %d, level %d in %s", i+1, local[i].Text, local[i].Level, shared[i].Level, source)})
 			break
 		}
+		if source == ConfigRefFile && configHeadingKey(shared[i].Text) != "" &&
+			configHeadingKey(local[i].Text) != configHeadingKey(shared[i].Text) {
+			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q) must keep the configuration key %q from %s", i+1, local[i].Text, shared[i].Text, source)})
+		}
 		if j, ok := sharedAt[local[i].Local]; ok && j != i {
 			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q): its own anchor #%s is the shared anchor of heading %d of %s, so it could not be named", i+1, local[i].Text, local[i].Local, j+1, source)})
 		}
 	}
 	return problems
+}
+
+var configHeadingKeyRE = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+
+func configHeadingKey(text string) string {
+	if configHeadingKeyRE.MatchString(text) {
+		return text
+	}
+	return ""
 }
 
 var (
@@ -614,7 +628,7 @@ func schemaDescriptions(schemaJSON []byte) (descriptionSet, error) {
 // changelogHeaders are the title and introduction of a translated changelog;
 // the release notes under them are copied as published.
 var changelogHeaders = map[string]string{
-	docs.Russian: "# История изменений\n\nЗаметки к каждой опубликованной версии, собранные из [GitHub Releases](%s) репозитория командой `make docs-changelog`. `foxxycode update` печатает заметки версий, через которые перескакивает обновление, так что ответ на вопрос \"что изменилось\" после обновления виден и на экране. Тексты релизов приводятся так, как они опубликованы, на английском.\n",
+	docs.Russian: "# История изменений\n\nЗаметки к версиям FoxxyCode публикуются в [GitHub Releases](%s). При обновлении `foxxycode update` показывает заметки к версиям, которые вошли в обновление.\n",
 }
 
 var releasesURLRE = regexp.MustCompile(`https://github\.com/[^/\s)]+/[^/\s)]+/releases`)

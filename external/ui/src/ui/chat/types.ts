@@ -113,6 +113,14 @@ export type TranscriptItem =
       content: string;
       durationMs?: number;
       startedAtMs?: number;
+      /**
+       * Channel-arrival order: this reasoning run arrived after the named
+       * assistant row's text had begun - the stream hoists it above that bubble
+       * so the answer does not split around it - so a scan that follows the
+       * stream (the fenced-code continuation) reads it after that row even
+       * though it displays above it.
+       */
+      afterAssistantId?: string;
     }
   | {
       id: string;

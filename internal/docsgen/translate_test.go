@@ -56,6 +56,9 @@ func wantProblem(t *testing.T, problems []Problem, file, fragment string) {
 
 func TestACurrentTranslationPasses(t *testing.T) {
 	root := translatedTree(t)
+	for _, file := range []string{"docs/ru/llms.txt", "docs/ru/llms-full.txt"} {
+		write(t, root, file, "published documentation")
+	}
 	if problems := checkRussian(t, root); len(problems) != 0 {
 		t.Fatalf("a current translation has problems: %v", problems)
 	}
@@ -67,6 +70,13 @@ func TestACurrentTranslationPasses(t *testing.T) {
 			t.Fatalf("CheckNav reports the Russian tree: %v", p)
 		}
 	}
+}
+
+func TestRussianConfigOutlineKeepsConfigurationKeys(t *testing.T) {
+	const source = "# Config\n\n## Notes\n\n### `autocomplete`\n\n### `prompts`\n"
+	const swapped = "# Конфигурация\n\n## Заметки\n\n### `prompts` (раздел)\n\n### `autocomplete`\n"
+	const file = "docs/ru/reference/config.md"
+	wantProblem(t, checkHeadings(file, ConfigRefFile, swapped, source), file, "must keep the configuration key")
 }
 
 // The digest follows what the English page says, not what docsgen generates

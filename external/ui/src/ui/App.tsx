@@ -8416,7 +8416,7 @@ export function App() {
           {
             method: "POST",
             headers: { [HDR]: sid, "Content-Type": "application/json" },
-            body: JSON.stringify({ text: body, mode, inline_files: inlineFiles }),
+            body: JSON.stringify({ text: body, mode, inline_files: inlineFiles, lang: locale }),
           },
         );
         status = res.status;

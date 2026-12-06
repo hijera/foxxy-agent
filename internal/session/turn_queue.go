@@ -54,6 +54,7 @@ type QueuedMessage struct {
 	Text       string             `json:"text"`
 	Mode       QueueMode          `json:"mode"`
 	ImageParts []acp.ImagePartRef `json:"imageParts,omitempty"`
+	Lang       string             `json:"-"`
 	// CreatedAt is when it was queued (RFC3339 UTC).
 	CreatedAt string `json:"createdAt"`
 }
@@ -284,6 +285,10 @@ func (s *State) EnqueueMessage(text string) (msg QueuedMessage, err error) {
 }
 
 func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.ImagePartRef) (msg QueuedMessage, err error) {
+	return s.enqueueMessage(text, mode, parts, "")
+}
+
+func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, err error) {
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -310,6 +315,7 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 		Text:       body,
 		Mode:       mode,
 		ImageParts: append([]acp.ImagePartRef(nil), parts...),
+		Lang:       lang,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
 	s.queue = append(s.queue, msg)

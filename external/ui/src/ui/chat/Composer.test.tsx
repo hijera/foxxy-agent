@@ -2548,6 +2548,7 @@ test("the composer chips only the mentions the server says a send would attach",
   });
   expect(JSON.parse(checks[checks.length - 1] ?? "{}")).toEqual({
     text: "npm install @google/genai and read @README.md please",
+    lang: "en",
   });
   vi.unstubAllGlobals();
 });

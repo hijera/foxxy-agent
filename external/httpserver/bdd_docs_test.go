@@ -146,7 +146,14 @@ func (s *docsHTTPState) opensPageInRussian(ref string) error {
 
 func (s *docsHTTPState) getsSectionInRussian(heading, anchor string) error {
 	md, _ := s.body["markdown"].(string)
-	if s.body["lang"] != "ru" || s.body["anchor"] != anchor || !strings.Contains(md, "\n## "+heading+"\n") {
+	found := false
+	for _, line := range strings.Split(md, "\n") {
+		if strings.HasPrefix(line, "##") && strings.Trim(strings.TrimLeft(line, "# "), "`") == heading {
+			found = true
+			break
+		}
+	}
+	if s.body["lang"] != "ru" || s.body["anchor"] != anchor || !found {
 		return fmt.Errorf("want the Russian page with the section %q at #%s: lang=%v anchor=%v", heading, anchor, s.body["lang"], s.body["anchor"])
 	}
 	headings, _ := s.body["headings"].([]interface{})

@@ -42,6 +42,7 @@ import type { TurnProgress } from "../chat/turnProgress";
 import { TypingDotsMessage } from "./TypingDotsMessage";
 import { UserMessage } from "./UserMessage";
 import { opensTurn } from "../chat/backgroundWake";
+import { markdownFencePrefixes } from "../markdown/fenceContinuation";
 import {
   artifactMarkerIds,
   artifactMarkersForAssistant,
@@ -132,6 +133,10 @@ export function MessageList(props: {
     props.generating === true ? 0 : Math.max(0, props.runningTasks ?? 0);
   const permissionWaitingToolCallIds = useMemo(
     () => permissionPendingToolCallIds(props.items),
+    [props.items],
+  );
+  const fencePrefixes = useMemo(
+    () => markdownFencePrefixes(props.items),
     [props.items],
   );
   const toolCallsById = useMemo(() => {
@@ -315,6 +320,9 @@ export function MessageList(props: {
               rowId={it.id}
               status={it.status}
               content={it.content}
+              {...(fencePrefixes.has(it.id)
+                ? { markdownPrefix: fencePrefixes.get(it.id)! }
+                : {})}
               {...(typeof it.durationMs === "number"
                 ? { durationMs: it.durationMs }
                 : {})}
@@ -359,6 +367,9 @@ export function MessageList(props: {
               key={it.id}
               rowId={it.id}
               content={it.content}
+              {...(fencePrefixes.has(it.id)
+                ? { markdownPrefix: fencePrefixes.get(it.id)! }
+                : {})}
               {...(rowArtifacts ? { artifacts: rowArtifacts } : {})}
               {...(props.onMentionArtifact
                 ? { onMentionArtifact: props.onMentionArtifact }

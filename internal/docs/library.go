@@ -11,6 +11,7 @@ package docs
 import (
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -277,6 +278,15 @@ func (l *Library) Next(p *Page) *Page {
 // SiteURL is the public address of a page in the language of its text.
 func (p *Page) SiteURL() string { return siteBase(p.Lang) + p.Slug + ".md" }
 
+// SectionURL points to the rendered Markdown, using the heading in that page's language.
+func (p *Page) SectionURL(version string, heading Heading) string {
+	file := p.Slug + ".md"
+	if p.Lang != English {
+		file = p.Lang + "/" + file
+	}
+	return githubBlob + releaseRef(version) + "/docs/" + file + "#" + url.PathEscape(heading.Local)
+}
+
 // Ref is how a surface names a page and, optionally, one of its sections:
 // features/mentions or features/mentions#what-the-model-receives.
 func Ref(slug, anchor string) string {
@@ -298,12 +308,19 @@ func Ref(slug, anchor string) string {
 func (l *Library) Resolve(ref string) (*Page, string, error) {
 	raw := strings.TrimSpace(ref)
 	s := raw
+	if blob, ok := strings.CutPrefix(s, githubBlob); ok {
+		if _, file, ok := strings.Cut(blob, "/docs/"); ok {
+			s = file
+		}
+	}
 	s = strings.TrimPrefix(s, "@")
 	s = strings.TrimPrefix(s, LinkScheme)
 	for _, prefix := range []string{"https://", "http://"} {
 		s = strings.TrimPrefix(s, prefix)
 	}
-	s = strings.TrimPrefix(s, "hijera.github.io/foxxy-agent/")
+	for _, prefix := range []string{"hijera.github.io/foxxy-agent/", "foxxycode.dev/docs/", "www.foxxycode.dev/docs/"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
 	s, anchor, _ := strings.Cut(s, "#")
 	s = strings.Trim(strings.TrimSpace(s), "/")
 	s = strings.TrimPrefix(s, "./")

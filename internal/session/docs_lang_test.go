@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +10,38 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/mention"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
+
+func TestDeferredPromptUsesItsOwnDocumentationLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		if len(languages) == 1 {
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID, "explain this", "web", session.QueueModeAfterTurn, nil, "ru-RU"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
+}
 
 // A "@foxxycode:" mention attaches the page in the language of the surface that
 // started the turn, else in the language the person wrote the prompt in; the

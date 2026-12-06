@@ -852,6 +852,10 @@ type PermissionRequestParams struct {
 	// instead of the configuration, so a session switched to ask on a server
 	// configured for bypass is still asked (permission.AutoApproves).
 	SessionPermissionMode string `json:"-"`
+
+	// TurnLang preserves the documentation language when a sender persists
+	// this request for a later resume.
+	TurnLang string `json:"-"`
 }
 
 // PermissionToolCall describes the tool call needing permission.

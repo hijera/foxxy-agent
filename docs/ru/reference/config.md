@@ -599,23 +599,31 @@ models:
 
 Настройки цикла ReAct (`config.Agent`, `internal/config/agent.go`).
 
-### `prompts` (раздел)
+### `autocomplete`
+
+Автодополнение кода через LLM (`config.AutocompleteConfig`, `internal/config/autocomplete.go`, доступно во всех сборках). Редактор показывает подсказку серым текстом после курсора и вставляет её по Tab. Подсказку возвращает `POST /foxxycode/completion` за один вызов модели. Через `GET /foxxycode/completion/config` редактор узнаёт, когда запрашивать подсказки. См. [HTTP API](http-api.md).
+
+Автодополнение включается явно. Подсказки запрашиваются во время набора, поэтому для `model` лучше выбрать небольшую быструю модель из `models[]`. Повторных запросов здесь нет. Для семейства Qwen3 рассуждения отключены через `chat_template_kwargs.enable_thinking: false`, чтобы модель оставляла бюджет на подсказку. Генерация останавливается на границе строки или блока, а потоковый ответ в режиме чата обрезается при выходе из области отступа. `GET /foxxycode/completion/stats` показывает задержку, расход токенов и долю принятых подсказок.
+
+`make e2e-autocomplete` с заданным `NEURALDEEP_API_KEY` проверяет позиции курсора в Go, Python, TypeScript, JavaScript и Kotlin. Модели задаёт `FOXXYCODE_E2E_MODELS`, режимы - `FOXXYCODE_E2E_MODES` (по умолчанию `auto,chat`). Тест печатает отчёт с подсказками и задержками, сохраняет его по пути `FOXXYCODE_E2E_REPORT`, если он задан, и проверяет порог `FOXXYCODE_E2E_MIN_SCORE`. Без ключа тест пропускается.
+
+### `prompts`
 
 Переопределения шаблонов системного промпта (`config.Prompts`, `internal/config/prompts.go`). Поля шаблонов описаны на странице [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации).
 
-### `instructions` (раздел)
+### `instructions`
 
 Файлы инструкций, которые оператор добавляет в промпт (`config.Instructions`, `internal/config/instructions.go`). По умолчанию список пуст и только добавляет файлы. `AGENTS.md` и `DESIGN.md` из домашней папки агента, из папки сессии и из папок, в которые заходит инструмент, читаются независимо от того, названы ли они в списке, а файлы списка идут после них в указанном порядке. Запись, которая указывает на файл, уже входящий в промпт (например, собственный `AGENTS.md` папки сессии), пропускается. См. [rules.md](../features/rules.md#agentsmd-и-designmd).
 
-### `skills` (раздел)
+### `skills`
 
 Поиск скилов (`config.Skills`, `internal/config/skills.go`).
 
-### `rules` (раздел)
+### `rules`
 
 Поиск правил (`config.Rules`, `internal/config/rules.go`) в папках внутри рабочей папки и в собственной папке оператора `${FOXXYCODE_HOME}/rules`. См. [rules.md](../features/rules.md).
 
-### `mcp` (раздел)
+### `mcp`
 
 Настройки MCP, не привязанные к записи отдельного сервера (`config.MCP`, `internal/config/mcp.go`).
 
@@ -637,13 +645,9 @@ JSON, переключатели отдельных инструментов з�
 На той же вкладке редактируется и сама эта политика (`POST /foxxycode/mcp/project-trust`), поэтому
 отдельным разделом настроек она не показывается. См. `docs/features/mcp.md`.
 
-### `tools` (раздел)
-
-Политика разрешений (`config.Tools`, `internal/config/tools.go`).
-
 ### `tools`
 
-Permission policy (`config.Tools`, `internal/config/tools.go`).
+Политика разрешений (`config.Tools`, `internal/config/tools.go`).
 
 #### `tools.output_limits`
 
@@ -701,47 +705,53 @@ foxxycode serve --log-level "info,gateway.telegram=debug"
 
 При сборке запроса к LLM сворачивает непомеченные результаты инструментов `read`/`grep` в короткие заглушки (`config.ResultEviction`), чтобы постраничное чтение большого файла или широкий поиск не закрепляли ненужные строки во всех последующих ходах. Результат сохраняется, если модель его пометила (инструментом `keep_result` или `keep: true` в вызове) или если он попадает в последнее рабочее окно; запись в файл делает недействительными более ранние чтения и поиски по нему. В сохранённом бандле сессии все результаты остаются целиком.
 
-### `memory` (раздел)
+### `title`
+
+Автоматические заголовки сессий (`config.TitleConfig`, `internal/config/title.go`, доступно во всех сборках). После первого обмена репликами служебный агент один раз предлагает короткий заголовок. Сервер передаёт его всем подключённым клиентам через поток обновлений сессии. Заголовок, который закрепил пользователь, сохраняется.
+
+### `memory`
 
 Субагент долговременной памяти (`config.MemoryConfig`, `internal/config/memory.go`; реализация в `external/memory`, тег сборки `memory`) - дочерний запуск, который каждый ход пользователя начинает в пуле задач, ожидание его отчёта и хранение завершённых запусков ([Долговременная память](../features/memory.md)).
 
-### `httpserver` (раздел)
+### `httpserver`
 
 Значения по умолчанию OpenAI-совместимого HTTP API (`config.HTTPServerConfig`, `internal/config/http.go`; тег сборки `http`). См. [http-api.md](http-api.md).
 
-### `swarm` (раздел)
+### `swarm`
 
 Релей без состояния, в котором регистрируются узлы и который сцепляется с другими релеями (`config.SwarmConfig`, `internal/config/swarm.go`; тег сборки `swarm` для серверной стороны, хотя `swarm.join` учитывает любой процесс `foxxycode serve`). См. [swarm.md](../operate/swarm.md).
 
-### `ui` (раздел)
+### `ui`
 
 Встроенный веб-интерфейс (`config.UIConfig`, `internal/config/ui.go`; имеет смысл только с `-tags http,ui`).
 
-### `scheduler` (раздел)
+### `scheduler`
 
 Планировщик cron (`config.SchedulerConfig`, `internal/config/scheduler.go`; тег сборки `scheduler`). Формат файла задания описан на странице [Конфигурация](../getting-started/configuration.md#планировщик-необязательная-сборка).
 
-### `gateways` (раздел)
+### `gateways`
 
 Шлюзы мессенджеров (`config.GatewayConfig`, `internal/config/gateway.go`; тег сборки `gateway` или `gateway.telegram`; запускаются через `foxxycode serve`). См. [gateway.md](../surfaces/gateway.md).
 
-### `gateways`
-
-Messenger gateways (`config.GatewayConfig`, `internal/config/gateway.go`; `gateway` or `gateway.telegram` build tag; run with `foxxycode serve`). See [gateway.md](../surfaces/gateway.md).
-
 #### `gateways.telegram`
 
 ### `browser`
 
-The interactive browser tool (`config.BrowserConfig`, `internal/config/browser.go`): a local Chrome or Chromium driven over the DevTools Protocol through chromedp. It needs the `browser` build tag and is off by default; the tools it registers are listed in [Tools](tools.md#чек-лист-задач) and the guide is [Browser tool](../features/browser-tool.md).
+Инструмент управления локальным Chrome или Chromium через DevTools Protocol и chromedp (`config.BrowserConfig`, `internal/config/browser.go`). Требует тег сборки `browser` и выключен по умолчанию. См. [инструменты браузера](tools.md#браузер) и [руководство](../features/browser-tool.md).
 
 ### `vcs`
 
-Version control integration (`config.VCSConfig`, `internal/config/vcs.go`). Git needs no configuration; the section carries the Subversion settings.
+Интеграция с системами контроля версий (`config.VCSConfig`, `internal/config/vcs.go`). Git работает без настройки. В этом разделе задаются параметры Subversion.
 
-#### `gateways.telegram`
+#### `vcs.svn`
 
-### `browser`
+FoxxyCode определяет копию Subversion для плашки над полем ввода и предоставляет инструменты `svn_*` ([Инструменты](tools.md#subversion)). Определение работает независимо от Git: папка с обоими репозиториями показывает плашки обеих систем. Без клиента SVN статус будет `available: false`, плашка скрыта, инструменты не регистрируются.
+
+### `debug`
+
+Сбор диагностики (`config.Debug`, `internal/config/debug.go`), по умолчанию выключен. См. [Диагностика](../operate/debugging.md). Режим сессии `debug` управляет работой модели, а этот раздел управляет записью диагностических данных.
+
+Флаг `--debug` у команд `foxxycode acp`, `foxxycode http` и `foxxycode gateway` включает диагностику для процесса. В desktop и консоли действует `debug.enable` из `config.yaml`. Изменение через `PUT /foxxycode/config` применяется без перезапуска.
 
 ## Связанные переменные окружения
 
