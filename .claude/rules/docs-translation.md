@@ -66,7 +66,7 @@ make docs-stamp PAGES="..." UNCHANGED=1     # the English change needs no transl
 English page since the translation was stamped. Restamp a page only after its translation says what
 the English page says; a stamp over an untranslated change is a stale page CI cannot see, which is why
 the stamp refuses a page whose translation did not change since `HEAD` unless `UNCHANGED=1` says so.
-The pre-commit hook reports a stale stamp as a warning; CI fails on it.
+The pre-commit hook reports a translation behind its English page as a warning; CI fails on it.
 
 ## Writing Russian
 
