@@ -87,9 +87,53 @@
 
 При сборке с тегом `browser` и включённом `browser.enable` инструменты `foxxycode_browser_*` управляют отдельным процессом Chrome или Chromium для сессии. Они открывают страницы и вкладки, читают элементы, взаимодействуют с формами, показывают сетевые запросы и снимают скриншоты. Действия со скриншотом принимают `screenshot` и `screenshot_prompt`. Процесс завершается вместе с сессией или по вызову `foxxycode_browser_close`. Список инструментов и примеры есть в [руководстве по браузеру](../features/browser-tool.md).
 
+| Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
+|---|---|---|---|---|
+| `foxxycode_browser_navigate` | Открывает URL; возвращает итоговый URL, вывод консоли и скриншот | `url` | always | `agent`, `debug` |
+| `foxxycode_browser_click` | Нажимает элемент или точку viewport | `selector` or `x`, `y` | always | `agent`, `debug` |
+| `foxxycode_browser_navigate_back` | Перемещается по истории текущей вкладки | `direction` | always | `agent`, `debug` |
+| `foxxycode_browser_fill_form` | Заполняет input, textarea, select и checkbox одним действием | `fields` | always | `agent`, `debug` |
+| `foxxycode_browser_press_key` | Отправляет настоящие события клавиш, включая модификаторы | `key`, `selector` | always | `agent`, `debug` |
+| `foxxycode_browser_select_option` | Перечисляет варианты или выбирает один по значению или видимой подписи | `selector`, `value`, `label` | always | `agent`, `debug` |
+| `foxxycode_browser_drag` | Перетаскивает событиями мыши между элементами или координатами | `from_selector` or `from_x`, `from_y`; `to_selector` or `to_x`, `to_y` | always | `agent`, `debug` |
+| `foxxycode_browser_upload_file` | Прикрепляет локальные файлы к полю выбора файла | `selector`, `path` or `paths` | always | `agent`, `debug` |
+| `foxxycode_browser_wait_for` | Ждёт текст, его исчезновение, селектор или паузу | `text`, `gone_text`, `selector`, `seconds` | none | `agent`, `debug` |
+| `foxxycode_browser_handle_dialog` | Готовит одноразовый ответ до вызова диалога | `accept`, `prompt_text` | always | `agent`, `debug` |
+| `foxxycode_browser_tabs` | Перечисляет, открывает, выбирает или закрывает вкладки | `action`, `tab`, `url` | always | `agent`, `debug` |
+| `foxxycode_browser_resize` | Меняет размер viewport или сбрасывает его нулевыми размерами | `width`, `height` | always | `agent`, `debug` |
+| `foxxycode_browser_find` | Ищет подходящие строки в текстовом outline страницы | `query` | none | `agent`, `debug` |
+| `foxxycode_browser_network` | Перечисляет запросы или читает тело ответа | `what`, `filter`, `id` | none | `agent`, `debug` |
+| `foxxycode_browser_route` | Подменяет ответы, удаляет или перечисляет моки, переключает режим offline | `action`, `url_substring`, `status`, `content_type`, `body` | always | `agent`, `debug` |
+| `foxxycode_browser_storage_set` | Записывает, удаляет или очищает localStorage, sessionStorage и cookies | `scope`, `action`, `key`, `value` | always | `agent`, `debug` |
+| `foxxycode_browser_fill` | Заменяет значение input или textarea по селектору | `selector`, `text` | always | `agent`, `debug` |
+| `foxxycode_browser_hover` | Наводит мышь на элемент, показывая меню и подсказки по наведению | `selector` | always | `agent`, `debug` |
+| `foxxycode_browser_scroll` | Прокручивает элемент в видимую область или окно на смещение в пикселях | `selector`, `x`, `y` | always | `agent`, `debug` |
+| `foxxycode_browser_evaluate` | Выполняет выражение JavaScript на странице и возвращает его результат как JSON | `expression` | always | `agent`, `debug` |
+| `foxxycode_browser_screenshot` | Снимает текущую страницу | `screenshot_prompt` | none | `agent`, `debug` |
+| `foxxycode_browser_read_page` | Описывает страницу outline: строка на элемент с селектором для действия, без скриншота | `interactive_only` | none | `agent`, `debug` |
+| `foxxycode_browser_inspect` | Сообщает о хранилище и cookies, времени загрузки или памяти, не трогая страницу | `what` | none | `agent`, `debug` |
+| `foxxycode_browser_page_log` | Вывод консоли, неперехваченные исключения и неудачные сетевые ответы с прошлого отчёта | нет | none | `agent`, `debug` |
+| `foxxycode_browser_close` | Закрывает браузер сессии и освобождает процесс Chrome | нет | none | `agent`, `debug` |
+
 ## Subversion
 
 Инструменты `svn_*` доступны для копии Subversion при включённом `vcs.svn` и установленном клиенте. `svn_info`, `svn_status`, `svn_diff`, `svn_log` и `svn_list` читают состояние. Команды, которые меняют копию или репозиторий, требуют разрешения на запись и работают с явно указанными путями.
+
+| Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
+|---|---|---|---|---|
+| `svn_info` | Ветка, URL репозитория, корень рабочей копии и ревизия папки сессии | нет | none | `agent`, `plan`, `debug` |
+| `svn_status` | Состояние рабочей копии в колонках svn | `paths` | none | `agent`, `plan`, `debug` |
+| `svn_diff` | Unified diff рабочей копии или между ревизиями | `paths`, `revision` | none | `agent`, `plan`, `debug` |
+| `svn_log` | История ревизий рабочей копии, пути или URL | `target`, `limit` | none | `agent`, `plan`, `debug` |
+| `svn_list` | Записи репозитория, например каталог веток | `target` | none | `agent`, `plan`, `debug` |
+| `svn_add` | Ставит перечисленные пути в очередь на добавление (`--parents`) | `paths` | write | `agent`, `debug` |
+| `svn_update` | Обновляет рабочую копию | `revision` | write | `agent`, `debug` |
+| `svn_commit` | Коммитит перечисленные пути с сообщением | `paths`, `message` | write | `agent`, `debug` |
+| `svn_revert` | Отбрасывает локальные изменения в перечисленных путях | `paths` | write | `agent`, `debug` |
+| `svn_resolve` | Помечает конфликтные пути разрешёнными | `paths`, `accept` | write | `agent`, `debug` |
+| `svn_switch` | Переключает рабочую копию на другую ветку на месте | `branch` | write | `agent`, `debug` |
+| `svn_merge` | Сливает другую ветку в рабочую копию | `source`, `revision` | write | `agent`, `debug` |
+| `svn_checkout` | Делает checkout ветки в отдельную папку | `branch`, `destination`, `revision` | write | `agent`, `debug` |
 
 ## Взаимодействие, скилы и субагенты
 
