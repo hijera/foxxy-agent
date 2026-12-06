@@ -24,12 +24,12 @@ Images, videos and links to files of the repository point at GitHub at the relea
 
 ## Languages
 
-The documentation is written in English and translated into Russian: every page under `docs/` has its translation under `docs/ru/`, at the same path, and the binary carries both. There is no language switch in the reader. Every surface shows the language it already knows you use:
+The documentation is written in English and translated into Russian: every page the map carries under `docs/` has its translation under `docs/ru/`, at the same path, and the binary carries both. The design records of `docs/plans/`, the assets and the pages the map keeps at the root of the repository stay English; a Russian page embeds the same screenshots. There is no language switch in the reader. Every surface shows the language it already knows you use:
 
 | Surface | The language it shows |
 | --- | --- |
 | Web UI (and the Telegram Mini App) | the language of the interface, **Settings → Appearance** or the browser's |
-| Telegram and other messengers | the language the person's Telegram client reports (`language_code`), else the language they write in |
+| Telegram and other messengers | Telegram: the language the person's client reports (`language_code`), else the language they write in; other messengers, Pachca among them: the language they write in |
 | Console, `foxxycode docs` | `FOXXYCODE_LANG`, else the terminal's locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`; `foxxycode docs --lang ru` for one command |
 | The agent's tools | the `lang` the call names, else the language of the turn: the surface's, else the language the person wrote the prompt in |
 | `@foxxycode:` in a prompt | the language of the surface the turn came from, else the language you wrote the prompt in |

@@ -628,7 +628,11 @@ The settings commands `/agent`, `/plan`, `/ask` and `/debug` take `--once` or `-
 
 A messenger has its own dialect and its own shape of screen. FoxxyCode says both in
 two places that belong to the gateway, and neither of them touches the
-conversation the session keeps.
+conversation the session keeps. The Telegram bot also picks the documentation
+language of a turn from the `language_code` the person's client reports, else
+from the language they write the message in, so the documentation the turn's
+`@foxxycode:` mentions attach and the agent reads comes in that language when
+FoxxyCode has it ([Built-in documentation](../features/built-in-docs.md#languages)).
 
 ### The model is told, for that turn
 

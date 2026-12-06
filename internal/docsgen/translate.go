@@ -528,14 +528,9 @@ func lintTranslation(rel, lang, text string) []Problem {
 	text = generatedBlockRE.ReplaceAllStringFunc(text, func(block string) string {
 		return strings.Repeat("\n", strings.Count(block, "\n"))
 	})
-	fence := false
+	var f docs.Fence
 	for i, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fence = !fence
-			continue
-		}
-		if fence {
+		if f.Step(line) {
 			continue
 		}
 		if hrRE.MatchString(line) {

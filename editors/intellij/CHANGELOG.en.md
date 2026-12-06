@@ -9,7 +9,9 @@
 
 ## Unreleased — 2026-12-06
 
-**Links and mentions in the Russian help.** A link someone sent opens the corresponding section of the Russian help. `/docs` also accepts exact English titles in the Russian interface, and mention highlighting follows the interface language.
+**The help in Russian, on every surface.** FoxxyCode's built-in documentation now has a Russian translation: the web UI, the console, `/docs` and the agent's tools read it. A link someone sent opens the matching section of the Russian help, `/docs` also accepts exact English titles in the Russian interface, and mention highlighting follows the interface language.
+
+**The documentation reader's header lines up with the page.** The search box and the close button sit the same distance from the edge as the page text; the scrollbar no longer pushes them farther in on its side.
 
 ## 0.3.66 — 2026-12-04
 

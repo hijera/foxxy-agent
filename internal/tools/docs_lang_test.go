@@ -54,7 +54,7 @@ func TestDocsToolsFollowTheLanguage(t *testing.T) {
 	for _, want := range []string{
 		"] Упоминания > Что получает модель\n",
 		"reference: features/mentions#what-the-model-receives,",
-		"public address: https://github.com/hijera/foxxy-agent/blob/main/docs/ru/features/mentions.md#" + url.PathEscape("что-получает-модель"),
+		"public address: https://hijera.github.io/foxxy-agent/ru/features/mentions.md#" + url.PathEscape("что-получает-модель"),
 		"\n## Что получает модель\n",
 	} {
 		if !strings.Contains(ru, want) {

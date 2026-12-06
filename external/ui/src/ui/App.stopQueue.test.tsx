@@ -595,6 +595,17 @@ test("an active session outside the History page gets Stop and queues text, not 
   await waitFor(() =>
     expect(backend.count(`/foxxycode/sessions/${A}/queue`, "POST")).toBe(1),
   );
+  // The queue body is the message as it was written: its text, the mode it
+  // was queued with, its files and the locale of the interface it came from.
+  const queued = backend.requests.find(
+    (r) => r.path === `/foxxycode/sessions/${A}/queue` && r.method === "POST",
+  );
+  expect(JSON.parse(String(queued!.init.body))).toEqual({
+    text: "Follow up A",
+    mode: "steer",
+    inline_files: [],
+    lang: "en",
+  });
   expect(backend.posts).toHaveLength(0);
   expect(await screen.findByTestId("composer-queue")).toHaveTextContent(
     "Follow up A",

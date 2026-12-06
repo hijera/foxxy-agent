@@ -1846,7 +1846,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// A deferred prompt carries a language of its own, and it lasts that
 		// run only: the turn's own language comes back for whatever the queue
 		// delivers next, since a steer batch answers the turn it was written
-		// for. Mentions of the deferred prompt resolve in its language.
+		// for. The swap is the run's tool language; the mentions below resolve
+		// each message under its own.
 		previousLang := ""
 		if afterTurn {
 			previousLang = state.GetTurnLang()
@@ -1857,7 +1858,19 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			queuedGoalCmd = goalCommandOf(prompt)
 			queuedGoalCmd.queueMessageID = queued[0].ID
 		}
-		prompt = state.ResolveQueuedMentions(prompt)
+		// Each message's references resolve under the language that message
+		// carries, not under the answering run's, so a steer follow-up
+		// attaches the same documentation however it was picked up. The batch
+		// stays one prompt - the texts joined above - with the attachments
+		// each message brings, in its order, after it (mentions.go).
+		var queuedAttachments []acp.ContentBlock
+		for _, q := range queued {
+			one := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: q.Text}}
+			// The first block is the message's own text; what follows it are
+			// the attachments its references resolved to.
+			queuedAttachments = append(queuedAttachments, state.ResolveQueuedMentionsInLang(q.Lang, one)[1:]...)
+		}
+		prompt = append(prompt, queuedAttachments...)
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}

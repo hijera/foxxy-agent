@@ -120,6 +120,11 @@ export function DocsView(props: {
     }
   }, [slug, contents, onOpen]);
 
+  // What the page on screen was read as. A failed read may not leave a page
+  // from another slug or another language standing beside its error as if it
+  // were the answer.
+  const pageFetchedFor = useRef<{ slug: string; locale: string } | null>(null);
+
   useEffect(() => {
     if (!slug) {
       return undefined;
@@ -128,10 +133,16 @@ export function DocsView(props: {
     void fetchDocsPage(slug, locale, ac.signal)
       .then((res) => {
         if (res.ok) {
+          pageFetchedFor.current = { slug, locale };
           setPage(res.data);
           setError("");
         } else {
           setError(res.message);
+          const held = pageFetchedFor.current;
+          if (!held || held.slug !== slug || held.locale !== locale) {
+            pageFetchedFor.current = null;
+            setPage(null);
+          }
         }
       })
       .catch(() => {});

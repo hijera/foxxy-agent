@@ -503,7 +503,10 @@ func docCandidates(q string, limit int, lang string) MentionSearchResult {
 	// The pages of lang do not answer a query written in another language: the
 	// search then looks where the words are, the way executeDocsSearch falls
 	// back, so the picker offers the page the draft would attach when sent.
-	if len(res.Items) == 0 && docs.LangOfText(q) != docs.English {
+	// The fallback runs whenever the query's words name the other library -
+	// an English query on a Russian surface just as a Russian one on an
+	// English surface.
+	if len(res.Items) == 0 {
 		if other := docs.LangOfText(q); other != lang {
 			if lib, err := docs.For(other); err == nil {
 				if found := docLibraryCandidates(lib, q, limit); len(found.Items) > 0 {

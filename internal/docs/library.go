@@ -11,7 +11,6 @@ package docs
 import (
 	"fmt"
 	"io/fs"
-	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -280,15 +279,6 @@ func (p *Page) SourceTitle() string { return p.sourceTitle }
 
 // SiteURL is the public address of a page in the language of its text.
 func (p *Page) SiteURL() string { return siteBase(p.Lang) + p.Slug + ".md" }
-
-// SectionURL points to the rendered Markdown, using the heading in that page's language.
-func (p *Page) SectionURL(version string, heading Heading) string {
-	file := p.Slug + ".md"
-	if p.Lang != English {
-		file = p.Lang + "/" + file
-	}
-	return githubBlob + releaseRef(version) + "/docs/" + file + "#" + url.PathEscape(heading.Local)
-}
 
 // Ref is how a surface names a page and, optionally, one of its sections:
 // features/mentions or features/mentions#what-the-model-receives.

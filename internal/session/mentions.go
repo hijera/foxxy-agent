@@ -207,6 +207,19 @@ func ResolveMentionsInDir(cwd string, blocks []acp.ContentBlock) []acp.ContentBl
 	return r.resolve(blocks)
 }
 
+// ResolveQueuedMentionsInLang resolves the "@" references of one queued
+// message under the language that message carries - its surface's locale when
+// the documentation is written in it, else the language of its own words - so
+// the same follow-up attaches the same documentation whether the turn boundary
+// or the mid-run read picks it up. The answering run's tool language is left
+// as it is: the swap the resolver reads is put back before this returns.
+func (s *State) ResolveQueuedMentionsInLang(msgLang string, blocks []acp.ContentBlock) []acp.ContentBlock {
+	previous := s.GetTurnLang()
+	s.SetTurnLang(turnDocumentationLang(msgLang, blocks))
+	defer s.SetTurnLang(previous)
+	return s.ResolveQueuedMentions(blocks)
+}
+
 func (r *mentionResolver) resolve(blocks []acp.ContentBlock) []acp.ContentBlock {
 	r.seen = map[string]bool{}
 	for _, b := range blocks {
@@ -220,8 +233,12 @@ func (r *mentionResolver) resolve(blocks []acp.ContentBlock) []acp.ContentBlock 
 		if b.Type != acp.ContentTypeText {
 			continue
 		}
+		// The block's language is read once per block and handed to every
+		// token of it: docLang parses the text, and one draft can name the
+		// documentation more than once.
+		lang := r.docLang(b.Text)
 		for _, tok := range mention.Parse(b.Text) {
-			if res, _, ok := r.resolveToken(b.Text, tok); ok {
+			if res, _, ok := r.resolveToken(b.Text, tok, lang); ok {
 				out = append(out, acp.ContentBlock{Type: acp.ContentTypeResource, Resource: res})
 			}
 		}
@@ -256,9 +273,10 @@ func (r *mentionResolver) claim(key string) bool {
 	return true
 }
 
-// resolveToken reads one token. reading is the index of the path reading
-// that won, -1 for a meta reference or a web page.
-func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp.Resource, reading int, ok bool) {
+// resolveToken reads one token, the language of its block (docLang) already
+// known. reading is the index of the path reading that won, -1 for a meta
+// reference or a web page.
+func (r *mentionResolver) resolveToken(text string, tok mention.Token, lang string) (res *acp.Resource, reading int, ok bool) {
 	typed := text[tok.Start+1 : tok.End]
 	// The IDE terminal reference is expanded by the agent from editor state.
 	if typed == "terminal" || strings.HasPrefix(typed, "terminal:") {
@@ -279,7 +297,7 @@ func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp
 		res, ok = r.resolveAgent(tok.Ref, typed)
 		return res, -1, ok
 	case mention.SchemeFoxxyCode:
-		res, ok = r.resolveDoc(tok.Ref, typed, r.docLang(text))
+		res, ok = r.resolveDoc(tok.Ref, typed, lang)
 		return res, -1, ok
 	}
 	for i, rd := range tok.Readings {
@@ -851,9 +869,10 @@ func RuleAttachmentPath(cwd, home string, rule *rules.Rule) string {
 	return "rule:" + rule.CanonicalName()
 }
 
-// docLang is the language a documentation page mentioned in text is read in:
-// the surface's, else the language of the prompt's own words, the mentions
-// left out (a Cyrillic letter in them means Russian).
+// docLang is the language the documentation pages a text block mentions are
+// read in: the surface's, else the language of the block's own words, the
+// mentions left out (a Cyrillic letter in them means Russian). It parses the
+// text, so callers read it once per block and pass it to every token of it.
 func (r *mentionResolver) docLang(text string) string {
 	if r.lang != "" {
 		return docs.Lang(r.lang)

@@ -378,9 +378,33 @@ func TestStemRussian(t *testing.T) {
 		"поиск":        "поиск",
 		"поиска":       "поиск",
 		"ход":          "ход",
+		// The derivational -ость is removed only from R2: it stays on
+		// скорость and goes on возможность.
+		"скорость":    "скорост",
+		"возможность": "возможн",
 	} {
 		if got := stemRussian(in); got != want {
 			t.Errorf("stemRussian(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// ruRegions starts RV after the first vowel and R2 after the first
+// non-vowel that follows a vowel, twice; a region that does not exist starts
+// at the end of the word.
+func TestRuRegions(t *testing.T) {
+	for _, tc := range []struct {
+		word   string
+		pV, p2 int
+	}{
+		{"ббб", 3, 3},
+		{"мама", 2, 4},
+		{"скорость", 3, 6},
+		{"возможность", 2, 6},
+	} {
+		pV, p2 := ruRegions([]rune(tc.word))
+		if pV != tc.pV || p2 != tc.p2 {
+			t.Errorf("ruRegions(%q) = %d, %d, want %d, %d", tc.word, pV, p2, tc.pV, tc.p2)
 		}
 	}
 }

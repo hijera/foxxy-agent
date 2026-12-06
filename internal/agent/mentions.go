@@ -95,11 +95,12 @@ func (a *Agent) homeDir() string {
 
 // resolveQueuedMessage turns a follow-up read from the queue into the content
 // of its user message: its "@" references resolved the way the manager
-// resolves a prompt's, and the rules its mentioned paths activate attached.
-func (a *Agent) resolveQueuedMessage(text string) string {
+// resolves a prompt's, under the language the message itself carries, and the
+// rules its mentioned paths activate attached.
+func (a *Agent) resolveQueuedMessage(text, msgLang string) string {
 	blocks := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}
 	if st := sessionStatePtr(a.state); st != nil {
-		blocks = st.ResolveQueuedMentions(blocks)
+		blocks = st.ResolveQueuedMentionsInLang(msgLang, blocks)
 	}
 	blocks = append(blocks, invokedSkillBlocks(text, a.state.GetSkills(), a.managedSkillsDir())...)
 	blocks = a.attachActivatedRules(blocks)

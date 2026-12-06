@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/docs"
@@ -89,9 +90,11 @@ func formatDocsReading(version string, r docs.Reading) string {
 	}
 	ref := docs.Ref(r.Page.Slug, anchor)
 	fmt.Fprintf(&b, "[FoxxyCode %s documentation] %s\n", version, title)
+	// One address family: the public Pages URL of the page, with the heading's
+	// own-language fragment when the reading is a section.
 	publicURL := r.Page.SiteURL()
 	if r.Heading != nil {
-		publicURL = r.Page.SectionURL(version, *r.Heading)
+		publicURL += "#" + url.PathEscape(r.Heading.Local)
 	}
 	fmt.Fprintf(&b, "reference: %s, lines %d-%d of %d; public address: %s\n\n", ref, r.From, r.To, r.Total, publicURL)
 	b.WriteString(r.Text)

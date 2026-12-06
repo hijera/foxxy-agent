@@ -149,7 +149,9 @@ the console alike `[rev]`.
 - **Precedence** `[rev]`, the same for a `@foxxycode:` mention in a prompt and for both agent tools:
   an explicit `lang` argument of the tool, then the turn language, then the script of the text the
   person wrote (a query, or the prompt without its mentions; Cyrillic means Russian), then English.
-  The tool descriptions say so.
+  The tool descriptions say so. Correction note: a search that names no `lang` and finds nothing in
+  the chosen language retries in the language of the query (`docs/features/built-in-docs.md`,
+  `internal/tools/docs_search.go`), which this bullet does not record.
 
 ### 2.7 The site (`foxxycode-project.github.io`)
 

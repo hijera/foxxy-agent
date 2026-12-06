@@ -352,6 +352,46 @@ describe("DocsView", () => {
     }
   });
 
+  it("drops the page of another language when the read in the new one fails", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.startsWith("/foxxycode/docs/page")) {
+        // The English page arrived; the read in Russian fails.
+        if (url.includes("lang=ru")) {
+          return json({ error: { message: "no documentation page" } }, 404);
+        }
+        return json(mentionsPage);
+      }
+      return json(contents);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    setLocale("en");
+    try {
+      render(
+        <I18nProvider>
+          <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await screen.findByText("Intro text.");
+      act(() => {
+        setLocale("ru");
+      });
+      expect((await screen.findByTestId("docs-error")).textContent).toContain(
+        "no documentation page",
+      );
+      // The old-language article is not authoritative content beside the
+      // error: with the re-read failed, the reader gets the error alone.
+      expect(screen.queryByText("Intro text.")).toBeNull();
+    } finally {
+      setLocale("en");
+    }
+  });
+
   it("lists a hit whose section has no text of its own", async () => {
     vi.stubGlobal(
       "fetch",

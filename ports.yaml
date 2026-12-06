@@ -15200,8 +15200,9 @@ ports:
 - upstream_sha: 1a8bdfad9da1a20bb252638e00d696bf1708abd1
   status: skipped
   fork_commits: []
-  reason: 'Carried the Go toolchain link fix into the FoxxyCode build; the
-    current module/toolchain state is preserved.'
+  reason: 'Reviewed the Go toolchain link fix; the FoxxyCode toolchain is
+    already newer than the version upstream names, so nothing needed
+    carrying.'
   remaining: []
 - upstream_sha: f4a9da2624decd6f6391862ad226e74478968ec1
   status: skipped

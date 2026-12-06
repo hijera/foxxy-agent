@@ -89,9 +89,12 @@ func (m *Manager) CheckMentions(ctx context.Context, req MentionCheck) []Checked
 		r.live = m.getSession
 	}
 	out := make([]CheckedMention, 0, len(toks))
+	// The draft's language is read once for the whole check, not once per
+	// documentation mention in it (docLang parses the text).
+	blockLang := r.docLang(text)
 	for _, tok := range toks {
 		c := CheckedMention{Token: text[tok.Start:tok.End]}
-		if res, reading, ok := r.resolveToken(text, tok); ok && res != nil {
+		if res, reading, ok := r.resolveToken(text, tok, blockLang); ok && res != nil {
 			end := tok.End
 			if reading >= 0 && reading < len(tok.Readings) {
 				end = tok.Readings[reading].End

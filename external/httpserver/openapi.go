@@ -1015,7 +1015,7 @@ func openAPISpec() map[string]interface{} {
 						map[string]interface{}{
 							"name": "lang", "in": "query", "required": false,
 							"schema":      map[string]string{"type": "string", "example": "ru"},
-							"description": "The language of the surface: **`foxxycode:`** pages and sections are named in it (**`detail`**), the inserted address is the same in every language. Omitted, the language of **`q`** (Cyrillic means Russian).",
+							"description": "The language of the surface: **`foxxycode:`** pages and sections are named in it (**`detail`**), the inserted address is the same in every language. Omitted, or a language the documentation is not written in, the language of **`q`** (Cyrillic means Russian); where **`q`** finds nothing in that language, the other one is searched too.",
 						},
 					},
 					"responses": map[string]interface{}{
@@ -1656,7 +1656,7 @@ func openAPISpec() map[string]interface{} {
 									"type": "object",
 									"properties": map[string]interface{}{
 										"text":         map[string]interface{}{"type": "string", "description": "What the operator wrote. May be empty when inline_files is non-empty."},
-										"lang":         map[string]string{"type": "string", "description": "Optional documentation locale for a deferred prompt. Otherwise inferred from its text."},
+										"lang":         map[string]string{"type": "string", "description": "Documentation locale of the message: the documentation its mentions attach is read in it, whatever the mode. A deferred prompt's run reads the documentation its tools find in the same language; a steer message keeps the answering turn's own. Omitted, or a language the documentation is not written in, is inferred from the message's text."},
 										"mode":         map[string]interface{}{"type": "string", "enum": []interface{}{"steer", "after_turn"}, "description": "When the message is read: **steer** (default) at the next step of the running turn, **after_turn** as a prompt of its own after the answer."},
 										"inline_files": map[string]interface{}{"type": "array", "description": "Files sent with the message, each a base64 **data:&lt;media type&gt;;base64,...** URI - an image or a document.", "items": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"name": map[string]string{"type": "string"}, "data_url": map[string]string{"type": "string"}}}},
 									},

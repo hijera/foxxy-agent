@@ -108,14 +108,9 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		return p
 	}
 	lines := strings.Split(text, "\n")
-	fence := false
+	var f docs.Fence
 	for i, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fence = !fence
-			continue
-		}
-		if fence || (!strings.Contains(line, "](") && !strings.Contains(line, `="`) && !strings.HasPrefix(line, "[")) {
+		if f.Step(line) || (!strings.Contains(line, "](") && !strings.Contains(line, `="`) && !strings.HasPrefix(line, "[")) {
 			continue
 		}
 		lines[i] = replaceTargets(line, target)
@@ -154,8 +149,24 @@ func replaceTargets(line string, fn func(string) string) string {
 	if len(edits) == 0 {
 		return line
 	}
-	sort.Slice(edits, func(a, b int) bool { return edits[a].start > edits[b].start })
+	// A descending splice is sound only for disjoint spans: drop an edit that
+	// overlaps one already collected, keeping the first of a nested pair (the
+	// inner link of a reference-definition target, say).
+	kept := edits[:0]
 	for _, e := range edits {
+		overlap := false
+		for _, k := range kept {
+			if e.start < k.end && k.start < e.end {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			kept = append(kept, e)
+		}
+	}
+	sort.Slice(kept, func(a, b int) bool { return kept[a].start > kept[b].start })
+	for _, e := range kept {
 		line = line[:e.start] + fn(line[e.start:e.end]) + line[e.end:]
 	}
 	return line

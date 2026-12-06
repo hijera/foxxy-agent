@@ -47,33 +47,69 @@ func Anchor(heading string) string {
 	return b.String()
 }
 
-// fence tracks fenced code blocks line by line. A fence opens at a line
-// that starts (indentation aside) with three backticks or tildes, an info
-// string allowed, and closes at the next line that holds nothing but such a
-// run; three backticks in running prose are not a fence.
-type fence struct{ open bool }
+// Fence tracks fenced code blocks line by line. A fence opens at a line that
+// starts (indentation aside) with three or more backticks or tildes, an info
+// string allowed, and closes at the next line that is nothing but a run of the
+// same character at least as long - CommonMark, so a four-backtick fence holds
+// a three-backtick line. Three backticks in running prose are not a fence.
+type Fence struct {
+	open   bool
+	marker byte
+	length int
+}
 
-// step reports whether the line is code or a fence marker, which no reader
+// Step reports whether the line is code or a fence marker, which no reader
 // of prose should look into, and advances the state.
-func (f *fence) step(line string) bool {
+func (f *Fence) Step(line string) bool {
 	t := strings.TrimRight(strings.TrimLeft(line, " \t"), " \t\r")
-	marker := isFenceMarker(t)
-	switch {
-	case f.open:
-		if marker && strings.Trim(t, "`~") == "" {
+	if f.open {
+		if closesFence(t, f.marker, f.length) {
 			f.open = false
 		}
 		return true
-	case marker:
+	}
+	if marker, length, ok := openFence(t); ok {
 		f.open = true
+		f.marker = marker
+		f.length = length
 		return true
 	}
 	return false
 }
 
+// openFence reports the marker character and length of a line that opens a
+// fence, and whether it does.
+func openFence(line string) (marker byte, length int, ok bool) {
+	switch {
+	case strings.HasPrefix(line, "```"):
+		marker = '`'
+	case strings.HasPrefix(line, "~~~"):
+		marker = '~'
+	default:
+		return 0, 0, false
+	}
+	length = 0
+	for length < len(line) && line[length] == marker {
+		length++
+	}
+	return marker, length, true
+}
+
+// closesFence reports whether a line ends the block a fence of that character
+// and length opened: the same character, at least as many of it, and nothing
+// else on the line.
+func closesFence(line string, marker byte, length int) bool {
+	n := 0
+	for n < len(line) && line[n] == marker {
+		n++
+	}
+	return n >= length && n == len(line)
+}
+
 func isFenceMarker(line string) bool {
 	t := strings.TrimLeft(line, " \t")
-	return strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+	_, _, ok := openFence(strings.TrimRight(t, " \t\r"))
+	return ok
 }
 
 // HeadingAnchors returns the anchor of every heading of a Markdown text, in
@@ -95,9 +131,9 @@ func ParseHeadings(markdown string) []Heading {
 func parseHeadings(lines []string) []Heading {
 	var out []Heading
 	seen := map[string]int{}
-	var f fence
+	var f Fence
 	for i, line := range lines {
-		if f.step(line) || !strings.HasPrefix(line, "#") {
+		if f.Step(line) || !strings.HasPrefix(line, "#") {
 			continue
 		}
 		level := len(line) - len(strings.TrimLeft(line, "#"))
@@ -291,8 +327,24 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 			edits = append(edits, edit{m[4], m[5], line[m[2]:m[3]] == "src"})
 		}
 	}
-	sort.Slice(edits, func(a, b int) bool { return edits[a].start > edits[b].start })
+	// A descending splice is sound only for disjoint spans: drop an edit that
+	// overlaps one already collected, keeping the first of a nested pair (the
+	// inner link of a reference-definition target, say).
+	kept := edits[:0]
 	for _, e := range edits {
+		overlap := false
+		for _, k := range kept {
+			if e.start < k.end && k.start < e.end {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			kept = append(kept, e)
+		}
+	}
+	sort.Slice(kept, func(a, b int) bool { return kept[a].start > kept[b].start })
+	for _, e := range kept {
 		line = line[:e.start] + rewriteTarget(line[e.start:e.end], file, slug, ref, e.image, shared) + line[e.end:]
 	}
 	return line
@@ -339,9 +391,9 @@ type anchorFunc func(slug, frag string) string
 // built from. Absolute URLs and everything inside code are left alone.
 func rewriteLinks(md, file, slug, ref string, shared anchorFunc) string {
 	lines := strings.Split(md, "\n")
-	var f fence
+	var f Fence
 	for i, line := range lines {
-		if f.step(line) {
+		if f.Step(line) {
 			continue
 		}
 		if video, ok := attachmentVideo(lines, i, file, ref); ok {
@@ -412,7 +464,9 @@ func rewriteTarget(target, file, slug, ref string, image bool, shared anchorFunc
 	if image {
 		base = githubRaw
 	}
-	out := base + ref + "/" + repoPath
+	// The lookup needed the decoded name; the destination is written with it
+	// escaped again, since a raw space would end it in every Markdown parser.
+	out := base + ref + "/" + (&url.URL{Path: repoPath}).EscapedPath()
 	if frag != "" {
 		out += "#" + frag
 	}
@@ -451,9 +505,9 @@ func trimListMark(line string) string {
 // emphasis and link targets dropped, code kept, one space between words.
 func plainText(lines []string) string {
 	var b strings.Builder
-	var f fence
+	var f Fence
 	for _, line := range lines {
-		code := f.step(line)
+		code := f.Step(line)
 		if code && isFenceMarker(line) {
 			continue
 		}

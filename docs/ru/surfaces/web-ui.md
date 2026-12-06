@@ -2106,4 +2106,4 @@ Feature worktree показывают имя основного проекта �
 
 ![Настройки MCP для выбранной рабочей папки](../../assets/upstream-1.2.54/mcp-dark-1280.png)
 
-<!-- docsgen:source sha256=568bd184d759ed44 -->
+<!-- docsgen:source sha256=86dd3c52c0ba3f9a -->

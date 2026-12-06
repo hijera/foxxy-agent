@@ -66,10 +66,11 @@ func (s *docsToolsState) getsSection(heading, page string) error {
 	if err := s.failed(); err != nil {
 		return err
 	}
-	// The public address is the page's in its own language.
-	address := "public address: https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md#proxy"
+	// The public address is the page's own-language site URL with the
+	// heading's own-language fragment.
+	address := "public address: https://hijera.github.io/foxxy-agent/surfaces/gateway.md#proxy"
 	if docs.LangOfText(heading+page) == docs.Russian {
-		address = "public address: https://github.com/hijera/foxxy-agent/blob/main/docs/ru/surfaces/gateway.md#%D0%BF%D1%80%D0%BE%D0%BA%D1%81%D0%B8"
+		address = "public address: https://hijera.github.io/foxxy-agent/ru/surfaces/gateway.md#%D0%BF%D1%80%D0%BE%D0%BA%D1%81%D0%B8"
 	}
 	if !strings.Contains(s.out, address) {
 		return fmt.Errorf("the public address does not name the section:\n%.300s", s.out)

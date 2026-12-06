@@ -375,9 +375,12 @@ typing searches the sections, **enter** opens one at its section, **tab** moves
 between sections, **n** and **p** turn the pages, **escape** goes back.
 `/docs [words or page]` opens the same screen where the terminal keeps F1 for
 itself (GNOME Terminal does), on a search or straight on a page:
-`/docs features/mentions#completion`. The pages are in the terminal's language,
-`FOXXYCODE_LANG` or the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), and so is the
-documentation the console's turns attach and the agent reads.
+`/docs features/mentions#completion`. The terminal's language - `FOXXYCODE_LANG`
+or the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) - selects the F1 help and
+`foxxycode docs`. The console's turns carry it as their documentation language
+when it is one the documentation is written in, and the same language is what
+the turn attaches and the agent reads; a turn whose terminal names another
+language falls back to the language of the prompt.
 
 ![The console help on F1: the sections a search found](../assets/cli-tui/19-docs-search.png)
 
