@@ -135,11 +135,11 @@ Optional build args on the dev file:
 
 ```bash
 export FOXXYCODE_VERSION="$(git describe --tags --dirty 2>/dev/null || echo dev)"
-export FOXXYCODE_BUILD_TAGS="http,scheduler,ui,memory,gateway"
+export FOXXYCODE_BUILD_TAGS="http,scheduler,ui,memory,miniapps,gateway"
 docker compose -f docker-compose.dev.yml build foxxycode
 ```
 
-**`FOXXYCODE_BUILD_TAGS`** must stay comma-separated with **no spaces**, matching **`go build -tags=`**. The dev file defaults to **`http,scheduler,ui,memory,gateway,swarm`** so the built image can run the messenger gateway and the swarm relay; drop either to trim it. The [`Dockerfile`](../../Dockerfile) on its own builds the full set (see [What the image contains by default](#what-the-image-contains-by-default)) - add **`cli,browser`** to the dev image if you also want the console TUI and the browser tools.
+**`FOXXYCODE_BUILD_TAGS`** must stay comma-separated with **no spaces**, matching **`go build -tags=`**. The dev file defaults to **`http,scheduler,ui,memory,miniapps,gateway,swarm`** so the built image can run the messenger gateway and the swarm relay; drop either to trim it. The [`Dockerfile`](../../Dockerfile) on its own builds the full set (see [What the image contains by default](#what-the-image-contains-by-default)) - add **`cli,browser`** to the dev image if you also want the console TUI and the browser tools.
 
 ### Run another mode (messenger gateway)
 
@@ -155,7 +155,7 @@ docker compose -f docker-compose.dev.yml logs -f foxxycode   # expect: "telegram
 
 Notes:
 
-- The **published GHCR image carries every surface** (CI [`docker-build-push.yaml`](../../.github/workflows/docker-build-push.yaml) sets **`BUILD_TAGS=http,scheduler,ui,memory,cli,browser,gateway,swarm`**), so the default **`serve`** command runs whichever of them the mounted **`config.yaml`** enables, and **`FOXXYCODE_COMMAND=gateway`** works against it without a custom build.
+- The **published GHCR image carries every surface** (CI [`docker-build-push.yaml`](../../.github/workflows/docker-build-push.yaml) sets **`BUILD_TAGS=http,scheduler,ui,memory,miniapps,cli,browser,gateway,swarm`**), so the default **`serve`** command runs whichever of them the mounted **`config.yaml`** enables, and **`FOXXYCODE_COMMAND=gateway`** works against it without a custom build.
 - The bot token is read from **`TELEGRAM_BOT_TOKEN`** (passed through by both compose files) or **`$FOXXYCODE_HOME/.env`**; keep it out of git.
 - If your **`gateways.telegram.proxy`** points at a host-local proxy (e.g. **`socks5://127.0.0.1:7890`**), it is unreachable from inside the container - use **`host.docker.internal`** or add **`network_mode: host`** in a **`docker-compose.override.yml`**.
 - Gateway mode uses no inbound port (Telegram long-polling); the mapped **`12345`** is simply unused.
@@ -248,7 +248,7 @@ For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Dock
 
 ## What the image contains by default
 
-**`Dockerfile`** **`ARG BUILD_TAGS`** defaults to **`http,scheduler,ui,memory,gateway,cli,browser,swarm`** (comma-separated, same meaning as **`go build -tags=`**), the set the release binaries carry.
+**`Dockerfile`** **`ARG BUILD_TAGS`** defaults to **`http,scheduler,ui,memory,miniapps,gateway,cli,browser,swarm`** (comma-separated, same meaning as **`go build -tags=`**), the set the release binaries carry.
 
 - **`http`** - **`foxxycode serve`** and REST gateway (see **[docs/reference/http-api.md](../reference/http-api.md)**).
 - **`ui`** - embedded SPA on **`/`** (needs **`http`**).
@@ -258,6 +258,7 @@ For a local **`Dockerfile`** build, use **`docker-compose.dev.yml`** - see [Dock
 - **`browser`** - interactive browser tools (**[docs/features/browser-tool.md](../features/browser-tool.md)**), off until **`browser.enable`** is set. **The image ships no Chrome**, so enabling it in this container fails to launch one: derive an image that installs Chromium and point **`browser.executable_path`** at it, or run the tool outside Docker.
 - **`cli`** - the interactive console (**[docs/surfaces/console.md](../surfaces/console.md)**), for **`docker run -it ... foxxycode`**.
 - **`swarm`** - the relay that aggregates nodes (**[docs/operate/swarm.md](../operate/swarm.md)**), under **`swarm.enable`**.
+- **`miniapps`** - Mini Assistants: reviewed, versioned workflows and their HTTP/UI surface (see [Mini Assistants](../features/mini-apps.md)).
 
 To build an image **without** memory or the embedded UI, override **`BUILD_TAGS`** (for example **`http,scheduler,ui`** or **`http,scheduler`**) via **`docker compose` `args`** or **`docker build --build-arg`**.
 

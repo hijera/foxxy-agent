@@ -60,7 +60,7 @@ for the build and test contract.
 - **i18n engine:** **`external/ui/src/ui/i18n/`** — `translate(key, params)` / `t`, a locale store with `useSyncExternalStore` subscriptions, and **`I18nProvider`** + **`useT()`**. **`locales.ts`** is the single registry for supported locale ids, picker label keys, and dictionaries; **`main.tsx`** wraps the app and shared confirmation provider in **`I18nProvider`**. Dictionaries use dot-notation keys grouped by area. **`useT()` works without a provider** (falls back to `translate`), so components render in tests without wrapping; default-English values match the former hardcoded literals exactly so existing English-asserting tests keep passing.
 - **Dictionary contract:** every registered dictionary must contain the same keys and interpolation tokens as the default locale. Add or change the key in every dictionary in the same patch; `messagesParity.test.ts` validates the contract and prevents a newly registered locale from silently drifting.
 - **Counted copy:** anything that reads "N things" goes through `translatePlural` / `tp(key, count)`, not a `count === 1` ternary in the component. The dictionary stores one entry per CLDR category under `key.category` (`tasks.chip.running.one` / `.other` in English; `.one` / `.few` / `.many` / `.other` in Russian), the entry always receives `{count}`, and each locale supplies exactly the categories `Intl.PluralRules` says it can produce — the parity test derives the expected set from that, so Russian declensions cannot silently regress to a single form.
-- **Russian wording:** the adjective for agent is **агентный** (never агентский), an agent a session spawns is a **субагент** (never сабагент), and a git worktree stays **worktree** in the Russian interface (never рабочее дерево: the composer's chip, its tooltips and the documentation all say the English word). This product contract is repeated in the paired Russian wording rule ([Cursor](.cursor/rules/russian-wording.mdc), [Claude Code](.claude/rules/russian-wording.md)); **`ruWording.test.ts`** reads every value of the Russian dictionary against it, since the parity test compares keys only.
+- **Russian wording:** use **агентный** for agent/agentic concepts, **субагент** for an agent a session spawns, and keep **worktree** in English. The paired Russian wording rule ([Cursor](.cursor/rules/russian-wording.mdc), [Claude Code](.claude/rules/russian-wording.md)) and **`ruWording.test.ts`** enforce this product contract against every value in the Russian dictionary; the parity test compares keys only.
 - **Reactivity:** the controlled select value is driven by local `choice` state (cookie-derived), because picking **Auto** can resolve to the already-active locale (no locale-store notification); label translation re-renders via the locale store subscription.
 - **Coverage:** Appearance + Settings surfaces are translated (Settings shell, sections, MCP, Skills, CodexAuth, ModelField/Picker, Combobox), the schema-driven settings fields are translated as well (labels and descriptions of providers, models, agent, tools, subagents, hooks, memory, compaction, scheduler, logger, gateways, sessions, and the Prompts tab's parts, resolved by section id and field path in `settings/schemaI18n.ts`, falling back to the schema's own text), and the conversation surfaces are translated too: nav rail, hero title, composer (modes, model picker, attachments, slash/@ menus, environment and folder modals), message rendering (thinking, tool calls, compaction, copy controls), permission and question prompts, plan document card, the session goal's chip, popover and transcript rows, History sidebar, scheduler drawer and job editor, background tasks panel, the env health banner, and the swarm screen with its topology graph. Shared destructive confirmations for drafts, chats, and scheduler jobs are translated as well.
 
@@ -1202,6 +1202,35 @@ The UI should be implemented as small React components with folder-enforced hier
 ### Session overflow menu (`…`)
 
 Opens lightweight rename/delete UX (prompt-first until richer modals arrive).
+
+### Mini Assistants workspace
+
+The optional Mini Assistants workspace is an operational surface, not a marketing
+page. It is reachable at **`#/miniapps`** and **`#/miniapps/{id}`** only when the
+HTTP capability probe succeeds, and it never appears inside IDE embeds.
+
+Wide layouts use a dense catalog rail plus an unframed editor/runner region.
+Narrow layouts collapse to one primary region without nested cards or clipped
+toolbars. The catalog, scenario review, editor, verification report, release
+review, generated run form, confirmation prompt, progress, result, and run
+history all use existing typography, border, focus, and status tokens. Secret
+controls use password inputs and secret values never return to the screen in
+events or history.
+
+The author sees the exact draft revision throughout review. Save, patch accept,
+test, sanitize, and release visibly invalidate or advance revision-bound state;
+release is unavailable for dirty content. A released run always names and loads
+an immutable semantic version. Progress is driven by persisted async jobs, so
+reload and SSE reconnect converge through polling rather than optimistic local
+completion.
+
+File inputs use a chooser and a drop target, with an uploading indicator and
+removable filename rows. The form follows declared field order and groups; display metadata
+controls the heading, description and launch label. Generated file outputs use
+native audio/video controls, image previews and download actions. All media loads
+through authenticated fetches; blob URLs are released when the result unmounts.
+Run history reopens persisted results, and a reload restores the selected run.
+Machine job-event names are replaced by localized execution statuses.
 
 ### Swarm screen (`ui/swarm/SwarmView.tsx`)
 

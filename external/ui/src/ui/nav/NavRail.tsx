@@ -12,6 +12,7 @@ import {
   appNavHrefDocs,
   appNavHrefHistory,
   appNavHrefHome,
+  appNavHrefMiniApps,
   appNavHrefScheduler,
   appNavHrefSwarm,
   appNavHrefSettings,
@@ -91,6 +92,28 @@ function IconDocs(props: { className?: string }) {
       <circle cx="12" cy="12" r="9" />
       <path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6" />
       <path d="M12 17.2h.01" />
+    </svg>
+  );
+}
+
+function IconMiniApps(props: { className?: string }) {
+  return (
+    <svg
+      className={props.className}
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <rect x="14" y="14" width="6" height="6" rx="1" />
     </svg>
   );
 }
@@ -248,6 +271,10 @@ export function NavRail(props: {
   showHistory?: boolean;
   /** When false, hide Scheduler (binary built without scheduler HTTP routes). Default true for tests. */
   showScheduler?: boolean;
+  /** When false, hide Mini Assistants (binary built without miniapps HTTP routes). */
+  showMiniApps?: boolean;
+  onOpenMiniApps?: () => void;
+  miniAppsOpen?: boolean;
   onOpenScheduler: () => void;
   schedulerOpen: boolean;
   /** Currently active scheduler runs from the scheduler jobs aggregate. */
@@ -294,16 +321,20 @@ export function NavRail(props: {
 
   const showHistory = props.showHistory !== false;
   const showScheduler = props.showScheduler !== false;
+  const showMiniApps = props.showMiniApps === true;
+  const miniAppsOpen = props.miniAppsOpen === true;
   // A relay shows the fleet; an ordinary agent has none to show.
   const showSwarm = props.showSwarm === true;
   const historyActiveCount = Math.max(0, props.historyActiveCount ?? 0);
   const schedulerActiveCount = Math.max(0, props.schedulerActiveCount ?? 0);
-  const historyAriaLabel = historyActiveCount > 0
-    ? `${t("nav.history")}, ${tp("nav.activeSessions", historyActiveCount)}`
-    : t("nav.history");
-  const schedulerAriaLabel = schedulerActiveCount > 0
-    ? `${t("nav.schedulerAriaLabel")}, ${tp("nav.activeRuns", schedulerActiveCount)}`
-    : t("nav.schedulerAriaLabel");
+  const historyAriaLabel =
+    historyActiveCount > 0
+      ? `${t("nav.history")}, ${tp("nav.activeSessions", historyActiveCount)}`
+      : t("nav.history");
+  const schedulerAriaLabel =
+    schedulerActiveCount > 0
+      ? `${t("nav.schedulerAriaLabel")}, ${tp("nav.activeRuns", schedulerActiveCount)}`
+      : t("nav.schedulerAriaLabel");
   const pillWide = props.canWidenRail && props.railLabelsWide;
   const signedIn = auth.loginRequired && auth.authenticated;
   // Below 1200px the rail is a top bar; on a phone it folds what does not fit
@@ -340,10 +371,14 @@ export function NavRail(props: {
       }
       const pillStyle = getComputedStyle(pill);
       const inner =
-        pill.clientWidth - px(pillStyle.paddingLeft) - px(pillStyle.paddingRight);
+        pill.clientWidth -
+        px(pillStyle.paddingLeft) -
+        px(pillStyle.paddingRight);
       const available =
         inner - px(pillStyle.columnGap) - (brand ? brand.scrollWidth : 0);
-      setSlots(navSlots(available, slot, px(getComputedStyle(middle).columnGap)));
+      setSlots(
+        navSlots(available, slot, px(getComputedStyle(middle).columnGap)),
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -354,6 +389,7 @@ export function NavRail(props: {
   const present: NavItemId[] = [];
   if (showHistory) present.push("history");
   if (showScheduler) present.push("scheduler");
+  if (showMiniApps) present.push("miniapps");
   if (showSwarm) present.push("swarm");
   if (props.onOpenDocs) present.push("docs");
   present.push("settings");
@@ -363,6 +399,7 @@ export function NavRail(props: {
   const inBar = (id: NavItemId) => bar.includes(id);
   const moreActive = menu.some(
     (id) =>
+      (id === "miniapps" && miniAppsOpen) ||
       (id === "scheduler" && props.schedulerOpen) ||
       (id === "docs" && props.docsOpen === true) ||
       (id === "settings" && props.settingsOpen),
@@ -439,9 +476,7 @@ export function NavRail(props: {
                 className="rail-brand rail-brand-header"
                 aria-label={t("nav.homeAriaLabel")}
                 data-testid="nav-home"
-                onClick={(ev) =>
-                  sameTabInAppNavClick(ev, props.onNewChat)
-                }
+                onClick={(ev) => sameTabInAppNavClick(ev, props.onNewChat)}
               >
                 <IconPlus className="rail-brand-plus" />
               </a>
@@ -467,12 +502,12 @@ export function NavRail(props: {
                   className="rail-brand"
                   aria-label={t("nav.homeAriaLabel")}
                   data-testid="nav-home"
-                  onClick={(ev) =>
-                    sameTabInAppNavClick(ev, props.onNewChat)
-                  }
+                  onClick={(ev) => sameTabInAppNavClick(ev, props.onNewChat)}
                 >
                   <span className="rail-brand-text">
-                    <span className="rail-brand-title">{t("nav.brandTitle")}</span>
+                    <span className="rail-brand-title">
+                      {t("nav.brandTitle")}
+                    </span>
                     <span className="rail-brand-sub">{t("nav.brandSub")}</span>
                   </span>
                 </a>
@@ -489,9 +524,7 @@ export function NavRail(props: {
               className="rail-brand"
               aria-label={t("nav.homeAriaLabel")}
               data-testid="nav-home"
-              onClick={(ev) =>
-                sameTabInAppNavClick(ev, props.onNewChat)
-              }
+              onClick={(ev) => sameTabInAppNavClick(ev, props.onNewChat)}
             >
               <IconPlus className="rail-brand-plus" />
             </a>
@@ -503,16 +536,16 @@ export function NavRail(props: {
 
         <div ref={middleRef} className="rail-middle">
           {inBar("history") ? (
-            <div className={`rail-tip-host${props.historyOpen ? " rail-tip-host--active" : ""}`}>
+            <div
+              className={`rail-tip-host${props.historyOpen ? " rail-tip-host--active" : ""}`}
+            >
               <a
                 href={appNavHrefHistory()}
                 className={`${navBtnCls} ${props.historyOpen ? "is-active" : ""}`}
                 aria-label={historyAriaLabel}
                 aria-pressed={props.historyOpen}
                 data-testid="nav-history"
-                onClick={(ev) =>
-                  sameTabInAppNavClick(ev, props.onOpenHistory)
-                }
+                onClick={(ev) => sameTabInAppNavClick(ev, props.onOpenHistory)}
               >
                 <IconBook className="rail-svg rail-nav-hit-svg" />
                 {historyActiveCount > 0 ? (
@@ -524,7 +557,9 @@ export function NavRail(props: {
                     {historyActiveCount}
                   </span>
                 ) : null}
-                {pillWide ? <span className="rail-nav-label">{t("nav.history")}</span> : null}
+                {pillWide ? (
+                  <span className="rail-nav-label">{t("nav.history")}</span>
+                ) : null}
               </a>
               {!pillWide && !props.historyOpen ? (
                 <span className="rail-tip" role="tooltip">
@@ -535,7 +570,9 @@ export function NavRail(props: {
           ) : null}
 
           {inBar("scheduler") ? (
-            <div className={`rail-tip-host${props.schedulerOpen ? " rail-tip-host--active" : ""}`}>
+            <div
+              className={`rail-tip-host${props.schedulerOpen ? " rail-tip-host--active" : ""}`}
+            >
               <a
                 href={appNavHrefScheduler()}
                 className={`${navBtnCls} ${props.schedulerOpen ? "is-active" : ""}`}
@@ -556,11 +593,43 @@ export function NavRail(props: {
                     {schedulerActiveCount}
                   </span>
                 ) : null}
-                {pillWide ? <span className="rail-nav-label">{t("nav.scheduler")}</span> : null}
+                {pillWide ? (
+                  <span className="rail-nav-label">{t("nav.scheduler")}</span>
+                ) : null}
               </a>
               {!pillWide && !props.schedulerOpen ? (
                 <span className="rail-tip" role="tooltip">
                   {t("nav.scheduler")}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {inBar("miniapps") ? (
+            <div
+              className={`rail-tip-host${miniAppsOpen ? " rail-tip-host--active" : ""}`}
+            >
+              <a
+                href={appNavHrefMiniApps()}
+                className={`${navBtnCls} ${miniAppsOpen ? "is-active" : ""}`}
+                aria-label={t("nav.miniappsAriaLabel")}
+                aria-pressed={miniAppsOpen}
+                data-testid="nav-miniapps"
+                onClick={(ev) =>
+                  sameTabInAppNavClick(
+                    ev,
+                    props.onOpenMiniApps ?? (() => undefined),
+                  )
+                }
+              >
+                <IconMiniApps className="rail-svg rail-nav-hit-svg" />
+                {pillWide ? (
+                  <span className="rail-nav-label">{t("nav.miniapps")}</span>
+                ) : null}
+              </a>
+              {!pillWide && !miniAppsOpen ? (
+                <span className="rail-tip" role="tooltip">
+                  {t("nav.miniapps")}
                 </span>
               ) : null}
             </div>
@@ -604,7 +673,9 @@ export function NavRail(props: {
                 aria-label={t("nav.docs")}
                 aria-pressed={props.docsOpen}
                 data-testid="nav-docs"
-                onClick={(ev) => sameTabInAppNavClick(ev, props.onOpenDocs ?? (() => {}))}
+                onClick={(ev) =>
+                  sameTabInAppNavClick(ev, props.onOpenDocs ?? (() => {}))
+                }
               >
                 <IconDocs className="rail-svg rail-nav-hit-svg" />
                 {pillWide ? (
@@ -627,9 +698,7 @@ export function NavRail(props: {
                 aria-label={t("nav.settings")}
                 aria-pressed={props.settingsOpen}
                 data-testid="nav-settings"
-                onClick={(ev) =>
-                  sameTabInAppNavClick(ev, props.onOpenSettings)
-                }
+                onClick={(ev) => sameTabInAppNavClick(ev, props.onOpenSettings)}
               >
                 <IconSettings className="rail-svg rail-nav-hit-svg" />
                 {pillWide ? (
@@ -691,8 +760,33 @@ export function NavRail(props: {
                 <IconMore className="rail-svg rail-nav-hit-svg" />
               </button>
               {moreOpen ? (
-                <div className="rail-more-menu" role="menu" aria-label={t("nav.more")}>
+                <div
+                  className="rail-more-menu"
+                  role="menu"
+                  aria-label={t("nav.more")}
+                >
                   {menu.map((id, i) => {
+                    if (id === "miniapps") {
+                      return (
+                        <a
+                          key="miniapps"
+                          role="menuitem"
+                          href={appNavHrefMiniApps()}
+                          className={`rail-more-item ${miniAppsOpen ? "is-active" : ""}`}
+                          data-testid="nav-more-miniapps"
+                          onClick={(ev) => {
+                            setMoreOpen(false);
+                            sameTabInAppNavClick(
+                              ev,
+                              props.onOpenMiniApps ?? (() => {}),
+                            );
+                          }}
+                        >
+                          <IconMiniApps className="rail-svg" />
+                          <span>{t("nav.miniapps")}</span>
+                        </a>
+                      );
+                    }
                     if (id === "docs") {
                       return (
                         <a
@@ -703,7 +797,10 @@ export function NavRail(props: {
                           data-testid="nav-more-docs"
                           onClick={(ev) => {
                             setMoreOpen(false);
-                            sameTabInAppNavClick(ev, props.onOpenDocs ?? (() => {}));
+                            sameTabInAppNavClick(
+                              ev,
+                              props.onOpenDocs ?? (() => {}),
+                            );
                           }}
                         >
                           <IconDocs className="rail-svg" />
@@ -760,7 +857,9 @@ export function NavRail(props: {
                     if (id === "signOut") {
                       return (
                         <Fragment key="signOut">
-                          {i > 0 ? <div role="separator" className="rail-more-sep" /> : null}
+                          {i > 0 ? (
+                            <div role="separator" className="rail-more-sep" />
+                          ) : null}
                           <button
                             type="button"
                             role="menuitem"
@@ -774,7 +873,9 @@ export function NavRail(props: {
                             <IconSignOut className="rail-svg" />
                             <span>
                               {auth.user
-                                ? t("auth.signOut.tooltipUser", { user: auth.user })
+                                ? t("auth.signOut.tooltipUser", {
+                                    user: auth.user,
+                                  })
                                 : t("auth.signOut.action")}
                             </span>
                           </button>

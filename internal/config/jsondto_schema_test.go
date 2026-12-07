@@ -65,7 +65,7 @@ func TestUISchemaRootPropertyOrder(t *testing.T) {
 	want := []interface{}{
 		"providers", "models",
 		"agent", "supervisor", "compaction", "memory", "autocomplete", "title",
-		"tools", "skills", "subagents", "hooks", "browser", "vcs",
+		"tools", "commands", "skills", "subagents", "hooks", "browser", "vcs",
 		"scheduler", "gateways",
 		"logger", "sessions", "prompts", "instructions", "ui", "debug",
 	}

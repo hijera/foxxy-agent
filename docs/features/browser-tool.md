@@ -65,6 +65,8 @@ ACP permission card; the read-only ones (`screenshot`, `read_page`, `page_log`,
 browser session per agent session (cookies/storage persist under
 `<sessionDir>/browser-profile/`). A screenshot is captured after each mutating
 action and shown to the model.
+Closing the browser first asks Chrome to finish writing its profile, then releases
+its processes with bounded cleanup. Repeated close requests share one shutdown.
 
 | Tool | Arguments | Purpose |
 |---|---|---|

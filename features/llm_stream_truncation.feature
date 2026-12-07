@@ -74,6 +74,13 @@ Feature: Truncated LLM streams surface as errors
     Then the call succeeds with the complete text "Hello from server"
     And the reported stop reason is "end_turn"
 
+  Scenario: Codex keepalive frames do not interrupt a response
+    Given a "codex" provider pointed at a stub server that sends keepalive frames before completing
+    When a streaming completion is requested
+    Then the call succeeds with the complete text "Hello from server"
+    And the reported stop reason is "end_turn"
+    And the stub server received 1 request
+
   Scenario: A Codex stream with keep-alive comments while the model is silent succeeds
     Given a "codex" provider pointed at a stub server that sends keep-alive comments while the model is silent
     When a streaming completion is requested

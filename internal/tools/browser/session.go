@@ -201,6 +201,7 @@ const netLogMax = 300
 // Browser wraps a live chromedp browser for a single session. It owns one or
 // more tabs; tool actions run against the current tab.
 type Browser struct {
+	closeOnce   sync.Once
 	allocCtx    context.Context
 	allocCancel context.CancelFunc
 	timeout     time.Duration
@@ -539,6 +540,10 @@ const browserExitGrace = 5 * time.Second
 // browsers that crash or stop responding. On Windows, wait for the captured
 // process handles before releasing the profile.
 func (b *Browser) close() {
+	b.closeOnce.Do(b.closeBrowser)
+}
+
+func (b *Browser) closeBrowser() {
 	// Captured first, while Chrome is still running: after it exits, which of the
 	// processes naming it as their parent are really its children can no longer
 	// be told apart from a stranger that was handed its pid.
