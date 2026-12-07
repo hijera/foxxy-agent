@@ -592,3 +592,27 @@ func TestRunnerBoundsAStepWithoutADeclaredTimeout(t *testing.T) {
 		t.Fatalf("stuck step = %#v, want a deadline failure", stuck)
 	}
 }
+
+func TestRunnerBranchDeadlineBoundsSelectedSteps(t *testing.T) {
+	app := runnerTestApp()
+	app.Workflow = []Step{{
+		ID: "choose", Kind: "branch", Title: "Choose", TimeoutSeconds: 1,
+		If:   &Condition{Op: "eq", Left: "left", Right: "left"},
+		Then: []Step{{ID: "child", Kind: "tool", Title: "Child", Tool: "fake", TimeoutSeconds: 10}},
+	}}
+	app.Success = SuccessSpec{Mode: "all", Checks: []SuccessCheck{{Kind: "step", Step: "choose", Status: string(RunSucceeded)}}}
+	app.Outputs = nil
+	tool := &runnerTestTool{fn: func(ctx context.Context, _ ToolRequest) (any, error) {
+		select {
+		case <-ctx.Done():
+			// A tool returning success after expiry still missed the deadline.
+			return "late", nil
+		case <-time.After(2 * time.Second):
+			return "unbounded", nil
+		}
+	}}
+	run, err := NewRunner(&runnerTestStore{}, Executors{Tool: tool}).RunPortable(context.Background(), app, map[string]any{"source": "x"}, nil)
+	if run.Status != RunFailed || err == nil || !strings.Contains(err.Error(), "step choose exceeded its 1s deadline") {
+		t.Fatalf("run = %+v, error = %v, want branch deadline failure", run, err)
+	}
+}

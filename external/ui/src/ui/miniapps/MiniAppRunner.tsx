@@ -48,6 +48,7 @@ export function MiniAppRunner(props: {
   released: boolean;
   onClose: () => void;
   onCompleted?: (run: MiniAppRun) => void;
+  onRepaired?: (app: MiniAppDocument) => void;
   initialRun?: MiniAppRun | undefined;
 }) {
   const { t } = useT();
@@ -100,6 +101,7 @@ export function MiniAppRunner(props: {
             );
           }
         }
+        if (cancelled) return;
         if (
           ["succeeded", "failed", "cancelled", "interrupted"].includes(
             result.data.status || "",
@@ -404,13 +406,24 @@ export function MiniAppRunner(props: {
                       setBusy(true);
                       void acceptRepairPatch(props.app.id, proposalId).then(
                         (result) => {
-                          if (result.ok)
+                          if (result.ok) {
+                            props.onRepaired?.(result.data);
+                            if (!props.released) {
+                              setValues(
+                                Object.fromEntries(
+                                  (result.data.inputs ?? []).map((input) => [
+                                    input.id,
+                                    initialValue(input),
+                                  ]),
+                                ),
+                              );
+                            }
                             setProposals((current) =>
                               current.filter(
                                 (_, itemIndex) => itemIndex !== index,
                               ),
                             );
-                          else setError(result.message);
+                          } else setError(result.message);
                           setBusy(false);
                         },
                       );

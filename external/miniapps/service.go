@@ -326,13 +326,7 @@ func (s *Service) runDistillationSynthesis(id string, ctx context.Context) {
 		s.failJob(id, err)
 		return
 	}
-	s.mu.Lock()
-	s.pending[id] = pending
-	s.mu.Unlock()
 	app, evidence, err := Distill(pending.Input)
-	if err == nil {
-		err = s.store.CreateDraft(app, &evidence)
-	}
 	if err != nil {
 		if ctx.Err() != nil {
 			s.finishContextJob(id, ctx.Err())
@@ -342,6 +336,19 @@ func (s *Service) runDistillationSynthesis(id string, ctx context.Context) {
 		return
 	}
 	s.updateJob(id, func(job *AsyncJob) {
+		// Hold the job transition lock across the durable write. A cancellation
+		// that wins the lock suppresses this callback, otherwise it sees the
+		// completed job and cannot orphan an already-created draft.
+		if ctx.Err() != nil {
+			job.Status, job.Phase, job.Progress = JobInterrupted, "interrupted", 100
+			job.Error = "job interrupted before creating the draft"
+			return
+		}
+		if err := s.store.CreateDraft(app, &evidence); err != nil {
+			job.Status, job.Phase, job.Progress = JobFailed, "failed", 100
+			job.Error = redactString(err.Error(), nil)
+			return
+		}
 		job.Status, job.Phase, job.Progress = JobSucceeded, "draft_ready", 100
 		job.AppID, job.Summary = app.ID, DistillationSummary(app)
 		job.Result = map[string]any{"app_id": app.ID, "revision": app.Revision}

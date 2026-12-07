@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/llm"
@@ -183,6 +184,64 @@ func TestServiceGeneratesAProfileForAnUnmatchedCommand(t *testing.T) {
 	}
 	if app.Workflow[0].Tool != "cmd_magick_strip" {
 		t.Fatalf("workflow = %+v", app.Workflow)
+	}
+}
+
+type blockingCmdgenProvider struct {
+	cmdgenProvider
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingCmdgenProvider) Complete(ctx context.Context, messages []llm.Message, tools []llm.ToolDefinition) (*llm.Response, error) {
+	close(p.started)
+	<-p.release
+	return p.cmdgenProvider.Complete(ctx, messages, tools)
+}
+
+func TestServiceCancelledDistillationDoesNotCreateDraft(t *testing.T) {
+	provider := &blockingCmdgenProvider{
+		cmdgenProvider: cmdgenProvider{responses: []string{goodGeneratedEnvelope("allow")}},
+		started:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+	store := NewStore(t.TempDir())
+	service := NewService(store, NewRunner(store, Executors{Model: cmdgenExecutor(t, provider)}))
+	defer service.Close()
+	defer func() {
+		select {
+		case <-provider.release:
+		default:
+			close(provider.release)
+		}
+	}()
+	input := runCommandTraceInput("magick photo.jpg -strip clean.jpg")
+	job, err := service.StartDistillation(DistillInput{SessionID: input.SessionID, Messages: input.Messages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status == JobWaitingForScenario })
+	if _, err := service.ConfirmScenario(job.ID, TraceScenarioSelection{CandidateID: waiting.Candidates[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-provider.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model call did not start")
+	}
+	cancelled := make(chan error, 1)
+	go func() {
+		_, err := service.Cancel(job.ID)
+		cancelled <- err
+	}()
+	waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status == JobCancelled })
+	close(provider.release)
+	if err := <-cancelled; err != nil {
+		t.Fatal(err)
+	}
+	apps, err := store.List("", true)
+	if err != nil || len(apps) != 0 {
+		t.Fatalf("cancelled distillation created drafts: %+v, %v", apps, err)
 	}
 }
 

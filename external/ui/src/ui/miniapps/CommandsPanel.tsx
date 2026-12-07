@@ -42,9 +42,9 @@ export function CommandsPanel(props: { appId: string }) {
   const trust = async (row: MiniAppCommandStatus) => {
     setBusy(`trust:${row.name}`);
     setError(null);
-    const result = await trustMiniAppCommand(props.appId, row.name);
-    if (!cancelled.current && !result.ok) setError(result.message);
+    const result = await trustMiniAppCommand(props.appId, row.name, row.hash);
     await refresh();
+    if (!cancelled.current && !result.ok) setError(result.message);
     if (!cancelled.current) setBusy("");
   };
 
@@ -52,8 +52,14 @@ export function CommandsPanel(props: { appId: string }) {
     setBusy(`install:${row.name}`);
     setError(null);
     setInstallTail(null);
-    const started = await installMiniAppCommand(props.appId, row.name, manager);
+    const started = await installMiniAppCommand(
+      props.appId,
+      row.name,
+      row.hash,
+      manager,
+    );
     if (!started.ok) {
+      await refresh();
       if (!cancelled.current) {
         setError(started.message);
         setBusy("");

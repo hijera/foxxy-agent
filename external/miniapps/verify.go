@@ -245,6 +245,14 @@ func runResult(run Run) any {
 }
 
 func acceptedReplayResult(evidence SourceEvidence) (any, bool) {
+	// Older evidence stored the last response of the entire session, even
+	// when the operator had selected an earlier task. A recorded command
+	// result remains authoritative for scalar command verification.
+	if scenario := evidence.ConfirmedScenario; scenario != nil && evidence.Metrics["accepted_result_kind"] != "command_stdout" {
+		if outcome := strings.TrimSpace(scenario.AcceptedOutcome); outcome != "" {
+			return outcome, true
+		}
+	}
 	if evidence.AcceptedResult != nil {
 		return evidence.AcceptedResult, true
 	}
@@ -339,6 +347,24 @@ func ReplayInputs(app MiniApp, evidence SourceEvidence, explicit map[string]any)
 }
 
 func sourceActions(evidence SourceEvidence) []TraceAction {
+	actions := traceEvidenceActions(evidence)
+	if evidence.ConfirmedScenario == nil || len(evidence.ConfirmedScenario.ActionIndexes) == 0 {
+		return actions
+	}
+	// Keep the original trace ordinals intact: the selected indexes refer
+	// to the complete trace, including unsuccessful calls.
+	indexes := append([]int(nil), evidence.ConfirmedScenario.ActionIndexes...)
+	sort.Ints(indexes)
+	selected := make([]TraceAction, 0, len(indexes))
+	for _, index := range indexes {
+		if index >= 0 && index < len(actions) && !actions[index].Orphan {
+			selected = append(selected, actions[index])
+		}
+	}
+	return selected
+}
+
+func traceEvidenceActions(evidence SourceEvidence) []TraceAction {
 	if evidence.SanitizedTrace != nil {
 		return evidence.SanitizedTrace.Actions
 	}

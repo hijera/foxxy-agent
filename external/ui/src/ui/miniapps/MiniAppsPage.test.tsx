@@ -488,3 +488,116 @@ test("history opens and reruns the exact released version", async () => {
     ),
   );
 });
+
+test("switching apps clears source evidence and runs even when their requests fail", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/foxxycode/miniapps") return json({ items: [] });
+    const id = path.includes("/first/") ? "first" : "second";
+    if (path.endsWith("/draft"))
+      return json({ id, state: "draft", metadata: { name: id }, inputs: [] });
+    if (path.endsWith("/authoring/source"))
+      return id === "first" ? json({ note: "first evidence" }) : json({}, 500);
+    if (path.endsWith("/runs"))
+      return id === "first"
+        ? json({ items: [{ id: "run", app_id: id, status: "succeeded" }] })
+        : json({}, 500);
+    return json({});
+  });
+  const page = (selectedAppId: string) => (
+    <MiniAppsPage
+      selectedAppId={selectedAppId}
+      onNavigate={() => {}}
+      onClose={() => {}}
+    />
+  );
+  const view = render(page("first"));
+  await screen.findByText("Succeeded");
+  fireEvent.click(screen.getByTestId("miniapps-tab-evidence"));
+  expect(await screen.findByText(/first evidence/)).toBeInTheDocument();
+  view.rerender(page("second"));
+  await screen.findByRole("heading", { name: "second" });
+  fireEvent.click(screen.getByTestId("miniapps-tab-evidence"));
+  expect(screen.queryByText("Succeeded")).toBeNull();
+  expect(screen.queryByText(/first evidence/)).toBeNull();
+});
+
+test("restoring a released run reports failure to load its exact version", async () => {
+  rememberMiniAppRun("hello", "old-release-run");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/foxxycode/miniapps") return json({ items: [] });
+    if (path.endsWith("/draft"))
+      return json({
+        id: "hello",
+        state: "draft",
+        metadata: { name: "Current draft" },
+        inputs: [],
+      });
+    if (path.endsWith("/miniapp-runs/old-release-run"))
+      return json({
+        id: "old-release-run",
+        app_id: "hello",
+        version: "1.0.0",
+        status: "succeeded",
+      });
+    if (path.endsWith("/versions/1.0.0"))
+      return json({ message: "Version unavailable" }, 404);
+    return json({});
+  });
+  render(
+    <MiniAppsPage
+      selectedAppId="hello"
+      onNavigate={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Version unavailable")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Current draft" })).toBeVisible();
+  expect(screen.queryByText("Run again")).toBeNull();
+});
+
+test("accepting a repair from the runner refreshes the editor draft", async () => {
+  rememberMiniAppRun("hello", "test-run");
+  const document = {
+    id: "hello",
+    state: "draft",
+    revision: "r1",
+    metadata: { name: "Original draft" },
+    inputs: [],
+  };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/foxxycode/miniapps") return json({ items: [] });
+    if (path.endsWith("/draft")) return json(document);
+    if (path.endsWith("/miniapp-runs/test-run"))
+      return json({
+        id: "test-run",
+        app_id: "hello",
+        revision: "r1",
+        status: "failed",
+        proposals: [{ id: "patch", summary: "Rename the draft" }],
+      });
+    if (path.endsWith("/patches/patch/accept"))
+      return json({
+        ...document,
+        revision: "r2",
+        metadata: { name: "Repaired draft" },
+      });
+    if (path.endsWith("/events")) return json({}, 500);
+    return json({});
+  });
+  render(
+    <MiniAppsPage
+      selectedAppId="hello"
+      onNavigate={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Accept repair" }));
+  await screen.findByRole("heading", { name: "Repaired draft" });
+  fireEvent.click(screen.getByTestId("miniapps-run-close"));
+  expect(
+    screen.getByRole("heading", { name: "Repaired draft" }),
+  ).toBeInTheDocument();
+});

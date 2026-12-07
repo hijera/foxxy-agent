@@ -3,12 +3,48 @@
 package miniapps
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
+
+func TestDistillReplayUsesOnlyTheConfirmedScenario(t *testing.T) {
+	trace := NormalizedTrace{
+		Messages: []TraceMessage{
+			{Index: 0, Role: "user", Content: "Process the first document"},
+			{Index: 1, Role: "assistant", Content: "First document finished"},
+			{Index: 2, Role: "user", Content: "Process the second document"},
+			{Index: 3, Role: "assistant", Content: "Second document finished"},
+		},
+		Actions: []TraceAction{
+			{SourceMessageIndex: 0, Name: "write", Status: TraceActionSucceeded, Arguments: `{"path":"first.txt","content":"first"}`, Artifacts: []TraceArtifact{{Path: "first.txt", SizeBytes: 5}}},
+			{SourceMessageIndex: 2, Name: "write", Status: TraceActionSucceeded, Arguments: `{"path":"second.txt","content":"second"}`, Artifacts: []TraceArtifact{{Path: "second.txt", SizeBytes: 6}}},
+		},
+		ToolCallCount: 2, SuccessfulToolCallCount: 2, HasAssistantResult: true, LastAssistantResult: "Second document finished",
+	}
+	scenario, err := ConfirmScenario(GenerateScenarioCandidates(trace), TraceScenarioSelection{CandidateID: "scenario-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, evidence, err := Distill(DistillInput{SessionID: "two-tasks", Trace: &trace, Scenario: &scenario})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.AcceptedResult != "First document finished" {
+		t.Fatalf("recorded result = %v, want the selected scenario outcome", evidence.AcceptedResult)
+	}
+	// Older evidence records the last result of the entire session. Prefer
+	// its selected scenario when replaying it as well.
+	evidence.AcceptedResult = trace.LastAssistantResult
+	run := Run{Status: RunSucceeded, Outputs: map[string]any{"result": "First document finished"}, Artifacts: []RunArtifact{{Path: "first.txt", SizeBytes: 5}}}
+	report := VerifyReplay(context.Background(), app, evidence, run)
+	if !report.Passed || report.ArtifactsCompared != 1 {
+		t.Fatalf("replay compared unrelated session evidence: %+v", report)
+	}
+}
 
 func TestDistillRequiresScenarioConfirmation(t *testing.T) {
 	input := DistillInput{

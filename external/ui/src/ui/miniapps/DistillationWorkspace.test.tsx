@@ -66,7 +66,9 @@ test("cancelling scenario review leaves the waiting state", async () => {
   await waitFor(() => expect(cancelled).toBe(true));
   // A cancelled distillation is terminal: the localized final state replaces
   // the progress view instead of keeping it alive.
-  expect(await screen.findByText("Distillation cancelled.")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Distillation cancelled."),
+  ).toBeInTheDocument();
   expect(screen.queryByRole("radio")).toBeNull();
 });
 
@@ -101,7 +103,6 @@ test("a failed synthesis shows its error instead of reopening scenario review", 
   );
   expect(screen.queryByRole("radio")).toBeNull();
 });
-
 
 test("a terminal distillation stops polling and offers a way out", async () => {
   let jobFetches = 0;
@@ -163,7 +164,11 @@ test("starts the distillation once per session", async () => {
     if (path.endsWith("/miniapps/distill")) {
       starts += 1;
       return new Response(
-        JSON.stringify({ id: "distill-job", status: "failed", phase: "failed" }),
+        JSON.stringify({
+          id: "distill-job",
+          status: "failed",
+          phase: "failed",
+        }),
         { status: 202 },
       );
     }
@@ -173,23 +178,15 @@ test("starts the distillation once per session", async () => {
     );
   });
 
-  const view = render(
-    <DistillationWorkspace
-      sessionId="session-1"
-      onComplete={() => {}}
-      onCancel={() => {}}
-    />,
+  render(
+    <React.StrictMode>
+      <DistillationWorkspace
+        sessionId="session-1"
+        onComplete={() => {}}
+        onCancel={() => {}}
+      />
+    </React.StrictMode>,
   );
   await screen.findByRole("alert");
-  // StrictMode remounts effects in development; the POST is created once per
-  // session, not once per effect run.
-  view.rerender(
-    <DistillationWorkspace
-      sessionId="session-1"
-      onComplete={() => {}}
-      onCancel={() => {}}
-    />,
-  );
-  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(starts).toBe(1);
 });

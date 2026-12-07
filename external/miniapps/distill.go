@@ -51,7 +51,6 @@ func Distill(input DistillInput) (MiniApp, SourceEvidence, error) {
 	evidence := SourceEvidence{
 		SessionID:      input.SessionID,
 		SanitizedTrace: &trace,
-		AcceptedResult: trace.LastAssistantResult,
 		SourceFixture:  traceFixture(trace),
 		FixtureFiles:   fixtureFiles,
 		Metrics: map[string]any{
@@ -75,6 +74,7 @@ func Distill(input DistillInput) (MiniApp, SourceEvidence, error) {
 		return MiniApp{}, evidence, err
 	}
 	evidence.ConfirmedScenario = &scenario
+	evidence.AcceptedResult = scenario.AcceptedOutcome
 
 	specs := ClassifyTraceInputs(trace, scenario)
 	app, err := synthesizeMiniApp(input, trace, scenario, specs)

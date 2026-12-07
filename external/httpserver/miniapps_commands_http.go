@@ -126,7 +126,8 @@ func (s *Server) miniAppsCommandTrustPost(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		Approved bool `json:"approved"`
+		Approved     bool   `json:"approved"`
+		ExpectedHash string `json:"expected_hash"`
 	}
 	if err := decodeMiniAppsJSON(w, r, &body); err != nil {
 		return
@@ -135,15 +136,14 @@ func (s *Server) miniAppsCommandTrustPost(w http.ResponseWriter, r *http.Request
 		writeMiniAppsError(w, http.StatusBadRequest, "approval_required", "trust requires approved: true")
 		return
 	}
+	hash, ok := s.checkMiniAppsCommandHash(w, *profile, body.ExpectedHash)
+	if !ok {
+		return
+	}
 	resolved, err := cmdprofile.ResolveBinary(*profile, "")
 	if err != nil {
 		writeMiniAppsError(w, http.StatusConflict, "binary_missing",
 			"the command binary is not installed, so there is no path to bind the approval to")
-		return
-	}
-	hash, err := cmdprofile.CanonicalHash(*profile)
-	if err != nil {
-		s.writeMiniAppsServiceError(w, err)
 		return
 	}
 	if err := cmdprofile.NewTrustStore(s.miniAppsCommandsHome()).Record(hash, resolved); err != nil {
@@ -184,14 +184,18 @@ func (s *Server) miniAppsCommandInstallPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var body struct {
-		Manager  string `json:"manager"`
-		Approved bool   `json:"approved"`
+		Manager      string `json:"manager"`
+		Approved     bool   `json:"approved"`
+		ExpectedHash string `json:"expected_hash"`
 	}
 	if err := decodeMiniAppsJSON(w, r, &body); err != nil {
 		return
 	}
 	if !body.Approved {
 		writeMiniAppsError(w, http.StatusBadRequest, "approval_required", "installing software requires approved: true")
+		return
+	}
+	if _, ok := s.checkMiniAppsCommandHash(w, profile, body.ExpectedHash); !ok {
 		return
 	}
 	var selected *cmdprofile.Manager
@@ -213,6 +217,24 @@ func (s *Server) miniAppsCommandInstallPost(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeMiniAppsJSON(w, http.StatusAccepted, job)
+}
+
+// checkMiniAppsCommandHash binds explicit approval to the profile shown to the operator.
+func (s *Server) checkMiniAppsCommandHash(w http.ResponseWriter, profile cmdprofile.ProfileSpec, expected string) (string, bool) {
+	if strings.TrimSpace(expected) == "" {
+		writeMiniAppsError(w, http.StatusBadRequest, "profile_hash_required", "expected_hash is required")
+		return "", false
+	}
+	hash, err := cmdprofile.CanonicalHash(profile)
+	if err != nil {
+		s.writeMiniAppsServiceError(w, err)
+		return "", false
+	}
+	if hash != expected {
+		writeMiniAppsError(w, http.StatusConflict, "profile_changed", "the command profile changed; reload it and review the updated details")
+		return "", false
+	}
+	return hash, true
 }
 
 func findAppCommandProfile(app miniapps.MiniApp, name string) (cmdprofile.ProfileSpec, bool) {

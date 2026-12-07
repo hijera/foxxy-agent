@@ -539,6 +539,71 @@ func TestServiceConcurrentScenarioConfirmationStartsOneSynthesis(t *testing.T) {
 	}
 }
 
+func TestServicePublishesOnlyTheCurrentNestedConfirmation(t *testing.T) {
+	store := NewStore(t.TempDir())
+	release := func(app MiniApp) {
+		t.Helper()
+		if err := store.CreateDraft(app, nil); err != nil {
+			t.Fatal(err)
+		}
+		revision := appRevision(t, store, app.ID)
+		if err := store.RecordPassingTest(app.ID, Run{ID: "passing-test", AppID: app.ID, Revision: revision, Test: true, Status: RunSucceeded}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Release(app.ID, "1.0.0", ReleaseOptions{Approved: true, ExpectedRevision: revision}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nested := verificationTestApp()
+	nested.ID, nested.Inputs, nested.Outputs = "nested-confirmation", nil, nil
+	nested.Workflow = []Step{
+		{ID: "first", Kind: "tool", Title: "First", Tool: "greet"},
+		{ID: "choose", Kind: "branch", Title: "Choose", If: &Condition{Op: "eq", Left: Ref{Ref: "steps.first.outputs.result"}, Right: "go"},
+			Then: []Step{
+				{ID: "approve-one", Kind: "confirm", Title: "First approval", Message: "Approve one?"},
+				{ID: "approve-two", Kind: "confirm", Title: "Second approval", Message: "Approve two?"},
+			}},
+	}
+	nested.Success.Checks = []SuccessCheck{{Kind: "step", Step: "choose", Status: string(RunSucceeded)}}
+	release(nested)
+
+	parent := verificationTestApp()
+	parent.ID, parent.Inputs, parent.Outputs = "parent-confirmation", nil, nil
+	parent.Permissions.Apps = []string{nested.ID}
+	parent.Workflow = []Step{{ID: "nested", Kind: "miniapp", Title: "Nested", AppID: nested.ID, AppVersion: "1.0.0"}}
+	parent.Success.Checks = []SuccessCheck{{Kind: "step", Step: "nested", Status: string(RunSucceeded)}}
+	release(parent)
+	tool := &runnerTestTool{fn: func(context.Context, ToolRequest) (any, error) { return "go", nil }}
+	service := NewService(store, NewRunner(store, Executors{Tool: tool}))
+	defer service.Close()
+	job, err := service.StartReleaseRun(parent.ID, "1.0.0", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"nested.approve-one", "nested.approve-two"} {
+		waiting := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status == JobWaitingForConfirm })
+		if waiting.Confirmation == nil || waiting.Confirmation.ID != id {
+			t.Fatalf("confirmation = %+v, want %s", waiting.Confirmation, id)
+		}
+		run, err := store.FindRun(waiting.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for stepID, step := range run.Steps {
+			if step.Status == RunWaitingForConfirmation && stepID != id {
+				t.Fatalf("run still has an old confirmation for %s", stepID)
+			}
+		}
+		if _, err := service.ConfirmRun(job.ID, &OperatorDecisions{Confirmations: map[string]bool{id: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	completed := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status.terminal() })
+	if completed.Status != JobSucceeded || tool.calls != 1 {
+		t.Fatalf("job = %+v, tool calls = %d, want success with no replay", completed, tool.calls)
+	}
+}
+
 func waitForJob(t *testing.T, service *Service, id string, done func(AsyncJob) bool) AsyncJob {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

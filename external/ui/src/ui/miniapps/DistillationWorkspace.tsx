@@ -24,17 +24,25 @@ export function DistillationWorkspace(props: {
   // StrictMode mounts effects twice in development; the distillation POST
   // creates a job on every call, so the start is pinned to one attempt per
   // session rather than one attempt per effect run.
-  const startedFor = useRef<string | null>(null);
+  const pendingStart = useRef<{
+    sessionId: string;
+    result: ReturnType<typeof startDistillation>;
+  } | null>(null);
   useEffect(() => {
-    if (startedFor.current === props.sessionId) return;
-    startedFor.current = props.sessionId;
+    if (pendingStart.current?.sessionId !== props.sessionId) {
+      pendingStart.current = {
+        sessionId: props.sessionId,
+        result: startDistillation(props.sessionId),
+      };
+      setJob(null);
+      setError(null);
+    }
     let cancelled = false;
-    void (async () => {
-      const result = await startDistillation(props.sessionId);
+    void pendingStart.current.result.then((result) => {
       if (cancelled) return;
       if (result.ok) setJob(result.data);
       else setError(result.message);
-    })();
+    });
     return () => {
       cancelled = true;
     };

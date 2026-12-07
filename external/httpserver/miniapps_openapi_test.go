@@ -48,3 +48,23 @@ func TestMiniAppsOpenAPIListsRegisteredSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniAppsOpenAPIRunAllowsOverlappingResponseShapes(t *testing.T) {
+	doc := openAPISpec()
+	node := any(doc)
+	for _, key := range []string{"paths", "/foxxycode/miniapp-runs/{run_id}", "get", "responses", "200", "content", "application/json", "schema"} {
+		object, ok := node.(map[string]interface{})
+		if !ok {
+			t.Fatalf("missing OpenAPI node before %s", key)
+		}
+		node = object[key]
+	}
+	schema, ok := node.(map[string]interface{})
+	if !ok {
+		t.Fatal("run response schema missing")
+	}
+	options, ok := schema["anyOf"].([]interface{})
+	if _, exclusive := schema["oneOf"]; exclusive || !ok || len(options) != 2 {
+		t.Fatalf("expected two non-exclusive response shapes, got %v", schema)
+	}
+}

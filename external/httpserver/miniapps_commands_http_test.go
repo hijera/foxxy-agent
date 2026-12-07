@@ -58,30 +58,7 @@ func TestMiniAppsCommandsStatusAndTrustEndpoints(t *testing.T) {
 		t.Fatalf("create status %d: %s", created.StatusCode, createdBody)
 	}
 
-	statusOf := func() map[string]any {
-		t.Helper()
-		response, err := http.Get(ts.URL + "/foxxycode/miniapps/greeting-app/commands")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = response.Body.Close() }()
-		if response.StatusCode != http.StatusOK {
-			raw, _ := io.ReadAll(response.Body)
-			t.Fatalf("commands status %d: %s", response.StatusCode, raw)
-		}
-		var payload struct {
-			Items []map[string]any `json:"items"`
-		}
-		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
-			t.Fatal(err)
-		}
-		if len(payload.Items) != 1 {
-			t.Fatalf("items = %#v", payload.Items)
-		}
-		return payload.Items[0]
-	}
-
-	before := statusOf()
+	before := miniAppsTestCommandStatus(t, ts.URL)
 	if before["name"] != "fakeenc_convert" || before["source"] != "document" {
 		t.Fatalf("row = %#v", before)
 	}
@@ -96,7 +73,7 @@ func TestMiniAppsCommandsStatusAndTrustEndpoints(t *testing.T) {
 	}
 
 	trust, err := http.Post(ts.URL+"/foxxycode/miniapps/greeting-app/commands/fakeenc_convert/trust",
-		"application/json", strings.NewReader(`{"approved":true}`))
+		"application/json", strings.NewReader(miniAppsTestCommandApproval(t, ts.URL, "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +82,7 @@ func TestMiniAppsCommandsStatusAndTrustEndpoints(t *testing.T) {
 	if trust.StatusCode != http.StatusOK {
 		t.Fatalf("trust status %d: %s", trust.StatusCode, trustBody)
 	}
-	after := statusOf()
+	after := miniAppsTestCommandStatus(t, ts.URL)
 	if after["trusted"] != true {
 		t.Fatalf("row after trust = %#v", after)
 	}
@@ -210,7 +187,7 @@ func TestMiniAppsCommandsTrustRequiresAnInstalledBinary(t *testing.T) {
 	_ = created.Body.Close()
 
 	trust, err := http.Post(ts.URL+"/foxxycode/miniapps/greeting-app/commands/fakeenc_convert/trust",
-		"application/json", strings.NewReader(`{"approved":true}`))
+		"application/json", strings.NewReader(miniAppsTestCommandApproval(t, ts.URL, "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,5 +195,90 @@ func TestMiniAppsCommandsTrustRequiresAnInstalledBinary(t *testing.T) {
 	_ = trust.Body.Close()
 	if trust.StatusCode != http.StatusConflict || !strings.Contains(string(raw), "binary_missing") {
 		t.Fatalf("trust status %d: %s", trust.StatusCode, raw)
+	}
+}
+
+func miniAppsTestCommandStatus(t *testing.T, baseURL string) map[string]any {
+	t.Helper()
+	response, err := http.Get(baseURL + "/foxxycode/miniapps/greeting-app/commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(response.Body)
+		t.Fatalf("commands status %d: %s", response.StatusCode, raw)
+	}
+	var payload struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Items) != 1 {
+		t.Fatalf("items = %#v", payload.Items)
+	}
+	return payload.Items[0]
+}
+
+func miniAppsTestCommandApproval(t *testing.T, baseURL, manager string) string {
+	t.Helper()
+	row := miniAppsTestCommandStatus(t, baseURL)
+	payload := map[string]any{"approved": true, "expected_hash": row["hash"]}
+	if manager != "" {
+		payload["manager"] = manager
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func TestMiniAppsCommandApprovalRequiresCurrentHash(t *testing.T) {
+	ts, _ := newMiniAppsHTTPTestServer(t)
+	body, err := json.Marshal(installTestDocument())
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := http.Post(ts.URL+"/foxxycode/miniapps", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = created.Body.Close()
+	if created.StatusCode != http.StatusCreated {
+		t.Fatalf("create status %d", created.StatusCode)
+	}
+
+	for _, action := range []string{"trust", "install"} {
+		t.Run(action, func(t *testing.T) {
+			for _, tt := range []struct {
+				hash string
+				want int
+				code string
+			}{
+				{"", http.StatusBadRequest, "profile_hash_required"},
+				{strings.Repeat("a", 64), http.StatusConflict, "profile_changed"},
+			} {
+				params := map[string]any{"approved": true, "expected_hash": tt.hash}
+				if action == "install" {
+					params["manager"] = "apt"
+				}
+				payload, err := json.Marshal(params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				url := ts.URL + "/foxxycode/miniapps/greeting-app/commands/fakeenc_convert/" + action
+				response, err := http.Post(url, "application/json", strings.NewReader(string(payload)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil || response.StatusCode != tt.want || !strings.Contains(string(raw), tt.code) {
+					t.Fatalf("status %d, body %s, read error %v", response.StatusCode, raw, err)
+				}
+			}
+		})
 	}
 }

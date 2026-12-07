@@ -79,13 +79,13 @@ func mergeOpenAPIMiniAppsDoc(doc *map[string]interface{}) {
 		"responses": map[string]interface{}{"200": response("Command profile statuses", "MiniAppCommandStatusList"), "404": errorResponseRef()},
 	}}
 	paths["/foxxycode/miniapps/{id}/commands/{name}/trust"] = map[string]interface{}{"post": map[string]interface{}{
-		"summary": "Trust an embedded command profile on this machine", "description": "Records an approval binding the profile content hash to the binary path resolved right now. Editing the profile or moving the binary voids the approval.",
+		"summary": "Trust an embedded command profile on this machine", "description": "Records an approval binding the profile content hash to the binary path resolved right now. Requires the expected_hash returned by the command list. Editing the profile or moving the binary voids the approval.",
 		"operationId": "trustMiniAppCommand", "parameters": []interface{}{miniAppsPathParameter("id", "Mini Assistant id"), miniAppsPathParameter("name", "Command profile name")},
 		"requestBody": request("MiniAppCommandTrustRequest"),
-		"responses":   map[string]interface{}{"200": response("Updated status row", "MiniAppCommandStatus"), "404": errorResponseRef(), "409": errorResponseRef()},
+		"responses":   map[string]interface{}{"200": response("Updated status row", "MiniAppCommandStatus"), "400": errorResponseRef(), "404": errorResponseRef(), "409": errorResponseRef()},
 	}}
 	paths["/foxxycode/miniapps/{id}/commands/{name}/install"] = map[string]interface{}{"post": map[string]interface{}{
-		"summary": "Install a command profile's binary via a package manager", "description": "Launches an async install using a manager DETECTED for the profile's declared coordinates; the request selects the manager id and can never name a package. Requires approved: true.",
+		"summary": "Install a command profile's binary via a package manager", "description": "Launches an async install using a manager DETECTED for the profile's declared coordinates; the request selects the manager id and can never name a package. Requires approved: true and the expected_hash returned by the command list.",
 		"operationId": "installMiniAppCommand", "parameters": []interface{}{miniAppsPathParameter("id", "Mini Assistant id"), miniAppsPathParameter("name", "Command profile name")},
 		"requestBody": request("MiniAppCommandInstallRequest"),
 		"responses":   map[string]interface{}{"202": response("Asynchronous install job", "MiniAppJob"), "400": errorResponseRef(), "404": errorResponseRef(), "409": errorResponseRef()},
@@ -98,7 +98,7 @@ func mergeOpenAPIMiniAppsDoc(doc *map[string]interface{}) {
 	paths["/foxxycode/miniapps/{id}/runs"] = map[string]interface{}{"get": map[string]interface{}{"summary": "List Mini Assistant run history", "operationId": "listMiniAppRuns", "parameters": []interface{}{miniAppsPathParameter("id", "Mini Assistant id")}, "responses": map[string]interface{}{"200": response("Run history", "MiniAppRunList"), "400": errorResponseRef(), "404": errorResponseRef(), "500": errorResponseRef()}}}
 	paths["/foxxycode/miniapps/{id}/test-runs"] = map[string]interface{}{"post": map[string]interface{}{"summary": "Run the current draft for verification", "operationId": "startMiniAppTestRun", "parameters": []interface{}{miniAppsPathParameter("id", "Mini Assistant id")}, "requestBody": request("MiniAppRunRequest"), "responses": miniAppsResponses(accepted, response("Invalid draft or input", "ErrorEnvelope"))}}
 	paths["/foxxycode/miniapps/{id}/versions/{version}/runs"] = map[string]interface{}{"post": map[string]interface{}{"summary": "Run an immutable Mini Assistant release", "operationId": "startMiniAppReleaseRun", "parameters": []interface{}{miniAppsPathParameter("id", "Mini Assistant id"), miniAppsPathParameter("version", "Release version")}, "requestBody": request("MiniAppRunRequest"), "responses": miniAppsResponses(accepted, response("Invalid release or input", "ErrorEnvelope"))}}
-	paths["/foxxycode/miniapp-runs/{run_id}"] = map[string]interface{}{"get": map[string]interface{}{"summary": "Get a Mini Assistant run or run job", "description": "Accepts either the persisted run_id or the async job id returned by a test/release run request. Job-shaped responses are returned until the run is persisted; use run_id for the persisted record.", "operationId": "getMiniAppRun", "parameters": []interface{}{miniAppsPathParameter("run_id", "Run or job id")}, "responses": map[string]interface{}{"200": map[string]interface{}{"description": "Run or asynchronous job status", "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{"oneOf": []interface{}{jsonObject("MiniAppRun"), jsonObject("MiniAppJob")}}}}}, "400": errorResponseRef(), "404": errorResponseRef(), "500": errorResponseRef()}}}
+	paths["/foxxycode/miniapp-runs/{run_id}"] = map[string]interface{}{"get": map[string]interface{}{"summary": "Get a Mini Assistant run or run job", "description": "Accepts either the persisted run_id or the async job id returned by a test/release run request. Job-shaped responses are returned until the run is persisted; use run_id for the persisted record.", "operationId": "getMiniAppRun", "parameters": []interface{}{miniAppsPathParameter("run_id", "Run or job id")}, "responses": map[string]interface{}{"200": map[string]interface{}{"description": "Run or asynchronous job status", "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": map[string]interface{}{"anyOf": []interface{}{jsonObject("MiniAppRun"), jsonObject("MiniAppJob")}}}}}, "400": errorResponseRef(), "404": errorResponseRef(), "500": errorResponseRef()}}}
 	runEventsPath := miniAppsSSEPath("Stream Mini Assistant run events", "streamMiniAppRunEvents", "run_id")
 	if operation, ok := runEventsPath["get"].(map[string]interface{}); ok {
 		operation["description"] = "Accepts either a persisted run_id or the async job id returned by a test/release run request."
@@ -188,11 +188,11 @@ func miniAppsSchemas() map[string]interface{} {
 		"MiniAppCommandStatusList": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"items": map[string]interface{}{"type": "array", "items": map[string]interface{}{"$ref": "#/components/schemas/MiniAppCommandStatus"}},
 		}},
-		"MiniAppCommandTrustRequest": map[string]interface{}{"type": "object", "required": []interface{}{"approved"}, "properties": map[string]interface{}{
-			"approved": map[string]string{"type": "boolean"},
+		"MiniAppCommandTrustRequest": map[string]interface{}{"type": "object", "required": []interface{}{"approved", "expected_hash"}, "properties": map[string]interface{}{
+			"approved": map[string]string{"type": "boolean"}, "expected_hash": map[string]string{"type": "string"},
 		}},
-		"MiniAppCommandInstallRequest": map[string]interface{}{"type": "object", "required": []interface{}{"manager", "approved"}, "properties": map[string]interface{}{
-			"manager": map[string]string{"type": "string"}, "approved": map[string]string{"type": "boolean"},
+		"MiniAppCommandInstallRequest": map[string]interface{}{"type": "object", "required": []interface{}{"manager", "approved", "expected_hash"}, "properties": map[string]interface{}{
+			"manager": map[string]string{"type": "string"}, "approved": map[string]string{"type": "boolean"}, "expected_hash": map[string]string{"type": "string"},
 		}},
 	}
 }

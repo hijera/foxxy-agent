@@ -202,7 +202,7 @@ func (r *Runner) Resume(ctx context.Context, runID string, decisions *OperatorDe
 		run, finishErr := exec.finish(err)
 		return r.persistResult(run, finishErr)
 	}
-	if err := exec.executeSteps(exec.app.Workflow); err != nil {
+	if err := exec.executeSteps(ctx, exec.app.Workflow); err != nil {
 		run, finishErr := exec.finish(err)
 		if run.Status == RunWaitingForConfirmation {
 			r.rememberPaused(exec)
@@ -356,7 +356,7 @@ func (r *Runner) runWithID(ctx context.Context, app MiniApp, inputs map[string]a
 	if err := exec.emit(ctx, RunEvent{Type: "run.started", Status: RunRunning}); err != nil {
 		return exec.finish(err)
 	}
-	if err := exec.executeSteps(app.Workflow); err != nil {
+	if err := exec.executeSteps(ctx, app.Workflow); err != nil {
 		pausedRun, finishErr := exec.finish(err)
 		if pausedRun.Status == RunWaitingForConfirmation {
 			r.rememberPaused(exec)
@@ -700,16 +700,16 @@ func eventCarriesState(eventType string) bool {
 	return false
 }
 
-func (e *runExecution) executeSteps(steps []Step) error {
+func (e *runExecution) executeSteps(ctx context.Context, steps []Step) error {
 	for _, step := range steps {
-		if err := e.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if previous, ok := e.run.Steps[step.ID]; ok && previous.Status == RunSucceeded {
 			continue
 		}
 		if step.When != nil {
-			ok, err := ExecuteCondition(e.ctx, *step.When, e.refs)
+			ok, err := ExecuteCondition(ctx, *step.When, e.refs)
 			if err != nil {
 				return fmt.Errorf("step %s condition: %w", step.ID, err)
 			}
@@ -717,10 +717,19 @@ func (e *runExecution) executeSteps(steps []Step) error {
 				continue
 			}
 		}
+		if step.Kind == "miniapp" {
+			// A paused nested run reports a synthetic row with a qualified ID.
+			// Clear it before resuming so a later pause replaces the prior one.
+			for id, stepResult := range e.run.Steps {
+				if strings.HasPrefix(id, step.ID+".") && stepResult.Status == RunWaitingForConfirmation {
+					delete(e.run.Steps, id)
+				}
+			}
+		}
 		started := time.Now().UTC()
 		result := StepResult{ID: step.ID, Status: RunRunning, StartedAt: started}
 		e.run.Steps[step.ID] = result
-		_ = e.emit(e.ctx, RunEvent{Type: "step.started", StepID: step.ID, Status: RunRunning})
+		_ = e.emit(ctx, RunEvent{Type: "step.started", StepID: step.ID, Status: RunRunning})
 		attempts := step.Retry.MaxAttempts
 		if attempts <= 0 {
 			attempts = 1
@@ -731,7 +740,7 @@ func (e *runExecution) executeSteps(steps []Step) error {
 		var stepDeadline time.Duration
 		for attempt := 1; attempt <= attempts; attempt++ {
 			result.Attempts = attempt
-			_ = e.emit(e.ctx, RunEvent{Type: "step.attempt", StepID: step.ID, Status: RunRunning, Attempt: attempt})
+			_ = e.emit(ctx, RunEvent{Type: "step.attempt", StepID: step.ID, Status: RunRunning, Attempt: attempt})
 			// Every step is bounded, even when the document declares no
 			// timeout_seconds: an executor without an internal deadline must not
 			// be able to hold an unattended run open forever.
@@ -739,12 +748,15 @@ func (e *runExecution) executeSteps(steps []Step) error {
 			if step.TimeoutSeconds > 0 {
 				deadline = time.Duration(step.TimeoutSeconds) * time.Second
 			}
-			stepCtx, cancel := context.WithTimeout(e.ctx, deadline)
+			stepCtx, cancel := context.WithTimeout(ctx, deadline)
 			output, execErr = e.executeStep(stepCtx, step)
 			// Distinguish the step's own deadline from a run cancellation before
 			// cancel() clears the evidence: a step that outlived its budget is a
 			// failed step, not an operator cancelling the run.
-			if stepCtx.Err() != nil && e.ctx.Err() == nil {
+			if ctxErr := stepCtx.Err(); ctxErr != nil {
+				execErr = ctxErr
+			}
+			if stepCtx.Err() != nil && ctx.Err() == nil {
 				stepDeadlineFired = true
 				stepDeadline = deadline
 			}
@@ -763,11 +775,9 @@ func (e *runExecution) executeSteps(steps []Step) error {
 			if attempt < attempts && step.Retry.DelayMS > 0 {
 				timer := time.NewTimer(time.Duration(step.Retry.DelayMS) * time.Millisecond)
 				select {
-				case <-e.ctx.Done():
-					if !timer.Stop() {
-						<-timer.C
-					}
-					execErr = e.ctx.Err()
+				case <-ctx.Done():
+					timer.Stop()
+					execErr = ctx.Err()
 				case <-timer.C:
 				}
 			}
@@ -799,7 +809,7 @@ func (e *runExecution) executeSteps(steps []Step) error {
 				delete(e.run.Steps, step.ID)
 			}
 			e.run.Steps[resultStepID] = result
-			_ = e.emit(e.ctx, RunEvent{Type: "step.failed", StepID: resultStepID, Status: result.Status, Attempt: result.Attempts, Message: result.Error})
+			_ = e.emit(ctx, RunEvent{Type: "step.failed", StepID: resultStepID, Status: result.Status, Attempt: result.Attempts, Message: result.Error})
 			return fmt.Errorf("step %s: %w", step.ID, execErr)
 		}
 		if err := api.ValidateJSONType(output, step.OutputSchema); err != nil {
@@ -807,21 +817,16 @@ func (e *runExecution) executeSteps(steps []Step) error {
 			result.Error = err.Error()
 			result.FinishedAt = time.Now().UTC()
 			e.run.Steps[step.ID] = result
-			_ = e.emit(e.ctx, RunEvent{Type: "step.failed", StepID: step.ID, Status: RunFailed, Message: result.Error})
+			_ = e.emit(ctx, RunEvent{Type: "step.failed", StepID: step.ID, Status: RunFailed, Message: result.Error})
 			return fmt.Errorf("step %s output: %w", step.ID, err)
 		}
 		result.Status = RunSucceeded
 		result.Outputs = redactValueMap(map[string]any{"result": output}, e.secretVals)
-		for id, stepResult := range e.run.Steps {
-			if strings.HasPrefix(id, step.ID+".") && stepResult.Status == RunWaitingForConfirmation {
-				delete(e.run.Steps, id)
-			}
-		}
 		e.run.Steps[step.ID] = result
 		e.refs["steps"].(map[string]any)[step.ID] = map[string]any{
 			"outputs": map[string]any{"result": output}, "status": string(result.Status),
 		}
-		_ = e.emit(e.ctx, RunEvent{Type: "step.succeeded", StepID: step.ID, Status: RunSucceeded, Attempt: result.Attempts, Data: map[string]any{"output": output}})
+		_ = e.emit(ctx, RunEvent{Type: "step.succeeded", StepID: step.ID, Status: RunSucceeded, Attempt: result.Attempts, Data: map[string]any{"output": output}})
 	}
 	return nil
 }
@@ -925,7 +930,7 @@ func (e *runExecution) executeStep(ctx context.Context, step Step) (any, error) 
 		if ok {
 			chosen = step.Then
 		}
-		if err := e.executeSteps(chosen); err != nil {
+		if err := e.executeSteps(ctx, chosen); err != nil {
 			return nil, err
 		}
 		return ok, nil

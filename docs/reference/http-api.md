@@ -505,7 +505,10 @@ Catalog and review routes:
 - **`GET .../{id}/commands`** lists the command profiles a draft depends on: the
   declared binary, the path it resolves to when installed, whether this machine
   trusts the profile, and the exact package-manager install commands detected
-  for it. **`POST .../{id}/commands/{name}/trust`** records the approval,
+  for it, including each profile’s `hash`. Trust and install requests must
+  send that hash as `expected_hash`. A changed profile returns **`409
+  profile_changed`** and must be reviewed again. **`POST
+  .../{id}/commands/{name}/trust`** records the approval,
   binding the profile content hash to the resolved binary path (editing the
   profile or moving the binary voids it; a missing binary returns **`409
   binary_missing`**). A run whose step uses an untrusted embedded profile parks

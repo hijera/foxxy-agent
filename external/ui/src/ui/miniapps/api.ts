@@ -430,17 +430,19 @@ export async function getMiniAppCommands(
 export async function trustMiniAppCommand(
   id: string,
   name: string,
+  expectedHash: string,
 ): Promise<MiniAppApiResult<MiniAppCommandStatus>> {
   return request(`${appPath(id)}/commands/${encodeURIComponent(name)}/trust`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ approved: true }),
+    body: JSON.stringify({ approved: true, expected_hash: expectedHash }),
   });
 }
 
 export async function installMiniAppCommand(
   id: string,
   name: string,
+  expectedHash: string,
   manager: string,
 ): Promise<MiniAppApiResult<MiniAppInstallJob>> {
   return request(
@@ -448,7 +450,11 @@ export async function installMiniAppCommand(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ manager, approved: true }),
+      body: JSON.stringify({
+        manager,
+        approved: true,
+        expected_hash: expectedHash,
+      }),
     },
   );
 }

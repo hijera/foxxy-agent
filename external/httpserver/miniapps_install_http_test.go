@@ -59,7 +59,7 @@ func TestMiniAppsCommandInstallEndpointRunsTheManager(t *testing.T) {
 	_ = created.Body.Close()
 
 	start, err := http.Post(ts.URL+"/foxxycode/miniapps/greeting-app/commands/fakeenc_convert/install",
-		"application/json", strings.NewReader(`{"manager":"`+managerID+`","approved":true}`))
+		"application/json", strings.NewReader(miniAppsTestCommandApproval(t, ts.URL, managerID)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestMiniAppsCommandInstallRejectsAnUndetectedManager(t *testing.T) {
 	_ = created.Body.Close()
 
 	start, err := http.Post(ts.URL+"/foxxycode/miniapps/greeting-app/commands/fakeenc_convert/install",
-		"application/json", strings.NewReader(`{"manager":"no-such-manager","approved":true}`))
+		"application/json", strings.NewReader(miniAppsTestCommandApproval(t, ts.URL, "no-such-manager")))
 	if err != nil {
 		t.Fatal(err)
 	}

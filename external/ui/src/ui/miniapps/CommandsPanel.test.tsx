@@ -37,7 +37,13 @@ test("an installed but untrusted profile offers the trust action and records it"
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
     calls.push(`${init?.method ?? "GET"} ${url}`);
-    if (url.endsWith("/trust")) return json({ ...untrustedRow, trusted: true });
+    if (url.endsWith("/trust")) {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        approved: true,
+        expected_hash: untrustedRow.hash,
+      });
+      return json({ ...untrustedRow, trusted: true });
+    }
     if (calls.filter((c) => c.startsWith("GET")).length > 1)
       return json({ items: [{ ...untrustedRow, trusted: true }] });
     return json({ items: [untrustedRow] });
