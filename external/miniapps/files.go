@@ -37,18 +37,6 @@ type Upload struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-type RunFile struct {
-	ID        string `json:"id"`
-	OutputID  string `json:"output_id"`
-	Name      string `json:"name"`
-	MediaType string `json:"media_type"`
-	SizeBytes int64  `json:"size_bytes"`
-	SHA256    string `json:"sha256"`
-	Renderer  string `json:"renderer,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Path      string `json:"path,omitempty"`
-}
-
 func fileInput(app MiniApp, id string) (Input, error) {
 	for _, input := range app.Inputs {
 		if input.ID == id && (input.Type == "file" || input.Type == "files") {

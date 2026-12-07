@@ -403,6 +403,12 @@ func validateJSONType(value any, schema map[string]any) error {
 	return nil
 }
 
+// ValidateJSONType validates a JSON value against the supported output schema subset.
+// Host executor adapters call this after obtaining model output.
+func ValidateJSONType(value any, schema map[string]any) error {
+	return validateJSONType(value, schema)
+}
+
 func jsonTypeMatches(value any, typeName string) bool {
 	switch typeName {
 	case "null":

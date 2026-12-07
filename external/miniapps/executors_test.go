@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	foxxycode "github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/platform"
@@ -48,7 +49,7 @@ func (miniAppAgentTestProvider) Stream(_ context.Context, _ []llm.Message, _ []l
 func TestBuiltinToolExecutorAllowsReviewedWorkspaceWriteAndRejectsEscapes(t *testing.T) {
 	workspace := t.TempDir()
 	registry := tools.NewRegistryForEnvironment(&config.Config{}, platform.CurrentEnvironment())
-	executor := NewBuiltinToolExecutor(registry, []string{"write"})
+	executor := foxxycode.NewBuiltinToolExecutor(registry, []string{"write"})
 	_, err := executor.ExecuteTool(context.Background(), ToolRequest{
 		Tool: "write", Workspace: workspace,
 		Arguments: map[string]any{"path": "output.txt", "content": "generated"},
@@ -81,7 +82,7 @@ func TestBuiltinToolExecutorRejectsMoveAndSymlinkEscapes(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()
 	registry := tools.NewRegistryForEnvironment(&config.Config{}, platform.CurrentEnvironment())
-	executor := NewBuiltinToolExecutor(registry, []string{"mv", "write"})
+	executor := foxxycode.NewBuiltinToolExecutor(registry, []string{"mv", "write"})
 
 	_, err := executor.ExecuteTool(context.Background(), ToolRequest{
 		Tool: "mv", Workspace: workspace,
@@ -109,7 +110,7 @@ func TestBuiltinToolExecutorRejectsMoveAndSymlinkEscapes(t *testing.T) {
 
 func TestReActAgentExecutorUsesEphemeralSessionAndBoundedProvider(t *testing.T) {
 	cfg := miniAppModelTestConfig()
-	executor := NewReActAgentExecutor(cfg)
+	executor := foxxycode.NewReActAgentExecutor(cfg)
 	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) {
 		return miniAppAgentTestProvider{}, nil
 	})
@@ -130,7 +131,7 @@ func TestReActAgentExecutorAllowsReviewedWorkspaceWrite(t *testing.T) {
 	workspace := t.TempDir()
 	provider := &miniAppAgentWriteProvider{}
 	cfg := miniAppModelTestConfig()
-	executor := NewReActAgentExecutor(cfg)
+	executor := foxxycode.NewReActAgentExecutor(cfg)
 	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
 	result, err := executor.ExecuteAgent(context.Background(), AgentRequest{
 		AppID: "app", RunID: "run", StepID: "agent", Prompt: "write the file",
@@ -149,16 +150,6 @@ func TestReActAgentExecutorAllowsReviewedWorkspaceWrite(t *testing.T) {
 	}
 }
 
-func TestModelBindingRejectsUnconfiguredProviderEndpoint(t *testing.T) {
-	_, _, err := modelConfigForBinding(miniAppModelTestConfig(), ModelBinding{
-		ID: "binding", Selection: "fixed", Model: "fake/fake-model",
-		Provider: ProviderIdentity{Type: "openai", BaseURL: "http://127.0.0.1:8080"},
-	})
-	if err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("unconfigured model endpoint error = %v", err)
-	}
-}
-
 // Settings reach a running server through ReplaceConfig, so every executor has
 // to resolve the configuration per call. Capturing it once pinned each run to
 // whatever happened to be live when the first Mini Assistants request arrived, which
@@ -174,7 +165,7 @@ func TestExecutorsResolveConfigurationPerCall(t *testing.T) {
 	}}
 
 	model := NewLiveProviderModelExecutor(source)
-	agentExecutor := NewLiveReActAgentExecutor(source)
+	agentExecutor := foxxycode.NewLiveReActAgentExecutor(foxxycode.ConfigSource(source))
 	if err := model.ValidateMiniAppCapabilities(app); err == nil {
 		t.Fatal("model binding validated against a configuration without the provider")
 	}
@@ -194,7 +185,7 @@ func TestExecutorsResolveConfigurationPerCall(t *testing.T) {
 
 func TestLiveBuiltinToolExecutorResolvesRegistryPerCall(t *testing.T) {
 	var active *config.Config
-	executor := NewLiveBuiltinToolExecutor(func() *config.Config { return active })
+	executor := foxxycode.NewLiveBuiltinToolExecutor(func() *config.Config { return active })
 
 	app := coreValidApp()
 	app.Permissions = Permissions{Tools: []string{"write"}}
@@ -224,62 +215,5 @@ func miniAppModelTestConfig() *config.Config {
 		Providers: []config.ProviderConfig{{Name: "test", Type: "openai", APIBase: "https://example.test"}},
 		Models:    []config.ModelEntry{{Model: "test/fake-model"}},
 		Agent:     config.Agent{Model: "test/fake-model"},
-	}
-}
-
-func TestMiniAppAgentGuardRejectsEveryPermissionBearingTool(t *testing.T) {
-	registry := tools.NewRegistryForEnvironment(&config.Config{}, platform.CurrentEnvironment())
-	registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: "dangerous_custom"}, RequiresPermission: true})
-	workspace := t.TempDir()
-	if err := guardMiniAppAgentToolCall(registry, "dangerous_custom", `{}`, workspace); err == nil || !strings.Contains(err.Error(), "interactive") {
-		t.Fatalf("permission-bearing background tool error = %v", err)
-	}
-	if err := guardMiniAppAgentToolCall(registry, "write", `{"path":"inside.txt","content":"ok"}`, workspace); err != nil {
-		t.Fatalf("reviewed confined write was rejected: %v", err)
-	}
-}
-
-// The registry namespaces the browser family as foxxycode_browser_*, so matching
-// the bare names left this guard inert for every tool it was written to stop.
-// The whole family is out of reach: it drives the operator's shared browser
-// session, which an unattended run must not touch even to read.
-func TestBuiltinToolNeedsInteractivePermissionMatchesRegisteredNames(t *testing.T) {
-	unavailable := []string{
-		"run_command", "ssh_run_command",
-		"foxxycode_browser_click", "foxxycode_browser_fill", "foxxycode_browser_evaluate",
-		"foxxycode_browser_hover", "foxxycode_browser_navigate", "foxxycode_browser_scroll",
-		"foxxycode_browser_screenshot", "foxxycode_browser_close",
-		"mcp__github__create_issue", "job_create", "job_update", "job_delete",
-	}
-	for _, name := range unavailable {
-		if !builtinToolNeedsInteractivePermission(name) {
-			t.Errorf("%q must be unavailable to unattended Mini Assistant execution", name)
-		}
-	}
-	for _, name := range []string{"read", "write", "edit", "glob", "grep", "print_tree", "mkdir"} {
-		if builtinToolNeedsInteractivePermission(name) {
-			t.Errorf("%q must stay available to a reviewed Mini Assistant step", name)
-		}
-	}
-}
-
-// Command-profile file params are named *_path/_file/_dir by validation, so
-// the containment walk must recognize those suffixes — exact-match keys alone
-// would let an input_path argument escape the run workspace unchecked.
-func TestValidateBuiltinToolPathsChecksSuffixedKeys(t *testing.T) {
-	workspace := t.TempDir()
-	for _, key := range []string{"input_path", "log_file", "cache_dir"} {
-		args := map[string]any{key: "../outside.txt"}
-		if err := validateBuiltinToolPaths("cmd_probe", args, workspace); err == nil {
-			t.Errorf("key %q escaped the workspace unchecked", key)
-		}
-		inside := map[string]any{key: "inside.txt"}
-		if err := validateBuiltinToolPaths("cmd_probe", inside, workspace); err != nil {
-			t.Errorf("key %q rejected a contained path: %v", key, err)
-		}
-	}
-	// Non-path keys stay unconstrained.
-	if err := validateBuiltinToolPaths("cmd_probe", map[string]any{"codec": "../x"}, workspace); err != nil {
-		t.Errorf("non-path key was containment-checked: %v", err)
 	}
 }

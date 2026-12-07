@@ -1,6 +1,6 @@
 //go:build miniapps
 
-package miniapps
+package foxxycode
 
 import (
 	"context"
@@ -10,10 +10,12 @@ import (
 	"os"
 	"strings"
 
+	api "github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/miniappmodel"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/tools"
@@ -28,7 +30,7 @@ type ReActAgentExecutor struct {
 }
 
 func NewReActAgentExecutor(cfg *config.Config) *ReActAgentExecutor {
-	return NewLiveReActAgentExecutor(staticConfigSource(cfg))
+	return NewLiveReActAgentExecutor(ConfigSource(func() *config.Config { return cfg }))
 }
 
 // NewLiveReActAgentExecutor resolves the configuration on every agent step, so
@@ -48,17 +50,17 @@ func (e *ReActAgentExecutor) SetProviderFactory(factory func(llm.ProviderInput) 
 	}
 }
 
-func (e *ReActAgentExecutor) ValidateMiniAppCapabilities(app MiniApp) error {
+func (e *ReActAgentExecutor) ValidateMiniAppCapabilities(app api.MiniApp) error {
 	if e == nil {
 		return errors.New("agent configuration is unavailable")
 	}
-	cfg := e.source.resolve()
+	cfg := resolveConfig(e.source)
 	if cfg == nil {
 		return errors.New("agent configuration is unavailable")
 	}
 	registry := tools.NewRegistryForEnvironment(cfg, platform.CurrentEnvironment())
 	for _, binding := range app.Requirements.ModelBindings {
-		if _, _, err := modelConfigForBinding(cfg, binding); err != nil {
+		if _, _, err := miniappmodel.ModelConfigForBinding(cfg, binding.ID, binding.Selection, binding.Model, binding.Provider.Type, binding.Provider.BaseURL); err != nil {
 			return err
 		}
 	}
@@ -79,8 +81,8 @@ func (e *ReActAgentExecutor) ValidateMiniAppCapabilities(app MiniApp) error {
 	return nil
 }
 
-func flattenMiniAppSteps(steps []Step) []Step {
-	flat := make([]Step, 0, len(steps))
+func flattenMiniAppSteps(steps []api.Step) []api.Step {
+	flat := make([]api.Step, 0, len(steps))
 	for _, step := range steps {
 		flat = append(flat, step)
 		flat = append(flat, flattenMiniAppSteps(step.Then)...)
@@ -89,11 +91,11 @@ func flattenMiniAppSteps(steps []Step) []Step {
 	return flat
 }
 
-func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req AgentRequest) (any, error) {
+func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req api.AgentRequest) (any, error) {
 	if e == nil {
 		return nil, errors.New("agent configuration is unavailable")
 	}
-	cfg := e.source.resolve()
+	cfg := resolveConfig(e.source)
 	if cfg == nil {
 		return nil, errors.New("agent configuration is unavailable")
 	}
@@ -107,7 +109,7 @@ func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req AgentRequest)
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return nil, fmt.Errorf("create agent workspace: %w", err)
 	}
-	modelCfg, modelRef, err := modelConfigForBinding(cfg, req.Binding)
+	modelCfg, modelRef, err := miniappmodel.ModelConfigForBinding(cfg, req.Binding.ID, req.Binding.Selection, req.Binding.Model, req.Binding.Provider.Type, req.Binding.Provider.BaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +172,7 @@ func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req AgentRequest)
 	if err := json.Unmarshal([]byte(content), &decoded); err != nil {
 		return nil, fmt.Errorf("agent output is not JSON: %w", err)
 	}
-	if err := validateJSONType(decoded, req.OutputSchema); err != nil {
+	if err := api.ValidateJSONType(decoded, req.OutputSchema); err != nil {
 		return nil, err
 	}
 	return decoded, nil

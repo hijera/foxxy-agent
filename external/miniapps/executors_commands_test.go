@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	foxxycode "github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile/cmdtest"
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -35,14 +36,14 @@ func buildDocProfile(t *testing.T) (cmdtest.Fake, cmdprofile.ProfileSpec) {
 	return fake, profile
 }
 
-func liveExecutorWithHome(t *testing.T, cfg *config.Config) (*BuiltinToolExecutor, string) {
+func liveExecutorWithHome(t *testing.T, cfg *config.Config) (*foxxycode.BuiltinToolExecutor, string) {
 	t.Helper()
 	home := t.TempDir()
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
 	cfg.Paths.Home = home
-	return NewLiveBuiltinToolExecutor(func() *config.Config { return cfg }), home
+	return foxxycode.NewLiveBuiltinToolExecutor(func() *config.Config { return cfg }), home
 }
 
 func commandToolRequest(profile cmdprofile.ProfileSpec, workspace string) ToolRequest {
@@ -173,7 +174,7 @@ func TestValidateMiniAppCapabilitiesAcceptsDocumentProfiles(t *testing.T) {
 
 // The retry loop must not re-raise a trust pause: one pause parks the run.
 type recordingCommandExecutor struct {
-	*BuiltinToolExecutor
+	*foxxycode.BuiltinToolExecutor
 	beforeCalls int
 }
 

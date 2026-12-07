@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	foxxycode "github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/config"
 )
@@ -22,7 +23,7 @@ func TestServiceTestRunPausesForTrustAndResumesAfterRecording(t *testing.T) {
 	home := t.TempDir()
 	cfg := &config.Config{}
 	cfg.Paths.Home = home
-	executor := NewLiveBuiltinToolExecutor(func() *config.Config { return cfg })
+	executor := foxxycode.NewLiveBuiltinToolExecutor(func() *config.Config { return cfg })
 
 	app := commandProfileApp()
 	app.Permissions = Permissions{Tools: []string{portable.ToolName()}}

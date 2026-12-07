@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cucumber/godog"
+	foxxycode "github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
@@ -112,7 +113,7 @@ func (s *commandEvidenceFeature) replay() error {
 			inputs[field.ID] = map[string]any{"upload_id": upload.ID}
 		}
 	}
-	service := NewService(store, NewRunner(store, Executors{Tool: NewLiveBuiltinToolExecutor(func() *config.Config { return s.config })}).WithWorkspaceRoot(s.t.TempDir()))
+	service := NewService(store, NewRunner(store, Executors{Tool: foxxycode.NewLiveBuiltinToolExecutor(func() *config.Config { return s.config })}).WithWorkspaceRoot(s.t.TempDir()))
 	defer service.Close()
 	job, err := service.StartTestRun(app.ID, inputs, nil)
 	if err != nil {

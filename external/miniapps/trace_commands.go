@@ -71,3 +71,9 @@ func commandProfileByToolName(profiles []cmdprofile.ProfileSpec, toolName string
 	}
 	return cmdprofile.ProfileSpec{}, false
 }
+
+// CommandProfileByToolName finds a declared command profile by its cmd_* tool name.
+// It is exported for host adapters that need to execute declared profile tools.
+func CommandProfileByToolName(profiles []cmdprofile.ProfileSpec, toolName string) (cmdprofile.ProfileSpec, bool) {
+	return commandProfileByToolName(profiles, toolName)
+}

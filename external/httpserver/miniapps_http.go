@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/external/miniapps"
+	foxxycode "github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -79,9 +80,9 @@ func (s *Server) miniAppsHTTPState() *miniAppsHTTPState {
 	source := miniapps.ConfigSource(s.activeCfg)
 	modelExecutor := miniapps.NewLiveProviderModelExecutor(source)
 	runner := miniapps.NewRunner(store, miniapps.Executors{
-		Tool:  miniapps.NewLiveBuiltinToolExecutor(source),
+		Tool:  foxxycode.NewLiveBuiltinToolExecutor(foxxycode.ConfigSource(s.activeCfg)),
 		Model: modelExecutor,
-		Agent: miniapps.NewLiveReActAgentExecutor(source),
+		Agent: foxxycode.NewLiveReActAgentExecutor(foxxycode.ConfigSource(s.activeCfg)),
 	}).WithWorkspaceRoot(runRoot)
 	state := &miniAppsHTTPState{
 		store: store, service: miniapps.NewService(store, runner), assistant: modelExecutor,

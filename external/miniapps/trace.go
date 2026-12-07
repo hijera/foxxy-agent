@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
@@ -20,43 +21,14 @@ import (
 // TraceActionStatus is the status assigned to an observed tool invocation.
 // Failed and denied invocations remain in authoring evidence, but are not
 // compiled into a generated workflow.
-type TraceActionStatus string
-
 const (
-	TraceActionSucceeded    TraceActionStatus = "succeeded"
-	TraceActionFailed       TraceActionStatus = "failed"
-	TraceActionDenied       TraceActionStatus = "denied"
-	TraceActionMissing      TraceActionStatus = "missing_result"
-	TraceActionCancelled    TraceActionStatus = "cancelled"
-	TraceActionOrphanResult TraceActionStatus = "orphan_result"
+	TraceActionSucceeded    = api.TraceActionSucceeded
+	TraceActionFailed       = api.TraceActionFailed
+	TraceActionDenied       = api.TraceActionDenied
+	TraceActionMissing      = api.TraceActionMissing
+	TraceActionCancelled    = api.TraceActionCancelled
+	TraceActionOrphanResult = api.TraceActionOrphanResult
 )
-
-// TraceMessage is the sanitized, persisted message representation used by the
-// distiller. It deliberately excludes provider reasoning and image bytes.
-type TraceMessage struct {
-	Index      int             `json:"index"`
-	Role       string          `json:"role"`
-	Content    string          `json:"content,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	ToolCalls  []TraceToolCall `json:"tool_calls,omitempty"`
-	CreatedAt  string          `json:"created_at,omitempty"`
-}
-
-// TraceToolCall is a sanitized assistant tool-call request.
-type TraceToolCall struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments,omitempty"`
-}
-
-// TraceArtifact identifies an artifact produced by a call. Paths and hashes
-// are metadata only; artifact contents never enter the portable MiniApp.
-type TraceArtifact struct {
-	Path      string `json:"path,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-	SizeBytes int64  `json:"size_bytes,omitempty"`
-}
 
 // TraceCallEvidence is an optional per-call DTO loaded from the session's
 // private tool-call evidence store. It supplements persisted llm.Messages.
@@ -140,43 +112,6 @@ func (e *TraceCallEvidence) UnmarshalJSON(data []byte) error {
 // evidence from a disk adapter.
 type TraceEvidence = TraceCallEvidence
 
-// TraceAction is one observed tool invocation paired with its result when one
-// was persisted. A missing or failed result is intentionally represented.
-type TraceAction struct {
-	Index              int               `json:"index"`
-	SourceMessageIndex int               `json:"source_message_index,omitempty"`
-	SourceTurn         int               `json:"source_turn,omitempty"`
-	CallID             string            `json:"call_id,omitempty"`
-	Name               string            `json:"name"`
-	Kind               string            `json:"kind,omitempty"`
-	Status             TraceActionStatus `json:"status"`
-	Arguments          string            `json:"arguments,omitempty"`
-	Result             string            `json:"result,omitempty"`
-	Error              string            `json:"error,omitempty"`
-	ResultFound        bool              `json:"result_found"`
-	MissingResult      bool              `json:"missing_result,omitempty"`
-	Denied             bool              `json:"denied,omitempty"`
-	Failed             bool              `json:"failed,omitempty"`
-	Orphan             bool              `json:"orphan,omitempty"`
-	Permission         string            `json:"permission,omitempty"`
-	StartedAt          string            `json:"started_at,omitempty"`
-	FinishedAt         string            `json:"finished_at,omitempty"`
-	DurationMS         int64             `json:"duration_ms,omitempty"`
-	Artifacts          []TraceArtifact   `json:"artifacts,omitempty"`
-}
-
-// NormalizedTrace is the private, sanitized source trace used by scenario
-// selection and workflow synthesis.
-type NormalizedTrace struct {
-	SessionID               string         `json:"session_id,omitempty"`
-	Messages                []TraceMessage `json:"messages,omitempty"`
-	Actions                 []TraceAction  `json:"actions,omitempty"`
-	ToolCallCount           int            `json:"tool_call_count"`
-	SuccessfulToolCallCount int            `json:"successful_tool_call_count"`
-	HasAssistantResult      bool           `json:"has_assistant_result"`
-	LastAssistantResult     string         `json:"last_assistant_result,omitempty"`
-}
-
 // TraceInput is the source data accepted by normalization. Evidence is
 // optional because older sessions only persist llm.Messages.
 type TraceInput struct {
@@ -205,17 +140,6 @@ type TraceEligibility struct {
 	SuccessfulToolCalls int    `json:"successful_tool_calls"`
 }
 
-// TraceScenarioCandidate is one independently identifiable task in a trace.
-type TraceScenarioCandidate struct {
-	ID                     string   `json:"id"`
-	Task                   string   `json:"task"`
-	AcceptedOutcome        string   `json:"accepted_outcome"`
-	ActionIndexes          []int    `json:"action_indexes,omitempty"`
-	EvidenceMessageIndexes []int    `json:"evidence_message_indexes,omitempty"`
-	Boundaries             []string `json:"boundaries,omitempty"`
-	Confidence             float64  `json:"confidence"`
-}
-
 // TraceScenarioCorrection contains operator-edited scenario fields.
 type TraceScenarioCorrection struct {
 	CandidateID     string   `json:"candidate_id,omitempty"`
@@ -230,15 +154,6 @@ type TraceScenarioCorrection struct {
 type TraceScenarioSelection struct {
 	CandidateID string                   `json:"candidate_id,omitempty"`
 	Correction  *TraceScenarioCorrection `json:"correction,omitempty"`
-}
-
-// TraceConfirmedScenario is the scenario accepted by the author.
-type TraceConfirmedScenario struct {
-	CandidateID     string   `json:"candidate_id"`
-	Task            string   `json:"task"`
-	AcceptedOutcome string   `json:"accepted_outcome"`
-	ActionIndexes   []int    `json:"action_indexes"`
-	Boundaries      []string `json:"boundaries,omitempty"`
 }
 
 // TraceInputClass describes how an observed value should be represented in a
