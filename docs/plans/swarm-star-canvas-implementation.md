@@ -808,8 +808,8 @@ cd external/ui
 npx vitest run src/ui/i18n/messagesParity.test.ts src/ui/i18n/ruWording.test.ts src/ui/swarm/SwarmView.test.tsx
 cd ../..
 go test -tags=http,ui ./external/ui -run TestSwarmWebUIFeature -count=1 -v
-git grep -n -i 'агентск' -- external/ui/src/ui/i18n/messages/ru.ts || true
-git grep -n -i 'сабагент' -- external/ui/src/ui/i18n/messages/ru.ts || true
+git grep -n -i 'агент[с]к' -- external/ui/src/ui/i18n/messages/ru.ts || true
+git grep -n -i 'с[а]багент' -- external/ui/src/ui/i18n/messages/ru.ts || true
 ```
 
 Expected: tests pass and the two forbidden-word searches return no matches.
