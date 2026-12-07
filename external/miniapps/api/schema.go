@@ -11,6 +11,7 @@ import (
 	"strconv"
 )
 
+// ValidateJSONType checks the supported subset of JSON Schema used by output contracts.
 func ValidateJSONType(value any, schema map[string]any) error {
 	if len(schema) == 0 {
 		return nil
@@ -34,22 +35,22 @@ func ValidateJSONType(value any, schema map[string]any) error {
 			}
 		}
 	}
-	if enum, ok := schema["enum"].([]any); ok && !containsJSON(enum, value) {
+	if enum, ok := schema["enum"].([]any); ok && !ContainsJSON(enum, value) {
 		return errors.New("value is not in the schema enum")
 	}
-	if numeric, ok := number(value); ok {
-		if minimum, ok := number(schema["minimum"]); ok && numeric < minimum {
+	if numeric, ok := JSONNumber(value); ok {
+		if minimum, ok := JSONNumber(schema["minimum"]); ok && numeric < minimum {
 			return errors.New("value is below the schema minimum")
 		}
-		if maximum, ok := number(schema["maximum"]); ok && numeric > maximum {
+		if maximum, ok := JSONNumber(schema["maximum"]); ok && numeric > maximum {
 			return errors.New("value exceeds the schema maximum")
 		}
 	}
 	if text, ok := value.(string); ok {
-		if minimum, ok := number(schema["minLength"]); ok && len([]rune(text)) < int(minimum) {
+		if minimum, ok := JSONNumber(schema["minLength"]); ok && len([]rune(text)) < int(minimum) {
 			return errors.New("string is shorter than schema minLength")
 		}
-		if maximum, ok := number(schema["maxLength"]); ok && len([]rune(text)) > int(maximum) {
+		if maximum, ok := JSONNumber(schema["maxLength"]); ok && len([]rune(text)) > int(maximum) {
 			return errors.New("string is longer than schema maxLength")
 		}
 	}
@@ -98,10 +99,10 @@ func jsonTypeMatches(value any, typeName string) bool {
 		_, ok := value.(string)
 		return ok
 	case "number":
-		_, ok := number(value)
+		_, ok := JSONNumber(value)
 		return ok
 	case "integer":
-		n, ok := number(value)
+		n, ok := JSONNumber(value)
 		return ok && n == math.Trunc(n)
 	case "array":
 		reflected := reflect.ValueOf(value)
@@ -114,7 +115,8 @@ func jsonTypeMatches(value any, typeName string) bool {
 	}
 }
 
-func number(value any) (float64, bool) {
+// JSONNumber converts a numeric JSON value to a float64.
+func JSONNumber(value any) (float64, bool) {
 	switch typed := value.(type) {
 	case float64:
 		return typed, !math.IsNaN(typed) && !math.IsInf(typed, 0)
@@ -148,7 +150,8 @@ func number(value any) (float64, bool) {
 	}
 }
 
-func containsJSON(items []any, value any) bool {
+// ContainsJSON compares values by their JSON representation.
+func ContainsJSON(items []any, value any) bool {
 	target, err := json.Marshal(value)
 	if err != nil {
 		return false

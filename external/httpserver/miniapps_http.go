@@ -41,9 +41,10 @@ type miniAppRunRequest struct {
 const miniAppsTrackedJobsCap = 256
 
 type miniAppsHTTPState struct {
-	store     *miniapps.Store
-	service   *miniapps.Service
-	assistant *miniapps.ProviderModelExecutor
+	store        *miniapps.Store
+	service      *miniapps.Service
+	assistant    *miniapps.ModelRuntime
+	modelBackend *foxxycode.ProviderModelExecutor
 
 	mu      sync.Mutex
 	runs    map[string]miniAppRunRequest
@@ -77,15 +78,16 @@ func (s *Server) miniAppsHTTPState() *miniAppsHTTPState {
 	// and to the next assistant reply. Only the store stays pinned: it owns
 	// persisted jobs and running workspaces, which a mid-flight home change
 	// cannot follow.
-	source := miniapps.ConfigSource(s.activeCfg)
-	modelExecutor := miniapps.NewLiveProviderModelExecutor(source)
+	source := foxxycode.ConfigSource(s.activeCfg)
+	backend := foxxycode.NewLiveProviderModelExecutor(source)
+	modelExecutor := miniapps.NewModelRuntime(backend)
 	runner := miniapps.NewRunner(store, miniapps.Executors{
-		Tool:  foxxycode.NewLiveBuiltinToolExecutor(foxxycode.ConfigSource(s.activeCfg)),
+		Tool:  foxxycode.NewLiveBuiltinToolExecutor(source),
 		Model: modelExecutor,
-		Agent: foxxycode.NewLiveReActAgentExecutor(foxxycode.ConfigSource(s.activeCfg)),
+		Agent: foxxycode.NewLiveReActAgentExecutor(source),
 	}).WithWorkspaceRoot(runRoot)
 	state := &miniAppsHTTPState{
-		store: store, service: miniapps.NewService(store, runner), assistant: modelExecutor,
+		store: store, service: miniapps.NewService(store, runner), assistant: modelExecutor, modelBackend: backend,
 		runs: make(map[string]miniAppRunRequest), jobs: make(map[string]struct{}), runJobs: make(map[string]string),
 	}
 	s.miniAppsState = state

@@ -61,19 +61,3 @@ func runCommandLine(argumentsJSON string) (string, bool) {
 	}
 	return arguments.Command, true
 }
-
-// commandProfileByToolName finds a declared profile by its cmd_* tool name.
-func commandProfileByToolName(profiles []cmdprofile.ProfileSpec, toolName string) (cmdprofile.ProfileSpec, bool) {
-	for _, profile := range profiles {
-		if profile.ToolName() == toolName {
-			return profile, true
-		}
-	}
-	return cmdprofile.ProfileSpec{}, false
-}
-
-// CommandProfileByToolName finds a declared command profile by its cmd_* tool name.
-// It is exported for host adapters that need to execute declared profile tools.
-func CommandProfileByToolName(profiles []cmdprofile.ProfileSpec, toolName string) (cmdprofile.ProfileSpec, bool) {
-	return commandProfileByToolName(profiles, toolName)
-}

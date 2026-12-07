@@ -5,8 +5,9 @@ package api
 import (
 	"context"
 	"errors"
-	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"time"
+
+	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 )
 
 // ToolRequest is the sanitized runtime boundary for deterministic tools.
@@ -32,6 +33,21 @@ type ModelRequest struct {
 	Binding      ModelBinding
 	Prompt       string
 	OutputSchema map[string]any
+}
+
+// ModelMessage is a text turn in a tool-free model conversation.
+type ModelMessage struct {
+	Role    string
+	Content string
+}
+
+// ModelCompletion sends a conversation to one resolved model. A nil response
+// represents a provider that returned no result.
+type ModelCompletion func(context.Context, []ModelMessage) (*string, error)
+
+type ModelBackend interface {
+	RuntimeCapabilityChecker
+	OpenModel(ModelBinding) (ModelCompletion, error)
 }
 
 // AgentRequest is a bounded ReAct invocation. Tools is an explicit allowlist;

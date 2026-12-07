@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
-	"github.com/hijera/foxxycode-agent/internal/miniappmodel"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/tools"
 )
@@ -18,7 +18,7 @@ func TestModelBindingRejectsUnconfiguredProviderEndpoint(t *testing.T) {
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIBase: "https://example.test"}},
 		Models:    []config.ModelEntry{{Model: "fake/fake-model"}},
 	}
-	_, _, err := miniappmodel.ModelConfigForBinding(cfg, "binding", "fixed", "fake/fake-model", "openai", "http://127.0.0.1:8080")
+	_, _, err := modelConfigForBinding(cfg, api.ModelBinding{ID: "binding", Selection: "fixed", Model: "fake/fake-model", Provider: api.ProviderIdentity{Type: "openai", BaseURL: "http://127.0.0.1:8080"}})
 	if err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("unconfigured model endpoint error = %v", err)
 	}

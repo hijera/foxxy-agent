@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
-	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
 // maxGeneratedCommandLength bounds the command line handed to the model.
@@ -55,8 +55,8 @@ Rules: binary is the bare basename of argv[0]; permission is always "allow"; sub
 // validate, permission is forced to allow, and BuildArgv over the returned
 // arguments must reproduce the original argv exactly — a diverging proposal is
 // retried with the mismatch named, then rejected.
-func (e *ProviderModelExecutor) GenerateCommandProfile(ctx context.Context, command string, binding ModelBinding) (GeneratedCommandProfile, error) {
-	if e == nil || e.source.resolve() == nil {
+func (e *ModelRuntime) GenerateCommandProfile(ctx context.Context, command string, binding ModelBinding) (GeneratedCommandProfile, error) {
+	if e == nil || e.backend == nil {
 		return GeneratedCommandProfile{}, errors.New("model configuration is unavailable")
 	}
 	if utf8.RuneCountInString(command) > maxGeneratedCommandLength {
@@ -69,7 +69,7 @@ func (e *ProviderModelExecutor) GenerateCommandProfile(ctx context.Context, comm
 	if strings.TrimSpace(binding.ID) == "" {
 		binding = ModelBinding{ID: "command-profile-generator", Selection: "capability"}
 	}
-	provider, err := e.providerForBinding(binding)
+	complete, err := e.openModel(binding)
 	if err != nil {
 		return GeneratedCommandProfile{}, err
 	}
@@ -77,20 +77,20 @@ func (e *ProviderModelExecutor) GenerateCommandProfile(ctx context.Context, comm
 	if err != nil {
 		return GeneratedCommandProfile{}, err
 	}
-	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: generatedProfileSystemPrompt},
-		{Role: llm.RoleUser, Content: "Command argv: " + string(argvJSON) + "\nRaw command line: " + command},
+	messages := []api.ModelMessage{
+		{Role: "system", Content: generatedProfileSystemPrompt},
+		{Role: "user", Content: "Command argv: " + string(argvJSON) + "\nRaw command line: " + command},
 	}
 	var lastErr error
 	for attempt := 0; attempt <= generatedProfileRetries; attempt++ {
-		response, completeErr := provider.Complete(ctx, messages, nil)
+		response, completeErr := complete(ctx, messages)
 		if completeErr != nil {
 			return GeneratedCommandProfile{}, fmt.Errorf("command profile generation: %w", completeErr)
 		}
-		if response == nil || strings.TrimSpace(response.Content) == "" {
+		if response == nil || strings.TrimSpace(*response) == "" {
 			return GeneratedCommandProfile{}, errors.New("command profile generation returned no response")
 		}
-		generated, parseErr := parseGeneratedProfile(response.Content)
+		generated, parseErr := parseGeneratedProfile(*response)
 		if parseErr == nil {
 			// The model's permission claim is irrelevant: only allow-profiles
 			// exist in this pipeline, and the trust gate covers the rest.
@@ -105,8 +105,8 @@ func (e *ProviderModelExecutor) GenerateCommandProfile(ctx context.Context, comm
 		}
 		lastErr = parseErr
 		messages = append(messages,
-			llm.Message{Role: llm.RoleAssistant, Content: response.Content},
-			llm.Message{Role: llm.RoleUser, Content: "That proposal was rejected: " + parseErr.Error() +
+			api.ModelMessage{Role: "assistant", Content: *response},
+			api.ModelMessage{Role: "user", Content: "That proposal was rejected: " + parseErr.Error() +
 				". Return a corrected JSON object whose template and arguments reconstruct the argv exactly."})
 	}
 	return GeneratedCommandProfile{}, fmt.Errorf("command profile generation failed: %w", lastErr)

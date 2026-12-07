@@ -431,6 +431,3 @@ func miniAppArgumentsJSON(value any) (string, error) {
 	}
 	return string(raw), nil
 }
-
-// ProviderModelExecutor is the bounded tool-free model adapter used by llm
-// steps and model-backed success checks.

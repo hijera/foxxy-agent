@@ -82,7 +82,7 @@ func TestMiniAppsAssistantRequiresARevisionWithASuppliedDraft(t *testing.T) {
 	// Stubbed so a regression fails on the status code instead of quietly
 	// reaching the real provider endpoint.
 	provider := &httpMiniAppAssistantTestProvider{content: `{"reply":"ok"}`}
-	srv.miniAppsHTTPState().assistant.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+	srv.miniAppsHTTPState().modelBackend.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
 
 	draft := miniAppsTestDocument()
 	delete(draft, "revision")
@@ -136,7 +136,7 @@ func TestMiniAppsAssistantProposesWithoutSaving(t *testing.T) {
 	proposed.Inputs = append(proposed.Inputs, miniapps.Input{ID: "project", Type: "string", Title: "Project", Required: true, UI: miniapps.InputUI{Control: "text"}})
 	proposedJSON, _ := json.Marshal(proposed)
 	provider := &httpMiniAppAssistantTestProvider{content: `{"reply":"Добавил поле проекта.","changes":["Добавлено поле project"],"draft":` + string(proposedJSON) + `}`}
-	srv.miniAppsHTTPState().assistant.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+	srv.miniAppsHTTPState().modelBackend.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
 
 	requestBody, _ := json.Marshal(map[string]any{
 		"message": "Добавь обязательное поле проекта",

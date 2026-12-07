@@ -156,7 +156,7 @@ func TestReActAgentExecutorAllowsReviewedWorkspaceWrite(t *testing.T) {
 // meant a changed provider, key, or model only applied after a restart.
 func TestExecutorsResolveConfigurationPerCall(t *testing.T) {
 	active := &config.Config{}
-	source := ConfigSource(func() *config.Config { return active })
+	source := foxxycode.ConfigSource(func() *config.Config { return active })
 
 	app := coreValidApp()
 	app.Requirements.ModelBindings = []ModelBinding{{
@@ -164,8 +164,8 @@ func TestExecutorsResolveConfigurationPerCall(t *testing.T) {
 		Provider: ProviderIdentity{Type: "openai", BaseURL: "https://example.test"},
 	}}
 
-	model := NewLiveProviderModelExecutor(source)
-	agentExecutor := foxxycode.NewLiveReActAgentExecutor(foxxycode.ConfigSource(source))
+	model := NewModelRuntime(foxxycode.NewLiveProviderModelExecutor(source))
+	agentExecutor := foxxycode.NewLiveReActAgentExecutor(source)
 	if err := model.ValidateMiniAppCapabilities(app); err == nil {
 		t.Fatal("model binding validated against a configuration without the provider")
 	}

@@ -15,7 +15,6 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
-	"github.com/hijera/foxxycode-agent/internal/miniappmodel"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/tools"
@@ -60,7 +59,7 @@ func (e *ReActAgentExecutor) ValidateMiniAppCapabilities(app api.MiniApp) error 
 	}
 	registry := tools.NewRegistryForEnvironment(cfg, platform.CurrentEnvironment())
 	for _, binding := range app.Requirements.ModelBindings {
-		if _, _, err := miniappmodel.ModelConfigForBinding(cfg, binding.ID, binding.Selection, binding.Model, binding.Provider.Type, binding.Provider.BaseURL); err != nil {
+		if _, _, err := modelConfigForBinding(cfg, binding); err != nil {
 			return err
 		}
 	}
@@ -109,7 +108,7 @@ func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req api.AgentRequ
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return nil, fmt.Errorf("create agent workspace: %w", err)
 	}
-	modelCfg, modelRef, err := miniappmodel.ModelConfigForBinding(cfg, req.Binding.ID, req.Binding.Selection, req.Binding.Model, req.Binding.Provider.Type, req.Binding.Provider.BaseURL)
+	modelCfg, modelRef, err := modelConfigForBinding(cfg, req.Binding)
 	if err != nil {
 		return nil, err
 	}

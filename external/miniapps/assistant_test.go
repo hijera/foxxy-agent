@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/external/miniapps/foxxycode"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -38,16 +38,11 @@ func TestAssistDraftUsesConversationAndReturnsValidatedDraft(t *testing.T) {
 	provider := &miniAppAssistantTestProvider{
 		content: `{"reply":"Добавил обязательное поле проекта.","changes":["Добавлено поле project"],"draft":` + string(rawDraft) + `}`,
 	}
-	executor := NewProviderModelExecutor(&config.Config{
-		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "fake/model"}},
-		Agent:     config.Agent{Model: "fake/model"},
-	})
-	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+	executor := assistantTestExecutor(provider)
 
 	result, err := executor.AssistDraft(context.Background(), DraftAssistantRequest{
 		Draft:   app,
-		History: []DraftAssistantMessage{{Role: "user", Content: "Сначала добавь описание"}, {Role: "assistant", Content: "Готово"}},
+		History: []DraftAssistantMessage{{Role: "user", Content: "Сначала добавь описание"}, {Role: " Assistant ", Content: "Готово"}},
 		Prompt:  "Добавь обязательное поле проекта",
 	})
 	if err != nil {
@@ -64,14 +59,10 @@ func TestAssistDraftUsesConversationAndReturnsValidatedDraft(t *testing.T) {
 	}
 }
 
-func assistantTestExecutor(provider llm.Provider) *ProviderModelExecutor {
-	executor := NewProviderModelExecutor(&config.Config{
-		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "fake/model"}},
-		Agent:     config.Agent{Model: "fake/model"},
-	})
-	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
-	return executor
+func assistantTestExecutor(provider llm.Provider) *ModelRuntime {
+	backend := foxxycode.NewProviderModelExecutor(miniAppModelTestConfig())
+	backend.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+	return NewModelRuntime(backend)
 }
 
 // History is capped by length, and a Go string slices by byte, so a cut inside
@@ -154,12 +145,7 @@ func TestAssistDraftRejectsIdentityChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &miniAppAssistantTestProvider{content: `{"reply":"changed","draft":` + string(rawDraft) + `}`}
-	executor := NewProviderModelExecutor(&config.Config{
-		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
-		Models:    []config.ModelEntry{{Model: "fake/model"}},
-		Agent:     config.Agent{Model: "fake/model"},
-	})
-	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
+	executor := assistantTestExecutor(provider)
 
 	if _, err := executor.AssistDraft(context.Background(), DraftAssistantRequest{Draft: app, Prompt: "Переименуй приложение"}); err == nil || !strings.Contains(err.Error(), "id") {
 		t.Fatalf("identity change error = %v, want id rejection", err)

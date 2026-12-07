@@ -6,6 +6,8 @@ import (
 	"context"
 	"reflect"
 	"testing"
+
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 )
 
 func TestResolveValuePreservesTypedReferencesAndInterpolates(t *testing.T) {
@@ -90,10 +92,10 @@ func TestValidateJSONTypeChecksNestedSchema(t *testing.T) {
 			},
 		}},
 	}
-	if err := validateJSONType(map[string]any{"items": []any{map[string]any{"score": 2.0}}}, schema); err != nil {
+	if err := api.ValidateJSONType(map[string]any{"items": []any{map[string]any{"score": 2.0}}}, schema); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateJSONType(map[string]any{"items": []any{map[string]any{"score": 0.0}}}, schema); err == nil {
+	if err := api.ValidateJSONType(map[string]any{"items": []any{map[string]any{"score": 0.0}}}, schema); err == nil {
 		t.Fatal("nested schema minimum was not enforced")
 	}
 }

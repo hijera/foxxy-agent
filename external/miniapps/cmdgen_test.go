@@ -36,11 +36,9 @@ func (*cmdgenProvider) Stream(context.Context, []llm.Message, []llm.ToolDefiniti
 	return nil, nil
 }
 
-func cmdgenExecutor(t *testing.T, provider llm.Provider) *ProviderModelExecutor {
+func cmdgenExecutor(t *testing.T, provider llm.Provider) *ModelRuntime {
 	t.Helper()
-	executor := NewProviderModelExecutor(miniAppModelTestConfig())
-	executor.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return provider, nil })
-	return executor
+	return assistantTestExecutor(provider)
 }
 
 func goodGeneratedEnvelope(permission string) string {

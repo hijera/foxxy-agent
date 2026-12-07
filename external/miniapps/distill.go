@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
@@ -247,7 +248,7 @@ func synthesizeMiniApp(input DistillInput, trace NormalizedTrace, scenario Trace
 		// between analysis and synthesis would produce an app that can never
 		// run, so it is a hard error rather than a silent omission.
 		if strings.HasPrefix(tool, "cmd_") {
-			profile, declared := commandProfileByToolName(input.CommandProfiles, tool)
+			profile, declared := api.CommandProfileByToolName(input.CommandProfiles, tool)
 			if !declared {
 				return MiniApp{}, fmt.Errorf("command profile for %s is no longer available", tool)
 			}

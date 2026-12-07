@@ -312,7 +312,7 @@ func (s *miniAppsFeatureState) askAssistantForProjectInput() error {
 	if err != nil {
 		return err
 	}
-	s.srv.miniAppsHTTPState().assistant.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) {
+	s.srv.miniAppsHTTPState().modelBackend.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) {
 		return &httpMiniAppAssistantTestProvider{content: string(reply)}, nil
 	})
 

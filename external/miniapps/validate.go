@@ -3,15 +3,15 @@
 package miniapps
 
 import (
-	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
-
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
+	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 )
 
 // MissingInputError distinguishes an incomplete launch form from an invalid
@@ -760,12 +760,12 @@ func validateInputs(spec []Input, values map[string]any, refs map[string]any) er
 				return fmt.Errorf("input %q must be a boolean", input.ID)
 			}
 		case "integer":
-			n, ok := number(value)
+			n, ok := api.JSONNumber(value)
 			if !ok || n != float64(int64(n)) {
 				return fmt.Errorf("input %q must be an integer", input.ID)
 			}
 		case "number":
-			if _, ok := number(value); !ok {
+			if _, ok := api.JSONNumber(value); !ok {
 				return fmt.Errorf("input %q must be a number", input.ID)
 			}
 		case "files":
@@ -774,10 +774,10 @@ func validateInputs(spec []Input, values map[string]any, refs map[string]any) er
 				return fmt.Errorf("input %q must be an array", input.ID)
 			}
 		}
-		if len(input.Validation.Enum) > 0 && !containsJSON(input.Validation.Enum, value) {
+		if len(input.Validation.Enum) > 0 && !api.ContainsJSON(input.Validation.Enum, value) {
 			return fmt.Errorf("input %q is not an allowed value", input.ID)
 		}
-		if numeric, ok := number(value); ok {
+		if numeric, ok := api.JSONNumber(value); ok {
 			if input.Validation.Minimum != nil && numeric < *input.Validation.Minimum {
 				return fmt.Errorf("input %q is below its minimum", input.ID)
 			}
@@ -893,20 +893,6 @@ func collectInputConditionRefs(condition *Condition, found map[string]bool) {
 	for index := range condition.Args {
 		collectInputConditionRefs(&condition.Args[index], found)
 	}
-}
-
-func containsJSON(items []any, value any) bool {
-	target, err := json.Marshal(value)
-	if err != nil {
-		return false
-	}
-	for _, item := range items {
-		raw, err := json.Marshal(item)
-		if err == nil && string(raw) == string(target) {
-			return true
-		}
-	}
-	return false
 }
 
 func validSemanticVersion(version string) bool {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
 	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 )
 
@@ -27,7 +28,7 @@ func inputReference(value any) string {
 // other file parameters remain explicit uploads for the author to review.
 func enrichCommandForms(app *MiniApp, specs map[string]TraceInputSpec) {
 	for _, step := range app.Workflow {
-		profile, ok := commandProfileByToolName(app.Requirements.Commands, step.Tool)
+		profile, ok := api.CommandProfileByToolName(app.Requirements.Commands, step.Tool)
 		if !ok {
 			continue
 		}

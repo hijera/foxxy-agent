@@ -3,8 +3,6 @@
 package miniapps
 
 import (
-	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
-
 	"bufio"
 	"context"
 	"encoding/json"
@@ -15,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
+	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 )
 
 // JobKind identifies the asynchronous operation represented by AsyncJob.
@@ -674,7 +675,7 @@ func (s *Service) commandTrustConfirmation(app MiniApp, stepID string) *PendingC
 func (s *Service) commandProfileForConfirmation(steps []Step, commands []cmdprofile.ProfileSpec, want, prefix string, depth int) (cmdprofile.ProfileSpec, bool) {
 	for _, step := range steps {
 		if prefix+step.ID == want && step.Kind == "tool" {
-			return commandProfileByToolName(commands, step.Tool)
+			return api.CommandProfileByToolName(commands, step.Tool)
 		}
 		if profile, found := s.commandProfileForConfirmation(step.Then, commands, want, prefix, depth); found {
 			return profile, true

@@ -3,8 +3,6 @@
 package miniapps
 
 import (
-	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
-
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -17,6 +15,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hijera/foxxycode-agent/external/miniapps/api"
+	"github.com/hijera/foxxycode-agent/internal/cmdprofile"
 )
 
 // AppStore is the storage contract required by the runtime. Store implements
@@ -375,7 +376,7 @@ func (e *runExecution) complete() (Run, error) {
 		if err != nil {
 			return e.finish(fmt.Errorf("output %s: %w", output.ID, err))
 		}
-		if err := validateJSONType(value, output.Schema); err != nil {
+		if err := api.ValidateJSONType(value, output.Schema); err != nil {
 			return e.finish(fmt.Errorf("output %s: %w", output.ID, err))
 		}
 		outputs[output.ID] = value
@@ -461,7 +462,7 @@ func (r *Runner) firstMissingConfirmation(steps []Step, commands []cmdprofile.Pr
 			continue
 		}
 		if step.Kind == "tool" {
-			if profile, declared := commandProfileByToolName(commands, step.Tool); declared {
+			if profile, declared := api.CommandProfileByToolName(commands, step.Tool); declared {
 				if checker, ok := r.executors.Tool.(interface {
 					PreflightCommandProfile(cmdprofile.ProfileSpec) error
 				}); ok {
@@ -801,7 +802,7 @@ func (e *runExecution) executeSteps(steps []Step) error {
 			_ = e.emit(e.ctx, RunEvent{Type: "step.failed", StepID: resultStepID, Status: result.Status, Attempt: result.Attempts, Message: result.Error})
 			return fmt.Errorf("step %s: %w", step.ID, execErr)
 		}
-		if err := validateJSONType(output, step.OutputSchema); err != nil {
+		if err := api.ValidateJSONType(output, step.OutputSchema); err != nil {
 			result.Status = RunFailed
 			result.Error = err.Error()
 			result.FinishedAt = time.Now().UTC()
@@ -858,7 +859,7 @@ func (e *runExecution) executeStep(ctx context.Context, step Step) (any, error) 
 			return nil, err
 		}
 		request := ToolRequest{AppID: e.app.ID, RunID: e.run.ID, StepID: step.ID, Tool: step.Tool, Arguments: args, Workspace: e.workspace}
-		if profile, declared := commandProfileByToolName(e.app.Requirements.Commands, step.Tool); declared {
+		if profile, declared := api.CommandProfileByToolName(e.app.Requirements.Commands, step.Tool); declared {
 			attached := profile.Clone()
 			request.CommandProfile = &attached
 		}
@@ -1030,7 +1031,7 @@ func (e *runExecution) evaluateCheck(check SuccessCheck) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return validateJSONType(value, check.Schema) == nil, nil
+		return api.ValidateJSONType(value, check.Schema) == nil, nil
 	case "prompt":
 		if e.runner.executors.Model == nil {
 			return false, errors.New("model executor is unavailable")
