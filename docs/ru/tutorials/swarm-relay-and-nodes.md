@@ -72,7 +72,7 @@ x-node: &node
 
 services:
   relay:
-    image: ghcr.io/foxxycode-project/foxxycode-agent:latest
+    image: ghcr.io/hijera/foxxy-agent:latest
     command: serve
     environment:
       FOXXYCODE_HOME: /home/user/.foxxycode

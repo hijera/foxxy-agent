@@ -108,7 +108,7 @@ make docs-check      # regenerate into memory and fail on drift, missing pages, 
 make docs-stamp PAGES="docs/ru/features/mcp.md"  # record that a translation follows its English page
 ```
 
-`make docs-check` выполняется в CI как задание **Documentation** и в pre-commit хуке для коммитов, которые затрагивают `docs/`, README, `AGENTS.md`, `DESIGN.md`, `CONTRIBUTING.md` или схему конфигурации (там без сборки CLI, через `go run ./cmd/docsgen -skip-cli`). Проверка ссылок разрешает каждую относительную ссылку и изображение и каждый `#anchor` по заголовкам целевой страницы так, как это делает GitHub; огороженные блоки кода пропускаются.
+`make docs-check` выполняется в CI как задание **Documentation** и в pre-commit хуке для коммитов, которые затрагивают `docs/`, README, `AGENTS.md`, `DESIGN.md`, `CONTRIBUTING.md` или схему конфигурации (там без сборки CLI, через `go run ./cmd/docsgen -skip-cli -stale-translations warn`). Проверка ссылок разрешает каждую относительную ссылку и изображение и каждый `#anchor` по заголовкам целевой страницы так, как это делает GitHub; огороженные блоки кода пропускаются.
 
 
 
@@ -124,4 +124,4 @@ make docs-stamp PAGES="docs/ru/features/mcp.md"  # record that a translation fol
 
 [`DESIGN.md`](../../../DESIGN.md) в корне репозитория является визуальным и поведенческим контрактом встроенной SPA: токены, раскладка, поведение компонентов, локализация и процесс разработки. Изменение `external/ui/src/`, которое меняет вид или поведение компонента, в том же изменении обновляет `DESIGN.md` и страницу интерфейса [Web UI](../surfaces/web-ui.md), если пользователь видит разницу. Фирменные файлы (логотипы, favicon, social preview) описаны в указателе ассетов.
 
-<!-- docsgen:source sha256=875853234cb534f8 -->
+<!-- docsgen:source sha256=d189b53224a4cb4a -->

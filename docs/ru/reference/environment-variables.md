@@ -97,7 +97,7 @@ MCP-серверы, запущенные через stdio, получают ок
 
 | Переменная | Кто читает | Значение | Где описано |
 |---|---|---|---|
-| `FOXXYCODE_IMAGE` | `docker-compose.yml` | Образ для запуска; по умолчанию `ghcr.io/foxxycode-project/foxxycode-agent:latest`. | [Docker](../getting-started/docker.md#docker-compose) |
+| `FOXXYCODE_IMAGE` | `docker-compose.yml` | Образ для запуска; по умолчанию `ghcr.io/hijera/foxxy-agent:latest`. | [Docker](../getting-started/docker.md#docker-compose) |
 | `FOXXYCODE_COMMAND` | `docker-compose.yml`, `docker-compose.dev.yml` | Командная строка контейнера; по умолчанию `serve -H 0.0.0.0 -P 12345`. | [Docker](../getting-started/docker.md#docker-compose) |
 | `FOXXYCODE_HTTP_PORT` | оба compose-файла | Порт хоста, который пробрасывается на порт 12345 контейнера. | [Docker](../getting-started/docker.md#docker-compose) |
 | `FOXXYCODE_CONFIG`, `FOXXYCODE_CWD`, `FOXXYCODE_HOME` | оба compose-файла | Пути на хосте, которые монтируются как файл конфигурации, рабочая папка и каталог состояния (по умолчанию `./config.yaml`, `./workspace`, `./foxxycode_home`). | [Docker](../getting-started/docker.md#docker-compose) |

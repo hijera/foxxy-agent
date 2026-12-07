@@ -10,7 +10,7 @@
 - [`.dockerignore`](../../../.dockerignore) - держит контекст сборки маленьким; никогда не коммитьте **`config.yaml`** с секретами;
 - [`examples/httpserver/docker.sh`](../../../examples/httpserver/docker.sh) - автоматический smoke-тест.
 
-Опубликованные образы - **[foxxycode-agent на GHCR](https://github.com/hijera/foxxy-agent/pkgs/container/foxxycode-agent)** (`ghcr.io/foxxycode-project/foxxycode-agent`). CI собирает **мультиархитектурные** манифесты (**`linux/amd64`**, **`linux/arm64`**) по тегам SemVer и, когда это уместно, пушит плавающие алиасы (**`latest`**, **`MAJOR.MINOR`**, **`MAJOR`**) - см. [`.github/workflows/docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml).
+Опубликованные образы - **[foxxy-agent на GHCR](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent)** (`ghcr.io/hijera/foxxy-agent`). CI собирает **мультиархитектурные** манифесты (**`linux/amd64`**, **`linux/arm64`**) по тегам SemVer и, когда это уместно, пушит плавающие алиасы (**`latest`**, **`MAJOR.MINOR`**, **`MAJOR`**) - см. [`.github/workflows/docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml).
 
 На Apple Silicon и хостах Linux на arm64 скачивайте образ как обычно; Docker сам выбирает **`arm64`**, и в этом варианте лежит бинарник **`aarch64`**, который CI вычитывает из образа перед пушем (см. [Проверка платформ образа](#проверка-платформ-образа)). Платформу можно закрепить и явно.
 

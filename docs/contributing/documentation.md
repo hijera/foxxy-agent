@@ -107,7 +107,7 @@ make docs-check      # regenerate into memory and fail on drift, missing pages, 
 make docs-stamp PAGES="docs/ru/features/mcp.md"  # record that a translation follows its English page
 ```
 
-`make docs-check` runs in CI as the job **Documentation** and in the pre-commit hook for commits that touch `docs/`, the README, `AGENTS.md`, `DESIGN.md`, `CONTRIBUTING.md` or the config schema (there without the CLI build: `go run ./cmd/docsgen -skip-cli`). The link check resolves every relative link and image and every `#anchor` against the headings of the target page (and explicit `<a id>` anchors), GitHub style; fenced code blocks are ignored.
+`make docs-check` runs in CI as the job **Documentation** and in the pre-commit hook for commits that touch `docs/`, the README, `AGENTS.md`, `DESIGN.md`, `CONTRIBUTING.md` or the config schema (there without the CLI build: `go run ./cmd/docsgen -skip-cli -stale-translations warn`). The link check resolves every relative link and image and every `#anchor` against the headings of the target page (and explicit `<a id>` anchors), GitHub style; fenced code blocks are ignored.
 
 `llms.txt` and `llms-full.txt` are **not kept in this repository**: a concatenation of every page conflicted in every branch that touched one. The website build renders them (`go run ./cmd/docsgen -publish -skip-cli`, run by `make site` / `make site-check` and by the **Website** workflow) into the checkout it publishes, where they are served at **`https://hijera.github.io/foxxy-agent/llms.txt`** and **`https://hijera.github.io/foxxy-agent/llms-full.txt`**; `.gitignore` covers the paths, so a local copy never reaches a commit.
 

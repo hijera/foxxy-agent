@@ -120,6 +120,10 @@ export function DocsView(props: {
     }
   }, [slug, contents, onOpen]);
 
+  const scrolledRef = useRef<{
+    slug: string | null;
+    anchor: string | null;
+  } | null>(null);
   // What the page on screen was read as. A failed read may not leave a page
   // from another slug or another language standing beside its error as if it
   // were the answer.
@@ -141,6 +145,7 @@ export function DocsView(props: {
           const held = pageFetchedFor.current;
           if (!held || held.slug !== slug || held.locale !== locale) {
             pageFetchedFor.current = null;
+            scrolledRef.current = null;
             setPage(null);
           }
         }
@@ -161,10 +166,6 @@ export function DocsView(props: {
   // the section the address names, or to the top of a page just opened. A
   // re-read of the same page in another language keeps the place the reader
   // is at: only a new page or a new anchor scrolls.
-  const scrolledRef = useRef<{
-    slug: string | null;
-    anchor: string | null;
-  } | null>(null);
   useLayoutEffect(() => {
     const root = articleRef.current;
     if (!root || !page || page.slug !== slug) {

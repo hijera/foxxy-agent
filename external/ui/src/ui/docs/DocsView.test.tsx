@@ -352,6 +352,51 @@ describe("DocsView", () => {
     }
   });
 
+  it("scrolls to the anchor when returning from a failed page load", async () => {
+    const scroll = vi.fn();
+    const old = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scroll,
+      configurable: true,
+    });
+    try {
+      const onOpen = vi.fn();
+      const view = render(
+        <DocsView
+          slug="features/mentions"
+          anchor="completion"
+          onOpen={onOpen}
+        />,
+      );
+      await screen.findByText("Intro text.");
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+      view.rerender(
+        <DocsView slug="features/missing" anchor={null} onOpen={onOpen} />,
+      );
+      expect((await screen.findByTestId("docs-error")).textContent).toContain(
+        "no documentation page",
+      );
+      scroll.mockClear();
+      view.rerender(
+        <DocsView
+          slug="features/mentions"
+          anchor="completion"
+          onOpen={onOpen}
+        />,
+      );
+      await screen.findByText("Intro text.");
+      await waitFor(() => expect(scroll).toHaveBeenCalled());
+    } finally {
+      if (old)
+        Object.defineProperty(HTMLElement.prototype, "scrollIntoView", old);
+      else
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  });
+
   it("drops the page of another language when the read in the new one fails", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
