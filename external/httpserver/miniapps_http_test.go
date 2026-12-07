@@ -652,8 +652,8 @@ func TestMiniAppsUploadRejectsInputOverItsByteLimit(t *testing.T) {
 	limit := int64(3)
 	app := miniapps.MiniApp{
 		SchemaVersion: miniapps.SchemaVersion, Kind: miniapps.KindMiniApp, ID: "upload-limit-app", State: miniapps.StateDraft,
-		Metadata: miniapps.Metadata{Name: "Upload limit", Goal: "Bound uploads"},
-		Inputs:   []miniapps.Input{{ID: "source", Type: "file", Title: "Source", Required: true, UI: miniapps.InputUI{Control: "file"}, Validation: miniapps.Validation{MaxTotalBytes: &limit}}},
+		Metadata:    miniapps.Metadata{Name: "Upload limit", Goal: "Bound uploads"},
+		Inputs:      []miniapps.Input{{ID: "source", Type: "file", Title: "Source", Required: true, UI: miniapps.InputUI{Control: "file"}, Validation: miniapps.Validation{MaxTotalBytes: &limit}}},
 		Permissions: miniapps.Permissions{Tools: []string{"read", "write"}},
 		Workflow: []miniapps.Step{
 			{ID: "read-source", Kind: "tool", Title: "Read", Tool: "read", Arguments: map[string]any{"path": miniapps.Ref{Ref: "inputs.source"}}},

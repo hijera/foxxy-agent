@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -171,13 +172,15 @@ test("mini-agent proposes a draft change that can be applied locally", async () 
     return json({});
   });
 
-  render(
-    <MiniAppsPage
-      selectedAppId="hello"
-      onNavigate={() => {}}
-      onClose={() => {}}
-    />,
-  );
+  await act(async () => {
+    render(
+      <MiniAppsPage
+        selectedAppId="hello"
+        onNavigate={() => {}}
+        onClose={() => {}}
+      />,
+    );
+  });
   expect(
     await screen.findByRole("heading", { name: "Mini App assistant" }),
   ).toBeInTheDocument();
