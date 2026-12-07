@@ -235,10 +235,18 @@ test("mini-agent errors are announced as errors", async () => {
   fireEvent.change(screen.getByLabelText("Message to the Mini App assistant"), {
     target: { value: "Add a file name" },
   });
-  fireEvent.click(screen.getByText("Ask agent"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Assistant response is invalid",
+  fireEvent.click(screen.getByRole("button", { name: "Ask agent" }));
+  await waitFor(
+    () =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/assistant"),
+        expect.objectContaining({ method: "POST" }),
+      ),
+    { timeout: 5000 },
   );
+  expect(
+    await screen.findByRole("alert", {}, { timeout: 5000 }),
+  ).toHaveTextContent("Assistant response is invalid");
 });
 
 function mockVerificationFlow() {
