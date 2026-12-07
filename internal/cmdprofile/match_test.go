@@ -48,6 +48,10 @@ func TestTokenizeSimpleCommandRejectsShellSyntax(t *testing.T) {
 		"echo $HOME",
 		"ffmpeg -i in.mp4\nrm -rf .",
 		"echo (test)",
+		"ffmpeg *.mp4 out.mp4",
+		"ffmpeg ~/clip.mp4 out.mp4",
+		"ffmpeg input.mp4 # comment",
+		"echo hello\\ world",
 		`echo "unterminated`,
 		`echo ab"cd"`,
 		`echo \"escaped\"`,
@@ -57,6 +61,14 @@ func TestTokenizeSimpleCommandRejectsShellSyntax(t *testing.T) {
 	for _, command := range rejected {
 		if _, err := TokenizeSimpleCommand(command); !errors.Is(err, ErrShellComplex) {
 			t.Errorf("TokenizeSimpleCommand(%q) error = %v, want ErrShellComplex", command, err)
+		}
+	}
+}
+
+func TestTokenizeSimpleCommandAllowsQuotedShellMetacharactersAsLiterals(t *testing.T) {
+	for _, command := range []string{`ffmpeg "*.mp4" out.mp4`, `ffmpeg '~/clip.mp4' out.mp4`} {
+		if _, err := TokenizeSimpleCommand(command); err != nil {
+			t.Errorf("quoted literal %q rejected: %v", command, err)
 		}
 	}
 }

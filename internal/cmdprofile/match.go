@@ -65,6 +65,9 @@ func TokenizeSimpleCommand(command string) ([]string, error) {
 			if strings.ContainsAny(token, `"'`) {
 				return nil, fmt.Errorf("%w: quote opens inside a token", ErrShellComplex)
 			}
+			if strings.ContainsAny(token, "*?[]") || strings.HasPrefix(token, "~") || strings.HasPrefix(token, "#") || strings.HasSuffix(token, "\\") {
+				return nil, fmt.Errorf("%w: unquoted shell expansion in %q", ErrShellComplex, token)
+			}
 			tokens = append(tokens, token)
 		}
 	}

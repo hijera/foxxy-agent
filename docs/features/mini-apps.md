@@ -99,6 +99,9 @@ Inputs use `ui.order`, optional `ui.group`, descriptions and typed controls:
 text, multiline text, numbers, booleans, enums, dates, secrets and file uploads.
 The editor assistant can update these declarations without generating executable
 HTML or JavaScript. The input editor also exposes File and Files types.
+Conditions short-circuit in declaration order. If a conditional required input
+is missing when a run starts, the job ends with an error asking the caller to
+start a new run with that value; there is no mid-run input form.
 
 A command step exposes stdout as a string at
 `steps.<step_id>.outputs.result`, including when that string contains JSON. Bind
@@ -130,6 +133,10 @@ outputs support text, JSON and tables. Files remain accessible from persisted
 run history after a reload. Choosing an old run reopens its results, and an
 active run can be cancelled. A command-trust confirmation continues the same
 run instead of adding a second history row.
+Workflow tools that write files can use `run.output_dir`; it is inside the
+confined workspace and its files are collected with other run artifacts. Saving
+an unchanged draft keeps its revision-bound tests and upload fixtures. Changing
+the draft clears those checks and removes stale fixture references.
 
 ## Example: MP4 to MP3
 

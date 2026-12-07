@@ -1,9 +1,11 @@
 package cmdprofile
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -37,6 +39,37 @@ func TestTrustStoreRoundTrip(t *testing.T) {
 	// A second store over the same home sees the same approvals (re-read per call).
 	if !NewTrustStore(home).Trusted(hash, binary) {
 		t.Fatal("a fresh store did not see the persisted approval")
+	}
+}
+
+func TestTrustStoreConcurrentInstancesKeepEveryReceipt(t *testing.T) {
+	home := t.TempDir()
+	binary := filepath.Join(home, "fake-command")
+	if err := os.WriteFile(binary, []byte("command"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const writers = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			errs <- NewTrustStore(home).Record(fmt.Sprintf("profile-%d", index), binary)
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("Record(): %v", err)
+		}
+	}
+	store := NewTrustStore(home)
+	for i := 0; i < writers; i++ {
+		if !store.Trusted(fmt.Sprintf("profile-%d", i), binary) {
+			t.Errorf("receipt %d was lost", i)
+		}
 	}
 }
 

@@ -62,6 +62,24 @@ func TestEvaluateConditionOperatorsAndErrors(t *testing.T) {
 	}
 }
 
+func TestLogicalConditionsShortCircuitMissingReferences(t *testing.T) {
+	refs := map[string]any{"steps": map[string]any{}}
+	and := Condition{Op: "and", Args: []Condition{
+		{Op: "exists", Value: Ref{Ref: "steps.skipped.outputs.result"}},
+		{Op: "eq", Left: Ref{Ref: "steps.skipped.outputs.result"}, Right: "ok"},
+	}}
+	if got, err := EvaluateCondition(and, refs); err != nil || got {
+		t.Fatalf("and short circuit = %v, %v; want false, nil", got, err)
+	}
+	or := Condition{Op: "or", Args: []Condition{
+		{Op: "eq", Left: "ready", Right: "ready"},
+		{Op: "eq", Left: Ref{Ref: "steps.skipped.outputs.result"}, Right: "ok"},
+	}}
+	if got, err := EvaluateCondition(or, refs); err != nil || !got {
+		t.Fatalf("or short circuit = %v, %v; want true, nil", got, err)
+	}
+}
+
 func TestValidateJSONTypeChecksNestedSchema(t *testing.T) {
 	schema := map[string]any{
 		"type": "object", "required": []any{"items"},

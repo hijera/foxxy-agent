@@ -74,11 +74,16 @@ func TestServiceTestRunPausesForTrustAndResumesAfterRecording(t *testing.T) {
 		t.Fatalf("confirmation details lack hash/binary: %#v", details)
 	}
 
-	// The HTTP layer records trust before resuming; mirror that contract here.
-	if err := cmdprofile.NewTrustStore(home).Record(hash, binary); err != nil {
-		t.Fatal(err)
+	if binding := waiting.Confirmation.CommandTrustBindingForServer(); binding == nil || binding.Hash != hash || binding.Binary != binary {
+		t.Fatalf("server trust binding = %+v, want hash and binary", binding)
 	}
-	if _, err := service.ConfirmRun(job.ID, &OperatorDecisions{Confirmations: map[string]bool{waiting.Confirmation.ID: true}}); err != nil {
+	if _, err := service.ConfirmRunWith(job.ID, &OperatorDecisions{Confirmations: map[string]bool{waiting.Confirmation.ID: true}}, func(current PendingConfirmation) error {
+		binding := current.CommandTrustBindingForServer()
+		if binding == nil {
+			t.Fatal("command trust binding missing from live confirmation")
+		}
+		return cmdprofile.NewTrustStore(home).Record(binding.Hash, binding.Binary)
+	}); err != nil {
 		t.Fatalf("ConfirmRun() = %v", err)
 	}
 	done := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status.terminal() })

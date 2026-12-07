@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestUploadedInputIsCopiedAndDeclaredResultSurvivesReload(t *testing.T) {
@@ -71,6 +73,58 @@ func TestUploadRejectsWrongInputAndChangedRevision(t *testing.T) {
 	if _, err := store.PutUpload(app, "source", "../a.txt", bytes.NewBufferString("a")); err == nil {
 		t.Fatal("unsafe filename accepted")
 	}
+}
+
+func TestSlowUploadDoesNotBlockDraftMutation(t *testing.T) {
+	store := NewStore(t.TempDir())
+	app := coreValidApp()
+	if err := store.CreateDraft(app, nil); err != nil {
+		t.Fatal(err)
+	}
+	reader := &blockingUploadReader{started: make(chan struct{}), release: make(chan struct{})}
+	result := make(chan error, 1)
+	go func() {
+		_, err := store.PutUpload(app, "source", "slow.txt", reader)
+		result <- err
+	}()
+	select {
+	case <-reader.started:
+	case <-time.After(2 * time.Second):
+		close(reader.release)
+		t.Fatal("upload did not begin reading its body")
+	}
+	second := coreValidApp()
+	second.ID = "unrelated-draft"
+	created := make(chan error, 1)
+	go func() { created <- store.CreateDraft(second, nil) }()
+	select {
+	case err := <-created:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(reader.release)
+		if err := <-result; err != nil {
+			t.Fatalf("slow upload failed after release: %v", err)
+		}
+		t.Fatal("slow upload held the store mutation lock")
+	}
+	close(reader.release)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type blockingUploadReader struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingUploadReader) Read(p []byte) (int, error) {
+	r.once.Do(func() { close(r.started) })
+	<-r.release
+	return copy(p, []byte("contents")), io.EOF
 }
 
 // Windows device names and trailing dot/space spellings round-trip through

@@ -432,7 +432,7 @@ func (r *Runner) runWithID(ctx context.Context, app MiniApp, inputs map[string]a
 		return finishMiniAppRun(run, err, secretVals)
 	}
 	runDir := filepath.Dir(workspace)
-	outputDir := filepath.Join(runDir, "artifacts")
+	outputDir := filepath.Join(workspace, "artifacts")
 	if err := os.MkdirAll(outputDir, 0o700); err != nil {
 		return finishMiniAppRun(run, err, secretVals)
 	}
@@ -1001,7 +1001,11 @@ func (e *runExecution) executeStep(ctx context.Context, step Step) (any, error) 
 		if e.decisions == nil || e.decisions.Confirmations == nil {
 			return nil, errWaitingForConfirmation
 		}
-		if !e.decisions.Confirmations[step.ID] {
+		approved, decided := e.decisions.Confirmations[step.ID]
+		if !decided {
+			return nil, errWaitingForConfirmation
+		}
+		if !approved {
 			return nil, fmt.Errorf("confirmation %q was rejected", step.ID)
 		}
 		return true, nil

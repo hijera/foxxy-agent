@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MiniAppsPage } from "./MiniAppsPage";
+import { rememberMiniAppRun } from "./runMemory";
 
 afterEach(() => {
   cleanup();
@@ -286,7 +287,7 @@ function mockVerificationFlow() {
     if (path.includes("/miniapp-runs/") && path.endsWith("/events"))
       return json({}, 500);
     if (path.endsWith("/miniapp-runs/test-job"))
-      return json({ id: "test-job", status: "succeeded" });
+      return json({ id: "test-job", revision: "r2", status: "succeeded" });
     if (path.endsWith("/miniapp-runs/release-job"))
       return json({ id: "release-job", status: "succeeded" });
     return json({});
@@ -345,6 +346,54 @@ test("a released run does not verify the edited draft", async () => {
   fireEvent.click(await screen.findByTestId("miniapps-run-start"));
   expect(await screen.findByText("Succeeded")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
+  expect(
+    screen.getByRole("button", { name: "Release version" }),
+  ).toBeDisabled();
+});
+
+test("a restored test of an older draft revision does not verify the current draft", async () => {
+  rememberMiniAppRun("hello", "old-draft-run");
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const path = String(input);
+    if (path === "/foxxycode/miniapps")
+      return json({
+        apps: [{ id: "hello", name: "Greeting", state: "draft" }],
+      });
+    if (path.endsWith("/draft"))
+      return json({
+        id: "hello",
+        state: "draft",
+        revision: "r2",
+        metadata: { name: "Greeting", goal: "Write greeting" },
+        inputs: [],
+        workflow: [],
+        success: {},
+      });
+    if (path.endsWith("/authoring/source")) return json({});
+    if (path.endsWith("/miniapps/hello/runs")) return json({ runs: [] });
+    if (path.endsWith("/miniapp-runs/old-draft-run"))
+      return json({
+        id: "old-draft-run",
+        app_id: "hello",
+        revision: "r1",
+        status: "succeeded",
+      });
+    if (path.endsWith("/validate")) return json({ valid: true, issues: [] });
+    if (path.endsWith("/sanitize")) return json({ clean: true, findings: [] });
+    if (path.includes("/events")) return json({}, 500);
+    return json({});
+  });
+  render(
+    <MiniAppsPage
+      selectedAppId="hello"
+      onNavigate={() => {}}
+      onClose={() => {}}
+    />,
+  );
+  expect(await screen.findByText("Succeeded")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  await validateAndSanitizeCurrentDraft();
   fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed/ }));
   expect(
     screen.getByRole("button", { name: "Release version" }),

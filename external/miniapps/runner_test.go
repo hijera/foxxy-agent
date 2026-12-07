@@ -153,6 +153,33 @@ func TestRunnerSequentialRefsOutputsEventsAndPersistence(t *testing.T) {
 	}
 }
 
+func TestRunOutputDirectoryIsInsideToolWorkspace(t *testing.T) {
+	app := runnerTestApp()
+	app.Workflow = app.Workflow[:1]
+	app.Success.Checks = []SuccessCheck{{Kind: "step", Step: "first", Status: string(RunSucceeded)}}
+	app.Workflow[0].Arguments = map[string]any{"path": Ref{Ref: "run.output_dir"}}
+	app.Outputs = []Output{{ID: "result", Type: "file", Value: "artifacts/result.txt", Renderer: "download"}}
+	store := &runnerTestStore{apps: map[string]MiniApp{app.ID: app}}
+	tool := &runnerTestTool{fn: func(_ context.Context, req ToolRequest) (any, error) {
+		path := req.Arguments.(map[string]any)["path"].(string)
+		relative, err := filepath.Rel(req.Workspace, path)
+		if err != nil || relative != "artifacts" {
+			return nil, fmt.Errorf("output directory %q is outside workspace %q", path, req.Workspace)
+		}
+		if err := os.WriteFile(filepath.Join(path, "result.txt"), []byte("result"), 0o600); err != nil {
+			return nil, err
+		}
+		return "done", nil
+	}}
+	run, err := NewRunner(store, Executors{Tool: tool}).RunPortable(context.Background(), app, map[string]any{"source": "input"}, nil)
+	if err != nil || run.Status != RunSucceeded {
+		t.Fatalf("run = %+v, %v", run, err)
+	}
+	if len(run.Files) != 1 || run.Files[0].Path != "artifacts/result.txt" {
+		t.Fatalf("collected files = %+v", run.Files)
+	}
+}
+
 func TestRunnerKeepsWorkspaceBesidePersistedRun(t *testing.T) {
 	app := runnerTestApp()
 	runRoot := t.TempDir()

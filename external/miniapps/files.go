@@ -106,43 +106,38 @@ func (s *Store) PutUpload(app MiniApp, inputID, name string, source io.Reader) (
 		return Upload{}, fmt.Errorf("%w: invalid upload filename", ErrInvalid)
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	upload := Upload{ID: newID("upload"), AppID: app.ID, InputID: inputID, Revision: app.Revision, Version: app.Version, Name: name, CreatedAt: time.Now().UTC()}
 	dir, err := s.uploadDir(app.ID, upload.ID)
 	if err != nil {
+		s.mu.Unlock()
 		return Upload{}, err
 	}
-	entries, err := os.ReadDir(filepath.Dir(dir))
-	if err != nil && !os.IsNotExist(err) {
+	used, err := stagedUploadUsage(filepath.Dir(dir))
+	if err != nil {
+		s.mu.Unlock()
 		return Upload{}, err
 	}
-	var used int64
-	for _, entry := range entries {
-		if !entry.IsDir() || !portableIDPattern.MatchString(entry.Name()) {
-			continue
-		}
-		var previous Upload
-		path := filepath.Join(filepath.Dir(dir), entry.Name())
-		if readJSON(filepath.Join(path, "upload.json"), &previous) != nil {
-			continue
-		}
-		if time.Since(previous.CreatedAt) > uploadLifetime {
-			_ = os.RemoveAll(path)
-			continue
-		}
-		used += previous.SizeBytes
-	}
-	// Pinned verification fixtures count against the same storage quota: they
-	// never expire, so without this scan repeated source verifications could
-	// grow an app's footprint past the staged-upload ceiling.
 	used += scanPinnedUploadUsage(filepath.Join(filepath.Dir(dir), "..", "draft", "authoring", "uploads"))
-	limit := min(MaxUploadBytes, maxUploadStorageBytes-used)
+	limit := min(MaxUploadBytes, maxUploadStorageBytes-used-s.uploadReservations[app.ID])
 	if input.Validation.MaxTotalBytes != nil {
 		limit = min(limit, *input.Validation.MaxTotalBytes)
 	}
 	if limit <= 0 {
+		s.mu.Unlock()
 		return Upload{}, fmt.Errorf("%w: upload storage limit reached", ErrUploadTooLarge)
 	}
+	// Reserve the possible bytes under the store lock, then perform the
+	// network-backed body copy without blocking unrelated store mutations.
+	s.uploadReservations[app.ID] += limit
+	s.mu.Unlock()
+	reservation := limit
+	defer func() {
+		if reservation > 0 {
+			s.mu.Lock()
+			s.uploadReservations[app.ID] -= reservation
+			s.mu.Unlock()
+		}
+	}()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Upload{}, err
 	}
@@ -183,11 +178,39 @@ func (s *Store) PutUpload(app MiniApp, inputID, name string, source io.Reader) (
 	if err := validateUpload(input, upload); err != nil {
 		return Upload{}, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := writeJSONAtomic(filepath.Join(dir, "upload.json"), upload, 0o600); err != nil {
 		return Upload{}, err
 	}
+	s.uploadReservations[app.ID] -= reservation - upload.SizeBytes
+	reservation = upload.SizeBytes
 	keep = true
 	return upload, nil
+}
+
+func stagedUploadUsage(root string) (int64, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	var used int64
+	for _, entry := range entries {
+		if !entry.IsDir() || !portableIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		var previous Upload
+		path := filepath.Join(root, entry.Name())
+		if readJSON(filepath.Join(path, "upload.json"), &previous) != nil {
+			continue
+		}
+		if time.Since(previous.CreatedAt) > uploadLifetime {
+			_ = os.RemoveAll(path)
+			continue
+		}
+		used += previous.SizeBytes
+	}
+	return used, nil
 }
 
 // scanPinnedUploadUsage sums the manifest sizes under an app's pinned

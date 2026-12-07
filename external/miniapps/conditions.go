@@ -148,10 +148,11 @@ func evaluateCondition(condition Condition, refs map[string]any) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if condition.Op == "and" {
-				result = result && value
-			} else {
-				result = result || value
+			if condition.Op == "and" && !value {
+				return false, nil
+			}
+			if condition.Op == "or" && value {
+				return true, nil
 			}
 		}
 		return result, nil

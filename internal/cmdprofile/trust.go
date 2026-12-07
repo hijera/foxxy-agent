@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hijera/foxxycode-agent/internal/platform"
 )
 
 // TrustFileName is the per-home approval store for portable command profiles,
@@ -40,6 +42,8 @@ type TrustStore struct {
 	path string
 	mu   sync.Mutex
 }
+
+var trustPathLocks sync.Map // canonical path -> *sync.Mutex
 
 // NewTrustStore returns the store for the given home directory. An empty home
 // yields an inert store: nothing is trusted and nothing can be recorded.
@@ -117,6 +121,22 @@ func (s *TrustStore) Record(hash, binaryPath string) error {
 	if err != nil {
 		return fmt.Errorf("bind approval to binary %q: %w", filepath.Clean(binaryPath), err)
 	}
+	pathKey, err := filepath.Abs(s.path)
+	if err != nil {
+		return err
+	}
+	value, _ := trustPathLocks.LoadOrStore(pathKey, &sync.Mutex{})
+	pathMu := value.(*sync.Mutex)
+	pathMu.Lock()
+	defer pathMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	unlockFile, err := platform.LockFile(s.path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlockFile()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries := s.readLocked()
@@ -125,12 +145,25 @@ func (s *TrustStore) Record(hash, binaryPath string) error {
 	if err != nil {
 		return fmt.Errorf("encode command trust file: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	// A unique temp file avoids collisions between processes; the lock keeps
+	// each read-modify-write transaction from overwriting another approval.
+	tempFile, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+"-*.tmp")
+	if err != nil {
 		return err
 	}
-	// Write-temp-then-rename so a concurrent reader never sees a torn file.
-	temp := s.path + ".tmp"
-	if err := os.WriteFile(temp, raw, 0o600); err != nil {
+	temp := tempFile.Name()
+	if err := tempFile.Chmod(0o600); err != nil {
+		_ = tempFile.Close()
+		_ = os.Remove(temp)
+		return err
+	}
+	if _, err := tempFile.Write(raw); err != nil {
+		_ = tempFile.Close()
+		_ = os.Remove(temp)
+		return err
+	}
+	if err := tempFile.Close(); err != nil {
+		_ = os.Remove(temp)
 		return err
 	}
 	if err := os.Rename(temp, s.path); err != nil {

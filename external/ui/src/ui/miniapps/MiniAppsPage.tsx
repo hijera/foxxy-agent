@@ -188,7 +188,11 @@ export function MiniAppsPage(props: {
           initialRun={running.initialRun}
           onClose={() => setRunning(null)}
           onCompleted={(run) => {
-            if (!running.released && run.status === "succeeded") {
+            if (
+              !running.released &&
+              run.status === "succeeded" &&
+              run.revision === selected.revision
+            ) {
               setVerifiedRevision(selected.revision || null);
             }
             void listRuns(selected.id).then((history) => {
@@ -254,7 +258,24 @@ export function MiniAppsPage(props: {
               setValidatedRevision(null);
               setSanitizedRevision(null);
             }}
-            onSaved={(app) => setSelected(app)}
+            onSaved={(app) => {
+              if ((selectionRef.current || "").trim() !== app.id) return;
+              setSelected(app);
+              if (app.state === "released" && app.version) {
+                const releasedVersion = app.version;
+                setApps((current) =>
+                  current.map((entry) =>
+                    entry.id === app.id
+                      ? {
+                          ...entry,
+                          state: "released",
+                          version: releasedVersion,
+                        }
+                      : entry,
+                  ),
+                );
+              }
+            }}
             onRun={(app, release) => setRunning({ app, released: release })}
             onRunReleased={() => void runReleased()}
           />

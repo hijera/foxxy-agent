@@ -33,18 +33,19 @@ var (
 // partially written JSON; the revision token provides cross-request conflict
 // detection for editors.
 type Store struct {
-	root    string
-	runRoot string
-	mu      sync.Mutex
+	root               string
+	runRoot            string
+	mu                 sync.Mutex
+	uploadReservations map[string]int64
 }
 
 func NewStore(root string) *Store {
 	clean := filepath.Clean(root)
-	return &Store{root: clean, runRoot: clean}
+	return &Store{root: clean, runRoot: clean, uploadReservations: make(map[string]int64)}
 }
 
 func NewStoreWithRunRoot(root, runRoot string) *Store {
-	return &Store{root: filepath.Clean(root), runRoot: filepath.Clean(runRoot)}
+	return &Store{root: filepath.Clean(root), runRoot: filepath.Clean(runRoot), uploadReservations: make(map[string]int64)}
 }
 
 func (s *Store) Root() string    { return s.root }
@@ -94,6 +95,11 @@ func (s *Store) UpdateDraft(id, expectedRevision string, app MiniApp) (MiniApp, 
 	}
 	if expectedRevision == "" || expectedRevision != current.Revision {
 		return MiniApp{}, fmt.Errorf("%w: expected %q, current %q", ErrRevisionConflict, expectedRevision, current.Revision)
+	}
+	if next, revisionErr := revisionFor(app); revisionErr != nil {
+		return MiniApp{}, revisionErr
+	} else if next == current.Revision {
+		return current, nil
 	}
 	if err := s.writeDraftLocked(app, nil, false); err != nil {
 		return MiniApp{}, err
@@ -147,6 +153,17 @@ func (s *Store) writeDraftLocked(app MiniApp, source *SourceEvidence, creating b
 	// A changed draft cannot reuse file fixtures selected for an older revision.
 	if !creating {
 		_ = os.RemoveAll(filepath.Join(dir, "draft", "authoring", "uploads"))
+		evidencePath := filepath.Join(dir, "draft", "authoring", "evidence.json")
+		var evidence SourceEvidence
+		readErr := readJSON(evidencePath, &evidence)
+		if readErr == nil && len(evidence.FixtureInputs) > 0 {
+			evidence.FixtureInputs = nil
+			if err := writeJSONAtomic(evidencePath, evidence, 0o600); err != nil {
+				return err
+			}
+		} else if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
+		}
 	}
 	// Passing tests and sanitization reports are revision-bound. Any draft
 	// mutation invalidates both artifacts before the catalog is updated.

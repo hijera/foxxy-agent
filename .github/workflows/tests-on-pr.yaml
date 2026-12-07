@@ -449,7 +449,10 @@ jobs:
           done
 
       - name: Run platform-dependent tests
-        run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/svnws/... ./internal/tools/svn/... ./internal/update/... ./internal/hooks/... ./internal/rules/... ./internal/skills/... ./external/miniapps/... ./internal/cmdprofile/... ./internal/tools/cmdprofile/...
+        run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/svnws/... ./internal/tools/svn/... ./internal/update/... ./internal/hooks/... ./internal/rules/... ./internal/skills/... ./internal/cmdprofile/... ./internal/tools/cmdprofile/...
+
+      - name: Run Mini Apps and command profile tests
+        run: go test -tags=http,miniapps ./external/miniapps/... ./external/httpserver/... ./internal/cmdprofile/... ./internal/tools/cmdprofile/...
 
       - name: Run console TUI tests (fake terminal, no pty)
         run: go test -tags=cli ./external/cli/...
@@ -594,7 +597,7 @@ jobs:
           cache: true
 
       - name: Build deb and rpm
-        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm"
+        run: make deb rpm PKG_TAGS="http miniapps scheduler memory cli gateway swarm"
 
       # The unit is rendered by internal/serve and held to the source file by a
       # Go test; this checks that both package formats carry that file byte for

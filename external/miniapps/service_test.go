@@ -105,6 +105,26 @@ func TestServiceTestRunVerifiesAndRecordsPassingTest(t *testing.T) {
 	}
 }
 
+func TestMissingConditionalInputFailsTheJobInsteadOfWaiting(t *testing.T) {
+	store := NewStore(t.TempDir())
+	app := verificationTestApp()
+	app.ID = "missing-conditional-input"
+	app.Inputs[0].Required = false
+	app.Inputs[0].RequiredWhen = &Condition{Op: "eq", Left: true, Right: true}
+	if err := store.CreateDraft(app, &SourceEvidence{AcceptedResult: "hello Ada"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store, NewRunner(store, Executors{Tool: serviceGreetTool{}}))
+	job, err := service.StartTestRun(app.ID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status.terminal() })
+	if completed.Status != JobFailed || !strings.Contains(completed.Error, "required input is missing") {
+		t.Fatalf("job = %+v, want a terminal missing-input error", completed)
+	}
+}
+
 func TestServiceTestRunPinsDraftRevision(t *testing.T) {
 	store := NewStore(t.TempDir())
 	app := verificationTestApp()
@@ -219,7 +239,7 @@ func TestServiceConfirmRunResumesWaitingConfirmation(t *testing.T) {
 	app.ID = "confirm-service"
 	app.Inputs = nil
 	app.Workflow = []Step{
-		{ID: "confirm", Kind: "confirm", Title: "Confirm", Message: "Proceed?"},
+		{ID: "confirm", Kind: "confirm", Title: "Confirm", Message: "Proceed?", Details: map[string]any{"kind": "command_profile", "hash": "forged", "binary": "forged"}},
 		{ID: "confirm-output", Kind: "confirm", Title: "Confirm output", Message: "Write the result?"},
 		{ID: "greet", Kind: "tool", Title: "Greet", Tool: "greet", Arguments: map[string]any{"name": "Ada"}},
 	}
@@ -243,8 +263,23 @@ func TestServiceConfirmRunResumesWaitingConfirmation(t *testing.T) {
 	if waiting.Confirmation == nil || waiting.Confirmation.ID != "confirm" || waiting.Confirmation.Message != "Proceed?" {
 		t.Fatalf("pending confirmation = %+v", waiting.Confirmation)
 	}
-	if _, err := service.ConfirmRun(job.ID, &OperatorDecisions{Confirmations: map[string]bool{"confirm": true}}); err != nil {
+	if waiting.Confirmation.CommandTrustBindingForServer() != nil {
+		t.Fatal("document confirmation details were treated as machine trust")
+	}
+	if _, err := service.ConfirmRunWith(job.ID, &OperatorDecisions{Confirmations: map[string]bool{"confirm": true}}, func(current PendingConfirmation) error {
+		if current.CommandTrustBindingForServer() != nil {
+			t.Fatal("document confirmation details reached the trust callback")
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
+	}
+	called := false
+	if _, err := service.ConfirmRunWith(job.ID, &OperatorDecisions{Confirmations: map[string]bool{"confirm": true}}, func(PendingConfirmation) error {
+		called = true
+		return nil
+	}); err == nil || called {
+		t.Fatalf("stale confirmation callback called=%v, err=%v", called, err)
 	}
 	waiting = waitForJob(t, service, job.ID, func(item AsyncJob) bool {
 		return item.Status == JobWaitingForConfirm && item.Confirmation != nil && item.Confirmation.ID == "confirm-output"
@@ -459,6 +494,48 @@ func TestServiceDynamicBranchConfirmationResumesWithoutReplayingSteps(t *testing
 	}
 	if tool.calls != 1 {
 		t.Fatalf("tool calls after resume = %d, want no replay", tool.calls)
+	}
+}
+
+func TestServiceConcurrentScenarioConfirmationStartsOneSynthesis(t *testing.T) {
+	service := NewService(NewStore(t.TempDir()), nil)
+	input := DistillInput{SessionID: "scenario-confirm-race", Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: "Greet Ada."},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "greet", InputJSON: `{"name":"Ada"}`}}},
+		{Role: llm.RoleTool, ToolCallID: "call-1", Content: "hello Ada"},
+		{Role: llm.RoleAssistant, Content: "hello Ada"},
+	}}
+	job, err := service.StartDistillation(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status == JobWaitingForScenario })
+	selection := TraceScenarioSelection{CandidateID: waiting.Candidates[0].ID}
+	const callers = 24
+	var ready, done sync.WaitGroup
+	var accepted atomic.Int32
+	ready.Add(callers)
+	done.Add(callers)
+	start := make(chan struct{})
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer done.Done()
+			ready.Done()
+			<-start
+			if _, confirmErr := service.ConfirmScenario(job.ID, selection); confirmErr == nil {
+				accepted.Add(1)
+			}
+		}()
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+	if got := accepted.Load(); got != 1 {
+		t.Fatalf("accepted scenario confirmations = %d, want one", got)
+	}
+	completed := waitForJob(t, service, job.ID, func(item AsyncJob) bool { return item.Status.terminal() })
+	if completed.Status != JobSucceeded {
+		t.Fatalf("distillation job = %+v", completed)
 	}
 }
 

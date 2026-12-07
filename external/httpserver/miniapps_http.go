@@ -814,14 +814,9 @@ func (s *Server) miniAppsRunConfirmationPost(w http.ResponseWriter, r *http.Requ
 			writeMiniAppsError(w, http.StatusUnprocessableEntity, "invalid_confirmation", decisionsErr.Error())
 			return
 		}
-		// For a command-profile checkpoint the decision alone is inert: the
-		// trust record clears the executor's gate on resume, so it must land
-		// first, and a write failure must abort the resume.
-		if err := s.recordCommandTrustFromConfirmation(job); err != nil {
-			s.writeMiniAppsServiceError(w, err)
-			return
-		}
-		resumed, confirmErr := state.service.ConfirmRun(runID, decisions)
+		resumed, confirmErr := state.service.ConfirmRunWith(runID, decisions, func(current miniapps.PendingConfirmation) error {
+			return s.recordCommandTrustFromConfirmation(current)
+		})
 		if confirmErr != nil {
 			s.writeMiniAppsServiceError(w, confirmErr)
 			return
@@ -848,11 +843,9 @@ func (s *Server) miniAppsRunConfirmationPost(w http.ResponseWriter, r *http.Requ
 		writeMiniAppsError(w, http.StatusUnprocessableEntity, "invalid_confirmation", decisionsErr.Error())
 		return
 	}
-	if err := s.recordCommandTrustFromConfirmation(job); err != nil {
-		s.writeMiniAppsServiceError(w, err)
-		return
-	}
-	resumed, err := state.service.ConfirmRun(job.ID, decisions)
+	resumed, err := state.service.ConfirmRunWith(job.ID, decisions, func(current miniapps.PendingConfirmation) error {
+		return s.recordCommandTrustFromConfirmation(current)
+	})
 	if err != nil {
 		s.writeMiniAppsServiceError(w, err)
 		return

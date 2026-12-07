@@ -153,7 +153,12 @@ func Run(ctx context.Context, spec ProfileSpec, params map[string]string, opts E
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, resolved, argv...)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Keep the process leader alive until the explicit process-tree reaper has
+	// had a chance to find and terminate its children on Windows.
+	cmd := exec.Command(resolved, argv...)
 	cmd.Dir = opts.CWD
 	cmd.WaitDelay = waitPipeDrainDelay
 	platform.AdaptCommand(cmd)

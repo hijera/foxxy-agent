@@ -25,6 +25,14 @@ func TestValidateMinimalWorkflowAndReferences(t *testing.T) {
 	}
 }
 
+func TestRequiredFilesInputRejectsEmptyArray(t *testing.T) {
+	app := coreValidApp()
+	app.Inputs[0].Type = "files"
+	if err := validateInputs(app.Inputs, map[string]any{app.Inputs[0].ID: []any{}}, map[string]any{"inputs": map[string]any{}}); err == nil {
+		t.Fatal("empty required files input accepted")
+	}
+}
+
 // A secrets.* reference would pass shape checks and then fail mid-run: the
 // runtime resolves secret inputs through the inputs root, so validation must
 // reject the root outright and name the working spelling.

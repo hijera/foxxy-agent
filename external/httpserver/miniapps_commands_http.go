@@ -158,20 +158,12 @@ func (s *Server) miniAppsCommandTrustPost(w http.ResponseWriter, r *http.Request
 // inert for a tool step: it is the trust record that clears the executor's
 // gate, so a write failure must abort the resume or the job would ping-pong
 // back to waiting_for_confirmation forever.
-func (s *Server) recordCommandTrustFromConfirmation(job miniapps.AsyncJob) error {
-	if job.Confirmation == nil {
+func (s *Server) recordCommandTrustFromConfirmation(confirmation miniapps.PendingConfirmation) error {
+	binding := confirmation.CommandTrustBindingForServer()
+	if binding == nil {
 		return nil
 	}
-	details, ok := job.Confirmation.Details.(map[string]any)
-	if !ok || details["kind"] != "command_profile" {
-		return nil
-	}
-	hash, _ := details["hash"].(string)
-	binary, _ := details["binary"].(string)
-	if hash == "" || binary == "" {
-		return nil
-	}
-	return cmdprofile.NewTrustStore(s.miniAppsCommandsHome()).Record(hash, binary)
+	return cmdprofile.NewTrustStore(s.miniAppsCommandsHome()).Record(binding.Hash, binding.Binary)
 }
 
 // miniAppsCommandInstallPost launches an async package-manager install for one

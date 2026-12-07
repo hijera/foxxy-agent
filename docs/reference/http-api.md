@@ -542,6 +542,8 @@ Execution routes:
   A confirmation response includes the exact confirmation id and reviewed
   message/details. **`GET /foxxycode/miniapps/{id}/runs`** returns sanitized run
   history without server filesystem paths.
+  A run that discovers a required input is missing ends as **`failed`** with an
+  actionable error; callers start a new run with the missing value.
 
 File transfer routes:
 

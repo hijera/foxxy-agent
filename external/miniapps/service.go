@@ -75,6 +75,23 @@ type PendingConfirmation struct {
 	ID      string `json:"id"`
 	Message string `json:"message"`
 	Details any    `json:"details,omitempty"`
+	// commandTrust is server-owned authorization metadata. It is intentionally
+	// excluded from the public confirmation details supplied by app documents.
+	commandTrust *commandTrustBinding `json:"-"`
+}
+
+type commandTrustBinding struct {
+	hash   string
+	binary string
+}
+
+type CommandTrustBinding struct{ Hash, Binary string }
+
+func (p PendingConfirmation) CommandTrustBindingForServer() *CommandTrustBinding {
+	if p.commandTrust == nil || p.commandTrust.hash == "" || p.commandTrust.binary == "" {
+		return nil
+	}
+	return &CommandTrustBinding{Hash: p.commandTrust.hash, Binary: p.commandTrust.binary}
 }
 
 // JobEvent is append-only history suitable for replaying an SSE stream. Seq
@@ -263,25 +280,31 @@ func (s *Service) ConfirmScenario(id string, selection TraceScenarioSelection) (
 	}
 	pending.Input.Trace = &pending.Trace
 	pending.Input.Scenario = &scenario
-	s.mu.Lock()
-	s.pending[id] = pending
-	cancel := s.cancels[id]
-	s.mu.Unlock()
-	if cancel == nil {
-		return AsyncJob{}, errors.New("distillation job is no longer active")
-	}
-	s.updateJob(id, func(item *AsyncJob) {
-		item.Status, item.Phase, item.Progress = JobRunning, "synthesizing_workflow", 60
-	})
-	// The analysis phase is over, so its context has no purpose left: cancel it
-	// here instead of dropping the handle (a small context-tree leak). The
-	// fresh worker context below still guarantees a just-returning
-	// trace-analysis goroutine cannot terminate synthesis.
-	cancel()
+	// Replace the analysis cancellation handle with the synthesis worker's
+	// handle as part of the state transition.
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	s.mu.Lock()
+	current, active := s.jobs[id]
+	if !active || current.Kind != JobDistillation || current.Status != JobWaitingForScenario || s.pending[id].Candidates == nil {
+		s.mu.Unlock()
+		workerCancel()
+		return AsyncJob{}, fmt.Errorf("distillation job %q is no longer waiting for a scenario", id)
+	}
+	cancel := s.cancels[id]
+	if cancel == nil {
+		s.mu.Unlock()
+		workerCancel()
+		return AsyncJob{}, errors.New("distillation job is no longer active")
+	}
+	s.pending[id] = pending
 	s.cancels[id] = workerCancel
+	current.Status, current.Phase, current.Progress = JobRunning, "synthesizing_workflow", 60
+	current.UpdatedAt = time.Now().UTC()
+	s.jobs[id] = current
+	s.persistJob(current)
+	s.appendJobEventLocked(current, "job.updated", current.Phase, nil)
 	s.mu.Unlock()
+	cancel()
 	s.launchWorker(id, func() { s.runDistillationSynthesis(id, workerCtx) })
 	return s.GetJob(id)
 }
@@ -398,7 +421,7 @@ func (s *Service) runTestJob(ctx context.Context, id string, app MiniApp, inputs
 				job.Status, job.Phase, job.Confirmation = JobWaitingForConfirm, "awaiting_confirmation", confirmation
 			})
 		} else if run.Status == RunWaitingForInput {
-			s.updateJob(id, func(job *AsyncJob) { job.Status, job.Phase = JobWaitingForInput, "awaiting_input" })
+			s.failJob(id, errors.New("required input is missing; start a new run with the missing value"))
 		} else {
 			if err == nil {
 				err = errors.New("same-data verification failed")
@@ -475,7 +498,7 @@ func (s *Service) runReleaseJob(ctx context.Context, id string, app MiniApp, inp
 				job.Status, job.Phase, job.Confirmation = JobWaitingForConfirm, "awaiting_confirmation", confirmation
 			})
 		} else if run.Status == RunWaitingForInput {
-			s.updateJob(id, func(job *AsyncJob) { job.Status, job.Phase = JobWaitingForInput, "awaiting_input" })
+			s.failJob(id, errors.New("required input is missing; start a new run with the missing value"))
 		} else {
 			s.failJob(id, err)
 		}
@@ -506,6 +529,12 @@ func (s *Service) rememberRunContinuation(id string, run Run) {
 // original app/version/inputs are retained in memory until the job reaches a
 // terminal state; the caller supplies only the new operator decisions.
 func (s *Service) ConfirmRun(id string, decisions *OperatorDecisions) (AsyncJob, error) {
+	return s.ConfirmRunWith(id, decisions, nil)
+}
+
+// ConfirmRunWith validates the live confirmation, applies a machine-local
+// side effect under the same transition lock, then accepts the decision.
+func (s *Service) ConfirmRunWith(id string, decisions *OperatorDecisions, beforeResume func(PendingConfirmation) error) (AsyncJob, error) {
 	job, err := s.GetJob(id)
 	if err != nil {
 		return AsyncJob{}, err
@@ -536,6 +565,13 @@ func (s *Service) ConfirmRun(id string, decisions *OperatorDecisions) (AsyncJob,
 		s.mu.Unlock()
 		workerCancel()
 		return AsyncJob{}, fmt.Errorf("confirmation %q decision is required", current.Confirmation.ID)
+	}
+	if beforeResume != nil {
+		if err := beforeResume(*current.Confirmation); err != nil {
+			s.mu.Unlock()
+			workerCancel()
+			return AsyncJob{}, err
+		}
 	}
 	pending.decisions = mergeDecisions(pending.decisions, decisions)
 	s.runs[id] = pending
@@ -622,8 +658,9 @@ func (s *Service) commandTrustConfirmation(app MiniApp, stepID string) *PendingC
 		binary = resolved
 	}
 	return &PendingConfirmation{
-		ID:      stepID,
-		Message: fmt.Sprintf("Command profile %q wants to run %s. Trust it on this machine?", profile.Name, binary),
+		ID:           stepID,
+		Message:      fmt.Sprintf("Command profile %q wants to run %s. Trust it on this machine?", profile.Name, binary),
+		commandTrust: &commandTrustBinding{hash: hash, binary: binary},
 		Details: map[string]any{
 			"kind":         "command_profile",
 			"name":         profile.Name,

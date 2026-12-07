@@ -739,7 +739,12 @@ func validateInputs(spec []Input, values map[string]any, refs map[string]any) er
 			return fmt.Errorf("input %q required_when: %w", input.ID, err)
 		}
 		value, exists := values[input.ID]
-		if !exists || value == nil || (input.Type != "boolean" && fmt.Sprint(value) == "") {
+		emptyFiles := false
+		if input.Type == "files" && exists && value != nil {
+			reflected := reflect.ValueOf(value)
+			emptyFiles = (reflected.Kind() == reflect.Array || reflected.Kind() == reflect.Slice) && reflected.Len() == 0
+		}
+		if !exists || value == nil || emptyFiles || (input.Type != "boolean" && fmt.Sprint(value) == "") {
 			if input.Required || required {
 				return &MissingInputError{InputID: input.ID}
 			}
