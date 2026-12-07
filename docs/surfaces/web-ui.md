@@ -1883,15 +1883,15 @@ Guide: `docs/features/built-in-docs.md`. Visual contract: `DESIGN.md` (**Documen
   page loads; the page on screen stays, dimmed, until it arrives. On a relay, where
   there is no chat, the button is not shown.
 
-## Mini Apps
+## Mini Assistants
 
-Mini Apps is available in the bundled web and desktop SPA only when the server
+Mini Assistants are available in the bundled web and desktop SPA only when the server
 capability document reports **`miniapps: true`**. It is hard-hidden in IDE
 embeds. **`#/miniapps`** opens the catalog and **`#/miniapps/{id}`** restores a
 selected app after reload; the nav item is a real hash link.
 
 An idle completed session with at least one successful tool call exposes
-**Create Mini App** in the chat header. The authoring flow shows distillation
+**Create Mini Assistant** in the chat header. The authoring flow shows distillation
 progress and cancellation, requires an explicit scenario selection, then opens
 an editor for metadata, typed inputs, workflow steps, permissions, success
 criteria, private evidence, and canonical JSON. Draft saves use optimistic
@@ -1912,7 +1912,7 @@ reload, while the editor continues to show the current draft. Run history is
 loaded from the server rather than inferred from the current browser session.
 
 The responsive contract keeps the catalog and editor side-by-side on wide
-screens and presents one readable surface at a time on narrow screens. Mini App
+screens and presents one readable surface at a time on narrow screens. Mini Assistant
 controls reuse the existing shell tokens, icon library, focus treatment, and
 40px touch targets.
 

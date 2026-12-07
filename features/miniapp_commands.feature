@@ -1,13 +1,13 @@
 @miniapps
-Feature: Distill a shell command session into a command-profile Mini App
+Feature: Distill a shell command session into a command-profile Mini Assistant
   A session where the agent ran one fixed external command (via run_command)
-  becomes a Mini App whose step calls the operator-declared command profile.
+  becomes a Mini Assistant whose step calls the operator-declared command profile.
   The profile travels inside the document, and execution never uses a shell.
 
   Scenario: An untrusted embedded profile pauses the run until the operator trusts it
     Given a command profile for the fake encoder is declared in the config
     And a completed session that ran the fake encoder over a media file
-    When I start Mini App distillation for the command session
+    When I start Mini Assistant distillation for the command session
     And I confirm the selected command scenario
     And the config no longer declares the fake encoder profile
     And I test the command draft with its source inputs
@@ -16,10 +16,10 @@ Feature: Distill a shell command session into a command-profile Mini App
     Then the command test run succeeds and the fake encoder ran without a shell
     And the trust approval is recorded on this machine
 
-  Scenario: A run_command session becomes a released command-profile Mini App
+  Scenario: A run_command session becomes a released command-profile Mini Assistant
     Given a command profile for the fake encoder is declared in the config
     And a completed session that ran the fake encoder over a media file
-    When I start Mini App distillation for the command session
+    When I start Mini Assistant distillation for the command session
     And I confirm the selected command scenario
     Then the draft carries a command step and embeds its profile
     When I test the command draft with its source inputs

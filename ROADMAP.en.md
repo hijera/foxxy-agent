@@ -39,7 +39,7 @@ is ready (how that works is described in the
 ## 0.5.x
 
 - Configurable custom modes
-- App builder mode (mini Apps)
+- Mini Assistants authoring mode
 - Rendering performance work
 - Agent swarms (?)
 - Checkpoints, rollback, and step editing like Kilo Code

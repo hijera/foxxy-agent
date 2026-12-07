@@ -99,7 +99,7 @@ type SessionState interface {
 }
 
 // AgentOptions controls per-instance constraints used by embedded agent
-// callers such as Mini Apps. A nil BuiltinToolAllowlist preserves the normal
+// callers such as Mini Assistants. A nil BuiltinToolAllowlist preserves the normal
 // unrestricted tool exposure; a non-nil empty list denies every builtin and
 // MCP tool. MaxTurns overrides the configured agent limit when positive.
 type AgentOptions struct {

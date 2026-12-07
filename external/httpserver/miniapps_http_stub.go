@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-// registerMiniAppsRoutes intentionally leaves the Mini Apps API absent from a
+// registerMiniAppsRoutes intentionally leaves the Mini Assistants API absent from a
 // lean HTTP build. The capability route remains available so clients can
 // hide optional UI without probing every feature route.
 func (s *Server) registerMiniAppsRoutes() {}

@@ -524,7 +524,7 @@ describe("NavRail on a phone: the More menu", () => {
   });
 });
 
-test("nav shows Mini Apps only when its capability is linked", () => {
+test("nav shows Mini Assistants only when its capability is linked", () => {
   const { rerender } = render(
     <NavRail
       onNewChat={() => {}}

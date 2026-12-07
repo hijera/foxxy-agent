@@ -271,7 +271,7 @@ export function NavRail(props: {
   showHistory?: boolean;
   /** When false, hide Scheduler (binary built without scheduler HTTP routes). Default true for tests. */
   showScheduler?: boolean;
-  /** When false, hide Mini Apps (binary built without miniapps HTTP routes). */
+  /** When false, hide Mini Assistants (binary built without miniapps HTTP routes). */
   showMiniApps?: boolean;
   onOpenMiniApps?: () => void;
   miniAppsOpen?: boolean;

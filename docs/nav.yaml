@@ -92,7 +92,7 @@ groups:
     summary: What the agent can do and how each capability is configured.
     pages:
       - path: features/mini-apps.md
-        title: Mini Apps
+        title: Mini Assistants
         summary: Distill sessions into reviewed workflows with generated forms, file uploads, media results, versioned runs and portable command trust.
       - path: features/modes.md
         title: Operating modes

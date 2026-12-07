@@ -1,6 +1,6 @@
 //go:build miniapps
 
-// Package miniapps contains the optional Mini Apps domain. The package is kept
+// Package miniapps contains the optional Mini Assistants domain. The package is kept
 // independent from HTTP, UI, ACP, and the agent adapters so the same contract
 // can be used by the service and by the standalone runner.
 package miniapps

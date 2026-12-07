@@ -13,7 +13,7 @@ import (
 )
 
 // Older sessions recorded turn snapshots. Keep their read adapter local to
-// Mini Apps: current sessions rewind history without recording workspace diffs.
+// Mini Assistants: current sessions rewind history without recording workspace diffs.
 type miniAppsLegacyDiff struct {
 	Changes []miniAppsLegacyChange `json:"changes"`
 }

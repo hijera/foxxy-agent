@@ -126,7 +126,7 @@ type pendingRun struct {
 	resumeRunID string
 }
 
-// Service owns asynchronous Mini App lifecycle work. It intentionally has no
+// Service owns asynchronous Mini Assistant lifecycle work. It intentionally has no
 // HTTP dependency; transports can expose GetJob and Events as JSON or SSE.
 type Service struct {
 	store  *Store

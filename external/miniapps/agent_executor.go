@@ -102,7 +102,7 @@ func (e *ReActAgentExecutor) ExecuteAgent(ctx context.Context, req AgentRequest)
 	}
 	workspace := strings.TrimSpace(req.Workspace)
 	if workspace == "" {
-		return nil, errors.New("workspace is required for a Mini App agent step")
+		return nil, errors.New("workspace is required for a Mini Assistant agent step")
 	}
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return nil, fmt.Errorf("create agent workspace: %w", err)
@@ -182,10 +182,10 @@ func guardMiniAppAgentToolCall(registry *tools.Registry, name, argsJSON, cwd str
 	}
 	tool, found := registry.Get(name)
 	if !found || tool == nil {
-		return errors.New("tool is not a registered Mini App builtin")
+		return errors.New("tool is not a registered Mini Assistant builtin")
 	}
 	if tool.RequiresPermission || builtinToolNeedsInteractivePermission(name) {
-		return errors.New("interactive, command, and MCP tools are unavailable to Mini App agent steps")
+		return errors.New("interactive, command, and MCP tools are unavailable to Mini Assistant agent steps")
 	}
 	var args any
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
@@ -211,5 +211,5 @@ func (allowingMiniAppSender) RequestPermission(_ context.Context, params acp.Per
 }
 
 func (allowingMiniAppSender) RequestQuestion(context.Context, acp.QuestionRequestParams) (*acp.QuestionResult, error) {
-	return nil, errors.New("questions are unavailable during Mini App agent execution")
+	return nil, errors.New("questions are unavailable during Mini Assistant agent execution")
 }

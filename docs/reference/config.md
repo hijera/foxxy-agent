@@ -501,15 +501,15 @@ Master switch for verbose diagnostics: debug-level logs, raw LLM HTTP capture, a
 
 ### `commands`
 
-Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini App steps over these tools.
+Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini Assistant steps over these tools.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `commands` | list of objects |  | Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini App steps over these tools. |
+| `commands` | list of objects |  | Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini Assistant steps over these tools. |
 | `commands[].name` | string |  | Profile name (lowercase snake_case); the tool is registered as cmd_<name>. |
 | `commands[].binary` | string |  | Bare executable name resolved on PATH, or an absolute path. Batch files are refused. |
 | `commands[].description` | string |  | What the profile does, shown to the model and in the UI. |
-| `commands[].permission` | string, one of `ask`, `allow` |  | ask (default) prompts in chat like any permission-bearing tool; allow runs without a prompt and is the only level Mini Apps accept. |
+| `commands[].permission` | string, one of `ask`, `allow` |  | ask (default) prompts in chat like any permission-bearing tool; allow runs without a prompt and is the only permission Mini Assistants accept. |
 | `commands[].timeout_seconds` | integer |  | Run timeout in seconds. 0 uses the default (120); the maximum is 3600. |
 | `commands[].template` | list of strings |  | Argv template, one token per element; {param} slots substitute typed values. Executed argv-style, never through a shell. |
 | `commands[].params` | list of objects |  | Typed parameters referenced from the template. |

@@ -130,7 +130,7 @@ func validate(app MiniApp, capabilities CapabilitySet) ValidationReport {
 			add(path+".name", "is duplicated")
 		}
 		commandTools[profile.ToolName()] = true
-		// Mini Apps run unattended; an ask-profile could never be approved
+		// Mini Assistants run unattended; an ask-profile could never be approved
 		// mid-run, so only allow-profiles may be embedded.
 		if profile.ResolvedPermission() != cmdprofile.PermissionAllow {
 			add(path+".permission", "embedded command profiles must declare permission: allow")

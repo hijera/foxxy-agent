@@ -72,7 +72,7 @@ func (s *Server) miniAppsHTTPState() *miniAppsHTTPState {
 	store := miniapps.NewStoreWithRunRoot(root, runRoot)
 	// The executors resolve the configuration per call rather than closing over
 	// the one that happened to be live here, so a provider, key, model, or MCP
-	// change saved in Settings (ReplaceConfig) applies to the next Mini App step
+	// change saved in Settings (ReplaceConfig) applies to the next Mini Assistant step
 	// and to the next assistant reply. Only the store stays pinned: it owns
 	// persisted jobs and running workspaces, which a mid-flight home change
 	// cannot follow.
@@ -730,7 +730,7 @@ func (s *Server) miniAppsJobForRun(runID string) (miniapps.AsyncJob, bool) {
 func (s *Server) miniAppsRunHistoryGet(w http.ResponseWriter, r *http.Request) {
 	appID := strings.TrimSpace(r.PathValue("id"))
 	if !validMiniAppsID(appID) {
-		writeMiniAppsError(w, http.StatusBadRequest, "invalid_identifier", "invalid Mini App id")
+		writeMiniAppsError(w, http.StatusBadRequest, "invalid_identifier", "invalid Mini Assistant id")
 		return
 	}
 	state := s.miniAppsHTTPState()

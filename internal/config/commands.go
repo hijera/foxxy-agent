@@ -9,7 +9,7 @@ import (
 
 // validateCommandProfiles normalizes and validates the commands: section. The
 // rules themselves live in internal/cmdprofile — the same type carries the
-// YAML config shape and the portable Mini App document shape, so config and
+// YAML config shape and the portable Mini Assistant document shape, so config and
 // documents cannot drift apart.
 func validateCommandProfiles(cfg *Config) error {
 	seen := make(map[string]int, len(cfg.Commands))

@@ -9,7 +9,7 @@ import {
 import type { MiniAppCommandStatus } from "./types";
 
 /**
- * CommandsPanel lists the command profiles a Mini App depends on: whether the
+ * CommandsPanel lists the command profiles a Mini Assistant depends on: whether the
  * binary is installed here, whether this machine trusts the profile, and the
  * package-manager install options detected for it. Trust and install are
  * explicit operator actions; the panel never triggers either on its own.

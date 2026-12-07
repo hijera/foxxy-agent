@@ -41,7 +41,7 @@ func TestValidateRejectsBrokenCommandDeclarations(t *testing.T) {
 			func(app *MiniApp) { app.Requirements.Commands[0].Binary = "" },
 			"requirements.commands[0]",
 		},
-		// Mini Apps run unattended: an embedded ask-profile could never be
+		// Mini Assistants run unattended: an embedded ask-profile could never be
 		// approved mid-run, so it is rejected at validation time.
 		"ask permission": {
 			func(app *MiniApp) { app.Requirements.Commands[0].Permission = "ask" },

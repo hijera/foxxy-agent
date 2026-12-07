@@ -1203,9 +1203,9 @@ The UI should be implemented as small React components with folder-enforced hier
 
 Opens lightweight rename/delete UX (prompt-first until richer modals arrive).
 
-### Mini Apps workspace
+### Mini Assistants workspace
 
-The optional Mini Apps workspace is an operational surface, not a marketing
+The optional Mini Assistants workspace is an operational surface, not a marketing
 page. It is reachable at **`#/miniapps`** and **`#/miniapps/{id}`** only when the
 HTTP capability probe succeeds, and it never appears inside IDE embeds.
 

@@ -73,7 +73,7 @@ Run **`python scripts/build.py --help`** for the full flag list (Russian descrip
 
 Build with **`memory`** to link long-term memory (`external/memory`). Enable behavior at runtime with **`memory.enable`** in config (see [`external/memory/README.md`](../../external/memory/README.md)).
 
-The **HTTP gateway**, **embedded SPA**, **scheduler**, **memory**, and **Mini Apps** are controlled by Go build tags. For a single binary that matches the default **Docker** image and includes every supported full-release feature:
+The **HTTP gateway**, **embedded SPA**, **scheduler**, **memory**, and **Mini Assistants** are controlled by Go build tags. For a single binary that matches the default **Docker** image and includes every supported full-release feature:
 
 ```bash
 make build TAGS="http ui scheduler memory miniapps cli browser gateway"
@@ -1036,4 +1036,4 @@ land in **`dist/security/`**. Runner, gate knobs and triage:
 go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory, Mini Apps), clone the repo and use **`make build TAGS="http ui scheduler memory miniapps cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory, Mini Assistants), clone the repo and use **`make build TAGS="http ui scheduler memory miniapps cli browser gateway swarm"`** (or **`go build -tags=...`** as above).

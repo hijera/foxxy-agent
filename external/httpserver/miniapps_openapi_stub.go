@@ -3,7 +3,7 @@
 package httpserver
 
 // mergeOpenAPIMiniAppsDoc keeps the common capability endpoint in the lean
-// HTTP build while omitting all executable Mini Apps lifecycle routes.
+// HTTP build while omitting all executable Mini Assistants lifecycle routes.
 func mergeOpenAPIMiniAppsDoc(doc *map[string]interface{}) {
 	if doc == nil {
 		return

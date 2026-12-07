@@ -68,13 +68,13 @@ Scalar command tools return stdout. If a command produces a regular file for an
 `target_path` or `target_file` parameter, the chat tool returns a
 `foxxycode.command_result` JSON object with `stdout` and an `artifacts` manifest
 (relative path, SHA-256 and size). Only workspace-confined files are recorded,
-up to 16 files, 256 MiB per file and 512 MiB total. Mini App workflow result
+up to 16 files, 256 MiB per file and 512 MiB total. Mini Assistant workflow result
 references continue to receive stdout; the manifest supplies private source
 verification evidence.
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `cmd_<name>` | Run one configured command profile ([Mini Apps](../features/mini-apps.md#external-commands)) | Profile-defined file, enum, integer, flag and patterned string parameters | `ask` or `allow` from the profile; Mini Apps require `allow` | agent, debug |
+| `cmd_<name>` | Run one configured command profile ([Mini Assistants](../features/mini-apps.md#external-commands)) | Profile-defined file, enum, integer, flag and patterned string parameters | `ask` or `allow` from the profile; Mini Assistants require `allow` | agent, debug |
 
 ## Web
 

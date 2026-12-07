@@ -423,7 +423,7 @@ func initializeMiniAppsCommandsScenario(sc *godog.ScenarioContext) {
 	})
 	sc.Step(`^a command profile for the fake encoder is declared in the config$`, s.declareProfile)
 	sc.Step(`^a completed session that ran the fake encoder over a media file$`, s.completedCommandSession)
-	sc.Step(`^I start Mini App distillation for the command session$`, s.startDistillation)
+	sc.Step(`^I start Mini Assistant distillation for the command session$`, s.startDistillation)
 	sc.Step(`^I confirm the selected command scenario$`, s.confirmScenario)
 	sc.Step(`^the draft carries a command step and embeds its profile$`, s.draftCarriesCommandStep)
 	sc.Step(`^I test the command draft with its source inputs$`, s.testDraft)

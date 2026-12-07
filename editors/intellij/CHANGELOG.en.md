@@ -9,7 +9,9 @@
 
 ## Unreleased — 2026-12-07
 
-**Mini Apps reliability fixes.** Command trust approval is bound to the server's live run confirmation. Required inputs, command results, uploaded files and passing test evidence stay aligned with the draft revision; a late editor response no longer replaces the selected app.
+**Mini Assistant reliability fixes.** Command trust approval is bound to the server's live run confirmation. Required inputs, command results, uploaded files and passing test evidence stay aligned with the draft revision; a late editor response no longer replaces the selected assistant.
+
+**The workspace is now called Mini Assistants.** The English and Russian interfaces use the new names. The `miniapps` build tag, HTTP routes and hash routes remain stable for compatibility.
 
 ## 0.3.66 — 2026-12-04
 

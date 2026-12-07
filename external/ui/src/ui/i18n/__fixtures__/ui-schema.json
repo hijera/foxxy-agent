@@ -499,7 +499,7 @@
             "type": "array"
           },
           "permission": {
-            "description": "ask (default) prompts in chat; allow runs without a prompt and is the only level Mini Apps accept.",
+            "description": "ask (default) prompts in chat; allow runs without a prompt and is the only permission Mini Assistants accept.",
             "enum": ["ask", "allow"],
             "title": "Permission",
             "type": "string"

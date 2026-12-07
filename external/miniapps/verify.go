@@ -109,7 +109,7 @@ func VerifyReplay(_ context.Context, app MiniApp, evidence SourceEvidence, run R
 	if !explicitExpectedOK {
 		discrepancy := Discrepancy{
 			Path: "/success/expected_result", Kind: "expected_result_mismatch", Severity: "error",
-			Message:  "replay result differs from the explicit Mini App expectation",
+			Message:  "replay result differs from the explicit Mini Assistant expectation",
 			Expected: sanitizeVerificationValue(explicitExpected), Actual: sanitizeVerificationValue(actual),
 		}
 		explicitDiscrepancy = &discrepancy

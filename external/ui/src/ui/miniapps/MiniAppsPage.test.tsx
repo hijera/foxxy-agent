@@ -40,14 +40,14 @@ test("catalog is visible and can filter apps", async () => {
   );
   render(<MiniAppsPage onNavigate={() => {}} onClose={() => {}} />);
   expect(
-    await screen.findByRole("heading", { name: "Mini Apps" }),
+    await screen.findByRole("heading", { name: "Mini Assistants" }),
   ).toBeInTheDocument();
   expect(screen.getByText("Greeting")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Search Mini Apps"), {
+  fireEvent.change(screen.getByLabelText("Search Mini Assistants"), {
     target: { value: "missing" },
   });
   expect(screen.queryByText("Greeting")).toBeNull();
-  expect(screen.getByText("No Mini Apps yet")).toBeInTheDocument();
+  expect(screen.getByText("No Mini Assistants yet")).toBeInTheDocument();
 });
 
 test("selected app renders typed run form and sends values", async () => {
@@ -183,11 +183,14 @@ test("mini-agent proposes a draft change that can be applied locally", async () 
     );
   });
   expect(
-    await screen.findByRole("heading", { name: "Mini App assistant" }),
+    await screen.findByRole("heading", { name: "Mini Assistant builder" }),
   ).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Message to the Mini App assistant"), {
-    target: { value: "Добавь поле проекта" },
-  });
+  fireEvent.change(
+    screen.getByLabelText("Message to the Mini Assistant builder"),
+    {
+      target: { value: "Добавь поле проекта" },
+    },
+  );
   fireEvent.click(screen.getByText("Ask agent"));
   expect(
     await screen.findByText("Добавил обязательное поле проекта."),
@@ -230,11 +233,14 @@ test("mini-agent errors are announced as errors", async () => {
     />,
   );
   expect(
-    await screen.findByRole("heading", { name: "Mini App assistant" }),
+    await screen.findByRole("heading", { name: "Mini Assistant builder" }),
   ).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Message to the Mini App assistant"), {
-    target: { value: "Add a file name" },
-  });
+  fireEvent.change(
+    screen.getByLabelText("Message to the Mini Assistant builder"),
+    {
+      target: { value: "Add a file name" },
+    },
+  );
   fireEvent.click(screen.getByRole("button", { name: "Ask agent" }));
   await waitFor(
     () =>

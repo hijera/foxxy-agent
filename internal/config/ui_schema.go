@@ -749,7 +749,7 @@ func UISchemaMap() map[string]interface{} {
 				"permission": map[string]interface{}{
 					"type":        "string",
 					"title":       "Permission",
-					"description": "ask (default) prompts in chat; allow runs without a prompt and is the only level Mini Apps accept.",
+					"description": "ask (default) prompts in chat; allow runs without a prompt and is the only permission Mini Assistants accept.",
 					"enum":        []interface{}{"ask", "allow"},
 				},
 				"timeout_seconds": intProp("Timeout (seconds)", "Run timeout. 0 uses the default (120); the maximum is 3600."),

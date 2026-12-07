@@ -4,7 +4,7 @@
  * `#/scheduler/new`, `#/scheduler/jobs/<job_id>`,
  * `#/scheduler/jobs/<job_id>/runs` and `#/scheduler/jobs/<job_id>/runs/<task_id>`
  * (the runs panel of a job, and one run open in it).
- * Mini Apps use `#/miniapps` and `#/miniapps/<app_id>`.
+ * Mini Assistants use `#/miniapps` and `#/miniapps/<app_id>`.
  *
  * Background tasks hang off the session segment rather than living at the top
  * level: a task belongs to one chat, so the URL that opens its panel has to
@@ -574,7 +574,7 @@ export function appNavHrefHistory(): string {
   return "#/history";
 }
 
-/** Hash route for the Mini Apps catalog (or one selected app). */
+/** Hash route for the Mini Assistants catalog (or one selected app). */
 export function appNavHrefMiniApps(appId?: string | null): string {
   const id = (appId || "").trim();
   return id ? `#/miniapps/${encodeURIComponent(id)}` : "#/miniapps";

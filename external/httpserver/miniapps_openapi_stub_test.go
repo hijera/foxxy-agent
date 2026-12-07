@@ -16,7 +16,7 @@ func TestMiniAppsOpenAPIStubAdvertisesCapabilityOnly(t *testing.T) {
 		}
 		if len(path) >= len("/foxxycode/miniapps") && path[:len("/foxxycode/miniapps")] == "/foxxycode/miniapps" ||
 			len(path) >= len("/foxxycode/miniapp-") && path[:len("/foxxycode/miniapp-")] == "/foxxycode/miniapp-" {
-			t.Fatalf("Mini Apps lifecycle path leaked into lean OpenAPI: %s", path)
+			t.Fatalf("Mini Assistants lifecycle path leaked into lean OpenAPI: %s", path)
 		}
 	}
 	components, _ := doc["components"].(map[string]interface{})

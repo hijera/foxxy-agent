@@ -349,7 +349,7 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Read one Mini App progress stream until it reports `done` or the signal aborts.
+ * Read one Mini Assistant progress stream until it reports `done` or the signal aborts.
  *
  * Built on `fetch` rather than `EventSource` for the same reason as
  * `chat/serverEvents.ts`: `EventSource` cannot carry the `Authorization` header

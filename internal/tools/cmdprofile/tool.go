@@ -16,7 +16,7 @@ import (
 // Tool builds the registry tool for one validated profile. Permission variant
 // Б: an ask-profile carries RequiresPermission and prompts in chat like any
 // permission-bearing tool; an allow-profile runs without a prompt and is the
-// only kind Mini Apps accept for unattended runs.
+// only kind Mini Assistants accept for unattended runs.
 func Tool(spec cmdprofile.ProfileSpec) *tooling.Tool {
 	spec = spec.Clone()
 	return &tooling.Tool{

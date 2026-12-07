@@ -17785,7 +17785,7 @@ html:not([data-theme="light"]) .context-breakdown-error {
   }
 }
 
-/* Mini Apps authoring surface. It is a full-width work area rather than a
+/* Mini Assistants authoring surface. It is a full-width work area rather than a
    floating card: repeated rows are framed, while page sections stay open. */
 .chat-header-actions {
   display: inline-flex;

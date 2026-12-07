@@ -468,12 +468,12 @@ ReAct execution stores a separate **`execution.json`** checkpoint per session. O
 
 LLM transport retries are allowed only before any output has been emitted. A failure after text, reasoning, or a tool call preserves the partial response, marks execution interrupted, and returns the error without silently restarting the same stream. Incomplete tool calls are not executed from the failed response.
 
-## Mini Apps REST (**`-tags=http,miniapps`**)
+## Mini Assistants REST (**`-tags=http,miniapps`**)
 
-Mini Apps distill a completed, tool-backed session into a reviewed workflow.
+Mini Assistants distill a completed, tool-backed session into a reviewed workflow.
 The optional surface advertises itself through **`GET
 /foxxycode/capabilities`** (`capabilities.miniapps: true`). The same endpoint is
-present without the tag and reports `false`; clients must hide Mini Apps in
+present without the tag and reports `false`; clients must hide Mini Assistants in
 that build.
 
 Authoring is asynchronous:
@@ -516,7 +516,7 @@ Catalog and review routes:
   coordinates (winget/scoop/brew/apt/dnf); the request selects only the manager
   id and must carry **`approved: true`** — a package name can never come from
   the request. **`GET /foxxycode/miniapp-command-installs/{job_id}`** and
-  **`.../events`** follow the job like any other Mini App job.
+  **`.../events`** follow the job like any other Mini Assistant job.
 - **`POST .../{id}/assistant`** opens one editor-assistant turn. It accepts the
   current draft, a short conversation history, and a requested change; the
   response contains a validated proposal and a human-readable summary. The

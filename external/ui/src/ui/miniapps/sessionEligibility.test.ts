@@ -21,7 +21,7 @@ const uncapableStates: Array<[boolean | null, string]> = [
 ];
 
 test.each(uncapableStates)(
-  "hides create action when Mini Apps capability is %s (%s)",
+  "hides create action when Mini Assistant capability is %s (%s)",
   (linked) => {
     expect(
       isMiniAppSessionEligible({

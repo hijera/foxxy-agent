@@ -131,9 +131,9 @@ func TestMiniAppFilesFeature(t *testing.T) {
 	state := &miniAppFilesFeature{}
 	defer state.close()
 	suite := godog.TestSuite{Name: "miniapps-files", ScenarioInitializer: func(sc *godog.ScenarioContext) {
-		sc.Step(`^a Mini App that reads an uploaded text file and writes a downloadable result$`, state.create)
+		sc.Step(`^a Mini Assistant that reads an uploaded text file and writes a downloadable result$`, state.create)
 		sc.Step(`^I upload a source file for its declared input$`, state.upload)
-		sc.Step(`^I test the Mini App with that upload$`, state.run)
+		sc.Step(`^I test the Mini Assistant with that upload$`, state.run)
 		sc.Step(`^the successful run exposes a downloadable file containing the source text$`, state.download)
 		sc.Step(`^I can verify again without uploading the source a second time$`, func() error {
 			response, err := state.post("/foxxycode/miniapps/"+state.appID+"/test-runs", map[string]any{"inputs": map[string]any{}})
@@ -150,7 +150,7 @@ func TestMiniAppFilesFeature(t *testing.T) {
 			_, err = state.waitRunJob(job.ID, "succeeded")
 			return err
 		})
-		sc.Step(`^the file remains downloadable after the Mini Apps service restarts$`, func() error {
+		sc.Step(`^the file remains downloadable after the Mini Assistants service restarts$`, func() error {
 			state.ts.Close()
 			state.srv.Drain()
 			if err := state.boot(); err != nil {

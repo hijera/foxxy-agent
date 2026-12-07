@@ -96,8 +96,8 @@ export const schemaTextRu: Record<string, string> = {
   "What the profile does, shown to the model and in the UI.":
     "Что делает профиль; показывается модели и в интерфейсе.",
   Permission: "Разрешение",
-  "ask (default) prompts in chat; allow runs without a prompt and is the only level Mini Apps accept.":
-    "ask (по умолчанию) спрашивает в чате; allow запускает без запроса, и только такие профили доступны мини-приложениям.",
+  "ask (default) prompts in chat; allow runs without a prompt and is the only permission Mini Assistants accept.":
+    "ask (по умолчанию) спрашивает в чате; allow запускает без запроса, и только такие профили доступны мини-ассистентам.",
   "Timeout (seconds)": "Тайм-аут (секунды)",
   "Run timeout. 0 uses the default (120); the maximum is 3600.":
     "Тайм-аут запуска. 0 — значение по умолчанию (120); максимум — 3600.",

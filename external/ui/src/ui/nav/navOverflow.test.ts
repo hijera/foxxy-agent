@@ -18,7 +18,7 @@ const relay: NavItemId[] = [
 ];
 
 describe("splitNavItems", () => {
-  test("Mini Apps stays reachable through More when the bar is full", () => {
+  test("Mini Assistants stays reachable through More when the bar is full", () => {
     const present: NavItemId[] = [
       "history",
       "scheduler",

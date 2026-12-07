@@ -2,7 +2,7 @@ import type { TranscriptItem } from "../chat/types";
 
 /**
  * Header creation is available only for a completed, tool-driven session on a
- * server that actually linked the Mini Apps HTTP surface. Keep this predicate
+ * server that actually linked the Mini Assistants HTTP surface. Keep this predicate
  * pure so capability probing cannot regress into an inert action in lean
  * builds (and so the null, not-yet-probed state remains hidden).
  */

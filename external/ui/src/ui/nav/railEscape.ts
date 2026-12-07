@@ -5,7 +5,7 @@ import type { NavItemId } from "./navOverflow";
  * Escape and the screens of the rail.
  *
  * Every item of the rail but Sign out opens a screen over the chat - History,
- * Scheduler, Mini Apps, Swarm, Docs, Settings - and Escape closes the one on screen, the
+ * Scheduler, Mini Assistants, Swarm, Docs, Settings - and Escape closes the one on screen, the
  * way its close control does (the swarm screen, which has none, the way its
  * backdrop does). The rule is written here once, over a table App fills in
  * for every screen (`RailScreens`), rather than as a handler in each screen:

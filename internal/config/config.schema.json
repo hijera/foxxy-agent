@@ -551,7 +551,7 @@
     "commands": {
       "type": "array",
       "title": "Command profiles",
-      "description": "Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini App steps over these tools.",
+      "description": "Operator-approved command profiles: narrow tools that run one fixed binary with an argv template and typed parameters, without a shell. Distillation turns matching run_command sessions into Mini Assistant steps over these tools.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -579,7 +579,7 @@
               "ask",
               "allow"
             ],
-            "description": "ask (default) prompts in chat like any permission-bearing tool; allow runs without a prompt and is the only level Mini Apps accept."
+            "description": "ask (default) prompts in chat like any permission-bearing tool; allow runs without a prompt and is the only permission Mini Assistants accept."
           },
           "timeout_seconds": {
             "type": "integer",

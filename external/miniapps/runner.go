@@ -112,7 +112,7 @@ func (f EventSinkFunc) Emit(ctx context.Context, event RunEvent) error {
 	return f(ctx, event)
 }
 
-// Executors groups the capabilities a Mini App may invoke. A missing
+// Executors groups the capabilities a Mini Assistant may invoke. A missing
 // capability fails closed when a corresponding step is encountered.
 type Executors struct {
 	Tool   ToolExecutor
@@ -1147,7 +1147,7 @@ func (e *runExecution) evaluateCheck(check SuccessCheck) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		prompt := "Verify the Mini App success criterion. Return JSON only: {\"passed\":true|false}.\nEXPECTED_RESULT: " + e.app.Success.ExpectedResult + "\nACCEPTANCE_CRITERION: " + check.Prompt + "\nACTUAL_RESULT: " + string(actualJSON)
+		prompt := "Verify the Mini Assistant success criterion. Return JSON only: {\"passed\":true|false}.\nEXPECTED_RESULT: " + e.app.Success.ExpectedResult + "\nACCEPTANCE_CRITERION: " + check.Prompt + "\nACTUAL_RESULT: " + string(actualJSON)
 		result, err := e.runner.executors.Model.ExecuteModel(e.ctx, ModelRequest{AppID: e.app.ID, RunID: e.run.ID, StepID: check.Step, Binding: binding, Prompt: prompt})
 		if err != nil {
 			return false, err

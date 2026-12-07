@@ -136,7 +136,7 @@ func TestMiniAppsCommandEvidenceFeature(t *testing.T) {
 	state := commandEvidenceFeature{t: t}
 	suite := godog.TestSuite{Name: "miniapps-command-evidence", Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/miniapps_command_evidence.feature"}, TestingT: t, Strict: true}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		sc.Step(`^a successful (file|scalar) command with a conversational final answer$`, state.source)
-		sc.Step(`^I create a Mini App from the command session and test the source inputs$`, state.replay)
+		sc.Step(`^I create a Mini Assistant from the command session and test the source inputs$`, state.replay)
 		sc.Step(`^its source verification passes using the recorded command result$`, state.verified)
 		sc.Step(`^a reviewed parser profile containing an escaped regular expression$`, state.parserProfile)
 		sc.Step(`^I check the portable parser for private paths$`, state.sanitizeParser)

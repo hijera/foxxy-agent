@@ -20,7 +20,7 @@ import (
 	toolcmd "github.com/hijera/foxxycode-agent/internal/tools/cmdprofile"
 )
 
-// ConfigSource resolves the configuration a Mini App step should run against.
+// ConfigSource resolves the configuration a Mini Assistant step should run against.
 // The HTTP transport passes the server's live accessor, so a provider, key,
 // model, or MCP change saved in Settings reaches the next step instead of the
 // next restart. A nil source, or one that returns nil, is treated as "no
@@ -39,8 +39,8 @@ func (source ConfigSource) resolve() *config.Config {
 }
 
 // BuiltinToolExecutor adapts the registered FoxxyCode tools to deterministic
-// Mini App steps. Permission-bearing tools are rejected because a background
-// Mini App run has no interactive ACP approval. The restricted constructors
+// Mini Assistant steps. Permission-bearing tools are rejected because a background
+// Mini Assistant run has no interactive ACP approval. The restricted constructors
 // enforce an explicit allowlist even when a caller accidentally passes a nil
 // slice; the live variant carries no separate allowlist on purpose — the live
 // registry, the interactive-permission refusal and the app's reviewed
@@ -98,7 +98,7 @@ func (e *BuiltinToolExecutor) ValidateMiniAppCapabilities(app MiniApp) error {
 	}
 	for _, name := range app.Permissions.Tools {
 		if _, allowed := e.allowlist[name]; e.allowRestricted && !allowed {
-			return fmt.Errorf("tool %q is not enabled for Mini Apps", name)
+			return fmt.Errorf("tool %q is not enabled for Mini Assistants", name)
 		}
 		// A document-embedded command profile is its own declaration: validate
 		// the spec instead of requiring a registry entry.
@@ -136,12 +136,12 @@ func (e *BuiltinToolExecutor) ExecuteTool(ctx context.Context, req ToolRequest) 
 	}
 	if e.allowRestricted {
 		if _, ok := e.allowlist[name]; !ok {
-			return nil, fmt.Errorf("tool %q is not declared in Mini App allowlist", name)
+			return nil, fmt.Errorf("tool %q is not declared in Mini Assistant allowlist", name)
 		}
 	}
 	workspace := strings.TrimSpace(req.Workspace)
 	if workspace == "" {
-		return nil, errors.New("workspace is required for a Mini App tool step")
+		return nil, errors.New("workspace is required for a Mini Assistant tool step")
 	}
 	argsJSON, err := miniAppArgumentsJSON(req.Arguments)
 	if err != nil {
@@ -160,7 +160,7 @@ func (e *BuiltinToolExecutor) ExecuteTool(ctx context.Context, req ToolRequest) 
 		return nil, fmt.Errorf("unknown builtin tool %q", name)
 	}
 	if tool.RequiresPermission || builtinToolNeedsInteractivePermission(name) {
-		return nil, fmt.Errorf("tool %q requires interactive permission and is unavailable to Mini App execution", name)
+		return nil, fmt.Errorf("tool %q requires interactive permission and is unavailable to Mini Assistant execution", name)
 	}
 	env := &tooling.Env{
 		CWD:            workspace,
@@ -182,7 +182,7 @@ func (e *BuiltinToolExecutor) PreflightCommandProfile(profile cmdprofile.Profile
 }
 
 // executeCommandProfile runs a document-embedded command profile. The order of
-// the gates matters: an ask-profile is a hard error (a Mini App runs
+// the gates matters: an ask-profile is a hard error (a Mini Assistant runs
 // unattended, so a prompt could never be answered), a missing binary is an
 // actionable install error, and an untrusted profile pauses the run through
 // the existing waiting-for-confirmation flow. Trust binds the profile content
@@ -224,7 +224,7 @@ func (e *BuiltinToolExecutor) trustedCommandProfile(profile cmdprofile.ProfileSp
 		return cmdprofile.ProfileSpec{}, fmt.Errorf("command profile %q: %w", profile.Name, err)
 	}
 	if profile.ResolvedPermission() != cmdprofile.PermissionAllow {
-		return cmdprofile.ProfileSpec{}, fmt.Errorf("command profile %q must declare permission: allow to run inside a Mini App", profile.Name)
+		return cmdprofile.ProfileSpec{}, fmt.Errorf("command profile %q must declare permission: allow to run inside a Mini Assistant", profile.Name)
 	}
 	resolved, err := cmdprofile.ResolveBinary(profile, "")
 	if err != nil {
@@ -305,13 +305,13 @@ func commandInstallHint(profile cmdprofile.ProfileSpec) string {
 	return "; install it with: " + strings.Join(hints, "  |  ")
 }
 
-// builtinToolNeedsInteractivePermission names the tools a background Mini App
+// builtinToolNeedsInteractivePermission names the tools a background Mini Assistant
 // run must never reach, on top of the registry's own RequiresPermission flag.
 // Names are matched as the registry actually registers them, so the foxxycode_
 // prefix the browser family carries is normalized away first.
 func builtinToolNeedsInteractivePermission(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
-	// Namespaced MCP calls are never Mini App builtins.
+	// Namespaced MCP calls are never Mini Assistant builtins.
 	if strings.Contains(name, "__") {
 		return true
 	}
@@ -335,7 +335,7 @@ func validateBuiltinToolPaths(name string, args any, workspace string) error {
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return fmt.Errorf("resolve Mini App workspace: %w", err)
+		return fmt.Errorf("resolve Mini Assistant workspace: %w", err)
 	}
 	var value any
 	raw, err := json.Marshal(args)

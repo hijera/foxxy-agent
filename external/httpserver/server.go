@@ -115,7 +115,7 @@ type Server struct {
 	// detached subagents; nil means this server alone (SetDetachedPrompts).
 	detachedPrompts agent.DetachedPermissionBroker
 
-	// miniAppsState is initialized lazily by the optional Mini Apps transport.
+	// miniAppsState is initialized lazily by the optional Mini Assistants transport.
 	// It remains an any value so the lean http build does not import that tag.
 	// A struct field cannot carry a build tag, so in an http build without
 	// miniapps these two are genuinely unread — that is the design, not a leak.

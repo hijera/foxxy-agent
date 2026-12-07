@@ -1,15 +1,19 @@
-# Mini Apps
+# Mini Assistants
 
-Mini Apps turn a completed, successful tool-backed session into a reviewed workflow
+Mini Assistants turn a completed, successful tool-backed session into a reviewed workflow
 that can run again with new inputs. The optional `miniapps` build tag enables the
 engine; combine it with `http ui` for the browser workspace. Release builds include
 all three. The workspace is available in the browser and desktop app and is hidden
 in IDE embeds.
 
+The display name is Mini Assistants. The established `miniapps` build tag, HTTP
+routes, `#/miniapps` hash routes and stored document kinds remain unchanged for
+compatibility.
+
 ## Create and release a workflow
 
 1. Complete a task with at least one successful tool call, then choose **Create
-   Mini App** in the idle chat header.
+   Mini Assistant** in the idle chat header.
 2. Review the extracted scenarios and choose the task and outcome to preserve.
 3. Review the generated draft: metadata, typed inputs, steps, permissions and
    success criteria. Private source evidence stays outside the portable document.
@@ -42,7 +46,7 @@ The [`commands` configuration](../reference/config.md#commands) declares one fix
 binary, an argv template and typed parameters per profile. It registers a
 `cmd_<name>` tool. Execution passes arguments directly to the binary without a
 shell. `permission: ask` prompts in chat; `allow` runs without prompting and is
-required in Mini Apps.
+required in Mini Assistants.
 
 Distillation converts a matching `run_command` into a typed command-profile step.
 File parameters become operator inputs. A proposed profile must reproduce the
@@ -184,6 +188,6 @@ Older sessions with recorded turn snapshots can still supply those artifacts.
 Runs without captured file artifacts are compared through the remaining recorded
 tool and result evidence.
 
-See [Web UI](../surfaces/web-ui.md#mini-apps), the
-[HTTP API](../reference/http-api.md#mini-apps-rest--tagshttpminiapps), and the
+See [Web UI](../surfaces/web-ui.md#mini-assistants), the
+[HTTP API](../reference/http-api.md#mini-assistants-rest--tagshttpminiapps), and the
 original design record, `docs/plans/mini-apps-implementation-plan.md`.

@@ -161,7 +161,7 @@ func TestModelBindingRejectsUnconfiguredProviderEndpoint(t *testing.T) {
 
 // Settings reach a running server through ReplaceConfig, so every executor has
 // to resolve the configuration per call. Capturing it once pinned each run to
-// whatever happened to be live when the first Mini Apps request arrived, which
+// whatever happened to be live when the first Mini Assistants request arrived, which
 // meant a changed provider, key, or model only applied after a restart.
 func TestExecutorsResolveConfigurationPerCall(t *testing.T) {
 	active := &config.Config{}
@@ -253,12 +253,12 @@ func TestBuiltinToolNeedsInteractivePermissionMatchesRegisteredNames(t *testing.
 	}
 	for _, name := range unavailable {
 		if !builtinToolNeedsInteractivePermission(name) {
-			t.Errorf("%q must be unavailable to unattended Mini App execution", name)
+			t.Errorf("%q must be unavailable to unattended Mini Assistant execution", name)
 		}
 	}
 	for _, name := range []string{"read", "write", "edit", "glob", "grep", "print_tree", "mkdir"} {
 		if builtinToolNeedsInteractivePermission(name) {
-			t.Errorf("%q must stay available to a reviewed Mini App step", name)
+			t.Errorf("%q must stay available to a reviewed Mini Assistant step", name)
 		}
 	}
 }

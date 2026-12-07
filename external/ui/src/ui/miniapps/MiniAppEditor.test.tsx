@@ -69,7 +69,9 @@ test("applying an assistant proposal replaces the document instead of merging it
       );
     }
     submitted = JSON.parse(String(init?.body)) as MiniAppDocument;
-    return new Response(JSON.stringify({ ...submitted, revision: "revision-3" }));
+    return new Response(
+      JSON.stringify({ ...submitted, revision: "revision-3" }),
+    );
   });
   const initial: MiniAppDocument = {
     schema_version: "1.0.0",
@@ -83,9 +85,12 @@ test("applying an assistant proposal replaces the document instead of merging it
   };
 
   render(<MiniAppEditor initial={initial} onRun={() => {}} />);
-  fireEvent.change(screen.getByLabelText("Message to the Mini App assistant"), {
-    target: { value: "drop the extra input" },
-  });
+  fireEvent.change(
+    screen.getByLabelText("Message to the Mini Assistant builder"),
+    {
+      target: { value: "drop the extra input" },
+    },
+  );
   fireEvent.click(screen.getByRole("button", { name: "Ask agent" }));
   fireEvent.click(await screen.findByRole("button", { name: "Apply changes" }));
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
@@ -95,4 +100,3 @@ test("applying an assistant proposal replaces the document instead of merging it
   // the merge from the current draft.
   expect(submitted?.inputs).toBeUndefined();
 });
-

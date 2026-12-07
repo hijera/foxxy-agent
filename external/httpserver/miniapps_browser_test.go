@@ -20,7 +20,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
-// End-to-end coverage for Mini Apps: the production handler tree with the
+// End-to-end coverage for Mini Assistants: the production handler tree with the
 // embedded SPA, driven by a real browser. Everything below the browser is the
 // shipped code path — hash routing, the capability probe, the catalog fetch,
 // the draft fetch, and the validate round trip.
@@ -205,7 +205,7 @@ func asString(value any) string {
 // newMiniAppsBrowserServer mirrors newMiniAppsHTTPTestServer but writes a real
 // config file and points Paths.ConfigPath at it. GET /foxxycode/onboarding/status
 // reports first_run from that file's absence, and the SPA covers the whole
-// screen with the provider picker while first_run is true — the Mini Apps page
+// screen with the provider picker while first_run is true — the Mini Assistants page
 // never mounts. A configured install is also what this flow is written for.
 func newMiniAppsBrowserServer(t *testing.T) *httptest.Server {
 	t.Helper()

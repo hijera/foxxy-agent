@@ -26,7 +26,7 @@ type ParamType string
 
 const (
 	// ParamFile is a filesystem path. The parameter name must end in _path,
-	// _file, or _dir so both the Mini Apps containment walk and the trace
+	// _file, or _dir so both the Mini Assistants containment walk and the trace
 	// input classifier recognize it.
 	ParamFile ParamType = "file"
 	// ParamEnum restricts the value to a fixed list.
@@ -42,7 +42,7 @@ const (
 
 // Profile permission levels (вариант Б): ask prompts in chat like any
 // permission-bearing tool; allow runs without a prompt and is the only level
-// Mini Apps accept for unattended runs.
+// Mini Assistants accept for unattended runs.
 const (
 	PermissionAsk   = "ask"
 	PermissionAllow = "allow"
@@ -88,7 +88,7 @@ type InstallSpec struct {
 }
 
 // IsOutputFileParam recognizes the conventional destination names shared by
-// command evidence capture and Mini App form generation.
+// command evidence capture and Mini Assistant form generation.
 func IsOutputFileParam(param ParamSpec) bool {
 	if param.Type != ParamFile {
 		return false
@@ -102,7 +102,7 @@ func IsOutputFileParam(param ParamSpec) bool {
 }
 
 // ProfileSpec is one command profile. It is both the config shape (mirrored in
-// internal/config) and the portable Mini App document shape
+// internal/config) and the portable Mini Assistant document shape
 // (requirements.commands), which is why Binary is a bare name by convention:
 // absolute paths are machine-specific and the release sanitizer rejects them
 // in portable documents.
@@ -167,7 +167,7 @@ func CloneSpecs(specs []ProfileSpec) []ProfileSpec {
 
 // ToolName is the registry name for the profile's tool. The cmd_ prefix keeps
 // profile tools out of every builtin namespace; profile-name validation keeps
-// the result clear of the MCP "__" separator and the Mini Apps
+// the result clear of the MCP "__" separator and the Mini Assistants
 // _create/_update/_delete denylist.
 func (s ProfileSpec) ToolName() string { return "cmd_" + s.Name }
 
@@ -193,11 +193,11 @@ var (
 	installPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 )
 
-// forbiddenNameSuffixes would collide with the Mini Apps interactive-tool
+// forbiddenNameSuffixes would collide with the Mini Assistants interactive-tool
 // denylist, which blocks any tool name ending in these.
 var forbiddenNameSuffixes = []string{"_create", "_update", "_delete"}
 
-// forbiddenParamSubstrings are markers the Mini Apps trace classifier treats
+// forbiddenParamSubstrings are markers the Mini Assistants trace classifier treats
 // as source-specific, secret, or environmental. A parameter carrying one would
 // silently lose its operator-input status during distillation, or invite
 // secret material into an argv.

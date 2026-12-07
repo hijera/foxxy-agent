@@ -1411,7 +1411,7 @@ export function App() {
     },
     [appEnvKey, isAppEnvironment],
   );
-  /** null until the optional Mini Apps capability probe completes. */
+  /** null until the optional Mini Assistants capability probe completes. */
   const [miniAppsHttpLinked, setMiniAppsHttpLinked] = useState<boolean | null>(
     null,
   );
@@ -3190,7 +3190,7 @@ export function App() {
     };
   }, []);
 
-  // Mini Apps is an optional HTTP surface. Prefer the capability document, but
+  // Mini Assistants is an optional HTTP surface. Prefer the capability document, but
   // retain the catalog probe as a compatibility fallback for older tagged
   // servers that predate the capability field.
   useEffect(() => {
