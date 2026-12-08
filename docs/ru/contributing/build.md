@@ -10,7 +10,7 @@
 
 Дополнительно:
 
-- **`golangci-lint` v2.x** (собранный Go **1.26** или новее) - для **`make lint`**, который выполняет один проход без тегов и по одному для каждого дополнительного тега (**`cli`**, **`browser`**, **`gateway`**, **`swarm`**, **`http,scheduler,memory,gateway,swarm`**); **`make lint-ui`** добавляет проход встроенной SPA, а **`make lint-windows`** - Windows. CI устанавливает закреплённую версию через **`go install`** и вызывает те же цели, поэтому локальное и CI-покрытие не расходятся.
+- **`golangci-lint` v2.x** (собранный Go **1.26** или новее) - для **`make lint`**, который выполняет проходы без тегов, со всеми тегами кроме UI и с полным набором тегов, затем **`ui-typecheck`**; **`make lint-ui`** запускает полный проход встроенной SPA, а **`make lint-windows`** повторяет три прохода для Windows, добавляя **`desktop`**. CI устанавливает закреплённую версию через **`go install`** и вызывает те же цели, поэтому локальное и CI-покрытие не расходятся.
 - **Python 3.8+** - только для интерактивного мастера сборки ([`scripts/build.py`](../../../scripts/build.py)); только stdlib, без пакетов `pip`.
 
 ## Интерактивный мастер сборки
@@ -60,7 +60,7 @@ python scripts/build.py --target all --preset full
 | IntelliJ | **`editors/intellij/build/distributions/*.zip`** |
 | VS Code | **`editors/vscode/*.vsix`** (по одному на **`--vscode-target`**) |
 
-**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
+**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway swarm` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
 
 Выполните **`python scripts/build.py --help`** для полного списка флагов (описания на русском).
 
@@ -604,4 +604,4 @@ go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=84d138293381992a -->
+<!-- docsgen:source sha256=c39f09d4aeb64160 -->

@@ -574,7 +574,7 @@ folder (errors when none exists; mutually exclusive with `--session-id` and
 `--resume`). `--resume` opens the session picker first and creates nothing
 until you choose (mutually exclusive with `--session-id`; `--model`,
 `--mode`, and `--permission-mode` apply to whichever session the picker
-selects). `--model`, `--mode agent|plan`, and
+selects). `--model`, `--mode agent|plan|docs|ask|debug`, and
 `--permission-mode ask|accept_edits|bypass` apply through the validated
 manager config-option API before the UI starts, in every launch mode
 (interactive, `--continue`, `--resume`, and `--prompt`); the permission mode

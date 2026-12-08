@@ -61,6 +61,10 @@ gateways:
 
 
 
+![Настройки Pachca на вкладке Шлюзы, с настройками Mini App выше](../../assets/gateway/pachca-settings-dark-1280.png)
+
+*Настройки Pachca на вкладке Шлюзы, с настройками Mini App выше.*
+
 ## Запуск
 
 Адаптер собирается с тегом сборки `gateway` (или `gateway.pachca` только для этого адаптера); бинарники релизов, пакеты и Docker-образ его содержат.
@@ -68,6 +72,8 @@ gateways:
 ```bash
 make build TAGS="gateway.pachca"
 ```
+
+Сборке только с тегом шлюза также нужен HTTP-тег, если включён `httpserver.enable` (по умолчанию): иначе `serve` остановится до запуска бота. Для процесса только с ботом задайте `httpserver.enable: false` или передайте `--http=false`; для браузера соберите полный набор тегов.
 
 ```bash
 foxxycode serve --dry-run
@@ -132,4 +138,4 @@ Pachca отображает жирный текст, курсив, зачёрк�
 - **История продолжает расти.** У токена нет `webhooks:events:delete`; бот всё равно работает по сохранённой позиции;
 - **Отладочный вывод только для этого бота** - `logger.levels` с `component: gateway.pachca` и `level: debug` или `--log-level "info,gateway.pachca=debug"`. Каждое пропущенное событие пишется в лог на уровне debug с причиной.
 
-<!-- docsgen:source sha256=9e89f9ec3d9334ae -->
+<!-- docsgen:source sha256=dac91b222c434ba7 -->

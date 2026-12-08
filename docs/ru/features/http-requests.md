@@ -171,7 +171,7 @@ POST https://api.example.com/upload?v=2
 Headers:
   Authorization: Bearer abc
   Content-Type: multipart/form-data; boundary=<generated>
-  User-Agent: foxxycode-agent/1.0 (+https://github.com/hijera/foxxy-agent)
+  User-Agent: foxxy-agent/1.0 (+https://github.com/hijera/foxxy-agent)
 Body: multipart form, 20611 bytes
   doc: the file /home/me/project/report.pdf (20480 bytes)
   note = Q3
@@ -247,4 +247,4 @@ tools:
 [Веб-поиск](web-search.md) - `websearch`, а также `webfetch` для чтения страницы;
 [Справочник config.yaml](../reference/config.md) - `tools.http_request.allowlist`, `tools.http_request.default_headers` и `tools.output_limits`.
 
-<!-- docsgen:source sha256=372f34d9d324b952 -->
+<!-- docsgen:source sha256=7414494a6fbb6c6f -->

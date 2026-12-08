@@ -34,13 +34,13 @@ The documentation is written in English and translated into Russian: every page 
 | The agent's tools | the `lang` the call names, else the language of the turn: the surface's, else the language the person wrote the prompt in |
 | `@foxxycode:` in a prompt | the language of the surface the turn came from, else the language you wrote the prompt in |
 
-A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt, and a prompt in neither reads English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<page>.md`.
+A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt, and a prompt in neither reads English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<group>/<page>.md`.
 
 ## Search
 
 The search ranks sections, not pages, so a hit lands on the paragraph that answers. It scores each section with BM25 over three fields - the page title, the section heading and the text - with the heading and the title counting more than the text, so a query that names a chapter finds the chapter. Words match regardless of case after stemming, a light English one (`sessions` finds `session`) and the Snowball stemmer for Russian (`сессиями` finds `сессия`, `ё` reads as `е`), an identifier is matched whole and by its parts (`max_turns` and `turns` both find `agent.max_turns`), and a word of three letters or more also finds the words it begins, so a query typed letter by letter finds pages before it is finished. At most three sections of one page are shown, so a long page does not push the others out. Each hit carries a snippet: the run of the section's text holding the most matched words, with those words marked.
 
-The index of a language is built the first time something searches it, in about a tenth of a second, and kept for the life of the process.
+The index is built once per language the first time something searches that language, in about a tenth of a second, and kept for the life of the process.
 
 ## The web UI reader
 

@@ -69,6 +69,8 @@ The adapter is behind the `gateway` build tag (or `gateway.pachca` for this adap
 make build TAGS="gateway.pachca"
 ```
 
+A gateway-only build also needs the `http` tag while `httpserver.enable` is true (the default), otherwise `serve` stops before starting the bot. For a bot-only process set `httpserver.enable: false` or pass `--http=false`; for a browser build the full tag set.
+
 ```bash
 foxxycode serve --dry-run
 ```

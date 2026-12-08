@@ -104,8 +104,8 @@ git push -u origin my-change
 
 ```bash
 git push origin main            # если ещё не запушен
-git tag 0.9.36                  # следующая версия
-git push origin 0.9.36
+git tag 0.3.1                  # следующая версия
+git push origin 0.3.1
 ```
 Запустятся `Release binaries` + `Docker build and push` по `push: tags`. Сайт и
 `updatePlugins.xml` на Pages сами не обновятся: после сборок запустите
@@ -233,4 +233,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=a98e65541aac40d6 -->
+<!-- docsgen:source sha256=cbc8792aab971fdf -->

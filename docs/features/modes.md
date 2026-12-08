@@ -27,11 +27,11 @@ No built-in file writes and no todo tools: once the plan is ready, implementatio
 
 ### `docs`
 
-Made for writing and maintaining documentation. The model is offered `read`, `keep_result`, `glob`, `grep`, `websearch`, `webfetch`, `foxxycode_docs_search`, `foxxycode_docs_read` and `question`, plus `docs_write` and `docs_edit`, which create and edit Markdown files only - `README.md`, `AGENTS.md`, `DESIGN.md` and pages under `docs/` - and never source code or prompt templates, and `session_describe` for the session's own title and tags. No shell, no MCP tools, no `spawn_agent`. The system prompt comes from `docs.md` (`prompts.docs_prompt`).
+Made for writing and maintaining documentation. The model is offered `read`, `keep_result`, `glob`, `grep`, `websearch`, `webfetch`, `foxxycode_docs_search`, `foxxycode_docs_read` and `question`, plus `docs_write` and `docs_edit`, which create and edit Markdown files only - `README.md`, `AGENTS.md`, `DESIGN.md` and pages under `docs/` - and never source code or prompt templates, `session_describe` for the session's own title and tags, and `switch_model` for its model and reasoning level. No shell, no MCP tools, no `spawn_agent`. The system prompt comes from `docs.md` (`prompts.docs_prompt`).
 
 ### `ask`
 
-Made for questions about the codebase, review, diagnosis and web research. The model is offered `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read` and `session_describe`, and nothing else: no shell, no plan, todo or config tools, no `spawn_agent`, no MCP tools. Filing writes only the session's title and tags. The same list is enforced again when a call runs, which separates ask from plan (see [Ask mode at execution time](#ask-mode-at-execution-time)).
+Made for questions about the codebase, review, diagnosis and web research. The model is offered `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read`, `session_describe` and `switch_model`, and nothing else: no shell, no plan, todo or config tools, no `spawn_agent`, no MCP tools. Filing writes only the session's title and tags. The same list is enforced again when a call runs, which separates ask from plan (see [Ask mode at execution time](#ask-mode-at-execution-time)).
 
 ### `debug`
 

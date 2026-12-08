@@ -111,8 +111,9 @@ jobs:
 
       - name: Review the change
         run: |
+          set -o pipefail
           git diff origin/main...HEAD | foxxycode -p "Review this change. Read the files it touches for context, report defects with path:line, and end with one line: VERDICT: ok or VERDICT: needs work." --mode ask | tee review.md
-          grep -q 'VERDICT: ok' review.md
+          tail -n 1 review.md | grep -qx 'VERDICT: ok'
 ```
 
-<!-- docsgen:source sha256=ad09cd0684d616f6 -->
+<!-- docsgen:source sha256=e77cb93e1d154762 -->

@@ -11,16 +11,6 @@ Tab никогда не отстают от работающего релиза 
 
 
 
-```bash
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
-```
-
-Скрипт не устанавливает юнит systemd. Чтобы в Linux **`foxxycode serve`** работал как сервис вашей
-учётной записи, выполните **`foxxycode serve install`**, когда в конфигурации появится ключ провайдера.
-Команда записывает **`~/.config/systemd/user/foxxycode.service`** для бинарника, который поставил скрипт,
-включает этот юнит и запускает его в **`~/FoxxyCode`**. Об этом скрипт и сообщает в конце работы. См.
-[руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
-
 ## Архив релиза
 
 Скачайте архив для своей платформы из **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** (например, `foxxycode_X.Y.Z_linux_amd64.tar.gz`), распакуйте его и поместите бинарник **`foxxycode`** в `PATH` (Unix: `~/.local/bin`; Windows: `%LOCALAPPDATA%\Programs\foxxycode`).
@@ -47,14 +37,14 @@ man-страница и автодополнения оболочки подкл
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.deb
 sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.rpm
 sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
 ```
 
@@ -75,7 +65,7 @@ SSH-соединение. **`apt`** показывает его в списке 
 
 | Путь | Что |
 |------|------|
-| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**) |
+| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**) |
 | **`/usr/share/man/man1/foxxycode.1.gz`** | **`man foxxycode`** |
 | **`/usr/share/bash-completion/completions/foxxycode`** | автодополнение bash |
 | **`/usr/share/zsh/site-functions/_foxxycode`** | автодополнение zsh |
@@ -254,4 +244,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=d6038dc80e847d84 -->
+<!-- docsgen:source sha256=b679d66cddd5b32c -->

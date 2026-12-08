@@ -228,7 +228,7 @@ project.messageBus.connect(disposable).subscribe(
     },
 )
 
-// SPA → plugin: adopt locale changes made in the SPA Settings → General picker.
+// SPA → plugin: adopt locale changes made in the SPA Settings → Appearance picker.
 val localeQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
 localeQuery.addHandler { locale -> adoptLocale(locale); null }
 // After each page load, subscribe once:

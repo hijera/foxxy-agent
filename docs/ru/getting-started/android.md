@@ -9,7 +9,7 @@ FoxxyCode работает на Android внутри [Termux](https://termux.dev
 
 ## Установка
 
-
+Скачайте Android-архив со [страницы релизов FoxxyCode](https://github.com/hijera/foxxy-agent/releases). Для большинства телефонов выберите **arm64**, для x86-64 - **amd64**. Замените `X.Y.Z` ниже версией релиза:
 
 ```bash
 pkg install curl
@@ -22,6 +22,8 @@ foxxycode --help
 ```
 
 
+
+Добавьте строку `PATH` в `~/.bashrc`, чтобы сохранить её. Архив также содержит man-страницу и shell completions; установите их как описано в разделе [Установка](install.md#архив-релиза). Установщик upstream `coddy.dev` устанавливает coddy-agent, поэтому используйте архивы релизов этого форка.
 
 ## Почему не запускается архив для Linux
 

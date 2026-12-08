@@ -213,16 +213,6 @@ How the operator's own settings combine with this. A global `tools.permission_mo
 
 *A background subagent asking for permission at the end of its parent chat*
 
-### Detached runs: the prompt outlives the turn
-
-`background: true` is a request for a run that outlives the turn that started it, so the gate has to outlive it too. When the spawning turn is gone the relay hands the prompt to a **broker** the surface installs (`agent.DetachedPermissionBroker`, the same seam shape as `SubagentRuntime`) and blocks on it:
-
-- **`foxxycode http`** installs one. The prompt is published on the **background task row** of the run that is blocked (`pending_permission` on `GET /foxxycode/sessions/{id}/background-tasks`), the Tasks panel renders it with the same preview and buttons as an inline prompt, and the answer goes to `POST /foxxycode/sessions/{child}/permission`. That needs no new route: the permission hub is process-wide and keyed by `(session id, tool call id)` rather than by a live turn, and the handler consults it before the guard that rejects child sessions. The tasks chip flips to an amber "needs your answer" state, because the panel is closed by default and the prompt is in no transcript.
-- The prompt does **not** take the parent's arbiter slot. That slot exists because the parent holds a single pending record, while a detached prompt hangs on its own task and can wait for minutes; a sibling's live prompt must not queue behind it.
-- Nothing is persisted. The waiter is a goroutine, so a prompt cannot outlive the process that raised it; after a restart the run is gone and the drawer shows its task as orphaned. A record on disk would only invite a resume that a read-only child transcript cannot have.
-- The wait ends with the run's own context, which the pool's timeout, an explicit stop and shutdown all cancel. There is no second timer, and a waiting task still counts against `subagents.max_concurrent` - which is the truth about what it is doing.
-- The **console, ACP and the gateways install no broker**: they have nowhere to put a prompt that outlives a turn. There a detached child is refused with the reason above, and reports that instead of claiming the user said no.
-
 ## Concurrency and timeouts
 
 Two caps apply to a spawn, and each refusal names its own key:

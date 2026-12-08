@@ -120,6 +120,15 @@ func TestAnEnglishChangeMakesItsTranslationStale(t *testing.T) {
 	wantProblem(t, checkRussian(t, root), "docs/ru/README.md", "translates an older docs/README.md")
 }
 
+func TestPublishedLLMSFilesAreNotReportedAsForeignTranslations(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/ru/llms.txt", "index\n")
+	write(t, root, "docs/ru/llms-full.txt", "everything\n")
+	if problems := checkRussian(t, root); len(problems) != 0 {
+		t.Fatalf("published llms files are reported as foreign: %v", problems)
+	}
+}
+
 func TestATranslationMustExistAndStartWithItsTitle(t *testing.T) {
 	root := translatedTree(t)
 	if err := os.Remove(filepath.Join(root, "docs/ru/g/start.md")); err != nil {
@@ -419,6 +428,13 @@ func TestLocalizeLinksForTheTranslationFolder(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
+	write(t, root, "docs/assets/my shot.png", "png")
+	ruWithSpace := strings.Replace(ru, "../assets/shot.png", "../assets/my%20shot.png", 1)
+	gotWithSpace := localizeLinks("docs/ru/g/start.md", ruWithSpace, read, exists)
+	if !strings.Contains(gotWithSpace, "![снимок](../../assets/my%20shot.png)") {
+		t.Errorf("a percent-encoded path lost its encoding:\n%s", gotWithSpace)
+	}
+
 	if again := localizeLinks("docs/ru/g/start.md", got, func(rel string) (string, error) {
 		if rel == "docs/ru/g/start.md" {
 			return got, nil

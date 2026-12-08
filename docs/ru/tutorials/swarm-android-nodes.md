@@ -45,7 +45,7 @@ foxxycode serve
 pkg install curl tmux
 ```
 
-Скрипт скачивает сборку для Android под процессор телефона ([Установка](../getting-started/android.md#установка)).
+Установите Android-архив со [страницы релизов FoxxyCode](https://github.com/hijera/foxxy-agent/releases), следуя [шагам установки в Termux](../getting-started/android.md#установка). После установки перечитайте `~/.bashrc` и проверьте `foxxycode -v`.
 
 
 

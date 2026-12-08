@@ -101,7 +101,7 @@ git push -u origin my-change
 Открыть PR в `main` на GitHub → **Merge**. `Tag release on merge` сам создаст
 тег и релиз со всеми артефактами.
 
-> ⚠️ Прямой `git push` в `main` релиз **не** создаёт — нужен именно merge PR
+> Прямой `git push` в `main` релиз **не** создаёт - нужен именно merge PR
 > либо способы B/C.
 
 ### B. Ручной тег (быстрее всего получить релиз прямо сейчас)
@@ -110,8 +110,8 @@ git push -u origin my-change
 
 ```bash
 git push origin main            # если ещё не запушен
-git tag 0.9.36                  # следующая версия
-git push origin 0.9.36
+git tag 0.3.1                  # следующая версия
+git push origin 0.3.1
 ```
 Запустятся `Release binaries` + `Docker build and push` по `push: tags`. Сайт и
 `updatePlugins.xml` на Pages сами не обновятся: после сборок запустите

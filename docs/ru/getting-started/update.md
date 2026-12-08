@@ -24,7 +24,7 @@
 | **`foxxycode_X.Y.Z_linux_amd64.rpm`** | Fedora, RHEL, openSUSE и производные, x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE и производные, arm64 |
 
-Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`** и **`swarm`**, - так же, как при **`make build TAGS="http ui scheduler memory cli gateway swarm"`** и в Docker-образе по умолчанию. Конвейер релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
+Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`** и **`swarm`**, - так же, как при **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** и в Docker-образе по умолчанию. Конвейер релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
 
 ## Какой файл заменяется
 
@@ -162,4 +162,4 @@ Full changelog: https://github.com/hijera/foxxy-agent/compare/1.0.35...1.0.37
 - путь через пакеты есть только на Linux (об установках через Homebrew FoxxyCode сообщает, но сам их не обновляет), а пакетный менеджер работает неинтерактивно, поэтому обновление, которое удалило бы другой пакет, завершается ошибкой вместо вопроса. В этом случае запустите пакетный менеджер сами;
 - конфигурация в **`$FOXXYCODE_HOME`** не меняется; заменяется только бинарник или пакет, в котором он лежит.
 
-<!-- docsgen:source sha256=4bdb694d5d7faec6 -->
+<!-- docsgen:source sha256=529cf2e8a684d349 -->

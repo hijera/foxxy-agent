@@ -142,7 +142,7 @@ project.messageBus.connect(disposable).subscribe(
     },
 )
 
-// SPA → plugin: adopt locale changes made in the SPA Settings → General picker.
+// SPA → plugin: adopt locale changes made in the SPA Settings → Appearance picker.
 val localeQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
 localeQuery.addHandler { locale -> adoptLocale(locale); null }
 // After each page load, subscribe once:
@@ -163,7 +163,7 @@ localeQuery.addHandler { locale -> adoptLocale(locale); null }
 | Поведение | `intellij` | `vscode` |
 | --- | --- | --- |
 | Плоское обрамление композера (выше) | да | да |
-| Скрытие чипа папки, повторное открытие последней сессии проекта, History в пределах проекта, Enter отправляет на узких панелях (`isEditorEmbed()`) | да | да |
+| Скрытие чипа папки, повторное открытие последней сессии проекта, История в пределах проекта, Enter отправляет на узких панелях (`isEditorEmbed()`) | да | да |
 | Перетаскивания файлов и каталогов разрешает хост (`hostResolvesFileDrops()`) | да - CEF передаёт плагину абсолютные пути; каталоги становятся `@path/` | нет - страница читает `CodeFiles` или список URI и сама вызывает `/foxxycode/workspace/relativize` |
 | Канал `@`-упоминаний хост → SPA | `window.foxxycodeUi.insertFileMentions(paths)` через `executeJavaScript`, с `insertFileMention(path)` для более старых бинарников | `postMessage` `{ type: "foxxycode:insertFileMention", paths }` из родительского frame (`embedHostBridge.ts`) |
 | Визуальные эффекты (бесконечные анимации, frosted glass) по умолчанию | выключены (`data-effects="reduced"`) | включены (`data-effects="full"`) |
@@ -222,4 +222,4 @@ go test ./internal/platform -run '^TestRevealDesktopFeature$' -count=1 -v
 
 Описанные выше контракты `?theme=`, `?lang=` и `window.foxxycodeUi` не меняются.
 
-<!-- docsgen:source sha256=240bcf0ff451b338 -->
+<!-- docsgen:source sha256=4e0041ca70bc6899 -->

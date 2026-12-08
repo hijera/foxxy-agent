@@ -91,11 +91,11 @@ type Env struct {
 }
 ```
 
-Use `env.CWD` as the base for relative paths. Use `resolvePath(path, env.CWD)` (package-private
-helper) to convert user-supplied paths to absolute paths.
+Use `env.CWD` as the base for relative paths. Use `tools.ResolvePath(path, env.CWD)` to convert
+user-supplied paths to absolute paths.
 
 If your tool wants to push plan state to the client, call `sendPlanUpdate(env, entries)` — a
-package-private helper in `internal/tools/todo.go` that nil-checks `Sender` before sending.
+package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `Sender` before sending.
 
 ---
 
@@ -232,7 +232,7 @@ Network tools may still use `RequiresPermission: false` when the implementation 
 
 Use `RequiresPermission: false` for:
 - Read-only operations
-- Writes within the working directory (can be controlled by `env.RequirePermissionForWrites`)
+- Writes within the working directory, when the active permission mode and the tool's registration already allow them
 
 ---
 

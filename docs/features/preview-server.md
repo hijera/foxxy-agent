@@ -53,7 +53,7 @@ The tool runs without a permission prompt, so it is deliberately narrow:
 - **Loopback by default.** The server binds `127.0.0.1`. On a loopback bind a request whose `Host` header is not `localhost`, `127.0.0.1`, `[::1]` or the configured `public_host` is refused, so a web page elsewhere cannot reach your files by pointing its own name at your machine (DNS rebinding). No CORS headers are sent.
 - **Not password-protected.** Anything that can reach the address can read the served files while the server runs - the `Host` check keeps other web pages out, it is not authentication. On a shared machine that is every local process; on a non-loopback bind it is whoever can reach the address.
 
-The tool is offered in `agent` mode.
+The tool is offered in `agent` and `debug` modes.
 
 ## Configuration
 

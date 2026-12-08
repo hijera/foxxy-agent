@@ -171,7 +171,7 @@ POST https://api.example.com/upload?v=2
 Headers:
   Authorization: Bearer abc
   Content-Type: multipart/form-data; boundary=<generated>
-  User-Agent: foxxycode-agent/1.0 (+https://github.com/hijera/foxxycode-agent)
+  User-Agent: foxxy-agent/1.0 (+https://github.com/hijera/foxxy-agent)
 Body: multipart form, 20611 bytes
   doc: the file /home/me/project/report.pdf (20480 bytes)
   note = Q3

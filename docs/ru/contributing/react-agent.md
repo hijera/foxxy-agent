@@ -251,8 +251,24 @@ messages: [
      stripped from the stored message, so it is never replayed to the model.
    - A tool call repeated **`loop_tool_repeat_limit`** times with identical canonical
      arguments is not executed; the model gets a result explaining why.
-   - Either case first nudges the model to change course, up to **`loop_nudge_max`**
-     times, then -> DONE (stopReason: agent_refused) with a notice.
+   - A whole *sequence* of calls repeated **`loop_tool_cycle_repeats`** times is not
+     executed either. This is what catches a model rotating through several calls
+     (read A, read B, read A, ...), which resets the consecutive counter above and
+     would otherwise run to max_turns. A lap that varies slightly still counts, and
+     arguments are part of the comparison, so working through a different file each
+     round is progress rather than a cycle.
+   - Any of these first nudges the model to change course, up to **`loop_nudge_max`**
+     times. After that, **`agent.loop_stuck_action`** decides:
+     - **`quarantine`** (default): the looping calls are taken away for the rest of the
+       turn - each one answered with an explanation instead of being executed - and the
+       turn continues with every other tool still available. `read` and `grep` run one
+       last time first and their results are pinned against eviction, because their loop
+       exists precisely because that content kept disappearing. If two rounds in a row
+       consist only of blocked calls, the next request is sent with **no tool
+       definitions** and the model answers from what it has -> DONE (stopReason: end_turn).
+     - **`stop`**: -> DONE (stopReason: agent_refused) with a notice.
+   - A degenerate output stream always ends the turn, in either mode: there is
+     nothing to quarantine when the output itself is the problem.
 
 7. FINAL_RESPONSE
    - Send session/prompt response with stopReason
@@ -339,7 +355,19 @@ messages: [
 
 ### Трассировка потока
 
-`FOXXYCODE_LLM_TRACE=1` пишет трассировку OpenAI-совместимого SSE в stderr. Вместо `1` можно задать путь к файлу. В трассу попадают кадры с `finish_reason`, началом вызова инструмента и паузами больше секунды. Последняя запись отличает штатное завершение, лимит токенов, обрыв до финального маркера и ошибку транспорта.
+**`FOXXYCODE_LLM_TRACE`** пишет покадровую трассировку OpenAI-совместимого SSE: **`1`** (или **`stderr`**) в стандартный поток ошибок, любое другое значение как путь к файлу. Каждый потоковый вызов сначала логирует форму запроса, затем по строке на *решающий* кадр - с `finish_reason`, началом вызова инструмента или паузой больше секунды, - и завершающую строку, чей **`verdict`** называет исход потока:
+
+| verdict | значение |
+| --- | --- |
+| `complete` | пришли конечный маркер и finish_reason |
+| `truncated-by-max-tokens` | достигнут предел вывода |
+| `cut-before-terminal-marker` | поток закрылся и без `[DONE]`, и без finish_reason |
+| `finish-reason-without-done` | есть finish_reason, но нет `[DONE]` (ответ всё равно завершён) |
+| `done-without-finish-reason` | есть `[DONE]`, но нет finish_reason |
+| `error` | сбой транспорта или кадр ошибки сервера |
+| `request-failed` | вызов не дал ответа |
+
+Завершающая строка также сообщает разделение символов content/reasoning, число кадров вызова инструмента и наибольший промежуток между кадрами - числа, которые отличают "модель пишет длинный вызов инструмента" от "соединение открыто и мертво". Кадры аргументов намеренно не логируются по одному: до этого правила один реальный ход породил 1105 строк кадров из 1143, скрыв всё важное.
 
 ## Поведение в зависимости от режима
 
@@ -371,9 +399,18 @@ messages: [
 Плюс инструменты MCP (**`serverName__toolName`**). Когда пора выпускать реализацию, промпты инструктируют переключить клиент в режим **`agent`**.
 
 
-### Режим справки
+### Режим Docs
 
-Режим `docs` отвечает о FoxxyCode по встроенной документации. В нём доступны `foxxycode_docs_search` и `foxxycode_docs_read`; найденные разделы можно открыть по стабильным ссылкам.
+Встроенный **`docs.md`** различает запросы только на ревью и явные правки документации и считает основными подтверждениями реализованное поведение и наблюдаемые тесты. Встроенные инструменты записи ограничены **`docs_write`** и **`docs_edit`**: они принимают только пути `.md` внутри cwd сессии, отклоняют выход через симлинки и защищают **`internal/prompts/`**. **`docs_write`** требует явного флага overwrite для существующего файла, а **`docs_edit`** - непустого точного совпадения, уникального, если не задан **`replaceAll`**.
+
+Характерные инструменты (allowlist реестра):
+
+- `read`, `glob`, `grep`;
+- `websearch`, `webfetch`;
+- `question`;
+- `docs_write`, `docs_edit`.
+
+Режим Docs не предоставляет **`run_command`** или инструменты MCP, потому что эти поверхности не могут гарантировать выполнение только для чтения. Для изменений кода или конфигурации промпты предлагают переключиться в режим **`agent`**.
 
 ### Режим "Чат"
 
@@ -487,7 +524,7 @@ messages: [
 
 ## Обработка ошибок в цикле ReAct
 
-- Ошибка API LLM - попытки берутся из общего бюджета шага `agent.llm_retry_max` (по умолчанию 3, явный 0 отключает); повторы транспорта, повторная отправка после тайм-аута первого токена и восстановление после пустого ответа делят один пул; бюджет сбрасывается, когда инструменты продвигают работу, и не ограничивает все вызовы LLM за весь ход;
+- Ошибка API LLM - попытки берутся из общего бюджета шага `agent.llm_retry_max` (по умолчанию 10, явный 0 отключает); повторы транспорта, повторная отправка после тайм-аута первого токена и восстановление после пустого ответа делят один пул; бюджет сбрасывается, когда инструменты продвигают работу, и не ограничивает все вызовы LLM за весь ход;
 - Поток LLM завис (после первых байтов ничего не приходит в течение `llm_stream_idle_timeout_ms`) - частичный ответ сохраняется, ход завершается ошибкой с указанием зависания; повтор в пределах оставшегося общего бюджета выполняется, только если ничего не было доставлено;
 - Ошибка выполнения инструмента - ошибка возвращается как наблюдение, следующий шаг решает LLM;
 - Отказ в разрешении - возвращается наблюдение "permission denied";

@@ -198,6 +198,8 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 	lib := testLibrary(t, "dev")
 	for _, tc := range []struct{ in, slug, anchor string }{
 		{"guide/proxy", "guide/proxy", ""},
+		{"https://foxxycode.dev/docs/guide/proxy", "guide/proxy", ""},
+		{"https://www.foxxycode.dev/docs/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"guide/proxy.md", "guide/proxy", ""},
 		{"docs/guide/proxy.md", "guide/proxy", ""},
 		{"foxxycode:guide/proxy#environment", "guide/proxy", "environment"},
@@ -220,6 +222,13 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 		if p.Slug != tc.slug || anchor != tc.anchor {
 			t.Errorf("Resolve(%q) = %s#%s, want %s#%s", tc.in, p.Slug, anchor, tc.slug, tc.anchor)
 		}
+	}
+}
+
+func TestRewriteLineTargetsLeavesAClosingBracketWithoutAnOpener(t *testing.T) {
+	line := rewriteLineTargets("Prose ](foo) is not a link.", "docs/features/start.md", "features/start", "main", nil)
+	if line != "Prose ](foo) is not a link." {
+		t.Fatalf("plain text was rewritten as a link: %s", line)
 	}
 }
 

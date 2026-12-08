@@ -317,7 +317,9 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 				break
 			}
 		}
-		edits = append(edits, edit{m[2], m[3], open > 0 && line[open-1] == '!'})
+		if open >= 0 {
+			edits = append(edits, edit{m[2], m[3], open > 0 && line[open-1] == '!'})
+		}
 	}
 	for _, m := range refDefRE.FindAllStringSubmatchIndex(line, -1) {
 		edits = append(edits, edit{m[2], m[3], false})

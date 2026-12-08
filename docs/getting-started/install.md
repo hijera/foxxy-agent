@@ -39,14 +39,14 @@ knows not to fight your package manager.
 **Debian, Ubuntu and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.deb
 sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.rpm
 sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
 ```
 
