@@ -131,7 +131,7 @@ func ResolveExportRequest(cwd string, req ExportRequest, at time.Time) (ExportFo
 	case token != "":
 		f, ok := ParseExportFormat(token)
 		if !ok {
-			return "", ExportTarget{}, fmt.Errorf("unknown export format %q (supported: md or markdown, html, json, jsonl)", token)
+			return "", ExportTarget{}, fmt.Errorf("unknown export format %q (supported: md or markdown, html, json, jsonl, pdf, docx)", token)
 		}
 		format = f
 	case target == "" || targetWantsDirectory(target):
@@ -149,7 +149,7 @@ func ResolveExportRequest(cwd string, req ExportRequest, at time.Time) (ExportFo
 		default:
 			f, ok := ExportFormatForPath(target)
 			if !ok {
-				return "", ExportTarget{}, fmt.Errorf("unknown export format for %q (supported extensions: .md, .markdown, .html, .htm, .json, .jsonl)", target)
+				return "", ExportTarget{}, fmt.Errorf("unknown export format for %q (supported extensions: .md, .markdown, .html, .htm, .json, .jsonl, .pdf, .docx)", target)
 			}
 			format = f
 		}

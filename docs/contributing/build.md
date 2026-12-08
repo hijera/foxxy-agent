@@ -1006,13 +1006,15 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`**, **`foxxycode_X.Y.Z_linux_arm64.deb`** and the corresponding **`.rpm`** files | Linux packages for x86_64 and arm64 |
 | **`foxxycode_X.Y.Z_android_arm64.tar.gz`**, **`foxxycode_X.Y.Z_android_amd64.tar.gz`** | Android arm64 and x86_64, under Termux (see [above](#android-termux)) |
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
-| **`SHA256SUMS`** | Checksums for the archives above |
+| **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
+| **`SHA256SUMS`** | Checksums for the archives and Linux packages above; the cask pins the macOS checksums itself |
 
-Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**. Manual run after a tag exists:
+Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 
 ```bash
 gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z

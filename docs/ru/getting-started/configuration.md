@@ -3,7 +3,7 @@
 Эта страница - описательное руководство. Полный список ключей дают два сопутствующих документа:
 
 - **[Справочник config.yaml](../reference/config.md)** - таблицы по каждому полю с типом, значением по умолчанию, запасной переменной окружения, обязательностью и примерами;
-- **[config.schema.json](../../config.schema.json)** - JSON Schema (draft-07) для автодополнения и проверки в редакторе. Она опубликована по адресу **https://hijera.github.io/foxxy-agent/config.schema.json**, чтобы редактор находил её без клона репозитория, и встроена в бинарник, чтобы `foxxycode -t` проверял файл по тому же документу (см. [Проверка файла из командной строки](#проверка-файла-из-командной-строки)). Любой редактор с языковым сервером YAML (расширение YAML для VS Code, Zed, Neovim, Helix) проверяет ключи и значения прямо при вводе, если в файле есть такая строка заголовка.
+- **[config.schema.json](../../config.schema.json)** - JSON Schema (draft-07) для автодополнения и проверки в редакторе. Она опубликована по адресу **https://hijera.github.io/foxxy-agent/config.schema.json**, чтобы редактор находил её без клона репозитория, и встроена в бинарник из `internal/config/config.schema.json` (команда `make site-schema` повторно публикует её здесь), чтобы `foxxycode -t` проверял файл по тому же документу (см. [Проверка файла из командной строки](#проверка-файла-из-командной-строки)). Любой редактор с языковым сервером YAML (расширение YAML для VS Code, Zed, Neovim, Helix) проверяет ключи и значения прямо при вводе, если в файле есть такая строка заголовка.
 
 ```yaml
 # yaml-language-server: $schema=https://hijera.github.io/foxxy-agent/config.schema.json
@@ -15,11 +15,7 @@
 "yaml.schemas": { "https://hijera.github.io/foxxy-agent/config.schema.json": ["**/.foxxycode/config.yaml"] }
 ```
 
-Схема синхронизируется со структурами Go тестом `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`), поэтому CI падает, если поле добавлено или переименовано без обновления схемы.
-
-URL отдаёт GitHub Pages директорию `docs/` репозитория из ветки `main`, поэтому файл выше и есть опубликованная схема - второй копии поддерживать не нужно. Это также значит, что слияние в `main` публикует её сразу, а схема задаёт `"additionalProperties": false`: переименованный или удалённый ключ делает уже существующие конфиги недействительными в момент публикации. Такое изменение должно выходить вместе с релизом, который понимает новый ключ, или после него, но не раньше.
-
-Тест `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`) следит, чтобы схема совпадала со структурами конфигурации на Go; CI падает, если поле конфигурации добавили или переименовали, не обновив схему. GitHub Pages публикует папку `docs/` из ветки `main` этого репозитория. Опубликованная схема берётся из этого файла, отдельной копии на другом сайте нет.
+Схема синхронизируется со структурами Go тестом `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`), поэтому CI падает, если поле добавлено или переименовано без обновления схемы. URL отдаёт GitHub Pages директорию `docs/` репозитория из ветки `main`. Это значит, что слияние в `main` публикует схему сразу, а схема задаёт `"additionalProperties": false`: переименованный или удалённый ключ делает уже существующие конфиги недействительными в момент публикации. Такое изменение должно выходить вместе с релизом, который понимает новый ключ, или после него, но не раньше.
 
 ## Расположение файла конфигурации и пути
 
@@ -41,7 +37,7 @@ URL отдаёт GitHub Pages директорию `docs/` репозитори�
 
 ## Проверка файла из командной строки
 
-Каждая команда, которая загружает `config.yaml`, принимает и `-t` (длинная форма `--test-config`), то есть `foxxycode -t` без подкоманды, `foxxycode cli -t`, `foxxycode acp -t`, `foxxycode http -t` (сервер, запускаемый плагинами редактора) и `foxxycode serve -t`. Флаг проверяет тот файл, который загрузила бы эта команда (`--config PATH` и `--home DIR` выбирают его точно так же, как при запуске, а перед проверкой загружается `~/.foxxycode/.env` и раскрываются ссылки `${VAR}`), и завершается, ничего не запустив. Он ничего не записывает. Восстановление из `config.yaml.bak`, которое обычная загрузка выполняет для сломанного файла (см. выше), не запускается, поэтому отчёт относится именно к файлу на диске. Флаг работает в любой сборке, включая минимальную без тега `cli`.
+Флаг `-t` (длинная форма `--test-config`) принимают следующие точки входа: `foxxycode -t` без подкоманды, `foxxycode cli -t`, `foxxycode acp -t`, `foxxycode http -t` (сервер, запускаемый плагинами редактора) и `foxxycode serve -t`. Флаг проверяет тот файл, который загрузила бы эта команда (`--config PATH` и `--home DIR` выбирают его точно так же, как при запуске, а перед проверкой загружается `~/.foxxycode/.env` и раскрываются ссылки `${VAR}`), и завершается, ничего не запустив. Он ничего не записывает. Восстановление из `config.yaml.bak`, которое обычная загрузка выполняет для сломанного файла (см. выше), не запускается, поэтому отчёт относится именно к файлу на диске. Флаг работает в любой сборке, включая минимальную без тега `cli`.
 
 Проверка идёт в два этапа. Сначала документ проверяется по описанной выше JSON Schema, встроенной в бинарник, - той же, которой пользуются редакторы. Именно этот этап ловит ошибки, которые загрузчик молча принимает. `config.yaml` декодируется нестрого, поэтому неизвестный ключ или ключ с опечаткой (`enbaled` вместо `enable`) игнорируется, а не отвергается, а значение неверной формы, значение вне перечисления или диапазона, отсутствующий обязательный ключ или повторяющийся ключ проявляются позже как странное поведение. Затем к разобранному документу применяются собственные правила загрузчика, которые ловят, например, модель с несуществующим провайдером, вывод `file` без `logger.file` или `agent.model`, которого нет в `models`. Каждая проблема выводится в виде `file:line:column: what is wrong`, под ней с отступом идёт строка `fix:` с указанием, как её исправить, а если в схеме есть описание поля, то и строка `doc:` с этим описанием.
 
@@ -142,7 +138,7 @@ dry run failed
 
 ## Полная схема конфигурации
 
-Agent name, title, and build version are not configurable here. They are fixed in the binary and reported during ACP `initialize` (`internal/acp` and `internal/version`).
+Имя агента, заголовок и версия сборки здесь не настраиваются. Они зафиксированы в бинарнике и сообщаются во время ACP `initialize` (`internal/acp` и `internal/version`).
 
 ```yaml
 # LLM backends (Go: []config.ProviderConfig, internal/config/providers.go)
@@ -225,7 +221,7 @@ models:
 
 # ReAct loop settings (Go: config.Agent, internal/config/agent.go)
 agent:
-  model: "openai/gpt-5.6-terra"  # optional default LLM until the client overrides per session;
+  model: "openai/gpt-4o"        # optional default LLM until the client overrides per session;
                                # unset, interactive surfaces pick a model per session, while
                                # foxxycode -p / foxxycode acp / API calls without a model report "no model configured"
   # queue_mode: steer          # what Enter does with a message written while a turn runs:
@@ -287,7 +283,8 @@ prompts:
   dir: ""
   agent_prompt: "agent.md"     # optional; default agent.md
   plan_prompt: "plan.md"       # optional; default plan.md
-  # Ask and Debug have no configurable filename: they always read ask.md and debug.md.
+  ask_prompt: "ask.md"         # optional; default ask.md
+  # Debug has no configurable filename: it always reads debug.md.
   # Per-provider prompts: when enabled (default), each mode can pick a prompt
   # tuned to the active model, resolved most-specific first:
   #   <mode>.<model-slug>.md  per-model. The configured model-list slug resolves first
@@ -335,7 +332,7 @@ compaction:
                            # model is the last resort whether or not it is listed
 
 # Optional long-term memory subagent (Go: config.MemoryConfig, internal/config/memory.go; logic in external/memory).
-# Implementation is always linked; enable at runtime with memory.enable.
+# Requires a binary built with -tags memory; enable at runtime with memory.enable.
 memory:
   enable: false
   # Exact id from models[]. Used only for recall and persist tool-calling passes, not for the main assistant model.
@@ -443,6 +440,9 @@ tools:
 # Logging (Go: config.Logger, internal/config/logger.go)
 logger:
   level: "info"           # debug | info | warn | error
+  # levels:                 # optional component-specific overrides of level
+  #   gateway.telegram: debug
+  #   http: warn
   # Where records go: any combination of stdout, stderr, file. Omitted or empty = stderr only.
   outputs: []
   # Path for the file sink; required when outputs includes file.
@@ -454,23 +454,32 @@ logger:
     max_files: 0          # rotated backups to keep when max_size_mb > 0
 ```
 
-ACP flags override the same knobs when set: **`--log-level`**, **`--log-output`** (stdout, stderr, file, both), **`--log-file`**, **`--log-format`**. Empty flag values keep the YAML (or built-in) defaults.
+Если заданы, флаги ACP переопределяют те же параметры: **`--log-level`**, **`--log-output`** (stdout, stderr, file, both), **`--log-file`**, **`--log-format`**. Пустые значения флагов сохраняют настройки YAML (или встроенные значения по умолчанию).
 
 ## Диагностика
 
 ```yaml
+# Главный переключатель диагностики (Go: config.Debug, internal/config/debug.go)
 debug:
-  enable: true        # opt-in turn inspection; off by default
-  capture_llm: false  # raw LLM request/response bodies, full conversation included
+  # По умолчанию выключена и ничего не стоит в выключенном состоянии. При true:
+  # переводит журнал процесса на уровень debug (переопределяя logger.level),
+  # захватывает сырые тела HTTP-запросов и ответов LLM, трассирует каждое
+  # соединение с LLM (маршрут прокси, dial, TLS, паузы, завершение запроса)
+  # и записывает <session>/debug_trace.jsonl.
+  enable: false
+  # Управляет только захватом сырых тел. Если не задан, следует за enable.
+  # Значение false сохраняет журналы debug и обе трассировки, но не тела,
+  # содержащие весь диалог, включая содержимое каждого прочитанного агентом файла.
+  # capture_llm: false
 ```
 
-Флаг `--debug` включает слой диагностики для процесса и только включает его: флаг по умолчанию false не может молча отключить уже включённую конфигурацией диагностику. Изменение через **`PUT /foxxycode/config`** применяется без перезапуска: переключатель чтения сырого LLM-трафика и атомарный флаг захвата разделяются, поэтому старый процесс продолжает работу с новыми настройками.
+**`--debug`** у **`foxxycode acp`**, **`foxxycode http`** и **`foxxycode gateway`** принудительно задаёт **`enable: true`** для процесса; он только включает слой и никогда не выключает его. У **`foxxycode desktop`** и консоли флага нет, но они учитывают **`debug.enable`** из конфигурации. **`PUT /foxxycode/config`** применяет переключатель без перезапуска: флаг чтения сырого LLM-трафика и атомарный флаг захвата разделены, поэтому работающий процесс принимает новые настройки. При переопределении процесса через `http --debug` последующая перезагрузка конфигурации не выключает диагностику.
+
+Хронология доступна по **`GET /foxxycode/sessions/{id}/debug`** и передаётся в реальном времени как SSE **`event: debug`**. Полное руководство: **[Диагностика](../operate/debugging.md)**.
+
+Это **не** режим сессии **`debug`** (персона диагностики перед исправлением, выбираемая через **`model: "debug"`**); эти возможности независимы.
 
 Старый **`logger.file`** без **`logger.outputs`** расширяется до **`stderr` + `file`**, поэтому файловый лог сохраняется автоматически.
-
-`debug.enable: true` включает подробные журналы и трассировку запросов к LLM. Хронология записывается в `debug_trace.jsonl` в папке сессии, доступна по `GET /foxxycode/sessions/{id}/debug` и передаётся через SSE как `event: debug`. Чтобы сохранить трассировку без тел запросов и ответов, задайте `debug.capture_llm: false`.
-
-Флаг `--debug` у команд `acp`, `http` и `gateway` включает диагностику для процесса. В консоли и `desktop` она включается через конфигурацию. Режим сессии `debug` на эти настройки не влияет. Подробности в [руководстве по диагностике](../operate/debugging.md).
 
 ## Удалённое выполнение по SSH
 
@@ -779,4 +788,4 @@ models:
 
 Для OpenAI-совместимых и Anthropic-совместимых провайдеров не указывайте `providers[].user_agent` или оставьте его пустым, чтобы сохранить идентичность SDK провайдера (`OpenAI/Go` или `Anthropic/Go`). Явные значения `openai` и `anthropic` также сохраняют идентичность SDK текущего протокола, в том числе после смены типа провайдера. Выберите `foxxycode`, чтобы отправлять `Foxxycode/<версия запущенного приложения>` с `dev` в сборке без штампа. Это применяется к запросам ответов и списку моделей, включая предпросмотр несохранённого провайдера. Другие типы провайдеров игнорируют настройку. В Settings откройте OpenAI-совместимого или Anthropic-совместимого провайдера, разверните **Advanced settings** и выберите **User-Agent**; сохраните провайдера, чтобы применить её к новым вызовам.
 
-<!-- docsgen:source sha256=3c56ad611cf402f5 -->
+<!-- docsgen:source sha256=c6d46c8fcc5d02f2 -->

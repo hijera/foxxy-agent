@@ -17,7 +17,12 @@ import { blockquoteLine, inMarkdownFenceBeforeCaret } from "./draftSlash";
 export type MentionScheme = "session" | "rule" | "agent" | "foxxycode";
 
 /** The meta schemes, in the order a picker offers them (**`mention.Schemes`**). */
-const MENTION_SCHEMES: readonly MentionScheme[] = ["session", "rule", "agent", "foxxycode"];
+const MENTION_SCHEMES: readonly MentionScheme[] = [
+  "session",
+  "rule",
+  "agent",
+  "foxxycode",
+];
 
 /** One way to read a path token (**`mention.PathReading`**). */
 export type MentionReading = {
@@ -297,15 +302,8 @@ function trimRightPageRef(s: string): string {
 }
 
 /** A character of a meta reference: letters, digits, **`_`**, **`-`** and **`.`** (ASCII). */
-function isRefChar(c: number): boolean {
-  return (
-    c === 0x5f ||
-    c === 0x2d ||
-    c === 0x2e ||
-    (c >= 0x30 && c <= 0x39) ||
-    (c >= 0x61 && c <= 0x7a) ||
-    (c >= 0x41 && c <= 0x5a)
-  );
+function isRefChar(c: string): boolean {
+  return /^[\p{L}\p{N}_\-.]$/u.test(c);
 }
 
 /**
@@ -325,13 +323,23 @@ function parseScheme(text: string, at: number): MentionToken | null {
   const refStart = rest + scheme.length + 1;
   let k = refStart;
   while (k < text.length) {
-    const c = text.charCodeAt(k);
-    if (!isRefChar(c) && !(page && (c === 0x2f || c === 0x23))) {
+    const c = String.fromCodePoint(text.codePointAt(k)!);
+    if (
+      page &&
+      c === "%" &&
+      /^[0-9A-Fa-f]{2}$/.test(text.slice(k + 1, k + 3))
+    ) {
+      k += 3;
+      continue;
+    }
+    if (!isRefChar(c) && !(page && (c === "/" || c === "#"))) {
       break;
     }
-    k++;
+    k += c.length;
   }
-  const ref = page ? trimRightPageRef(text.slice(refStart, k)) : trimRightDots(text.slice(refStart, k));
+  const ref = page
+    ? trimRightPageRef(text.slice(refStart, k))
+    : trimRightDots(text.slice(refStart, k));
   if (ref === "") {
     return null;
   }
@@ -610,11 +618,18 @@ export type AtPathSpan = {
 /** Fork IDE terminal mentions resolve from editor state rather than a file. */
 function terminalTokenSpans(text: string): AtPathSpan[] {
   const out: AtPathSpan[] = [];
-  for (const match of text.matchAll(/(?:^|\s)(@terminal(?::[^\s]+)?)(?=\s|$)/g)) {
+  for (const match of text.matchAll(
+    /(?:^|\s)(@terminal(?::[^\s]+)?)(?=\s|$)/g,
+  )) {
     const token = match[1];
     if (!token || match.index == null) continue;
     const start = match.index + match[0].lastIndexOf(token);
-    out.push({ start, end: start + token.length, path: "terminal", kind: "terminal" });
+    out.push({
+      start,
+      end: start + token.length,
+      path: "terminal",
+      kind: "terminal",
+    });
   }
   return out;
 }
@@ -629,7 +644,10 @@ export function listAtPathSpans(text: string): AtPathSpan[] {
   const terminals = terminalTokenSpans(text);
   const out: AtPathSpan[] = [];
   for (const tok of parseMentions(text)) {
-    if (terminals.some((term) => tok.start >= term.start && tok.start < term.end)) continue;
+    if (
+      terminals.some((term) => tok.start >= term.start && tok.start < term.end)
+    )
+      continue;
     if (tok.kind === "scheme") {
       out.push({
         start: tok.start,
@@ -674,7 +692,10 @@ export function extractAtFileAttachments(text: string): AtFileAttachment[] {
   const seen = new Set<string>();
   const terminals = terminalTokenSpans(text);
   for (const tok of parseMentions(text)) {
-    if (terminals.some((term) => tok.start >= term.start && tok.start < term.end)) continue;
+    if (
+      terminals.some((term) => tok.start >= term.start && tok.start < term.end)
+    )
+      continue;
     const first = tok.kind === "path" ? tok.readings[0] : undefined;
     if (!first || first.path.endsWith("/") || first.path.endsWith("\\")) {
       continue;

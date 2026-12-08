@@ -181,7 +181,7 @@ Where it is applied:
 Two properties the tests lock (`internal/prompts/identity_test.go`, `internal/agent/identity_prompt_test.go`):
 
 1. the marker lands within the **first 220 characters**, because that is the prefix a gateway inspects — a long **`{{.CWD}}`** must not push it out;
-2. the line appears **exactly once**. This fork keeps the built-in templates generic and opens every prompt with the **`## Response language`** directive, which is long enough to push a template's own opening past the 220-character window — so **`WithIdentity`** wraps the directive plus the template and contributes the only identity sentence there is. Branding the templates too would print the line twice.
+2. the line appears **exactly once**. This fork keeps the built-in templates generic and opens every session prompt with the **`## Response language`** directive, which is long enough to push a template's own opening past the 220-character window — so **`WithIdentity`** wraps the directive plus the template and contributes the only identity sentence there is. Compaction and title prompts call **`WithIdentity`** without that directive. Branding the templates too would print the line twice.
 
 A custom **`prompts.dir`** template does **not** need to name FoxxyCode: the line is prepended for it automatically.
 
@@ -390,7 +390,7 @@ Representative builtins (excluding MCP-namespaced tools):
 
 ### Plan Mode
 
-Embedded **`plan.md`** keeps the default **registry** surface read-oriented (no built-in writes or **foxxycode** todo tools in the advertised set). **`run_command`** and all **MCP** tools from configured servers are still available for inspection.
+Embedded **`plan.md`** keeps the default **registry** surface read-oriented toward the workspace: workspace writes and **foxxycode** todo tools are omitted, while plan persistence through **`plan_write`**, **`plan_list`** and **`plan_read`** remains. **`run_command`** and all **MCP** tools from configured servers are still available for inspection.
 
 Representative builtins exposed to the LLM (registry allowlist):
 
@@ -420,7 +420,7 @@ Debug mode has the same unrestricted registry and MCP tools as Agent; its discip
 
 ### Ask Mode
 
-The embedded ask sections (**`internal/prompts/sections/ask/`**, override file **`prompts.ask_prompt`**) describe a read-only assistant: it answers from the repository and the web and never mutates anything. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`session_describe`**, **`switch_model`**, **`foxxycode_docs_search`** and **`foxxycode_docs_read`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. Unlike plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode, and the memory subagent runs recall-only. Ask and docs turns never spawn subagents; agent, plan and debug turns may (**`docs/features/subagents.md`**).
+The embedded ask sections (**`internal/prompts/sections/ask/`**, override file **`prompts.ask_prompt`**) describe an assistant that is read-only toward the repository and the web. The session-level **`session_describe`** and **`switch_model`** tools may still update the current session's metadata and model. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`session_describe`**, **`switch_model`**, **`foxxycode_docs_search`** and **`foxxycode_docs_read`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. Unlike plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode, and the memory subagent runs recall-only. Ask and docs turns never spawn subagents; agent, plan and debug turns may (**`docs/features/subagents.md`**).
 
 ## Built-in Tools Specification
 
@@ -510,6 +510,8 @@ The examples below use the current registered names and argument shapes.
   "required": ["path", "patch"]
 }
 ```
+
+`apply_patch` edits one existing file named by **`path`**. Codex/V4A support covers the patch syntax for that file; it does not dispatch multi-file V4A Add/Delete/Update operations.
 
 ## Plan Update Format
 

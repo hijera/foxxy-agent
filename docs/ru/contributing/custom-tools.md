@@ -17,7 +17,7 @@ User prompt
     ▼
 ReAct loop (internal/agent/react.go)
     │
-    ├── tools.NewRegistryFor(cfg) registers builtins (internal/tools/export.go)
+    ├── tools.NewRegistryForEnvironment(cfg, env) registers builtins (internal/tools/export.go)
     │
     ├── Registry.AllToolDefinitions()
     │
@@ -94,19 +94,9 @@ type Env struct {
 
 ## Создание встроенного инструмента шаг за шагом
 
-### 1. Используйте защищённую встроенную реализацию
+### 1. Определите действительно новую возможность
 
-Для инструмента, который скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Используйте существующую реализацию `webfetch`, которая проверяет каждый URL и редирект и ограничивает размер ответа.
-
-```go
-package tools
-
-import "github.com/hijera/foxxycode-agent/internal/tools/web"
-
-func fetchURLTool() *Tool {
-    return web.WebFetchTool()
-}
-```
+Полный пример `git_log` ниже добавляет возможность, которой ещё нет; не регистрируйте второе имя для существующего встроенного инструмента вроде `webfetch`. Если новая возможность скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Используйте защищённый веб-клиент, который проверяет каждый URL и редирект и ограничивает размер ответа.
 
 ### 2. Описывайте аргументы только для новой возможности
 
@@ -114,16 +104,17 @@ func fetchURLTool() *Tool {
 
 ### 3. Реализуйте `Execute` с ограниченным вводом-выводом
 
-Если вашей возможности действительно нужна функция `Execute`, декодируйте аргументы через `tooling.ParseArgs[T]`, учитывайте отмену через `context.Context` и ограничивайте и время, и число прочитанных байтов. Не повторяйте неограниченный пример ниже: доступ к приватной сети, политика редиректов и ограничения вывода относятся к общему веб-клиенту.
-### 4. Зарегистрируйте инструмент в `NewRegistryFor()`
+Если вашей возможности действительно нужна функция `Execute`, декодируйте аргументы через `tooling.ParseArgs[T]`, учитывайте отмену через `context.Context` и ограничивайте и время, и число прочитанных байтов. Доступ к приватной сети, политика редиректов и ограничения вывода относятся к общему веб-клиенту.
 
-Откройте `internal/tools/export.go` и добавьте `r.Register(...)` внутри `NewRegistryFor()` (или зарегистрируйте инструмент из вспомогательной функции вроде `internal/tools/fs/register.go`, если расширяете набор инструментов файловой системы).
+### 4. Зарегистрируйте инструмент в `NewRegistryForEnvironment()`
+
+Откройте `internal/tools/export.go` и добавьте `r.Register(...)` внутри `NewRegistryForEnvironment()` (или зарегистрируйте инструмент из вспомогательной функции вроде `internal/tools/fs/register.go`, если расширяете набор инструментов файловой системы).
 
 ```go
-func NewRegistryFor(cfg *config.Config) *Registry {
+func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environment) *Registry {
     r := tooling.NewRegistry()
     // ...
-    r.Register(fetchURLTool()) // <-- add here
+    r.Register(gitLogTool()) // <-- add here
     registerSchedulerTools(r, cfg)
     return r
 }
@@ -139,9 +130,9 @@ func NewRegistryFor(cfg *config.Config) *Registry {
 определяет список разрешённых инструментов `ToolSet`:
 
 - режим **`agent`** использует **пустой** `ToolSet`, то есть работает **без фильтрации** - модели предлагается каждый инструмент из реестра, а инструменты MCP добавляются в конец;
-- режим **`plan`** сужает встроенные инструменты **реестра** до **фиксированного списка** (`read_file`, `list_dir`, `search_files`, `websearch`, `webfetch`, `run_command`). Остальные встроенные инструменты (запись, инструменты todo, планировщик, память и т. п.) остаются зарегистрированными, чтобы выполнение было согласованным, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
+- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, shell и наблюдение за фоном, вопросы, сохранение плана и выбранные инструменты сессии. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик, память и т. п.) остаются зарегистрированными, чтобы выполнение было согласованным, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
 
-Если новый встроенный инструмент должен быть безопасен для режима "План", добавьте его имя в `planToolNames` в `internal/agent/toolsets.go` и дополните тесты в `internal/agent/toolsets_test.go`.
+Если новый встроенный инструмент должен быть безопасен для режима "План", добавьте его имя в `planToolNames` в `internal/agent/toolsets.go` и дополните `TestPlanToolSetFiltersToReadWebAndShell` в `internal/agent/react_test.go`.
 
 ### `RequiresPermission`
 
@@ -223,6 +214,7 @@ import (
     "os/exec"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
+    "github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
 func gitLogTool() *Tool {
@@ -255,7 +247,7 @@ type gitLogArgs struct {
 }
 
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
-    args, err := parseArgs[gitLogArgs](argsJSON)
+    args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
@@ -308,11 +300,11 @@ r.Register(gitLogTool())
 - [ ] описание ясно объясняет, что делает инструмент и когда его использовать;
 - [ ] все обязательные поля перечислены в `InputSchema.required`;
 - [ ] у необязательных полей есть разумные значения по умолчанию, указанные в их описании;
-- [ ] если инструмент должен быть виден в режиме **План**, его имя добавлено в `planToolNames` в `internal/agent/toolsets.go`, а `internal/agent/toolsets_test.go` дополнен;
+- [ ] если инструмент должен быть виден в режиме **План**, его имя добавлено в `planToolNames` в `internal/agent/toolsets.go`, а `TestPlanToolSetFiltersToReadWebAndShell` в `internal/agent/react_test.go` дополнен;
 - [ ] `RequiresPermission` равно `true` для разрушительных команд оболочки и записи чувствительных данных;
 - [ ] `Execute` возвращает `("", error)` при ошибках разбора аргументов;
 - [ ] `Execute` возвращает `(errorMessage, nil)` при сбоях во время выполнения, чтобы LLM их видела;
-- [ ] конструктор инструмента зарегистрирован в `NewRegistryFor()`;
+- [ ] конструктор инструмента зарегистрирован в `NewRegistryForEnvironment()`;
 - [ ] `go build ./...` и `go test ./...` проходят.
 
 ## Встроенные инструменты плана и todo
@@ -363,4 +355,4 @@ r.Register(gitLogTool())
 Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
 той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
 
-<!-- docsgen:source sha256=19a2d9808839e574 -->
+<!-- docsgen:source sha256=57e716fc13f3c0e3 -->

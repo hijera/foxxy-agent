@@ -639,8 +639,8 @@ and paged transcript reads, never start a deferred server.
    continues rather than failing the switch
 7. During the ReAct loop, when LLM calls an MCP tool, the agent forwards the call
    (unless the tool or its server has been disabled since)
-7. Results are returned to the LLM as tool observations
-8. When a session closes it gives its servers back: a project server, and an ACP
+8. Results are returned to the LLM as tool observations
+9. When a session closes it gives its servers back: a project server, and an ACP
    client-supplied one, stops `mcp.idle_timeout_seconds` after the last session that
    held it let it go, and a global server stays up with the process
 

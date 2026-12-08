@@ -255,7 +255,7 @@ docker compose logs -f foxxycode
 - **`scheduler`** - подсистема планировщика (**[docs/operate/scheduler.md](../operate/scheduler.md)**);
 - **`memory`** - субагент долговременной памяти и REST памяти сессии (**[external/memory/README.md](../../../external/memory/README.md)**); поведение во время работы переключается через **`memory.enable`**;
 - **`gateway`** - боты Telegram и Pachca (**[docs/surfaces/gateway.md](../surfaces/gateway.md)**), каждый под своим ключом **`enable`**;
-- **`browser`** - интерактивные инструменты браузера (**[docs/features/browser-tool.md](../features/browser-tool.md)**), выключенные до установки **`browser.enable`**. **В образе нет Chrome**, поэтому включение инструмента в контейнере завершится ошибкой запуска: создайте производный образ с Chromium и укажите **`browser.executable_path`**, или запускайте инструмент вне Docker;
+- **`browser`** - интерактивные инструменты браузера (**[docs/features/browser-tool.md](../features/browser-tool.md)**), выключенные до установки **`browser.enable`**. **В образе нет Chrome**, поэтому первый вызов инструмента, которому нужен браузер, завершится ошибкой: создайте производный образ с Chromium и укажите **`browser.executable_path`**, или запускайте инструмент вне Docker;
 - **`cli`** - интерактивная консоль (**[docs/surfaces/console.md](../surfaces/console.md)**) для **`docker run -it ... foxxycode`**;
 - **`swarm`** - релей, который объединяет узлы (**[docs/operate/swarm.md](../operate/swarm.md)**), под **`swarm.enable`**.
 

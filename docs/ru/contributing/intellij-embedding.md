@@ -222,4 +222,4 @@ go test ./internal/platform -run '^TestRevealDesktopFeature$' -count=1 -v
 
 Описанные выше контракты `?theme=`, `?lang=` и `window.foxxycodeUi` не меняются.
 
-<!-- docsgen:source sha256=4e0041ca70bc6899 -->
+<!-- docsgen:source sha256=c6b14acf885c83be -->

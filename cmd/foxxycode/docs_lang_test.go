@@ -58,8 +58,26 @@ func TestDocsWithoutAVerbTakesTheLangFlagToo(t *testing.T) {
 func TestDocsSearchHonoursTheOptionTerminator(t *testing.T) {
 	docsEnglishLocale(t)
 	var out strings.Builder
-	if err := runDocs([]string{"search", "--", "--lang=ru"}, &out); err != nil {
-		t.Fatalf("literal --lang=ru search: %v", err)
+	if err := runDocs([]string{"search", "proxy", "--", "--limit"}, &out); err != nil {
+		t.Fatalf("literal --limit search: %v", err)
+	}
+}
+
+func TestDocsOtherVerbsHonourTheOptionTerminator(t *testing.T) {
+	docsEnglishLocale(t)
+	var out strings.Builder
+	if err := runDocs([]string{"show", "--", "features/mentions"}, &out); err != nil {
+		t.Fatalf("show after terminator: %v", err)
+	}
+	if !strings.Contains(out.String(), "What the model receives") {
+		t.Fatalf("show did not read the page: %.200s", out.String())
+	}
+	out.Reset()
+	if err := runDocs([]string{"list", "--", "--slugs"}, &out); err != nil {
+		t.Fatalf("list after terminator: %v", err)
+	}
+	if !strings.Contains(out.String(), "features/mentions\n") {
+		t.Fatalf("list did not print slugs: %.200s", out.String())
 	}
 }
 

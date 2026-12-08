@@ -319,13 +319,14 @@ func (l *Library) Search(query string, limit int) []Hit {
 	}
 	scores := map[int]*acc{}
 	hitTerms := map[string]bool{}
+	forms := indexTokens(query)
 	for _, q := range terms {
 		// A term and the words it begins count as one word: their
 		// frequencies add up (the begun ones discounted) and they share one
 		// document frequency, so a rare word the query merely starts cannot
 		// outrank the common word it spells out.
 		tfs := map[int]*[fieldCount]float64{}
-		for _, e := range queryExpansions(idx, q, indexTokens(query)) {
+		for _, e := range queryExpansions(idx, q, forms) {
 			for _, p := range idx.postings[e.term] {
 				tf := tfs[p.unit]
 				if tf == nil {

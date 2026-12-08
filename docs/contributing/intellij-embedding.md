@@ -148,7 +148,7 @@ component re-renders.
 
 `setLocale` updates `<html lang>`, the `foxxycode_ui_lang` cookie, and re-renders
 every component that uses the i18n provider (same path as changing language in
-Settings | Tools | FoxxyCode in the plugin).
+the SPA **Settings → Appearance**).
 
 ## UI language (`?lang=` and `setLocale`)
 

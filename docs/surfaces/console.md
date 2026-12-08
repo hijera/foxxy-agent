@@ -277,8 +277,8 @@ does not rewrite the memory, and `foxxycode -p` always follows the configuration
 
 *After `/permissions bypass` and `/model stub/foxxycode-mini --once /reasoning high --count=3`: `bypass` in the footer, the turn overrides under the model, nothing in the transcript.*
 
-Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl]
-[path]` writes the transcript into the workspace (`docs/features/session-export.md`);
+Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl|pdf|docx]
+[path] [--no-tools] [--no-thinking]` writes the transcript into the workspace (`docs/features/session-export.md`);
 under `--remote` the file lands on the server.
 
 The `/usage` heading identifies the provider brand and, for a named profile, its row (for example `Codex · codex-work`).

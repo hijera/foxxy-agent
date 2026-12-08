@@ -23,7 +23,7 @@ func (p Problem) String() string { return p.File + ": " + p.Message }
 // linkRE matches markdown links and images "](target)", reference-style
 // definitions "[name]: target" and HTML "src=" or "href=" attributes. Only
 // the target is captured.
-var linkRE = regexp.MustCompile(`(?m)(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|\]\(<([^>]+)>|^\[[^\]\n]+\]:[ \t]+(\S+)`)
+var linkRE = regexp.MustCompile(`(?m)\]\(<([^>\n]+)>|(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(\S+)`)
 
 // fencedRE strips fenced code blocks so a "](x)" inside an example is not a
 // link. A fence opens and closes at the start of a line, with backticks or
@@ -134,6 +134,7 @@ func anchorsInMarkdown(data string) map[string]bool {
 	if !strings.Contains(text, "\n#") && !strings.HasPrefix(text, "#") {
 		return out
 	}
+	used := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		if !strings.HasPrefix(line, "#") {
 			continue
@@ -144,9 +145,10 @@ func anchorsInMarkdown(data string) map[string]bool {
 		}
 		base := Slug(strings.TrimSpace(title))
 		anchor := base
-		for n := 1; out[anchor]; n++ {
+		for n := 1; used[anchor]; n++ {
 			anchor = fmt.Sprintf("%s-%d", base, n)
 		}
+		used[anchor] = true
 		out[anchor] = true
 	}
 	return out

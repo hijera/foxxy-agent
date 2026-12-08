@@ -57,7 +57,12 @@ func TestBashCompletionOfDocsReadsLangWithAnEqualsSign(t *testing.T) {
 }
 
 func TestBashCompletionDoesNotOfferFlagsAsLimitValue(t *testing.T) {
-	if got := completeBash(t, "foxxycode", "docs", "search", "--limit", ""); len(got) != 0 {
-		t.Fatalf("completing --limit value: %q, want no suggestions", got)
+	for _, words := range [][]string{
+		{"foxxycode", "docs", "search", "--limit", ""},
+		{"foxxycode", "docs", "search", "--limit", "=", ""},
+	} {
+		if got := completeBash(t, words...); len(got) != 0 {
+			t.Fatalf("completing %q: %q, want no suggestions", words, got)
+		}
 	}
 }

@@ -19,39 +19,41 @@ the release that is running (see [update.md](update.md#the-man-page-and-the-comp
 Bootstrap the config when missing:
 
 ```bash
-curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/main/config.example.yaml
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
+  curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml &&
+    mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+fi
 ```
 
-The script installs no systemd unit. On Linux, to keep **`foxxycode serve`** running as a service of
+A manual installation installs no systemd unit. On Linux, to keep **`foxxycode serve`** running as a service of
 your account, run **`foxxycode serve install`** once the configuration has a provider key: it writes
-**`~/.config/systemd/user/foxxycode.service`** for the binary the script installed, enables it and
-starts it in **`~/FoxxyCode`**. The script ends by saying so. See
+**`~/.config/systemd/user/foxxycode.service`** for the binary you installed, enables it and
+starts it in **`~/FoxxyCode`**. See
 [the service guide](../operate/serve.md#as-a-systemd-user-service-on-linux).
 
 ## Linux packages (deb, rpm)
 
 Every release publishes a **`.deb`** and an **`.rpm`** for **x86_64** and **arm64** beside the
 archives, so FoxxyCode can be installed the way the rest of the system is - and removed the same way.
-Prefer this over the install script on a machine you administer: the files are tracked by the
+Prefer this over manual archive installation on a machine you administer: the files are tracked by the
 package database, the man page and shell completions are wired up for you, and `foxxycode update`
 knows not to fight your package manager.
 
 **Debian, Ubuntu and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.70_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.deb
+sudo apt-get install ./foxxycode_0.3.66_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.70_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.rpm
+sudo dnf install ./foxxycode_0.3.66_linux_amd64.rpm
 ```
 
-Replace **`0.2.70`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
+Replace **`0.3.66`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
 [releases page](https://github.com/hijera/foxxy-agent/releases) lists what each tag
 published, and **`SHA256SUMS`** beside them covers the packages too:
 
@@ -187,8 +189,8 @@ foxxycode serve install    # Linux: as a systemd user service
 ```
 
 On Linux with systemd, **`foxxycode serve install`** runs it as a user service of your account instead:
-it enables the unit a package installed, or writes one for a binary the install script put in
-place, and starts it working in **`~/FoxxyCode`**. **`foxxycode serve uninstall`** takes it away again. See
+it enables the unit a package installed, or writes one for a manually installed binary,
+and starts it working in **`~/FoxxyCode`**. **`foxxycode serve uninstall`** takes it away again. See
 [the service guide](../operate/serve.md#as-a-systemd-user-service-on-linux) for the log, keeping it
 running after logout and removing it. **`foxxycode serve --daemon`** is the route where there is no
 systemd.

@@ -9,7 +9,7 @@ The same pages are open from every surface:
 | Web UI | **Docs** in the rail, **F1**, `/docs [words or page]` in the composer, or an address `#/docs/<page>#<section>` | A reader: contents, the page, the sections of the page, search, the page before and after, **Ask the agent** |
 | Console | **F1**, or `/docs [words or page]` | A help screen over the editor: search, then the page opened at the section found |
 | Shell | `foxxycode docs list`, `foxxycode docs search <words>`, `foxxycode docs show <page>[#section]` | The contents, the best sections, a page or a section as Markdown |
-| The agent | the tools `foxxycode_docs_search` and `foxxycode_docs_read` | Search and read, in every mode |
+| The agent | the tools `foxxycode_docs_search` and `foxxycode_docs_read` | Search and read in agent, docs, ask and debug mode; not in plan mode |
 | A prompt | `@foxxycode:<page>#<section>` | The page or the section attached to the message |
 
 ## Pages and sections
@@ -34,7 +34,7 @@ The documentation is written in English and translated into Russian: every page 
 | The agent's tools | the `lang` the call names, else the language of the turn: the surface's, else the language the person wrote the prompt in |
 | `@foxxycode:` in a prompt | the language of the surface the turn came from, else the language you wrote the prompt in |
 
-A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt. The fallback is script-based: any Cyrillic letter selects Russian; everything else selects English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<group>/<page>.md`.
+A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt. The fallback is script-based: any Cyrillic letter selects Russian; everything else selects English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<page>.md`.
 
 ## Search
 

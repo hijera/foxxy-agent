@@ -3,16 +3,7 @@
 Как выпускать сборки foxxyCode на `github.com/hijera/foxxy-agent`  -  тот же набор
 дистрибутивов, что и у upstream coddy, плюс foxxy-специфичный desktop `.exe`.
 
-> **Почему сейчас релизов нет.** На форке все workflow'ы активны, но их ни разу
-> не запускали: коммиты идут напрямую в `main` (без PR), а версионные теги
-> `X.Y.Z` в `origin` не пушились. Оркестратор `Tag release on merge` срабатывает
-> только на **смердженный PR** в `main` (или ручной запуск), а `Release binaries`
-> и `Docker` дополнительно ловят **push тега** вида `X.Y.Z`. Ни того, ни другого
-> на форке не происходило  -  отсюда 0 релизов.
->
-> Релизы `coddy_0.9.35_*`, которые видны через `gh` без флага `-R`, принадлежат
-> **upstream `coddy-project/coddy-agent`**, а не форку. Всегда указывай репозиторий:
-> `gh release list -R hijera/foxxy-agent`.
+> У форка есть опубликованные релизы. Их фактические теги и файлы показывают команды `gh release list -R hijera/foxxy-agent` и `gh release view <tag> -R hijera/foxxy-agent`. Всегда указывай репозиторий: без `-R` `gh` может выбрать upstream `coddy-project/coddy-agent`.
 
 ## 1. Как устроен релиз-пайплайн
 
@@ -43,15 +34,12 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
 вышли пустыми 0.2.87 и 0.2.91. Поэтому в первые минуты после merge у релиза уже есть ассеты, но
 ещё нет описания  -  это нормально. Уже заполненное описание job не трогает.
 
-Дополнительно `Release binaries` и `Docker build and push` независимо ловят
-**ручной push тега** `X.Y.Z` (`on: push: tags`) и `workflow_dispatch`.
+Дополнительно `Release binaries`, `Docker build and push`, `IntelliJ plugin` и `VS Code extension` независимо ловят
+**ручной push тега** `X.Y.Z` (`on: push: tags`) и `workflow_dispatch`. На этом пути `Release notes` и `Website` остаются отдельными ручными запусками.
 
 ## 2. Разовая настройка репозитория (один раз)
 
-1. **Права workflow-токена.** GitHub → **Settings → Actions → General →
-   Workflow permissions** → выбрать **"Read and write permissions"** → **Save**.
-   Без этого CI не сможет надёжно пушить тег и создавать Release
-   (сейчас стоит `read`).
+1. **Права workflow-токена.** Общая настройка read/write для всего репозитория не нужна: релизные задания сами объявляют `contents: write` для выполняемых операций.
 
 2. **Actions включены**  -  уже да (проверка: `gh api repos/hijera/foxxy-agent/actions/permissions`).
 
@@ -79,9 +67,9 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
    (`0.2.95` → `0.3.0`), дальше идут `0.3.1`, `0.3.2`… Чтобы начать следующую линию
    из [дорожной карты](../../../ROADMAP.md), подними `MIN_VERSION` (и `releaseLineFloor` в
    `internal/update/tag_on_merge_workflow_test.go`) обычным PR  -  его мердж и выйдет
-   как `0.4.0`. Тег руками для этого пушить не надо: ручной push тега собирает только
-   бинарники и Docker-образ, без плагинов, `updatePlugins.xml` и описания релиза.
-   Нумерация форка не связана с upstream-овской `0.9.x`.
+   как `0.4.0`. Тег руками для этого пушить не надо: на этом пути описание релиза
+   и публикация Pages остаются отдельными ручными запусками.
+   Нумерация форка не связана с нумерацией upstream.
 
 ## 3. Как выпустить релиз  -  три способа
 
@@ -103,16 +91,13 @@ git push -u origin my-change
 Коммит уже должен быть в `origin/main` (гейт "tag must be on main"). Получите теги с удалённого репозитория и выберите неиспользованную версию вместо повторного использования существующего тега:
 
 ```bash
-git push origin main            # если ещё не запушен
-git fetch origin --tags
-git tag --list 'X.Y.Z'          # посмотрите существующие версии и выберите следующую неиспользованную
-version=X.Y.Z                  # замените на эту неиспользованную версию
-git tag "$version"
-git push origin "$version"
+git fetch origin main --tags
+git tag --list --sort=-version:refname | head -20  # посмотрите реальные версии и выберите неиспользованную
+version=X.Y.Z                                     # замените на эту неиспользованную версию
+git tag "$version" origin/main                    # явно пометьте нужный коммит
+git push origin "$version"                       # пушьте только тег, не main
 ```
-Запустятся `Release binaries` + `Docker build and push` по `push: tags`. Сайт и
-`updatePlugins.xml` на Pages сами не обновятся: после сборок запустите
-**Actions → Website → Run workflow**.
+По `push: tags` запустятся все четыре сборки: `Release binaries`, `Docker build and push`, `IntelliJ plugin` и `VS Code extension`. Описание релиза и сайт, включая `updatePlugins.xml` на Pages, остаются отдельными запусками: выполните **Actions → Release notes → Run workflow** с тегом и **Actions → Website → Run workflow**.
 
 ### C. Вручную из UI (workflow_dispatch)
 
@@ -239,4 +224,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=1e141c74aa08faa1 -->
+<!-- docsgen:source sha256=d36a00acaea25e3f -->

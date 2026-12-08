@@ -416,3 +416,18 @@ func TestLLMSFilesAreRenderedButNotKeptInTheRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestAnchorsInMarkdownKeepHTMLSeparateFromHeadingNumbering(t *testing.T) {
+	got := anchorsInMarkdown("<a id=\"setup\"></a>\n\n## Setup\n\n## Setup\n")
+	if !got["setup"] || !got["setup-1"] || got["setup-2"] {
+		t.Fatalf("anchors = %v, want setup and setup-1 only", got)
+	}
+}
+
+func TestCheckLinksChecksAngleDestinationWithoutSpaces(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) { return "[page](<missing.md>)", nil }
+	if problems := checkLinks([]string{page}, read, func(string) bool { return false }); len(problems) != 1 {
+		t.Fatalf("problems = %v, want a broken angle-bracket destination", problems)
+	}
+}

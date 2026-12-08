@@ -618,3 +618,18 @@ func TestQueueVersionDoesNotRestartWithTheState(t *testing.T) {
 		t.Fatalf("the rebuilt session published version %d, at or below the %d a client already applied", v, highWater)
 	}
 }
+
+func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
+	failed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: timeout"}}
+	succeeded := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "page body"}}
+	claimed := map[string]int{}
+	out := claimQueuedAttachment(nil, claimed, "url|https://example.com", failed)
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", succeeded)
+	if len(out) != 1 || out[0].Resource.Text != "page body" {
+		t.Fatalf("attachments = %+v, want only the successful fetch", out)
+	}
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
+	if len(out) != 1 || out[0].Resource.Text != "page body" {
+		t.Fatalf("a later failure replaced the successful fetch: %+v", out)
+	}
+}

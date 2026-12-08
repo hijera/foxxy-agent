@@ -138,4 +138,4 @@ Pachca отображает жирный текст, курсив, зачёрк�
 - **История продолжает расти.** У токена нет `webhooks:events:delete`; бот всё равно работает по сохранённой позиции;
 - **Отладочный вывод только для этого бота** - `logger.levels` с `component: gateway.pachca` и `level: debug` или `--log-level "info,gateway.pachca=debug"`. Каждое пропущенное событие пишется в лог на уровне debug с причиной.
 
-<!-- docsgen:source sha256=dac91b222c434ba7 -->
+<!-- docsgen:source sha256=167b855df5114174 -->

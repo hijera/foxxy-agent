@@ -36,7 +36,7 @@ Usage:
   foxxycode desktop [flags] (Windows desktop app with embedded UI)
   foxxycode gateway [flags] (messenger gateway: Telegram etc.)
   foxxycode sessions list [flags]
-  foxxycode sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  foxxycode sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   foxxycode skills list
   foxxycode skills enable <name>
   foxxycode skills disable <name>
@@ -344,9 +344,9 @@ Usage of sessions list:
 ### foxxycode sessions export
 
 ```text
-usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-        export format: md, html, json, jsonl (default: from the --out extension, else md)
+        export format: md, html, json, jsonl, pdf, docx (default: from the --out extension, else md)
   -no-thinking
         leave out the model's reasoning
   -no-tools

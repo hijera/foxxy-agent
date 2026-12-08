@@ -76,12 +76,25 @@ async function getJSON<T>(
     try {
       const body = (await res.json()) as { error?: { message?: string } };
       message = body.error?.message || message;
-    } catch {
+    } catch (e) {
+      if ((e as { name?: string })?.name === "AbortError") {
+        throw e;
+      }
       /* not JSON */
+    }
+    if (signal?.aborted) {
+      throw new DOMException("The request was aborted", "AbortError");
     }
     return { ok: false, status: res.status, message };
   }
-  return { ok: true, data: (await res.json()) as T };
+  try {
+    return { ok: true, data: (await res.json()) as T };
+  } catch (e) {
+    if ((e as { name?: string })?.name === "AbortError") {
+      throw e;
+    }
+    return { ok: false, status: res.status, message: String(e) };
+  }
 }
 
 export function fetchDocsContents(lang: string, signal?: AbortSignal) {

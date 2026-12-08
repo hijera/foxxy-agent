@@ -27,6 +27,8 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		return text
 	}
 	headings := map[string][]docs.Heading{}
+	var sourceText string
+	sourceRead := false
 	parse := func(file string) []docs.Heading {
 		if h, ok := headings[file]; ok {
 			return h
@@ -81,16 +83,25 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 			unescaped = p
 		}
 		// A non-Markdown destination that exists relative to the translation
-		// wins, so adding a namesake near the English page cannot retarget it.
+		// wins unless the English source carries the same target: a copied link
+		// keeps its source destination, while the translation's own file wins.
 		// Markdown links keep the English interpretation: their destination is
 		// the translation when one exists, anything else the same file.
 		here := path.Clean(path.Join(path.Dir(rel), unescaped))
 		there := path.Clean(path.Join(path.Dir(source), unescaped))
 		hereExists := !strings.HasPrefix(here, "../") && exists(here)
 		thereExists := !strings.HasPrefix(there, "../") && exists(there)
+		copiedFromSource := false
+		if thereExists {
+			if !sourceRead {
+				sourceText, _ = read(source)
+				sourceRead = true
+			}
+			copiedFromSource = strings.Contains(sourceText, "]("+t+")") || strings.Contains(sourceText, "](<"+t+">") || strings.Contains(sourceText, ": "+t)
+		}
 		var file string
 		switch {
-		case hereExists && (!thereExists || !strings.HasSuffix(there, ".md")):
+		case hereExists && (!thereExists || (!copiedFromSource && !strings.HasSuffix(there, ".md"))):
 			file = here
 		case thereExists:
 			file = there

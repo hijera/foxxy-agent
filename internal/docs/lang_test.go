@@ -47,9 +47,15 @@ func TestRussianPublicSectionURLResolvesThroughItsLocalHeading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, anchor, err := lib.Resolve("https://hijera.github.io/foxxy-agent/ru/guide/start.md#%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BA%D0%B0")
-	if err != nil || anchor != "install" {
-		t.Fatalf("anchor = %q, err = %v; want install", anchor, err)
+	for _, ref := range []string{
+		"https://hijera.github.io/foxxy-agent/ru/guide/start.md#%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BA%D0%B0",
+		"ru/start.md#установка",
+		"ru/Guide/start.md#установка",
+	} {
+		_, anchor, err := lib.Resolve(ref)
+		if err != nil || anchor != "install" {
+			t.Fatalf("%s: anchor = %q, err = %v; want install", ref, anchor, err)
+		}
 	}
 }
 

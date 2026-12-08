@@ -87,7 +87,7 @@ Listings sort by `updatedAt`, newest first; the stamp moves when something is pe
 
 ## Rewind on message edit
 
-Editing a message you already sent rewrites the conversation in place. The pencil on a user bubble in the web UI loads that message back into the composer; sending it calls `POST /foxxycode/sessions/{id}/rewind` with the 0-based index of the user message, and the server truncates the transcript at that point - that message and the messages after it and the UI log rows they produced leave the transcript, their tool call records move into the undo snapshot, and a pending permission prompt of a removed call is dropped - and sends the edited text as the next turn of the same session. The session id stays the same; only the last edit can be taken back.
+Editing a message you already sent rewrites the conversation in place. The pencil on a user bubble in the web UI loads that message back into the composer; sending it calls `POST /foxxycode/sessions/{id}/rewind` with the 0-based index of the user message, and the server truncates the transcript at that point - that message and the messages after it and the UI log rows they produced leave the transcript, their tool call records move into the undo snapshot, and a pending permission prompt of a removed call is dropped - and then the web client submits the edited text as the next turn of the same session in a separate request. The session id stays the same; only the last edit can be taken back.
 
 While the message is in the composer the web UI says so: a banner above the field names the message, the bubble is outlined, and the rows sending will remove are faded. Escape or the banner's cross leaves the edit and puts back the draft the pencil replaced; sending the edit gives that draft back as well.
 

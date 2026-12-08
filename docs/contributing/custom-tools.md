@@ -19,7 +19,7 @@ User prompt
     ▼
 ReAct loop (internal/agent/react.go)
     │
-    ├── tools.NewRegistryFor(cfg) registers builtins (internal/tools/export.go)
+    ├── tools.NewRegistryForEnvironment(cfg, env) registers builtins (internal/tools/export.go)
     │
     ├── Registry.AllToolDefinitions()
     │
@@ -101,19 +101,9 @@ package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `S
 
 ## Step-by-Step: Creating a Built-in Tool
 
-### 1. Reuse the guarded built-in implementation
+### 1. Define a genuinely new capability
 
-For a tool that fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Reuse the existing `webfetch` implementation, which validates every URL and redirect and caps the response.
-
-```go
-package tools
-
-import "github.com/hijera/foxxycode-agent/internal/tools/web"
-
-func fetchURLTool() *Tool {
-    return web.WebFetchTool()
-}
-```
+The complete `git_log` example below adds a capability that does not already exist; do not register a second name for an existing built-in such as `webfetch`. When a new capability fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Reuse the guarded web client, which validates every URL and redirect and caps the response.
 
 ### 2. Define arguments only for a new capability
 
@@ -121,16 +111,17 @@ A new capability needs its own typed arguments, decoded with `tooling.ParseArgs[
 
 ### 3. Implement `Execute` with bounded I/O
 
-When your capability does need an `Execute` function, decode with `tooling.ParseArgs[T]`, honor `context.Context` cancellation and bound both the time and the bytes read. Do not reproduce the unrestricted example below it: private-network access, redirect policy and output limits belong in the shared web client.
-### 4. Register the tool in `NewRegistryFor()`
+When your capability does need an `Execute` function, decode with `tooling.ParseArgs[T]`, honor `context.Context` cancellation and bound both the time and the bytes read. Private-network access, redirect policy and output limits belong in the shared web client.
 
-Open `internal/tools/export.go` and add `r.Register(...)` inside `NewRegistryFor()` (or register from a helper such as `internal/tools/fs/register.go` if you are extending the filesystem bundle).
+### 4. Register the tool in `NewRegistryForEnvironment()`
+
+Open `internal/tools/export.go` and add `r.Register(...)` inside `NewRegistryForEnvironment()` (or register from a helper such as `internal/tools/fs/register.go` if you are extending the filesystem bundle).
 
 ```go
-func NewRegistryFor(cfg *config.Config) *Registry {
+func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environment) *Registry {
     r := tooling.NewRegistry()
     // ...
-    r.Register(fetchURLTool()) // <-- add here
+    r.Register(gitLogTool()) // <-- add here
     registerSchedulerTools(r, cfg)
     return r
 }
@@ -148,9 +139,9 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to a **fixed allowlist** (`read_file`, `list_dir`, `search_files`, `websearch`, `webfetch`, `run_command`). Other builtins (writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, plan persistence and selected session tools. Other builtins (workspace writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
 
-When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend tests in `internal/agent/toolsets_test.go`.
+When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`.
 
 ### `RequiresPermission`
 
@@ -236,6 +227,7 @@ import (
     "os/exec"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
+    "github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
 func gitLogTool() *Tool {
@@ -268,7 +260,7 @@ type gitLogArgs struct {
 }
 
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
-    args, err := parseArgs[gitLogArgs](argsJSON)
+    args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
@@ -323,11 +315,11 @@ Before submitting a new tool, verify:
 - [ ] Description clearly explains what the tool does and when to use it
 - [ ] All required fields are listed in `InputSchema.required`
 - [ ] Optional fields have sensible defaults documented in their description
-- [ ] If the tool must be visible in **plan** mode, add its name to `planToolNames` in `internal/agent/toolsets.go` and extend `internal/agent/toolsets_test.go`
+- [ ] If the tool must be visible in **plan** mode, add its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`
 - [ ] `RequiresPermission` is set to `true` for destructive shell commands or sensitive writes
 - [ ] `Execute` returns `("", error)` for argument parsing failures
 - [ ] `Execute` returns `(errorMessage, nil)` for runtime failures so the LLM can see them
-- [ ] The tool constructor is registered in `NewRegistry()`
+- [ ] The tool constructor is registered in `NewRegistryForEnvironment()`
 - [ ] `go build ./...` and `go test ./...` pass
 
 ---

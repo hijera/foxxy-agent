@@ -436,5 +436,27 @@
         ]
       }
     ]
+  },
+  {
+    "in": "read @foxxycode:features/mentions#что-получает-модель now",
+    "tokens": [
+      {
+        "span": "@foxxycode:features/mentions#что-получает-модель",
+        "readings": [
+          "foxxycode:features/mentions#что-получает-модель"
+        ]
+      }
+    ]
+  },
+  {
+    "in": "read @foxxycode:features/mentions#%D1%87%D1%82%D0%BE now",
+    "tokens": [
+      {
+        "span": "@foxxycode:features/mentions#%D1%87%D1%82%D0%BE",
+        "readings": [
+          "foxxycode:features/mentions#%D1%87%D1%82%D0%BE"
+        ]
+      }
+    ]
   }
 ]

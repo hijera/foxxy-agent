@@ -287,6 +287,14 @@ var (
 	htmlAttrRE = regexp.MustCompile(`(src|href)="([^"]+)`)
 )
 
+func escapedDelimiter(s string, i int) bool {
+	n := 0
+	for i--; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
+}
+
 // rewriteLineTargets rewrites the link targets of one line outside its code
 // spans: inline links and images, reference definitions, HTML src and href.
 func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string {
@@ -313,7 +321,7 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 		open := -1
 		depth := 0
 		for k := m[0] - 1; k >= 0; k-- {
-			if inCode(k) {
+			if inCode(k) || escapedDelimiter(line, k) {
 				continue
 			}
 			switch line[k] {

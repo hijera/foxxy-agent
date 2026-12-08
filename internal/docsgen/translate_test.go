@@ -581,9 +581,32 @@ func TestStaleTranslationsWarnDefersSourceOutlineChanges(t *testing.T) {
 	}
 }
 
+func TestStampWritesANewTranslationAbsentFromHead(t *testing.T) {
+	root := translatedTree(t)
+	if err := initGitRepo(root); err != nil {
+		t.Fatal(err)
+	}
+	gitCommitAll(t, root)
+	write(t, root, "docs/g/new.md", "# New page\n\nEnglish text.\n")
+	write(t, root, "docs/ru/g/new.md", "# Новая страница\n\nРусский текст.\n")
+	report, err := Stamp(root, []string{"docs/ru/g/new.md"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report) != 1 || report[0] != "docs/ru/g/new.md: stamped" {
+		t.Fatalf("report = %v", report)
+	}
+	text := readText(t, root, "docs/ru/g/new.md")
+	stamp, ok := ReadStamp(text)
+	if !ok || stamp != SourceDigest(readText(t, root, "docs/g/new.md")) {
+		t.Fatalf("stamp = %q, %v; page:\n%s", stamp, ok, text)
+	}
+}
+
 func TestStampRefusesMechanicalLinkRewriteAsTranslation(t *testing.T) {
 	root := translatedTree(t)
 	write(t, root, "docs/plans/design.md", "# Design\n")
+	write(t, root, "plans/design.md", "# Another design\n")
 	ru := readText(t, root, "docs/ru/g/start.md") + "\n[план](../plans/design.md)\n"
 	write(t, root, "docs/ru/g/start.md", ru)
 	if err := initGitRepo(root); err != nil {
@@ -746,5 +769,53 @@ func TestLocalizeLinksKeepsEscapedLinkPaths(t *testing.T) {
 		return read(rel)
 	}, exists); again != got {
 		t.Fatalf("not idempotent:\n%s", again)
+	}
+}
+
+func TestUnmatchedGeneratedMarkerKeepsTheTailInTheDigest(t *testing.T) {
+	a := "# Page\n\n<!-- docsgen:nav:start -->\nfirst tail\n"
+	b := strings.Replace(a, "first tail", "second tail", 1)
+	if SourceDigest(a) == SourceDigest(b) {
+		t.Fatal("the unmatched marker swallowed the changed tail")
+	}
+}
+
+func TestStampRefusesAnUnclosedFence(t *testing.T) {
+	text := "# Page\n\n```md\n<!-- docsgen:source sha256=0123456789abcdef -->\n"
+	if _, ok := ReadStamp(text); ok {
+		t.Fatal("a stamp inside an unclosed fence was accepted")
+	}
+	if got := SetStamp(text, "fedcba9876543210"); got != text {
+		t.Fatal("stamping changed a page with an unclosed fence")
+	}
+}
+
+func TestLocalizeCopiedNonMarkdownLinkKeepsItsEnglishDestination(t *testing.T) {
+	files := map[string]string{
+		"docs/contributing/documentation.md":    "[map](../nav.yaml)",
+		"docs/ru/contributing/documentation.md": "[карта](../nav.yaml)",
+		"docs/nav.yaml":                         "english",
+		"docs/ru/nav.yaml":                      "russian",
+		"docs/README.md":                        "[map](../nav.yaml)",
+		"docs/ru/README.md":                     "[карта](nav.yaml)",
+	}
+	read := func(rel string) (string, error) { return files[rel], nil }
+	exists := func(rel string) bool { _, ok := files[rel]; return ok }
+	if got := localizeLinks("docs/ru/contributing/documentation.md", files["docs/ru/contributing/documentation.md"], read, exists); !strings.Contains(got, "../../nav.yaml") {
+		t.Fatalf("copied English link was retargeted: %s", got)
+	}
+	if got := localizeLinks("docs/ru/README.md", files["docs/ru/README.md"], read, exists); !strings.Contains(got, "(nav.yaml)") {
+		t.Fatalf("translation-owned nav link was moved: %s", got)
+	}
+}
+
+func TestStaleTranslationKeepsAnH1ProblemFatal(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\nEnglish change.\n")
+	write(t, root, "docs/ru/g/start.md", "Нет заголовка\n")
+	for _, p := range checkRussian(t, root) {
+		if strings.Contains(p.Message, "must start with an H1 title") && IsStaleTranslation(p) {
+			t.Fatalf("an independent H1 defect was marked stale: %v", p)
+		}
 	}
 }

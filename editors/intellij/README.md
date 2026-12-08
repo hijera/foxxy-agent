@@ -54,7 +54,7 @@ To pin a specific version instead, download `foxxycode-intellij-<version>.zip` f
 [Releases](https://github.com/hijera/foxxy-agent/releases) and use **Install Plugin from Disk…**.
 
 How the repository is published — and how to roll it back — is in
-[docs/contributing/release-setup.md](../../docs/contributing/release-setup.md#5-репозиторий-плагина-для-intellij-автообновление).
+[docs/contributing/release-setup.md](../../docs/contributing/release-setup.md#5-intellij-plugin-repository-automatic-updates).
 
 ## Requirements
 

@@ -751,7 +751,7 @@ FoxxyCode определяет копию Subversion для плашки над 
 
 Сбор диагностики (`config.Debug`, `internal/config/debug.go`), по умолчанию выключен. См. [Диагностика](../operate/debugging.md). Режим сессии `debug` управляет работой модели, а этот раздел управляет записью диагностических данных.
 
-Флаг `--debug` у команд `foxxycode acp`, `foxxycode http` и `foxxycode gateway` принудительно задаёт `enable: true` для процесса. Он только включает диагностику: флаг применяется, лишь когда передан, поэтому значение false по умолчанию не может незаметно отменить включение в конфигурации. У `foxxycode desktop` и консоли флага нет, но они учитывают `debug.enable` из `config.yaml`. Изменение `debug.enable` через `PUT /foxxycode/config` применяется без перезапуска: уровень журнала меняется на общем `slog.LevelVar`, а флаг захвата атомарен.
+Флаг `--debug` у команд `foxxycode acp`, `foxxycode http` и `foxxycode gateway` принудительно задаёт `enable: true` для процесса. Он только включает диагностику: флаг применяется, лишь когда передан, поэтому значение false по умолчанию не может незаметно отменить включение в конфигурации. У `foxxycode desktop` и консоли флага нет, но они учитывают `debug.enable` из `config.yaml`. Изменение `debug.enable` через `PUT /foxxycode/config` применяется без перезапуска: уровень журнала меняется на общем `slog.LevelVar`, а флаг захвата атомарен. Исключение - запуск `foxxycode http` с `--debug`: переопределение процесса сохраняется и при перезагрузках, в том числе когда PUT задаёт `debug.enable: false`.
 
 ## Связанные переменные окружения
 
@@ -767,4 +767,4 @@ FoxxyCode определяет копию Subversion для плашки над 
 | `NAME_API_KEY` | - | Запасной ключ API для отдельного провайдера (см. [`providers`](#providers)). |
 | `TELEGRAM_BOT_TOKEN` | - | Запасной токен бота Telegram (см. [`gateways.telegram`](#gatewaystelegram)). |
 
-<!-- docsgen:source sha256=1851ef5df881e20f -->
+<!-- docsgen:source sha256=c6fae954e0e2e480 -->

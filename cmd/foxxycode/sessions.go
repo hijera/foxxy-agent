@@ -20,7 +20,7 @@ import (
 
 // sessionsExportUsage is the usage line of `foxxycode sessions export`.
 func sessionsExportUsage() string {
-	return fmt.Sprintf("usage: %s sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]", os.Args[0])
+	return fmt.Sprintf("usage: %s sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]", os.Args[0])
 }
 
 // parseAroundPositional parses flags that may sit before or after the single
@@ -55,7 +55,7 @@ func sessionsExport(w io.Writer, store *session.FileStore, cfg *config.Config, c
 	fs := flag.NewFlagSet("sessions export", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	format := fs.String("format", "", "export format: md, html, json, jsonl (default: from the --out extension, else md)")
+	format := fs.String("format", "", "export format: md, html, json, jsonl, pdf, docx (default: from the --out extension, else md)")
 	out := fs.String("out", "", "output file or directory (default: the current directory)")
 	noTools := fs.Bool("no-tools", false, "leave out tool calls and their results")
 	noThinking := fs.Bool("no-thinking", false, "leave out the model's reasoning")

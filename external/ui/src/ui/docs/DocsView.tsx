@@ -63,7 +63,9 @@ export function DocsView(props: {
   const [page, setPage] = useState<DocsPage | null>(null);
   const [contentsError, setContentsError] = useState("");
   const [pageError, setPageError] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
+  const [pageReloadKey, setPageReloadKey] = useState(0);
+  const [contentsReloadKey, setContentsReloadKey] = useState(0);
+  const [pagePending, setPagePending] = useState(false);
   const [query, setQuery] = useState("");
   const [hitsState, setHitsState] = useState<{
     query: string;
@@ -89,6 +91,11 @@ export function DocsView(props: {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const contentsFetchedFor = useRef<string | null>(null);
+  const pageFetchedFor = useRef<{
+    slug: string;
+    locale: string;
+    anchor: string | null;
+  } | null>(null);
 
   // /docs <words> arrives as a search already typed, its results open under it.
   const seedQuery = props.searchSeed?.query;
@@ -105,6 +112,7 @@ export function DocsView(props: {
 
   useEffect(() => {
     const ac = new AbortController();
+    setContentsError("");
     void fetchDocsContents(locale, ac.signal)
       .then((res) => {
         if (res.ok) {
@@ -117,7 +125,7 @@ export function DocsView(props: {
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [locale, reloadKey]);
+  }, [locale, contentsReloadKey]);
 
   // No page named: the reader opens on the first page of the contents.
   useEffect(() => {
@@ -136,33 +144,67 @@ export function DocsView(props: {
   // What the page on screen was read as. A failed read may not leave a page
   // from another slug or another language standing beside its error as if it
   // were the answer.
-  const pageFetchedFor = useRef<{ slug: string; locale: string } | null>(null);
-
   useEffect(() => {
     if (!slug) {
       return undefined;
     }
+    if (
+      anchor &&
+      page?.slug === slug &&
+      page.headings.some((h) => h.anchor === anchor)
+    ) {
+      return undefined;
+    }
     const ac = new AbortController();
-    const ref = anchor ? `${slug}#${anchor}` : slug;
-    void fetchDocsPage(ref, locale, ac.signal)
-      .then((res) => {
-        if (res.ok) {
-          pageFetchedFor.current = { slug, locale: res.data.lang || locale };
-          setPage(res.data);
-          setPageError("");
-        } else {
-          setPageError(res.message);
-          const held = pageFetchedFor.current;
-          if (!held || held.slug !== slug || held.locale !== locale) {
-            pageFetchedFor.current = null;
-            scrolledRef.current = null;
-            setPage(null);
-          }
+    let active = true;
+    setPagePending(true);
+    setPageError("");
+    void (async () => {
+      let res = await fetchDocsPage(
+        anchor ? `${slug}#${anchor}` : slug,
+        locale,
+        ac.signal,
+      );
+      if (!active || ac.signal.aborted) {
+        return;
+      }
+      if (!res.ok && anchor && res.status === 404) {
+        res = await fetchDocsPage(slug, locale, ac.signal);
+        if (!active || ac.signal.aborted) {
+          return;
         }
-      })
-      .catch(() => {});
-    return () => ac.abort();
-  }, [slug, anchor, locale, reloadKey]);
+        if (res.ok) {
+          onOpen(slug, null, { replace: true });
+        }
+      }
+      if (!active || ac.signal.aborted) {
+        return;
+      }
+      if (res.ok) {
+        pageFetchedFor.current = { slug, locale, anchor };
+        setPage(res.data);
+        setPageError("");
+      } else {
+        setPageError(res.message);
+        const held = pageFetchedFor.current;
+        if (!held || held.slug !== slug || held.locale !== locale) {
+          pageFetchedFor.current = null;
+          scrolledRef.current = null;
+          setPage(null);
+        }
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          setPagePending(false);
+        }
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
+  }, [slug, anchor, locale, pageReloadKey]);
 
   // Opening another page folds the contents and "On this page" shut; a
   // re-read of the same page in another language leaves the reader's folds
@@ -186,8 +228,15 @@ export function DocsView(props: {
       t("docs.anchor.label", { heading }),
     );
     const canonicalAnchor = page.anchor || anchor;
-    if (anchor && page.anchor && page.anchor !== anchor) {
-      scrolledRef.current = { slug, anchor: page.anchor };
+    const fetched = pageFetchedFor.current;
+    if (
+      anchor &&
+      page.anchor &&
+      page.anchor !== anchor &&
+      fetched &&
+      fetched.slug === slug &&
+      fetched.anchor === anchor
+    ) {
       onOpen(slug, page.anchor, { replace: true });
       return;
     }
@@ -552,9 +601,21 @@ export function DocsView(props: {
 
       <div className="docs-body" ref={bodyRef}>
         {error ? (
-          <p className="docs-error" data-testid="docs-error">
+          <p className="docs-error" data-testid="docs-error" role="alert">
             {t("docs.error", { message: error })}{" "}
-            <button type="button" data-testid="docs-retry" onClick={() => setReloadKey((v) => v + 1)}>
+            <button
+              type="button"
+              data-testid="docs-retry"
+              disabled={pagePending}
+              onClick={() => {
+                if (pageError) {
+                  setPageReloadKey((v) => v + 1);
+                }
+                if (contentsError) {
+                  setContentsReloadKey((v) => v + 1);
+                }
+              }}
+            >
               {t("docs.retry")}
             </button>
           </p>
@@ -576,28 +637,29 @@ export function DocsView(props: {
               aria-label={t("docs.toc.label")}
               data-testid="docs-toc"
             >
-              {contentsFetchedFor.current === locale && contents?.groups.map((g) => (
-                <div key={g.id} className="docs-toc-group">
-                  <div className="docs-toc-group-title">{g.title}</div>
-                  <ul>
-                    {g.pages.map((p) => (
-                      <li key={p.slug}>
-                        <a
-                          href={appNavHrefDocs(p.slug)}
-                          className={`docs-toc-page${p.slug === slug ? " is-active" : ""}`}
-                          aria-current={p.slug === slug ? "page" : undefined}
-                          title={p.summary}
-                          onClick={(ev) =>
-                            sameTabInAppNavClick(ev, () => onOpen(p.slug))
-                          }
-                        >
-                          {p.title}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+              {contentsFetchedFor.current === locale &&
+                contents?.groups.map((g) => (
+                  <div key={g.id} className="docs-toc-group">
+                    <div className="docs-toc-group-title">{g.title}</div>
+                    <ul>
+                      {g.pages.map((p) => (
+                        <li key={p.slug}>
+                          <a
+                            href={appNavHrefDocs(p.slug)}
+                            className={`docs-toc-page${p.slug === slug ? " is-active" : ""}`}
+                            aria-current={p.slug === slug ? "page" : undefined}
+                            title={p.summary}
+                            onClick={(ev) =>
+                              sameTabInAppNavClick(ev, () => onOpen(p.slug))
+                            }
+                          >
+                            {p.title}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
             </nav>
           </aside>
 
@@ -605,7 +667,7 @@ export function DocsView(props: {
             className={`docs-article${loading ? " is-loading" : ""}`}
             ref={articleRef}
             data-testid="docs-article"
-            aria-busy={loading}
+            aria-busy={loading || pagePending}
             onClick={(e) => {
               // An image of the page opens over everything, to be zoomed.
               const img = (e.target as HTMLElement).closest?.("img");

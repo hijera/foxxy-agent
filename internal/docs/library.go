@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	docsfs "github.com/hijera/foxxycode-agent/docs"
 	"gopkg.in/yaml.v3"
 )
 
@@ -359,8 +360,15 @@ func (l *Library) Resolve(ref string) (*Page, string, error) {
 		return nil, "", fmt.Errorf("%s", msg)
 	}
 	if anchor != "" && refLang != "" && refLang != l.Lang {
-		if other, err := LoadLang(l.fsys, l.Version, refLang); err == nil {
-			if translated := other.bySlug[s]; translated != nil {
+		var other *Library
+		var err error
+		if l.fsys == docsfs.FS {
+			other, err = For(refLang)
+		} else {
+			other, err = LoadLang(l.fsys, l.Version, refLang)
+		}
+		if err == nil {
+			if translated := other.bySlug[page.Slug]; translated != nil {
 				if h, ok := translated.heading(anchor); ok {
 					anchor = h.Anchor
 				}

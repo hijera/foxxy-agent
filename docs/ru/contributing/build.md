@@ -580,11 +580,13 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`**, **`foxxycode_X.Y.Z_linux_arm64.deb`** и соответствующие файлы **`.rpm`** | Пакеты Linux для x86_64 и arm64 |
 | **`foxxycode_X.Y.Z_android_arm64.tar.gz`**, **`foxxycode_X.Y.Z_android_amd64.tar.gz`** | Android arm64 и x86_64 под Termux (см. [выше](#android-termux)) |
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
-| **`SHA256SUMS`** | Checksums для архивов выше |
+| **`foxxycode.rb`** | Homebrew cask, собранный из архивов macOS |
+| **`SHA256SUMS`** | Контрольные суммы архивов и пакетов Linux выше; cask сам закрепляет контрольные суммы macOS |
 
 Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Ручной запуск после существования тега:
 
@@ -604,4 +606,4 @@ go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=c39f09d4aeb64160 -->
+<!-- docsgen:source sha256=510c23906afefcc5 -->

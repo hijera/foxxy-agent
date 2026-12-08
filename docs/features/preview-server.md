@@ -15,7 +15,7 @@ The agent starts the server, answers with the link - `http://127.0.0.1:53817/` -
 | Argument | Meaning |
 |---|---|
 | `path` | Directory to serve, relative to the session's working directory. Left out, the working directory itself is served. A file is accepted too: its directory is served and the returned address opens that file. |
-| `timeout_seconds` | Stop the server by itself after this many seconds. Left out - the usual case - the server runs until it is stopped. |
+| `timeout_seconds` | Stop the server by itself after this many seconds. Left out - the usual case - the server runs until it is stopped. Asking again for a running directory keeps its original stop deadline. |
 
 - The port is always a free one the system picks, so two sessions, or two directories of one session, never collide.
 - Files are read from disk on every request and answered with `Cache-Control: no-store`: save the file, reload the page, see the edit.

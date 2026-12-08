@@ -11,36 +11,38 @@ FoxxyCode Agent основан на [coddy-agent](https://github.com/coddy-proje
 Создайте конфигурацию, если её нет.
 
 ```bash
-curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/main/config.example.yaml
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
+  curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml &&
+    mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+fi
 ```
 
-Скрипт не устанавливает systemd unit. В Linux, чтобы **`foxxycode serve`** работал как сервис вашей учётной записи, после настройки ключа провайдера один раз выполните **`foxxycode serve install`**: он запишет **`~/.config/systemd/user/foxxycode.service`** для установленного бинарника, включит его и запустит в **`~/FoxxyCode`**. Скрипт сообщает об этом в конце. См. [руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
+Ручная установка не устанавливает systemd unit. В Linux, чтобы **`foxxycode serve`** работал как сервис вашей учётной записи, после настройки ключа провайдера один раз выполните **`foxxycode serve install`**: он запишет **`~/.config/systemd/user/foxxycode.service`** для установленного вами бинарника, включит его и запустит в **`~/FoxxyCode`**. См. [руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
 
 
 ## Пакеты для Linux (deb, rpm)
 
 Каждый релиз рядом с архивами публикует **`.deb`** и **`.rpm`** для **x86_64** и **arm64**, так
 что FoxxyCode можно поставить так же, как остальную систему, и так же удалить. На машине, которую вы
-администрируете, выбирайте этот путь вместо скрипта установки. Файлы учитывает база пакетов,
+администрируете, выбирайте этот путь вместо ручной установки из архива. Файлы учитывает база пакетов,
 man-страница и автодополнения оболочки подключаются за вас, а `foxxycode update` знает, что спорить с
 вашим пакетным менеджером не нужно.
 
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.70_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.deb
+sudo apt-get install ./foxxycode_0.3.66_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.70_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.rpm
+sudo dnf install ./foxxycode_0.3.66_linux_amd64.rpm
 ```
 
-Замените **`0.2.70`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
+Замените **`0.3.66`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
 [странице релизов](https://github.com/hijera/foxxy-agent/releases) перечислено, что
 опубликовал каждый тег, а **`SHA256SUMS`** рядом с файлами покрывает и пакеты.
 
@@ -182,7 +184,7 @@ foxxycode serve install    # Linux: as a systemd user service
 
 В Linux с systemd **`foxxycode serve install`** вместо этого запускает FoxxyCode как пользовательский сервис
 вашей учётной записи. Команда включает юнит, который установил пакет, или записывает свой для
-бинарника, который поставил скрипт установки, и запускает сервис с рабочей папкой **`~/FoxxyCode`**.
+вручную установленного бинарника и запускает сервис с рабочей папкой **`~/FoxxyCode`**.
 **`foxxycode serve uninstall`** снова убирает его. Про лог, работу после выхода из системы и удаление
 читайте в [руководстве по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux). Там, где
 systemd нет, используйте **`foxxycode serve --daemon`**.
@@ -238,4 +240,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=81fa9dbbc84e1e54 -->
+<!-- docsgen:source sha256=f0c931672fe09df3 -->

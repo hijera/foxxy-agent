@@ -118,7 +118,7 @@ An editor sends the commands as prompt text, and `available_commands_update` lis
 
 ### Telegram
 
-The bot passes `/model <id>`, `/reasoning`, `/think`, `/nothink`, `/agent`, `/plan`, `/ask` and `/debug` to the session; a command alone is answered with its notice, and a bare `/model` still opens its keyboard. `/mode` keeps its mode picker. `/permissions` is not a bot command: the bot approves its chat agent's tools itself ([Telegram gateway](../surfaces/gateway.md#commands)). `/resume` also names the model and reasoning level of the resumed session.
+The bot passes `/model <id>`, `/reasoning`, `/think`, `/nothink`, `/agent`, `/plan`, `/ask` and `/debug` to the session; a command alone is answered with its notice, and a bare `/model` still opens its keyboard. `/permissions` is not a bot command: the bot approves its chat agent's tools itself ([Telegram gateway](../surfaces/gateway.md#commands)). `/resume` also names the model and reasoning level of the resumed session.
 
 ### HTTP
 

@@ -85,7 +85,7 @@ _foxxycode() {
                         _values 'language' en ru
                     elif [[ $words[CURRENT-1] == --lang ]]; then
                         _values 'language' en ru
-                    elif [[ $verb == search ]] && { [[ $words[CURRENT-1] == --limit ]] || compset -P 1 '--limit\='; }
+                    elif [[ $verb == search ]] && { [[ $words[CURRENT-1] == --limit ]] || compset -P 1 '--limit\='; }; then
                         _numbers -l 1 'section count'
                     elif [[ -z $verb ]]; then
                         compadd -- list search show --lang

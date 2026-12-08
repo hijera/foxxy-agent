@@ -2,9 +2,7 @@
 
 How to publish FoxxyCode builds to `github.com/hijera/foxxy-agent`: the same set of distributions as upstream coddy, plus the FoxxyCode-specific desktop `.exe`.
 
-> **Why there are no releases yet.** All workflows are active on the fork, but none has ever run: commits go directly to `main` without pull requests, and no `X.Y.Z` version tags have been pushed to `origin`. The `Tag release on merge` orchestrator runs only for a **merged PR** into `main` (or a manual dispatch), while `Release binaries` and `Docker` also listen for a **tag push** of the form `X.Y.Z`. Neither has happened on the fork, hence zero releases.
->
-> The `coddy_0.9.35_*` releases visible through `gh` without `-R` belong to **upstream `coddy-project/coddy-agent`**, not to the fork. Always name the repository: `gh release list -R hijera/foxxy-agent`.
+> The fork has published releases. List their actual tags and assets with `gh release list -R hijera/foxxy-agent` and `gh release view <tag> -R hijera/foxxy-agent`. Always name the repository: without `-R`, `gh` may resolve to upstream `coddy-project/coddy-agent` instead.
 
 ## 1. Release pipeline
 
@@ -30,11 +28,11 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
 
 The release description is written by a **separate job** (`.github/workflows/release-notes.yaml`), which runs last rather than inside the builds. Three builds attach assets to the same release concurrently: `softprops/action-gh-release` creates a draft in each and keeps the earliest. Notes generated inside one build were lost when another build's draft won, which left 0.2.87 and 0.2.91 empty. For the first few minutes after a merge, the release can therefore have assets but no description; this is normal. The job does not replace a description that is already populated.
 
-`Release binaries` and `Docker build and push` also independently listen for a **manually pushed tag** `X.Y.Z` (`on: push: tags`) and `workflow_dispatch`.
+`Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension` also independently listen for a **manually pushed tag** `X.Y.Z` (`on: push: tags`) and `workflow_dispatch`. `Release notes` and `Website` remain separate dispatches for this path.
 
 ## 2. One-time repository setup
 
-1. **Workflow token permissions.** GitHub -> **Settings -> Actions -> General -> Workflow permissions** -> select **Read and write permissions** -> **Save**. Without this, CI cannot reliably push the tag and create the release (currently set to `read`).
+1. **Workflow token permissions.** No repository-wide read/write setting is required: the release jobs declare `contents: write` for the operations they perform.
 
 2. **Actions are enabled** - already done (check with `gh api repos/hijera/foxxy-agent/actions/permissions`).
 
@@ -47,7 +45,7 @@ The release description is written by a **separate job** (`.github/workflows/rel
 
    **Rollback**: restore **Source -> Deploy from a branch -> `main` / `/docs`**. The `docs/` directory on `main` has not changed, so the rollback is immediate and lossless.
 
-3. **Version line.** Auto-bump increments only the patch number, so `0.2.95` does not become `0.3.0` by itself. The line is set by `MIN_VERSION` in the "Get latest SemVer tag and bump patch" step of `tag-on-merge.yaml`: while "latest tag + 1" is below the floor, the release gets the floor itself (`0.2.95` -> `0.3.0`), followed by `0.3.1`, `0.3.2`, and so on. To start the next line from the [roadmap](../../ROADMAP.md), raise `MIN_VERSION` (and `releaseLineFloor` in `internal/update/tag_on_merge_workflow_test.go`) in an ordinary PR; merging it releases `0.4.0`. Do not push a tag manually for this: a manual tag push builds only the binaries and Docker image, without plugins, `updatePlugins.xml`, or release notes. Fork numbering is independent of upstream's `0.9.x`.
+3. **Version line.** Auto-bump increments only the patch number, so `0.2.95` does not become `0.3.0` by itself. The line is set by `MIN_VERSION` in the "Get latest SemVer tag and bump patch" step of `tag-on-merge.yaml`: while "latest tag + 1" is below the floor, the release gets the floor itself (`0.2.95` -> `0.3.0`), followed by `0.3.1`, `0.3.2`, and so on. To start the next line from the [roadmap](../../ROADMAP.md), raise `MIN_VERSION` (and `releaseLineFloor` in `internal/update/tag_on_merge_workflow_test.go`) in an ordinary PR; merging it releases `0.4.0`. Do not push a tag manually for this: release notes and the Pages publication remain separate dispatches on that path. Fork numbering is independent of upstream's numbering.
 
 ## 3. Three ways to publish a release
 
@@ -68,15 +66,14 @@ Open a PR into `main` on GitHub and select **Merge**. `Tag release on merge` cre
 The commit must already be on `origin/main` (the "tag must be on main" gate). Fetch the remote tags and choose an unused version rather than reusing an existing tag:
 
 ```bash
-git push origin main            # if it is not pushed yet
-git fetch origin --tags
-git tag --list 'X.Y.Z'          # inspect existing versions and choose the next unused one
-version=X.Y.Z                  # replace with that unused version
-git tag "$version"
-git push origin "$version"
+git fetch origin main --tags
+git tag --list --sort=-version:refname | head -20  # inspect real versions and choose an unused one
+version=X.Y.Z                                     # replace with that unused version
+git tag "$version" origin/main                    # tag the intended commit explicitly
+git push origin "$version"                       # push only the tag, not main
 ```
 
-This starts `Release binaries` and `Docker build and push` through `push: tags`. The website and `updatePlugins.xml` on Pages do not update automatically: after the builds, run **Actions -> Website -> Run workflow**.
+This starts all four tag-triggered builds: `Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension`. Release notes and the website, including `updatePlugins.xml` on Pages, remain separate dispatches: run **Actions -> Release notes -> Run workflow** with the tag and **Actions -> Website -> Run workflow**.
 
 ### C. Manually from the UI (`workflow_dispatch`)
 

@@ -1473,6 +1473,17 @@ func (m *Manager) admissible(sessionID string, state *State) error {
 	return nil
 }
 
+func claimQueuedAttachment(out []acp.ContentBlock, claimed map[string]int, key string, block acp.ContentBlock) []acp.ContentBlock {
+	if i, ok := claimed[key]; ok {
+		if strings.HasPrefix(out[i].Resource.Text, "Not inlined:") && !strings.HasPrefix(block.Resource.Text, "Not inlined:") {
+			out[i] = block
+		}
+		return out
+	}
+	claimed[key] = len(out)
+	return append(out, block)
+}
+
 // BeginTurn admits a turn that a caller drives itself instead of going through
 // BeginTurn admits a turn that a caller drives itself instead of going through
 // HandleSessionPromptWithSender (the HTTP permission resume runs the ReAct
@@ -1865,7 +1876,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// stays one prompt - the texts joined above, then each distinct
 		// attachment in first-message order (mentions.go).
 		var queuedAttachments []acp.ContentBlock
-		claimed := map[string]bool{}
+		claimed := map[string]int{}
 		for _, q := range queued {
 			one := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: q.Text}}
 			lang := turnDocumentationLang(q.Lang, one)
@@ -1880,11 +1891,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 						key += "|" + lang
 					}
 				}
-				if claimed[key] {
-					continue
-				}
-				claimed[key] = true
-				queuedAttachments = append(queuedAttachments, block)
+				queuedAttachments = claimQueuedAttachment(queuedAttachments, claimed, key, block)
 			}
 		}
 		prompt = append(prompt, queuedAttachments...)

@@ -209,7 +209,7 @@ func printUsage(w io.Writer) {
   %[1]s desktop [flags] (Windows desktop app with embedded UI)
   %[1]s gateway [flags] (messenger gateway: Telegram etc.)
   %[1]s sessions list [flags]
-  %[1]s sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  %[1]s sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   %[1]s skills list
   %[1]s skills enable <name>
   %[1]s skills disable <name>

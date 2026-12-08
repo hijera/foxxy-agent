@@ -7,8 +7,8 @@ Port the complete net range
 from coddy-project/coddy-agent through tag `1.2.89`, rebased onto `main`
 `e4bd1499f6021d98e67978d08ddab64616b95640`, the merge of PR #179. The
 implementation commit is `70bc3956f48d9f00de940e2dc4fd6b99a49831b6`.
-The range contains ten commits: eight constituent changes and two redundant
-integration merges.
+The range contains ten commits: eight constituent changes (six adapted and two
+reviewed with nothing to carry) and two redundant integration merges.
 
 - Add the Russian documentation tree, its navigation and translated schema
   descriptions, source stamps and translation checks, and bilingual generated
@@ -20,8 +20,9 @@ integration merges.
   positional cross-language heading anchors and the web documentation reader's
   language support.
 - Carry the same range's web UI fixes, shared image viewer behavior, KaTeX and
-  WebKit compatibility, gateway polling test, dependency/toolchain updates,
-  command reference, completions and man page.
+  WebKit compatibility, gateway polling test, command reference, completions and
+  man page. Retain the fork's existing newer dependency and toolchain versions
+  rather than taking the upstream updates.
 
 ## Fork adaptations
 

@@ -159,4 +159,4 @@ GOWORK=$PWD/../foxxycode-tgfake.work go test -tags gateway ./external/gateway/te
 рабочего пространства никогда не коммитится - CI и все остальные чекауты
 используют зафиксированный релиз.
 
-<!-- docsgen:source sha256=f7791093d2501850 -->
+<!-- docsgen:source sha256=17de0abba4fb03b4 -->

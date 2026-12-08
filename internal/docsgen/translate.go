@@ -157,13 +157,23 @@ func stripGeneratedBlocks(text string) string {
 			out.WriteString(line + "\n")
 			continue
 		}
-		out.WriteString("<!-- docsgen:" + start[1] + " -->\n")
+		startAt := i
+		closed := false
 		for i++; i < len(lines); i++ {
 			end := endRE.FindStringSubmatch(lines[i])
 			if end != nil && end[1] == start[1] {
+				closed = true
 				break
 			}
 		}
+		if !closed {
+			for j := startAt; j < len(lines); j++ {
+				out.WriteString(lines[j] + "\n")
+			}
+			i = len(lines) - 1
+			continue
+		}
+		out.WriteString("<!-- docsgen:" + start[1] + " -->\n")
 	}
 	return out.String()
 }
@@ -179,8 +189,20 @@ func SourceDigest(text string) string {
 // StampLine is the last line of a translated page.
 func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
 
+func endsInsideFence(text string) bool {
+	var f docs.Fence
+	inside := false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		inside = f.Step(line)
+	}
+	return inside
+}
+
 func withoutStamp(text string) (body, digest string, ok bool) {
 	body = strings.ReplaceAll(text, "\r\n", "\n")
+	if endsInsideFence(body) {
+		return body, "", false
+	}
 	lines := strings.Split(body, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.TrimSpace(lines[i]) == "" {
@@ -204,6 +226,9 @@ func ReadStamp(text string) (string, bool) {
 
 // SetStamp replaces the stamp of a translated page, or adds it as the last line.
 func SetStamp(text, digest string) string {
+	if endsInsideFence(text) {
+		return text
+	}
 	s, _, _ := withoutStamp(text)
 	return strings.TrimRight(s, "\n") + "\n\n" + StampLine(digest) + "\n"
 }
@@ -280,17 +305,27 @@ func Stamp(root string, files []string, unchanged bool) ([]string, error) {
 			_, err := os.Stat(filepath.Join(root, rel))
 			return err == nil
 		}
-		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(localizeLinks(rel, head, read, exists)) == normalizeSource(localizeLinks(rel, string(ru), read, exists)) {
-			if !unchanged {
-				return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
-			}
-			line := rel + ": stamped unchanged"
-			if old, ok := ReadStamp(string(ru)); ok {
-				if c := sourceCommit(root, source, old); c != "" {
-					line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
+		if endsInsideFence(string(ru)) {
+			return report, fmt.Errorf("%s: cannot stamp a page with an unclosed code fence", rel)
+		}
+		head, headErr := gitCmd(root, "show", "HEAD:"+rel)
+		if headErr == nil {
+			localizedHead := normalizeSource(localizeLinks(rel, head, read, exists))
+			current := normalizeSource(string(ru))
+			if localizedHead == current || localizedHead == normalizeSource(localizeLinks(rel, string(ru), read, exists)) {
+				if !unchanged {
+					return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
 				}
+				line := rel + ": stamped unchanged"
+				if old, ok := ReadStamp(string(ru)); ok {
+					if c := sourceCommit(root, source, old); c != "" {
+						line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
+					}
+				}
+				report = append(report, line)
+			} else {
+				report = append(report, rel+": stamped")
 			}
-			report = append(report, line)
 		} else {
 			report = append(report, rel+": stamped")
 		}
@@ -410,6 +445,7 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 		}
 		structural = append(structural, checkHeadings(rel, source, text, en)...)
 		if source == ChangelogFile {
+			problems = append(problems, structural...)
 			continue // generated from the English changelog, release notes as published
 		}
 		stale := false
@@ -424,7 +460,8 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 			problems = append(problems, Problem{rel, staleMarker + source + ": translate what changed in it" + hint})
 		}
 		for _, p := range structural {
-			if stale {
+			fatal := strings.HasPrefix(p.Message, "must start") || strings.Contains(p.Message, "must keep the configuration key") || strings.Contains(p.Message, "its own anchor")
+			if stale && !fatal {
 				p.Message = staleMarker + source + ": " + p.Message
 			}
 			problems = append(problems, p)
