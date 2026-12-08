@@ -78,6 +78,7 @@ type Library struct {
 
 	pages  []*Page
 	bySlug map[string]*Page
+	fsys   fs.FS
 
 	indexOnce sync.Once
 	idx       *index
@@ -132,7 +133,7 @@ func LoadLang(fsys fs.FS, ver, lang string) (*Library, error) {
 			}
 		}
 	}
-	lib := &Library{Version: ver, Lang: lang, bySlug: map[string]*Page{}}
+	lib := &Library{Version: ver, Lang: lang, bySlug: map[string]*Page{}, fsys: fsys}
 	ref := releaseRef(ver)
 
 	// The first pass reads every page and its headings, so the second can
@@ -208,10 +209,18 @@ var stampRE = regexp.MustCompile(`(?m)^<!-- docsgen:source [^>]*-->[ \t]*\n?`)
 
 func stripStamp(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	if !strings.Contains(s, "<!-- docsgen:source") {
-		return s
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		if stampRE.MatchString(lines[i]) {
+			lines = append(lines[:i], lines[i+1:]...)
+			return strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
+		}
+		break
 	}
-	return strings.TrimRight(stampRE.ReplaceAllString(s, ""), "\n") + "\n"
+	return s
 }
 
 // shareAnchors gives each translated heading the anchor of the source heading
@@ -318,7 +327,7 @@ func (l *Library) Resolve(ref string) (*Page, string, error) {
 	s = strings.Trim(strings.TrimSpace(s), "/")
 	s = strings.TrimPrefix(s, "./")
 	s = strings.TrimPrefix(s, "docs/")
-	s = trimLangFolder(s)
+	s, refLang := langFolder(s)
 	s = strings.TrimSuffix(s, ".md")
 	anchor = strings.TrimSpace(anchor)
 	if s == "" {
@@ -349,6 +358,15 @@ func (l *Library) Resolve(ref string) (*Page, string, error) {
 		}
 		return nil, "", fmt.Errorf("%s", msg)
 	}
+	if anchor != "" && refLang != "" && refLang != l.Lang {
+		if other, err := LoadLang(l.fsys, l.Version, refLang); err == nil {
+			if translated := other.bySlug[s]; translated != nil {
+				if h, ok := translated.heading(anchor); ok {
+					anchor = h.Anchor
+				}
+			}
+		}
+	}
 	if anchor != "" {
 		h, ok := page.heading(anchor)
 		if !ok {
@@ -359,13 +377,18 @@ func (l *Library) Resolve(ref string) (*Page, string, error) {
 	return page, anchor, nil
 }
 
-// trimLangFolder drops the folder of a translation ("ru/") from a path.
-func trimLangFolder(s string) string {
+// langFolder drops the folder of a translation ("ru/") from a path and names it.
+func langFolder(s string) (string, string) {
 	for _, l := range Languages[1:] {
 		if rest, ok := strings.CutPrefix(s, l+"/"); ok {
-			return rest
+			return rest, l
 		}
 	}
+	return s, ""
+}
+
+func trimLangFolder(s string) string {
+	s, _ = langFolder(s)
 	return s
 }
 

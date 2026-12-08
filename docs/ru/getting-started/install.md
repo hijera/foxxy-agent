@@ -1,15 +1,6 @@
 # Установка FoxxyCode
 
-
-
-
-
-
-
-**`foxxycode update`** обновляет эти файлы вместе с бинарником, поэтому **`man foxxycode`** и дополнение по
-Tab никогда не отстают от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
-
-
+FoxxyCode Agent основан на [coddy-agent](https://github.com/coddy-project/coddy-agent). Скрипты установки upstream `coddy.dev` устанавливают исходный проект, а не этот форк - используйте один из способов ниже.
 
 ## Архив релиза
 
@@ -20,6 +11,7 @@ Tab никогда не отстают от работающего релиза 
 Создайте конфигурацию, если её нет.
 
 ```bash
+curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/main/config.example.yaml
 mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
 ```
 
@@ -37,18 +29,18 @@ man-страница и автодополнения оболочки подкл
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.deb
+sudo apt-get install ./foxxycode_0.2.70_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.rpm
+sudo dnf install ./foxxycode_0.2.70_linux_amd64.rpm
 ```
 
-Замените **`0.2.63`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
+Замените **`0.2.70`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
 [странице релизов](https://github.com/hijera/foxxy-agent/releases) перечислено, что
 опубликовал каждый тег, а **`SHA256SUMS`** рядом с файлами покрывает и пакеты.
 
@@ -166,7 +158,9 @@ brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/
 
 
 
-В Termux скрипт скачивает сборку для Android - **`foxxycode_X.Y.Z_android_arm64.tar.gz`** на
+Скачайте архив для **Android** с [GitHub Releases](https://github.com/hijera/foxxy-agent/releases), распакуйте его и добавьте `foxxycode` в `PATH`. Полные команды приведены на странице [Android (Termux)](android.md#установка).
+
+В Termux скачивается сборка для Android - **`foxxycode_X.Y.Z_android_arm64.tar.gz`** на
 64-битном ARM-устройстве и **`foxxycode_X.Y.Z_android_amd64.tar.gz`** на x86_64. Архив для Linux там
 не запускается. Termux, нацеленный на Android 10 и новее, запускает каждую программу через
 компоновщик Android, а тот отвергает статический исполняемый файл с ошибкой
@@ -208,7 +202,7 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ### PATH в текущей сессии
 
-`install.ps1` добавляет каталог бинарника в **пользовательский** `PATH`. Новые терминалы подхватывают его автоматически, а терминал, из которого вы устанавливали, **нет**. Откройте новый терминал или обновите переменную на месте.
+После добавления каталога бинарника в **пользовательский** `PATH` новые терминалы подхватывают его автоматически, а терминал, из которого вы устанавливали, **нет**. Откройте новый терминал или обновите переменную на месте.
 
 ```powershell
 $env:Path = [Environment]::GetEnvironmentVariable("Path","User") + ";" + [Environment]::GetEnvironmentVariable("Path","Machine")
@@ -244,4 +238,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=b679d66cddd5b32c -->
+<!-- docsgen:source sha256=81fa9dbbc84e1e54 -->

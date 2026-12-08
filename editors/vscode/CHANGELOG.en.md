@@ -8,7 +8,9 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-06
+## Unreleased — 2026-12-08
+
+**Russian help fixes.** Section links open the correct heading in the Russian documentation, and short Russian queries match words using the written query. The reader loads the selected result in the current language, never opens a stale hit from a newer query, retries failed loads, and refreshes the active outline section immediately.
 
 **The help in Russian, on every surface.** FoxxyCode's built-in documentation now has a Russian translation: the web UI, the console, `/docs` and the agent's tools read it. A link someone sent opens the matching section of the Russian help, `/docs` also accepts exact English titles in the Russian interface, and mention highlighting follows the interface language.
 

@@ -42,6 +42,43 @@ func TestRussianBuiltInDocsSharedAnchors(t *testing.T) {
 	}
 }
 
+func TestRussianPublicSectionURLResolvesThroughItsLocalHeading(t *testing.T) {
+	lib, err := LoadLang(translatedFS(), "dev", English)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, anchor, err := lib.Resolve("https://hijera.github.io/foxxy-agent/ru/guide/start.md#%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BA%D0%B0")
+	if err != nil || anchor != "install" {
+		t.Fatalf("anchor = %q, err = %v; want install", anchor, err)
+	}
+}
+
+func TestRussianThreeLetterPrefixUsesTheWrittenQuery(t *testing.T) {
+	terms := tokenize("фай")
+	if !reflect.DeepEqual(terms, []string{"фа"}) {
+		t.Fatalf("terms = %v", terms)
+	}
+	idx := &index{vocab: []string{"файл"}, postings: map[string][]posting{"файл": {}}}
+	if got := queryExpansions(idx, terms[0], indexTokens("фай")); len(got) == 0 {
+		t.Fatal("three-letter query prefix does not expand to файл")
+	}
+}
+
+func TestQueryExpansionsDoNotCountOneTermTwice(t *testing.T) {
+	idx := &index{
+		vocab: []string{"файл", "файлы"},
+		postings: map[string][]posting{
+			"файл":  {},
+			"файлы": {},
+		},
+	}
+	got := queryExpansions(idx, "файл", []string{"файлы"})
+	want := []expansion{{term: "файл", weight: 1}, {term: "файлы", weight: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expansions = %#v, want %#v", got, want)
+	}
+}
+
 func TestLangTakesEverySpellingOfALocale(t *testing.T) {
 	for in, want := range map[string]string{
 		"ru":          Russian,

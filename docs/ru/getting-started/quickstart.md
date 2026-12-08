@@ -101,7 +101,7 @@ foxxycode serve X.Y.Z
 
 Откройте **http://127.0.0.1:12345/**. Пустой экран - новый чат: выберите режим, модель, уровень рассуждения и режим разрешений в композере, введите текст и отправьте. Сессии живут в одном `~/.foxxycode` независимо от создавшего их интерфейса, поэтому консоль и браузер разделяют одну историю. Settings находятся на `#/settings`, OpenAI-совместимый API - на `/v1/*`, а его Swagger UI - на `/docs/`.
 
-Сервер намеренно привязывается к loopback. Для доступа с другой машины привяжите его шире и потребуйте токен: `foxxycode serve -H 0.0.0.0 --auth-token <secret>` (или `httpserver.host` и `httpserver.auth_token` в файле). `foxxycode serve --daemon` оставляет его работать в фоне, а `foxxycode serve status | stop | restart` управляют им; см. [foxxycode serve и демон](../operate/serve.md). В Windows `foxxycode desktop` открывает тот же UI в нативном окне вместо вкладки браузера.
+Сервер намеренно привязывается к loopback. Для доступа с другой машины сначала используйте SSH-туннель: `ssh -N -L 12345:127.0.0.1:12345 <host>` и откройте `http://127.0.0.1:12345/`. Для сетевого развёртывания используйте HTTPS-прокси и задайте и `httpserver.auth_token` для API-клиентов, и `httpserver.login` для входа в браузер; одного bearer-токена браузеру недостаточно, и он получит 401. `foxxycode serve --daemon` оставляет его работать в фоне, а `foxxycode serve status | stop | restart` управляют им; см. [foxxycode serve и демон](../operate/serve.md). В Windows `foxxycode desktop` открывает тот же UI в нативном окне вместо вкладки браузера.
 
 ## 6. Панель редактора
 
@@ -132,4 +132,4 @@ foxxycode serve X.Y.Z
 - [Обновление](update.md) - `foxxycode update` и что происходит, когда бинарником владеет пакетный менеджер;
 - [Устранение неполадок](troubleshooting.md) - когда шаг выше не сработал как написано.
 
-<!-- docsgen:source sha256=88e5a49b4d632c58 -->
+<!-- docsgen:source sha256=4722f9b49a96033d -->

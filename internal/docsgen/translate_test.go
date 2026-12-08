@@ -85,6 +85,28 @@ func TestRussianConfigOutlineKeepsConfigurationKeys(t *testing.T) {
 
 // The digest follows what the English page says, not what docsgen generates
 // into it or how the checkout ends its lines.
+func TestSourceDigestIgnoresOnlyRealGeneratedBlocks(t *testing.T) {
+	a := "# Page\n\n```md\n<!-- docsgen:nav:start -->\nold example\n<!-- docsgen:nav:end -->\n```\n"
+	b := strings.Replace(a, "old example", "new example", 1)
+	if SourceDigest(a) == SourceDigest(b) {
+		t.Fatal("edited fenced example has the same source digest")
+	}
+}
+
+func TestStampOnlyAtDocumentEnd(t *testing.T) {
+	text := "# Page\n\n```md\n<!-- docsgen:source sha256=0123456789abcdef -->\n```\n"
+	if _, ok := ReadStamp(text); ok {
+		t.Fatal("stamp example inside a fence was read as the page stamp")
+	}
+	if got := SetStamp(text, "fedcba9876543210"); !strings.Contains(got, "0123456789abcdef") {
+		t.Fatal("stamping deleted the example")
+	}
+	stamped := SetStamp("# Page\n\nText.\n", "fedcba9876543210")
+	if normalizeSource(stamped) != normalizeSource("# Page\n\nText.\n") {
+		t.Fatal("a stamp-only edit counts as translated prose")
+	}
+}
+
 func TestSourceDigestIgnoresGeneratedBlocksAndLineEndings(t *testing.T) {
 	a := SourceDigest("# Page\n\nText.\n\n<!-- docsgen:config:start -->\n| old table |\n<!-- docsgen:config:end -->\n")
 	b := SourceDigest("# Page\r\n\r\nText.  \r\n\r\n<!-- docsgen:config:start -->\r\n| new table |\r\n| row |\r\n<!-- docsgen:config:end -->\r\n\r\n")
@@ -365,6 +387,22 @@ func TestSiteLayerFollowsTheRunsTree(t *testing.T) {
 	}
 }
 
+func TestRussianLLMSNoteNamesOriginalRootPages(t *testing.T) {
+	root := translatedTree(t)
+	nav, err := LoadNav(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := LoadTranslatedNav(root, "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := RenderLLMSIndexLang(nav, tr, "ru", readText(t, root, "docs/ru/README.md"), DefaultRawBase)
+	if !strings.Contains(idx, "Страницы из корня репозитория даны в оригинале") {
+		t.Fatalf("the note does not admit English root pages:\n%s", idx)
+	}
+}
+
 // A missing translation is left to CheckTranslation; any other failure to
 // read a page fails the render instead of shortening ru/llms-full.txt.
 func TestLLMSFullLangFailsOnAnUnreadablePage(t *testing.T) {
@@ -445,6 +483,29 @@ func TestLocalizeLinksForTheTranslationFolder(t *testing.T) {
 	}
 }
 
+func TestLocalizeLinksPreservesValidTranslationDestination(t *testing.T) {
+	exists := func(rel string) bool { return rel == "docs/nav.yaml" || rel == "nav.yaml" }
+	read := func(string) (string, error) { return "", nil }
+	got := localizeLinks("docs/ru/README.md", "[nav](../nav.yaml)", read, exists)
+	if got != "[nav](../nav.yaml)" {
+		t.Fatalf("link retargeted: %s", got)
+	}
+}
+
+func TestLocalizeAndCheckAngleBracketDestination(t *testing.T) {
+	const text = "[screenshot](<../assets/setup screen.png>)"
+	exists := func(rel string) bool { return rel == "docs/assets/setup screen.png" }
+	read := func(string) (string, error) { return "", nil }
+	got := localizeLinks("docs/ru/features/setup.md", text, read, exists)
+	if !strings.Contains(got, "../../assets/") {
+		t.Fatalf("link was not localized: %s", got)
+	}
+	problems := checkLinks([]string{"docs/ru/features/setup.md"}, func(string) (string, error) { return text, nil }, func(string) bool { return false })
+	if len(problems) == 0 {
+		t.Fatal("broken angle-bracket destination was not checked")
+	}
+}
+
 func TestTranslationIgnoresLocalScratch(t *testing.T) {
 	root := translatedTree(t)
 	if err := initGitRepo(root); err != nil {
@@ -504,6 +565,50 @@ func writeConfigDescriptions(t *testing.T, root string, schemaJSON []byte, enOve
 		t.Fatal(err)
 	}
 	write(t, root, ConfigDescriptionsFile("ru"), string(data))
+}
+
+func TestStaleTranslationsWarnDefersSourceOutlineChanges(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\n## Troubleshooting\n")
+	problems := checkRussian(t, root)
+	if len(problems) == 0 {
+		t.Fatal("the stale translation was not reported")
+	}
+	for _, p := range problems {
+		if !IsStaleTranslation(p) {
+			t.Fatalf("source outline change stayed fatal in warn mode: %v", p)
+		}
+	}
+}
+
+func TestStampRefusesMechanicalLinkRewriteAsTranslation(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/plans/design.md", "# Design\n")
+	ru := readText(t, root, "docs/ru/g/start.md") + "\n[план](../plans/design.md)\n"
+	write(t, root, "docs/ru/g/start.md", ru)
+	if err := initGitRepo(root); err != nil {
+		t.Fatal(err)
+	}
+	gitCommitAll(t, root)
+	write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\nEnglish change.\n")
+	exists := func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, rel))
+		return err == nil
+	}
+	read := func(rel string) (string, error) {
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		return string(b), err
+	}
+	localized := localizeLinks("docs/ru/g/start.md", ru, read, exists)
+	write(t, root, "docs/ru/g/start.md", localized)
+	head, err := gitCmd(root, "show", "HEAD:docs/ru/g/start.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("same after localization: %v\nHEAD:\n%s\nCURRENT:\n%s", normalizeSource(localizeLinks("docs/ru/g/start.md", head, read, exists)) == normalizeSource(localized), normalizeSource(localizeLinks("docs/ru/g/start.md", head, read, exists)), normalizeSource(localized))
+	if _, err := Stamp(root, []string{"docs/ru/g/start.md"}, false); err == nil {
+		t.Fatal("a link-only rewrite allowed stamping an untranslated English change")
+	}
 }
 
 // Every class that only says a translation is behind its English page is a

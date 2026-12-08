@@ -130,7 +130,7 @@ func ParseHeadings(markdown string) []Heading {
 
 func parseHeadings(lines []string) []Heading {
 	var out []Heading
-	seen := map[string]int{}
+	used := map[string]bool{}
 	var f Fence
 	for i, line := range lines {
 		if f.Step(line) || !strings.HasPrefix(line, "#") {
@@ -142,13 +142,12 @@ func parseHeadings(lines []string) []Heading {
 			continue
 		}
 		title = strings.TrimSpace(title)
-		anchor := Anchor(title)
-		if n := seen[anchor]; n > 0 {
-			seen[anchor]++
-			anchor = fmt.Sprintf("%s-%d", anchor, n)
-		} else {
-			seen[anchor] = 1
+		base := Anchor(title)
+		anchor := base
+		for n := 1; used[anchor]; n++ {
+			anchor = fmt.Sprintf("%s-%d", base, n)
 		}
+		used[anchor] = true
 		out = append(out, Heading{Level: level, Text: inlineText(title), Anchor: anchor, Local: anchor, Line: i})
 	}
 	return out
@@ -309,11 +308,25 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 		if inCode(m[0]) {
 			continue
 		}
-		// An image is the link whose text opens with "![".
+		// An image is the link whose text opens with "![". Match brackets so a
+		// nested image or an earlier unrelated link cannot supply the opener.
 		open := -1
+		depth := 0
 		for k := m[0] - 1; k >= 0; k-- {
-			if line[k] == '[' && !inCode(k) {
-				open = k
+			if inCode(k) {
+				continue
+			}
+			switch line[k] {
+			case ']':
+				depth++
+			case '[':
+				if depth == 0 {
+					open = k
+				} else {
+					depth--
+				}
+			}
+			if open >= 0 {
 				break
 			}
 		}

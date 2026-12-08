@@ -91,6 +91,15 @@ func TestParseSpans(t *testing.T) {
 	}
 }
 
+func TestParseDocumentationMentionWithLocalizedFragment(t *testing.T) {
+	for _, ref := range []string{"features/mentions#что-получает-модель", "features/mentions#%D1%87%D1%82%D0%BE"} {
+		toks := Parse("@foxxycode:" + ref)
+		if len(toks) != 1 || toks[0].Ref != ref {
+			t.Fatalf("Parse(%q) = %+v", ref, toks)
+		}
+	}
+}
+
 // --- paths ---
 
 func TestResolveForms(t *testing.T) {

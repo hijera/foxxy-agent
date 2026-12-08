@@ -951,7 +951,7 @@ func (r *mentionResolver) resolveDoc(ref, typed, lang string) (*acp.Resource, bo
 	if rd.Next != 0 {
 		// A reference page is longer than a question needs: the attachment
 		// is its beginning, and says how the model reads the rest.
-		text += fmt.Sprintf("\n\n[The page continues at line %d of %d: read the rest with the foxxycode_docs_read tool (page %q, offset %d) or one section of it (page \"%s#<anchor>\").", rd.Next, rd.Total, docs.Ref(page.Slug, anchor), rd.Next, page.Slug)
+		text += fmt.Sprintf("\n\n[The page continues at line %d of %d: read the rest with the foxxycode_docs_read tool (page %q, offset %d, lang %q) or one section of it (page \"%s#<anchor>\").", rd.Next, rd.Total, docs.Ref(page.Slug, anchor), rd.Next, page.Lang, page.Slug)
 		if anchor == "" {
 			text += " Its sections:\n" + page.Outline()
 		}

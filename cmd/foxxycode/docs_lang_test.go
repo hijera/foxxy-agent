@@ -55,6 +55,14 @@ func TestDocsWithoutAVerbTakesTheLangFlagToo(t *testing.T) {
 	}
 }
 
+func TestDocsSearchHonoursTheOptionTerminator(t *testing.T) {
+	docsEnglishLocale(t)
+	var out strings.Builder
+	if err := runDocs([]string{"search", "--", "--lang=ru"}, &out); err != nil {
+		t.Fatalf("literal --lang=ru search: %v", err)
+	}
+}
+
 func TestDocsLangFlagWithoutAKnownLanguageIsAUsageError(t *testing.T) {
 	docsEnglishLocale(t)
 	for _, args := range [][]string{

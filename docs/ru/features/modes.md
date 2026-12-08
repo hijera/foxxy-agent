@@ -20,7 +20,6 @@
 - `svn_info`, `svn_status`, `svn_diff`, `svn_log` и `svn_list`, пока включён `vcs.svn`;
 - `load_skill` и `spawn_agent`, чей дочерний процесс остаётся в режиме plan;
 - `compact_context` для сжатия истории длинного исследования ([Сжатие контекста](compaction.md#модель-может-попросить-сжатие-сама)) и `session_describe` для заголовка и тегов сессии ([Сессии](sessions.md#теги-и-архив));
-- `foxxycode_docs_search` и `foxxycode_docs_read` для документации FoxxyCode ([Встроенная документация](built-in-docs.md));
 - инструменты подключённых MCP-серверов.
 
 Встроенной записи файлов и todo-инструментов нет: когда план готов, реализация происходит в режиме agent.
@@ -81,4 +80,4 @@ Allowlist зафиксированы в `internal/agent.ToolSetForMode`; реж�
 
 Разовый запуск выбирает режим так же: `foxxycode --mode ask -p "..."` отвечает без изменения рабочей папки. Руководства интерфейсов: [Консоль (TUI)](../surfaces/console.md), [Web UI](../surfaces/web-ui.md), [Протокол ACP](../reference/acp-protocol.md), [HTTP API](../reference/http-api.md), [Telegram-шлюз](../surfaces/gateway.md), [Планировщик](../operate/scheduler.md).
 
-<!-- docsgen:source sha256=2e470eecc2db8830 -->
+<!-- docsgen:source sha256=8474daad8e8de3fb -->

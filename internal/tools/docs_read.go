@@ -106,7 +106,7 @@ func formatDocsReading(version string, r docs.Reading) string {
 	if r.Heading != nil {
 		what = "section"
 	}
-	fmt.Fprintf(&b, "\n[The %s continues at line %d of %d: call %s with page %q and offset=%d", what, r.Next, r.Total, ToolDocsRead, ref, r.Next)
+	fmt.Fprintf(&b, "\n[The %s continues at line %d of %d: call %s with page %q, offset=%d and lang=%q", what, r.Next, r.Total, ToolDocsRead, ref, r.Next, r.Page.Lang)
 	if r.Heading == nil && len(r.Page.Sections()) > 0 {
 		fmt.Fprintf(&b, ", or read one section with page \"%s#<anchor>\". The sections of the page:\n%s]\n", r.Page.Slug, r.Page.Outline())
 		return b.String()

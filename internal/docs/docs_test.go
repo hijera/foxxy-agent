@@ -232,6 +232,26 @@ func TestRewriteLineTargetsLeavesAClosingBracketWithoutAnOpener(t *testing.T) {
 	}
 }
 
+func TestRewriteLineTargetsMatchesTheActualOpeningBracket(t *testing.T) {
+	for _, tc := range []struct{ name, line, want string }{
+		{"linked image", "[![alt](img.png)](mcp.md)", "[![alt](https://raw.githubusercontent.com/hijera/foxxy-agent/main/docs/features/img.png)](foxxycode:features/mcp)"},
+		{"stray delimiter after a link", "[Proxy](proxy.md), then the literal ](example.md).", "[Proxy](foxxycode:features/proxy), then the literal ](example.md)."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rewriteLineTargets(tc.line, "docs/features/start.md", "features/start", "main", nil); got != tc.want {
+				t.Fatalf("got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadingAnchorsDoNotCollideWithGeneratedSuffixes(t *testing.T) {
+	got := HeadingAnchors("## Setup\n\n## Setup\n\n## Setup-1\n")
+	if want := []string{"setup", "setup-1", "setup-1-1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("anchors = %v, want %v", got, want)
+	}
+}
+
 func TestResolveExplainsWhatItCannotFind(t *testing.T) {
 	lib := testLibrary(t, "dev")
 	if _, _, err := lib.Resolve("guide/proxies-and-telegram"); err == nil || !strings.Contains(err.Error(), "closest:") || !strings.Contains(err.Error(), "guide/proxy") {

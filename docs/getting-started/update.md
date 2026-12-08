@@ -8,7 +8,7 @@ Every download is checked against the `SHA256SUMS` asset the release publishes b
 
 ## What gets installed
 
-CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**:
+CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**, plus Linux packages and the Homebrew cask:
 
 | Archive | Platform |
 |---------|----------|
@@ -19,6 +19,11 @@ CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**:
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`** | Debian, Ubuntu and derivatives, x86_64 |
+| **`foxxycode_X.Y.Z_linux_arm64.deb`** | Debian, Ubuntu and derivatives, arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.rpm`** | Fedora, RHEL, openSUSE and derivatives, x86_64 |
+| **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE and derivatives, arm64 |
+| **`foxxycode.rb`** | Homebrew cask, macOS |
 
 Each binary is built with the whole tag set - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`** and **`swarm`** - the same as **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** and the default Docker image. See [Build from source](../contributing/build.md#release-binaries-ci) for the release pipeline.
 

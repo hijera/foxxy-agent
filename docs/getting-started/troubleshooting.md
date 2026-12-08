@@ -195,7 +195,7 @@ When the error still arrives after the retries, the link stayed down longer than
 
 ```yaml
 agent:
-  llm_retry_max: 5
+  llm_retry_max: 15
   llm_retry_base_ms: 2000
 providers:
   - name: my-proxy

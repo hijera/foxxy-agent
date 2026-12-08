@@ -63,7 +63,7 @@ make test-agent-rules
 
 Она проверяет `globs` в виде скаляра и списка YAML, структурированные пути правок, активацию правил провайдера, доставку в OpenCode и отсутствие ручного индекса для Codex.
 
-Запустите скрипт вручную с искусственными входными данными. Он читает JSON со stdin и пишет JSON в stdout, поэтому сессия Codex не нужна.
+Запустите скрипт вручную с искусственными входными данными. Он читает JSON со stdin и пишет JSON в stdout, поэтому сессия Codex не нужна. В Git Bash в Windows замените `python3` на `python` в этих проверках:
 
 ```bash
 echo '{"hook_event_name":"PreToolUse","session_id":"probe","tool_input":{"command":"*** Begin Patch\n*** Update File: external/httpserver/server.go\n*** End Patch"}}' | python3 .codex/hooks/attach_rules.py
@@ -120,6 +120,8 @@ codex execpolicy check --pretty --rules ~/.codex/rules/default.rules -- go test 
 | Cursor | `alwaysApply: true` в `.cursor/rules/*.mdc` | `globs` в том же frontmatter |
 | Claude Code | `CLAUDE.md` (здесь это символическая ссылка на `AGENTS.md`) | родная привязка к путям в `.claude/rules/*.md` |
 | Codex | `AGENTS.md` и хук `SessionStart` | хук `PreToolUse`, эта страница |
+| ZCode | [конфигурация хуков рабочей папки](zcode-hooks.md) | хук `PreToolUse` над полями путей в JSON |
+| Kimi Code | [конфигурация хуков пользовательского уровня](kimi-code-hooks.md) | хук `PreToolUse` над полями путей в JSON |
 
 Документация Codex - [Hooks](https://developers.openai.com/codex/hooks) и [Custom instructions with AGENTS.md](https://developers.openai.com/codex/guides/agents-md).
 

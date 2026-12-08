@@ -71,3 +71,16 @@ func TestDocsToolsFollowTheLanguage(t *testing.T) {
 		t.Fatalf("the Russian contents:\n%.800s", contents)
 	}
 }
+
+func TestDocsContinuationKeepsTheEffectiveLanguage(t *testing.T) {
+	out, err := apptools.NewRegistry().Execute(context.Background(), apptools.ToolDocsRead, `{"page":"reference/config","lang":"ru"}`, &apptools.Env{CWD: "/tmp", SessionID: "sess-docs-lang", Lang: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "continues at line") {
+		t.Fatal("the fixture did not paginate")
+	}
+	if !strings.Contains(out, `lang="ru"`) {
+		t.Fatalf("the continuation lost Russian: %s", out[strings.Index(out, "continues at line"):])
+	}
+}

@@ -115,7 +115,7 @@ A subagent run is a child session: a real bundle under `<parent>/subagents/<chil
 
 ```bash
 foxxycode sessions list [--sessions-dir <path>] [--cwd <filter>]
-foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
 ```
 
 `list` prints one tab-separated row per stored session - `SESSION_ID`, `UPDATED_AT`, `CWD`, `TITLE` - newest first, then `(total N)`; scheduler runs and child sessions are left out, and `--cwd` keeps only the sessions saved with that absolute directory. `export` writes a stored session's transcript to a file and accepts a unique id prefix in place of the full id; the formats, the path rules and the trimming options are in [Session export](session-export.md).

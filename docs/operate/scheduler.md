@@ -6,7 +6,7 @@ The scheduler is an optional cron-like runner. It reads flat `*.md` job files (Y
 
 Pieces:
 
-- **`external/scheduler`** - the **`Serve`** entry **`foxxycode serve`** runs under **`scheduler.enable`**; the console and **`foxxycode acp`** start the same daemon with **`--scheduler`**.
+- **`external/scheduler`** - the **`Serve`** entry **`foxxycode serve`** runs under **`scheduler.enable`**; the console starts the same daemon with **`--scheduler`**, and **`foxxycode acp`** with **`-scheduler-enabled`**.
 - **`external/scheduler/daemon`** - the UTC minute tick and the **runtime**: what starts a run, stops it, knows whether a job is running, applies retention and keeps the job session.
 - **`external/scheduler/storage`** - flat job discovery in both roots, the containment rules of project jobs, YAML frontmatter, UTC cron, the **`.state`** sidecar, the approvals of project jobs (**`scheduler-trust.json`**) and the workspaces the daemon scans (**`scheduler-workspaces.json`**).
 - **`external/scheduler/service`** (**`schedservice`**) - shared CRUD, the run rows, HTTP and tool payloads (no cycles with **`internal/tools`**).

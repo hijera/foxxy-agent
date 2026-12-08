@@ -19,6 +19,7 @@ the release that is running (see [update.md](update.md#the-man-page-and-the-comp
 Bootstrap the config when missing:
 
 ```bash
+curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/main/config.example.yaml
 mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
 ```
 
@@ -39,18 +40,18 @@ knows not to fight your package manager.
 **Debian, Ubuntu and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.deb
+sudo apt-get install ./foxxycode_0.2.70_linux_amd64.deb
 ```
 
 **Fedora, RHEL, openSUSE and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.63/foxxycode_0.2.63_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
+curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.2.70/foxxycode_0.2.70_linux_amd64.rpm
+sudo dnf install ./foxxycode_0.2.70_linux_amd64.rpm
 ```
 
-Replace **`0.2.63`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
+Replace **`0.2.70`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
 [releases page](https://github.com/hijera/foxxy-agent/releases) lists what each tag
 published, and **`SHA256SUMS`** beside them covers the packages too:
 

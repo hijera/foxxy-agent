@@ -134,11 +134,38 @@ var (
 // normalizeSource is a page as a translation follows it: LF line ends, the
 // stamp and the bodies of generated blocks removed, trailing blanks trimmed.
 func normalizeSource(text string) string {
-	s := strings.ReplaceAll(text, "\r\n", "\n")
-	s = stampRE.ReplaceAllString(s, "")
-	s = generatedBlockRE.ReplaceAllString(s, "<!-- docsgen:$1 -->")
+	s, _, _ := withoutStamp(text)
+	s = stripGeneratedBlocks(s)
 	s = trailingBlankRE.ReplaceAllString(s, "")
 	return strings.TrimRight(s, "\n")
+}
+
+func stripGeneratedBlocks(text string) string {
+	startRE := regexp.MustCompile(`^[ \t]*<!-- docsgen:([a-z]+):start -->[ \t]*$`)
+	endRE := regexp.MustCompile(`^[ \t]*<!-- docsgen:([a-z]+):end -->[ \t]*$`)
+	lines := strings.Split(text, "\n")
+	var out strings.Builder
+	var f docs.Fence
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if f.Step(line) {
+			out.WriteString(line + "\n")
+			continue
+		}
+		start := startRE.FindStringSubmatch(line)
+		if start == nil {
+			out.WriteString(line + "\n")
+			continue
+		}
+		out.WriteString("<!-- docsgen:" + start[1] + " -->\n")
+		for i++; i < len(lines); i++ {
+			end := endRE.FindStringSubmatch(lines[i])
+			if end != nil && end[1] == start[1] {
+				break
+			}
+		}
+	}
+	return out.String()
 }
 
 // SourceDigest is the digest of an English page a translation records in its
@@ -152,18 +179,32 @@ func SourceDigest(text string) string {
 // StampLine is the last line of a translated page.
 func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
 
+func withoutStamp(text string) (body, digest string, ok bool) {
+	body = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(body, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		m := stampRE.FindStringSubmatch(lines[i])
+		if m == nil {
+			return body, "", false
+		}
+		lines = append(lines[:i], lines[i+1:]...)
+		return strings.Join(lines, "\n"), m[1], true
+	}
+	return body, "", false
+}
+
 // ReadStamp returns the digest a translated page records.
 func ReadStamp(text string) (string, bool) {
-	m := stampRE.FindStringSubmatch(strings.ReplaceAll(text, "\r\n", "\n"))
-	if m == nil {
-		return "", false
-	}
-	return m[1], true
+	_, digest, ok := withoutStamp(text)
+	return digest, ok
 }
 
 // SetStamp replaces the stamp of a translated page, or adds it as the last line.
 func SetStamp(text, digest string) string {
-	s := stampRE.ReplaceAllString(strings.ReplaceAll(text, "\r\n", "\n"), "")
+	s, _, _ := withoutStamp(text)
 	return strings.TrimRight(s, "\n") + "\n\n" + StampLine(digest) + "\n"
 }
 
@@ -231,7 +272,15 @@ func Stamp(root string, files []string, unchanged bool) ([]string, error) {
 			report = append(report, rel+": already current")
 			continue
 		}
-		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(head) == normalizeSource(string(ru)) {
+		read := func(rel string) (string, error) {
+			data, err := os.ReadFile(filepath.Join(root, rel))
+			return string(data), err
+		}
+		exists := func(rel string) bool {
+			_, err := os.Stat(filepath.Join(root, rel))
+			return err == nil
+		}
+		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(localizeLinks(rel, head, read, exists)) == normalizeSource(localizeLinks(rel, string(ru), read, exists)) {
 			if !unchanged {
 				return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
 			}
@@ -353,23 +402,32 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 		startsWith := func(s, h1 string) bool {
 			return strings.HasPrefix(strings.ReplaceAll(s, "\r\n", "\n"), "# "+h1+"\n")
 		}
+		var structural []Problem
 		if t, ok := titles[rel]; ok && startsWith(en, t.en) && !startsWith(text, t.tr) {
-			problems = append(problems, Problem{rel, fmt.Sprintf("must start with \"# %s\", its title in %s", t.tr, TranslatedNavFile(lang))})
+			structural = append(structural, Problem{rel, fmt.Sprintf("must start with \"# %s\", its title in %s", t.tr, TranslatedNavFile(lang))})
 		} else if !strings.HasPrefix(text, "# ") {
-			problems = append(problems, Problem{rel, "must start with an H1 title"})
+			structural = append(structural, Problem{rel, "must start with an H1 title"})
 		}
-		problems = append(problems, checkHeadings(rel, source, text, en)...)
+		structural = append(structural, checkHeadings(rel, source, text, en)...)
 		if source == ChangelogFile {
 			continue // generated from the English changelog, release notes as published
 		}
+		stale := false
 		if stamp, ok := ReadStamp(text); !ok {
 			problems = append(problems, Problem{rel, "no stamp: translate " + source + ", then stamp the page with make docs-stamp"})
 		} else if digest := SourceDigest(en); stamp != digest {
+			stale = true
 			hint := " (the version it follows is not in the local history)"
 			if c := sourceCommit(root, source, stamp); c != "" {
 				hint = " (what changed since: git diff " + c[:12] + " -- " + source + ")"
 			}
 			problems = append(problems, Problem{rel, staleMarker + source + ": translate what changed in it" + hint})
+		}
+		for _, p := range structural {
+			if stale {
+				p.Message = staleMarker + source + ": " + p.Message
+			}
+			problems = append(problems, p)
 		}
 		problems = append(problems, lintTranslation(rel, lang, text)...)
 	}

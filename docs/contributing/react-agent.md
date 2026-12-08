@@ -205,9 +205,9 @@ This approach is more reliable than text parsing and supported by all major prov
 messages: [
   { role: "system",    content: <system_prompt> },
   { role: "user",      content: <user_prompt> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read_file", args: {...} }] },
+  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read", args: {...} }] },
   { role: "tool",      tool_call_id: "call_1", content: <file_contents> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write_file", args: {...} }] },
+  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write", args: {...} }] },
   { role: "tool",      tool_call_id: "call_2", content: "OK" },
   { role: "assistant", content: <final_answer> }
 ]
@@ -238,104 +238,15 @@ messages: [
      d. Send session/update(tool_call_update, status=completed|failed, content=result)
      e. Append tool result to conversation history
 
-5. REFRESH_SYSTEM
-   - Next loop iteration repeats from step 2 after rewriting messages[0] with a fresh **`Render`** (same session state, potentially new Plan rows)
+5. SEND_BOUNDARY
+   - Next loop iteration repeats from step 2 with the same frozen messages[0]
+   - Refresh only the trailing <turn_context> at the provider send boundary
 
 6. CHECK_COMPLETION
    - If no tool calls in last response -> DONE (stopReason: end_turn)
    - If turn_count >= max_turns -> DONE (stopReason: max_turns;
      the turn's stop notice names the key that set the limit). max_turns defaults
      to 165; an explicit 0 disables the step limit
-   - Otherwise -> back to step 2
-
-   Loop guard (**`agent.loop_guard`**, default on) can end the turn earlier:
-   - A streamed response repeating the same passage **`loop_stream_repeat_cycles`** times
-     in a row (answer text or reasoning) has its stream cancelled. The repeated run is
-     stripped from the stored message, so it is never replayed to the model.
-   - A tool call repeated **`loop_tool_repeat_limit`** times with identical canonical
-     arguments is not executed; the model gets a result explaining why.
-   - A whole *sequence* of calls repeated **`loop_tool_cycle_repeats`** times is not
-     executed either. This is what catches a model rotating through several calls
-     (read A, read B, read A, ...), which resets the consecutive counter above and
-     would otherwise run to max_turns. A lap that varies slightly still counts, and
-     arguments are part of the comparison, so working through a different file each
-     round is progress rather than a cycle.
-   - Any of these first nudges the model to change course, up to **`loop_nudge_max`**
-     times. After that, **`agent.loop_stuck_action`** decides:
-     - **`quarantine`** (default): the looping calls are taken away for the rest of the
-       turn - each one answered with an explanation instead of being executed - and the
-       turn continues with every other tool still available. `read` and `grep` run one
-       last time first and their results are pinned against eviction, because their loop
-       exists precisely because that content kept disappearing. If two rounds in a row
-       consist only of blocked calls, the next request is sent with **no tool
-       definitions** and the model answers from what it has -> DONE (stopReason: end_turn).
-     - **`stop`**: -> DONE (stopReason: agent_refused) with a notice.
-   - A degenerate output stream always ends the turn, in either mode: there is
-     nothing to quarantine when the output itself is the problem.
-
-7. FINAL_RESPONSE
-   - Send session/prompt response with stopReason
-```
-
-### Tool Calling via Function Calling API
-
-Modern LLMs support native function/tool calling. The agent uses this instead of
-text-based ReAct prompting:
-
-1. Tools are defined as JSON Schema objects and passed to the LLM API
-2. LLM returns structured tool call requests (not raw text)
-3. Agent executes the requested tools
-4. Results are appended to conversation as `tool` role messages
-5. LLM continues reasoning with tool results in context
-
-This approach is more reliable than text parsing and supported by all major providers
-(OpenAI, Anthropic, Ollama with compatible models).
-
-### Conversation Message Structure
-
-```
-messages: [
-  { role: "system",    content: <system_prompt> },
-  { role: "user",      content: <user_prompt> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read_file", args: {...} }] },
-  { role: "tool",      tool_call_id: "call_1", content: <file_contents> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write_file", args: {...} }] },
-  { role: "tool",      tool_call_id: "call_2", content: "OK" },
-  { role: "assistant", content: <final_answer> }
-]
-```
-
-### Loop Steps
-
-```
-1. BUILD_MESSAGES
-   - Load applicable skills and project rules for current context (separate prompt sections)
-   - Build system prompt (template + TemplateData incl. TodoList snapshot)
-   - For the last user message, detect `/name` invocations: prepend each matched skill's body to the message content before the LLM call. This augmentation is ephemeral — not persisted to session history, not shown in the chat transcript.
-   - Prepend system to session history (user turn already persisted on Run entry)
-
-2. LLM_CALL
-   - Send messages + tool definitions to LLM provider
-   - Receive response: may contain text + tool_calls
-
-3. STREAM_RESPONSE
-   - For each text chunk: send session/update(agent_message_chunk)
-   - For each tool_call: send session/update(tool_call, status=pending)
-
-4. EXECUTE_TOOLS (if any tool calls)
-   - For each tool_call sequentially inside one assistant message:
-     a. Send session/update(tool_call_update, status=in_progress)
-     b. If requires permission: session/request_permission -> wait for response
-     c. Execute tool (built-in or MCP)
-     d. Send session/update(tool_call_update, status=completed|failed, content=result)
-     e. Append tool result to conversation history
-
-5. REFRESH_SYSTEM
-   - Next loop iteration repeats from step 2 after rewriting messages[0] with a fresh **`Render`** (same session state, potentially new Plan rows)
-
-6. CHECK_COMPLETION
-   - If no tool calls in last response -> DONE (stopReason: end_turn)
-   - If turn_count >= max_turns -> DONE (stopReason: max_turns)
    - Otherwise -> back to step 2
 
    Loop guard (**`agent.loop_guard`**, default on) can end the turn earlier:
@@ -470,9 +381,9 @@ Embedded **`agent.md`** describes agent behavior (quality, shells, todos, git wo
 
 Representative builtins (excluding MCP-namespaced tools):
 
-- `read_file`, `write_file`, `write_text_file`, `list_dir`, `search_files`
+- `read`, `write`, `edit`, `glob`, `grep`, `print_tree`
 - `websearch`, `webfetch`, `http_request`
-- `run_command`, `apply_diff`
+- `run_command`, `apply_patch`, `background_*` tools
 - Filesystem mutations: **`mkdir`**, **`rm`**, **`rmdir`**, **`touch`**, **`mv`** (subset may require permission paths)
 - Session checklist: **`foxxycode_todo_plan_read`**, **`foxxycode_todo_plan_replace`**, **`foxxycode_todo_plan_archive`**, **`foxxycode_todo_item_add`**, **`foxxycode_todo_item_remove`**, **`foxxycode_todo_item_update`**, **`foxxycode_todo_item_move`**
 - All MCP server tools (names **`serverName__toolName`**)
@@ -483,11 +394,12 @@ Embedded **`plan.md`** keeps the default **registry** surface read-oriented (no 
 
 Representative builtins exposed to the LLM (registry allowlist):
 
-- `read_file`, `list_dir`, `search_files`
-- `websearch`, `webfetch`
-- `run_command`
+- `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`
+- `run_command`, `background_list`, `background_output`, `background_wait`, `background_stop`
+- `question`, `config_get`, `config_changes`, `load_skill`, `spawn_agent`, `compact_context`, `session_describe`
+- `plan_write`, `plan_list`, `plan_read`, `plan_exit` (the last is omitted under `tools.plan_no_self_run`), plus read-only `svn_*` inspection tools
 
-Plus MCP tools (**`serverName__toolName`**). When ready to ship implementation work, prompts instruct switching the client to **`agent`** mode.
+Plus MCP tools (**`serverName__toolName`**). A plan-mode parent's child stays in plan mode. When ready to implement, **`plan_exit`** switches the session to **`agent`** mode; under `tools.plan_no_self_run`, the user starts implementation from the plan card.
 
 ### Docs Mode
 
@@ -495,55 +407,62 @@ Embedded **`docs.md`** distinguishes review-only requests from explicit document
 
 Representative builtins exposed to the LLM (registry allowlist):
 
-- `read`, `glob`, `grep`
-- `websearch`, `webfetch`
-- `question`
-- `docs_write`, `docs_edit`
+- `read`, `keep_result`, `glob`, `grep`
+- `websearch`, `webfetch`, `question`
+- `docs_write`, `docs_edit`, `foxxycode_docs_search`, `foxxycode_docs_read`
+- `session_describe`, `switch_model`
 
 Docs mode does not expose **`run_command`** or MCP tools because those surfaces cannot currently guarantee read-only execution. Prompts instruct the user to switch to **`agent`** mode for code or configuration changes.
 
+### Debug Mode
+
+Debug mode has the same unrestricted registry and MCP tools as Agent; its discipline comes from the prompt: enumerate likely root causes, validate them with logging or a focused test, confirm the diagnosis through **`question`**, and only then make a minimal fix. It may spawn subagents.
+
 ### Ask Mode
 
-The embedded ask sections (**`internal/prompts/sections/ask/`**, override file **`prompts.ask_prompt`**) describe a read-only assistant: it answers from the repository and the web and never mutates anything. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`** and **`load_skill`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. Unlike plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode, and the memory subagent runs recall-only. Ask and docs turns never spawn subagents; agent, plan and debug turns may (**`docs/features/subagents.md`**).
+The embedded ask sections (**`internal/prompts/sections/ask/`**, override file **`prompts.ask_prompt`**) describe a read-only assistant: it answers from the repository and the web and never mutates anything. The registry allowlist (**`internal/agent.ToolSetForMode("ask")`**) is **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`session_describe`**, **`switch_model`**, **`foxxycode_docs_search`** and **`foxxycode_docs_read`**; there is no shell, no plan, todo or config tool, no **`spawn_agent`**, and **MCP** tools are never appended. Unlike plan mode the allowlist is also enforced at execution time, so a call replayed from history is refused with a read-only notice. A plan mention or **`runPlanSlug`** metadata never starts a plan run in ask mode, and the memory subagent runs recall-only. Ask and docs turns never spawn subagents; agent, plan and debug turns may (**`docs/features/subagents.md`**).
 
 ## Built-in Tools Specification
 
-### `read_file`
+The examples below use the current registered names and argument shapes.
+
+### `read`
 ```json
 {
-  "name": "read_file",
-  "description": "Read the contents of a file",
+  "name": "read",
   "parameters": {
-    "path": { "type": "string", "description": "Absolute or relative (to cwd) path" },
-    "start_line": { "type": "integer", "description": "First line to read (1-based, optional)" },
-    "end_line": { "type": "integer", "description": "Last line to read (1-based, optional)" }
+    "path": { "type": "string", "description": "File or directory path" },
+    "offset": { "type": "integer", "description": "1-based first line for a file" },
+    "limit": { "type": "integer", "description": "Maximum file lines from offset" },
+    "recursive": { "type": "boolean", "description": "Recurse for a directory" },
+    "show_hidden": { "type": "boolean", "description": "Include dotfiles for a directory" },
+    "keep": { "type": "boolean", "description": "Pin this result against eviction" }
   },
   "required": ["path"]
 }
 ```
 
-### `write_file`
+### `write`
 ```json
 {
-  "name": "write_file",
-  "description": "Write or create a file with the given content",
+  "name": "write",
   "parameters": {
-    "path": { "type": "string", "description": "Absolute or relative (to cwd) path" },
-    "content": { "type": "string", "description": "Full file content to write" }
+    "path": { "type": "string", "description": "File path" },
+    "content": { "type": "string", "description": "Full file content" }
   },
   "required": ["path", "content"]
 }
 ```
 
-### `list_dir`
+### `glob`
 ```json
 {
-  "name": "list_dir",
-  "description": "List files and directories at the given path",
+  "name": "glob",
   "parameters": {
-    "path": { "type": "string", "description": "Directory path (default: cwd)" },
-    "recursive": { "type": "boolean", "description": "Include subdirectories" }
-  }
+    "pattern": { "type": "string", "description": "Glob such as **/*.go" },
+    "path": { "type": "string", "description": "Directory to search (default: cwd)" }
+  },
+  "required": ["pattern"]
 }
 ```
 
@@ -551,13 +470,13 @@ The embedded ask sections (**`internal/prompts/sections/ask/`**, override file *
 ```json
 {
   "name": "grep",
-  "description": "Search file contents recursively (system ripgrep with a built-in fallback)",
   "parameters": {
     "pattern": { "type": "string", "description": "Regex or literal search pattern" },
-    "path": { "type": "string", "description": "Directory to search in (default: cwd)" },
-    "glob": { "type": "string", "description": "File glob filter (e.g. '**/*.go')" },
+    "path": { "type": "string", "description": "File or directory to search" },
+    "glob": { "type": "string", "description": "File glob filter" },
     "case_sensitive": { "type": "boolean", "default": false },
-    "max_results": { "type": "integer", "default": 100 }
+    "max_results": { "type": "integer", "default": 100 },
+    "keep": { "type": "boolean", "description": "Pin these results against eviction" }
   },
   "required": ["pattern"]
 }
@@ -567,25 +486,28 @@ The embedded ask sections (**`internal/prompts/sections/ask/`**, override file *
 ```json
 {
   "name": "run_command",
-  "description": "Execute a shell command in the working directory",
   "parameters": {
     "command": { "type": "string", "description": "Shell command to execute" },
-    "timeout_seconds": { "type": "integer", "default": 30 }
+    "cwd": { "type": "string", "description": "Optional per-command working directory" },
+    "permission_rationale": { "type": "string", "description": "Optional permission-dialog explanation" },
+    "timeout_seconds": { "type": "integer", "description": "Foreground default 30; on expiry the running command is adopted by the background pool, not killed" },
+    "background": { "type": "boolean", "description": "Start as a background task and return its id" },
+    "notify_on_finish": { "type": "boolean", "description": "Wake the session with the outcome (default true where supported)" },
+    "expected_seconds": { "type": "integer", "description": "Progress-ticker estimate only; not a timeout" }
   },
   "required": ["command"]
 }
 ```
 
-### `apply_diff`
+### `apply_patch`
 ```json
 {
-  "name": "apply_diff",
-  "description": "Apply a unified diff to a file",
+  "name": "apply_patch",
   "parameters": {
     "path": { "type": "string", "description": "File to patch" },
-    "diff": { "type": "string", "description": "Unified diff content" }
+    "patch": { "type": "string", "description": "Validated unified diff or Codex/V4A patch" }
   },
-  "required": ["path", "diff"]
+  "required": ["path", "patch"]
 }
 ```
 
@@ -614,7 +536,9 @@ Plan entries are updated as the agent progresses:
 
 ## Error Handling in ReAct Loop
 
-- LLM API error: retry up to 3 times with exponential backoff, then fail turn
+- LLM API error: transport retries, first-token reissues and empty-answer recovery share the per-step `agent.llm_retry_max` allowance (default 10; explicit 0 disables it); tool progress starts a new allowance
+- LLM stream stalls or drops after visible text: preserve the partial answer and, while `agent.llm_continue` is enabled, continue it within the separate `agent.llm_continue_max` turn budget using `llm_continue_stall_delays_ms` or `llm_continue_error_delays_ms`; identical-request replay is reserved for calls that delivered nothing, and disabling continuation ends the turn with the interruption reason
+- Foreground command exceeds `timeout_seconds`: do not kill it; `bgtask.Pool.Adopt` hands it to the background pool and the tool successfully returns the task id plus all captured output, so re-running the command would start a second copy
 - Tool execution error: return error as observation, let LLM decide next step
 - Permission denied: return "permission denied" observation
 - Tool timeout: return "timeout" observation after configured timeout

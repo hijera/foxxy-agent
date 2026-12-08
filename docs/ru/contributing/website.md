@@ -68,7 +68,7 @@ npm test
 
 ## Публикация
 
-`.github/workflows/site.yaml` (**Website**) собирает сайт и публикует GitHub Pages. Артефакт - всё дерево `docs/` в состоянии `main`, поверх которого `scripts/assemble.mjs` кладёт сборку. Каждый существующий адрес `docs/` остаётся действительным, прежде всего `updatePlugins.xml`, который IDE JetBrains опрашивают для обновлений плагина, и `config.schema.json`, который FoxxyCode записывает в каждый сохраняемый конфиг. Сборка завершается ошибкой вместо перезаписи файла документации, поэтому сайт не может добавить путь, который уже есть в `docs/` (`index.html`, `compare/`, `changelog/`, `site-assets/`, `screenshots/`). Если сам сайт не собирается, `docs/` публикуется отдельно, а run всё равно завершается ошибкой.
+`.github/workflows/site.yaml` (**Website**) собирает сайт и публикует GitHub Pages. Артефакт - всё дерево `docs/` в состоянии `main`, поверх которого `scripts/assemble.mjs` кладёт сборку. Каждый существующий адрес `docs/` остаётся действительным, прежде всего `updatePlugins.xml`, который IDE JetBrains опрашивают для обновлений плагина, и `config.schema.json`, который FoxxyCode записывает в каждый сохраняемый конфиг. Сборка завершается ошибкой вместо перезаписи файла документации, поэтому сайт не может добавить путь, который уже есть в `docs/` (`index.html`, `compare/`, `changelog/`, `site-assets/`, `screenshots/`). Если шаг **Build the website** завершается ошибкой, `docs/` публикуется отдельно, а run всё равно завершается ошибкой.
 
 Workflow запускается:
 
@@ -89,4 +89,4 @@ curl -fsS https://hijera.github.io/foxxy-agent/config.schema.json | cmp - intern
 curl -fsSI https://hijera.github.io/foxxy-agent/compare/
 ```
 
-<!-- docsgen:source sha256=828faf8ee1ccdc98 -->
+<!-- docsgen:source sha256=abb00cd0a69528e6 -->

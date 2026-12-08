@@ -10,6 +10,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -289,6 +290,7 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 }
 
 func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, err error) {
+	lang, _ = docs.KnownLang(lang)
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)

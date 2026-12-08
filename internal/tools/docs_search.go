@@ -111,7 +111,7 @@ func executeDocsSearch(_ context.Context, argsJSON string, env *tooling.Env) (st
 		return fmt.Sprintf("No section of the FoxxyCode %s documentation matches %q. Try other or fewer words, or call %s without a page for the contents.", lib.Version, query, ToolDocsRead), nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "FoxxyCode %s documentation: %d sections for %q, best first. Read one with %s and its reference.\n\n", lib.Version, len(hits), query, ToolDocsRead)
+	fmt.Fprintf(&b, "FoxxyCode %s documentation: %d sections for %q, best first. Read one with %s and its reference, with lang=%q.\n\n", lib.Version, len(hits), query, ToolDocsRead, lib.Lang)
 	b.WriteString(docs.FormatHits(hits))
 	return b.String(), nil
 }

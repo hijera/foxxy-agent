@@ -689,4 +689,128 @@ describe("docsReader", () => {
       "a",
     );
   });
+
+  it("canonicalizes a localized section URL before scrolling and navigating", async () => {
+    const onOpen = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.startsWith("/foxxycode/docs/page")
+        ? { ...mentionsPage, anchor: "completion" }
+        : contents;
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <DocsView slug="features/mentions" anchor="автодополнение" onOpen={onOpen} />,
+    );
+    await screen.findByText("Intro text.");
+    await waitFor(() =>
+      expect(onOpen).toHaveBeenCalledWith("features/mentions", "completion", {
+        replace: true,
+      }),
+    );
+    const pageURL = fetchMock.mock.calls
+      .map((call) => String(call[0]))
+      .find((url) => url.includes("/foxxycode/docs/page"));
+    expect(pageURL).toContain(
+      "ref=features%2Fmentions%23%D0%B0%D0%B2%D1%82%D0%BE%D0%B4%D0%BE%D0%BF%D0%BE%D0%BB%D0%BD%D0%B5%D0%BD%D0%B8%D0%B5",
+    );
+  });
+
+  it("does not accept hits from an older query", async () => {
+    const onOpen = vi.fn();
+    render(<DocsView slug="features/mentions" anchor={null} onOpen={onOpen} />);
+    await screen.findByText("Intro text.");
+    const input = screen.getByTestId("docs-search");
+    fireEvent.change(input, { target: { value: "picker" } });
+    await screen.findByTestId("docs-hits");
+    fireEvent.change(input, { target: { value: "modes" } });
+    expect(screen.queryByTestId("docs-hits")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed page and leaves the loading state", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/foxxycode/docs/page")) {
+          calls++;
+          if (calls === 1) {
+            return new Response(JSON.stringify({ error: { message: "temporary" } }), {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+        }
+        return new Response(JSON.stringify(url.startsWith("/foxxycode/docs/page") ? mentionsPage : contents), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    expect((await screen.findByTestId("docs-error")).textContent).toContain("temporary");
+    expect(screen.getByTestId("docs-article").getAttribute("aria-busy")).toBe("false");
+    fireEvent.click(screen.getByTestId("docs-retry"));
+    await screen.findByText("Intro text.");
+    expect(screen.queryByTestId("docs-error")).toBeNull();
+    expect(calls).toBe(2);
+  });
+
+  it("retries failed contents as well as the page", async () => {
+    let contentsCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const isContents = url === "/foxxycode/docs" || url.startsWith("/foxxycode/docs?");
+        if (isContents) {
+          contentsCalls++;
+        }
+        const body = isContents ? contents : mentionsPage;
+        return new Response(JSON.stringify(isContents && contentsCalls === 1 ? { error: { message: "contents temporary" } } : body), {
+          status: isContents && contentsCalls === 1 ? 500 : 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    render(<DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />);
+    expect((await screen.findByTestId("docs-error")).textContent).toContain("contents temporary");
+    fireEvent.click(screen.getByTestId("docs-retry"));
+    await waitFor(() => expect(contentsCalls).toBe(2));
+    expect(screen.queryByTestId("docs-error")).toBeNull();
+    expect(screen.getByText("FoxxyCode 1.2.3")).toBeTruthy();
+  });
+
+  it("recomputes the active outline section after a language reload", async () => {
+    setLocale("en");
+    try {
+      const { rerender } = render(
+        <I18nProvider>
+          <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await screen.findByText("Intro text.");
+      await waitFor(() =>
+        expect(document.querySelector(".docs-outline a.is-active")?.getAttribute("aria-current")).toBe("location"),
+      );
+      act(() => setLocale("ru"));
+      rerender(
+        <I18nProvider>
+          <DocsView slug="features/mentions" anchor={null} onOpen={vi.fn()} />
+        </I18nProvider>,
+      );
+      await waitFor(() =>
+        expect(document.querySelector(".docs-outline a.is-active")?.getAttribute("aria-current")).toBe("location"),
+      );
+    } finally {
+      setLocale("en");
+    }
+  });
 });

@@ -343,8 +343,8 @@ func (a *App) newCompletion() *completionProvider {
 			Refresh:   refresh,
 			Wait:      mentionConsoleWait,
 			// The "@foxxycode:" pages and sections are named in the terminal's
-			// language.
-			Lang: docs.LangFromEnv(os.Getenv),
+			// language, or inferred from the query when it has no translation.
+			Lang: docs.TurnLangFromEnv(os.Getenv),
 		})
 	}
 	p := newCompletionProvider(a.slashCatalog, search, a.remoteURL != "")

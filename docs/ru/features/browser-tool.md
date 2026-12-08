@@ -55,7 +55,7 @@ browser:
 | `foxxycode_browser_drag` | `from_selector`/`from_x,from_y`, `to_selector`/`to_x,to_y` | Перетаскивание событиями мыши (сортируемые списки, ползунки; нативный HTML5 dnd может не реагировать). |
 | `foxxycode_browser_upload_file` | `selector`, `path`/`paths[]` | Приложить локальные файлы к `<input type=file>`. |
 | `foxxycode_browser_wait_for` | `text?`, `gone_text?`, `selector?`, `seconds?` | Ждать состояние страницы вместо опроса. Разрешение не нужно. |
-| `foxxycode_browser_handle_dialog` | `accept`, `prompt_text?` | Подготовить ответ для следующего `alert`/`confirm`/`prompt`/`beforeunload`. Неподготовленные диалоги автоматически отклоняются и записываются, поэтому ничего не зависает. |
+| `foxxycode_browser_handle_dialog` | `accept`, `prompt_text?` | Подготовить ответ для следующего `alert`/`confirm`/`prompt`/`beforeunload`. Неподготовленные диалоги автоматически отклоняются и записываются, кроме `beforeunload`, который принимается, чтобы переход продолжился. |
 | `foxxycode_browser_tabs` | `action`, `tab?`, `url?` | Перечислить, открыть, выбрать и закрыть вкладки (включая страницы с `target=_blank`). |
 | `foxxycode_browser_resize` | `width`, `height` | Эмулировать размер viewport (390×844, 1280×800, …); `0,0` сбрасывает его. |
 | `foxxycode_browser_screenshot` |  -  | Снять текущую страницу. |
@@ -154,4 +154,4 @@ Chrome принадлежит активной сессии. Остановка 
 - Цель navigate должна быть `http`/`https` и не должна содержать userinfo с учётными данными. В отличие от SSRF-защиты `webfetch`, localhost и частные хосты **разрешены**, потому что управление локальным dev-сервером - основной сценарий. Инструмент уже требует явного включения через тег сборки и `browser.enable`.
 - Оставляйте `browser.enable: false` (или собирайте без тега `browser`) там, где агент не должен запускать браузер. По умолчанию флаг выключен, поэтому полная сборка не активирует браузер до включения.
 
-<!-- docsgen:source sha256=79877ed31e2b8449 -->
+<!-- docsgen:source sha256=8f49c519fa22bde0 -->

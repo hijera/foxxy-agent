@@ -18,6 +18,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/mention"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -1861,14 +1862,30 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// Each message's references resolve under the language that message
 		// carries, not under the answering run's, so a steer follow-up
 		// attaches the same documentation however it was picked up. The batch
-		// stays one prompt - the texts joined above - with the attachments
-		// each message brings, in its order, after it (mentions.go).
+		// stays one prompt - the texts joined above, then each distinct
+		// attachment in first-message order (mentions.go).
 		var queuedAttachments []acp.ContentBlock
+		claimed := map[string]bool{}
 		for _, q := range queued {
 			one := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: q.Text}}
-			// The first block is the message's own text; what follows it are
-			// the attachments its references resolved to.
-			queuedAttachments = append(queuedAttachments, state.ResolveQueuedMentionsInLang(q.Lang, one)[1:]...)
+			lang := turnDocumentationLang(q.Lang, one)
+			for _, block := range state.ResolveQueuedMentionsInLang(q.Lang, one)[1:] {
+				if block.Resource == nil {
+					continue
+				}
+				key := block.Resource.URI
+				if block.Resource.Mention != nil {
+					key = block.Resource.Mention.Kind + "|" + key
+					if block.Resource.Mention.Kind == mention.KindDoc {
+						key += "|" + lang
+					}
+				}
+				if claimed[key] {
+					continue
+				}
+				claimed[key] = true
+				queuedAttachments = append(queuedAttachments, block)
+			}
 		}
 		prompt = append(prompt, queuedAttachments...)
 		if droppedNote != "" {

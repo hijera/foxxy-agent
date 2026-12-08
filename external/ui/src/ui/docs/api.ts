@@ -24,6 +24,7 @@ export type DocsPage = {
   slug: string;
   title: string;
   source_title?: string;
+  lang?: string;
   summary: string;
   group: { id: string; title: string };
   anchor: string;

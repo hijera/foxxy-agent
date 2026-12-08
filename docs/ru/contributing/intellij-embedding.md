@@ -86,7 +86,7 @@ window.foxxycodeUi: {
 
 `setTheme` проходит тот же путь, что выбор темы в UI: обновляет `data-theme`, `color-scheme`, cookie, и каждый подписанный компонент React перерисовывается.
 
-`setLocale` обновляет `<html lang>`, cookie `foxxycode_ui_lang` и перерисовывает каждый компонент, использующий i18n provider (тот же путь, что смена языка в Settings | Tools | FoxxyCode в плагине).
+`setLocale` обновляет `<html lang>`, cookie `foxxycode_ui_lang` и перерисовывает каждый компонент, использующий i18n provider (тот же путь, что выбор языка в **Settings → Appearance** в SPA).
 
 ## Язык UI (`?lang=` и `setLocale`)
 

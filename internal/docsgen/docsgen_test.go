@@ -25,6 +25,15 @@ func TestSlugMatchesGitHubAnchors(t *testing.T) {
 	}
 }
 
+func TestAnchorsInMarkdownAvoidsGeneratedSuffixCollision(t *testing.T) {
+	got := anchorsInMarkdown("## Setup\n\n## Setup\n\n## Setup-1\n")
+	for _, want := range []string{"setup", "setup-1", "setup-1-1"} {
+		if !got[want] {
+			t.Errorf("missing anchor %q in %v", want, got)
+		}
+	}
+}
+
 func TestSpliceReplacesOnlyTheBlock(t *testing.T) {
 	doc := "intro\n<!-- docsgen:nav:start -->\nold\n<!-- docsgen:nav:end -->\noutro\n"
 	got, err := Splice(doc, MarkerNav, "new body")

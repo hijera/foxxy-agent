@@ -91,98 +91,30 @@ type Env struct {
 в абсолютные, используйте `tools.ResolvePath(path, env.CWD)`.
 
 Если инструменту нужно отправить клиенту состояние плана, вызовите `sendPlanUpdate(env, entries)` - закрытую вспомогательную функцию пакета в `internal/tools/todo/planupdate.go`, которая сначала проверяет `Sender` на nil.
-закрытую вспомогательную функцию пакета из `internal/tools/todo.go`, которая перед отправкой
-проверяет `Sender` на nil.
 
 ## Создание встроенного инструмента шаг за шагом
 
-### 1. Создайте конструктор инструмента
+### 1. Используйте защищённую встроенную реализацию
 
-Добавьте новый файл `.go` в `internal/tools/` (или допишите код в существующий файл, если он близок по теме).
+Для инструмента, который скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Используйте существующую реализацию `webfetch`, которая проверяет каждый URL и редирект и ограничивает размер ответа.
 
 ```go
 package tools
 
-import (
-    "context"
-    "fmt"
-    "net/http"
+import "github.com/hijera/foxxycode-agent/internal/tools/web"
 
-    "github.com/hijera/foxxycode-agent/internal/llm"
-)
-
-// fetchURLTool returns a tool that performs an HTTP GET request.
 func fetchURLTool() *Tool {
-    return &Tool{
-        Definition: llm.ToolDefinition{
-            Name:        "fetch_url",
-            Description: "Perform an HTTP GET request and return the response body as text.",
-            InputSchema: map[string]interface{}{
-                "type": "object",
-                "properties": map[string]interface{}{
-                    "url": map[string]interface{}{
-                        "type":        "string",
-                        "description": "Full URL to fetch, e.g. https://example.com/api/data",
-                    },
-                },
-                "required": []string{"url"},
-            },
-        },
-        RequiresPermission: false,
-        Execute:            executeFetchURL,
-    }
+    return web.WebFetchTool()
 }
 ```
 
-### 2. Определите структуру аргументов
+### 2. Описывайте аргументы только для новой возможности
 
-```go
-type fetchURLArgs struct {
-    URL string `json:"url"`
-}
-```
+Для новой возможности нужны собственные типизированные аргументы, декодируемые через `tooling.ParseArgs[T]`, а не нетипизированная map. Существующий `webfetch` уже принимает `url`, `timeout_seconds` и `max_chars`.
 
-### 3. Реализуйте функцию `Execute`
+### 3. Реализуйте `Execute` с ограниченным вводом-выводом
 
-```go
-func executeFetchURL(ctx context.Context, argsJSON string, _ *Env) (string, error) {
-    args, err := parseArgs[fetchURLArgs](argsJSON)
-    if err != nil {
-        return "", err
-    }
-
-    req, err := http.NewRequestWithContext(ctx, http.MethodGet, args.URL, nil)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: invalid request: %w", err)
-    }
-
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: %w", err)
-    }
-    defer resp.Body.Close()
-
-    body := make([]byte, 0, 4096)
-    buf := make([]byte, 512)
-    for {
-        n, readErr := resp.Body.Read(buf)
-        body = append(body, buf[:n]...)
-        if readErr != nil {
-            break
-        }
-    }
-
-    return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(body)), nil
-}
-```
-
-Главные правила для `Execute`:
-- возвращайте `("", error)` при настоящих ошибках (неверные аргументы, сбой ввода-вывода и т. п.);
-- возвращайте `(errorMessage, nil)`, если команда выполнилась, но с неуспешным результатом, - так
-  LLM увидит сбой и решит, что делать дальше;
-- используйте `context.Context` для отмены и тайм-аутов;
-- используйте `parseArgs[T]`, чтобы разобрать JSON-аргументы в типизированную структуру.
-
+Если вашей возможности действительно нужна функция `Execute`, декодируйте аргументы через `tooling.ParseArgs[T]`, учитывайте отмену через `context.Context` и ограничивайте и время, и число прочитанных байтов. Не повторяйте неограниченный пример ниже: доступ к приватной сети, политика редиректов и ограничения вывода относятся к общему веб-клиенту.
 ### 4. Зарегистрируйте инструмент в `NewRegistryFor()`
 
 Откройте `internal/tools/export.go` и добавьте `r.Register(...)` внутри `NewRegistryFor()` (или зарегистрируйте инструмент из вспомогательной функции вроде `internal/tools/fs/register.go`, если расширяете набор инструментов файловой системы).
@@ -431,4 +363,4 @@ r.Register(gitLogTool())
 Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
 той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
 
-<!-- docsgen:source sha256=7421a854634ba68b -->
+<!-- docsgen:source sha256=19a2d9808839e574 -->

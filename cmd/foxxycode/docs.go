@@ -30,6 +30,10 @@ func docsUsage() string {
 func docsLang(args []string) (lang string, rest []string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
 		value, isLang := "", false
 		switch {
 		case a == "--lang":

@@ -210,6 +210,37 @@ func TestQueuedFollowUpResolvesMentionsInTheMessageLanguage(t *testing.T) {
 	}
 }
 
+func TestQueuedBatchDeduplicatesAttachmentsByLanguage(t *testing.T) {
+	var manager *session.Manager
+	runs := 0
+	docAttachments := 0
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		runs++
+		if runs == 1 {
+			for i := 0; i < 2; i++ {
+				if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID, "explain @foxxycode:features/mentions#what-the-model-receives", "web", session.QueueModeSteer, nil, "ru"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return string(acp.StopReasonEndTurn), nil
+		}
+		for _, block := range prompt {
+			if block.Resource != nil && block.Resource.Mention != nil && block.Resource.Mention.Kind == mention.KindDoc {
+				docAttachments++
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{SessionID: parent.ID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start"}}}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 || docAttachments != 1 {
+		t.Fatalf("runs = %d attachments = %d, want 2 and 1", runs, docAttachments)
+	}
+}
+
 // A turn carries a language: the surface's when it names one the
 // documentation is written in, else the language the person wrote the prompt
 // in, its mentions aside. It lasts exactly the turn.

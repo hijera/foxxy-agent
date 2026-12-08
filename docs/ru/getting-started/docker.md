@@ -1,6 +1,6 @@
 # Docker
 
-Запускайте FoxxyCode как **`foxxycode serve`** внутри минимального образа **`scratch`**. Образ по умолчанию содержит встроенный веб-интерфейс (тег сборки **`ui`**), OpenAI-совместимый REST (**`http`**), планировщик (**`scheduler`**), долговременную память (**`memory`**), консоль (**`cli`**), шлюзы мессенджеров (**`gateway`**) и релей роя (**`swarm`**).
+Запускайте FoxxyCode как **`foxxycode serve`** внутри минимального образа **`scratch`**. Образ по умолчанию содержит встроенный веб-интерфейс (тег сборки **`ui`**), OpenAI-совместимый REST (**`http`**), планировщик (**`scheduler`**), долговременную память (**`memory`**), консоль (**`cli`**), инструменты браузера (**`browser`**), шлюзы мессенджеров (**`gateway`**) и релей роя (**`swarm`**).
 
 Связанные файлы:
 
@@ -155,7 +155,7 @@ docker compose -f docker-compose.dev.yml logs -f foxxycode   # expect: "telegram
 
 Примечания:
 
-- **опубликованный образ GHCR содержит тег `gateway`** (CI [`docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml) задаёт **`BUILD_TAGS=http,scheduler,ui,memory,cli,gateway,swarm`**), поэтому **`docker-compose.yml`** с **`FOXXYCODE_COMMAND=gateway`** работает на стандартном образе, и собственный **`FOXXYCODE_IMAGE`** не нужен;
+- **опубликованный образ GHCR содержит тег `gateway`** (CI [`docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml) задаёт **`BUILD_TAGS=http,scheduler,ui,memory,cli,browser,gateway,swarm`**), поэтому **`docker-compose.yml`** с **`FOXXYCODE_COMMAND=gateway`** работает на стандартном образе, и собственный **`FOXXYCODE_IMAGE`** не нужен;
 - токен бота читается из **`TELEGRAM_BOT_TOKEN`** (его пробрасывают оба файла compose) или из **`$FOXXYCODE_HOME/.env`**; не кладите его в git;
 - если ваш **`gateways.telegram.proxy`** указывает на прокси на самом хосте (например, **`socks5://127.0.0.1:7890`**), изнутри контейнера он недоступен - используйте **`host.docker.internal`** или добавьте **`network_mode: host`** в **`docker-compose.override.yml`**;
 - режим шлюза не использует входящий порт (Telegram long-polling), поэтому проброшенный **`12345`** просто остаётся незанятым.
@@ -255,6 +255,7 @@ docker compose logs -f foxxycode
 - **`scheduler`** - подсистема планировщика (**[docs/operate/scheduler.md](../operate/scheduler.md)**);
 - **`memory`** - субагент долговременной памяти и REST памяти сессии (**[external/memory/README.md](../../../external/memory/README.md)**); поведение во время работы переключается через **`memory.enable`**;
 - **`gateway`** - боты Telegram и Pachca (**[docs/surfaces/gateway.md](../surfaces/gateway.md)**), каждый под своим ключом **`enable`**;
+- **`browser`** - интерактивные инструменты браузера (**[docs/features/browser-tool.md](../features/browser-tool.md)**), выключенные до установки **`browser.enable`**. **В образе нет Chrome**, поэтому включение инструмента в контейнере завершится ошибкой запуска: создайте производный образ с Chromium и укажите **`browser.executable_path`**, или запускайте инструмент вне Docker;
 - **`cli`** - интерактивная консоль (**[docs/surfaces/console.md](../surfaces/console.md)**) для **`docker run -it ... foxxycode`**;
 - **`swarm`** - релей, который объединяет узлы (**[docs/operate/swarm.md](../operate/swarm.md)**), под **`swarm.enable`**.
 

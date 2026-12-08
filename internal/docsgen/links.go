@@ -23,7 +23,7 @@ func (p Problem) String() string { return p.File + ": " + p.Message }
 // linkRE matches markdown links and images "](target)", reference-style
 // definitions "[name]: target" and HTML "src=" or "href=" attributes. Only
 // the target is captured.
-var linkRE = regexp.MustCompile(`(?m)(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(\S+)`)
+var linkRE = regexp.MustCompile(`(?m)(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|\]\(<([^>]+)>|^\[[^\]\n]+\]:[ \t]+(\S+)`)
 
 // fencedRE strips fenced code blocks so a "](x)" inside an example is not a
 // link. A fence opens and closes at the start of a line, with backticks or
@@ -72,6 +72,9 @@ func checkLinks(files []string, read func(string) (string, error), exists func(s
 			target := m[1]
 			if target == "" {
 				target = m[2]
+			}
+			if target == "" {
+				target = m[3]
 			}
 			if strings.HasPrefix(target, "{{") || strings.HasPrefix(target, "<") {
 				continue
@@ -131,7 +134,6 @@ func anchorsInMarkdown(data string) map[string]bool {
 	if !strings.Contains(text, "\n#") && !strings.HasPrefix(text, "#") {
 		return out
 	}
-	seen := map[string]int{}
 	for _, line := range strings.Split(text, "\n") {
 		if !strings.HasPrefix(line, "#") {
 			continue
@@ -140,13 +142,12 @@ func anchorsInMarkdown(data string) map[string]bool {
 		if !strings.HasPrefix(title, " ") {
 			continue
 		}
-		slug := Slug(strings.TrimSpace(title))
-		if n := seen[slug]; n > 0 {
-			out[fmt.Sprintf("%s-%d", slug, n)] = true
-		} else {
-			out[slug] = true
+		base := Slug(strings.TrimSpace(title))
+		anchor := base
+		for n := 1; out[anchor]; n++ {
+			anchor = fmt.Sprintf("%s-%d", base, n)
 		}
-		seen[slug]++
+		out[anchor] = true
 	}
 	return out
 }

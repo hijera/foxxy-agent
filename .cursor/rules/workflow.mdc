@@ -64,7 +64,9 @@ When adding or changing behavior (including words like feature, add, implement, 
       English text, a schema description its entry in **`docs/ru/config-descriptions.yaml`**. Link targets
       are copied from the English page and **`make docs`** makes them right for the translation's folder.
       **`make docs-check`** fails on a missing translation, different headings, a stamp behind its English
-      page and Russian typography the rules forbid; the pre-commit hook only warns about a stale stamp.
+      page and Russian typography the rules forbid; it validates heading structure and anchor conflicts,
+      while translators must preserve section order so shared anchors cannot open the wrong section.
+      The pre-commit hook only warns about a stale stamp.
       The conventions, the glossary and the writing rules for both languages are the paired
       **documentation translation rule** (**`.cursor/rules/docs-translation.mdc`**,
       **`.claude/rules/docs-translation.md`**).

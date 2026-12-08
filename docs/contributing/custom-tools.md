@@ -101,93 +101,27 @@ package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `S
 
 ## Step-by-Step: Creating a Built-in Tool
 
-### 1. Create the tool constructor
+### 1. Reuse the guarded built-in implementation
 
-Add a new `.go` file in `internal/tools/` (or add to an existing file if thematically related).
+For a tool that fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Reuse the existing `webfetch` implementation, which validates every URL and redirect and caps the response.
 
 ```go
 package tools
 
-import (
-    "context"
-    "fmt"
-    "net/http"
+import "github.com/hijera/foxxycode-agent/internal/tools/web"
 
-    "github.com/hijera/foxxycode-agent/internal/llm"
-)
-
-// fetchURLTool returns a tool that performs an HTTP GET request.
 func fetchURLTool() *Tool {
-    return &Tool{
-        Definition: llm.ToolDefinition{
-            Name:        "fetch_url",
-            Description: "Perform an HTTP GET request and return the response body as text.",
-            InputSchema: map[string]interface{}{
-                "type": "object",
-                "properties": map[string]interface{}{
-                    "url": map[string]interface{}{
-                        "type":        "string",
-                        "description": "Full URL to fetch, e.g. https://example.com/api/data",
-                    },
-                },
-                "required": []string{"url"},
-            },
-        },
-        RequiresPermission: false,
-        Execute:            executeFetchURL,
-    }
+    return web.WebFetchTool()
 }
 ```
 
-### 2. Define the arguments struct
+### 2. Define arguments only for a new capability
 
-```go
-type fetchURLArgs struct {
-    URL string `json:"url"`
-}
-```
+A new capability needs its own typed arguments, decoded with `tooling.ParseArgs[T]`, rather than an untyped map. The existing `webfetch` tool already takes `url`, `timeout_seconds` and `max_chars`.
 
-### 3. Implement the `Execute` function
+### 3. Implement `Execute` with bounded I/O
 
-```go
-func executeFetchURL(ctx context.Context, argsJSON string, _ *Env) (string, error) {
-    args, err := parseArgs[fetchURLArgs](argsJSON)
-    if err != nil {
-        return "", err
-    }
-
-    req, err := http.NewRequestWithContext(ctx, http.MethodGet, args.URL, nil)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: invalid request: %w", err)
-    }
-
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: %w", err)
-    }
-    defer resp.Body.Close()
-
-    body := make([]byte, 0, 4096)
-    buf := make([]byte, 512)
-    for {
-        n, readErr := resp.Body.Read(buf)
-        body = append(body, buf[:n]...)
-        if readErr != nil {
-            break
-        }
-    }
-
-    return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(body)), nil
-}
-```
-
-Key rules for `Execute`:
-- Return `("", error)` for real errors (wrong args, IO failure, etc.)
-- Return `(errorMessage, nil)` when the command runs but produces a non-success result — this
-  lets the LLM see the failure and decide what to do next
-- Use `context.Context` for cancellation and timeouts
-- Use `parseArgs[T]` to unmarshal JSON arguments into a typed struct
-
+When your capability does need an `Execute` function, decode with `tooling.ParseArgs[T]`, honor `context.Context` cancellation and bound both the time and the bytes read. Do not reproduce the unrestricted example below it: private-network access, redirect policy and output limits belong in the shared web client.
 ### 4. Register the tool in `NewRegistryFor()`
 
 Open `internal/tools/export.go` and add `r.Register(...)` inside `NewRegistryFor()` (or register from a helper such as `internal/tools/fs/register.go` if you are extending the filesystem bundle).

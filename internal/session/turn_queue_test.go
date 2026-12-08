@@ -23,6 +23,25 @@ func TestEnqueueRefusesWithoutATurn(t *testing.T) {
 	}
 }
 
+func TestEnqueueNormalizesDocumentationLanguage(t *testing.T) {
+	st := &State{ID: "sess_queue_lang"}
+	st.OpenMessageQueue()
+	msg, err := st.enqueueMessage("next", QueueModeAfterTurn, nil, "ru-RU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Lang != "ru" {
+		t.Fatalf("lang = %q, want ru", msg.Lang)
+	}
+	msg, err = st.enqueueMessage("next", QueueModeAfterTurn, nil, "de_DE.UTF-8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Lang != "" {
+		t.Fatalf("unsupported lang = %q, want empty for prompt inference", msg.Lang)
+	}
+}
+
 func TestEnqueueTrimsAndRefusesEmpty(t *testing.T) {
 	st := &State{ID: "sess_queue_empty"}
 	st.OpenMessageQueue()

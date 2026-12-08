@@ -7962,8 +7962,10 @@ export function App() {
   }, []);
 
   /** Opens the reader over whatever is on screen, remembering it for the close. */
+  const docsCommandSeqRef = useRef(0);
   const openDocsAt = useCallback(
     (slug: string | null, anchor: string | null) => {
+      docsCommandSeqRef.current++;
       if (parseAppHash().branch !== "docs") {
         docsReturnHashRef.current = window.location.hash;
       }
@@ -7986,6 +7988,9 @@ export function App() {
     query: string;
     nonce: number;
   } | null>(null);
+  useEffect(() => {
+    docsCommandSeqRef.current++;
+  }, [locale]);
 
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
@@ -8000,7 +8005,9 @@ export function App() {
         openDocsFromNav();
         return;
       }
+      const seq = ++docsCommandSeqRef.current;
       void fetchDocsPage(arg, locale).then((res) => {
+        if (seq !== docsCommandSeqRef.current) return;
         if (res.ok && docsCommandOpensPage(arg, res.data.title, res.data.source_title)) {
           setDocsSearchSeed(null);
           openDocsAt(res.data.slug, res.data.anchor || null);

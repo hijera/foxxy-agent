@@ -73,6 +73,8 @@ _foxxycode() {
                 COMPREPLY=($(compgen -W "en ru" -- "${cur}"))
             elif [[ "${cur}" == --lang=* ]]; then
                 COMPREPLY=($(compgen -P "--lang=" -W "en ru" -- "${cur#--lang=}"))
+            elif [ "${prev}" = "--limit" ]; then
+                COMPREPLY=()
             elif [ -z "${verb}" ]; then
                 COMPREPLY=($(compgen -W "list search show --lang" -- "${cur}"))
             elif [ "${verb}" = show ] && [ "${npos}" -eq 0 ]; then

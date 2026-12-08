@@ -2,8 +2,8 @@
 
 Эта страница - описательное руководство. Полный список ключей дают два сопутствующих документа:
 
-- **[config-reference.md](../reference/config.md)** - таблицы по каждому полю с типом, значением по умолчанию, запасной переменной окружения, обязательностью и примерами;
-- **[config.schema.json](../../../internal/config/config.schema.json)** - JSON Schema (draft-07) для автодополнения и проверки в редакторе. Она опубликована по адресу **https://hijera.github.io/foxxy-agent/config.schema.json**, чтобы редактор находил её без клона репозитория, и встроена в бинарник, чтобы `foxxycode -t` проверял файл по тому же документу (см. [Проверка файла из командной строки](#проверка-файла-из-командной-строки)). Любой редактор с языковым сервером YAML (расширение YAML для VS Code, Zed, Neovim, Helix) проверяет ключи и значения прямо при вводе, если в файле есть такая строка заголовка.
+- **[Справочник config.yaml](../reference/config.md)** - таблицы по каждому полю с типом, значением по умолчанию, запасной переменной окружения, обязательностью и примерами;
+- **[config.schema.json](../../config.schema.json)** - JSON Schema (draft-07) для автодополнения и проверки в редакторе. Она опубликована по адресу **https://hijera.github.io/foxxy-agent/config.schema.json**, чтобы редактор находил её без клона репозитория, и встроена в бинарник, чтобы `foxxycode -t` проверял файл по тому же документу (см. [Проверка файла из командной строки](#проверка-файла-из-командной-строки)). Любой редактор с языковым сервером YAML (расширение YAML для VS Code, Zed, Neovim, Helix) проверяет ключи и значения прямо при вводе, если в файле есть такая строка заголовка.
 
 ```yaml
 # yaml-language-server: $schema=https://hijera.github.io/foxxy-agent/config.schema.json
@@ -14,6 +14,10 @@
 ```json
 "yaml.schemas": { "https://hijera.github.io/foxxy-agent/config.schema.json": ["**/.foxxycode/config.yaml"] }
 ```
+
+Схема синхронизируется со структурами Go тестом `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`), поэтому CI падает, если поле добавлено или переименовано без обновления схемы.
+
+URL отдаёт GitHub Pages директорию `docs/` репозитория из ветки `main`, поэтому файл выше и есть опубликованная схема - второй копии поддерживать не нужно. Это также значит, что слияние в `main` публикует её сразу, а схема задаёт `"additionalProperties": false`: переименованный или удалённый ключ делает уже существующие конфиги недействительными в момент публикации. Такое изменение должно выходить вместе с релизом, который понимает новый ключ, или после него, но не раньше.
 
 Тест `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`) следит, чтобы схема совпадала со структурами конфигурации на Go; CI падает, если поле конфигурации добавили или переименовали, не обновив схему. GitHub Pages публикует папку `docs/` из ветки `main` этого репозитория. Опубликованная схема берётся из этого файла, отдельной копии на другом сайте нет.
 
@@ -37,7 +41,7 @@
 
 ## Проверка файла из командной строки
 
-Каждая команда, которая загружает `config.yaml`, принимает и `-t` (длинная форма `--test-config`), то есть `foxxycode -t` без подкоманды, `foxxycode cli -t`, `foxxycode acp -t` и `foxxycode serve -t`. Флаг проверяет тот файл, который загрузила бы эта команда (`--config PATH` и `--home DIR` выбирают его точно так же, как при запуске, а перед проверкой загружается `~/.foxxycode/.env` и раскрываются ссылки `${VAR}`), и завершается, ничего не запустив. Он ничего не записывает. Восстановление из `config.yaml.bak`, которое обычная загрузка выполняет для сломанного файла (см. выше), не запускается, поэтому отчёт относится именно к файлу на диске. Флаг работает в любой сборке, включая минимальную без тега `cli`.
+Каждая команда, которая загружает `config.yaml`, принимает и `-t` (длинная форма `--test-config`), то есть `foxxycode -t` без подкоманды, `foxxycode cli -t`, `foxxycode acp -t`, `foxxycode http -t` (сервер, запускаемый плагинами редактора) и `foxxycode serve -t`. Флаг проверяет тот файл, который загрузила бы эта команда (`--config PATH` и `--home DIR` выбирают его точно так же, как при запуске, а перед проверкой загружается `~/.foxxycode/.env` и раскрываются ссылки `${VAR}`), и завершается, ничего не запустив. Он ничего не записывает. Восстановление из `config.yaml.bak`, которое обычная загрузка выполняет для сломанного файла (см. выше), не запускается, поэтому отчёт относится именно к файлу на диске. Флаг работает в любой сборке, включая минимальную без тега `cli`.
 
 Проверка идёт в два этапа. Сначала документ проверяется по описанной выше JSON Schema, встроенной в бинарник, - той же, которой пользуются редакторы. Именно этот этап ловит ошибки, которые загрузчик молча принимает. `config.yaml` декодируется нестрого, поэтому неизвестный ключ или ключ с опечаткой (`enbaled` вместо `enable`) игнорируется, а не отвергается, а значение неверной формы, значение вне перечисления или диапазона, отсутствующий обязательный ключ или повторяющийся ключ проявляются позже как странное поведение. Затем к разобранному документу применяются собственные правила загрузчика, которые ловят, например, модель с несуществующим провайдером, вывод `file` без `logger.file` или `agent.model`, которого нет в `models`. Каждая проблема выводится в виде `file:line:column: what is wrong`, под ней с отступом идёт строка `fix:` с указанием, как её исправить, а если в схеме есть описание поля, то и строка `doc:` с этим описанием.
 
@@ -61,9 +65,11 @@ config test failed
 
 То, что оставляет в файле редактор, в конфигурацию не входит. В файле, записанном в Windows, строки заканчиваются возвратом каретки и переводом строки, а перед первой строкой может стоять метка порядка байтов. При чтении и то и другое отбрасывается, поэтому заголовок `# yaml-language-server:` после метки всё равно находится, сообщение о проблеме указывает ту строку, которую показывает редактор, а сохранение возвращает файлу его собственные окончания строк. Файл, сохранённый как UTF-16 ("Unicode" в Блокноте; именно такой файл создаёт перенаправление `>` в Windows PowerShell 5.1), тоже декодируется при чтении. Проверка называет это в предупреждении, потому что сохранение с экрана настроек запишет файл обратно в UTF-8.
 
+Каждый выключатель называется `enable` (`httpserver.enable`, `memory.enable`, `gateways.telegram.enable`, `compaction.enable` и так далее), как в [foxxy-agent](https://github.com/hijera/foxxy-agent), поэтому конфигурация для любого из агентов читается и другим. До версии 0.3.x FoxxyCode называл ключ `enabled`, и такой файл продолжает работать: загрузчик принимает `enabled` как `enable` в каждом разделе с выключателем, а `config_get` отвечает по пути `enable` в любом случае. Проверка называет старый ключ в предупреждении, потому что схема помечает его устаревшим и редакторы предлагают только `enable`; если заданы оба, побеждает `enable`, а строка `enabled` не действует. Загрузка ничего не перезаписывает: следующая запись - сохранение из настроек, `config_commit`, `foxxycode serve set-password` - пишет ключ как `enable`, сохраняя стоящий над ним комментарий. Ключ `enabled`, который не является выключателем, например метка роя, сохраняет своё имя.
+
 ## Пробный запуск - проверка того, на что указывает файл
 
-`--dry-run` проверяет внешние ресурсы, которые описывает файл, после той же проверки, что выполняет `--test-config`. Его принимает каждая команда, которая принимает `-t`, то есть `foxxycode --dry-run`, `foxxycode cli --dry-run`, `foxxycode acp --dry-run` и `foxxycode serve --dry-run`, а `--config` и `--home` выбирают файл так же, как при запуске. Сначала выполняется статическая проверка, и на файле с ошибками всё останавливается - проверка того, что называет сломанный файл, только похоронила бы первую ошибку под её последствиями. Если файл чистый, конфигурация загружается без побочных эффектов (`config.yaml.bak` не записывается и не восстанавливается) и проверяется по пунктам:
+`--dry-run` проверяет внешние ресурсы, которые описывает файл, после той же проверки, что выполняет `--test-config`. Его принимает каждая команда, которая принимает `-t`, то есть `foxxycode --dry-run`, `foxxycode cli --dry-run`, `foxxycode acp --dry-run`, `foxxycode http --dry-run` и `foxxycode serve --dry-run`, а `--config` и `--home` выбирают файл так же, как при запуске. Сначала выполняется статическая проверка, и на файле с ошибками всё останавливается - проверка того, что называет сломанный файл, только похоронила бы первую ошибку под её последствиями. Если файл чистый, конфигурация загружается без побочных эффектов (`config.yaml.bak` не записывается и не восстанавливается) и проверяется по пунктам:
 
 - **память** - если `memory.additional_prompt` длиннее `memory.additional_prompt_max_chars`, у этого ключа выводится предупреждение, потому что субагент памяти читает обрезанный текст;
 - **пути** - отсутствие `sessions.dir`, `logger.file`, `memory.dir` и папки заданий планировщика допустимо, если их можно создать (процесс создаёт их при запуске), и считается ошибкой, если на их месте лежит обычный файл; `prompts.dir` должен существовать, а отсутствие в нём шаблона даёт предупреждение; отсутствующие записи `skills.dirs`, `subagents.dirs` и `hooks.files`, которые вы написали сами, дают предупреждения, а отсутствующие пути по умолчанию проходят молча; существующий файл хуков должен разбираться; запись `instructions.files` даёт предупреждение, если её файл не существует, не читается, оказывается папкой или пуст, кроме относительной записи или записи с `${CWD}`, файла которой нет в рабочей папке, где запущена проверка, - такая запись пропускается (файл может быть в другой рабочей папке); `swarm.tls` должен загружаться, а каждый `dial.ca_file` должен содержать сертификат;
@@ -136,7 +142,7 @@ dry run failed
 
 ## Полная схема конфигурации
 
-Имя агента, заголовок и версия сборки здесь не настраиваются. Они зашиты в бинарник и сообщаются во время ACP `initialize` (`internal/acp` и `internal/version`).
+Agent name, title, and build version are not configurable here. They are fixed in the binary and reported during ACP `initialize` (`internal/acp` and `internal/version`).
 
 ```yaml
 # LLM backends (Go: []config.ProviderConfig, internal/config/providers.go)
@@ -171,17 +177,24 @@ providers:
     api_base: "https://api.deepseek.com/v1"
     api_key: "${DEEPSEEK_API_KEY}"
 
+  # Use Sign In with ChatGPT in the bundled UI. Tokens are stored under
+  # $FOXXYCODE_HOME/providers/codex/, not in config.yaml.
+  - name: "codex"
+    type: "codex"
 
-
-
+  # `foxxycode providers login devin` signs in through the browser, or
+  # --devin-cli reuses the Devin CLI login. The token is stored under
+  # $FOXXYCODE_HOME/providers/devin/ rather than in config.yaml.
+  - name: "devin"
+    type: "devin"
 
 # Logical models (Go: []config.ModelEntry, internal/config/models.go).
 # Each model value is "provider_name/api_model_id". The first path segment must match providers[].name.
 # The same string is the ACP model selector and agent.model default.
 models:
-  - model: "openai/gpt-5.6-terra"
+  - model: "openai/gpt-4o"
     max_tokens: 8192
-    reasoning_default: medium     # reasoning models take a level, not a temperature
+    temperature: 0.2
     multimodal: true              # accepts images/files; UI shows file attachment button
 
   - model: "anthropic/claude-3-5-sonnet-20241022"
@@ -207,7 +220,7 @@ models:
     max_tokens: 8192
 
   - model: "devin/claude-sonnet-5"
-    reasoning_levels: [low, medium, high, xhigh, max]  # each level is a variant of the family
+    reasoning_levels: [low, medium, high, xhigh, max]
     reasoning_default: medium
 
 # ReAct loop settings (Go: config.Agent, internal/config/agent.go)
@@ -215,31 +228,44 @@ agent:
   model: "openai/gpt-5.6-terra"  # optional default LLM until the client overrides per session;
                                # unset, interactive surfaces pick a model per session, while
                                # foxxycode -p / foxxycode acp / API calls without a model report "no model configured"
-  max_turns: 165               # ReAct iterations per prompt, recoveries included; 0 explicitly disables the limit
-  llm_retry_max: 10            # shared per-step budget: transport retries + no-answer recoveries
-                               # (default 3; 0 disables these retries, not separately configured continuations)
+  # queue_mode: steer          # what Enter does with a message written while a turn runs:
+                               # steer joins the running turn at its next step, after_turn
+                               # starts a prompt of its own after the answer. Unset (the
+                               # default), the browser and the console ask on the first such
+                               # message; Tab sends the other way for one submission.
+  max_turns: 165               # ReAct iterations per prompt, unanswered retries and continuations excluded; 0 explicitly disables the limit
+  llm_retry_max: 10             # shared per-step budget: transport retries + no-answer recoveries
+                               # (default 10; 0 disables these retries, not separately configured continuations)
   llm_retry_base_ms: 1000      # initial backoff between LLM retries; a server-provided
                                # pause (Retry-After-Ms / Retry-After headers, "Limit resets
                                # at" / "retry in Ns" body phrases) overrides the backoff,
                                # capped at 60s
   llm_min_interval_ms: 0       # min gap between consecutive LLM calls, retries included; e.g. 12000 on strict free tiers
-  llm_first_token_timeout_ms: 90000  # cancel a silent streamed LLM call after this long (0 disables the guard)
-  llm_stream_idle_timeout_ms: 300000 # cut a streamed answer that sends nothing for this long after its first bytes,
-                                     # keeping the text already delivered (0 disables the guard; blocking models are never guarded)
-  wait_for_limit_reset: false        # wait for a hit usage limit to lift and re-issue the call (off: the turn ends with the error)
-  wait_for_limit_reset_max_ms: 14400000  # total wait per turn (4 h), the retry wrapper's sleeps on a limit included; under 60 s it also bounds ordinary 429 retries; 0 never waits
+  llm_first_token_timeout_ms: 90000  # cancel a silent streamed LLM call after this long (0 disables the guard);
+                                     # a reasoning model given a large tool result can need most of it
+  llm_stream_idle_timeout_ms: 300000 # cut a stream that has already delivered something but stopped sending
+                               # data (0 disables); keep-alive comments do not count, and the old name
+                               # llm_stall_timeout_ms is still read. The partial answer is kept
+  llm_continue: true           # ...and the model asked to carry on from it (off: the turn ends at the cut)
+  llm_continue_max: 3          # continuations per turn before it ends with a notice (0 = end at the first cut)
+  llm_continue_stall_delays_ms: [0]  # pause before each continuation after a stall; the last entry repeats
+  llm_continue_error_delays_ms: [5000, 20000]  # ...and after a 5xx or a stream that dropped mid-answer
+  llm_continue_retry_after_max_ms: 120000      # a longer Retry-After is honoured up to this (0 ignores it)
+  llm_stall_retry: true        # wait and re-issue a call that failed without producing output
+                               # (silence, unexpected EOF, Client.Timeout, 5xx); a refused 4xx is not retried
+  llm_stall_retry_delays_ms: [60000, 180000, 300000]  # pause before each retry; the last entry
+                               # repeats, so this is 1min, 3min, then every 5min
+  llm_stall_retry_max_wait_ms: 3600000  # total time spent waiting between retries before giving up (0 = unbounded)
   loop_guard: true             # stop a response that repeats itself, and a tool called over and over with identical args
   loop_tool_repeat_limit: 2    # identical calls in successive ReAct responses before the guard steps in (0 disables)
   loop_stream_repeat_cycles: 5 # identical output cycles in one stream before it is cut (0 disables)
-  loop_nudge_max: 1            # nudges before the guard stops the turn with a notice
+  loop_tool_cycle_repeats: 3   # repeats of the same sequence of calls before intervening (0 disables)
+  loop_nudge_max: 1            # nudges before the guard acts on a loop
+  loop_stuck_action: quarantine # then: block the looping calls and finish the turn, or "stop" it
 
 # System prompt templates
 prompts:
   # Empty dir = use embedded defaults. Otherwise a directory containing the files named below.
-  #
-  # Whatever you put here, FoxxyCode prepends its identity line ("You are FoxxyCode, ...") unless the
-  # template already opens with it — gateways attribute traffic by the start of the system
-  # prompt. Source: internal/prompts/identity.go, rationale: docs/contributing/react-agent.md (Agent identity).
   #
   # Go text/template data. Fields in internal/prompts/loader.go. YAML shape is config.Prompts in internal/config/prompts.go.
   #   {{.CWD}}      - session working directory
@@ -261,7 +287,31 @@ prompts:
   dir: ""
   agent_prompt: "agent.md"     # optional; default agent.md
   plan_prompt: "plan.md"       # optional; default plan.md
-  ask_prompt: "ask.md"         # optional; default ask.md
+  # Ask and Debug have no configurable filename: they always read ask.md and debug.md.
+  # Per-provider prompts: when enabled (default), each mode can pick a prompt
+  # tuned to the active model, resolved most-specific first:
+  #   <mode>.<model-slug>.md  per-model. The configured model-list slug resolves first
+  #                           (openai/gpt-4o -> openai-gpt-4o), then the provider-neutral
+  #                           API-model slug (local/gpt-oss-20b -> gpt-oss-20b)
+  #   <mode>.<family>.md      per-family (anthropic, openai, gemini, gpt-oss, qwen,
+  #                           gemma, kimi, deepseek, neuraldeep); family defaults are built in.
+  #                           Kimi and Moonshot model IDs select the kimi family through
+  #                           both NeuralDeep and OpenAI-compatible providers.
+  #                           DeepSeek model IDs select the deepseek family first,
+  #                           through NeuralDeep and OpenAI-compatible providers.
+  #                           If a DeepSeek template or section is absent, the
+  #                           loader tries the next family in the chain (the
+  #                           serving provider's own: neuraldeep, openai, or
+  #                           anthropic; for distill IDs such as
+  #                           deepseek-r1-distill-qwen-*, the distilled base
+  #                           family) before using the shared default.
+  #                           Prompt selection does not imply reasoning support:
+  #                           Kimi-K2-Instruct (including -0905) and moonshot-v1
+  #                           use Kimi guidance without auto-detected reasoning levels
+  #   <mode>.md               shared fallback
+  # Place custom variants in dir. Set enable: false to always use the shared prompt.
+  per_provider:
+    enable: true
 
 # Session bundle storage (Go: config.Sessions, internal/config/sessions.go)
 sessions:
@@ -285,12 +335,11 @@ compaction:
                            # model is the last resort whether or not it is listed
 
 # Optional long-term memory subagent (Go: config.MemoryConfig, internal/config/memory.go; logic in external/memory).
-# Linked with the memory build tag; enable at runtime with memory.enable. Every user turn then starts a memory
-# subagent in the background task pool (docs/features/memory.md).
+# Implementation is always linked; enable at runtime with memory.enable.
 memory:
   enable: false
-  # Exact id from models[]. The memory subagent runs on it; the main assistant model is unaffected.
-  # Example: "rpa/qwen3.6-35b-a3b". Empty means the session's model.
+  # Exact id from models[]. Used only for recall and persist tool-calling passes, not for the main assistant model.
+  # Example: "rpa/gpt-oss:120b". Empty means fall back to agent.model / session override.
   model: ""
   dir: "" # long-term memory root; empty = $FOXXYCODE_HOME/memory. Supports ${FOXXYCODE_HOME} and ~ when set.
   wait_seconds: 20      # how long a turn waits for the report before its first model call; 0 never waits
@@ -319,7 +368,8 @@ skills:
 
 # Rules (Go: config.Rules, internal/config/rules.go)
 # One project folder is read under the session CWD: the first of .foxxycode/rules,
-# the shared .agents/rules, .cursor/rules, .claude/rules and .codex/rules that
+# the legacy .foxxyrules / .foxyrules, the shared .agents/rules, .cursor/rules,
+# .claude/rules and .codex/rules that
 # holds a rule file, so another agent's mirror of the same rules is not loaded
 # twice. Your own ~/.foxxycode/rules joins it in every workspace. The AGENTS.md and
 # DESIGN.md documents - yours in ~/.foxxycode, the workspace's, and the nested ones
@@ -347,7 +397,9 @@ tools:
   # the web composer chip); the override lives in memory, a restart comes back to this value.
   permission_mode: ask
 
-
+  # How long a permission prompt may wait for the operator before the tool
+  # call is cancelled instead (seconds; 0 by default = wait forever).
+  # permission_timeout_seconds: 0
 
   # TCP dial timeout for SSH connections in seconds (default: 30).
   # ssh_connect_timeout: 30
@@ -391,13 +443,6 @@ tools:
 # Logging (Go: config.Logger, internal/config/logger.go)
 logger:
   level: "info"           # debug | info | warn | error
-  # Raise or lower one subsystem on its own. A component is the dotted name a
-  # record carries in its "component" field (gateway, gateway.telegram,
-  # session, agent, scheduler); a parent name covers what is nested under it
-  # and the longest match wins. Omitted = every record follows level above.
-  levels:
-    - component: "gateway.telegram"
-      level: "debug"
   # Where records go: any combination of stdout, stderr, file. Omitted or empty = stderr only.
   outputs: []
   # Path for the file sink; required when outputs includes file.
@@ -409,33 +454,19 @@ logger:
     max_files: 0          # rotated backups to keep when max_size_mb > 0
 ```
 
-Флаги ACP, если они заданы, переопределяют те же настройки - это **`--log-level`**, **`--log-output`** (stdout, stderr, file, both), **`--log-file`** и **`--log-format`**. Пустые значения флагов оставляют значения из YAML (или встроенные). **`--log-level`** принимает и спецификацию по компонентам в виде списка через запятую (**`--log-level "info,gateway.telegram=debug"`**); голый уровень не трогает настроенные записи **`levels`**, а спецификация с компонентами заменяет их.
-
-
-
-```yaml
-# Diagnostics master switch (Go: config.Debug, internal/config/debug.go)
-debug:
-  # Off by default and free when off. When true: forces the process logger to
-  # debug level (overriding logger.level), captures raw LLM HTTP request and
-  # response bodies, traces every LLM connection (proxy route, dial, TLS,
-  # silences, how each request ended), and writes <session>/debug_trace.jsonl.
-  enable: false
-  # Gates only the raw body capture. Omit to follow `enable`. Set to false to
-  # keep debug logs and both traces while suppressing bodies, which carry the whole
-  # conversation including the contents of every file the agent read.
-  # capture_llm: false
-```
-
-
-
-
-
-
-
-Если в старом двухпольном формате под **`logger`** задан **`file`**, но нет **`outputs`**, загрузчик разворачивает это в **`stderr`** плюс **`file`**, чтобы запись в файл заработала.
+ACP flags override the same knobs when set: **`--log-level`**, **`--log-output`** (stdout, stderr, file, both), **`--log-file`**, **`--log-format`**. Empty flag values keep the YAML (or built-in) defaults.
 
 ## Диагностика
+
+```yaml
+debug:
+  enable: true        # opt-in turn inspection; off by default
+  capture_llm: false  # raw LLM request/response bodies, full conversation included
+```
+
+Флаг `--debug` включает слой диагностики для процесса и только включает его: флаг по умолчанию false не может молча отключить уже включённую конфигурацией диагностику. Изменение через **`PUT /foxxycode/config`** применяется без перезапуска: переключатель чтения сырого LLM-трафика и атомарный флаг захвата разделяются, поэтому старый процесс продолжает работу с новыми настройками.
+
+Старый **`logger.file`** без **`logger.outputs`** расширяется до **`stderr` + `file`**, поэтому файловый лог сохраняется автоматически.
 
 `debug.enable: true` включает подробные журналы и трассировку запросов к LLM. Хронология записывается в `debug_trace.jsonl` в папке сессии, доступна по `GET /foxxycode/sessions/{id}/debug` и передаётся через SSE как `event: debug`. Чтобы сохранить трассировку без тел запросов и ответов, задайте `debug.capture_llm: false`.
 
@@ -492,6 +523,8 @@ httpserver:
 В хеше, записанном в этот файл вручную, каждый `$` нужно удвоить (`$$argon2id$$v=19$$...`), потому что `$NAME` при загрузке файла раскрывается как ссылка на окружение. Команда делает это за вас; `foxxycode -t` сообщает о проблеме, если находит хеш, который больше не разбирается. Ссылка `${VAR}` в `user` или `password_hash` работает так же, как любое другое значение здесь, и после сохранения с экрана настроек остаётся ссылкой; чтобы учётные данные вообще не попадали в документ, используйте вместо этого `FOXXYCODE_HTTP_USER` / `FOXXYCODE_HTTP_PASSWORD`.
 
 Учётную запись можно задать и только через окружение (`FOXXYCODE_HTTP_USER` и `FOXXYCODE_HTTP_PASSWORD`, см. раздел про `.env` ниже) - это путь для контейнера или systemd-юнита. Форма предназначена для браузеров; `foxxycode --remote`, `foxxycode acp --remote`, релей роя и любые скрипты по-прежнему предъявляют bearer-токен. Подробное описание поведения - на страницах [HTTP API](../reference/http-api.md#вход-в-веб-интерфейс-необязательно) и [Удалённый режим](../operate/remote.md#форма-входа).
+
+В `foxxycode http` - команде, которую плагины IntelliJ и VS Code и `foxxycode desktop` запускают на `127.0.0.1`, - прямой loopback-клиент (и peer, и `Host` запроса loopback, а заголовки `Forwarded` / `X-Forwarded-*` / `X-Real-IP` не указывают на прокси) считается вошедшим, пока bearer-токен не настроен. Поэтому панели редакторов и окно desktop не встречают форму, а `GET /foxxycode/auth/me` отвечает `login_required: false`. Клиент из сети всё равно входит, а `foxxycode serve` такого исключения не делает. Маршруты IDE (`/foxxycode/ide/*`) следуют тому же правилу loopback на каждом сервере: без учётных данных они отвечают только прямому loopback-клиенту.
 
 ### Доверие MCP проекта
 

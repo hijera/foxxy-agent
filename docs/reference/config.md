@@ -766,7 +766,7 @@ These control config discovery itself, not individual fields (see [Configuration
 | `FOXXYCODE_HOME` | `--home` | Agent state directory (default `~/.foxxycode`). |
 | `FOXXYCODE_CWD` | `--cwd` | Default session working directory. |
 | `FOXXYCODE_CONFIG` | `--config` | Explicit path to `config.yaml`. |
-| `FOXXYCODE_SWARM_TOKEN` | `--auth-token` (swarm) | Client credential for `foxxycode serve` (see [`swarm`](#swarm)). |
-| `FOXXYCODE_SWARM_PAIRING_TOKEN` | `--pairing-token` | Registration credential for `foxxycode serve` (see [`swarm`](#swarm)). |
+| `FOXXYCODE_SWARM_TOKEN` | `--swarm-auth-token` | Client credential for `foxxycode serve` (see [`swarm`](#swarm)). |
+| `FOXXYCODE_SWARM_PAIRING_TOKEN` | `--swarm-pairing-token` | Registration credential for `foxxycode serve` (see [`swarm`](#swarm)). |
 | `NAME_API_KEY` | - | Per-provider API key fallback (see [`providers`](#providers)). |
 | `TELEGRAM_BOT_TOKEN` | - | Telegram bot token fallback (see [`gateways.telegram`](#gatewaystelegram)). |

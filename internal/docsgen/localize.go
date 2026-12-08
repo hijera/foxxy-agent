@@ -80,19 +80,26 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		if err != nil {
 			unescaped = p
 		}
-		// What the link means on the English page decides: a page of the
-		// documentation is its translation, anything else the same file. A
-		// link that names nothing from the English folder is taken as already
-		// written for the translation's.
+		// A non-Markdown destination that exists relative to the translation
+		// wins, so adding a namesake near the English page cannot retarget it.
+		// Markdown links keep the English interpretation: their destination is
+		// the translation when one exists, anything else the same file.
+		here := path.Clean(path.Join(path.Dir(rel), unescaped))
+		there := path.Clean(path.Join(path.Dir(source), unescaped))
+		hereExists := !strings.HasPrefix(here, "../") && exists(here)
+		thereExists := !strings.HasPrefix(there, "../") && exists(there)
 		var file string
-		if there := path.Clean(path.Join(path.Dir(source), unescaped)); !strings.HasPrefix(there, "../") && exists(there) {
+		switch {
+		case hereExists && (!thereExists || !strings.HasSuffix(there, ".md")):
+			file = here
+		case thereExists:
 			file = there
 			if tr := translationOf(rel, there); tr != "" && exists(tr) {
 				file = tr
 			}
-		} else if here := path.Clean(path.Join(path.Dir(rel), unescaped)); !strings.HasPrefix(here, "../") && exists(here) {
+		case hereExists:
 			file = here
-		} else {
+		default:
 			return t // CheckLinks reports it
 		}
 		p = (&url.URL{Path: relativePath(path.Dir(rel), file)}).EscapedPath()
@@ -116,9 +123,10 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 }
 
 var (
-	targetInlineRE = regexp.MustCompile(`\]\(([^)\s]+)`)
-	targetAttrRE   = regexp.MustCompile(`(?:src|href)="([^"]+)`)
-	targetRefDefRE = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
+	targetInlineAngleRE = regexp.MustCompile(`\]\(<([^>]+)>`)
+	targetInlineRE      = regexp.MustCompile(`\]\(([^)\s]+)`)
+	targetAttrRE        = regexp.MustCompile(`(?:src|href)="([^"]+)`)
+	targetRefDefRE      = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
 )
 
 // replaceTargets rewrites every link target of a line outside its code
@@ -136,7 +144,7 @@ func replaceTargets(line string, fn func(string) string) string {
 	}
 	type edit struct{ start, end int }
 	var edits []edit
-	for _, re := range []*regexp.Regexp{targetInlineRE, targetAttrRE, targetRefDefRE} {
+	for _, re := range []*regexp.Regexp{targetInlineAngleRE, targetInlineRE, targetAttrRE, targetRefDefRE} {
 		for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
 			if !inCode(m[0]) {
 				edits = append(edits, edit{m[2], m[3]})

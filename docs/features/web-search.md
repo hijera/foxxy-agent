@@ -33,7 +33,7 @@ Every engine carries one of four outcomes.
 `blocked` - the engine answered something that is not a result page: a non-2xx status, a challenge, a layout the parser no longer recognises, or a batch of rows unrelated to the query. `reason` says which;
 `error` - the engine could not be reached at all.
 
-When **every** engine is blocked the call fails rather than returning an empty list, and the error names each engine and its reason. That is the difference the whole design turns on: a failure of the search is reported as a failure of the search, not as a fact about the world.
+When **no engine reports `ok` or `empty`**, including a mix of `blocked` and `error`, the call fails rather than returning an empty list, and the error names each engine and its reason. That is the difference the whole design turns on: a failure of the search is reported as a failure of the search, not as a fact about the world.
 
 `cached: true` marks an answer reused from a recent identical search rather than asked again.
 

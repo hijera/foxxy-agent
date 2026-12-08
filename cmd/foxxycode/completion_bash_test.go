@@ -55,3 +55,9 @@ func TestBashCompletionOfDocsReadsLangWithAnEqualsSign(t *testing.T) {
 		}
 	}
 }
+
+func TestBashCompletionDoesNotOfferFlagsAsLimitValue(t *testing.T) {
+	if got := completeBash(t, "foxxycode", "docs", "search", "--limit", ""); len(got) != 0 {
+		t.Fatalf("completing --limit value: %q, want no suggestions", got)
+	}
+}

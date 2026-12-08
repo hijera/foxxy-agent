@@ -242,10 +242,14 @@ func parseScheme(text string, at int) (Token, bool) {
 	page := scheme == SchemeFoxxyCode
 	k := refStart
 	for k < len(text) {
-		c := text[k]
-		if c == '_' || c == '-' || c == '.' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(page && (c == '/' || c == '#')) {
-			k++
+		r, size := utf8.DecodeRuneInString(text[k:])
+		if r == '_' || r == '-' || r == '.' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(page && (r == '/' || r == '#' || unicode.IsLetter(r) || unicode.IsNumber(r))) {
+			k += size
+			continue
+		}
+		if page && r == '%' && k+2 < len(text) && isHexDigit(text[k+1]) && isHexDigit(text[k+2]) {
+			k += 3
 			continue
 		}
 		break
@@ -259,6 +263,10 @@ func parseScheme(text string, at int) (Token, bool) {
 		return Token{}, false
 	}
 	return Token{Start: at, End: refStart + len(ref), Scheme: scheme, Ref: ref}, true
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
 // isPathRune reports whether r continues a path run. prev is the rune before

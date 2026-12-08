@@ -100,12 +100,15 @@ git push -u origin my-change
 
 ### B. Ручной тег (быстрее всего получить релиз прямо сейчас)
 
-Коммит уже должен быть в `origin/main` (гейт "tag must be on main"):
+Коммит уже должен быть в `origin/main` (гейт "tag must be on main"). Получите теги с удалённого репозитория и выберите неиспользованную версию вместо повторного использования существующего тега:
 
 ```bash
 git push origin main            # если ещё не запушен
-git tag 0.3.1                  # следующая версия
-git push origin 0.3.1
+git fetch origin --tags
+git tag --list 'X.Y.Z'          # посмотрите существующие версии и выберите следующую неиспользованную
+version=X.Y.Z                  # замените на эту неиспользованную версию
+git tag "$version"
+git push origin "$version"
 ```
 Запустятся `Release binaries` + `Docker build and push` по `push: tags`. Сайт и
 `updatePlugins.xml` на Pages сами не обновятся: после сборок запустите
@@ -130,10 +133,13 @@ GitHub Release (`hijera/foxxy-agent/releases`) с ассетами:
 | Ассет | Что это |
 |---|---|
 | `foxxycode_<ver>_linux_amd64.tar.gz` / `_linux_arm64.tar.gz` | CLI Linux |
+| `foxxycode_<ver>_android_amd64.tar.gz` / `_android_arm64.tar.gz` | CLI Android (Termux) |
 | `foxxycode_<ver>_darwin_amd64.tar.gz` / `_darwin_arm64.tar.gz` | CLI macOS |
 | `foxxycode_<ver>_windows_amd64.zip` | CLI Windows |
+| `foxxycode_<ver>_linux_amd64.deb` / `_linux_arm64.deb` и соответствующие `.rpm` | Пакеты Linux |
 | `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop-приложение (WebView2)** |
-| `SHA256SUMS` | контрольные суммы всех архивов |
+| `foxxycode.rb` | Сгенерированный Homebrew cask |
+| `SHA256SUMS` | Контрольные суммы архивов CLI и desktop и пакетов Linux, но не ассетов плагинов редакторов |
 | `*.vsix` | расширение VS Code (universal) |
 | `*.zip` (IntelliJ) | плагин JetBrains |
 | `updatePlugins.xml` | документ репозитория плагинов (см. раздел 5) |
@@ -233,4 +239,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=cbc8792aab971fdf -->
+<!-- docsgen:source sha256=1e141c74aa08faa1 -->

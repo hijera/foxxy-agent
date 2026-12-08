@@ -5,7 +5,7 @@
 FoxxyCode устроен как **харнес плюс исполняющий движок**. Этот документ описывает движок:
 
 - **цикл ReAct** в `internal/agent`, который превращает промпты и инструменты в ходы с потоковой передачей;
-- поведение **агента для программирования** по умолчанию - реестр инструментов, режимы `agent`, `plan` и `ask`, проверки разрешений.
+- поведение **агента для программирования** по умолчанию - реестр инструментов, режимы `agent`, `plan`, `docs`, `ask` и `debug`, проверки разрешений.
 
 Тот же харнес может работать с более узким набором инструментов или с другими клиентами (автоматизация, а не только IDE).
 
@@ -24,7 +24,7 @@ ReAct (Reasoning + Acting) - агентная парадигма, в котор�
 
 ### Структура системного промпта
 
-
+Встроенные шаблоны собираются из манифестов и фрагментов Go **`text/template`** в **`internal/prompts/sections/<mode>/`** для **agent**, **plan**, **docs**, **ask** и **debug**. Варианты фрагментов разрешаются по slug настроенной ссылки на модель, нейтральному к провайдеру slug API-модели и семейству. Настроенный **`prompts.dir`** сохраняет прежние переопределения целых файлов (**`agent.md`**, **`plan.md`**, **`docs.md`** и **`ask.md`**, а также варианты через точку).
 
 После рендеринга порядок примерно повторяет markdown-файлы.
 
@@ -51,6 +51,8 @@ Working directory: {{.CWD}}
 <shell>...</shell>
 </environment_context>
 ```
+
+Блок окружения добавляется вне настраиваемого шаблона, поэтому собственный промпт не может случайно опустить сведения об ОС и оболочке. Метаданные проекта редактора добавляются так же: читаемые файлы из **`.idea`** и **`.vscode`** рабочей папки становятся блоками **`<intellij_idea_project_context>`** и **`<vscode_project_context>`** (**`internal/idehost/project_context.go`**, через API сессии), ограниченными по размеру каждого файла и в сумме и оформленными как данные, а не инструкции. Снимки редактора и терминала форматирует **`internal/idehost`**; агент только добавляет его аннотации контекста.
 
 ### Системный промпт заморожен на весь ход
 
@@ -144,6 +146,8 @@ read/grep (**`internal/agent/result_eviction.go`**) пишет заглушки 
 проекцию метаться между двумя формами. См.
 [compaction.md](../features/compaction.md).
 
+Форк держит ещё несколько вещей вне замороженного сообщения. Состояние редактора (**`<foxxycode_ide_context>`**, **`<foxxycode_terminal_context>`**) добавляется к **сообщению пользователя** хода и сохраняется вместе с ним, поэтому история только пополняется, а префикс не меняется. **Перезагрузка конфигурации** (**`config_commit`** / **`config_rollback`**) отрисовывает системное сообщение заново, потому что его секции инструментов, скилов и языка ответа описывали только что заменённую конфигурацию. **Запрос без инструментов** для принудительного ответа получает одноразовый системный промпт только для этого запроса. А **`collapseLoopDuplicates`** защиты от зацикливания намеренно не задерживается **`start_percent`**: история переписывается один раз на шаге карантина цикла, а со следующего шага проекция снова стабильна.
+
 ### Как прочитать попадание в кэш
 
 Провайдеры сообщают закэшированную долю запроса как
@@ -171,14 +175,14 @@ export FOXXYCODE_LOG_LEVEL=debug   # or logger.levels: {agent: debug}
 
 Где она применяется:
 
-- **`buildSystemPrompt`** (`internal/agent/system_prompt.go`), последний шаг перед разбивкой контекста; покрывает режимы "Агент", "План" и "Чат", собственный шаблон пользователя из **`prompts.dir`** и запасной вариант рендеринга;
-- **`buildCompactionRequest`** (`internal/agent/compact.go`), потому что суммаризатор - отдельный запрос со своим системным промптом;
-- вспомогательные HTTP-промпты, то есть генерация названия чата (`external/httpserver/foxxycode_foxxycode.go`) и улучшение промпта (`external/httpserver/enhance_prompt.go`); шаблон субагента памяти (`external/memory/prompts/memory_agent.md`) рендерит `buildSystemPromptParts` через `PromptTemplate` его дочерней сессии, поэтому он сам по себе начинается со строки представления.
+- **`buildSystemPrompt`** (`internal/agent/system_prompt.go`), вокруг директивы языка и отрисованного шаблона; покрывает все режимы, собственный шаблон пользователя из **`prompts.dir`** и запасной вариант рендеринга;
+- сжатие контекста (`internal/agent/compact.go`), потому что суммаризатор - отдельный запрос со своим системным промптом;
+- вспомогательные промпты: заголовки сессий (`internal/agent/title.go`), описания заголовков чатов (`external/httpserver/foxxycode_foxxycode.go`), улучшение промпта (`external/httpserver/enhance_prompt.go`) и субагент памяти (`external/memory/agent.go`).
 
 Тесты закрепляют два свойства (`internal/prompts/identity_test.go`, `internal/agent/identity_prompt_test.go`):
 
 1. маркер попадает в **первые 220 символов**, потому что именно этот префикс проверяет шлюз, и длинный **`{{.CWD}}`** не должен его вытеснить;
-2. строка встречается **ровно один раз**. Встроенные шаблоны уже начинаются с **`You are FoxxyCode, …`**, поэтому **`WithIdentity`** находит маркер и возвращает их нетронутыми, не добавляя сверху вторую строку представления.
+2. строка встречается **ровно один раз**. В этом форке встроенные шаблоны намеренно остаются общими, а каждый промпт начинается с директивы **`## Response language`**, достаточно длинной, чтобы собственное начало шаблона вышло за окно в 220 символов. Поэтому **`WithIdentity`** оборачивает директиву вместе с шаблоном и добавляет единственную строку представления. Брендирование самих шаблонов напечатало бы её дважды.
 
 Собственному шаблону из **`prompts.dir`** **не** нужно называть FoxxyCode, строка добавляется в его начало автоматически.
 
@@ -202,9 +206,9 @@ export FOXXYCODE_LOG_LEVEL=debug   # or logger.levels: {agent: debug}
 messages: [
   { role: "system",    content: <system_prompt> },
   { role: "user",      content: <user_prompt> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read_file", args: {...} }] },
+  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read", args: {...} }] },
   { role: "tool",      tool_call_id: "call_1", content: <file_contents> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write_file", args: {...} }] },
+  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write", args: {...} }] },
   { role: "tool",      tool_call_id: "call_2", content: "OK" },
   { role: "assistant", content: <final_answer> }
 ]
@@ -235,8 +239,9 @@ messages: [
      d. Send session/update(tool_call_update, status=completed|failed, content=result)
      e. Append tool result to conversation history
 
-5. REFRESH_SYSTEM
-   - Next loop iteration repeats from step 2 after rewriting messages[0] with a fresh **`Render`** (same session state, potentially new Plan rows)
+5. SEND_BOUNDARY
+   - Next loop iteration repeats from step 2 with the same frozen messages[0]
+   - Refresh only the trailing <turn_context> at the provider send boundary
 
 6. CHECK_COMPLETION
    - If no tool calls in last response -> DONE (stopReason: end_turn)
@@ -269,69 +274,6 @@ messages: [
      - **`stop`**: -> DONE (stopReason: agent_refused) with a notice.
    - A degenerate output stream always ends the turn, in either mode: there is
      nothing to quarantine when the output itself is the problem.
-
-7. FINAL_RESPONSE
-   - Send session/prompt response with stopReason
-```
-
-### Вызов инструментов через Function Calling API
-
-Современные LLM поддерживают нативный вызов функций и инструментов. Агент использует его вместо
-текстового ReAct-промптинга:
-
-1. Инструменты описываются объектами JSON Schema и передаются в API LLM;
-2. LLM возвращает структурированные запросы на вызов инструментов (а не сырой текст);
-3. Агент выполняет запрошенные инструменты;
-4. Результаты добавляются в диалог как сообщения с ролью `tool`;
-5. LLM продолжает рассуждать с результатами инструментов в контексте.
-
-Такой подход надёжнее разбора текста, и его поддерживают все крупные провайдеры
-(OpenAI, Anthropic, Ollama с совместимыми моделями).
-
-### Структура сообщений диалога
-
-```
-messages: [
-  { role: "system",    content: <system_prompt> },
-  { role: "user",      content: <user_prompt> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_1", name: "read_file", args: {...} }] },
-  { role: "tool",      tool_call_id: "call_1", content: <file_contents> },
-  { role: "assistant", content: "", tool_calls: [{ id: "call_2", name: "write_file", args: {...} }] },
-  { role: "tool",      tool_call_id: "call_2", content: "OK" },
-  { role: "assistant", content: <final_answer> }
-]
-```
-
-### Шаги цикла
-
-```
-1. BUILD_MESSAGES
-   - Load applicable skills and project rules for current context (separate prompt sections)
-   - Build system prompt (template + TemplateData incl. TodoList snapshot)
-   - For the last user message, detect `/name` invocations: prepend each matched skill's body to the message content before the LLM call. This augmentation is ephemeral — not persisted to session history, not shown in the chat transcript.
-   - Prepend system to session history (user turn already persisted on Run entry)
-
-2. LLM_CALL
-   - Send messages + tool definitions to LLM provider
-   - Receive response: may contain text + tool_calls
-
-3. STREAM_RESPONSE
-   - For each text chunk: send session/update(agent_message_chunk)
-   - For each tool_call: send session/update(tool_call, status=pending)
-
-4. EXECUTE_TOOLS (if any tool calls)
-   - For each tool_call sequentially inside one assistant message:
-     a. Send session/update(tool_call_update, status=in_progress)
-     b. If requires permission: session/request_permission -> wait for response
-     c. Execute tool (built-in or MCP)
-     d. Send session/update(tool_call_update, status=completed|failed, content=result)
-     e. Append tool result to conversation history
-
-
-
-
-
-
 
 7. FINAL_RESPONSE
    - Send session/prompt response with stopReason
@@ -378,9 +320,9 @@ messages: [
 
 Характерные встроенные инструменты (исключая инструменты с namespace MCP):
 
-- `read_file`, `write_file`, `write_text_file`, `list_dir`, `search_files`;
+- `read`, `write`, `edit`, `glob`, `grep`, `print_tree`;
 - `websearch`, `webfetch`, `http_request`;
-- `run_command`, `apply_diff`;
+- `run_command`, `apply_patch`, инструменты `background_*`;
 - изменения файловой системы: **`mkdir`**, **`rm`**, **`rmdir`**, **`touch`**, **`mv`** (для подмножества могут требоваться пути разрешений);
 - чеклист сессии: **`foxxycode_todo_plan_read`**, **`foxxycode_todo_plan_replace`**, **`foxxycode_todo_plan_archive`**, **`foxxycode_todo_item_add`**, **`foxxycode_todo_item_remove`**, **`foxxycode_todo_item_update`**, **`foxxycode_todo_item_move`**;
 - все инструменты MCP-серверов (имена **`serverName__toolName`**).
@@ -392,11 +334,12 @@ messages: [
 
 Характерные встроенные инструменты, предоставляемые LLM (allowlist реестра):
 
-- `read_file`, `list_dir`, `search_files`;
-- `websearch`, `webfetch`;
-- `run_command`.
+- `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`;
+- `run_command`, `background_list`, `background_output`, `background_wait`, `background_stop`;
+- `question`, `config_get`, `config_changes`, `load_skill`, `spawn_agent`, `compact_context`, `session_describe`;
+- `plan_write`, `plan_list`, `plan_read`, `plan_exit` (последний отсутствует при `tools.plan_no_self_run`), а также read-only инструменты инспекции `svn_*`.
 
-Плюс инструменты MCP (**`serverName__toolName`**). Когда пора выпускать реализацию, промпты инструктируют переключить клиент в режим **`agent`**.
+Плюс инструменты MCP (**`serverName__toolName`**). Дочерний субагент родителя в режиме Plan остаётся в Plan. Когда пора выпускать реализацию, **`plan_exit`** переключает сессию в режим **`agent`**; при `tools.plan_no_self_run` это делает пользователь из карточки плана.
 
 
 ### Режим Docs
@@ -405,55 +348,62 @@ messages: [
 
 Характерные инструменты (allowlist реестра):
 
-- `read`, `glob`, `grep`;
-- `websearch`, `webfetch`;
-- `question`;
-- `docs_write`, `docs_edit`.
+- `read`, `keep_result`, `glob`, `grep`;
+- `websearch`, `webfetch`, `question`;
+- `docs_write`, `docs_edit`, `foxxycode_docs_search`, `foxxycode_docs_read`;
+- `session_describe`, `switch_model`.
 
 Режим Docs не предоставляет **`run_command`** или инструменты MCP, потому что эти поверхности не могут гарантировать выполнение только для чтения. Для изменений кода или конфигурации промпты предлагают переключиться в режим **`agent`**.
 
+### Режим Debug
+
+Режим Debug имеет тот же неограниченный реестр и инструменты MCP, что Agent; его дисциплина задаётся промптом: перечислить вероятные первопричины, проверить их журналом или узким тестом, подтвердить диагноз через **`question`** и только затем внести минимальное исправление. Он может порождать субагентов.
+
 ### Режим "Чат"
 
-Встроенный **`ask.md`** описывает ассистента только для чтения, который отвечает по репозиторию и вебу и ничего не меняет. Разрешённый список реестра (**`internal/agent.ToolSetForMode("ask")`**) - это **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`foxxycode_docs_search`** и **`foxxycode_docs_read`**; в нём нет ни оболочки, ни инструментов плана, задач или конфигурации, ни **`spawn_agent`**, а инструменты **MCP** никогда не добавляются. В отличие от режима "План", разрешённый список проверяется и при выполнении, поэтому вызов, повторённый из истории, отклоняется с уведомлением о режиме только для чтения. Упоминание плана или метаданные **`runPlanSlug`** в режиме "Чат" никогда не запускают выполнение плана, а субагент памяти только читает из памяти. Дочерний субагент никогда не работает в режиме "Чат", если только ход его родителя уже не шёл в этом режиме, а из него порождать субагентов нельзя.
+Встроенный **`ask.md`** описывает ассистента только для чтения, который отвечает по репозиторию и вебу и ничего не меняет. Разрешённый список реестра (**`internal/agent.ToolSetForMode("ask")`**) - это **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`session_describe`**, **`switch_model`**, **`foxxycode_docs_search`** и **`foxxycode_docs_read`**; в нём нет ни оболочки, ни инструментов плана, задач или конфигурации, ни **`spawn_agent`**, а инструменты **MCP** никогда не добавляются. В отличие от режима "План", разрешённый список проверяется и при выполнении, поэтому вызов, повторённый из истории, отклоняется с уведомлением о режиме только для чтения. Упоминание плана или метаданные **`runPlanSlug`** в режиме "Чат" никогда не запускают выполнение плана, а субагент памяти только читает из памяти. Ходы Ask и Docs никогда не порождают субагентов; ходы Agent, Plan и Debug могут (**`docs/features/subagents.md`**).
 
 ## Спецификация встроенных инструментов
 
-### `read_file`
+Примеры ниже используют текущие зарегистрированные имена и формы аргументов.
+
+### `read`
 ```json
 {
-  "name": "read_file",
-  "description": "Read the contents of a file",
+  "name": "read",
   "parameters": {
-    "path": { "type": "string", "description": "Absolute or relative (to cwd) path" },
-    "start_line": { "type": "integer", "description": "First line to read (1-based, optional)" },
-    "end_line": { "type": "integer", "description": "Last line to read (1-based, optional)" }
+    "path": { "type": "string", "description": "File or directory path" },
+    "offset": { "type": "integer", "description": "1-based first line for a file" },
+    "limit": { "type": "integer", "description": "Maximum file lines from offset" },
+    "recursive": { "type": "boolean", "description": "Recurse for a directory" },
+    "show_hidden": { "type": "boolean", "description": "Include dotfiles for a directory" },
+    "keep": { "type": "boolean", "description": "Pin this result against eviction" }
   },
   "required": ["path"]
 }
 ```
 
-### `write_file`
+### `write`
 ```json
 {
-  "name": "write_file",
-  "description": "Write or create a file with the given content",
+  "name": "write",
   "parameters": {
-    "path": { "type": "string", "description": "Absolute or relative (to cwd) path" },
-    "content": { "type": "string", "description": "Full file content to write" }
+    "path": { "type": "string", "description": "File path" },
+    "content": { "type": "string", "description": "Full file content" }
   },
   "required": ["path", "content"]
 }
 ```
 
-### `list_dir`
+### `glob`
 ```json
 {
-  "name": "list_dir",
-  "description": "List files and directories at the given path",
+  "name": "glob",
   "parameters": {
-    "path": { "type": "string", "description": "Directory path (default: cwd)" },
-    "recursive": { "type": "boolean", "description": "Include subdirectories" }
-  }
+    "pattern": { "type": "string", "description": "Glob such as **/*.go" },
+    "path": { "type": "string", "description": "Directory to search (default: cwd)" }
+  },
+  "required": ["pattern"]
 }
 ```
 
@@ -461,13 +411,13 @@ messages: [
 ```json
 {
   "name": "grep",
-  "description": "Search file contents recursively (system ripgrep with a built-in fallback)",
   "parameters": {
     "pattern": { "type": "string", "description": "Regex or literal search pattern" },
-    "path": { "type": "string", "description": "Directory to search in (default: cwd)" },
-    "glob": { "type": "string", "description": "File glob filter (e.g. '**/*.go')" },
+    "path": { "type": "string", "description": "File or directory to search" },
+    "glob": { "type": "string", "description": "File glob filter" },
     "case_sensitive": { "type": "boolean", "default": false },
-    "max_results": { "type": "integer", "default": 100 }
+    "max_results": { "type": "integer", "default": 100 },
+    "keep": { "type": "boolean", "description": "Pin these results against eviction" }
   },
   "required": ["pattern"]
 }
@@ -477,25 +427,28 @@ messages: [
 ```json
 {
   "name": "run_command",
-  "description": "Execute a shell command in the working directory",
   "parameters": {
     "command": { "type": "string", "description": "Shell command to execute" },
-    "timeout_seconds": { "type": "integer", "default": 30 }
+    "cwd": { "type": "string", "description": "Optional per-command working directory" },
+    "permission_rationale": { "type": "string", "description": "Optional permission-dialog explanation" },
+    "timeout_seconds": { "type": "integer", "description": "Foreground default 30; on expiry the running command is adopted by the background pool, not killed" },
+    "background": { "type": "boolean", "description": "Start as a background task and return its id" },
+    "notify_on_finish": { "type": "boolean", "description": "Wake the session with the outcome (default true where supported)" },
+    "expected_seconds": { "type": "integer", "description": "Progress-ticker estimate only; not a timeout" }
   },
   "required": ["command"]
 }
 ```
 
-### `apply_diff`
+### `apply_patch`
 ```json
 {
-  "name": "apply_diff",
-  "description": "Apply a unified diff to a file",
+  "name": "apply_patch",
   "parameters": {
     "path": { "type": "string", "description": "File to patch" },
-    "diff": { "type": "string", "description": "Unified diff content" }
+    "patch": { "type": "string", "description": "Validated unified diff or Codex/V4A patch" }
   },
-  "required": ["path", "diff"]
+  "required": ["path", "patch"]
 }
 ```
 
@@ -525,7 +478,8 @@ messages: [
 ## Обработка ошибок в цикле ReAct
 
 - Ошибка API LLM - попытки берутся из общего бюджета шага `agent.llm_retry_max` (по умолчанию 10, явный 0 отключает); повторы транспорта, повторная отправка после тайм-аута первого токена и восстановление после пустого ответа делят один пул; бюджет сбрасывается, когда инструменты продвигают работу, и не ограничивает все вызовы LLM за весь ход;
-- Поток LLM завис (после первых байтов ничего не приходит в течение `llm_stream_idle_timeout_ms`) - частичный ответ сохраняется, ход завершается ошибкой с указанием зависания; повтор в пределах оставшегося общего бюджета выполняется, только если ничего не было доставлено;
+- Поток LLM завис или оборвался после показанного текста - частичный ответ сохраняется; при включённом `agent.llm_continue` модель продолжает его в пределах отдельного бюджета `agent.llm_continue_max` с паузами `llm_continue_stall_delays_ms` или `llm_continue_error_delays_ms`. Повтор идентичного запроса в пределах общего бюджета выполняется, только если ничего не было доставлено; при выключенном продолжении ход завершается с причиной обрыва;
+- Приоритетная команда пережила `timeout_seconds` - она не убивается: `bgtask.Pool.Adopt` переводит её в фоновый пул, а инструмент успешно возвращает id задачи и весь вывод на этот момент, поэтому повторный запуск создал бы вторую копию;
 - Ошибка выполнения инструмента - ошибка возвращается как наблюдение, следующий шаг решает LLM;
 - Отказ в разрешении - возвращается наблюдение "permission denied";
 - Тайм-аут инструмента - после настроенного тайм-аута возвращается наблюдение "timeout";
@@ -546,4 +500,4 @@ messages: [
 
 Кадр события, оборванный внутри JSON, проходит тот же путь усечения и продолжения, что поток, оборванный между событиями. Недекодируемый кадр, который не является усечением, окончателен. Ни один случай не разрешает выполнение незавершённых вызовов инструментов или повторное проигрывание уже отправленного текста.
 
-<!-- docsgen:source sha256=fedaf01a94d6e0b2 -->
+<!-- docsgen:source sha256=a23e60cfcdc8e951 -->

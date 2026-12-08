@@ -32,7 +32,7 @@ make sec-report        # every scanner, gate off — findings never fail, errors
 
 - `trivy.json`, `semgrep.json` - полные находки всех уровней серьёзности;
 - `govulncheck.json` - JSON-поток govulncheck, то есть каждая запись об уязвимости с трассой, которая к ней ведёт (`govulncheck -tags <tags> ./...` выводит то же текстом);
-- `trivy.sarif`, `semgrep.sarif` - для GitHub code scanning; SARIF trivy не включает секреты, потому что code scanning сохраняет найденный текст;
+- `trivy.sarif`, `semgrep.sarif` - для GitHub code scanning; SARIF trivy не включает секреты, потому что code scanning сохраняет найденный текст; SARIF semgrep содержит совпавший код и загружается только из доверенных событий;
 - `summary.md` - число находок по уровням серьёзности, его и показывает сводка задания CI;
 - `.cache/` - кэши сканеров, чтобы повторные запуски были быстрыми.
 

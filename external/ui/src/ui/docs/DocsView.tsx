@@ -61,9 +61,15 @@ export function DocsView(props: {
   const { slug, anchor, onOpen } = props;
   const [contents, setContents] = useState<DocsContents | null>(null);
   const [page, setPage] = useState<DocsPage | null>(null);
-  const [error, setError] = useState("");
+  const [contentsError, setContentsError] = useState("");
+  const [pageError, setPageError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<DocsHit[] | null>(null);
+  const [hitsState, setHitsState] = useState<{
+    query: string;
+    locale: string;
+    hits: DocsHit[];
+  } | null>(null);
   const [hitIndex, setHitIndex] = useState(0);
   // The results hang under the search box while it is in use.
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -82,6 +88,7 @@ export function DocsView(props: {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const contentsFetchedFor = useRef<string | null>(null);
 
   // /docs <words> arrives as a search already typed, its results open under it.
   const seedQuery = props.searchSeed?.query;
@@ -101,14 +108,16 @@ export function DocsView(props: {
     void fetchDocsContents(locale, ac.signal)
       .then((res) => {
         if (res.ok) {
+          contentsFetchedFor.current = locale;
           setContents(res.data);
+          setContentsError("");
         } else {
-          setError(res.message);
+          setContentsError(res.message);
         }
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [locale]);
+  }, [locale, reloadKey]);
 
   // No page named: the reader opens on the first page of the contents.
   useEffect(() => {
@@ -134,14 +143,15 @@ export function DocsView(props: {
       return undefined;
     }
     const ac = new AbortController();
-    void fetchDocsPage(slug, locale, ac.signal)
+    const ref = anchor ? `${slug}#${anchor}` : slug;
+    void fetchDocsPage(ref, locale, ac.signal)
       .then((res) => {
         if (res.ok) {
-          pageFetchedFor.current = { slug, locale };
+          pageFetchedFor.current = { slug, locale: res.data.lang || locale };
           setPage(res.data);
-          setError("");
+          setPageError("");
         } else {
-          setError(res.message);
+          setPageError(res.message);
           const held = pageFetchedFor.current;
           if (!held || held.slug !== slug || held.locale !== locale) {
             pageFetchedFor.current = null;
@@ -152,7 +162,7 @@ export function DocsView(props: {
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [slug, locale]);
+  }, [slug, anchor, locale, reloadKey]);
 
   // Opening another page folds the contents and "On this page" shut; a
   // re-read of the same page in another language leaves the reader's folds
@@ -175,20 +185,26 @@ export function DocsView(props: {
     addHeadingLinks(root, page.slug, (heading) =>
       t("docs.anchor.label", { heading }),
     );
-    const last = scrolledRef.current;
-    if (last && last.slug === slug && last.anchor === anchor) {
+    const canonicalAnchor = page.anchor || anchor;
+    if (anchor && page.anchor && page.anchor !== anchor) {
+      scrolledRef.current = { slug, anchor: page.anchor };
+      onOpen(slug, page.anchor, { replace: true });
       return;
     }
-    scrolledRef.current = { slug, anchor };
-    const target = anchor
-      ? root.querySelector(`[id="${CSS.escape(anchor)}"]`)
+    const last = scrolledRef.current;
+    if (last && last.slug === slug && last.anchor === canonicalAnchor) {
+      return;
+    }
+    scrolledRef.current = { slug, anchor: canonicalAnchor };
+    const target = canonicalAnchor
+      ? root.querySelector(`[id="${CSS.escape(canonicalAnchor)}"]`)
       : null;
     if (target instanceof HTMLElement) {
       target.scrollIntoView?.({ block: "start" });
     } else {
       root.closest(".docs-body")?.scrollTo?.({ top: 0 });
     }
-  }, [page, slug, anchor, t]);
+  }, [page, slug, anchor, onOpen, t]);
 
   // The header is laid on the columns of the page, but only the body scrolls:
   // a classic scrollbar takes its width out of the body alone. The body gives
@@ -217,6 +233,11 @@ export function DocsView(props: {
     if (layout) ro.observe(layout);
     return () => ro.disconnect();
   }, []);
+
+  const hits =
+    hitsState?.query === query.trim() && hitsState.locale === locale
+      ? hitsState.hits
+      : null;
 
   // The selected hit stays in view as Up and Down move it.
   useEffect(() => {
@@ -252,6 +273,7 @@ export function DocsView(props: {
       }
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    update();
     return () => {
       scroller.removeEventListener("scroll", onScroll);
       if (frame) {
@@ -286,14 +308,14 @@ export function DocsView(props: {
   useEffect(() => {
     const q = query.trim();
     if (!q) {
-      setHits(null);
+      setHitsState(null);
       return undefined;
     }
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
       void searchDocs(q, locale, ac.signal)
         .then((res) => {
-          setHits(res.ok ? res.data : []);
+          setHitsState({ query: q, locale, hits: res.ok ? res.data : [] });
           setHitIndex(0);
         })
         .catch(() => {});
@@ -377,7 +399,8 @@ export function DocsView(props: {
 
   // The page being read stays on screen, dimmed, until the next one arrives.
   const shown = page;
-  const loading = !!slug && (!page || page.slug !== slug);
+  const error = pageError || contentsError;
+  const loading = !!slug && !pageError && (!page || page.slug !== slug);
   const activeSection = reading ?? anchor;
   const outline = shown ? outlineHeadings(shown.headings) : [];
 
@@ -392,7 +415,7 @@ export function DocsView(props: {
         <div className="docs-title-block">
           <h1 className="docs-title">{t("docs.title")}</h1>
           <p className="docs-subtitle">
-            {contents
+            {contentsFetchedFor.current === locale && contents
               ? t("docs.subtitle", { version: contents.version })
               : t("docs.loading")}
           </p>
@@ -530,7 +553,10 @@ export function DocsView(props: {
       <div className="docs-body" ref={bodyRef}>
         {error ? (
           <p className="docs-error" data-testid="docs-error">
-            {t("docs.error", { message: error })}
+            {t("docs.error", { message: error })}{" "}
+            <button type="button" data-testid="docs-retry" onClick={() => setReloadKey((v) => v + 1)}>
+              {t("docs.retry")}
+            </button>
           </p>
         ) : null}
 
@@ -550,7 +576,7 @@ export function DocsView(props: {
               aria-label={t("docs.toc.label")}
               data-testid="docs-toc"
             >
-              {contents?.groups.map((g) => (
+              {contentsFetchedFor.current === locale && contents?.groups.map((g) => (
                 <div key={g.id} className="docs-toc-group">
                   <div className="docs-toc-group-title">{g.title}</div>
                   <ul>
