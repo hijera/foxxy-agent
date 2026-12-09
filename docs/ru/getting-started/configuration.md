@@ -15,7 +15,7 @@
 "yaml.schemas": { "https://hijera.github.io/foxxy-agent/config.schema.json": ["**/.foxxycode/config.yaml"] }
 ```
 
-Схема синхронизируется со структурами Go тестом `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`), поэтому CI падает, если поле добавлено или переименовано без обновления схемы. URL отдаёт GitHub Pages директорию `docs/` репозитория из ветки `main`. Это значит, что слияние в `main` публикует схему сразу, а схема задаёт `"additionalProperties": false`: переименованный или удалённый ключ делает уже существующие конфиги недействительными в момент публикации. Такое изменение должно выходить вместе с релизом, который понимает новый ключ, или после него, но не раньше.
+Схема синхронизируется со структурами Go тестом `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`), поэтому CI падает, если поле добавлено или переименовано без обновления схемы. URL отдаёт GitHub Pages директорию `docs/` репозитория из ветки `main`. После слияния в `main` схему публикует workflow **Website** (также его можно запустить вручную), а схема задаёт `"additionalProperties": false`: переименованный или удалённый ключ делает уже существующие конфиги недействительными в момент публикации. Такое изменение должно выходить вместе с релизом, который понимает новый ключ, или после него, но не раньше.
 
 ## Расположение файла конфигурации и пути
 
@@ -283,8 +283,9 @@ prompts:
   dir: ""
   agent_prompt: "agent.md"     # optional; default agent.md
   plan_prompt: "plan.md"       # optional; default plan.md
+  docs_prompt: "docs.md"       # optional; default docs.md
   ask_prompt: "ask.md"         # optional; default ask.md
-  # Debug has no configurable filename: it always reads debug.md.
+  # Debug has no configurable key: base debug.md, with debug.<variant>.md tried first.
   # Per-provider prompts: when enabled (default), each mode can pick a prompt
   # tuned to the active model, resolved most-specific first:
   #   <mode>.<model-slug>.md  per-model. The configured model-list slug resolves first
@@ -441,8 +442,10 @@ tools:
 logger:
   level: "info"           # debug | info | warn | error
   # levels:                 # optional component-specific overrides of level
-  #   gateway.telegram: debug
-  #   http: warn
+  #   - component: "gateway.telegram"
+  #     level: "debug"
+  #   - component: "scheduler"
+  #     level: "warn"
   # Where records go: any combination of stdout, stderr, file. Omitted or empty = stderr only.
   outputs: []
   # Path for the file sink; required when outputs includes file.
@@ -459,21 +462,20 @@ logger:
 ## Диагностика
 
 ```yaml
-# Главный переключатель диагностики (Go: config.Debug, internal/config/debug.go)
+# Diagnostics master switch (Go: config.Debug, internal/config/debug.go)
 debug:
-  # По умолчанию выключена и ничего не стоит в выключенном состоянии. При true:
-  # переводит журнал процесса на уровень debug (переопределяя logger.level),
-  # захватывает сырые тела HTTP-запросов и ответов LLM, трассирует каждое
-  # соединение с LLM (маршрут прокси, dial, TLS, паузы, завершение запроса)
-  # и записывает <session>/debug_trace.jsonl.
+  # Off by default and free when off. When true: forces the process logger to
+  # debug level (overriding logger.level), captures raw LLM HTTP request and
+  # response bodies, traces every LLM connection (proxy route, dial, TLS,
+  # silences, how each request ended), and writes <session>/debug_trace.jsonl.
   enable: false
-  # Управляет только захватом сырых тел. Если не задан, следует за enable.
-  # Значение false сохраняет журналы debug и обе трассировки, но не тела,
-  # содержащие весь диалог, включая содержимое каждого прочитанного агентом файла.
+  # Gates only the raw body capture. Omit to follow `enable`. Set to false to
+  # keep debug logs and both traces while suppressing bodies, which carry the whole
+  # conversation including the contents of every file the agent read.
   # capture_llm: false
 ```
 
-**`--debug`** у **`foxxycode acp`**, **`foxxycode http`** и **`foxxycode gateway`** принудительно задаёт **`enable: true`** для процесса; он только включает слой и никогда не выключает его. У **`foxxycode desktop`** и консоли флага нет, но они учитывают **`debug.enable`** из конфигурации. **`PUT /foxxycode/config`** применяет переключатель без перезапуска: флаг чтения сырого LLM-трафика и атомарный флаг захвата разделены, поэтому работающий процесс принимает новые настройки. При переопределении процесса через `http --debug` последующая перезагрузка конфигурации не выключает диагностику.
+**`--debug`** у **`foxxycode acp`**, **`foxxycode http`**, **`foxxycode serve`** и **`foxxycode gateway`** принудительно задаёт **`enable: true`** для процесса; он только включает слой и никогда не выключает его. У **`foxxycode desktop`** и консоли флага нет, но они учитывают **`debug.enable`** из конфигурации. **`PUT /foxxycode/config`** применяет переключатель без перезапуска и может выключить слой снова. Последующая перезагрузка файла watcher-ом заново применяет переопределение процесса `--debug`, а не сбрасывает его.
 
 Хронология доступна по **`GET /foxxycode/sessions/{id}/debug`** и передаётся в реальном времени как SSE **`event: debug`**. Полное руководство: **[Диагностика](../operate/debugging.md)**.
 
@@ -788,4 +790,4 @@ models:
 
 Для OpenAI-совместимых и Anthropic-совместимых провайдеров не указывайте `providers[].user_agent` или оставьте его пустым, чтобы сохранить идентичность SDK провайдера (`OpenAI/Go` или `Anthropic/Go`). Явные значения `openai` и `anthropic` также сохраняют идентичность SDK текущего протокола, в том числе после смены типа провайдера. Выберите `foxxycode`, чтобы отправлять `Foxxycode/<версия запущенного приложения>` с `dev` в сборке без штампа. Это применяется к запросам ответов и списку моделей, включая предпросмотр несохранённого провайдера. Другие типы провайдеров игнорируют настройку. В Settings откройте OpenAI-совместимого или Anthropic-совместимого провайдера, разверните **Advanced settings** и выберите **User-Agent**; сохраните провайдера, чтобы применить её к новым вызовам.
 
-<!-- docsgen:source sha256=c6d46c8fcc5d02f2 -->
+<!-- docsgen:source sha256=91c4241ab1a3b49b -->

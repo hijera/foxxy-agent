@@ -1,8 +1,8 @@
 # Документация FoxxyCode
 
-FoxxyCode - агент общего назначения в одном статическом бинарнике на Go. В нём есть цикл ReAct с инструментами для файловой системы и оболочки, MCP-серверы, правила проекта, скилы, субагенты, хуки, фоновые задачи, планировщик cron и долговременная память. Управлять им можно из консоли в терминале, из встроенного веб-интерфейса с OpenAI-совместимым HTTP API, из плагинов IntelliJ и VS Code, из окна desktop в Windows, из редакторов по Agent Client Protocol или через Telegram-бота. Все интерфейсы работают с одними и теми же сессиями в `~/.foxxycode`. FoxxyCode - форк [foxxy-agent](https://github.com/hijera/foxxy-agent); его добавления описаны на странице [FoxxyCode и foxxy-agent](getting-started/foxxycode-and-coddy.md).
+FoxxyCode - агент общего назначения в одном статическом бинарнике на Go. В нём есть цикл ReAct с инструментами для файловой системы и оболочки, MCP-серверы, правила проекта, скилы, субагенты, хуки, фоновые задачи, планировщик cron и долговременная память. Управлять им можно из консоли в терминале, из встроенного веб-интерфейса с OpenAI-совместимым HTTP API, из плагинов IntelliJ и VS Code, из окна desktop в Windows, из редакторов по Agent Client Protocol или через Telegram-бота. Все интерфейсы работают с одними и теми же сессиями в `~/.foxxycode`. FoxxyCode - форк [coddy-agent](https://github.com/coddy-project/coddy-agent); его добавления описаны на странице [FoxxyCode и coddy-agent](getting-started/foxxycode-and-coddy.md).
 
-Если вы здесь впервые, прочитайте [Быстрый старт](getting-started/quickstart.md), а затем страницу интерфейса, которым пользуетесь. Эту карту собирает `make docs`: состав и порядок страниц задаёт [docs/nav.yaml](../nav.yaml), а переведённые заголовки и описания - [docs/ru/nav.yaml](../nav.yaml). Тот же список питает <https://hijera.github.io/foxxy-agent/ru/llms.txt> и <https://hijera.github.io/foxxy-agent/ru/llms-full.txt> для агентов, которые читают документацию; эти файлы собираются при каждом запуске сайта и публикуются с него, а здесь не хранятся. Как устроены страницы и что изменение в FoxxyCode должно в них перенести, описано на странице [Как писать документацию](contributing/documentation.md).
+Если вы здесь впервые, прочитайте [Быстрый старт](getting-started/quickstart.md), а затем страницу интерфейса, которым пользуетесь. Эту карту собирает `make docs`: состав и порядок страниц задаёт [docs/nav.yaml](../nav.yaml), а переведённые заголовки и описания - [docs/ru/nav.yaml](./nav.yaml). Тот же список питает <https://hijera.github.io/foxxy-agent/ru/llms.txt> и <https://hijera.github.io/foxxy-agent/ru/llms-full.txt> для агентов, которые читают документацию; эти файлы собираются при каждом запуске сайта и публикуются с него, а здесь не хранятся. Как устроены страницы и что изменение в FoxxyCode должно в них перенести, описано на странице [Как писать документацию](contributing/documentation.md).
 
 <!-- docsgen:nav:start -->
 ## Начало работы
@@ -124,4 +124,4 @@ FoxxyCode - агент общего назначения в одном стат�
 - [Заметки для агентов](../../AGENTS.md) - Карта репозитория и заметки для агентов, которые пишут код.
 <!-- docsgen:nav:end -->
 
-<!-- docsgen:source sha256=1d081bff8a723808 -->
+<!-- docsgen:source sha256=c2a85a99fc3e1a32 -->

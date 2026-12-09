@@ -19,9 +19,8 @@ reviewed with nothing to carry) and two redundant integration merges.
 - Add language-specific documentation libraries, Russian Snowball stemming,
   positional cross-language heading anchors and the web documentation reader's
   language support.
-- Carry the same range's web UI fixes, shared image viewer behavior, KaTeX and
-  WebKit compatibility, gateway polling test, command reference, completions and
-  man page. Retain the fork's existing newer dependency and toolchain versions
+- Carry the same range's web UI fixes, KaTeX, gateway polling test, command
+  reference, completions and man page. Retain the fork's existing newer dependency and toolchain versions
   rather than taking the upstream updates.
 
 ## Fork adaptations

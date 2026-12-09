@@ -854,7 +854,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"put": map[string]interface{}{
 					"summary":     "Record the session to reopen for the current project",
-					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. An empty **`session_id`** clears the record, so the next launch starts on a new chat. The recent-projects order and the current project are left unchanged.",
+					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. An empty **`session_id`** clears the record, so the next launch starts on a new chat. Existing recent entries keep their order; an unlisted directory is appended and, at the 15-entry cap, the oldest entry is dropped.",
 					"operationId": "foxxycodeProjectLastSessionPut",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -3113,7 +3113,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/paste-classify": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Classify pasted text against recent IDE copies",
-					"description": "The chat composer posts pasted text here to decide whether it is a fragment recently copied in the IDE (paste-to-chip). Match precedence: exact match (after CRLF/LF normalization) against the copy-buffer ring, then against the current editor selection, then substring match against tracked terminal buffers. Single-line pastes under 16 characters and pastes over 64 KiB always return **`none`**. File paths outside the workspace return **`none`**. Optional **`X-FoxxyCode-Session-ID`** header selects the session cwd used for relativization.",
+					"description": "The chat composer posts pasted text here to decide whether it is a fragment recently copied in the IDE (paste-to-chip). Match precedence: file-fragment copies, the current editor selection, exact terminal-copy matches, then terminal-buffer substring matches, all after CRLF/LF normalization. Single-line pastes under 16 characters and pastes over 64 KiB always return **`none`**. File paths outside the workspace return **`none`**. Optional **`X-FoxxyCode-Session-ID`** header selects the session cwd used for relativization.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -4068,7 +4068,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/providers/models-probe": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "List models for an unsaved provider (onboarding probe)",
-					"description": "Fetches the model list for a provider that is not saved in the config yet: API credentials arrive in the request body instead of being resolved by provider name (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; empty `api_base` uses the provider type's default). For `type: codex`, `provider_name` is required and the server reads that name's managed OAuth credential; for `type: neuraldeep` with an empty `api_key`, `provider_name` is read the same way, so the tier catalog is listed through a stored hub login (the onboarding sign-in). Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too; no token enters the request body. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, so a page on another site cannot make the server fetch an **`api_base`** it chose. Malformed body, invalid Codex provider name, or unsupported `type` returns 400.",
+					"description": "Fetches the model list for a provider that is not saved in the config yet: API credentials arrive in the request body instead of being resolved by provider name (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; empty `api_base` uses the provider type's default). For `type: codex`, `provider_name` is required and the server reads that name's managed OAuth credential; for `type: neuraldeep` with an empty `api_key`, `provider_name` is read the same way, so the tier catalog is listed through a stored hub login (the onboarding sign-in). Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too; no token enters the request body. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, blocking a simple cross-origin probe. A preflighted request can still proceed when CORS admits the origin and authentication succeeds. Malformed body, invalid Codex provider name, or unsupported `type` returns 400.",
 					"operationId": "probeProviderModels",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -4078,7 +4078,7 @@ func openAPISpec() map[string]interface{} {
 									"type":     "object",
 									"required": []string{"type"},
 									"properties": map[string]interface{}{
-										"type":          map[string]interface{}{"type": "string", "enum": []string{"openai", "anthropic", "neuraldeep", "codex"}},
+										"type":          map[string]interface{}{"type": "string", "enum": []string{"openai", "anthropic", "neuraldeep", "codex", "devin"}},
 										"provider_name": map[string]interface{}{"type": "string", "description": "Provider name whose server-side managed credential is used. Required for type codex; for type neuraldeep it is read when api_key is empty, to list the catalog through the stored hub login; ignored otherwise."},
 										"api_base":      map[string]interface{}{"type": "string", "description": "Provider base URL (e.g. http://localhost:11434/v1). Empty uses the type default. Ignored for type codex. For neuraldeep, only https://api.neuraldeep.ru/v1 and https://api.neuraldeep.tech/v1 are accepted; any other value uses the default deployment."},
 										"api_key":       map[string]interface{}{"type": "string"},

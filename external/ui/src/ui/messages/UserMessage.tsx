@@ -11,7 +11,7 @@ import {
 import { MessageCopyIconButton } from "./MessageCopyIconButton";
 import { fileTypeIcon } from "./fileTypeIcon";
 import { splitDocMentions } from "../docs/docMentions";
-import { appNavHrefDocs } from "../scheduler/hashRoute";
+import { docsHrefFromFoxxyCodeLink } from "../scheduler/hashRoute";
 import { openWorkspaceFile } from "../files/fileBus";
 import { splitQuoteBlocks } from "../chat/quoteDraft";
 
@@ -77,13 +77,13 @@ function withDocMentions(text: string, keyPrefix: string) {
         </span>
       );
     }
-    const cut = part.ref.indexOf("#");
-    const href =
-      cut < 0
-        ? appNavHrefDocs(part.ref)
-        : appNavHrefDocs(part.ref.slice(0, cut), part.ref.slice(cut + 1));
+    const href = docsHrefFromFoxxyCodeLink(`foxxycode:${part.ref}`) ?? "#";
     return (
-      <a key={`${keyPrefix}-${i}`} className="foxxycode-doc-mention" href={href}>
+      <a
+        key={`${keyPrefix}-${i}`}
+        className="foxxycode-doc-mention"
+        href={href}
+      >
         {part.literal}
       </a>
     );
@@ -186,12 +186,17 @@ export const UserMessage = memo(function UserMessage(props: {
   return (
     <div
       className={
-        props.editing ? "msg-user-stack msg-user-stack--editing" : "msg-user-stack"
+        props.editing
+          ? "msg-user-stack msg-user-stack--editing"
+          : "msg-user-stack"
       }
       data-row-id={props.rowId}
     >
       {props.files && props.files.length > 0 ? (
-        <div className="msg-user-files" aria-label={t("messages.attachedFiles")}>
+        <div
+          className="msg-user-files"
+          aria-label={t("messages.attachedFiles")}
+        >
           {props.files.map((f, idx) => {
             const { svg, label } = fileTypeIcon(f.mimeType, f.name);
             const tip =

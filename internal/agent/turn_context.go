@@ -38,7 +38,7 @@ const (
 // workspace, memory report and running background tasks when present.
 func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
 	if frozen != nil && frozen.Volatile {
-		// No template prints these two, so a volatile one gets them here too.
+		// The volatile template already prints these two in the system message.
 		var sections []string
 		for _, section := range []string{a.gitWorkspaceSection(), a.memoryTurnContextSection(), a.backgroundTasksSection()} {
 			if section != "" {

@@ -23,18 +23,24 @@ func (p Problem) String() string { return p.File + ": " + p.Message }
 // linkRE matches markdown links and images "](target)", reference-style
 // definitions "[name]: target" and HTML "src=" or "href=" attributes. Only
 // the target is captured.
-var linkRE = regexp.MustCompile(`(?m)\]\(<([^>\n]+)>|(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(\S+)`)
-
-// fencedRE strips fenced code blocks so a "](x)" inside an example is not a
-// link. A fence opens and closes at the start of a line, with backticks or
-// tildes: three backticks in running prose are not a fence.
-var fencedRE = regexp.MustCompile("(?ms)^[ \\t]*(```|~~~).*?^[ \\t]*(```|~~~)[ \\t]*\\r?$")
+var linkRE = regexp.MustCompile(`(?m)\]\(<([^>\n]+)>|(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(?:<([^>\n]+)>|(\S+))`)
 
 // htmlAnchorRE matches an explicit <a id="..."> or <a name="..."> target.
 var htmlAnchorRE = regexp.MustCompile(`<a\s+(?:id|name)="([^"]+)"`)
 
 // inlineCodeRE strips inline code spans for the same reason.
 var inlineCodeRE = regexp.MustCompile("`[^`\n]*`")
+
+func outsideFencedMarkdown(data string) string {
+	lines := strings.Split(data, "\n")
+	var f docs.Fence
+	for i, line := range lines {
+		if f.Step(line) {
+			lines[i] = ""
+		}
+	}
+	return strings.Join(lines, "\n")
+}
 
 // CheckLinks verifies that every relative link and image in the given
 // markdown files (paths relative to root) points at an existing file, and
@@ -66,7 +72,7 @@ func checkLinks(files []string, read func(string) (string, error), exists func(s
 			problems = append(problems, Problem{rel, err.Error()})
 			continue
 		}
-		text := inlineCodeRE.ReplaceAllString(fencedRE.ReplaceAllString(data, ""), "")
+		text := inlineCodeRE.ReplaceAllString(outsideFencedMarkdown(data), "")
 		dir := filepath.Dir(rel)
 		for _, m := range linkRE.FindAllStringSubmatch(text, -1) {
 			target := m[1]
@@ -75,6 +81,9 @@ func checkLinks(files []string, read func(string) (string, error), exists func(s
 			}
 			if target == "" {
 				target = m[3]
+			}
+			if target == "" {
+				target = m[4]
 			}
 			if strings.HasPrefix(target, "{{") || strings.HasPrefix(target, "<") {
 				continue
@@ -125,31 +134,11 @@ func normalFragment(frag string) string {
 // so an anchor this check accepts is one every reader finds.
 func anchorsInMarkdown(data string) map[string]bool {
 	out := map[string]bool{}
-	text := fencedRE.ReplaceAllString(data, "")
-	// An explicit HTML anchor is a target GitHub honours as well; the Russian
-	// README uses them where a heading's generated anchor is not stable.
-	for _, m := range htmlAnchorRE.FindAllStringSubmatch(text, -1) {
+	for _, m := range htmlAnchorRE.FindAllStringSubmatch(outsideFencedMarkdown(data), -1) {
 		out[strings.ToLower(m[1])] = true
 	}
-	if !strings.Contains(text, "\n#") && !strings.HasPrefix(text, "#") {
-		return out
-	}
-	used := map[string]bool{}
-	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(line, "#") {
-			continue
-		}
-		title := strings.TrimLeft(line, "#")
-		if !strings.HasPrefix(title, " ") {
-			continue
-		}
-		base := Slug(strings.TrimSpace(title))
-		anchor := base
-		for n := 1; used[anchor]; n++ {
-			anchor = fmt.Sprintf("%s-%d", base, n)
-		}
-		used[anchor] = true
-		out[anchor] = true
+	for _, h := range docs.ParseHeadings(data) {
+		out[h.Anchor] = true
 	}
 	return out
 }

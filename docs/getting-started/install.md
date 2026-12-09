@@ -11,19 +11,27 @@ Download the archive for your platform from
 (Unix: `~/.local/bin`; Windows: `%LOCALAPPDATA%\Programs\foxxycode`).
 
 The Linux and macOS archives also carry **`foxxycode.1`**, **`foxxycode.bash`** and
-**`foxxycode.zsh`** beside the binary. Put them under the **`share`** directory that pairs with
-the **`bin`** you installed into (`~/.local/bin` -> `~/.local/share`) and **`foxxycode update`**
-refreshes them along with the binary, so **`man foxxycode`** and Tab completion never fall behind
-the release that is running (see [update.md](update.md#the-man-page-and-the-completions-beside-it)).
+**`foxxycode.zsh`** beside the binary. With the binary at **`~/.local/bin`**, place them at
+**`~/.local/share/man/man1/foxxycode.1`**, **`~/.local/share/bash-completion/completions/foxxycode`**
+and **`~/.local/share/zsh/site-functions/_foxxycode`** respectively; **`foxxycode update`** refreshes
+them along with the binary, so **`man foxxycode`** and Tab completion never fall behind the release
+that is running (see [update.md](update.md#the-man-page-and-the-completions-beside-it)).
 
 Bootstrap the config when missing:
 
 ```bash
 if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
-  curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml &&
-    mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+  tmp="$(mktemp)" &&
+    curl -fsSL https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml -o "$tmp" &&
+    mkdir -p ~/.foxxycode &&
+    mv "$tmp" ~/.foxxycode/config.yaml
+  status=$?
+  rm -f "$tmp"
+  (exit "$status")
 fi
 ```
+
+Replace **`0.3.66`** in that URL with the release you installed, so the example matches the binary's schema.
 
 A manual installation installs no systemd unit. On Linux, to keep **`foxxycode serve`** running as a service of
 your account, run **`foxxycode serve install`** once the configuration has a provider key: it writes
@@ -42,24 +50,26 @@ knows not to fight your package manager.
 **Debian, Ubuntu and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.3.66_linux_amd64.deb
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.deb" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.deb" SHA256SUMS | sha256sum -c - &&
+  sudo apt-get install "./foxxycode_${version}_linux_${arch}.deb"
 ```
 
 **Fedora, RHEL, openSUSE and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.3.66_linux_amd64.rpm
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.rpm" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.rpm" SHA256SUMS | sha256sum -c - &&
+  sudo dnf install "./foxxycode_${version}_linux_${arch}.rpm"
 ```
 
-Replace **`0.3.66`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
-[releases page](https://github.com/hijera/foxxy-agent/releases) lists what each tag
-published, and **`SHA256SUMS`** beside them covers the packages too:
-
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+Replace **`0.3.66`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The examples download **`SHA256SUMS`** and verify the selected package before calling the installer. On openSUSE, use **`sudo zypper install ./foxxycode_${version}_linux_${arch}.rpm`** instead of the **`dnf`** command.
 
 The packages suggest **`tmux`** and do not install it. FoxxyCode runs without it, and its console runs
 well inside it: a session there outlives a closed terminal or a dropped SSH connection. **`apt`**

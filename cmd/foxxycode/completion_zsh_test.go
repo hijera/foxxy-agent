@@ -19,6 +19,9 @@ func TestZshCompletionOffersLanguagesForDocsLangEquals(t *testing.T) {
 	if !strings.Contains(text, "_values 'language' en ru") {
 		t.Fatal("zsh completion does not offer English and Russian")
 	}
+	if !strings.Contains(text, "--) terminated=1 ;;") || !strings.Contains(text, "if (( terminated )); then") {
+		t.Fatal("zsh completion does not track the option terminator")
+	}
 	if !strings.Contains(text, `elif [[ $verb == search ]] && { [[ $words[CURRENT-1] == --limit ]] || compset -P 1 '--limit\='; }; then`) {
 		t.Fatal("zsh limit completion is not restricted to search or lacks then")
 	}

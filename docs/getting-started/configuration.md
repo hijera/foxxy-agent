@@ -18,8 +18,8 @@ This page is the narrative guide. Two companion artifacts cover the full key lis
 The schema is kept in sync with the Go config structs by `TestDocsConfigSchemaMatchesStructs` (`internal/config/docs_schema_test.go`); CI fails when a config field is added or renamed without updating the schema.
 
 That URL is GitHub Pages serving this repository's `docs/` folder from `main`, so the
-file above **is** the published schema - there is no second copy to keep current. It
-also means a merge to `main` publishes it immediately, and the schema sets
+file above **is** the published schema - there is no second copy to keep current. The
+**Website** workflow deploys it after a merge reaches `main` (or on manual dispatch), and the schema sets
 `"additionalProperties": false`: a renamed or removed key marks configs already on
 disk as invalid the moment it goes live. Land such a change with, or after, the
 release that understands the new key - never before it.
@@ -289,8 +289,9 @@ prompts:
   dir: ""
   agent_prompt: "agent.md"     # optional; default agent.md
   plan_prompt: "plan.md"       # optional; default plan.md
+  docs_prompt: "docs.md"       # optional; default docs.md
   ask_prompt: "ask.md"         # optional; default ask.md
-  # Debug has no configurable filename: it always reads debug.md.
+  # Debug has no configurable key: base debug.md, with debug.<variant>.md tried first.
   # Per-provider prompts: when enabled (default), each mode can pick a prompt
   # tuned to the active model, resolved most-specific first:
   #   <mode>.<model-slug>.md  per-model. The configured model-list slug resolves first
@@ -447,8 +448,10 @@ tools:
 logger:
   level: "info"           # debug | info | warn | error
   # levels:                 # optional component-specific overrides of level
-  #   gateway.telegram: debug
-  #   http: warn
+  #   - component: "gateway.telegram"
+  #     level: "debug"
+  #   - component: "scheduler"
+  #     level: "warn"
   # Where records go: any combination of stdout, stderr, file. Omitted or empty = stderr only.
   outputs: []
   # Path for the file sink; required when outputs includes file.
@@ -478,7 +481,7 @@ debug:
   # capture_llm: false
 ```
 
-**`--debug`** on **`foxxycode acp`**, **`foxxycode http`**, and **`foxxycode gateway`** forces **`enable: true`** for that process; it only ever turns the layer on, never off. **`foxxycode desktop`** and the console have no flag but honour **`debug.enable`** from the config. **`PUT /foxxycode/config`** applies the toggle without a restart.
+**`--debug`** on **`foxxycode acp`**, **`foxxycode http`**, **`foxxycode serve`**, and **`foxxycode gateway`** forces **`enable: true`** for that process; it only ever turns the layer on, never off. **`foxxycode desktop`** and the console have no flag but honour **`debug.enable`** from the config. **`PUT /foxxycode/config`** applies the toggle without a restart and can turn it off again. A later file-watcher reload reapplies the process's `--debug` override rather than clearing it.
 
 The timeline is readable at **`GET /foxxycode/sessions/{id}/debug`** and streamed live as SSE **`event: debug`**. Full guide: **[docs/operate/debugging.md](../operate/debugging.md)**.
 

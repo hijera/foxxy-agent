@@ -96,6 +96,8 @@ Already on disk:
 - the **todo checklist** (markdown from **`internal/tools/todo.FormatPlanMarkdown`** over
   **`session.Plan`**), when the session has one - so a **`foxxycode_todo_*`** call in this turn is
   reflected on the very next step;
+- the **Git workspace**, with the main checkout and default branch, cached while the session cwd stays
+  unchanged so later steps retain that context even after old tool results are compacted away;
 - the **memory subagent's report** for this turn, when long-term memory is on
   ([memory.md](../features/memory.md)). A recall differs from turn to turn, so rendering it into
   the system message would make **`messages[0]`** a new one on every turn and cost the cached
@@ -127,10 +129,11 @@ generation of the session (**`standingParts`**, **`session.RulesPrompt`**), so a
 edited mid-session does not move **`messages[0]`** either; a compaction starts the next generation.
 See [Rules and the prompt cache](../features/rules.md#rules-and-the-prompt-cache).
 
-**`UTCNow`** and **`TodoList`** stay available to a template under **`prompts.dir`**, which may still
-render them - at the cost of that cache, on every request. Such a template gets no clock and no
-checklist after the history; its block carries the two sections no template prints, the memory
-report and the running background tasks, and is left out when there is neither.
+The built-in defaults omit **`UTCNow`** and **`TodoList`**, so the after-history block carries the
+clock and agent-mode checklist. A custom template under **`prompts.dir`** may print both, at the cost
+of that cache on every request. Its after-history block then suppresses both the clock and checklist,
+while still carrying the Git workspace, memory report and running background tasks when present; it
+is left out only when all three are absent.
 
 ### The other half: read/grep eviction
 
@@ -511,7 +514,7 @@ The examples below use the current registered names and argument shapes.
 }
 ```
 
-`apply_patch` edits one existing file named by **`path`**. Codex/V4A support covers the patch syntax for that file; it does not dispatch multi-file V4A Add/Delete/Update operations.
+`apply_patch` edits one existing file named by **`path`**. A multi-file V4A patch is not cleanly refused: Add/Delete/Update section headers are ignored and every retained hunk is matched against that one `path`, so send exactly one file per call.
 
 ## Plan Update Format
 

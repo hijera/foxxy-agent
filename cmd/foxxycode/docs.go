@@ -90,12 +90,14 @@ func runDocs(args []string, out io.Writer) error {
 	if len(args) > 0 {
 		verb, args = args[0], args[1:]
 	}
+	terminated := false
 	if verb != "search" && len(args) > 0 && args[0] == "--" {
+		terminated = true
 		args = args[1:]
 	}
 	switch verb {
 	case "list":
-		if len(args) > 0 && args[0] == "--slugs" {
+		if !terminated && len(args) > 0 && args[0] == "--slugs" {
 			// One slug per line, for shell completion.
 			for _, p := range lib.Pages() {
 				_, _ = fmt.Fprintln(out, p.Slug)

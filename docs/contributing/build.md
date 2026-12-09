@@ -296,7 +296,16 @@ python scripts/build.py --target cli --preset desktop
 
 **Licensing note:** desktop builds link [`github.com/jchv/go-webview2`](https://github.com/jchv/go-webview2) (license **`Other/NOASSERTION`** in **`go.mod`**). Review before redistribution.
 
-**Manual smoke:** delete **`%USERPROFILE%\.foxxycode\config.yaml`**, run **`build\foxxycode-desktop.exe`**, complete onboarding, restart and confirm the modal stays closed.
+**Manual smoke:** use a fresh temporary home for both launches, leaving the real configuration and sessions untouched:
+
+```powershell
+$smokeHome = Join-Path $env:TEMP ("foxxycode-desktop-smoke-" + [guid]::NewGuid().ToString("N"))
+$env:FOXXYCODE_HOME = $smokeHome
+& build\foxxycode-desktop.exe
+# Complete onboarding, close the app, then run it once more in this same shell.
+& build\foxxycode-desktop.exe
+# The onboarding modal stays closed. Remove only $smokeHome afterwards.
+```
 
 ## Distribution packages
 
@@ -1012,7 +1021,8 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
-| **`SHA256SUMS`** | Checksums for the archives and Linux packages above; the cask pins the macOS checksums itself |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
 
 Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 

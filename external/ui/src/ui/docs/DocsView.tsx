@@ -66,6 +66,7 @@ export function DocsView(props: {
   const [pageReloadKey, setPageReloadKey] = useState(0);
   const [contentsReloadKey, setContentsReloadKey] = useState(0);
   const [pagePending, setPagePending] = useState(false);
+  const [contentsPending, setContentsPending] = useState(false);
   const [query, setQuery] = useState("");
   const [hitsState, setHitsState] = useState<{
     query: string;
@@ -112,9 +113,11 @@ export function DocsView(props: {
 
   useEffect(() => {
     const ac = new AbortController();
-    setContentsError("");
+    let active = true;
+    setContentsPending(true);
     void fetchDocsContents(locale, ac.signal)
       .then((res) => {
+        if (!active) return;
         if (res.ok) {
           contentsFetchedFor.current = locale;
           setContents(res.data);
@@ -123,8 +126,15 @@ export function DocsView(props: {
           setContentsError(res.message);
         }
       })
-      .catch(() => {});
-    return () => ac.abort();
+      .catch(() => {})
+      .finally(() => {
+        if (active) setContentsPending(false);
+      });
+    return () => {
+      active = false;
+      setContentsPending(false);
+      ac.abort();
+    };
   }, [locale, contentsReloadKey]);
 
   // No page named: the reader opens on the first page of the contents.
@@ -148,42 +158,59 @@ export function DocsView(props: {
     if (!slug) {
       return undefined;
     }
-    if (
-      anchor &&
+    const held = pageFetchedFor.current;
+    const routeSatisfied =
+      held &&
+      held.slug === slug &&
+      held.locale === locale &&
       page?.slug === slug &&
-      page.headings.some((h) => h.anchor === anchor)
-    ) {
+      ((anchor && page.headings.some((h) => h.anchor === anchor)) ||
+        (!anchor && held.anchor === null));
+    if (routeSatisfied) {
+      setPagePending(false);
+      setPageError("");
       return undefined;
     }
     const ac = new AbortController();
+    const requestHash = window.location.hash;
     let active = true;
     setPagePending(true);
-    setPageError("");
     void (async () => {
       let res = await fetchDocsPage(
         anchor ? `${slug}#${anchor}` : slug,
         locale,
         ac.signal,
       );
-      if (!active || ac.signal.aborted) {
+      if (
+        !active ||
+        ac.signal.aborted ||
+        window.location.hash !== requestHash
+      ) {
         return;
       }
+      let fallback = false;
       if (!res.ok && anchor && res.status === 404) {
         res = await fetchDocsPage(slug, locale, ac.signal);
-        if (!active || ac.signal.aborted) {
+        if (
+          !active ||
+          ac.signal.aborted ||
+          window.location.hash !== requestHash
+        ) {
           return;
         }
-        if (res.ok) {
-          onOpen(slug, null, { replace: true });
-        }
-      }
-      if (!active || ac.signal.aborted) {
-        return;
+        fallback = res.ok;
       }
       if (res.ok) {
-        pageFetchedFor.current = { slug, locale, anchor };
+        pageFetchedFor.current = {
+          slug,
+          locale,
+          anchor: fallback ? null : anchor,
+        };
         setPage(res.data);
         setPageError("");
+        if (fallback) {
+          onOpen(slug, null, { replace: true });
+        }
       } else {
         setPageError(res.message);
         const held = pageFetchedFor.current;
@@ -227,7 +254,10 @@ export function DocsView(props: {
     addHeadingLinks(root, page.slug, (heading) =>
       t("docs.anchor.label", { heading }),
     );
-    const canonicalAnchor = page.anchor || anchor;
+    const canonicalAnchor =
+      anchor && page.headings.some((h) => h.anchor === anchor)
+        ? anchor
+        : page.anchor || anchor;
     const fetched = pageFetchedFor.current;
     if (
       anchor &&
@@ -606,7 +636,7 @@ export function DocsView(props: {
             <button
               type="button"
               data-testid="docs-retry"
-              disabled={pagePending}
+              disabled={pagePending || contentsPending}
               onClick={() => {
                 if (pageError) {
                   setPageReloadKey((v) => v + 1);

@@ -227,7 +227,16 @@ python scripts/build.py --target cli --preset desktop
 
 **Замечание о лицензии:** сборки desktop связывают [`github.com/jchv/go-webview2`](https://github.com/jchv/go-webview2) (лицензия **`Other/NOASSERTION`** в **`go.mod`**). Проверьте перед распространением.
 
-**Ручной smoke:** удалите **`%USERPROFILE%\.foxxycode\config.yaml`**, запустите **`build\foxxycode-desktop.exe`**, завершите onboarding, перезапустите и подтвердите, что modal остаётся закрытым.
+**Ручной smoke:** используйте новый временный домашний каталог для обоих запусков, не затрагивая настоящую конфигурацию и сессии.
+
+```powershell
+$smokeHome = Join-Path $env:TEMP ("foxxycode-desktop-smoke-" + [guid]::NewGuid().ToString("N"))
+$env:FOXXYCODE_HOME = $smokeHome
+& build\foxxycode-desktop.exe
+# Complete onboarding, close the app, then run it once more in this same shell.
+& build\foxxycode-desktop.exe
+# The onboarding modal stays closed. Remove only $smokeHome afterwards.
+```
 
 ## Пакеты распространения
 
@@ -586,7 +595,8 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask, собранный из архивов macOS |
-| **`SHA256SUMS`** | Контрольные суммы архивов и пакетов Linux выше; cask сам закрепляет контрольные суммы macOS |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Оболочка desktop Windows на WebView2 |
+| **`SHA256SUMS`** | Контрольные суммы архивов CLI, desktop и пакетов Linux выше, но не ассетов плагинов редакторов; cask сам закрепляет контрольные суммы macOS |
 
 Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Ручной запуск после существования тега:
 
@@ -606,4 +616,4 @@ go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=510c23906afefcc5 -->
+<!-- docsgen:source sha256=33cbb813e054e233 -->

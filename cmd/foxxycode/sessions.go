@@ -55,7 +55,7 @@ func sessionsExport(w io.Writer, store *session.FileStore, cfg *config.Config, c
 	fs := flag.NewFlagSet("sessions export", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	format := fs.String("format", "", "export format: md, html, json, jsonl, pdf, docx (default: from the --out extension, else md)")
+	format := fs.String("format", "", "export format: md, html, json, jsonl, pdf, docx (default: from a file --out extension; md when --out is omitted or names a directory)")
 	out := fs.String("out", "", "output file or directory (default: the current directory)")
 	noTools := fs.Bool("no-tools", false, "leave out tool calls and their results")
 	noThinking := fs.Bool("no-thinking", false, "leave out the model's reasoning")

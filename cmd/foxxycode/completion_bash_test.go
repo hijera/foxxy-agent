@@ -56,6 +56,24 @@ func TestBashCompletionOfDocsReadsLangWithAnEqualsSign(t *testing.T) {
 	}
 }
 
+func TestBashCompletionHonorsDocsOptionTerminator(t *testing.T) {
+	for _, words := range [][]string{
+		{"foxxycode", "docs", "show", "--", ""},
+		{"foxxycode", "docs", "search", "proxy", "--", "--limit"},
+	} {
+		if got := completeBash(t, words...); slices.Contains(got, "--lang") || slices.Contains(got, "--limit") {
+			t.Fatalf("completing %q offered flags after the terminator: %q", words, got)
+		}
+	}
+}
+
+func TestBashCompletionCountsFlagShapedWordsAfterDocsTerminator(t *testing.T) {
+	got := completeBash(t, "foxxycode", "docs", "show", "--", "--lang", "")
+	if slices.Contains(got, "features/mentions") {
+		t.Fatalf("completion ignored a positional word after the terminator: %q", got)
+	}
+}
+
 func TestBashCompletionDoesNotOfferFlagsAsLimitValue(t *testing.T) {
 	for _, words := range [][]string{
 		{"foxxycode", "docs", "search", "--limit", ""},

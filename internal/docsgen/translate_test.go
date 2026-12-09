@@ -790,32 +790,255 @@ func TestStampRefusesAnUnclosedFence(t *testing.T) {
 	}
 }
 
+func TestUnclosedFenceIsDiagnosedAndItsStampStaysOutOfLLMS(t *testing.T) {
+	root := translatedTree(t)
+	write(t, root, "docs/ru/g/start.md", "# Начало\n\n```md\n"+StampLine("0123456789abcdef")+"\n")
+	foundFence := false
+	for _, p := range checkRussian(t, root) {
+		if strings.Contains(p.Message, "unclosed code fence") {
+			foundFence = true
+			if strings.Contains(p.Message, "docs-stamp") {
+				t.Fatalf("an unclosed fence recommends the stamping command that refuses it: %v", p)
+			}
+		}
+	}
+	if !foundFence {
+		t.Fatal("the unclosed fence was not diagnosed directly")
+	}
+	nav, err := LoadNav(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := LoadTranslatedNav(root, "ru")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := RenderLLMSFullLang(nav, tr, "ru", func(rel string) (string, error) {
+		return readText(t, root, rel), nil
+	}, DefaultRawBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(full, "docsgen:source") {
+		t.Fatalf("an unprocessed page retained its stamp: %s", full)
+	}
+}
+
 func TestLocalizeCopiedNonMarkdownLinkKeepsItsEnglishDestination(t *testing.T) {
 	files := map[string]string{
 		"docs/contributing/documentation.md":    "[map](../nav.yaml)",
 		"docs/ru/contributing/documentation.md": "[карта](../nav.yaml)",
 		"docs/nav.yaml":                         "english",
 		"docs/ru/nav.yaml":                      "russian",
-		"docs/README.md":                        "[map](../nav.yaml)",
-		"docs/ru/README.md":                     "[карта](nav.yaml)",
+		"docs/README.md":                        "[map](../nav.yaml)\n\nExample: nav.yaml.bak",
+		"docs/ru/README.md":                     "[карта](./nav.yaml)",
 	}
 	read := func(rel string) (string, error) { return files[rel], nil }
 	exists := func(rel string) bool { _, ok := files[rel]; return ok }
-	if got := localizeLinks("docs/ru/contributing/documentation.md", files["docs/ru/contributing/documentation.md"], read, exists); !strings.Contains(got, "../../nav.yaml") {
-		t.Fatalf("copied English link was retargeted: %s", got)
+	copied := localizeLinks("docs/ru/contributing/documentation.md", files["docs/ru/contributing/documentation.md"], read, exists)
+	if !strings.Contains(copied, "../../nav.yaml") {
+		t.Fatalf("copied English link was retargeted: %s", copied)
 	}
-	if got := localizeLinks("docs/ru/README.md", files["docs/ru/README.md"], read, exists); !strings.Contains(got, "(nav.yaml)") {
-		t.Fatalf("translation-owned nav link was moved: %s", got)
+	if again := localizeLinks("docs/ru/contributing/documentation.md", copied, read, exists); again != copied {
+		t.Fatalf("copied link localization is not idempotent: %s", again)
+	}
+	if got := localizeLinks("docs/ru/README.md", files["docs/ru/README.md"], read, exists); !strings.Contains(got, "(./nav.yaml)") {
+		t.Fatalf("explicit translation-owned nav link was moved: %s", got)
+	}
+}
+
+func TestLocalizeCopiedLinkSyntaxVariantsIsIdempotent(t *testing.T) {
+	files := map[string]string{
+		"docs/contributing/documentation.md":    "[inline](../nav.yaml)\n[angle](<../nav.yaml>)\n[ref][one]\n[plain][two]\n<a href=\"../nav.yaml\">map</a>\n\n[one]: <../nav.yaml>\n[two]: ../nav.yaml\n",
+		"docs/ru/contributing/documentation.md": "[inline](../nav.yaml)\n[angle](<../nav.yaml>)\n[ref][one]\n[plain][two]\n<a href=\"../nav.yaml\">map</a>\n\n[one]: <../nav.yaml>\n[two]: ../nav.yaml\n",
+		"docs/nav.yaml":                         "english",
+		"docs/ru/nav.yaml":                      "russian",
+	}
+	read := func(rel string) (string, error) { return files[rel], nil }
+	exists := func(rel string) bool { _, ok := files[rel]; return ok }
+	got := localizeLinks("docs/ru/contributing/documentation.md", files["docs/ru/contributing/documentation.md"], read, exists)
+	for _, want := range []string{
+		"[inline](../../nav.yaml)",
+		"[angle](<../../nav.yaml>)",
+		"href=\"../../nav.yaml\"",
+		"[one]: <../../nav.yaml>",
+		"[two]: ../../nav.yaml",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if again := localizeLinks("docs/ru/contributing/documentation.md", got, read, exists); again != got {
+		t.Fatalf("link localization is not idempotent:\n%s", again)
+	}
+}
+
+func TestRealRussianHubKeepsItsOwnNavMapDestination(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := func(rel string) (string, error) {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		return string(data), err
+	}
+	exists := func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, rel))
+		return err == nil
+	}
+	const rel = "docs/ru/README.md"
+	text, err := read(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := localizeLinks(rel, text, read, exists)
+	if !strings.Contains(got, "[docs/nav.yaml](../nav.yaml)") {
+		t.Fatalf("English map link moved: %s", got)
+	}
+	if !strings.Contains(got, "[docs/ru/nav.yaml](nav.yaml)") && !strings.Contains(got, "[docs/ru/nav.yaml](./nav.yaml)") {
+		t.Fatalf("Russian map link does not name the Russian map: %s", got)
+	}
+	if again := localizeLinks(rel, got, read, exists); again != got {
+		t.Fatalf("real hub localization is not idempotent:\n%s", again)
 	}
 }
 
 func TestStaleTranslationKeepsAnH1ProblemFatal(t *testing.T) {
 	root := translatedTree(t)
+	oldDigest := SourceDigest(readText(t, root, "docs/g/start.md"))
 	write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\nEnglish change.\n")
-	write(t, root, "docs/ru/g/start.md", "Нет заголовка\n")
+	write(t, root, "docs/ru/g/start.md", "Нет заголовка\n\n"+StampLine(oldDigest)+"\n")
+	foundH1 := false
 	for _, p := range checkRussian(t, root) {
-		if strings.Contains(p.Message, "must start with an H1 title") && IsStaleTranslation(p) {
-			t.Fatalf("an independent H1 defect was marked stale: %v", p)
+		if strings.Contains(p.Message, "must start with") {
+			foundH1 = true
+			if IsStaleTranslation(p) {
+				t.Fatalf("an independent H1 defect was marked stale: %v", p)
+			}
 		}
 	}
+	if !foundH1 {
+		t.Fatal("the missing H1 was not diagnosed")
+	}
+}
+
+func TestClosingFenceAtEOFCanBeStamped(t *testing.T) {
+	text := "# Page\n\n```go\nx\n```"
+	if endsInsideFence(text) {
+		t.Fatal("a closing fence at EOF was treated as unclosed")
+	}
+	if got := SetStamp(text, "0123456789abcdef"); !strings.Contains(got, StampLine("0123456789abcdef")) {
+		t.Fatalf("stamp was not added: %s", got)
+	}
+}
+
+func TestGeneratedEndMarkerInsideFenceDoesNotCloseBlock(t *testing.T) {
+	text := "# Page\n\n<!-- docsgen:nav:start -->\nfirst\n\n```md\n<!-- docsgen:nav:end -->\n```\nsecond\n<!-- docsgen:nav:end -->\nafter\n"
+	stripped := stripGeneratedBlocks(text)
+	if strings.Contains(stripped, "second") {
+		t.Fatalf("a fenced end marker closed the generated block early: %s", stripped)
+	}
+	if !strings.Contains(stripped, "after") {
+		t.Fatalf("prose after the generated block disappeared: %s", stripped)
+	}
+}
+
+func TestStampRejectsTranslationSymlink(t *testing.T) {
+	root := translatedTree(t)
+	rel := "docs/ru/g/start.md"
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte("# Outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, rel)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, rel)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Stamp(root, []string{rel}, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("Stamp() error = %v, want a symlink refusal", err)
+	}
+	got, readErr := os.ReadFile(outside)
+	if readErr != nil || string(got) != "# Outside\n" {
+		t.Fatalf("external file changed: %q, %v", got, readErr)
+	}
+}
+
+func TestStampDoesNotTreatGitFailureAsANewTranslation(t *testing.T) {
+	root := translatedTree(t)
+	rel := "docs/ru/g/start.md"
+	write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\nEnglish change.\n")
+	write(t, root, rel, readText(t, root, rel)+"\nИзменение.\n")
+	t.Setenv("PATH", t.TempDir())
+	if _, err := Stamp(root, []string{rel}, true); err == nil {
+		t.Fatal("Stamp() succeeded without a readable HEAD")
+	}
+}
+
+func TestStampRejectsTranslationParentSymlink(t *testing.T) {
+	root := translatedTree(t)
+	rel := "docs/ru/g/start.md"
+	outside := t.TempDir()
+	original := readText(t, root, rel)
+	write(t, outside, "start.md", original)
+	if err := os.RemoveAll(filepath.Join(root, "docs/ru/g")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "docs/ru/g")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Stamp(root, []string{rel}, true); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("Stamp() error = %v, want a parent symlink refusal", err)
+	}
+	if got := readText(t, outside, "start.md"); got != original {
+		t.Fatalf("external file changed: %q", got)
+	}
+}
+
+func TestStaleHeadingSeverityUsesStructuredDefects(t *testing.T) {
+	t.Run("a source level change is translation drift", func(t *testing.T) {
+		root := translatedTree(t)
+		gitInit(t, root)
+		gitCommitAll(t, root)
+		write(t, root, "docs/g/start.md", strings.Replace(readText(t, root, "docs/g/start.md"), "## Install", "### Install", 1))
+		found := false
+		for _, p := range checkRussian(t, root) {
+			if strings.Contains(p.Message, "is level") {
+				found = true
+				if !IsStaleTranslation(p) {
+					t.Fatalf("source-triggered level drift stayed fatal: %v", p)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("the source-triggered level mismatch was not diagnosed")
+		}
+	})
+
+	t.Run("an independent level defect is fatal", func(t *testing.T) {
+		root := translatedTree(t)
+		write(t, root, "docs/g/start.md", strings.Replace(readText(t, root, "docs/g/start.md"), "## Install", "### Install", 1))
+		want := false
+		for _, p := range checkRussian(t, root) {
+			if strings.Contains(p.Message, "is level") {
+				want = !IsStaleTranslation(p)
+			}
+		}
+		if !want {
+			t.Fatal("an unproven level mismatch was downgraded to stale drift")
+		}
+	})
+
+	t.Run("an independent anchor defect is fatal", func(t *testing.T) {
+		root := translatedTree(t)
+		write(t, root, "docs/g/start.md", readText(t, root, "docs/g/start.md")+"\nEnglish change.\n")
+		write(t, root, "docs/ru/g/start.md", strings.Replace(readText(t, root, "docs/ru/g/start.md"), "### Подробности", "### Install", 1))
+		want := false
+		for _, p := range checkRussian(t, root) {
+			if strings.Contains(p.Message, "its own anchor") {
+				want = !IsStaleTranslation(p)
+			}
+		}
+		if !want {
+			t.Fatal("an anchor collision was downgraded to stale drift")
+		}
+	})
 }

@@ -6,16 +6,23 @@ FoxxyCode Agent основан на [coddy-agent](https://github.com/coddy-proje
 
 Скачайте архив для своей платформы из **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** (например, `foxxycode_X.Y.Z_linux_amd64.tar.gz`), распакуйте его и поместите бинарник **`foxxycode`** в `PATH` (Unix: `~/.local/bin`; Windows: `%LOCALAPPDATA%\Programs\foxxycode`).
 
-Архивы Linux и macOS также содержат **`foxxycode.1`**, **`foxxycode.bash`** и **`foxxycode.zsh`** рядом с бинарником. Поместите их в каталог **`share`**, соответствующий каталогу **`bin`**, в который вы установили бинарник (`~/.local/bin` -> `~/.local/share`), и **`foxxycode update`** будет обновлять их вместе с бинарником, поэтому **`man foxxycode`** и Tab-completion не отстанут от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
+Архивы Linux и macOS также содержат **`foxxycode.1`**, **`foxxycode.bash`** и **`foxxycode.zsh`** рядом с бинарником. Если бинарник находится в **`~/.local/bin`**, поместите их соответственно в **`~/.local/share/man/man1/foxxycode.1`**, **`~/.local/share/bash-completion/completions/foxxycode`** и **`~/.local/share/zsh/site-functions/_foxxycode`**; **`foxxycode update`** будет обновлять их вместе с бинарником, поэтому **`man foxxycode`** и Tab-completion не отстанут от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
 
 Создайте конфигурацию, если её нет.
 
 ```bash
 if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
-  curl -fsSLo config.example.yaml https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml &&
-    mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+  tmp="$(mktemp)" &&
+    curl -fsSL https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml -o "$tmp" &&
+    mkdir -p ~/.foxxycode &&
+    mv "$tmp" ~/.foxxycode/config.yaml
+  status=$?
+  rm -f "$tmp"
+  (exit "$status")
 fi
 ```
+
+Замените **`0.3.66`** в этом URL на установленный релиз, чтобы пример соответствовал схеме бинарника.
 
 Ручная установка не устанавливает systemd unit. В Linux, чтобы **`foxxycode serve`** работал как сервис вашей учётной записи, после настройки ключа провайдера один раз выполните **`foxxycode serve install`**: он запишет **`~/.config/systemd/user/foxxycode.service`** для установленного вами бинарника, включит его и запустит в **`~/FoxxyCode`**. См. [руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
 
@@ -31,24 +38,26 @@ man-страница и автодополнения оболочки подкл
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.3.66_linux_amd64.deb
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.deb" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.deb" SHA256SUMS | sha256sum -c - &&
+  sudo apt-get install "./foxxycode_${version}_linux_${arch}.deb"
 ```
 
 **Fedora, RHEL, openSUSE и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/download/0.3.66/foxxycode_0.3.66_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.3.66_linux_amd64.rpm
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.rpm" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.rpm" SHA256SUMS | sha256sum -c - &&
+  sudo dnf install "./foxxycode_${version}_linux_${arch}.rpm"
 ```
 
-Замените **`0.3.66`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
-[странице релизов](https://github.com/hijera/foxxy-agent/releases) перечислено, что
-опубликовал каждый тег, а **`SHA256SUMS`** рядом с файлами покрывает и пакеты.
-
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+Замените **`0.3.66`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. Примеры скачивают **`SHA256SUMS`** и проверяют выбранный пакет перед запуском установщика. В openSUSE вместо команды **`dnf`** выполните **`sudo zypper install ./foxxycode_${version}_linux_${arch}.rpm`**.
 
 Пакеты предлагают **`tmux`**, но не устанавливают его. FoxxyCode работает и без него, а консоль FoxxyCode
 хорошо работает внутри tmux, потому что сессия там переживает закрытый терминал или оборванное
@@ -240,4 +249,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=f0c931672fe09df3 -->
+<!-- docsgen:source sha256=0762c519fc9f920a -->

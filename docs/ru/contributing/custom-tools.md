@@ -96,7 +96,7 @@ type Env struct {
 
 ### 1. Определите действительно новую возможность
 
-Полный пример `git_log` ниже добавляет возможность, которой ещё нет; не регистрируйте второе имя для существующего встроенного инструмента вроде `webfetch`. Если новая возможность скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Используйте защищённый веб-клиент, который проверяет каждый URL и редирект и ограничивает размер ответа.
+Полный пример `git_log` ниже добавляет возможность, которой ещё нет; не регистрируйте второе имя для существующего встроенного инструмента вроде `webfetch`. Если новая возможность скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Реализуйте такую возможность в `internal/tools/web` рядом с защищённым клиентом и используйте его закрытые `send` и bounded-reader; эти проверки намеренно не экспортируются, чтобы вызывающий код не обходил и не дублировал их.
 
 ### 2. Описывайте аргументы только для новой возможности
 
@@ -130,7 +130,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 определяет список разрешённых инструментов `ToolSet`:
 
 - режим **`agent`** использует **пустой** `ToolSet`, то есть работает **без фильтрации** - модели предлагается каждый инструмент из реестра, а инструменты MCP добавляются в конец;
-- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, shell и наблюдение за фоном, вопросы, сохранение плана и выбранные инструменты сессии. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик, память и т. п.) остаются зарегистрированными, чтобы выполнение было согласованным, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
+- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, shell и наблюдение за фоном, вопросы, сохранение плана, чтение конфигурации (`config_get`, `config_changes`), `spawn_agent`, инструменты сессии вроде `compact_context` и `session_describe` и дополнения SVN только для чтения. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик и т. п.) остаются зарегистрированными, чтобы выполнение было согласованным, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
 
 Если новый встроенный инструмент должен быть безопасен для режима "План", добавьте его имя в `planToolNames` в `internal/agent/toolsets.go` и дополните `TestPlanToolSetFiltersToReadWebAndShell` в `internal/agent/react_test.go`.
 
@@ -211,7 +211,10 @@ import (
     "bytes"
     "context"
     "fmt"
+    "io"
     "os/exec"
+    "strings"
+    "time"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
     "github.com/hijera/foxxycode-agent/internal/tooling"
@@ -246,33 +249,63 @@ type gitLogArgs struct {
     Branch string `json:"branch"`
 }
 
+type cappedWriter struct {
+    w         io.Writer
+    remaining int64
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+    original := len(p)
+    if w.remaining <= 0 {
+        return original, nil
+    }
+    if int64(len(p)) > w.remaining {
+        p = p[:w.remaining]
+    }
+    w.remaining -= int64(len(p))
+    if len(p) == 0 {
+        return original, nil
+    }
+    _, err := w.w.Write(p)
+    return original, err
+}
+
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
     args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
 
-    limit := 10
-    if args.Limit > 0 {
-        limit = args.Limit
+    limit := min(max(args.Limit, 0), 100)
+    if limit == 0 {
+        limit = 10
     }
+    ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
 
-    cmdArgs := []string{
-        "log",
-        fmt.Sprintf("--max-count=%d", limit),
-        "--oneline",
-        "--decorate",
-    }
+    target := "HEAD"
     if args.Branch != "" {
-        cmdArgs = append(cmdArgs, args.Branch)
+        if strings.HasPrefix(args.Branch, "-") {
+            return "", fmt.Errorf("invalid branch %q", args.Branch)
+        }
+        target = args.Branch
+    }
+    resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
+    resolve.Dir = env.CWD
+    commitID, err := resolve.Output()
+    if err != nil {
+        return "", fmt.Errorf("resolve branch: %w", err)
     }
 
-    cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+    cmd := exec.CommandContext(ctx, "git", "log",
+        fmt.Sprintf("--max-count=%d", limit), "--oneline", "--decorate",
+        strings.TrimSpace(string(commitID)), "--")
     cmd.Dir = env.CWD
 
     var out bytes.Buffer
-    cmd.Stdout = &out
-    cmd.Stderr = &out
+    bounded := &cappedWriter{w: &out, remaining: 64 * 1024}
+    cmd.Stdout = bounded
+    cmd.Stderr = bounded
 
     if err := cmd.Run(); err != nil {
         return fmt.Sprintf("git log failed: %v\n%s", err, out.String()), nil
@@ -281,6 +314,9 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     result := out.String()
     if result == "" {
         return "(no commits)", nil
+    }
+    if bounded.remaining == 0 {
+        result += "\n[output capped at 64 KiB]"
     }
     return result, nil
 }
@@ -355,4 +391,4 @@ r.Register(gitLogTool())
 Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
 той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
 
-<!-- docsgen:source sha256=57e716fc13f3c0e3 -->
+<!-- docsgen:source sha256=aba9fda9decd815d -->

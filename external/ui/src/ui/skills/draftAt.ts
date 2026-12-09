@@ -301,9 +301,9 @@ function trimRightPageRef(s: string): string {
   return s.slice(0, end);
 }
 
-/** A character of a meta reference: letters, digits, **`_`**, **`-`** and **`.`** (ASCII). */
-function isRefChar(c: string): boolean {
-  return /^[\p{L}\p{N}_\-.]$/u.test(c);
+/** A character of a meta reference; documentation pages also take Unicode letters and numbers. */
+function isRefChar(c: string, page: boolean): boolean {
+  return /^[A-Za-z0-9_\-.]$/.test(c) || (page && /^[\p{L}\p{N}]$/u.test(c));
 }
 
 /**
@@ -332,7 +332,7 @@ function parseScheme(text: string, at: number): MentionToken | null {
       k += 3;
       continue;
     }
-    if (!isRefChar(c) && !(page && (c === "/" || c === "#"))) {
+    if (!isRefChar(c, page) && !(page && (c === "/" || c === "#"))) {
       break;
     }
     k += c.length;

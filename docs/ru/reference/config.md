@@ -425,7 +425,7 @@ VS Code (с расширением YAML), Zed, Neovim и Helix подхваты�
 
 ### `gateways`
 
-Адаптеры ботов мессенджеров (используются только бинарниками с -tags gateway или -tags gateway.telegram / gateway.pachca для одного адаптера; запускаются через foxxycode gateway). См. https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md и https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
+Адаптеры ботов мессенджеров (используются только бинарниками с -tags gateway или -tags gateway.telegram / gateway.pachca для одного адаптера; запускаются через foxxycode serve; отдельная команда foxxycode gateway поддерживает только Telegram). См. https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md и https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
 
 | Ключ | Тип | По умолчанию | Описание |
 |-----|-----|--------------|----------|

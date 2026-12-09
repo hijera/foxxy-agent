@@ -350,10 +350,11 @@ foxxycode plugin install yandex-wordstat@neuraldeep
   error that says what to run.
   When an entry supplies `skills` (a path or a list of paths relative to its source root), only
   those skill folders are installed. This supports catalogues such as `anthropics/skills`,
-  where several plugins share `source: "./"` and select different skills. Malformed values and an explicit list with no usable
-  selection fail the install instead of falling back to the whole repository. Unusable paths are
-  skipped while another valid selected folder still installs. Paths that leave the source root,
-  including symlinks to outside folders, are excluded.
+  where several plugins share `source: "./"` and select different skills. An omitted field, `null`,
+  an empty or whitespace-only string means no selection and discovers the whole repository; an
+  explicit empty list `[]`, a malformed value, or a selection with no usable path fails the install
+  instead of falling back. Unusable paths are skipped while another valid selected folder still
+  installs. Paths that leave the source root, including symlinks to outside folders, are excluded.
 - **`marketplace update <marketplace>`** reads the marketplace again and reinstalls the plugins
   installed from it; the ones never installed stay so. It works per plugin: a skill removed with
   `plugin remove` comes back while another skill of the same plugin is still installed. Without a name it does that for every

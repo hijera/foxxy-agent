@@ -458,5 +458,28 @@
         ]
       }
     ]
+  },
+  {
+    "in": "non-page schemes stay ASCII: @rule:deployЖ @session:sessЖ @agent:exploreЖ",
+    "tokens": [
+      {
+        "span": "@rule:deploy",
+        "readings": [
+          "rule:deploy"
+        ]
+      },
+      {
+        "span": "@session:sess",
+        "readings": [
+          "session:sess"
+        ]
+      },
+      {
+        "span": "@agent:explore",
+        "readings": [
+          "agent:explore"
+        ]
+      }
+    ]
   }
 ]

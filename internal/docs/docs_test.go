@@ -237,6 +237,8 @@ func TestRewriteLineTargetsMatchesTheActualOpeningBracket(t *testing.T) {
 		{"linked image", "[![alt](img.png)](mcp.md)", "[![alt](https://raw.githubusercontent.com/hijera/foxxy-agent/main/docs/features/img.png)](foxxycode:features/mcp)"},
 		{"stray delimiter after a link", "[Proxy](proxy.md), then the literal ](example.md).", "[Proxy](foxxycode:features/proxy), then the literal ](example.md)."},
 		{"escaped closing bracket", `[Literal \]](mcp.md)`, `[Literal \]](foxxycode:features/mcp)`},
+		{"escaped candidate", `[literal \](mcp.md)`, `[literal \](mcp.md)`},
+		{"escaped image marker", `\![MCP](mcp.md)`, `\![MCP](foxxycode:features/mcp)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rewriteLineTargets(tc.line, "docs/features/start.md", "features/start", "main", nil); got != tc.want {

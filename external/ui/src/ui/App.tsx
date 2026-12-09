@@ -3187,7 +3187,6 @@ export function App() {
     // A switch to another remote writes the new environment's route while
     // this app may still be listening; the route is the next app's to apply.
     const onHash = () => {
-      docsCommandSeqRef.current++;
       if (isAppEnvironment()) {
         applyLocationHash();
       }
@@ -8088,9 +8087,15 @@ export function App() {
         openDocsFromNav();
         return;
       }
+      const requestHash = window.location.hash;
       const seq = ++docsCommandSeqRef.current;
       void fetchDocsPage(arg, locale).then((res) => {
-        if (seq !== docsCommandSeqRef.current) return;
+        if (
+          seq !== docsCommandSeqRef.current ||
+          window.location.hash !== requestHash
+        ) {
+          return;
+        }
         if (
           res.ok &&
           docsCommandOpensPage(arg, res.data.title, res.data.source_title)

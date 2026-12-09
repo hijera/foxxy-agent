@@ -32,7 +32,7 @@ The release description is written by a **separate job** (`.github/workflows/rel
 
 ## 2. One-time repository setup
 
-1. **Workflow token permissions.** No repository-wide read/write setting is required: the release jobs declare `contents: write` for the operations they perform.
+1. **Workflow token permissions.** No repository-wide read/write setting is required: each release job declares the write scopes it needs - `contents: write` where tags or assets are written, `packages: write` for the Docker image, and `pages: write` for Pages publication.
 
 2. **Actions are enabled** - already done (check with `gh api repos/hijera/foxxy-agent/actions/permissions`).
 
@@ -67,17 +67,17 @@ The commit must already be on `origin/main` (the "tag must be on main" gate). Fe
 
 ```bash
 git fetch origin main --tags
-git tag --list --sort=-version:refname | head -20  # inspect real versions and choose an unused one
+git ls-remote --tags --sort=-version:refname --refs origin "0.*" | head -20  # inspect real fork versions and choose an unused one
 version=X.Y.Z                                     # replace with that unused version
 git tag "$version" origin/main                    # tag the intended commit explicitly
 git push origin "$version"                       # push only the tag, not main
 ```
 
-This starts all four tag-triggered builds: `Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension`. Release notes and the website, including `updatePlugins.xml` on Pages, remain separate dispatches: run **Actions -> Release notes -> Run workflow** with the tag and **Actions -> Website -> Run workflow**.
+This starts all four tag-triggered builds: `Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension`. Wait for the release to exist, for **Release binaries** and the other applicable asset builds to finish, and for the IntelliJ job to commit `docs/updatePlugins.xml` to `main`, then run **Actions -> Release notes -> Run workflow** with the tag and **Actions -> Website -> Run workflow**; an earlier Website dispatch can publish the previous download data and plugin manifest.
 
 ### C. Manually from the UI (`workflow_dispatch`)
 
-GitHub -> **Actions -> Tag release on merge -> Run workflow**:
+GitHub -> **Actions -> Tag release on merge -> Run workflow**, selecting the **`main`** ref:
 - empty input bumps the tag at the current `HEAD` of `main` and creates a release;
 - `release_tag = X.Y.Z` rebuilds an existing tag without bumping.
 

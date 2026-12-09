@@ -27,8 +27,9 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		return text
 	}
 	headings := map[string][]docs.Heading{}
-	var sourceText string
+	sourceFiles := map[string]bool{}
 	sourceRead := false
+	sourceLoaded := false
 	parse := func(file string) []docs.Heading {
 		if h, ok := headings[file]; ok {
 			return h
@@ -82,26 +83,58 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		if err != nil {
 			unescaped = p
 		}
-		// A non-Markdown destination that exists relative to the translation
-		// wins unless the English source carries the same target: a copied link
-		// keeps its source destination, while the translation's own file wins.
-		// Markdown links keep the English interpretation: their destination is
-		// the translation when one exists, anything else the same file.
 		here := path.Clean(path.Join(path.Dir(rel), unescaped))
 		there := path.Clean(path.Join(path.Dir(source), unescaped))
 		hereExists := !strings.HasPrefix(here, "../") && exists(here)
 		thereExists := !strings.HasPrefix(there, "../") && exists(there)
-		copiedFromSource := false
-		if thereExists {
-			if !sourceRead {
-				sourceText, _ = read(source)
-				sourceRead = true
-			}
-			copiedFromSource = strings.Contains(sourceText, "]("+t+")") || strings.Contains(sourceText, "](<"+t+">") || strings.Contains(sourceText, ": "+t)
+		if hereExists && strings.HasPrefix(unescaped, "./") && !strings.HasSuffix(here, ".md") {
+			return t
 		}
+		if thereExists && !sourceRead {
+			sourceRead = true
+			sourceText, err := read(source)
+			if err == nil {
+				sourceLoaded = true
+				var f docs.Fence
+				for _, line := range strings.Split(sourceText, "\n") {
+					if f.Step(line) {
+						continue
+					}
+					replaceTargets(line, func(target string) string {
+						if strings.HasPrefix(target, "{{") || strings.HasPrefix(target, "<") || strings.HasPrefix(target, "/") {
+							return target
+						}
+						u, err := url.Parse(target)
+						if err != nil || u.Scheme != "" {
+							return target
+						}
+						p, _, _ := strings.Cut(target, "#")
+						if p == "" {
+							return target
+						}
+						if decoded, err := url.PathUnescape(p); err == nil {
+							p = decoded
+						}
+						sourceFiles[path.Clean(path.Join(path.Dir(source), p))] = true
+						return target
+					})
+				}
+			}
+		}
+		copiedFromSource := sourceFiles[here] || sourceFiles[there]
 		var file string
 		switch {
-		case hereExists && (!thereExists || (!copiedFromSource && !strings.HasSuffix(there, ".md"))):
+		case copiedFromSource && hereExists && sourceFiles[here]:
+			file = here
+			if tr := translationOf(rel, here); tr != "" && exists(tr) {
+				file = tr
+			}
+		case copiedFromSource && thereExists && sourceFiles[there]:
+			file = there
+			if tr := translationOf(rel, there); tr != "" && exists(tr) {
+				file = tr
+			}
+		case hereExists && (!thereExists || (sourceLoaded && !copiedFromSource && !strings.HasSuffix(there, ".md"))):
 			file = here
 		case thereExists:
 			file = there
@@ -137,6 +170,7 @@ var (
 	targetInlineAngleRE = regexp.MustCompile(`\]\(<([^>]+)>`)
 	targetInlineRE      = regexp.MustCompile(`\]\(([^)\s]+)`)
 	targetAttrRE        = regexp.MustCompile(`(?:src|href)="([^"]+)`)
+	targetRefDefAngleRE = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+<([^>\n]+)>`)
 	targetRefDefRE      = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
 )
 
@@ -155,7 +189,7 @@ func replaceTargets(line string, fn func(string) string) string {
 	}
 	type edit struct{ start, end int }
 	var edits []edit
-	for _, re := range []*regexp.Regexp{targetInlineAngleRE, targetInlineRE, targetAttrRE, targetRefDefRE} {
+	for _, re := range []*regexp.Regexp{targetInlineAngleRE, targetInlineRE, targetAttrRE, targetRefDefAngleRE, targetRefDefRE} {
 		for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
 			if !inCode(m[0]) {
 				edits = append(edits, edit{m[2], m[3]})

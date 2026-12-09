@@ -148,7 +148,10 @@ func RenderLLMSFullLang(nav *Nav, tr *TranslatedNav, lang string, read func(rel 
 				return "", fmt.Errorf("%s: %w", path, err)
 			}
 			fmt.Fprintf(&b, "\n\n# %s / %s\n\n%s: %s\n\n", g.Title, p.Title, text.source, strings.TrimRight(base, "/")+"/"+path)
-			body, _, _ := withoutStamp(data)
+			body, _, ok := withoutStamp(data)
+			if !ok {
+				body = stampRE.ReplaceAllString(strings.ReplaceAll(data, "\r\n", "\n"), "")
+			}
 			b.WriteString(strings.TrimRight(body, "\n"))
 			b.WriteString("\n")
 		}

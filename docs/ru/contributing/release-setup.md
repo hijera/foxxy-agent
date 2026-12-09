@@ -39,7 +39,7 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
 
 ## 2. Разовая настройка репозитория (один раз)
 
-1. **Права workflow-токена.** Общая настройка read/write для всего репозитория не нужна: релизные задания сами объявляют `contents: write` для выполняемых операций.
+1. **Права workflow-токена.** Общая настройка read/write для всего репозитория не нужна: каждое релизное задание объявляет необходимые права - `contents: write` для тегов и ассетов, `packages: write` для образа Docker и `pages: write` для публикации Pages.
 
 2. **Actions включены**  -  уже да (проверка: `gh api repos/hijera/foxxy-agent/actions/permissions`).
 
@@ -92,16 +92,16 @@ git push -u origin my-change
 
 ```bash
 git fetch origin main --tags
-git tag --list --sort=-version:refname | head -20  # посмотрите реальные версии и выберите неиспользованную
+git ls-remote --tags --sort=-version:refname --refs origin "0.*" | head -20  # inspect real fork versions and choose an unused one
 version=X.Y.Z                                     # замените на эту неиспользованную версию
 git tag "$version" origin/main                    # явно пометьте нужный коммит
 git push origin "$version"                       # пушьте только тег, не main
 ```
-По `push: tags` запустятся все четыре сборки: `Release binaries`, `Docker build and push`, `IntelliJ plugin` и `VS Code extension`. Описание релиза и сайт, включая `updatePlugins.xml` на Pages, остаются отдельными запусками: выполните **Actions → Release notes → Run workflow** с тегом и **Actions → Website → Run workflow**.
+По `push: tags` запустятся все четыре сборки: `Release binaries`, `Docker build and push`, `IntelliJ plugin` и `VS Code extension`. Дождитесь создания релиза, завершения **Release binaries** и остальных нужных сборок ассетов, а также коммита `docs/updatePlugins.xml` в `main` от задания IntelliJ, затем выполните **Actions → Release notes → Run workflow** с тегом и **Actions → Website → Run workflow**; более ранний запуск Website может опубликовать прежние данные загрузок и манифест плагина.
 
 ### C. Вручную из UI (workflow_dispatch)
 
-GitHub → **Actions → "Tag release on merge" → Run workflow**:
+GitHub → **Actions → "Tag release on merge" → Run workflow**, выбрав ref **`main`**:
 - пустой ввод  -  бампит тег на текущем `HEAD` ветки `main` и делает релиз;
 - `release_tag = X.Y.Z`  -  пересобирает уже существующий тег без бампа.
 
@@ -224,4 +224,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=d36a00acaea25e3f -->
+<!-- docsgen:source sha256=8644c190e4c44a19 -->

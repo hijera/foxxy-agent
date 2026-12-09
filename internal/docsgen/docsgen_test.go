@@ -431,3 +431,22 @@ func TestCheckLinksChecksAngleDestinationWithoutSpaces(t *testing.T) {
 		t.Fatalf("problems = %v, want a broken angle-bracket destination", problems)
 	}
 }
+
+func TestCheckLinksChecksAngleReferenceDefinition(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) { return "[guide][g]\n\n[g]: <missing.md>\n", nil }
+	problems := checkLinks([]string{page}, read, func(string) bool { return false })
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "missing.md") {
+		t.Fatalf("angle reference destination escaped checking: %v", problems)
+	}
+}
+
+func TestCheckLinksHonorsLongerFence(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) {
+		return "# Real\n\n````md\n```\n## Fake\n[bad](missing.md)\n```\n````\n\n[real](#real)\n", nil
+	}
+	if problems := checkLinks([]string{page}, read, func(string) bool { return false }); len(problems) != 0 {
+		t.Fatalf("a short fence marker exposed an example: %v", problems)
+	}
+}

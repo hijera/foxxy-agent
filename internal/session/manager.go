@@ -1475,7 +1475,7 @@ func (m *Manager) admissible(sessionID string, state *State) error {
 
 func claimQueuedAttachment(out []acp.ContentBlock, claimed map[string]int, key string, block acp.ContentBlock) []acp.ContentBlock {
 	if i, ok := claimed[key]; ok {
-		if strings.HasPrefix(out[i].Resource.Text, "Not inlined:") && !strings.HasPrefix(block.Resource.Text, "Not inlined:") {
+		if out[i].Resource != nil && out[i].Resource.InlineFailed && block.Resource != nil && !block.Resource.InlineFailed {
 			out[i] = block
 		}
 		return out

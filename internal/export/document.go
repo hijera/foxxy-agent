@@ -145,7 +145,7 @@ func ResolveExportRequest(cwd string, req ExportRequest, at time.Time) (ExportFo
 		case isExistingDir(abs):
 			format = ExportFormatMarkdown
 		case filepath.Ext(filepath.Base(target)) == "":
-			return "", ExportTarget{}, fmt.Errorf("%q is neither an export format nor an existing directory (supported formats: md or markdown, html, json, jsonl)", target)
+			return "", ExportTarget{}, fmt.Errorf("%q is neither an export format nor an existing directory (supported formats: md or markdown, html, json, jsonl, pdf, docx)", target)
 		default:
 			f, ok := ExportFormatForPath(target)
 			if !ok {

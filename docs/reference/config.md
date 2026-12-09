@@ -425,7 +425,7 @@ Cron-driven scheduled jobs (used only by binaries built with -tags scheduler). J
 
 ### `gateways`
 
-Messenger bot adapters (used only by binaries built with -tags gateway, or -tags gateway.telegram / gateway.pachca for one adapter; run with foxxycode gateway). See https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md and https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
+Messenger bot adapters (used only by binaries built with -tags gateway, or -tags gateway.telegram / gateway.pachca for one adapter; run with foxxycode serve; the standalone foxxycode gateway command is Telegram-only). See https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md and https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|

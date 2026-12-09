@@ -58,6 +58,8 @@ type Fence struct {
 	length int
 }
 
+func (f *Fence) Inside() bool { return f.open }
+
 // Step reports whether the line is code or a fence marker, which no reader
 // of prose should look into, and advances the state.
 func (f *Fence) Step(line string) bool {
@@ -91,6 +93,9 @@ func openFence(line string) (marker byte, length int, ok bool) {
 	length = 0
 	for length < len(line) && line[length] == marker {
 		length++
+	}
+	if marker == '`' && strings.Contains(line[length:], "`") {
+		return 0, 0, false
 	}
 	return marker, length, true
 }
@@ -313,7 +318,7 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 	}
 	var edits []edit
 	for _, m := range linkTargetRE.FindAllStringSubmatchIndex(line, -1) {
-		if inCode(m[0]) {
+		if inCode(m[0]) || escapedDelimiter(line, m[0]) {
 			continue
 		}
 		// An image is the link whose text opens with "![". Match brackets so a
@@ -339,7 +344,8 @@ func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string 
 			}
 		}
 		if open >= 0 {
-			edits = append(edits, edit{m[2], m[3], open > 0 && line[open-1] == '!'})
+			image := open > 0 && line[open-1] == '!' && !escapedDelimiter(line, open-1)
+			edits = append(edits, edit{m[2], m[3], image})
 		}
 	}
 	for _, m := range refDefRE.FindAllStringSubmatchIndex(line, -1) {

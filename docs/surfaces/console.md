@@ -477,9 +477,12 @@ offers the same tools; under `--remote` the server owns the reload.
 | up / down | history at the first/last line; cursor movement otherwise |
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/mode/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/mode/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 The question modal spends every row on its option label and prints the
 description of the highlighted option under the list, word-wrapped over the
@@ -534,9 +537,12 @@ The block belongs to the running console only. Reopening the session with
 `!!` command is written to disk.
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/reasoning/permission/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/reasoning/permission/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 A background subagent keeps working after the turn that spawned it has ended,
 and when it needs a permission it asks through the same modal, titled

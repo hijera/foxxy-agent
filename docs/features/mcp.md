@@ -619,7 +619,8 @@ and paged transcript reads, never start a deferred server.
    handshake (transport setup + `initialize` + `tools/list`) is bounded at **20 s**. A server that times out during initialization is tried once more at the next prompt; other failures are not retried automatically.
    The console starts a restored session's configured servers in the background immediately. The web UI also warms a selected session on explicit activation. Other passive surfaces leave them cold until the first
    turn: reading stored history starts no configured MCP process, ACP
-   client-supplied servers still connect on load, and the first turn starts the
+   client-supplied servers are still dialed concurrently, and `session/new` and
+   `session/load` wait for those connection attempts. The first turn starts the
    configured servers through the same trust gate.
 2. A prompt turn — the only thing that needs the tools — waits for that connect to settle
    before it builds its tool set. While it waits, HTTP clients get `event: mcp_phase`

@@ -357,7 +357,7 @@ func BackgroundReapTool() *tooling.Tool {
 			Description: "Find and kill background processes of this session that outlived the foxxycode run which started them. " +
 				"After a crash or a hard kill, the pool no longer owns those processes but they are still on the machine, and background_stop by id is the only other way to reach them. " +
 				"Call it when the task list shows orphaned work, or when something from an earlier run is still holding a port or a lock. " +
-				"Reports what it killed; killing nothing is a normal answer.",
+				"Reports which groups it stopped and which could not be stopped; killing nothing is a normal answer.",
 			InputSchema: map[string]interface{}{
 				"type":       "object",
 				"properties": map[string]interface{}{},
@@ -375,10 +375,26 @@ func BackgroundReapTool() *tooling.Tool {
 				return "No leftover background processes from an earlier run.", nil
 			}
 
-			var b strings.Builder
-			fmt.Fprintf(&b, "Killed %d leftover background process group(s):\n", len(reaped))
+			var stopped, failed []bgtask.Snapshot
 			for _, t := range reaped {
-				fmt.Fprintf(&b, "- %s (pid %d) %s\n", t.ID, t.PID, t.Label)
+				if t.Status == bgtask.StatusStopped {
+					stopped = append(stopped, t)
+				} else {
+					failed = append(failed, t)
+				}
+			}
+			var b strings.Builder
+			if len(stopped) > 0 {
+				fmt.Fprintf(&b, "Killed %d leftover background process group(s):\n", len(stopped))
+				for _, t := range stopped {
+					fmt.Fprintf(&b, "- %s (pid %d) %s\n", t.ID, t.PID, t.Label)
+				}
+			}
+			if len(failed) > 0 {
+				fmt.Fprintf(&b, "Could not stop %d leftover background process group(s):\n", len(failed))
+				for _, t := range failed {
+					fmt.Fprintf(&b, "- %s (pid %d) %s: %s\n", t.ID, t.PID, t.Label, t.Error)
+				}
 			}
 			return strings.TrimRight(b.String(), "\n"), nil
 		},

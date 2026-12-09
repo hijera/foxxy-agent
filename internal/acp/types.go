@@ -997,6 +997,9 @@ type Resource struct {
 	MimeType string `json:"mimeType,omitempty"`
 	Text     string `json:"text,omitempty"`
 
+	// InlineFailed marks a resource whose read failed, independently of its display text.
+	InlineFailed bool `json:"-"`
+
 	// Mention describes a resource the agent resolved from an "@" reference.
 	// It stays in the process: the model reads it as attributes of the
 	// attachment element, and no client is ever sent it.

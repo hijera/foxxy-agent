@@ -511,9 +511,9 @@ func (b *Bot) helpText() string {
 	sb.WriteString("/help - this message\n\n")
 	sb.WriteString("Reply to a message to ask about it.\n")
 	if b.nickname != "" {
-		sb.WriteString("In a group chat mention me (@" + b.nickname + ") or reply to my message; commands there need the mention too.")
+		sb.WriteString("In a group chat mention me (@" + b.nickname + ") or reply to my message; commands there need the mention or a direct reply too.")
 	} else {
-		sb.WriteString("In a group chat mention me or reply to my message; commands there need the mention too.")
+		sb.WriteString("In a group chat mention me or reply to my message; commands there need the mention or a direct reply too.")
 	}
 	return sb.String()
 }

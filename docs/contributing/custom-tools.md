@@ -103,7 +103,7 @@ package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `S
 
 ### 1. Define a genuinely new capability
 
-The complete `git_log` example below adds a capability that does not already exist; do not register a second name for an existing built-in such as `webfetch`. When a new capability fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Reuse the guarded web client, which validates every URL and redirect and caps the response.
+The complete `git_log` example below adds a capability that does not already exist; do not register a second name for an existing built-in such as `webfetch`. When a new capability fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Implement that capability inside `internal/tools/web` beside the guarded client and reuse its private `send` and bounded-reader path; those guards are deliberately not exported for callers to bypass or duplicate.
 
 ### 2. Define arguments only for a new capability
 
@@ -139,7 +139,7 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, plan persistence and selected session tools. Other builtins (workspace writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, plan persistence, read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
 
 When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`.
 
@@ -224,7 +224,10 @@ import (
     "bytes"
     "context"
     "fmt"
+    "io"
     "os/exec"
+    "strings"
+    "time"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
     "github.com/hijera/foxxycode-agent/internal/tooling"
@@ -259,33 +262,63 @@ type gitLogArgs struct {
     Branch string `json:"branch"`
 }
 
+type cappedWriter struct {
+    w         io.Writer
+    remaining int64
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+    original := len(p)
+    if w.remaining <= 0 {
+        return original, nil
+    }
+    if int64(len(p)) > w.remaining {
+        p = p[:w.remaining]
+    }
+    w.remaining -= int64(len(p))
+    if len(p) == 0 {
+        return original, nil
+    }
+    _, err := w.w.Write(p)
+    return original, err
+}
+
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
     args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
 
-    limit := 10
-    if args.Limit > 0 {
-        limit = args.Limit
+    limit := min(max(args.Limit, 0), 100)
+    if limit == 0 {
+        limit = 10
     }
+    ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
 
-    cmdArgs := []string{
-        "log",
-        fmt.Sprintf("--max-count=%d", limit),
-        "--oneline",
-        "--decorate",
-    }
+    target := "HEAD"
     if args.Branch != "" {
-        cmdArgs = append(cmdArgs, args.Branch)
+        if strings.HasPrefix(args.Branch, "-") {
+            return "", fmt.Errorf("invalid branch %q", args.Branch)
+        }
+        target = args.Branch
+    }
+    resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
+    resolve.Dir = env.CWD
+    commitID, err := resolve.Output()
+    if err != nil {
+        return "", fmt.Errorf("resolve branch: %w", err)
     }
 
-    cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+    cmd := exec.CommandContext(ctx, "git", "log",
+        fmt.Sprintf("--max-count=%d", limit), "--oneline", "--decorate",
+        strings.TrimSpace(string(commitID)), "--")
     cmd.Dir = env.CWD
 
     var out bytes.Buffer
-    cmd.Stdout = &out
-    cmd.Stderr = &out
+    bounded := &cappedWriter{w: &out, remaining: 64 * 1024}
+    cmd.Stdout = bounded
+    cmd.Stderr = bounded
 
     if err := cmd.Run(); err != nil {
         return fmt.Sprintf("git log failed: %v\n%s", err, out.String()), nil
@@ -294,6 +327,9 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     result := out.String()
     if result == "" {
         return "(no commits)", nil
+    }
+    if bounded.remaining == 0 {
+        result += "\n[output capped at 64 KiB]"
     }
     return result, nil
 }

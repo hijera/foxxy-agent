@@ -290,4 +290,4 @@ make check-image IMAGE_PLATFORMS=linux/arm64
 
 Скрипт создаёт временный **`config.yaml`**, поднимает **`foxxycode`** через **`docker-compose.dev.yml`**, ждёт **`/v1/models`** и запускает **`examples/httpserver/http_smoke_gateway.py`**.
 
-<!-- docsgen:source sha256=f5be03c826631ca0 -->
+<!-- docsgen:source sha256=0d924ffc9f4bff7c -->

@@ -86,7 +86,7 @@ window.foxxycodeUi: {
 
 `setTheme` проходит тот же путь, что выбор темы в UI: обновляет `data-theme`, `color-scheme`, cookie, и каждый подписанный компонент React перерисовывается.
 
-`setLocale` обновляет `<html lang>`, cookie `foxxycode_ui_lang` и перерисовывает каждый компонент, использующий i18n provider (тот же путь, что выбор языка в **Settings → Appearance** в SPA).
+`setLocale` обновляет `<html lang>`, cookie `foxxycode_ui_lang` и перерисовывает каждый компонент, использующий i18n provider (тот же путь живого обновления, что выбор языка в **Settings → Appearance** в SPA). Выбор в Appearance дополнительно сохраняет `ui.locale` в конфигурации backend; после cookie-only изменения через `setLocale` следующий запуск может снова применить настроенную локаль.
 
 ## Язык UI (`?lang=` и `setLocale`)
 
@@ -222,4 +222,4 @@ go test ./internal/platform -run '^TestRevealDesktopFeature$' -count=1 -v
 
 Описанные выше контракты `?theme=`, `?lang=` и `window.foxxycodeUi` не меняются.
 
-<!-- docsgen:source sha256=c6b14acf885c83be -->
+<!-- docsgen:source sha256=a5ad69848917112f -->

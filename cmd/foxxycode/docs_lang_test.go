@@ -76,8 +76,8 @@ func TestDocsOtherVerbsHonourTheOptionTerminator(t *testing.T) {
 	if err := runDocs([]string{"list", "--", "--slugs"}, &out); err != nil {
 		t.Fatalf("list after terminator: %v", err)
 	}
-	if !strings.Contains(out.String(), "features/mentions\n") {
-		t.Fatalf("list did not print slugs: %.200s", out.String())
+	if !strings.Contains(out.String(), "documentation. Read a page with:") || strings.HasPrefix(out.String(), "features/mentions\n") {
+		t.Fatalf("list treated a post-terminator token as a flag: %.200s", out.String())
 	}
 }
 

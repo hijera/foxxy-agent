@@ -346,7 +346,7 @@ Usage of sessions list:
 ```text
 usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-        export format: md, html, json, jsonl, pdf, docx (default: from the --out extension, else md)
+        export format: md, html, json, jsonl, pdf, docx (default: from a file --out extension; md when --out is omitted or names a directory)
   -no-thinking
         leave out the model's reasoning
   -no-tools

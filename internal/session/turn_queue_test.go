@@ -620,7 +620,7 @@ func TestQueueVersionDoesNotRestartWithTheState(t *testing.T) {
 }
 
 func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
-	failed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: timeout"}}
+	failed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: timeout", InlineFailed: true}}
 	succeeded := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "page body"}}
 	claimed := map[string]int{}
 	out := claimQueuedAttachment(nil, claimed, "url|https://example.com", failed)
@@ -631,5 +631,13 @@ func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
 	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
 	if len(out) != 1 || out[0].Resource.Text != "page body" {
 		t.Fatalf("a later failure replaced the successful fetch: %+v", out)
+	}
+
+	prefixed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: this is the file's first line"}}
+	claimed = map[string]int{}
+	out = claimQueuedAttachment(nil, claimed, "url|https://example.com", prefixed)
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
+	if len(out) != 1 || out[0].Resource.Text != prefixed.Resource.Text {
+		t.Fatalf("successful text with the old marker prefix was replaced: %+v", out)
 	}
 }

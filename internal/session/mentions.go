@@ -363,6 +363,7 @@ func (r *mentionResolver) resolvePath(reading mention.PathReading, typed string)
 			return nil, false, true
 		}
 		res.Text = fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		res.InlineFailed = true
 		return res, true, true
 	}
 	if info.IsDir() {
@@ -394,7 +395,7 @@ func (r *mentionResolver) resolvePath(reading mention.PathReading, typed string)
 		return nil, false, true
 	}
 	if !r.dry {
-		res.Text = readMentionFile(loc, info, reading.Range)
+		res.Text, res.InlineFailed = readMentionFile(loc, info, reading.Range)
 	}
 	return res, true, true
 }
@@ -421,13 +422,13 @@ func unwrapPathError(err error) error {
 	return err
 }
 
-// readMentionFile returns the text a file mention inlines: the file, or the
-// lines of its range, or a note saying why there is nothing to inline.
-func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) string {
+// readMentionFile returns the text a file mention inlines and whether it failed:
+// the file, the lines of its range, or a note saying why there is nothing to inline.
+func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) (string, bool) {
 	size := info.Size()
 	if rng.IsZero() && size > MaxPromptAttachmentBytes {
 		return fmt.Sprintf("Not inlined: %s is %s, over the %s a mention inlines. Read the part you need with the read tool (offset and limit), or mention a line range such as @%s:1-200.",
-			loc.Display, humanBytes(size), humanBytes(MaxPromptAttachmentBytes), loc.Display)
+			loc.Display, humanBytes(size), humanBytes(MaxPromptAttachmentBytes), loc.Display), true
 	}
 	limit := int64(MaxPromptAttachmentBytes)
 	if !rng.IsZero() {
@@ -435,22 +436,22 @@ func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) 
 	}
 	f, err := os.Open(loc.Abs)
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err)), true
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err)), true
 	}
 	text, _, err := textenc.DecodeToUTF8(data)
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s is binary, or text in an encoding that could not be detected (%s).", loc.Display, humanBytes(size))
+		return fmt.Sprintf("Not inlined: %s is binary, or text in an encoding that could not be detected (%s).", loc.Display, humanBytes(size)), true
 	}
 	if rng.IsZero() {
 		if text == "" {
-			return "(empty file)"
+			return "(empty file)", false
 		}
-		return text
+		return text, false
 	}
 	sliced, err := sliceLines(text, rng.Start, rng.End)
 	if err != nil {
@@ -458,16 +459,16 @@ func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			lines++
 		}
-		return fmt.Sprintf("Not inlined: lines %d-%d are past the end of %s, which has %d lines.", rng.Start, rng.End, loc.Display, lines)
+		return fmt.Sprintf("Not inlined: lines %d-%d are past the end of %s, which has %d lines.", rng.Start, rng.End, loc.Display, lines), true
 	}
 	if len(sliced) > MaxPromptAttachmentBytes {
 		cut := sliced[:MaxPromptAttachmentBytes]
 		for !utf8.ValidString(cut) && len(cut) > 0 {
 			cut = cut[:len(cut)-1]
 		}
-		return cut + fmt.Sprintf("\n\n[cut at %s: the range is longer than a mention inlines]", humanBytes(MaxPromptAttachmentBytes))
+		return cut + fmt.Sprintf("\n\n[cut at %s: the range is longer than a mention inlines]", humanBytes(MaxPromptAttachmentBytes)), false
 	}
-	return sliced
+	return sliced, false
 }
 
 func humanBytes(n int64) string {
@@ -630,10 +631,11 @@ func (r *mentionResolver) resolveURL(u string) (*acp.Resource, bool) {
 		text = fmt.Sprintf("Not inlined: %s could not be read (%v). The webfetch tool can try again.", u, err)
 	}
 	return &acp.Resource{
-		URI:      u,
-		MimeType: "text/markdown; charset=utf-8",
-		Text:     text,
-		Mention:  &acp.ResourceMention{Kind: mention.KindURL, Name: u},
+		URI:          u,
+		MimeType:     "text/markdown; charset=utf-8",
+		Text:         text,
+		InlineFailed: err != nil,
+		Mention:      &acp.ResourceMention{Kind: mention.KindURL, Name: u},
 	}, true
 }
 
