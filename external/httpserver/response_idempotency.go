@@ -56,20 +56,27 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 	var receipt *session.ResponseReceipt
 	claimed := false
 	if origin == session.PrintOrigin {
-		receipt, err = fs.LookupResponseRequest(key, legacyFingerprint)
-		if err == nil && receipt != nil {
-			meta, metaErr := fs.ReadMeta(receipt.SessionID)
-			switch {
-			case metaErr == nil && session.IsPrintOrigin(meta.Origin):
-			case metaErr == nil:
-				receipt = nil
-			default:
-				receipt = nil
-				err = session.ErrResponseRequestConflict
+		receipt, err = fs.LookupResponseRequest(claimKey, fingerprint)
+		if err == nil && receipt == nil {
+			var legacy *session.ResponseReceipt
+			legacy, err = fs.LookupResponseRequest(key, "")
+			if err == nil && legacy != nil {
+				meta, metaErr := fs.ReadMeta(legacy.SessionID)
+				switch {
+				case metaErr == nil && session.IsPrintOrigin(meta.Origin):
+					if legacy.Fingerprint != "" && legacy.Fingerprint != legacyFingerprint {
+						err = session.ErrResponseRequestConflict
+					} else {
+						receipt = legacy
+					}
+				case metaErr == nil:
+				default:
+					err = session.ErrResponseRequestConflict
+				}
 			}
 		}
 		if err != nil && !errors.Is(err, session.ErrResponseRequestConflict) {
-			s.log.Error("legacy response request lookup", "error", err)
+			s.log.Error("print response request lookup", "error", err)
 			http.Error(w, `{"error":{"message":"request receipt unavailable; retry the same key"}}`, http.StatusServiceUnavailable)
 			return
 		}

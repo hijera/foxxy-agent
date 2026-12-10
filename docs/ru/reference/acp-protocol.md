@@ -807,4 +807,4 @@ HTTP **`POST /v1/responses`** принимает тот же хук через J
 }
 ```
 
-<!-- docsgen:source sha256=2ea201252cd1b27e -->
+<!-- docsgen:source sha256=34b38661eaed6f21 -->

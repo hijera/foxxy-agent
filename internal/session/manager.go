@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -2751,7 +2752,9 @@ func (m *Manager) reconcileConfiguredMCPServer(ctx context.Context, st *State, g
 // AcquireComposerTurnLockWaiting, and HandleSessionPromptWithSender - so no
 // path can finish a turn without draining. The waiting variant matters most:
 // it is what the streaming HTTP composer takes before handing the turn on with
-// SkipTurnLock, so without it the main SPA path would never drain at all.
+// SkipTurnLock, so without it the main SPA path would never drain at all. The
+// session.json check also runs here so that path cannot admit a bundle a
+// conditional delete removed while this process waited for the lock.
 //
 // SetSessionWorkspace deliberately takes the raw lock instead: it has just
 // redialled for the new working directory itself, and draining on top would
@@ -2760,6 +2763,16 @@ func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (f
 	unlock, err := m.acquirePromptTurnLock(sessionID, st)
 	if err != nil {
 		return nil, err
+	}
+	if dir := strings.TrimSpace(st.GetPersistedSessionDir()); dir != "" {
+		_, statErr := os.Stat(filepath.Join(dir, sessionMetaFile))
+		if statErr != nil {
+			unlock()
+			if os.IsNotExist(statErr) {
+				return nil, fmt.Errorf("%w: %s", ErrSessionGone, sessionID)
+			}
+			return nil, fmt.Errorf("check session bundle %s: %w", sessionID, statErr)
+		}
 	}
 	// fork(session-disk-refresh): under the lock another process holding the
 	// same bundle is not in a turn, so what it wrote is complete.
@@ -2782,10 +2795,10 @@ func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (f
 // another process, so its in-memory counter may be behind the generation that
 // process persisted. Refreshing before the runner records its outcome makes
 // the next outcome allocation monotonic across processes. The refresh is an
-// optimization: a bundle that cannot be read (deleted mid-session, a corrupt
-// or half-written session.json from an older build) must not refuse the turn
-// itself - the in-memory counter stays a safe floor because outcome
-// recording is monotonic, and the next successful persist re-syncs.
+// optimization: a corrupt or half-written session.json from an older build
+// does not fail the turn here - the in-memory counter stays a safe floor because
+// outcome recording is monotonic, and the next successful persist re-syncs. A
+// bundle deleted before admission was already refused by the lock wrapper.
 func (m *Manager) synchronizeActivityAfterTurnLock(st *State) error {
 	if m.store == nil || st == nil || strings.TrimSpace(st.GetPersistedSessionDir()) == "" {
 		return nil

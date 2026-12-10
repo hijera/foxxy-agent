@@ -85,6 +85,43 @@ func TestLatestPrintSessionFallsBackToUnmarkedLegacyRun(t *testing.T) {
 	}
 }
 
+func TestLatestPrintSessionLegacyFallbackSkipsGatewaySessions(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	now := time.Now()
+	writeSnapshotFixture(t, store.Root, "sess-legacy-print", work, now.Add(-time.Hour))
+	writeSnapshotFixture(t, store.Root, "sess-gateway", work, now)
+	metaPath := filepath.Join(store.Root, "sess-gateway", "session.json")
+	meta, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta = []byte(strings.Replace(string(meta), `"updatedAt"`, `"origin":"gateway:telegram","updatedAt"`, 1))
+	if err := os.WriteFile(metaPath, meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := latestSessionID(store, work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess-legacy-print" {
+		t.Fatalf("print continuation picked %q, want the unmarked legacy run", id)
+	}
+}
+
+func TestLatestPrintSessionLegacyFallbackRejectsAmbiguousSessions(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	now := time.Now()
+	writeSnapshotFixture(t, store.Root, "sess-legacy-print", work, now.Add(-time.Hour))
+	writeSnapshotFixture(t, store.Root, "sess-interactive", work, now)
+	if _, err := latestSessionID(store, work, true); err == nil || !strings.Contains(err.Error(), "cannot identify") {
+		t.Fatalf("ambiguous legacy continuation error = %v", err)
+	}
+}
+
 func TestLatestPrintSessionIgnoresNewerInteractiveSessions(t *testing.T) {
 	root := t.TempDir()
 	work := filepath.Join(root, "work")

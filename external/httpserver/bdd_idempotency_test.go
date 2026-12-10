@@ -197,19 +197,19 @@ func TestResponseIdempotencyIncludesAndValidatesSessionOrigin(t *testing.T) {
 	s := &idempotencyFeature{root: t.TempDir()}
 	s.boot()
 	defer s.srv.Drain()
-	first := s.request("origin-key", "same text", false)
+	first := s.request("origin-key", "local text", false)
 	if first.Code != 200 {
 		t.Fatalf("first status = %d", first.Code)
 	}
-	printRun := s.requestOrigin("origin-key", "same text", false, session.PrintOrigin)
+	printRun := s.requestOrigin("origin-key", "print text", false, session.PrintOrigin)
 	if printRun.Code != 200 || printRun.Header().Get("Idempotency-Replayed") != "" || s.calls != 2 {
-		t.Fatalf("print retry replayed the local response: status=%d calls=%d headers=%v", printRun.Code, s.calls, printRun.Header())
+		t.Fatalf("print request conflicted with the local response: status=%d calls=%d headers=%v", printRun.Code, s.calls, printRun.Header())
 	}
-	printReplay := s.requestOrigin("origin-key", "same text", false, session.PrintOrigin)
+	printReplay := s.requestOrigin("origin-key", "print text", false, session.PrintOrigin)
 	if printReplay.Code != 200 || printReplay.Header().Get("Idempotency-Replayed") != "true" || s.calls != 2 {
 		t.Fatalf("print response was not replayed in its own origin: status=%d calls=%d headers=%v", printReplay.Code, s.calls, printReplay.Header())
 	}
-	localReplay := s.request("origin-key", "same text", false)
+	localReplay := s.request("origin-key", "local text", false)
 	if localReplay.Code != 200 || localReplay.Header().Get("Idempotency-Replayed") != "true" || s.calls != 2 {
 		t.Fatalf("local response was not replayed in its own origin: status=%d calls=%d headers=%v", localReplay.Code, s.calls, localReplay.Header())
 	}

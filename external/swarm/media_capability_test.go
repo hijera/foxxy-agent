@@ -301,7 +301,7 @@ func TestRelayCORSCarriesTheFilesWindowHeaders(t *testing.T) {
 	}
 	_ = res.Body.Close()
 	exposed := strings.ToLower(res.Header.Get("Access-Control-Expose-Headers"))
-	for _, h := range []string{"etag", "content-range", "accept-ranges", "content-disposition"} {
+	for _, h := range []string{"x-foxxycode-session-id", "idempotency-replayed", "etag", "content-range", "accept-ranges", "content-disposition"} {
 		if !strings.Contains(exposed, h) {
 			t.Errorf("response exposes %q, missing %s", exposed, h)
 		}

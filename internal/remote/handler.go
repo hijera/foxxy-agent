@@ -422,6 +422,7 @@ func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (strin
 
 func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legacy bool) (string, error) {
 	latest, latestAt := "", time.Time{}
+	legacyCandidates := 0
 	cursor := ""
 	for {
 		res, err := h.listSessionsQuery(ctx, cursor, "", includePrint, legacy)
@@ -430,6 +431,9 @@ func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legac
 		}
 		sawUnpinned := false
 		for _, row := range res.Sessions {
+			if legacy && strings.TrimSpace(row.Origin) != "" {
+				continue
+			}
 			at, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
 			if err != nil {
 				at = time.Time{}
@@ -437,15 +441,21 @@ func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legac
 			if latest == "" || at.After(latestAt) {
 				latest, latestAt = row.ID, at
 			}
+			if legacy {
+				legacyCandidates++
+			}
 			sawUnpinned = sawUnpinned || !row.Pinned
 		}
-		if sawUnpinned || res.NextCursor == "" {
+		if (!legacy && sawUnpinned) || res.NextCursor == "" {
 			break
 		}
 		if len(res.Sessions) == 0 || res.NextCursor == cursor {
 			return "", errors.New("remote session pagination did not advance")
 		}
 		cursor = res.NextCursor
+	}
+	if legacy && legacyCandidates > 1 {
+		return "", fmt.Errorf("cannot identify the previous legacy print run among %d unmarked sessions; use --session-id <id>", legacyCandidates)
 	}
 	return latest, nil
 }

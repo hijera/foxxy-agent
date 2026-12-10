@@ -267,6 +267,7 @@ type sessionListResponse struct {
 		Title     string `json:"title,omitempty"`
 		UpdatedAt string `json:"updatedAt,omitempty"`
 		CWD       string `json:"cwd,omitempty"`
+		Origin    string `json:"origin,omitempty"`
 		Pinned    bool   `json:"pinned,omitempty"`
 	} `json:"sessions"`
 	NextCursor string `json:"nextCursor,omitempty"`

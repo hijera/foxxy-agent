@@ -137,7 +137,7 @@ Approval surfaces:
 | `notify_on_finish` | For a background run: wake the parent with the outcome when the child finishes, by default where a waker is available; set `false` explicitly to disable it ([Background tasks](background-tasks.md)). Forced **off** for a foreground spawn, whose report already comes back in the tool result, and for any spawn made by a child. |
 | `resume` | Continue a finished run of this session instead of starting a new child: its task id (`bg_…`) or its child session id (`sess_…`) from an earlier result. The child keeps its transcript and takes `prompt` as its next message; `agent` must name the same subagent ([Resuming a run](#resuming-a-run)). |
 
-The tool is registered when `subagents.enable` is on and offered in `agent` and `plan` mode, never in `ask` mode. It needs **no permission prompt of its own**: launching a child changes nothing by itself, every tool call the child makes is gated on its own, and project trust is decided inside the runtime hook before anything starts.
+The tool is registered when `subagents.enable` is on and offered in `agent`, `plan` and `debug` modes, never in `ask` or `docs` mode. It needs **no permission prompt of its own**: launching a child changes nothing by itself, every tool call the child makes is gated on its own, and project trust is decided inside the runtime hook before anything starts.
 
 A **foreground** spawn (the default) blocks the tool call until the child's turn ends and returns the report in an envelope:
 

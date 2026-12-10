@@ -584,6 +584,84 @@ func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
 	if store.HasPersistedSnapshot(parent.ID) {
 		t.Fatal("the empty bundle still exists")
 	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatalf("deleting the already absent bundle: %v", err)
+	}
+}
+
+func TestDeleteEmptySessionTreePreservesAnUnreadableTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(string) error
+	}{
+		{"invalid JSON", func(path string) error { return os.WriteFile(path, []byte("{"), 0o644) }},
+		{"read failure", func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Mkdir(path, 0o755)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, root := newSubagentTestManager(t)
+			parent := newParent(t, m, root)
+			dir := store.SessionPath(parent.ID)
+			if err := tc.damage(filepath.Join(dir, "messages.json")); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.DeleteEmptySessionTree(parent.ID, nil); err == nil || errors.Is(err, session.ErrSessionNotEmpty) {
+				t.Fatalf("conditional delete = %v, want a transcript read error", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "session.json")); err != nil {
+				t.Fatalf("the damaged bundle was not preserved: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeleteEmptySessionTreeDoesNotReportLockOpenFailureAsBusy(t *testing.T) {
+	m, store, _ := newSubagentTestManager(t)
+	id := newTestSessionID(t)
+	if err := os.WriteFile(store.SessionPath(id), []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := m.DeleteEmptySessionTree(id, nil)
+	if err == nil || errors.Is(err, session.ErrSessionNotEmpty) || errors.Is(err, session.ErrSessionTurnBusy) {
+		t.Fatalf("conditional delete lock-open failure = %v, want a server error", err)
+	}
+}
+
+func TestBeginTurnRefusesABundleRemovedWhileWaitingForItsLock(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.Remove(filepath.Join(store.SessionPath(parent.ID), "session.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, finish, err := m.BeginTurn(context.Background(), parent.ID, nil)
+	if finish != nil {
+		finish()
+	}
+	if !errors.Is(err, session.ErrSessionGone) {
+		t.Fatalf("BeginTurn = %v, want ErrSessionGone", err)
+	}
+	if m.SessionTurnActiveInProcess(parent.ID) {
+		t.Fatal("the refused turn remained active")
+	}
+}
+
+func TestComposerLockRefusesABundleRemovedBeforeAdmission(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.Remove(filepath.Join(store.SessionPath(parent.ID), "session.json")); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := m.AcquireComposerTurnLock(parent.ID, parent)
+	if unlock != nil {
+		unlock()
+	}
+	if !errors.Is(err, session.ErrSessionGone) {
+		t.Fatalf("AcquireComposerTurnLock = %v, want ErrSessionGone", err)
+	}
 }
 
 // While a tree is being deleted, a prompt against any of its nodes is refused

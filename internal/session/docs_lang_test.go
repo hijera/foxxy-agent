@@ -143,6 +143,20 @@ func TestSearchMentionsFallsBackToTheQueryLanguage(t *testing.T) {
 	}
 }
 
+func TestSearchMentionsCountsAllBilingualMatchesBeforeTruncating(t *testing.T) {
+	root := t.TempDir()
+	m, sid := mentionTestManager(t, root)
+	search := func(limit int) session.MentionSearchResult {
+		res, _ := m.SearchMentions(context.Background(), session.MentionSearch{SessionID: sid, Query: "foxxycode:mcp", Lang: "ru", Limit: limit})
+		return res
+	}
+	all := search(session.MaxMentionLimit)
+	one := search(1)
+	if len(one.Items) != 1 || one.Total != all.Total || one.Total <= 2 {
+		t.Fatalf("paged total = %d with %d items; full total = %d", one.Total, len(one.Items), all.Total)
+	}
+}
+
 // A steer batch queued while a deferred prompt runs answers the turn it was
 // written for and keeps that turn's language: the deferred prompt's language
 // is its own and lasts its run only.

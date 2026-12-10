@@ -90,9 +90,9 @@ type Env struct {
 Относительные пути отсчитывайте от `env.CWD`. Чтобы превратить пути, которые передал пользователь,
 в абсолютные, используйте `tools.ResolvePath(path, env.CWD)`.
 
-Если инструменту нужно отправить клиенту состояние плана, вызовите `sendPlanUpdate(env, entries)` -
-закрытую вспомогательную функцию пакета из `internal/tools/todo/planupdate.go`, которая перед отправкой
-проверяет `Sender` на nil.
+Если инструменту внутри `internal/tools/todo` нужно отправить клиенту состояние плана, вызовите `sendPlanUpdate(env, entries)` -
+закрытую вспомогательную функцию пакета из `internal/tools/todo/planupdate.go`, которая перед отправкой проверяет `Sender` на nil.
+Инструменты других пакетов вызвать её не могут; передавайте изменения плана через собственные хуки `Env`.
 
 ## Создание встроенного инструмента шаг за шагом
 
@@ -132,7 +132,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 определяет список разрешённых инструментов `ToolSet`:
 
 - режим **`agent`** использует **пустой** `ToolSet`, то есть работает **без фильтрации** - модели предлагается каждый инструмент из реестра, а инструменты MCP добавляются в конец;
-- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, наблюдение за shell и фоновыми задачами, вопросы, сохранение плана, чтение конфигурации (`config_get`, `config_changes`), `spawn_agent`, инструменты сессии вроде `compact_context` и `session_describe`, а также чтение SVN. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик и т. п.) остаются зарегистрированными для согласованного выполнения, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
+- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, наблюдение за shell и фоновыми задачами, вопросы, `load_skill`, сохранение плана (`plan_write`, `plan_list`, `plan_read`, `plan_exit`), чтение конфигурации (`config_get`, `config_changes`), `spawn_agent`, инструменты сессии вроде `compact_context` и `session_describe`, а также чтение SVN. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик и т. п.) остаются зарегистрированными для согласованного выполнения, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
 
 Если новый встроенный инструмент должен быть безопасен для режима "План", добавьте его имя в `planToolNames` в `internal/agent/toolsets.go` и дополните `TestPlanToolSetFiltersToReadWebAndShell` в `internal/agent/react_test.go`.
 
@@ -213,9 +213,13 @@ import (
     "bytes"
     "context"
     "fmt"
+    "io"
     "os/exec"
+    "strings"
+    "time"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
+    "github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
 func gitLogTool() *Tool {
@@ -247,33 +251,63 @@ type gitLogArgs struct {
     Branch string `json:"branch"`
 }
 
+type cappedWriter struct {
+    w         io.Writer
+    remaining int64
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+    original := len(p)
+    if w.remaining <= 0 {
+        return original, nil
+    }
+    if int64(len(p)) > w.remaining {
+        p = p[:w.remaining]
+    }
+    w.remaining -= int64(len(p))
+    if len(p) == 0 {
+        return original, nil
+    }
+    _, err := w.w.Write(p)
+    return original, err
+}
+
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
     args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
 
-    limit := 10
-    if args.Limit > 0 {
-        limit = args.Limit
+    limit := min(max(args.Limit, 0), 100)
+    if limit == 0 {
+        limit = 10
     }
+    ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
 
-    cmdArgs := []string{
-        "log",
-        fmt.Sprintf("--max-count=%d", limit),
-        "--oneline",
-        "--decorate",
-    }
+    target := "HEAD"
     if args.Branch != "" {
-        cmdArgs = append(cmdArgs, args.Branch)
+        if strings.HasPrefix(args.Branch, "-") {
+            return "", fmt.Errorf("invalid branch %q", args.Branch)
+        }
+        target = args.Branch
+    }
+    resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
+    resolve.Dir = env.CWD
+    commitID, err := resolve.Output()
+    if err != nil {
+        return "", fmt.Errorf("resolve branch: %w", err)
     }
 
-    cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+    cmd := exec.CommandContext(ctx, "git", "log",
+        fmt.Sprintf("--max-count=%d", limit), "--oneline", "--decorate",
+        strings.TrimSpace(string(commitID)), "--")
     cmd.Dir = env.CWD
 
     var out bytes.Buffer
-    cmd.Stdout = &out
-    cmd.Stderr = &out
+    bounded := &cappedWriter{w: &out, remaining: 64 * 1024}
+    cmd.Stdout = bounded
+    cmd.Stderr = bounded
 
     if err := cmd.Run(); err != nil {
         return fmt.Sprintf("git log failed: %v\n%s", err, out.String()), nil
@@ -282,6 +316,9 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     result := out.String()
     if result == "" {
         return "(no commits)", nil
+    }
+    if bounded.remaining == 0 {
+        result += "\n[output capped at 64 KiB]"
     }
     return result, nil
 }
@@ -305,13 +342,13 @@ r.Register(gitLogTool())
 - [ ] `RequiresPermission` равно `true` для разрушительных команд оболочки и записи чувствительных данных;
 - [ ] `Execute` возвращает `("", error)` при ошибках разбора аргументов;
 - [ ] `Execute` возвращает `(errorMessage, nil)` при сбоях во время выполнения, чтобы LLM их видела;
-- [ ] конструктор инструмента зарегистрирован в `NewRegistry()`;
+- [ ] конструктор инструмента зарегистрирован в `NewRegistryForEnvironment()`;
 - [ ] `go build ./...` и `go test ./...` проходят.
 
 ## Встроенные инструменты плана и todo
 
 Чек-листом управляют семь инструментов **`foxxycode_`** (`internal/tools/todo`). Изменения плана
-отправляют `session/update` с содержимым **`plan`**. Эти инструменты регистрируются для каждой сессии, но **предлагаются LLM только в режиме `agent`** (режим плана скрывает их через `ToolSet`).
+отправляют `session/update` с содержимым **`plan`**. Эти инструменты регистрируются для каждой сессии, но **предлагаются LLM только в режимах `agent` и `debug`** (режим плана скрывает их через `ToolSet`).
 
 | Имя инструмента | Назначение |
 |-----------|---------|
@@ -356,4 +393,4 @@ r.Register(gitLogTool())
 Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
 той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
 
-<!-- docsgen:source sha256=ba95aaaa6548e35c -->
+<!-- docsgen:source sha256=2689f31971f44a5b -->

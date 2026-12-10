@@ -52,7 +52,7 @@ func findResponseReceipt(root, key, fingerprint string) (*ResponseReceipt, error
 	}
 	// Old receipts cannot distinguish keys with the same normalized JSON.
 	// Replay or refuse them conservatively rather than repeating their actions.
-	if receipt.Fingerprint != "" && receipt.Fingerprint != fingerprint {
+	if fingerprint != "" && receipt.Fingerprint != "" && receipt.Fingerprint != fingerprint {
 		return nil, ErrResponseRequestConflict
 	}
 	return receipt, nil

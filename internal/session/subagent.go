@@ -988,11 +988,18 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 		}
 		st := m.getSession(rootID)
 		if st == nil {
-			st = &State{ID: rootID, SessionDir: m.store.SessionPath(rootID)}
+			dir := m.store.SessionPath(rootID)
+			if _, statErr := os.Stat(dir); os.IsNotExist(statErr) {
+				return nil
+			}
+			st = &State{ID: rootID, SessionDir: dir}
 		}
 		unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
 		if lockErr != nil {
-			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+			if errors.Is(lockErr, ErrSessionTurnBusy) {
+				return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, lockErr)
+			}
+			return fmt.Errorf("lock empty session %s: %w", rootID, lockErr)
 		}
 		emptyUnlock = unlock
 		defer func() {
@@ -1003,8 +1010,8 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 		if len(st.GetMessages()) > 0 {
 			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
 		}
-		snap, readErr := m.store.readSnapshotAt(m.store.SessionPath(rootID), rootID)
-		if readErr == nil && len(snap.Messages) > 0 {
+		history, readErr := readMessagesFileAt(m.store.SessionPath(rootID))
+		if readErr == nil && len(history.Messages) > 0 {
 			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
 		}
 		if readErr != nil && !os.IsNotExist(readErr) {
@@ -1026,17 +1033,20 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 			pool.StopSession(n.ID)
 		}
 	}
-	if emptyUnlock != nil {
-		emptyUnlock()
-		emptyUnlock = nil
-	}
 	for i := len(nodes) - 1; i >= 0; i-- {
 		n := nodes[i]
 		m.ForgetLiveSession(n.ID)
 		// A node that was not live any more may still have its history
 		// remembered by the store from an earlier save.
-		m.store.ForgetPersistedMessages(m.store.SessionPath(n.ID))
-		if err := os.RemoveAll(m.store.SessionPath(n.ID)); err != nil && !os.IsNotExist(err) {
+		dir := m.store.SessionPath(n.ID)
+		m.store.ForgetPersistedMessages(dir)
+		if emptyUnlock != nil {
+			unlock := emptyUnlock
+			emptyUnlock = nil
+			if err := removeSessionBundleWithTurnLock(dir, unlock); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove session %s: %w", n.ID, err)
+			}
+		} else if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove session %s: %w", n.ID, err)
 		}
 		// The bundle is gone; the index must not answer for it again, or an

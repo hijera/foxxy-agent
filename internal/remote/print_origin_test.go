@@ -218,7 +218,10 @@ func TestRemoteLatestPrintSessionFallsBackToUnmarkedLegacyRun(t *testing.T) {
 		if r.URL.Query().Get("include_print") != "true" {
 			t.Errorf("legacy fallback query = %q", r.URL.RawQuery)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{
+			{"id": "sess_gateway", "updatedAt": "2026-12-02T10:00:00Z", "origin": "gateway:telegram"},
+			{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"},
+		}})
 	}))
 	defer srv.Close()
 	h, err := NewHandler(Options{BaseURL: srv.URL})
@@ -231,6 +234,27 @@ func TestRemoteLatestPrintSessionFallsBackToUnmarkedLegacyRun(t *testing.T) {
 	}
 	if id != "sess_legacy_print" || len(queries) != 2 {
 		t.Fatalf("latest = %q, queries = %q", id, queries)
+	}
+}
+
+func TestRemoteLatestPrintSessionRejectsAmbiguousLegacyRuns(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("origin") == "print" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []any{}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{
+			{"id": "sess_interactive", "updatedAt": "2026-12-02T10:00:00Z"},
+			{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"},
+		}})
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.LatestSessionID(context.Background(), true); err == nil || !strings.Contains(err.Error(), "cannot identify") {
+		t.Fatalf("ambiguous legacy continuation error = %v", err)
 	}
 }
 

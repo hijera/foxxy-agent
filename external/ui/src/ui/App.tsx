@@ -2983,10 +2983,13 @@ export function App() {
 
   const schedulerJobsSeqRef = useRef(0);
   const schedulerSettleTimerRef = useRef<number | null>(null);
+  const schedulerSettleGenerationRef = useRef(0);
   useEffect(
     () => () => {
+      schedulerSettleGenerationRef.current += 1;
       if (schedulerSettleTimerRef.current !== null) {
         window.clearTimeout(schedulerSettleTimerRef.current);
+        schedulerSettleTimerRef.current = null;
       }
     },
     [],
@@ -4132,6 +4135,7 @@ export function App() {
   // job list. A run is a turn like any other, so every turn edge reads it
   // again, whether or not the Scheduler is open.
   const noteSchedulerTurn = () => {
+    schedulerSettleGenerationRef.current += 1;
     if (schedulerSettleTimerRef.current !== null) {
       window.clearTimeout(schedulerSettleTimerRef.current);
       schedulerSettleTimerRef.current = null;
@@ -4141,18 +4145,36 @@ export function App() {
     }
   };
   const settleSchedulerTurn = () => {
+    const generation = ++schedulerSettleGenerationRef.current;
     if (schedulerSettleTimerRef.current !== null) {
       window.clearTimeout(schedulerSettleTimerRef.current);
       schedulerSettleTimerRef.current = null;
     }
     if (schedulerHttpLinked !== true) return;
-    void refreshSchedulerJobsRef.current({ silent: true }).then((active) => {
-      if (!active || schedulerHttpLinked !== true) return;
-      schedulerSettleTimerRef.current = window.setTimeout(() => {
-        schedulerSettleTimerRef.current = null;
-        settleSchedulerTurn();
-      }, 100);
-    });
+    const poll = (attempt: number) => {
+      if (
+        generation !== schedulerSettleGenerationRef.current ||
+        !isAppEnvironment()
+      )
+        return;
+      void refreshSchedulerJobsRef.current({ silent: true }).then((active) => {
+        if (
+          !active ||
+          attempt >= 8 ||
+          generation !== schedulerSettleGenerationRef.current ||
+          !isAppEnvironment()
+        )
+          return;
+        schedulerSettleTimerRef.current = window.setTimeout(
+          () => {
+            schedulerSettleTimerRef.current = null;
+            poll(attempt + 1);
+          },
+          Math.min(100 * 2 ** attempt, 1000),
+        );
+      });
+    };
+    poll(0);
   };
 
   // Handlers are read through a ref so the subscription below can mount once: it must
@@ -6906,10 +6928,14 @@ export function App() {
               method: "DELETE",
               headers: { [HDR]: sid },
             },
-          ).catch(() => undefined);
+          )
+            .catch(() => undefined)
+            .then(() => {
+              setSessions((prev) => prev.filter((row) => row.id !== sid));
+              setDescribePreview((p) => (p?.sessionId === sid ? null : p));
+              void loadSessionsList(true);
+            });
           naming?.cancel();
-          setSessions((prev) => prev.filter((row) => row.id !== sid));
-          setDescribePreview((p) => (p?.sessionId === sid ? null : p));
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
           setStartNotice(
             t("app.workspacePrepareFailed", { reason: workspaceFailed }),
@@ -7141,8 +7167,11 @@ export function App() {
         completedNormally = true;
         if (busy.busy) {
           // Only into the chat the text was written in, and never over what the
-          // reader typed since: the refusal can land after a session switch.
-          if (viewedSessionIdRef.current.trim() === postSessionKey) {
+          // reader typed since. Machine-generated commands stay out on refusal.
+          if (
+            opts?.restoreOnRefusal &&
+            viewedSessionIdRef.current.trim() === postSessionKey
+          ) {
             setDraft((current) => current || text);
           }
           if (busySid && viewedSessionIdRef.current.trim() !== busySid) {

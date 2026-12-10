@@ -284,6 +284,43 @@ async function sendFirstMessage(): Promise<string> {
   return screen.getByTestId("session").textContent ?? "";
 }
 
+test("History resynchronizes after conditional cleanup is refused", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  let releaseDelete: () => void = () => {};
+  const deleteHeld = new Promise<void>((resolve) => {
+    releaseDelete = resolve;
+  });
+  let deleteStarted = false;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), "http://foxxycode.test");
+    if (
+      init?.method === "DELETE" &&
+      /^\/foxxycode\/sessions\/[^/]+$/.test(url.pathname)
+    ) {
+      deleteStarted = true;
+      await deleteHeld;
+      return json({ error: { message: "session is not empty" } }, 409);
+    }
+    return passthrough(input, init);
+  });
+  await startOnPickedFolder();
+  await sendFirstMessage();
+  failWorkspace();
+  await waitFor(() => expect(deleteStarted).toBe(true));
+  await waitFor(() =>
+    expect(screen.getByTestId("session").textContent).toBe("home"),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const listReads = () =>
+    fetchMock.mock.calls.filter(([input]) =>
+      String(input).startsWith("/foxxycode/sessions?"),
+    ).length;
+  const before = listReads();
+  releaseDelete();
+  await waitFor(() => expect(listReads()).toBeGreaterThan(before));
+  fetchMock.mockImplementation(passthrough);
+});
+
 function goTo(hash: string) {
   act(() => {
     window.location.hash = hash;
@@ -380,7 +417,10 @@ test("an empty successful opening read releases loading before stats answers", a
       return json({ stats: {} });
     }
     if (path.includes("/messages")) {
-      return json({ messages: [], settings: { sessionId: "sess_empty", version: 1 } });
+      return json({
+        messages: [],
+        settings: { sessionId: "sess_empty", version: 1 },
+      });
     }
     return passthrough(input, init);
   });
@@ -391,10 +431,14 @@ test("an empty successful opening read releases loading before stats answers", a
   );
   await waitFor(() =>
     expect(
-      fetchMock.mock.calls.some(([input]) => String(input).includes("/messages")),
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).includes("/messages"),
+      ),
     ).toBe(true),
   );
-  await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("no"));
+  await waitFor(() =>
+    expect(screen.getByTestId("loading").textContent).toBe("no"),
+  );
   releaseStats();
 });
 
@@ -410,7 +454,9 @@ test("a first-send 404 keeps the optimistic row and releases loading", async () 
       ),
     ).toBe(true),
   );
-  await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("no"));
+  await waitFor(() =>
+    expect(screen.getByTestId("loading").textContent).toBe("no"),
+  );
   expect(rows()).toContainEqual({ type: "user_message", text: "hello there" });
   expect(responsesPosted).toBe(0);
   answerWorkspace(ctx(DATA_WORKSPACE));

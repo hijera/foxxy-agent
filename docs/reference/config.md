@@ -712,7 +712,7 @@ Session bundle storage (`config.Sessions`, `internal/config/sessions.go`).
 
 Context compaction (`config.Compaction`, `internal/config/compaction.go`): summarizing older conversation history so long sessions keep fitting the model context window. Applies to the manual compact command and the automatic threshold trigger.
 
-Coddy inserts a summary row and replays from the most recent summary. FoxxyCode publishes the smaller model window through `usage_update` and saves it with the session statistics. Existing OpenCode configurations switch to Coddy with a migration warning. See [Upgrading from OpenCode](../features/compaction.md#upgrading-from-opencode) for the threshold and legacy settings.
+The `coddy` engine inserts a summary row and replays from the most recent summary. FoxxyCode publishes recalculated context usage through `usage_update` and saves it with the session statistics; `usage_update.size` remains the model's context window. Existing OpenCode configurations switch to the `coddy` engine with a migration warning. See [Upgrading from OpenCode](../features/compaction.md#upgrading-from-opencode) for the threshold and legacy settings.
 
 #### `compaction.result_eviction`
 

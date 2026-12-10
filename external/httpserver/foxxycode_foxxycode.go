@@ -2167,8 +2167,28 @@ func (s *Server) foxxycodeSessionDelete(w http.ResponseWriter, r *http.Request) 
 	if fs == nil {
 		return
 	}
+	onlyEmpty := false
+	query, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr != nil {
+		http.Error(w, `{"error":{"message":"invalid query parameters"}}`, http.StatusBadRequest)
+		return
+	}
+	if values, present := query["if_empty"]; present {
+		if len(values) != 1 {
+			http.Error(w, `{"error":{"message":"if_empty must be true or false"}}`, http.StatusBadRequest)
+			return
+		}
+		switch strings.ToLower(strings.TrimSpace(values[0])) {
+		case "true":
+			onlyEmpty = true
+		case "false":
+		default:
+			http.Error(w, `{"error":{"message":"if_empty must be true or false"}}`, http.StatusBadRequest)
+			return
+		}
+	}
 	var err error
-	if r.URL.Query().Get("if_empty") == "true" {
+	if onlyEmpty {
 		err = s.mgr.DeleteEmptySessionTree(id, bgtask.Default())
 	} else {
 		err = s.deleteSessionBundle(id)

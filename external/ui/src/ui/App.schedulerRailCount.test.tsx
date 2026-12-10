@@ -75,6 +75,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 });
 
 const count = () => screen.queryByTestId("nav-scheduler-active-count");
+const jobReads = () =>
+  fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/foxxycode/scheduler/jobs"),
+  ).length;
 
 beforeEach(() => {
   initLocale("en");
@@ -89,6 +93,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -163,4 +168,42 @@ test("the post-end reread clears a count captured before reservation release", a
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(count()).toHaveTextContent("1");
   await waitFor(() => expect(count()).toBeNull(), { timeout: 1000 });
+});
+
+test("an unrelated long run cannot keep post-turn polling alive indefinitely", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  const before = jobReads();
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_other" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(jobReads() - before).toBeLessThanOrEqual(9);
+});
+
+test("an in-flight settling answer cannot restart polling after unmount", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  let release: () => void = () => {};
+  holdJobs.push(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await waitFor(() => expect(holdJobs.length).toBe(0));
+  const before = jobReads();
+  cleanup();
+  await act(async () => release());
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(jobReads()).toBe(before);
 });

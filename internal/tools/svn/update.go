@@ -17,7 +17,7 @@ func (c client) UpdateTool() *tooling.Tool {
 			Description: "Bring the Subversion working copy up to date with the repository (svn update). " +
 				"Run it before committing or merging so the branch folder is current.",
 			InputSchema: objectSchema(map[string]interface{}{
-				"paths": pathsSchema("Optional paths to update, relative to the session folder. Empty updates the whole working copy."),
+				"paths": pathsSchema("Optional paths to update, relative to the session folder. Empty updates the session folder recursively."),
 				"revision": map[string]interface{}{
 					"type":        "string",
 					"description": "Optional target revision (default HEAD).",

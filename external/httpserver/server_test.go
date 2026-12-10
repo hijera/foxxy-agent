@@ -4470,6 +4470,31 @@ func TestFoxxyCodeSessionDeleteIfEmptyRefusesContent(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("delete empty: status %d", status)
 	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+empty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("retry delete of absent empty session: status %d", status)
+	}
+	uppercase, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+uppercase.SessionID+"?if_empty=TRUE", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete empty with case-insensitive true: status %d", status)
+	}
+	for _, value := range []string{"", "%20%20", "1", "yes", "tru", "true&if_empty=false", "true;foo=bar"} {
+		candidate, newErr := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+		if newErr != nil {
+			t.Fatal(newErr)
+		}
+		status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+candidate.SessionID+"?if_empty="+value, "", nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("if_empty=%q: status %d, want 400", value, status)
+		}
+		if _, statErr := os.Stat(filepath.Join(sessRoot, candidate.SessionID)); statErr != nil {
+			t.Fatalf("if_empty=%q removed the bundle: %v", value, statErr)
+		}
+	}
 	nonempty, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
 	if err != nil {
 		t.Fatal(err)

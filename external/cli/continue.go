@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -46,6 +47,16 @@ func latestSessionID(store *session.FileStore, cwd string, includePrintRuns bool
 		if err != nil {
 			return "", fmt.Errorf("list legacy sessions: %w", err)
 		}
+		unmarked := entries[:0]
+		for _, entry := range entries {
+			if strings.TrimSpace(entry.Origin) == "" {
+				unmarked = append(unmarked, entry)
+			}
+		}
+		if len(unmarked) > 1 {
+			return "", fmt.Errorf("cannot identify the previous legacy print run among %d unmarked sessions; use --session-id <id>", len(unmarked))
+		}
+		entries = unmarked
 	}
 	if len(entries) == 0 {
 		return "", fmt.Errorf("no previous session in %s (start one with `foxxycode` or pick any with --resume)", cwd)

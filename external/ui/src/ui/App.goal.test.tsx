@@ -29,6 +29,7 @@ let goal: Goal;
 let version: number;
 let posted: Array<{ input?: string }>;
 let failNextResponse: boolean;
+let busyNextResponse: boolean;
 let goalCalls: Array<{ method: string; body: unknown }>;
 
 function activeGoal(over: Record<string, unknown> = {}): Goal {
@@ -113,6 +114,19 @@ const fetchMock = vi.fn(
     const path = String(input);
     if (path === "/foxxycode/events") return eventsStream();
     if (path === "/v1/responses") {
+      if (busyNextResponse) {
+        busyNextResponse = false;
+        return json(
+          {
+            error: {
+              message: "turn already running",
+              code: "session_busy",
+              sessionId: SID,
+            },
+          },
+          409,
+        );
+      }
       if (failNextResponse) {
         failNextResponse = false;
         return json({ error: { message: "not ready" } }, 500);
@@ -168,6 +182,7 @@ beforeEach(() => {
   version = 100;
   posted = [];
   failNextResponse = false;
+  busyNextResponse = false;
   goalCalls = [];
   initLocale("en");
   localStorage.clear();
@@ -272,6 +287,17 @@ test("a refused Resume does not turn the machine command into draft text", async
   await settle();
   expect(posted).toEqual([]);
   expect((field as HTMLTextAreaElement).value).toBe("a draft in progress");
+});
+
+test("a busy Resume reattaches without inserting the machine command", async () => {
+  goal = activeGoal({ status: "paused", statusReason: "usage limit" });
+  await mountSession();
+  const field = screen.getByRole("textbox", { name: "Message" });
+  busyNextResponse = true;
+  fireEvent.click(mark());
+  fireEvent.click(screen.getByTestId("goal-resume"));
+  await settle();
+  expect((field as HTMLTextAreaElement).value).toBe("");
 });
 
 test("the events stream moves the mark; an older or another session's snapshot does not", async () => {
