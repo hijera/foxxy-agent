@@ -125,3 +125,52 @@ func workflowStepEnv(t *testing.T, workflow, step string) map[string]string {
 	t.Fatalf("no step %q in %s", step, workflow)
 	return nil
 }
+
+func TestTagOnMergeCanReadCommitPullRequests(t *testing.T) {
+	t.Parallel()
+	job, ok := readWorkflow(t, tagOnMergeWorkflow).Jobs["eligible"]
+	if !ok {
+		t.Fatal("no eligible job in", tagOnMergeWorkflow)
+	}
+	if got := job.Permissions["contents"]; got != "read" {
+		t.Fatalf("eligible contents permission = %q, want read", got)
+	}
+}
+
+func TestTagOnMergeRequiresTheExactMergedCommit(t *testing.T) {
+	t.Parallel()
+	bash := requireGitBash(t)
+	script := workflowStepRun(t, tagOnMergeWorkflow, "Confirm the push is a PR merge")
+	for _, tc := range []struct {
+		name, event, shas, want string
+	}{
+		{"merge push", "push", "older\ncurrent", "release=true"},
+		{"direct push", "push", "", "release=false"},
+		{"unrelated merge", "push", "current-but-different\nolder", "release=false"},
+		{"manual dispatch", "workflow_dispatch", "", "release=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := filepath.ToSlash(filepath.Join(t.TempDir(), "output"))
+			mock := `gh() {
+  [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] || return 1
+  [[ "$1 $2 $3" == "api --paginate repos/example/repo/commits/current/pulls" ]] || return 1
+  printf '%s\n' "$MERGED_SHAS"
+}
+sleep() { :; }
+`
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", mock+script)
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME="+tc.event, "GITHUB_SHA=current",
+				"GITHUB_REPOSITORY=example/repo", "GITHUB_OUTPUT="+output, "MERGED_SHAS="+tc.shas)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("release gate failed: %v\n%s", err, out)
+			}
+			raw, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(raw)); got != tc.want {
+				t.Fatalf("gate output = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

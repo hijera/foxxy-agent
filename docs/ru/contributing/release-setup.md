@@ -80,7 +80,7 @@ git switch -c my-change
 # ...правки, коммиты...
 git push -u origin my-change
 ```
-Открыть PR в `main` на GitHub → **Merge**. `Tag release on merge` сам создаст
+Откройте PR в `main` на GitHub и нажмите **Merge**. Push в `main` запускает `Tag release on merge`. Workflow проверяет, что GitHub записал отправленный коммит как результат слияния PR. При обычном push без соответствующего PR он пропускает релиз. После слияния workflow создаст
 тег и релиз со всеми артефактами.
 
 > ⚠️ Прямой `git push` в `main` релиз **не** создаёт  -  нужен именно merge PR
@@ -224,4 +224,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=8644c190e4c44a19 -->
+<!-- docsgen:source sha256=3a04a7785d9b78be -->
