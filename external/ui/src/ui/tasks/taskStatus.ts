@@ -191,6 +191,15 @@ export function taskCardHeading(task: BackgroundTask): TaskCardHeading {
   if (name && lower === name) {
     return { tag: null, title: title.trim(), detail: "" };
   }
+  const scheduled = / · (cron|manual) /.exec(lower);
+  if (scheduled?.index !== undefined && scheduled.index > 0) {
+    const head = title.trim();
+    return {
+      tag: null,
+      title: head.slice(0, scheduled.index),
+      detail: head.slice(scheduled.index + 3).trim(),
+    };
+  }
   if (name && lower.startsWith(`${name} · `)) {
     const head = title.trim();
     return {

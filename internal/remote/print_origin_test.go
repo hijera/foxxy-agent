@@ -150,7 +150,7 @@ func TestRemoteLatestSessionAsksForPrintRunsOnlyWhenTold(t *testing.T) {
 	srv.mu.Lock()
 	queries := append([]string(nil), srv.listQuery...)
 	srv.mu.Unlock()
-	if len(queries) != 2 || !strings.Contains(queries[0], "include_print=true") || strings.Contains(queries[1], "include_print") {
+	if len(queries) != 2 || !strings.Contains(queries[0], "origin=print") || strings.Contains(queries[1], "origin=") {
 		t.Fatalf("list queries = %q", queries)
 	}
 
@@ -171,5 +171,38 @@ func TestRemoteDeleteSessionRemovesItOnTheServer(t *testing.T) {
 	}
 	if len(srv.deleted) != 1 || srv.deleted[0] != "sess_gone" {
 		t.Fatalf("deleted = %v", srv.deleted)
+	}
+}
+
+func TestRemoteLatestSessionFollowsPaginationAndFiltersPrintOrigin(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("origin") != "print" {
+			t.Errorf("origin query = %q, want print", r.URL.Query().Get("origin"))
+		}
+		if r.URL.Query().Get("cursor") == "next" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{{"id": "sess_newest_print", "updatedAt": "2026-12-01T10:00:00Z"}}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sessions":   []map[string]any{{"id": "sess_old_pinned_print", "updatedAt": "2026-10-01T10:00:00Z", "pinned": true}},
+			"nextCursor": "next",
+		})
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.LatestSessionID(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess_newest_print" {
+		t.Fatalf("latest = %q, want the second-page print run", id)
+	}
+	if len(queries) != 2 || !strings.Contains(queries[1], "cursor=next") {
+		t.Fatalf("queries = %q, want a second page", queries)
 	}
 }

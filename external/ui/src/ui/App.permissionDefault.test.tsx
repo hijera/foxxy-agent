@@ -460,3 +460,24 @@ test("a pick made while the first send applies its folder rides in with it", asy
   await waitFor(() => expect(posted.length).toBeGreaterThan(0));
   expect(posted[0]!.input).toBe("/permissions ask\nhello");
 });
+
+test("a reconnect resets the start-mode watermark after a server restart", async () => {
+  await mountHome();
+  await waitFor(() => expect(permissionChip()).toHaveTextContent("Bypass"));
+  await pushEvent("session_settings", {
+    object: "foxxycode.session_settings",
+    settings: {
+      sessionId: "sess_other",
+      version: 5000,
+      configuredPermissionMode: "bypass",
+      permissionMode: "bypass",
+      overrides: [],
+    },
+  });
+  infoMode = "accept_edits";
+  version = 1;
+  await pushEvent("ready", {});
+  await waitFor(() =>
+    expect(permissionChip()).toHaveTextContent("Accept edits"),
+  );
+});

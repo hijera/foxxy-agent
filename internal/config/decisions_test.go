@@ -98,7 +98,7 @@ func TestDecisionsThresholdValidationAndDefault(t *testing.T) {
 	if got := cfg.Decisions.EffectiveThreshold(); got != DecisionsDefaultThreshold {
 		t.Fatalf("unset threshold = %v, want %v", got, DecisionsDefaultThreshold)
 	}
-	for _, bad := range []string{"-0.1", "1.5"} {
+	for _, bad := range []string{"-0.1", "1.5", ".nan"} {
 		if _, err := parseValidateYAMLBytes("decisions:\n  threshold: "+bad+"\n", Paths{}); err == nil {
 			t.Fatalf("threshold %s must fail validation", bad)
 		}

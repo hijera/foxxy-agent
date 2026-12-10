@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { formatTurnTokens } from "../chat/turnProgress";
+import { reasoningLevelLabel } from "../chat/reasoningLevelLabel";
 import { BellIcon } from "../components/BellIcon";
 import { Chevron } from "../components/Chevron";
 import { CodeBlockCopyButton } from "../messages/CodeBlockCopyButton";
@@ -77,7 +78,7 @@ function TaskCard(props: {
   const usage = agentUsage(task);
   // The level the way the composer's chip writes it.
   const reasoning = usage?.reasoning
-    ? usage.reasoning.slice(0, 1).toUpperCase() + usage.reasoning.slice(1)
+    ? reasoningLevelLabel(usage.reasoning)
     : "";
   // Where the task leads, read off the card the operator already sees: a
   // subagent run is the conversation it holds, a preview server is the page it

@@ -177,3 +177,15 @@ describe("notifyAttention", () => {
     off();
   });
 });
+
+test("success and failure of one turn share a dedup tag", () => {
+  const base = {
+    sessionId: "sess_a",
+    key: "t1",
+    title: "Chat",
+    body: "done",
+  } as const;
+  expect(noticeTag({ ...base, kind: "turn_finished" }, "local")).toBe(
+    noticeTag({ ...base, kind: "turn_failed" }, "local"),
+  );
+});

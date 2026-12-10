@@ -32,6 +32,9 @@ test("the filters row lays the two selects side by side, half each", () => {
   expect(ruleBody(".sessions-manager-origin")).toContain("flex: 1 1 0");
   expect(ruleBody(".sessions-manager-origin")).toContain("min-width: 0");
   expect(ruleBody(".sessions-manager-origin-select")).toContain("width: 100%");
+  expect(ruleBody(".sessions-manager-origin-select")).not.toContain("pointer-events");
+  expect(ruleBody(".hero-footer")).toContain("display: flex");
+  expect(ruleBody(".hero-footer")).toContain("pointer-events: none");
 });
 
 test("neither select is inside the toolbar of the search and the actions", () => {

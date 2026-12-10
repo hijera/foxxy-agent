@@ -49,6 +49,7 @@ export type AttentionTrackerOptions = {
 
 export class AttentionTracker {
   private readonly sent = new Set<string>();
+  private readonly turnVersions = new Map<string, number>();
   private readonly streamErrors = new Map<string, string>();
   private readonly announcedPrompts = new Set<string>();
   private live = false;
@@ -76,15 +77,29 @@ export class AttentionTracker {
     if (sid) this.sent.add(sid);
   }
 
+  private turnVersion(sessionId: string): number {
+    return this.turnVersions.get(sessionId) ?? 0;
+  }
+
+  private streamErrorKey(sessionId: string, version: number): string {
+    return `${sessionId}:${version}`;
+  }
+
   /** noteStreamError: the stream of the session's turn ended with an error. */
   noteStreamError(sessionId: string, message: string): void {
     const sid = sessionId.trim();
-    if (sid && message.trim()) this.streamErrors.set(sid, message.trim());
+    if (sid && message.trim()) {
+      this.streamErrors.set(
+        this.streamErrorKey(sid, this.turnVersion(sid)),
+        message.trim(),
+      );
+    }
   }
 
-  /** turnStarted forgets the error of the session's previous turn. */
+  /** turnStarted starts a new outcome slot without touching the previous turn's. */
   turnStarted(sessionId: string): void {
-    this.streamErrors.delete(sessionId.trim());
+    const sid = sessionId.trim();
+    this.turnVersions.set(sid, this.turnVersion(sid) + 1);
   }
 
   /** setLive: false while the events stream is down or replaying, true from `ready`. */
@@ -95,9 +110,11 @@ export class AttentionTracker {
   turnEnded(sessionId: string, at: string): void {
     const sid = sessionId.trim();
     if (!this.follows(sid)) return;
+    const version = this.turnVersion(sid);
+    const errorKey = this.streamErrorKey(sid, version);
     this.setTimer(() => {
-      const error = this.streamErrors.get(sid) ?? "";
-      this.streamErrors.delete(sid);
+      const error = this.streamErrors.get(errorKey) ?? "";
+      this.streamErrors.delete(errorKey);
       this.notify(turnEndedNotice(sid, at, this.opts.sessionTitle(sid), error));
     }, TURN_END_SETTLE_MS);
   }

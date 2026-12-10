@@ -51,6 +51,8 @@ func TestWireToolKind(t *testing.T) {
 		{"read", "read", ToolKindRead},
 		// A permission prompt titles the call "Run: <name>".
 		{"write", "Run: rm", ToolKindDelete},
+		{"write", "[subagent child] Run: rm", ToolKindDelete},
+		{"write", "[subagent parent] [subagent child] Run: mv", ToolKindMove},
 		{"run_command", "Run: run_command", ToolKindExecute},
 		// Without a known name, the internal kind is translated.
 		{"write", "", ToolKindEdit},

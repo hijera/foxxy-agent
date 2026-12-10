@@ -33,7 +33,11 @@ func latestSessionID(store *session.FileStore, cwd string, includePrintRuns bool
 	if store == nil {
 		return "", fmt.Errorf("no session store")
 	}
-	entries, err := store.ListSnapshotsWith(session.ListOptions{CWD: cwd, IncludePrintRuns: includePrintRuns})
+	opts := session.ListOptions{CWD: cwd}
+	if includePrintRuns {
+		opts.Origin = session.OriginPrint
+	}
+	entries, err := store.ListSnapshotsWith(opts)
 	if err != nil {
 		return "", fmt.Errorf("list sessions: %w", err)
 	}

@@ -342,3 +342,32 @@ test("a new chat forgets the goal version, so a restarted server's snapshot is r
     expect(mark()).toHaveAttribute("aria-label", "Goal: paused"),
   );
 });
+
+test("Back navigation also forgets a pre-restart goal version", async () => {
+  await mountSession();
+  await pushEvent("session_goal", {
+    object: "foxxycode.session_goal",
+    sessionId: SID,
+    goal: activeGoal({ status: "blocked", statusReason: "Which branch?" }),
+    version: 5000,
+  });
+  await waitFor(() =>
+    expect(mark()).toHaveAttribute("aria-label", "Goal: needs you"),
+  );
+  await act(async () => {
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await settle();
+  version = 1;
+  goal = activeGoal({ status: "paused", statusReason: "paused" });
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${SID}?back=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await screen.findByText("Fixed the lexer too.");
+  await settle();
+  await waitFor(() =>
+    expect(mark()).toHaveAttribute("aria-label", "Goal: paused"),
+  );
+});

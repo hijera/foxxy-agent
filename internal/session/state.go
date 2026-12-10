@@ -300,8 +300,8 @@ type State struct {
 	// PermissionMode is the session's permission mode: the default of new
 	// sessions when it was created (Manager.DefaultPermissionMode), then
 	// whatever it was switched to; kept in its session.json (#512).
-	// Empty means use the config default. Values: "ask", "accept_edits", "bypass".
-	// It lives in process memory only: a restart returns to the configuration.
+	// Empty means use the default of new sessions. Values: "ask", "accept_edits", "bypass".
+	// The mode is restored from session.json on load and after another process changes it.
 	PermissionMode string
 
 	// turn holds the settings that belong to turns rather than to the session
@@ -2007,7 +2007,7 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 }
 
 // RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
-// The permission-mode override lasts only as long as this process.
+// The permission mode is restored separately by RestorePermissionModeWithoutPersist.
 func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode

@@ -241,3 +241,79 @@ func TestTurnKeepsItsHistoryOverAnOlderCopyOnDisk(t *testing.T) {
 		t.Fatalf("messages.json = %q, want %q", got, want)
 	}
 }
+
+func TestTurnRereadsPermissionModeAnotherProcessChanged(t *testing.T) {
+	p := newTwoProcesses(t)
+	id := p.startShared(t)
+	liveA := p.a.SessionByID(id)
+	liveA.SetPermissionMode("bypass")
+	if err := p.a.FileStore().Save(liveA); err != nil {
+		t.Fatal(err)
+	}
+	liveB, err := p.b.EnsureHTTPSession(context.Background(), id, p.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveB.SetPermissionMode("bypass")
+	if err := p.b.FileStore().Save(liveB); err != nil {
+		t.Fatal(err)
+	}
+	ask := "ask"
+	if _, err := p.a.ApplySessionSettings(context.Background(), id, session.SettingsChange{PermissionMode: &ask, SessionOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.FileStore().Save(p.a.SessionByID(id)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := p.a.FileStore().ReadMeta(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.SessionPermissionMode != ask {
+		t.Fatalf("permission mode on disk before the turn = %q, want %q", before.SessionPermissionMode, ask)
+	}
+	p.prompt(t, p.b, id, "three")
+	if got := liveB.GetPermissionMode(); got != ask {
+		t.Fatalf("permission mode after the refresh = %q, want %q", got, ask)
+	}
+	meta, err := p.b.FileStore().ReadMeta(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.SessionPermissionMode != ask {
+		t.Fatalf("permission mode written back = %q, want %q", meta.SessionPermissionMode, ask)
+	}
+}
+
+func TestReopenPrefersPersistedPermissionModeOverKeptProcessState(t *testing.T) {
+	p := newTwoProcesses(t)
+	id := p.startShared(t)
+	liveA := p.a.SessionByID(id)
+	liveA.SetPermissionMode("bypass")
+	if err := p.a.FileStore().Save(liveA); err != nil {
+		t.Fatal(err)
+	}
+	liveB, err := p.b.EnsureHTTPSession(context.Background(), id, p.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveB.SetPermissionMode("bypass")
+	if err := p.b.FileStore().Save(liveB); err != nil {
+		t.Fatal(err)
+	}
+	p.b.ForgetLiveSession(id)
+	ask := "ask"
+	if _, err := p.a.ApplySessionSettings(context.Background(), id, session.SettingsChange{PermissionMode: &ask, SessionOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.FileStore().Save(p.a.SessionByID(id)); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := p.b.EnsureHTTPSession(context.Background(), id, p.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.GetPermissionMode(); got != ask {
+		t.Fatalf("permission mode after reopening = %q, want %q", got, ask)
+	}
+}

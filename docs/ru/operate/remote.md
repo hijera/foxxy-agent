@@ -171,4 +171,4 @@ curl -sS -H "Authorization: Bearer $FOXXYCODE_REMOTE_TOKEN" https://nas02.exampl
 
 Проектный документ [Дизайн удалённого управления](../../plans/remote-control.md) описывает направление, которое вошло в релиз (API с аутентификацией, CORS, выбор окружения и Go-клиент за `--remote`), и части, которые не вошли, - TLS внутри сервера и обратный туннель с реестром агентов, который позже взял на себя [релей роя](swarm.md) со своим обратным туннелем HTTP/2.
 
-<!-- docsgen:source sha256=b3869c0a0f570b20 -->
+<!-- docsgen:source sha256=6e6adba2d03410e4 -->

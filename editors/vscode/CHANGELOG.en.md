@@ -8,7 +8,6 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-04
 ## Unreleased — 2026-12-10
 
 **Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.

@@ -163,3 +163,19 @@ func TestPromptHeaderRefusesAnyOtherOrigin(t *testing.T) {
 		t.Fatalf("a refused request created a bundle: %v", err)
 	}
 }
+
+func TestSessionPatchHonorsSessionOnlyPermissionMode(t *testing.T) {
+	srv, mgr, store := bulkDeleteServer(t)
+	id := storeSession(t, mgr, store, "remote launch")
+	before := mgr.DefaultPermissionMode()
+	code, body := patchSessionJSON(t, srv, id, map[string]interface{}{"permissionMode": "bypass", "sessionOnly": true})
+	if code != http.StatusOK {
+		t.Fatalf("patch: %d %v", code, body)
+	}
+	if got := mgr.SessionByID(id).GetPermissionMode(); got != "bypass" {
+		t.Fatalf("session mode = %q, want bypass", got)
+	}
+	if got := mgr.DefaultPermissionMode(); got != before {
+		t.Fatalf("new-session default = %q, want unchanged %q", got, before)
+	}
+}

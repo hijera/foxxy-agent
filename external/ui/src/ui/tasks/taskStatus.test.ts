@@ -631,6 +631,9 @@ describe("taskCardHeading", () => {
     expect(
       taskCardHeading(agentRun("weekday-digest", "weekday-digest")),
     ).toEqual({ tag: null, title: "weekday-digest", detail: "" });
+    expect(
+      taskCardHeading(agentRun("deep", "review · cron 2026-10-10 07:09 UTC")),
+    ).toEqual({ tag: null, title: "review", detail: "cron 2026-10-10 07:09 UTC" });
   });
 
   test("a tag that says something the title does not stays", () => {

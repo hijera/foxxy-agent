@@ -14,6 +14,7 @@ const source = readFileSync(
 type Listener = (event: any) => void;
 type FakeClient = {
   id: string;
+  url: string;
   focused: boolean;
   focus: ReturnType<typeof vi.fn>;
   postMessage: ReturnType<typeof vi.fn>;
@@ -26,8 +27,8 @@ let openWindow: ReturnType<typeof vi.fn>;
 let skipWaiting: ReturnType<typeof vi.fn>;
 let claim: ReturnType<typeof vi.fn>;
 
-function client(id: string, focused = false): FakeClient {
-  return { id, focused, focus: vi.fn(async () => {}), postMessage: vi.fn() };
+function client(id: string, focused = false, url = "https://foxxycode.example/"): FakeClient {
+  return { id, url, focused, focus: vi.fn(async () => {}), postMessage: vi.fn() };
 }
 
 function boot() {
@@ -45,6 +46,7 @@ function boot() {
       openWindow,
     },
     registration: { showNotification },
+    location: { origin: "https://foxxycode.example" },
   };
   new Function("self", source)(self);
 }
@@ -169,4 +171,30 @@ describe("the service worker", () => {
     });
     expect(openWindow).toHaveBeenCalledWith("https://foxxycode.example/#/s/sess_a");
   });
+});
+
+test("a failed notification can be delivered by another tab", async () => {
+  showNotification.mockRejectedValueOnce(new Error("denied"));
+  await expect(notify({}, "tab-1")).rejects.toThrow("denied");
+  await notify({}, "tab-2");
+  expect(showNotification).toHaveBeenCalledTimes(2);
+});
+
+test("Swagger and unrelated windows do not suppress or receive app notifications", async () => {
+  windows = [
+    client("docs", true, "https://foxxycode.example/docs/"),
+    client("other", false, "https://foxxycode.example/other"),
+    client("app", false, "https://foxxycode.example/#/s/sess_a"),
+  ];
+  await notify({});
+  expect(showNotification).toHaveBeenCalledTimes(1);
+  await dispatch("notificationclick", {
+    notification: {
+      close: vi.fn(),
+      data: { url: "https://foxxycode.example/#/s/sess_a", client: "missing" },
+    },
+  });
+  expect(windows[2]!.postMessage).toHaveBeenCalled();
+  expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+  expect(windows[1]!.postMessage).not.toHaveBeenCalled();
 });

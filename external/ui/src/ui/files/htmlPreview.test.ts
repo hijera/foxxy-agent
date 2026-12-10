@@ -54,6 +54,7 @@ test("a link out of the page asks for a window the sandbox refuses, one inside i
   );
   expect(doc.getElementById("out")?.getAttribute("target")).toBe("_blank");
   expect(doc.getElementById("in")?.hasAttribute("target")).toBe(false);
+  expect(doc.getElementById("in")?.getAttribute("href")).toBe("about:srcdoc#part");
 });
 
 test("inline styles and embedded pictures stay", () => {
@@ -126,4 +127,18 @@ test("an SVG animation cannot point a link out of the page or change its target"
   );
   // An animation of anything else stays.
   expect(doc.getElementById("kept")).not.toBeNull();
+});
+
+test("an SVG fragment link resolves inside the srcdoc document", () => {
+  const doc = parse(
+    htmlPreviewDocument(
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+        '<a id="fragment" xlink:href="#part"><text>part</text></a></svg>',
+    ),
+  );
+  const link = doc.getElementById("fragment");
+  expect(link?.getAttribute("href")).toBe("about:srcdoc#part");
+  expect(link?.getAttributeNS("http://www.w3.org/1999/xlink", "href")).toBe(
+    "about:srcdoc#part",
+  );
 });

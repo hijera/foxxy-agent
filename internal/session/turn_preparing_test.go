@@ -7,6 +7,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -21,8 +22,9 @@ import (
 // was handed, in order.
 type progressRecorder struct {
 	mcpTestSender
-	mu      sync.Mutex
-	updates []acp.TurnProgressUpdate
+	mu          sync.Mutex
+	updates     []acp.TurnProgressUpdate
+	onPreparing func()
 }
 
 func (r *progressRecorder) SendSessionUpdate(_ string, update interface{}) error {
@@ -30,6 +32,9 @@ func (r *progressRecorder) SendSessionUpdate(_ string, update interface{}) error
 		r.mu.Lock()
 		r.updates = append(r.updates, u)
 		r.mu.Unlock()
+		if u.Phase == acp.TurnPhasePreparing && r.onPreparing != nil {
+			r.onPreparing()
+		}
 	}
 	return nil
 }
@@ -127,4 +132,53 @@ func TestNewSessionsConnectInTheBackgroundAndStoredOnesWait(t *testing.T) {
 	if clients := stored.GetMCPClients(); len(clients) != 0 {
 		t.Fatalf("loading a stored session started %d MCP servers", len(clients))
 	}
+}
+
+func TestCancelFromPreparingUpdateStopsTheTurn(t *testing.T) {
+	entered := make(chan error, 1)
+	runner := func(ctx context.Context, _ *State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		entered <- ctx.Err()
+		return string(acp.StopReasonCancelled), nil
+	}
+	f := newBackgroundFixture(t, runner, nil)
+	rec := &progressRecorder{}
+	var cancelOnce sync.Once
+	rec.onPreparing = func() {
+		cancelOnce.Do(func() {
+			f.mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: f.st.GetID()})
+		})
+	}
+	result := make(chan *acp.SessionPromptResult, 1)
+	errResult := make(chan error, 1)
+	go func() {
+		res, err := f.mgr.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+			SessionID: f.st.GetID(), Prompt: []acp.ContentBlock{{Type: "text", Text: "hi"}},
+		}, rec, nil)
+		if err != nil {
+			errResult <- err
+			return
+		}
+		result <- res
+	}()
+	select {
+	case err := <-errResult:
+		t.Fatal(err)
+	case res := <-result:
+		if res == nil {
+			t.Fatal("nil prompt result")
+		}
+		if res.StopReason != acp.StopReasonCancelled {
+			t.Fatalf("stop reason = %q, want cancelled", res.StopReason)
+		}
+	case <-time.After(5 * time.Second):
+		f.releaseServer()
+		t.Fatal("the turn did not stop from its preparing update")
+	}
+	if !f.st.IsUserCancelledTurn() {
+		t.Fatal("the preparing cancel was erased")
+	}
+	if err := <-entered; !errors.Is(err, context.Canceled) {
+		t.Fatalf("runner context error = %v, want context.Canceled", err)
+	}
+	f.releaseServer()
 }

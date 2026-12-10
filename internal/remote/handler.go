@@ -404,19 +404,26 @@ func (h *Handler) HandleSessionList(ctx context.Context, params acp.SessionListP
 // the newest stamp of the page rather than its first row; includePrint counts
 // the runs of one-shot print mode, which only a print run continues.
 func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (string, error) {
-	res, err := h.listSessions(ctx, "", "", includePrint)
-	if err != nil {
-		return "", fmt.Errorf("list remote sessions: %w", err)
-	}
 	latest, latestAt := "", time.Time{}
-	for _, row := range res.Sessions {
-		at, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
+	cursor := ""
+	for {
+		res, err := h.listSessions(ctx, cursor, "", includePrint)
 		if err != nil {
-			at = time.Time{}
+			return "", fmt.Errorf("list remote sessions: %w", err)
 		}
-		if latest == "" || at.After(latestAt) {
-			latest, latestAt = row.ID, at
+		for _, row := range res.Sessions {
+			at, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
+			if err != nil {
+				at = time.Time{}
+			}
+			if latest == "" || at.After(latestAt) {
+				latest, latestAt = row.ID, at
+			}
 		}
+		if res.NextCursor == "" {
+			break
+		}
+		cursor = res.NextCursor
 	}
 	if latest == "" {
 		return "", errors.New(`no previous session on the remote server (run one first, e.g. foxxycode --remote <server> -p "...")`)

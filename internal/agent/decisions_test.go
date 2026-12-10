@@ -228,6 +228,27 @@ func TestDecisionsGateRunsASafeCommandWithoutAPrompt(t *testing.T) {
 	}
 }
 
+func TestDecisionsGateKeepsTheOutsideWorkspacePromptForASafeCommand(t *testing.T) {
+	for _, mode := range []string{config.PermModeAsk, config.PermModeAcceptEdits} {
+		t.Run(mode, func(t *testing.T) {
+			stand := newDecisionsStand(t)
+			ag, st, workspace, sender := newDecisionsPromptAgent(t, mode)
+			outside := t.TempDir()
+			args := `{"command":"echo should-not-run","cwd":` + quoteJSON(outside) + `}`
+			res, err := ag.executeToolCall(context.Background(), llm.ToolCall{ID: "call_decisions_1", Name: "run_command", InputJSON: args}, ag.buildToolEnv(string(session.ModeAgent), workspace), string(session.ModeAgent), st.ID, false, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(res, "should-not-run\n") {
+				t.Fatalf("an outside command ran without approval: %q", res)
+			}
+			if stand.calls.Load() != 1 || len(sender.prompts) != 1 {
+				t.Fatalf("calls = %d prompts = %d, want one decision request and one prompt", stand.calls.Load(), len(sender.prompts))
+			}
+		})
+	}
+}
+
 // In ask and accept_edits an unsafe command is asked about, the verdict in
 // the prompt, and runs when the person approves it.
 func TestDecisionsGateAsksAboutAnUnsafeCommand(t *testing.T) {

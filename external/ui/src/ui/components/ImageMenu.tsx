@@ -169,10 +169,14 @@ export function ImageMenuHost() {
         ? Math.max(margin, menu.y - box.height)
         : menu.y;
     setPlace({ left, top });
+  }, [menu]);
+
+  useLayoutEffect(() => {
+    if (!menu || !place || !menuRef.current) return;
     menuRef.current.querySelector<HTMLElement>('[role="menuitem"]')?.focus({
       preventScroll: true,
     });
-  }, [menu]);
+  }, [menu, place]);
 
   // A press beside it, a scroll, a resize, the page losing focus or Escape
   // put it away. Escape is heard on the window before anything on the

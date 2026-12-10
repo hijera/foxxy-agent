@@ -59,8 +59,14 @@ export function htmlPreviewDocument(source: string): string {
     const href =
       node.getAttribute("href") ?? node.getAttributeNS(XLINK, "href");
     if (href === null) continue;
-    if (href.startsWith("#")) node.removeAttribute("target");
-    else node.setAttribute("target", "_blank");
+    if (href.startsWith("#")) {
+      const fragment = `about:srcdoc${href}`;
+      node.setAttribute("href", fragment);
+      if (node.hasAttributeNS(XLINK, "href")) {
+        node.setAttributeNS(XLINK, "xlink:href", fragment);
+      }
+      node.removeAttribute("target");
+    } else node.setAttribute("target", "_blank");
   }
   const meta = doc.createElement("meta");
   meta.setAttribute("http-equiv", "Content-Security-Policy");

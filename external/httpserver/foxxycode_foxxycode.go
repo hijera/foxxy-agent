@@ -1955,6 +1955,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		// turns instead of for the session (the --count of a command).
 		Mode           *string   `json:"mode"`
 		PermissionMode *string   `json:"permissionMode"`
+		SessionOnly    bool      `json:"sessionOnly"`
 		Turns          int       `json:"turns"`
 		Tags           *[]string `json:"tags"`
 		Archived       *bool     `json:"archived"`
@@ -1987,7 +1988,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// The settings go through the manager's setter, like every other
 	// surface's, so the change is validated once, logged, and mirrored by
 	// every client watching the session (event: session_settings).
-	change := session.SettingsChange{Source: "web", Turns: body.Turns}
+	change := session.SettingsChange{Source: "web", Turns: body.Turns, SessionOnly: body.SessionOnly}
 	clearModel := false
 	if body.SelectedModelID != nil {
 		mid := strings.TrimSpace(*body.SelectedModelID)

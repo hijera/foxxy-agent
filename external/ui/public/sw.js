@@ -28,6 +28,27 @@ const SHOWN_TAG_MS = 30 * 1000;
 /** Tags shown lately, by the time they were shown. */
 const shownTags = new Map();
 
+async function appWindows() {
+  const windows = await self.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+  return windows.filter((client) => {
+    try {
+      const url = new URL(client.url);
+      return (
+        url.origin === self.location.origin &&
+        (url.pathname === "/" ||
+          url.pathname === "/index.html" ||
+          url.pathname === "/app" ||
+          url.pathname === "/app/")
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
 self.addEventListener("install", () => {
   self.skipWaiting();
 });
@@ -46,23 +67,20 @@ self.addEventListener("message", (event) => {
 });
 
 async function showForTab(msg, sourceId) {
-  const windows = await self.clients.matchAll({
-    type: "window",
-    includeUncontrolled: true,
-  });
+  const windows = await appWindows();
   if (windows.some((client) => client.focused)) {
     return;
   }
   const tag = typeof msg.tag === "string" ? msg.tag : "";
+  const attemptedAt = Date.now();
   if (tag) {
-    const now = Date.now();
     for (const [seen, at] of shownTags) {
-      if (now - at > SHOWN_TAG_MS) shownTags.delete(seen);
+      if (attemptedAt - at > SHOWN_TAG_MS) shownTags.delete(seen);
     }
     if (shownTags.has(tag)) {
       return;
     }
-    shownTags.set(tag, now);
+    shownTags.set(tag, attemptedAt);
   }
   const options = {
     body: typeof msg.body === "string" ? msg.body : "",
@@ -76,7 +94,12 @@ async function showForTab(msg, sourceId) {
   };
   if (tag) options.tag = tag;
   if (typeof msg.lang === "string" && msg.lang) options.lang = msg.lang;
-  await self.registration.showNotification(msg.title, options);
+  try {
+    await self.registration.showNotification(msg.title, options);
+  } catch (err) {
+    if (tag && shownTags.get(tag) === attemptedAt) shownTags.delete(tag);
+    throw err;
+  }
 }
 
 self.addEventListener("notificationclick", (event) => {
@@ -85,10 +108,7 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 async function openFromNotification(data) {
-  const windows = await self.clients.matchAll({
-    type: "window",
-    includeUncontrolled: true,
-  });
+  const windows = await appWindows();
   const target =
     windows.find((client) => client.id === data.client) || windows[0];
   if (target) {

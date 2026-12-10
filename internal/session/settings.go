@@ -531,7 +531,7 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 	if !line.Session.Empty() {
 		ch := line.Session
 		ch.Source = source
-		ch.SessionOnly = sessionOnly
+		ch.SessionOnly = ch.SessionOnly || sessionOnly
 		_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
 		if err != nil {
 			return out, err
@@ -549,7 +549,7 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 	if rest == "" && !others {
 		for _, ch := range line.Turns {
 			ch.Source = source
-			ch.SessionOnly = sessionOnly
+			ch.SessionOnly = ch.SessionOnly || sessionOnly
 			_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
 			if err != nil {
 				return out, err
@@ -563,7 +563,7 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 	}
 	for _, ch := range line.Turns {
 		ch.Source = source
-		ch.SessionOnly = sessionOnly
+		ch.SessionOnly = ch.SessionOnly || sessionOnly
 		out.TurnChanges = append(out.TurnChanges, ch)
 	}
 	rewritten := make([]acp.ContentBlock, 0, len(prompt))

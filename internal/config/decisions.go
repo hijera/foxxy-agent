@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -79,7 +80,7 @@ func (d *DecisionsConfig) Validate() error {
 	if d.Model != "" && !IsDecisionsModel(d.Model) {
 		return fmt.Errorf("model %q is not a decisions model (one of %s)", d.Model, strings.Join(DecisionsModels, ", "))
 	}
-	if d.Threshold < 0 || d.Threshold > 1 {
+	if math.IsNaN(d.Threshold) || d.Threshold < 0 || d.Threshold > 1 {
 		return fmt.Errorf("threshold %v is outside 0..1 (0 uses the default %v)", d.Threshold, DecisionsDefaultThreshold)
 	}
 	return nil
@@ -87,6 +88,9 @@ func (d *DecisionsConfig) Validate() error {
 
 // EffectiveThreshold returns threshold with the default applied.
 func (d *DecisionsConfig) EffectiveThreshold() float64 {
+	if math.IsNaN(d.Threshold) {
+		return 1
+	}
 	if d.Threshold <= 0 {
 		return DecisionsDefaultThreshold
 	}

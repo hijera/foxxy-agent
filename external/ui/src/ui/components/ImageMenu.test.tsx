@@ -73,6 +73,7 @@ test("a right click on a picture of the app offers to copy it and to save it", (
   expect(
     [...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
   ).toEqual([t("image.copy"), t("image.save")]);
+  expect(document.activeElement).toBe(menu.querySelector('[role="menuitem"]'));
 });
 
 test("Copy image puts the picture on the clipboard as a PNG", async () => {

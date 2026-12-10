@@ -17727,6 +17727,17 @@ html:not([data-theme="light"]) .context-breakdown-error {
 /* Start-screen project links and active server version. */
 .hero-footer {
   grid-row: 5;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: color-mix(in srgb, var(--text) 35%, var(--foxxycode-blend-base));
+  pointer-events: none;
 }
 
 .sessions-manager-archive,
@@ -17740,15 +17751,6 @@ html:not([data-theme="light"]) .context-breakdown-error {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  text-align: center;
-  font-size: 0.78rem;
-  color: color-mix(in srgb, var(--text) 35%, var(--foxxycode-blend-base));
-  pointer-events: none;
 }
 
 .hero-footer a {

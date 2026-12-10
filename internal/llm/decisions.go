@@ -242,10 +242,10 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 		return nil, fmt.Errorf("payload without the %q answer", neuralDeepDecisionQuestionID)
 	}
 	var answer struct {
-		Choice        string             `json:"choice"`
-		Decision      string             `json:"decision"`
-		Label         string             `json:"label"`
-		Probabilities map[string]float64 `json:"probabilities"`
+		Choice        string                     `json:"choice"`
+		Decision      string                     `json:"decision"`
+		Label         string                     `json:"label"`
+		Probabilities map[string]json.RawMessage `json:"probabilities"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		// A bare option name is a valid answer shape of its own.
@@ -257,9 +257,13 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 		}
 	}
 	given := make(map[string]float64, len(answer.Probabilities))
-	for option, p := range answer.Probabilities {
-		if p < 0 || p > 1 {
-			return nil, fmt.Errorf("probability %v of option %q is outside 0..1", p, option)
+	for option, rawProbability := range answer.Probabilities {
+		var p *float64
+		if err := json.Unmarshal(rawProbability, &p); err != nil || p == nil {
+			return nil, fmt.Errorf("probability of option %q is not a number", option)
+		}
+		if *p < 0 || *p > 1 {
+			return nil, fmt.Errorf("probability %v of option %q is outside 0..1", *p, option)
 		}
 		name := neuralDeepDecisionOption(option)
 		if name != NeuralDeepDecisionSafe && name != NeuralDeepDecisionUnsafe {
@@ -269,7 +273,7 @@ func neuralDeepDecodeDecision(body []byte) (*NeuralDeepDecision, error) {
 			// Which spelling wins would depend on map order.
 			return nil, fmt.Errorf("answer gives the option %q twice", name)
 		}
-		given[name] = p
+		given[name] = *p
 	}
 	choice := neuralDeepDecisionOption(answer.Choice)
 	if choice == "" {

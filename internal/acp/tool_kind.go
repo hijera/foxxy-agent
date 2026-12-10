@@ -32,25 +32,25 @@ func IsToolKind(kind string) bool {
 // precise than the agent's internal one ("write" covers a delete and a move,
 // "read" covers a search and a fetch).
 var toolKindByName = map[string]string{
-	"read":              ToolKindRead,
-	"write":             ToolKindEdit,
-	"edit":              ToolKindEdit,
-	"apply_patch":       ToolKindEdit,
-	"mkdir":             ToolKindEdit,
-	"touch":             ToolKindEdit,
-	"config_commit":     ToolKindEdit,
-	"config_rollback":   ToolKindEdit,
-	"rm":                ToolKindDelete,
-	"rmdir":             ToolKindDelete,
-	"mv":                ToolKindMove,
-	"run_command":       ToolKindExecute,
-	"ssh_run_command":   ToolKindExecute,
-	"glob":              ToolKindSearch,
-	"grep":              ToolKindSearch,
+	"read":                  ToolKindRead,
+	"write":                 ToolKindEdit,
+	"edit":                  ToolKindEdit,
+	"apply_patch":           ToolKindEdit,
+	"mkdir":                 ToolKindEdit,
+	"touch":                 ToolKindEdit,
+	"config_commit":         ToolKindEdit,
+	"config_rollback":       ToolKindEdit,
+	"rm":                    ToolKindDelete,
+	"rmdir":                 ToolKindDelete,
+	"mv":                    ToolKindMove,
+	"run_command":           ToolKindExecute,
+	"ssh_run_command":       ToolKindExecute,
+	"glob":                  ToolKindSearch,
+	"grep":                  ToolKindSearch,
 	"foxxycode_docs_search": ToolKindSearch,
-	"webfetch":          ToolKindFetch,
-	"websearch":         ToolKindFetch,
-	"http_request":      ToolKindFetch,
+	"webfetch":              ToolKindFetch,
+	"websearch":             ToolKindFetch,
+	"http_request":          ToolKindFetch,
 }
 
 // toolKindByInternal translates the kinds the agent records for its own
@@ -68,7 +68,15 @@ var toolKindByInternal = map[string]string{
 // anything the schema does not know becomes "other". The result is always a
 // value of the ToolKind enum.
 func WireToolKind(kind, title string) string {
-	name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(title), "Run:"))
+	name := strings.TrimSpace(title)
+	for strings.HasPrefix(name, "[subagent ") {
+		end := strings.Index(name, "] ")
+		if end < 0 {
+			break
+		}
+		name = strings.TrimSpace(name[end+2:])
+	}
+	name = strings.TrimSpace(strings.TrimPrefix(name, "Run:"))
 	if k, ok := toolKindByName[name]; ok {
 		return k
 	}

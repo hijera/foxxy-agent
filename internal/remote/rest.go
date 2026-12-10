@@ -15,6 +15,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // restTimeout bounds plain REST calls; streaming requests manage their own
@@ -282,7 +283,7 @@ func (h *Handler) listSessions(ctx context.Context, cursor, cwd string, includeP
 		q.Set("cwd", cwd)
 	}
 	if includePrint {
-		q.Set("include_print", "true")
+		q.Set("origin", string(session.OriginPrint))
 	}
 	var res sessionListResponse
 	if err := h.getJSON(ctx, "/foxxycode/sessions?"+q.Encode(), &res); err != nil {

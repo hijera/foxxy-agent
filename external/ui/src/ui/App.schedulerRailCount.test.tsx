@@ -144,3 +144,23 @@ test("a late answer from an earlier read does not put an ended run back", async 
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect(count()).toBeNull();
 });
+
+test("the post-end reread clears a count captured before reservation release", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  let releaseImmediate: () => void = () => {};
+  holdJobs.push(
+    new Promise<void>((resolve) => {
+      releaseImmediate = resolve;
+    }),
+  );
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  runsActive = 0;
+  await act(async () => releaseImmediate());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(count()).toHaveTextContent("1");
+  await waitFor(() => expect(count()).toBeNull(), { timeout: 1000 });
+});

@@ -286,3 +286,26 @@ test("a cancelled naming reports and patches nothing", async () => {
   expect(patches).toEqual([]);
   expect(onDescribeSettled).toHaveBeenCalledTimes(1);
 });
+
+test("the title the server kept wins over the late suggestion", async () => {
+  const applied = vi.fn();
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/foxxycode/describe")) {
+      return new Response(JSON.stringify({ short: "Automatic" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ title: "Pinned by operator" }), {
+      status: 200,
+    });
+  });
+  startSuggestSessionTitle({
+    userText: "name this chat",
+    sessionIdPromise: Promise.resolve("sess_x"),
+    getPreviewSessionId: () => "sess_x",
+    onApplied: applied,
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+  });
+  await vi.waitFor(() => {
+    expect(applied).toHaveBeenCalledWith("sess_x", "Pinned by operator");
+  });
+});

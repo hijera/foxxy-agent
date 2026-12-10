@@ -138,4 +138,4 @@ Workspace: /home/me/project
 - [Очередь сообщений](message-queue.md) - упоминания уточнения разрешаются, когда агент его читает;
 - [Веб-интерфейс](../surfaces/web-ui.md), [Консоль](../surfaces/console.md), [HTTP API](../reference/http-api.md) - интерфейсы и `GET /foxxycode/mentions`.
 
-<!-- docsgen:source sha256=aaf164d7fbe5b751 -->
+<!-- docsgen:source sha256=e2a728fe57bda710 -->

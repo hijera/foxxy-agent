@@ -129,8 +129,6 @@ Runs of the scheduler shipped before this design (top-level **`sched_`** bundles
 
 A run is the scheduler's work, not a conversation: it stays out of History, and while it runs it is counted on the **Scheduler** item of the nav rail, never on **History**. The count follows every run's start and end whether or not the Scheduler is open.
 
-Runs of the scheduler shipped before this design (top-level **`sched_`** bundles) stay hidden from History and are not listed as runs; delete them by hand when they are not wanted.
-
 Daemon process logging stays short (**`slog`**: **`scheduler_run_spawn`** and **`scheduler_run_finish`** with the job, the run session, the task and the status); full traces live in the run session.
 
 ## Runs in the web UI

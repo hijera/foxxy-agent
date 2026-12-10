@@ -476,12 +476,17 @@ test("a context read during the refresh does not hide the fetched branches", asy
 
 test("a vanished remote branch keeps the first prompt in the composer", async () => {
   history.replaceState(null, "", "/#/");
+  let branchAttempts = 0;
   const request = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith("/workspace") && init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { path?: string };
         if (body.path) return json({ path: body.path, branch: "main" });
-        return json({ error: { message: "no remote branch" } }, 409);
+        branchAttempts += 1;
+        if (branchAttempts === 1) {
+          return json({ error: { message: "no remote branch" } }, 409);
+        }
+        return json({ path: PICKED, branch: "feat/fresh", is_worktree: true });
       }
       return fetchMock(input, init);
     },
@@ -516,6 +521,29 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
   expect(
     request.mock.calls.some(([url]) => String(url) === "/v1/responses"),
   ).toBe(false);
+  expect(
+    request.mock.calls.some(
+      ([url, init]) =>
+        String(url).match(/^\/foxxycode\/sessions\/sess_[^/]+$/) &&
+        init?.method === "DELETE",
+    ),
+  ).toBe(true);
+
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await waitFor(() =>
+    expect(
+      request.mock.calls.some(([url]) => String(url) === "/v1/responses"),
+    ).toBe(true),
+  );
+  const retrySwitch = request.mock.calls.filter(
+    ([url, init]) =>
+      String(url).endsWith("/workspace") &&
+      String(init?.body).includes('"branch"'),
+  );
+  expect(JSON.parse(String(retrySwitch.at(-1)?.[1]?.body))).toMatchObject({
+    branch: "refs/remotes/origin/feat/fresh",
+    worktree: true,
+  });
 });
 
 // The branch list stays pickable while its fetch runs. A branch picked then is

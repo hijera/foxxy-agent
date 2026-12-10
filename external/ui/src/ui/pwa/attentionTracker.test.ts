@@ -92,6 +92,28 @@ describe("the end of a turn", () => {
     expect(shown[1]).toMatchObject({ kind: "turn_finished", key: "t2" });
   });
 
+  test("a successor cannot change the previous turn's outcome", () => {
+    viewed = "sess_a";
+    const t = tracker();
+    t.turnEnded("sess_a", "t1");
+    t.noteStreamError("sess_a", "first failed");
+    t.turnStarted("sess_a");
+    t.noteStreamError("sess_a", "second failed");
+    settle();
+    expect(shown[0]).toMatchObject({
+      kind: "turn_failed",
+      key: "t1",
+      body: "The turn ended with an error: first failed",
+    });
+    t.turnEnded("sess_a", "t2");
+    settle();
+    expect(shown[1]).toMatchObject({
+      kind: "turn_failed",
+      key: "t2",
+      body: "The turn ended with an error: second failed",
+    });
+  });
+
   test("names a chat with no title yet by the product", () => {
     viewed = "sess_new";
     const t = tracker();

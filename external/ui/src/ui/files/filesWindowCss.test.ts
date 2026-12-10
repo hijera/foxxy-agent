@@ -9,7 +9,7 @@ import {
   rowInset,
 } from "./treeGeometry";
 
-const css = readFileSync(join(__dirname, "..", "..", "styles.css"), "utf8");
+const css = readFileSync(join(__dirname, "..", "..", "styles.css"), "utf8").replace(/\r\n/g, "\n");
 
 function rule(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

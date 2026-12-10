@@ -1457,6 +1457,17 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 			return nil, nil, err
 		}
 	}
+	// The ran marker lives on this admission's context, so a concurrent
+	// admission that loses the lock cannot reset it. Cancellation is live
+	// before the preparing update gives a surface a reason to use it.
+	markedCtx, ran := withTurnRanMarker(ctx)
+	turnCtx, cancel := context.WithCancel(markedCtx)
+	state.SetCancel(cancel)
+	sessionDir := strings.TrimSpace(state.GetPersistedSessionDir())
+	if sessionDir != "" {
+		_ = ClearCancelRequest(sessionDir)
+		go m.runCrossProcessCancelPoll(turnCtx, state, sessionDir)
+	}
 	// From here the session is running a turn, so a follow-up written while it
 	// works has somewhere to go (turn_queue.go), and the clients watching this
 	// turn are told when it changes. The notifier is installed before the queue
@@ -1472,11 +1483,6 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		// own progress takes over from the same clock (issue #357).
 		announceTurnPreparing(sessionID, adm.sender, turnStartedAt)
 	}
-	// The ran marker lives on this admission's context, so a concurrent
-	// admission that loses the lock cannot reset it.
-	markedCtx, ran := withTurnRanMarker(ctx)
-	turnCtx, cancel := context.WithCancel(markedCtx)
-	state.SetCancel(cancel)
 	finishUndoWatch := func() {}
 	if adm.rewindUndo {
 		finishUndoWatch = watchRewindUndoCancel(turnCtx, state, cancel)
@@ -1787,10 +1793,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 
 	sessionDir := strings.TrimSpace(state.GetPersistedSessionDir())
-	if sessionDir != "" {
-		_ = ClearCancelRequest(sessionDir)
-		go m.runCrossProcessCancelPoll(turnCtx, state, sessionDir)
-	}
 
 	// The only place that waits for the configured MCP servers. Sitting here rather than in the
 	// HTTP handlers covers every surface at once — both HTTP turn routes, ACP session/prompt,

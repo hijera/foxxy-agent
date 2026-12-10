@@ -190,7 +190,8 @@ export function sessionAddress(sessionId: string): string {
 
 /** noticeTag names one occurrence in one environment, the same in every tab. */
 export function noticeTag(notice: AttentionNotice, env: string): string {
-  return `foxxycode:${env}:${notice.sessionId}:${notice.kind}:${notice.key}`;
+  const kind = notice.kind === "turn_failed" ? "turn_finished" : notice.kind;
+  return `foxxycode:${env}:${notice.sessionId}:${kind}:${notice.key}`;
 }
 
 /**

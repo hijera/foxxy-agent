@@ -247,4 +247,4 @@ tools:
 [Веб-поиск](web-search.md) - `websearch`, а также `webfetch` для чтения страницы;
 [Справочник config.yaml](../reference/config.md) - `tools.http_request.allowlist`, `tools.http_request.default_headers` и `tools.output_limits`.
 
-<!-- docsgen:source sha256=6af43e1f36f3a4b2 -->
+<!-- docsgen:source sha256=418ba3fdcd220ad2 -->

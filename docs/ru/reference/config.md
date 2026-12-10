@@ -91,7 +91,7 @@ VS Code (с расширением YAML), Zed, Neovim и Helix подхваты�
 | `agent.llm_retry_base_ms` | целое число | 1000 | Начальная пауза между повторами LLM в миллисекундах. Пауза, которую назначил сервер (заголовки Retry-After-Ms / Retry-After, фразы "Limit resets at" / "retry in Ns" в теле ответа), заменяет экспоненциальную паузу, но не дольше 60 с. |
 | `agent.llm_min_interval_ms` | целое число | 0 | Минимальный промежуток между последовательными вызовами LLM в миллисекундах, повторы включены (0 отключает выравнивание темпа; например, 12000 на строгих бесплатных тарифах). |
 | `agent.llm_first_token_timeout_ms` | целое число | 90000 | Сколько потоковый вызов LLM может молчать, прежде чем ход его отменит (защита от зависания API). Явный 0 отключает защиту; блокирующие транспорты (stream: false) под защиту не попадают. |
-| `agent.llm_stream_idle_timeout_ms` | целое число | 300000 | Сколько потоковый вызов LLM, уже вернувший данные, может ничего больше не присылать, прежде чем поток будет оборван как зависший с сохранением частичного ответа. Учитывается каждый кадр данных - текст, рассуждение, фрагмент аргументов вызова инструмента, usage - но не keepalive-комментарии и пустые кадры, поэтому шлюз, проверяющий мёртвую модель, всё равно будет оборван. Покрывает случай, недоступный защите первого токена: она останавливается на первом токене и не перезапускается. Применяется к вызовам агента, сжатию, заголовкам, memory copilot и прямым маршрутам моделей. Явный 0 отключает защиту; блокирующие транспорты (stream: false) не защищаются. |
+| `agent.llm_stream_idle_timeout_ms` | целое число | 300000 | Сколько потоковый вызов LLM, уже вернувший данные, может ничего больше не присылать, прежде чем поток будет оборван как зависший с сохранением частичного ответа. Учитывается каждый кадр данных - текст, рассуждение, фрагмент аргументов вызова инструмента, usage - но не keepalive-комментарии и пустые кадры, поэтому шлюз, проверяющий мёртвую модель, всё равно будет оборван. Покрывает случай, недоступный защите первого токена: она останавливается на первом токене и не перезапускается. Применяется к вызовам агента, сжатию, генерации заголовков сессий, memory copilot и прямым маршрутам моделей. Явный 0 отключает защиту; блокирующие транспорты (stream: false) не защищаются. |
 | `agent.llm_stall_retry` | логическое значение | true | Если вызов LLM завершился без вывода - молчаливый провайдер, обрыв соединения (unexpected EOF), тайм-аут провайдера (Client.Timeout), 5xx - подождите и повторите тот же запрос вместо сбоя хода. Запрос, отклонённый endpoint (4xx), не повторяется, как и вызов, который уже что-то передал потоком, поэтому вывод не может быть продублирован. |
 | `agent.llm_stall_retry_delays_ms` | список целых чисел | [60000,180000,300000] | Пауза перед каждым повтором в миллисекундах. Последняя запись повторяется для всех следующих попыток, поэтому [60000, 180000, 300000] означает одну минуту, затем три, затем пять минут для каждой следующей попытки. |
 | `agent.llm_stall_retry_max_wait_ms` | целое число | 3600000 | Общее время ожидания между повторами одного вызова LLM, после которого ход прекращает попытки и показывает ошибку. Явный 0 повторяет, пока модель не ответит или пользователь не остановит ход. |
@@ -424,7 +424,7 @@ VS Code (с расширением YAML), Zed, Neovim и Helix подхваты�
 
 ### `gateways`
 
-Адаптеры ботов мессенджеров (используются только бинарниками с -tags gateway или -tags gateway.telegram / gateway.pachca для одного адаптера; запускаются через foxxycode gateway). См. https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md и https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
+Адаптеры ботов мессенджеров (используются только бинарниками с -tags gateway или -tags gateway.telegram / gateway.pachca для одного адаптера; запускаются через foxxycode serve; отдельная команда foxxycode gateway поддерживает только Telegram). См. https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md и https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
 
 | Ключ | Тип | По умолчанию | Описание |
 |-----|-----|--------------|----------|
@@ -608,23 +608,23 @@ models:
 
 Настройки цикла ReAct (`config.Agent`, `internal/config/agent.go`).
 
-### `prompts` (раздел)
+### `autocomplete`
 
 Переопределения шаблонов системного промпта (`config.Prompts`, `internal/config/prompts.go`). Поля шаблонов описаны на странице [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации).
 
-### `instructions` (раздел)
+### `prompts`
 
 Файлы инструкций, которые оператор добавляет в промпт (`config.Instructions`, `internal/config/instructions.go`). По умолчанию список пуст и только добавляет файлы. `AGENTS.md` и `DESIGN.md` из домашней папки агента, из папки сессии и из папок, в которые заходит инструмент, читаются независимо от того, названы ли они в списке, а файлы списка идут после них в указанном порядке. Запись, которая указывает на файл, уже входящий в промпт (например, собственный `AGENTS.md` папки сессии), пропускается. См. [rules.md](../features/rules.md#agentsmd-и-designmd).
 
-### `skills` (раздел)
+### `instructions`
 
 Поиск скилов (`config.Skills`, `internal/config/skills.go`).
 
-### `rules` (раздел)
+### `skills`
 
 Поиск правил (`config.Rules`, `internal/config/rules.go`) в папках внутри рабочей папки и в собственной папке оператора `${FOXXYCODE_HOME}/rules`. См. [rules.md](../features/rules.md).
 
-### `mcp` (раздел)
+### `rules`
 
 Настройки MCP, не привязанные к записи отдельного сервера (`config.MCP`, `internal/config/mcp.go`).
 
@@ -646,7 +646,7 @@ JSON, переключатели отдельных инструментов з�
 На той же вкладке редактируется и сама эта политика (`POST /foxxycode/mcp/project-trust`), поэтому
 отдельным разделом настроек она не показывается. См. `docs/features/mcp.md`.
 
-### `tools` (раздел)
+### `mcp`
 
 Политика разрешений (`config.Tools`, `internal/config/tools.go`).
 
@@ -710,33 +710,34 @@ foxxycode serve --log-level "info,gateway.telegram=debug"
 
 При сборке запроса к LLM сворачивает непомеченные результаты инструментов `read`/`grep` в короткие заглушки (`config.ResultEviction`), чтобы постраничное чтение большого файла или широкий поиск не закрепляли ненужные строки во всех последующих ходах. Результат сохраняется, если модель его пометила (инструментом `keep_result` или `keep: true` в вызове) или если он попадает в последнее рабочее окно; запись в файл делает недействительными более ранние чтения и поиски по нему. В сохранённом бандле сессии все результаты остаются целиком.
 
-### `memory` (раздел)
+### `title`
+
+Автоматические названия сессий (`config.TitleConfig`, `internal/config/title.go`; собирается всегда). После первого обмена в новой сессии, название которой не закреплено, скрытый внутренний агент названия пишет короткий заголовок. Он работает на backend, поэтому каждый клиент - SPA, панели IntelliJ и VS Code, ACP-редакторы, консоль - получает название вживую через поток обновлений сессии. Название, закреплённое пользователем, всегда побеждает и никогда не перезаписывается; автоматическое создаётся не больше одного раза на сессию.
+
+### `memory`
 
 Субагент долговременной памяти (`config.MemoryConfig`, `internal/config/memory.go`; реализация в `external/memory`, тег сборки `memory`) - дочерний запуск, который каждый ход пользователя начинает в пуле задач, ожидание его отчёта и хранение завершённых запусков ([Долговременная память](../features/memory.md)).
 
-### `httpserver` (раздел)
+### `httpserver`
 
 Значения по умолчанию OpenAI-совместимого HTTP API (`config.HTTPServerConfig`, `internal/config/http.go`; тег сборки `http`). См. [http-api.md](http-api.md).
 
-### `swarm` (раздел)
+### `swarm`
 
 Релей без состояния, в котором регистрируются узлы и который сцепляется с другими релеями (`config.SwarmConfig`, `internal/config/swarm.go`; тег сборки `swarm` для серверной стороны, хотя `swarm.join` учитывает любой процесс `foxxycode serve`). См. [swarm.md](../operate/swarm.md).
 
-### `ui` (раздел)
+### `ui`
 
 Встроенный веб-интерфейс (`config.UIConfig`, `internal/config/ui.go`; имеет смысл только с `-tags http,ui`).
 
-### `scheduler` (раздел)
+### `scheduler`
 
 Планировщик cron (`config.SchedulerConfig`, `internal/config/scheduler.go`; тег сборки `scheduler`). Формат файла задания описан на странице [Конфигурация](../getting-started/configuration.md#планировщик-необязательная-сборка).
 
-### `gateways` (раздел)
+### `gateways`
 
 Шлюзы мессенджеров (`config.GatewayConfig`, `internal/config/gateway.go`; тег сборки `gateway` или `gateway.telegram`; запускаются через `foxxycode serve`). См. [gateway.md](../surfaces/gateway.md).
 
-### `gateways`
-
-Messenger gateways (`config.GatewayConfig`, `internal/config/gateway.go`; `gateway` or `gateway.telegram` build tag; run with `foxxycode serve`). See [gateway.md](../surfaces/gateway.md).
 
 #### `gateways.telegram`
 
@@ -748,9 +749,9 @@ The interactive browser tool (`config.BrowserConfig`, `internal/config/browser.g
 
 Version control integration (`config.VCSConfig`, `internal/config/vcs.go`). Git needs no configuration; the section carries the Subversion settings.
 
-#### `gateways.telegram`
+#### `vcs.svn`
 
-### `browser`
+### `debug`
 
 ## Связанные переменные окружения
 
@@ -766,4 +767,4 @@ Version control integration (`config.VCSConfig`, `internal/config/vcs.go`). Git 
 | `NAME_API_KEY` | - | Запасной ключ API для отдельного провайдера (см. [`providers`](#providers)). |
 | `TELEGRAM_BOT_TOKEN` | - | Запасной токен бота Telegram (см. [`gateways.telegram`](#gatewaystelegram)). |
 
-<!-- docsgen:source sha256=e4c191cd17d1d993 -->
+<!-- docsgen:source sha256=36fd34abfad1a4cb -->

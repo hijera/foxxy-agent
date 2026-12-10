@@ -52,7 +52,7 @@ Usage:
         UI sign-in account into config.yaml; the password is read from the
         terminal, or from stdin when it is a pipe)
   foxxycode sessions list [--cwd DIR] [--origin local|gateway|print] [--sessions-dir DIR]
-  foxxycode sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  foxxycode sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   foxxycode skills list
   foxxycode skills enable <name>
   foxxycode skills disable <name>
@@ -364,9 +364,9 @@ Usage of sessions list:
 ### foxxycode sessions export
 
 ```text
-usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-        export format: md, html, json, jsonl (default: from the --out extension, else md)
+        export format: md, html, json, jsonl, pdf, docx (default: from a file --out extension; md when --out is omitted or names a directory)
   -no-thinking
         leave out the model's reasoning
   -no-tools

@@ -2448,6 +2448,7 @@ export function Composer(props: {
       queueDraft();
       return;
     }
+    if (props.sessionLoading) return;
     const txt = props.value.trim();
     // Attachments alone are a valid send; chips for a non-multimodal model are
     // excluded here as well as from the request.
@@ -2464,6 +2465,7 @@ export function Composer(props: {
     }
   }, [
     props.generating,
+    props.sessionLoading,
     props.editingMessage?.busy,
     props.value,
     props.onSend,
@@ -3932,32 +3934,7 @@ export function Composer(props: {
                   }
                   if (enterAction === "send") {
                     ev.preventDefault();
-                    if (runLocalCommandFromDraft()) {
-                      return;
-                    }
-                    if (props.generating) {
-                      // A turn is running: the draft joins the queue the turn
-                      // reads at its next step instead of being refused.
-                      queueDraft();
-                      return;
-                    }
-                    if (props.sessionLoading) {
-                      // The opened session's settings are still on the way:
-                      // the draft waits in the field, as Send does.
-                      return;
-                    }
-                    const txt = props.value.trim();
-                    if (!txt && sendableAttachedFiles.length === 0) {
-                      return;
-                    }
-                    fold();
-                    if (sendableAttachedFiles.length > 0) {
-                      const files = [...sendableAttachedFiles];
-                      setAttachedFiles([]);
-                      props.onSend(txt, files);
-                    } else {
-                      props.onSend(txt);
-                    }
+                    handleSend();
                   }
                 }}
               />

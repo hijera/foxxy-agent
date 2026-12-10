@@ -471,7 +471,7 @@ func moveLegacyPermissionMode(paths Paths, value *yaml.Node) (moved, kept []stri
 	if err := value.Decode(&raw); err != nil {
 		return nil, nil, fmt.Errorf("tools.permission_mode does not read as a mode: %w", err)
 	}
-	mode := strings.ToLower(strings.TrimSpace(raw))
+	mode := strings.ToLower(strings.TrimSpace(expandConfigText(raw, paths)))
 	if !IsPermissionMode(mode) {
 		return nil, nil, nil
 	}

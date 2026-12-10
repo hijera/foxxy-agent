@@ -1485,6 +1485,7 @@ func TestParseSettingsCommands(t *testing.T) {
 		{name: "mode once", text: "/plan --once how does it work", turns: []session.SettingsChange{{Mode: str("plan"), Turns: 1}}, rest: "how does it work", wantNames: 1},
 		{name: "effort alias", text: "/effort low", session: session.SettingsChange{Reasoning: str("low")}, wantNames: 1},
 		{name: "permissions spelling", text: "/permissions accept-edits", session: session.SettingsChange{PermissionMode: str("accept_edits")}, wantNames: 1},
+		{name: "permission launch scope", text: "/permissions bypass --session", session: session.SettingsChange{PermissionMode: str("bypass"), SessionOnly: true}, wantNames: 1},
 		{name: "rest is another command", text: "/model x --once /compact", turns: []session.SettingsChange{{Model: str("x"), Turns: 1}}, rest: "/compact", wantNames: 1},
 		{name: "mid-line is prose", text: "hello /model x", rest: "hello /model x"},
 		{name: "not a settings command", text: "/compact keep the api", rest: "/compact keep the api"},
@@ -1502,7 +1503,7 @@ func TestParseSettingsCommands(t *testing.T) {
 	}
 	eq := func(a, b session.SettingsChange) bool {
 		return eqPtr(a.Model, b.Model) && eqPtr(a.Reasoning, b.Reasoning) && eqPtr(a.Mode, b.Mode) &&
-			eqPtr(a.PermissionMode, b.PermissionMode) && a.Turns == b.Turns
+			eqPtr(a.PermissionMode, b.PermissionMode) && a.Turns == b.Turns && a.SessionOnly == b.SessionOnly
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -2222,5 +2223,26 @@ func TestConfigReplacementsReachObserversInTheOrderTheyWereStored(t *testing.T) 
 	defer mu.Unlock()
 	if last != m.Cfg() {
 		t.Fatalf("the observer was left on %p while the manager holds %p", last, m.Cfg())
+	}
+}
+
+func TestSessionPermissionFlagDoesNotMoveTheNewSessionDefault(t *testing.T) {
+	cfg := settingsTestConfig()
+	cfg.Paths.Home = t.TempDir()
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", &session.FileStore{Root: t.TempDir()})
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "/permissions bypass --session"}},
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.SessionByID(res.SessionID).GetPermissionMode(); got != "bypass" {
+		t.Fatalf("session mode = %q, want bypass", got)
+	}
+	if got := m.DefaultPermissionMode(); got != "ask" {
+		t.Fatalf("new-session default = %q, want ask", got)
 	}
 }

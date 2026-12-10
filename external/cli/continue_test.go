@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +68,37 @@ func TestLatestSessionIDFailsClearlyWhenTheFolderHasNoSessions(t *testing.T) {
 	_, err := latestSessionID(store, filepath.Join(root, "empty"), false)
 	if err == nil {
 		t.Fatal("expected an error for a folder without sessions")
+	}
+}
+
+func TestLatestPrintSessionIgnoresNewerInteractiveSessions(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	now := time.Now()
+	writeSnapshotFixture(t, store.Root, "sess-print", work, now.Add(-time.Hour))
+	writeSnapshotFixture(t, store.Root, "sess-interactive", work, now)
+	metaPath := filepath.Join(store.Root, "sess-print", "session.json")
+	meta, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta = []byte(strings.Replace(string(meta), `"updatedAt"`, `"origin":"print","updatedAt"`, 1))
+	if err := os.WriteFile(metaPath, meta, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := latestSessionID(store, work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess-print" {
+		t.Fatalf("print continuation picked %q, want sess-print", id)
+	}
+	id, err = latestSessionID(store, work, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess-interactive" {
+		t.Fatalf("interactive continuation picked %q, want sess-interactive", id)
 	}
 }

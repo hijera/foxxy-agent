@@ -178,7 +178,14 @@ export function startSuggestSessionTitle(
       }
       if (cancelled()) return;
       if (patchRes.ok) {
-        deps.onApplied?.(sid, short);
+        let kept = short;
+        try {
+          const body = (await patchRes.json()) as { title?: string };
+          if (body.title?.trim()) kept = body.title.trim();
+        } catch {
+          // Older servers and empty responses return no title; the suggestion stands.
+        }
+        deps.onApplied?.(sid, kept);
         return;
       }
       if (patchRes.status !== 404) {

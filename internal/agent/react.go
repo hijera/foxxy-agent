@@ -2584,9 +2584,9 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		requiresPerm = true
 	}
 
-	// The decisions safety check stands in for the prompt of a shell command
-	// nobody allowed explicitly (decisions.go): safe runs without a prompt,
-	// anything else is asked about, or rejected in bypass where nobody would
+	// The decisions safety check stands in for the ordinary prompt of a shell
+	// command nobody allowed explicitly (decisions.go): safe runs without one
+	// except outside the workspace, anything else is asked about, or rejected in bypass where nobody would
 	// be asked. A command the allowlist, a session grant or a hook's allow
 	// approves is trusted and not checked, a hook's ask keeps its prompt, a
 	// restricted turn keeps every prompt for its surface to refuse, and a
@@ -2597,7 +2597,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			verdict := a.classifyCommand(ctx, subject)
 			switch {
 			case verdict.safe:
-				requiresPerm = false
+				requiresPerm = env.PermissionMode != config.PermModeBypass && permission.RunCommandCWDOutside(env.CWD, tc.InputJSON)
 			case env.PermissionMode == config.PermModeBypass:
 				rejection := verdict.refusal()
 				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled")

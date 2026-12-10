@@ -506,7 +506,7 @@ func docCandidates(q string, limit int, lang string) MentionSearchResult {
 	// The fallback runs whenever the query's words name the other library -
 	// an English query on a Russian surface just as a Russian one on an
 	// English surface.
-	if len(res.Items) == 0 {
+	if strings.TrimSpace(q) != "" && !strings.ContainsAny(q, "/#") {
 		if other := docs.LangOfText(q); other != lang {
 			if lib, err := docs.For(other); err == nil {
 				if found := docLibraryCandidates(lib, q, limit); len(found.Items) > 0 {
@@ -517,6 +517,8 @@ func docCandidates(q string, limit int, lang string) MentionSearchResult {
 	}
 	return res
 }
+
+// docLibraryCandidates completes "@foxxycode:" in one library of the built-in
 
 // docLibraryCandidates completes "@foxxycode:" in one library of the built-in
 // documentation.

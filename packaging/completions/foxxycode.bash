@@ -11,15 +11,15 @@ _foxxycode() {
     # The one-shot flags of the console, after `foxxycode` and after `foxxycode cli`.
     local prompt_flags="-p --prompt -i --prompt-file --no-stdin --ephemeral"
 
-    # One-shot console input, on the bare command and after cli.
-    local prompt_flags="-p --prompt -i --prompt-file --no-stdin"
     case "${prev}" in
         -i|--prompt-file)
             COMPREPLY=($(compgen -f -- "${cur}"))
             return
             ;;
         --origin)
-            COMPREPLY=($(compgen -W "local gateway print" -- "${cur}"))
+            if [ "${COMP_WORDS[1]}" = sessions ] && [ "${COMP_WORDS[2]}" = list ]; then
+                COMPREPLY=($(compgen -W "local gateway print" -- "${cur}"))
+            fi
             return
             ;;
     esac

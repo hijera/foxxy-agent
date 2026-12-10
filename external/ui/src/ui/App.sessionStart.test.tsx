@@ -35,6 +35,7 @@ vi.mock("./chat/ChatScreen", () => ({
     items?: TranscriptItem[];
     draft?: string;
     generating?: boolean;
+    sessionLoading?: boolean;
     onSend?: (text: string) => void;
     onWorkspacePickFolder?: (path: string) => void;
     chatWorkspacePath?: string;
@@ -47,6 +48,9 @@ vi.mock("./chat/ChatScreen", () => ({
       <output data-testid="draft">{props.draft ?? ""}</output>
       <output data-testid="generating">
         {props.generating ? "yes" : "no"}
+      </output>
+      <output data-testid="loading">
+        {props.sessionLoading ? "yes" : "no"}
       </output>
       <ul data-testid="items">
         {(props.items ?? []).map((it) => (
@@ -360,4 +364,59 @@ test("the text comes back when the operator left the chat before the folder fail
     "folder not found: /projects/data",
   );
   expect(responsesPosted).toBe(0);
+});
+
+test("an empty successful opening read releases loading before stats answers", async () => {
+  history.replaceState(null, "", "/#/s/sess_empty");
+  let releaseStats: () => void = () => {};
+  const statsHeld = new Promise<void>((resolve) => {
+    releaseStats = resolve;
+  });
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/stats")) {
+      await statsHeld;
+      return json({ stats: {} });
+    }
+    if (path.includes("/messages")) {
+      return json({ messages: [], settings: { sessionId: "sess_empty", version: 1 } });
+    }
+    return passthrough(input, init);
+  });
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/messages")),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("no"));
+  releaseStats();
+});
+
+test("a 404 clears the previous chat's rows", async () => {
+  history.replaceState(null, "", "/#/s/sess_previous");
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.includes("sess_previous") && path.includes("/messages")) {
+      return json({ messages: [{ role: "user", content: "previous rows" }] });
+    }
+    if (path.includes("sess_missing") && path.includes("/messages")) {
+      return json({ error: { message: "missing" } }, 404);
+    }
+    return passthrough(input, init);
+  });
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByText("previous rows");
+  goTo("#/s/sess_missing");
+  await waitFor(() => expect(rows()).toEqual([]));
 });

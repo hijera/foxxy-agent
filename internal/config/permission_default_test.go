@@ -84,3 +84,23 @@ func TestLegacyPermissionModeSeedsTheDefaultOfNewSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyPermissionModeExpandsEnvironmentBeforeMigrating(t *testing.T) {
+	t.Setenv("SESSION_PERMISSION_MODE", PermModeAcceptEdits)
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	path := filepath.Join(dir, "config.yaml")
+	text := "# yaml-language-server: $schema=https://foxxycode.dev/config.schema.json\n" +
+		"providers:\n  - name: local\n    type: openai\n    api_key: test-key\n" +
+		"models:\n  - model: local/m\nagent:\n  model: local/m\n" +
+		"tools:\n  permission_mode: ${SESSION_PERMISSION_MODE}\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadWithPaths(Paths{Home: home, CWD: dir, ConfigPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadDefaultPermissionMode(home); got != PermModeAcceptEdits {
+		t.Fatalf("default after the move = %q, want %q", got, PermModeAcceptEdits)
+	}
+}

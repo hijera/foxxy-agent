@@ -84,3 +84,18 @@ func TestBashCompletionDoesNotOfferFlagsAsLimitValue(t *testing.T) {
 		}
 	}
 }
+
+func TestBashCompletionKeepsEphemeralAndScopesOriginValues(t *testing.T) {
+	if got := completeBash(t, "foxxycode", "--e"); !slices.Contains(got, "--ephemeral") {
+		t.Fatalf("bare console completion lost --ephemeral: %q", got)
+	}
+	if got := completeBash(t, "foxxycode", "skills", "--origin", ""); len(got) != 0 {
+		t.Fatalf("origin values offered for skills: %q", got)
+	}
+	got := completeBash(t, "foxxycode", "sessions", "list", "--origin", "")
+	for _, want := range []string{"local", "gateway", "print"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("sessions list origin completion lacks %q: %q", want, got)
+		}
+	}
+}

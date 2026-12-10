@@ -67,7 +67,7 @@ var settingsCommands = []Command{
 		Description: "Ask mode: read-only research and answers"},
 	{Name: "debug", Setting: SettingMode, arg: argNone, value: string(ModeDebug), Hint: scopeHint,
 		Description: "Debug mode: diagnose before fixing"},
-	{Name: "permissions", Setting: SettingPermissionMode, arg: argRequired, Hint: "<ask|accept_edits|bypass> " + scopeHint,
+	{Name: "permissions", Setting: SettingPermissionMode, arg: argRequired, Hint: "<ask|accept_edits|bypass> [--session] " + scopeHint,
 		Description: "Set when tools ask for approval: ask, accept_edits (file writes pass) or bypass (nothing asks)"},
 }
 
@@ -179,11 +179,11 @@ func ParseSettingsCommands(text string) (*CommandLine, error) {
 		if !ok {
 			break
 		}
-		next, value, turns, err := parseCommandWords(text, nameEnd, cmd)
+		next, value, turns, sessionOnly, err := parseCommandWords(text, nameEnd, cmd)
 		if err != nil {
 			return nil, err
 		}
-		line.add(cmd, value, turns)
+		line.add(cmd, value, turns, sessionOnly)
 		pos = next
 		// The line is over: the next command may start the following line.
 		if pos < len(text) && (text[pos] == '\n' || text[pos] == '\r') {
@@ -201,7 +201,7 @@ func ParseSettingsCommands(text string) (*CommandLine, error) {
 // parseCommandWords reads the value and the flags of cmd from the words that
 // follow it on its line. It stops before the first word that is neither, or
 // before the next settings command, and returns where it stopped.
-func parseCommandWords(text string, pos int, cmd Command) (next int, value string, turns int, err error) {
+func parseCommandWords(text string, pos int, cmd Command) (next int, value string, turns int, sessionOnly bool, err error) {
 	haveValue := false
 	for {
 		start := skipSpace(text, pos, false)
@@ -212,6 +212,10 @@ func parseCommandWords(text string, pos int, cmd Command) (next int, value strin
 		end := wordEnd(text, start)
 		word := text[start:end]
 		switch {
+		case word == "--session" && cmd.Setting == SettingPermissionMode:
+			sessionOnly = true
+			pos = end
+			continue
 		case word == "--once":
 			turns = 1
 			pos = end
@@ -226,13 +230,13 @@ func parseCommandWords(text string, pos int, cmd Command) (next int, value strin
 			}
 			n, convErr := strconv.Atoi(raw)
 			if convErr != nil || n < 1 || n > MaxOverrideTurns {
-				return 0, "", 0, fmt.Errorf("/%s: --count takes a number of turns from 1 to %d, got %q", cmd.Name, MaxOverrideTurns, raw)
+				return 0, "", 0, false, fmt.Errorf("/%s: --count takes a number of turns from 1 to %d, got %q", cmd.Name, MaxOverrideTurns, raw)
 			}
 			turns = n
 			pos = after
 			continue
 		case strings.HasPrefix(word, "--"):
-			return 0, "", 0, fmt.Errorf("/%s: unknown flag %s (usage: %s)", cmd.Name, word, cmd.Usage())
+			return 0, "", 0, false, fmt.Errorf("/%s: unknown flag %s (usage: %s)", cmd.Name, word, cmd.Usage())
 		}
 		if strings.HasPrefix(word, "/") {
 			if _, isCmd := LookupSettingsCommand(word); isCmd {
@@ -255,7 +259,7 @@ func parseCommandWords(text string, pos int, cmd Command) (next int, value strin
 		break
 	}
 	if cmd.arg == argRequired && !haveValue {
-		return 0, "", 0, fmt.Errorf("/%s needs a value (usage: %s)", cmd.Name, cmd.Usage())
+		return 0, "", 0, false, fmt.Errorf("/%s needs a value (usage: %s)", cmd.Name, cmd.Usage())
 	}
 	if !haveValue {
 		value = cmd.value
@@ -266,12 +270,12 @@ func parseCommandWords(text string, pos int, cmd Command) (next int, value strin
 	if cmd.Setting == SettingReasoning {
 		value = strings.ToLower(value)
 	}
-	return pos, value, turns, nil
+	return pos, value, turns, sessionOnly, nil
 }
 
 // add files one command's change under the session or under its count; a
 // later command on the same setting wins.
-func (l *CommandLine) add(cmd Command, value string, turns int) {
+func (l *CommandLine) add(cmd Command, value string, turns int, sessionOnly bool) {
 	l.Names = append(l.Names, cmd.Name)
 	target := &l.Session
 	if turns > 0 {
@@ -297,6 +301,7 @@ func (l *CommandLine) add(cmd Command, value string, turns int) {
 		target.Mode = &v
 	case SettingPermissionMode:
 		target.PermissionMode = &v
+		target.SessionOnly = target.SessionOnly || sessionOnly
 	}
 }
 
@@ -464,7 +469,11 @@ func FormatSettingsCommands(changes []SettingsChange) string {
 			case SettingMode:
 				lines = append(lines, "/"+v+flag)
 			case SettingPermissionMode:
-				lines = append(lines, "/permissions "+v+flag)
+				scope := flag
+				if ch.SessionOnly {
+					scope += " --session"
+				}
+				lines = append(lines, "/permissions "+v+scope)
 			}
 		}
 	}

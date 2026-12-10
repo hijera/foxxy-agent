@@ -69,7 +69,6 @@ import {
   type TurnOverride,
 } from "./chat/sessionSettings";
 import {
-  GOAL_RESUME_PROMPT,
   isNewerGoal,
   parseSessionGoalUpdate,
   type SessionGoal,
@@ -2027,11 +2026,11 @@ export function App() {
       if (!p) return;
       const key = p.sessionId.trim();
       if (!key) return;
-      attention.permission(p);
       const tcid = p.toolCall.toolCallId.trim();
       // A relay rejoin replays the turn's SSE from the start, so this event can
       // arrive again for a prompt the user already answered — don't re-show it.
       if (resolvedPermissionToolCallIds(key).has(tcid)) return;
+      attention.permission(p);
       setPermissionPendingSids((prev) => {
         const next = new Set(prev);
         next.add(key);
@@ -4077,10 +4076,9 @@ export function App() {
       if (prev.length === 0) {
         return prev;
       }
-      const merged = mergePermissionPromptsIntoTranscript(
-        prev,
+      const merged = dropSettledPermissionPrompts(
+        mergePermissionPromptsIntoTranscript(prev, sid, toolsPermissionPolicy),
         sid,
-        toolsPermissionPolicy,
       );
       const hadPending = prev.some(
         (x) => x.type === "permission_prompt" && !x.resolved,
@@ -4161,6 +4159,7 @@ export function App() {
     turnEnded: (sid: string, at: string) => {
       void loadSessionsList(true);
       noteSchedulerTurn();
+      window.setTimeout(noteSchedulerTurn, 100);
       const key = sid.trim();
       if (!key) return;
       attention.turnEnded(key, at);
@@ -4223,6 +4222,7 @@ export function App() {
       void loadMessages(key, { freshLoad: true });
     },
     ready: () => {
+      startModeVersionRef.current = 0;
       void loadSessionsList(true);
       // A config_reloaded may have been missed while the stream was down: the
       // Settings copy is read again if the drawer ever held one, and so is the
@@ -4425,6 +4425,8 @@ export function App() {
       resetNewChatSettings();
     }
     setSessionLoading(false);
+    setItems([]);
+    streamShadowBySidRef.current.delete(sid);
   }
 
   async function loadMessages(
@@ -5057,6 +5059,8 @@ export function App() {
     // picked there): it is derived, so nothing of the session left is shown.
     setPendingPermissionMode("");
     setSettingsOverrides([]);
+    goalVersionRef.current = { sid: "", version: 0 };
+    setViewedGoal({ sid: "", goal: null });
     if (llmModelIds.length > 0) {
       const model = pickDefaultLlmModelForNewChat({
         backends: llmModelIds,
@@ -5103,10 +5107,6 @@ export function App() {
     reasoningDurationMsByContentRef.current = new Map();
     evictStaleSessionCaches("");
     resetNewChatSettings();
-    // Nor does it hold the goal of the chat just left: the next snapshot of
-    // that session is read afresh, whatever version a restarted server gives.
-    goalVersionRef.current = { sid: "", version: 0 };
-    setViewedGoal({ sid: "", goal: null });
   }
 
   async function deleteSession(id: string) {
@@ -5566,6 +5566,7 @@ export function App() {
   }
 
   useEffect(() => {
+    if (sessionId) setStartNotice("");
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
     setEditingFiles([]);
@@ -5610,25 +5611,14 @@ export function App() {
     void (async () => {
       // History and stats do not hold the transcript's opening read.
       const listPromise = loadSessionsList(true);
-      const statsPromise = fetchJSON<{
-        stats?: SessionStats | null;
-        contextWindow?: SessionContextWindow | null;
-      }>(`/foxxycode/sessions/${encodeURIComponent(sessionId)}/stats`, {
-        headers,
-      });
-      if (lifecycle.signal.aborted) {
-        return;
-      }
-      // A session spawned by another one is hidden from History, and History
-      // holds one page, so an id it does not carry is still fetched: the
-      // messages endpoint serves it (a child marked read-only), and only its
-      // 404 says the session is not there.
-      // A block, so `sess` stays out of the way of the rest of the effect.
-      {
-        const statsRes = await statsPromise;
-        if (lifecycle.signal.aborted) {
-          return;
-        }
+      const statsPromise = (async () => {
+        const statsRes = await fetchJSON<{
+          stats?: SessionStats | null;
+          contextWindow?: SessionContextWindow | null;
+        }>(`/foxxycode/sessions/${encodeURIComponent(sessionId)}/stats`, {
+          headers,
+        });
+        if (lifecycle.signal.aborted) return;
         if (statsRes.ok) {
           recordSessionContextWindow(sessionId, statsRes.data?.contextWindow);
         }
@@ -5639,6 +5629,17 @@ export function App() {
             sessionId,
           );
         }
+      })();
+      void statsPromise;
+      if (lifecycle.signal.aborted) {
+        return;
+      }
+      // A session spawned by another one is hidden from History, and History
+      // holds one page, so an id it does not carry is still fetched: the
+      // messages endpoint serves it (a child marked read-only), and only its
+      // 404 says the session is not there.
+      // A block, so `sess` stays out of the way of the rest of the effect.
+      {
         const shadowSnap = streamShadowBySidRef.current.get(sessionId);
         if (
           activeComposerSidRef.current.has(sessionId) &&
@@ -5703,6 +5704,7 @@ export function App() {
           // first message creates it. A read that fails keeps the skeleton
           // and runs again: the session may well be there.
           if (outcome === "missing") settleUnknownSession(sessionId);
+          else if (outcome === "read") setSessionLoading(false);
           const loaded = read.items;
           // The rows of a turn this tab runs in it are shown; they say nothing
           // of the settings, which the read above has settled by now.
@@ -6206,10 +6208,13 @@ export function App() {
         ].map((row) => [row.id, row]),
       ).values(),
     ];
-    const restored = [
-      ...baseline,
-      ...local.filter((row) => !baseline.some((held) => held.id === row.id)),
-    ];
+    const restored = dropSettledPermissionPrompts(
+      [
+        ...baseline,
+        ...local.filter((row) => !baseline.some((held) => held.id === row.id)),
+      ],
+      key,
+    );
     streamShadowBySidRef.current.set(key, restored);
     if (viewedSessionIdRef.current.trim() === key) {
       setItems(restored);
@@ -6853,15 +6858,19 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
+        const failedWorkspace = pendingWorkspaceRef.current;
         const workspaceFailed = await applyPendingWorkspace(sid);
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still
           // made and the text in the composer, and says why nothing was sent.
-          // The session never reached the server: whatever the send gave
-          // it - a name on its way, a row in History, the start screen's
-          // "@" picks - goes back.
           giveBack();
+          // The folder may already have created an empty bundle before the
+          // branch failed; do not leave it hidden in History.
+          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
+            method: "DELETE",
+            headers: { [HDR]: sid },
+          }).catch(() => undefined);
           naming?.cancel();
           setSessions((prev) => prev.filter((row) => row.id !== sid));
           setDescribePreview((p) => (p?.sessionId === sid ? null : p));
@@ -6884,6 +6893,7 @@ export function App() {
             }
           }
           if (viewing === sid) clearSessionRoute();
+          setPendingWorkspace(failedWorkspace);
           completedNormally = true;
           return;
         }
@@ -9232,9 +9242,7 @@ export function App() {
     ) {
       return;
     }
-    void streamResponses(text, {
-      restoreOnRefusal: text.trim() !== GOAL_RESUME_PROMPT,
-    });
+    void streamResponses(text, { restoreOnRefusal: true });
   });
   const goalActions = useMemo<GoalActions>(
     () => ({
@@ -9751,6 +9759,7 @@ export function App() {
                     void streamResponses(t("chat.runPlanMessage"), {
                       modeOverride: "agent",
                       runPlanSlug: slug,
+                      restoreOnRefusal: true,
                     });
                   },
                   onPlanDocumentDiscard: async (
