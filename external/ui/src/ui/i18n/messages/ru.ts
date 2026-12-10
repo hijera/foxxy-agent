@@ -1941,6 +1941,7 @@ export const messagesRu: Record<string, string> = {
   "docs.subtitle": "FoxxyCode {version}",
   "docs.loading": "Загрузка…",
   "docs.error": "Не удалось загрузить документацию: {message}",
+  "docs.retry": "Повторить",
   "docs.search.placeholder": "Поиск по документации",
   "docs.search.label": "Результаты поиска",
   "docs.search.empty":

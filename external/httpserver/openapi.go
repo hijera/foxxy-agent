@@ -71,8 +71,8 @@ func openAPISpec() map[string]interface{} {
 					"summary": "Create chat completion",
 					"description": "Chat completion in OpenAI-compatible shape. **`model`** must match an **`id`** from **`GET /v1/models`**: **`agent`** / **`plan`** / **`docs`** / **`ask`** / **`debug`** (ReAct) or a configured **`models[].model`** YAML selector (single direct completion). " +
 						"A direct **`models[].model`** id sends the request's **`max_tokens`** (or **`max_completion_tokens`**), **`temperature`** and **`reasoning_effort`** for that one request in place of the configured values (the model's **`reasoning_default`** when no level is given), and refuses with **400**, before a session is created or the provider is contacted, a value its provider or model cannot take as asked; Anthropic thinking accepts only temperature 1. " +
-						"Optional **`metadata`** on agent/plan/docs/ask/debug only: **`metadata.model`** sets the backed LLM (**`models[].model`**); omit or omit the key to use session defaults. " +
-						"**`metadata`** must not carry **`model`** for direct-completion **`model`** values. " +
+						"Optional **`metadata.model`** on agent/plan/docs/ask/debug only: it sets the backed LLM (**`models[].model`**); omit it or omit metadata to use session defaults. " +
+						"**`metadata`** must not carry **`model`** for direct-completion **`model`** values. Direct completion accepts and ignores **`metadata.lang`**; on a profile an omitted or unsupported locale leaves the documentation language to the prompt. " +
 						"When **stream** is true the response is **text/event-stream** in the strict OpenAI **`chat.completion.chunk`** contract a third-party client parses literally (VS Code Copilot, the openai SDKs): a first chunk with **`delta.role`** `assistant`, **`delta.content`**, **`delta.reasoning_content`** and **`delta.tool_calls`** deltas with **`finish_reason: null`**, a final chunk whose **`finish_reason`** is **`stop`** (**`length`** when the turn hit **`max_turns`** / **`max_tokens`**, **`tool_calls`** when a direct model called one of the client's tools, **`content_filter`** when the provider's content filter cut a direct answer short), a usage chunk with an empty **`choices`** array when **`stream_options.include_usage`** is true, then **`data: [DONE]`**. No named **`event:`** frame is sent here (each leaves an SSE comment in its place, so the connection stays busy through a tool phase); the FoxxyCode events (**`tool_call`**, **`token_usage`**, **`foxxycode_meta`**, ...) are the **`POST /v1/responses`** stream and the composer relay. Otherwise JSON. " +
 						"A non-streaming JSON completion includes **`usage`** with **`prompt_tokens`**, **`completion_tokens`** and **`total_tokens`** when the provider reported token counts, summing the model calls of a turn's own loop in any mode - agent, plan, ask, docs or debug (a spawned subagent, a compaction and the memory run are not counted); **`prompt_tokens_details.cached_tokens`** is included when positive. If no counts were reported, **`usage`** is omitted rather than invented as zero. " +
 						"A direct **`models[].model`** id is FoxxyCode standing in for the provider: the client's **`tools`** are offered to the model as they are (**`tool_choice`** `none` withholds them, any other value leaves the choice to the model), a call the model makes comes back as **`delta.tool_calls`** chunks (streamed) or **`message.tool_calls`** (JSON) with **`finish_reason`** **`tool_calls`**, the client replays the assistant's **`tool_calls`** and answers with **`tool`** messages, which may end the request, and **`content`** parts of type **`image_url`** reach a model configured **`multimodal`** as images (dropped otherwise; an https address is handed to the provider, never fetched). Bounds: 128 tools, 256 KiB of **`parameters`** per tool, 16 images per message, 20 MiB per image URL string, else **400**. The **agent** / **plan** / **docs** / **ask** / **debug** profiles run FoxxyCode's own tools, never read the client's, and take no trailing **`tool`** message. " +
@@ -854,7 +854,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"put": map[string]interface{}{
 					"summary":     "Record the session to reopen for the current project",
-					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. An empty **`session_id`** clears the record, so the next launch starts on a new chat. The recent-projects order and the current project are left unchanged.",
+					"description": "Stores **`session_id`** against the current project in `~/.foxxycode/projects.json`. An empty **`session_id`** clears the record, so the next launch starts on a new chat. Existing recent entries keep their order; an unlisted directory is appended and, at the 15-entry cap, the oldest entry is dropped.",
 					"operationId": "foxxycodeProjectLastSessionPut",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -908,8 +908,16 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "Contents of the built-in documentation",
 					"description": "Every group of **`docs/nav.yaml`** with its pages, as this binary carries them: the documentation is embedded at build time, so **`version`** is the binary's and no page is fetched from a site. " +
-						"A page's **`slug`** is its path under **`docs/`** without **`.md`**, published at **`https://hijera.github.io/foxxy-agent/<slug>.md`** and referenced in prompts as **`@foxxycode:<slug>`**. Pages the map keeps outside **`docs/`** (the contributing guide, the design contract, the agent notes) are not carried.",
+						"A page's **`slug`** is its path under **`docs/`** without **`.md`**, published at **`https://hijera.github.io/foxxy-agent/<slug>.md`** and referenced in prompts as **`@foxxycode:<slug>`**. Pages the map keeps outside **`docs/`** (the contributing guide, the design contract, the agent notes) are not carried. " +
+						"The documentation exists in English and Russian (**`docs/ru/`**); **`lang`** picks the language, and the response says which one it is.",
 					"operationId": "getDocsContents",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "lang", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string", "example": "ru"},
+							"description": "The language of the documentation, any spelling of a locale (**`ru`**, **`ru-RU`**, **`ru_RU.UTF-8`**): **`en`** or **`ru`**. Omitted, or a language the documentation is not translated into, is English.",
+						},
+					},
 					"responses": map[string]interface{}{
 						"200": jsonSchemaResponse("The contents", "#/components/schemas/FoxxyCodeDocs"),
 						"500": errorResponseRef(),
@@ -920,13 +928,19 @@ func openAPISpec() map[string]interface{} {
 				"get": map[string]interface{}{
 					"summary": "One page of the built-in documentation",
 					"description": "The page **`ref`** names, whole, with its headings and its neighbours in map order. **`ref`** takes a slug (**`features/mentions`**), the file path with or without **`docs/`** and **`.md`**, a **`foxxycode:`** link, an **`@foxxycode:`** mention, a GitHub Pages address, a file name only one page has, or a title; a **`#section`** is returned as **`anchor`** for the reader to scroll to. " +
-						"In **`markdown`** a link to another page is written **`foxxycode:<slug>#<anchor>`**, and an image or a repository file is an address on GitHub at the release the binary was built from (**`main`** for a development build).",
+						"In **`markdown`** a link to another page is written **`foxxycode:<slug>#<anchor>`**, and an image or a repository file is an address on GitHub at the release the binary was built from (**`main`** for a development build). " +
+						"A section has one anchor in every language, the one GitHub gives its English heading: a Russian page answers to it (and to the anchor of its Russian heading, which **`ref`** may name as well), and its **`headings`** carry the Russian text under the shared **`anchor`**. **`lang`** of the response is the language of the page's text: English for a page the translation lacks.",
 					"operationId": "getDocsPage",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name": "ref", "in": "query", "required": true,
 							"schema":      map[string]string{"type": "string"},
 							"description": "The page, optionally with **`#section`**.",
+						},
+						map[string]interface{}{
+							"name": "lang", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string", "example": "ru"},
+							"description": "The language of the documentation, any spelling of a locale (**`ru`**, **`ru-RU`**, **`ru_RU.UTF-8`**): **`en`** or **`ru`**. Omitted, or a language the documentation is not translated into, is English.",
 						},
 					},
 					"responses": map[string]interface{}{
@@ -940,7 +954,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/docs/search": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary": "Search the built-in documentation",
-					"description": "Sections of the documentation ranked against **`q`** with BM25 over the page title, the section heading and the text (the title and the heading weigh more). Words match case-insensitively after a light English stemming, and a word of three letters or more also finds the words it begins, so a query typed letter by letter finds pages before it is finished. " +
+					"description": "Sections of the documentation in **`lang`** ranked against **`q`** with BM25 over the page title, the section heading and the text (the title and the heading weigh more). Words match case-insensitively after stemming (a light English one, the Snowball stemmer for Russian words, **ё** read as **е**), and a word of three letters or more also finds the words it begins, so a query typed letter by letter finds pages before it is finished. " +
 						"At most three sections of one page are returned. A hit without **`anchor`** is the part of a page above its first section. **`snippet`** is the run of the section's text holding the most matched words, split into fragments with **`hit`** set on the matched ones. An empty **`q`** answers no hits.",
 					"operationId": "searchDocs",
 					"parameters": []interface{}{
@@ -953,6 +967,11 @@ func openAPISpec() map[string]interface{} {
 							"name": "limit", "in": "query", "required": false,
 							"schema":      map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
 							"description": "Most sections to return.",
+						},
+						map[string]interface{}{
+							"name": "lang", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string", "example": "ru"},
+							"description": "The language of the documentation, any spelling of a locale (**`ru`**, **`ru-RU`**, **`ru_RU.UTF-8`**): **`en`** or **`ru`**. Omitted, or a language the documentation is not translated into, is English.",
 						},
 					},
 					"responses": map[string]interface{}{
@@ -993,6 +1012,11 @@ func openAPISpec() map[string]interface{} {
 							"schema":      map[string]interface{}{"type": "string", "enum": []interface{}{"", "1", "true", "yes", "0", "false"}},
 							"description": "Rebuild the workspace index before answering.",
 						},
+						map[string]interface{}{
+							"name": "lang", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "string", "example": "ru"},
+							"description": "The language of the surface: **`foxxycode:`** pages and sections are named in it (**`detail`**), the inserted address is the same in every language. Omitted, or a language the documentation is not written in, the language of **`q`** (Cyrillic means Russian); where **`q`** finds nothing in that language, the other one is searched too.",
+						},
 					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -1029,9 +1053,12 @@ func openAPISpec() map[string]interface{} {
 						"content": map[string]interface{}{
 							"application/json": map[string]interface{}{
 								"schema": map[string]interface{}{
-									"type":       "object",
-									"properties": map[string]interface{}{"text": map[string]string{"type": "string"}},
-									"required":   []string{"text"},
+									"type": "object",
+									"properties": map[string]interface{}{
+										"text": map[string]string{"type": "string"},
+										"lang": map[string]string{"type": "string", "description": "Composer locale, matching metadata.lang when sending the prompt."},
+									},
+									"required": []string{"text"},
 								},
 							},
 						},
@@ -1629,6 +1656,7 @@ func openAPISpec() map[string]interface{} {
 									"type": "object",
 									"properties": map[string]interface{}{
 										"text":         map[string]interface{}{"type": "string", "description": "What the operator wrote. May be empty when inline_files is non-empty."},
+										"lang":         map[string]string{"type": "string", "description": "Documentation locale of the message: the documentation its mentions attach is read in it, whatever the mode. A deferred prompt's run reads the documentation its tools find in the same language; a steer message keeps the answering turn's own. Omitted, or a language the documentation is not written in, is inferred from the message's text."},
 										"mode":         map[string]interface{}{"type": "string", "enum": []interface{}{"steer", "after_turn"}, "description": "When the message is read: **steer** (default) at the next step of the running turn, **after_turn** as a prompt of its own after the answer."},
 										"inline_files": map[string]interface{}{"type": "array", "description": "Files sent with the message, each a base64 **data:&lt;media type&gt;;base64,...** URI - an image or a document.", "items": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"name": map[string]string{"type": "string"}, "data_url": map[string]string{"type": "string"}}}},
 									},
@@ -3085,7 +3113,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/paste-classify": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Classify pasted text against recent IDE copies",
-					"description": "The chat composer posts pasted text here to decide whether it is a fragment recently copied in the IDE (paste-to-chip). Match precedence: exact match (after CRLF/LF normalization) against the copy-buffer ring, then against the current editor selection, then substring match against tracked terminal buffers. Single-line pastes under 16 characters and pastes over 64 KiB always return **`none`**. File paths outside the workspace return **`none`**. Optional **`X-FoxxyCode-Session-ID`** header selects the session cwd used for relativization.",
+					"description": "The chat composer posts pasted text here to decide whether it is a fragment recently copied in the IDE (paste-to-chip). Match precedence: file-fragment copies, the current editor selection, exact terminal-copy matches, then terminal-buffer substring matches, all after CRLF/LF normalization. Single-line pastes under 16 characters and pastes over 64 KiB always return **`none`**. File paths outside the workspace return **`none`**. Optional **`X-FoxxyCode-Session-ID`** header selects the session cwd used for relativization.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -4040,7 +4068,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/providers/models-probe": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "List models for an unsaved provider (onboarding probe)",
-					"description": "Fetches the model list for a provider that is not saved in the config yet: API credentials arrive in the request body instead of being resolved by provider name (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; empty `api_base` uses the provider type's default). For `type: codex`, `provider_name` is required and the server reads that name's managed OAuth credential; for `type: neuraldeep` with an empty `api_key`, `provider_name` is read the same way, so the tier catalog is listed through a stored hub login (the onboarding sign-in). Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too; no token enters the request body. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, so a page on another site cannot make the server fetch an **`api_base`** it chose. Malformed body, invalid Codex provider name, or unsupported `type` returns 400.",
+					"description": "Fetches the model list for a provider that is not saved in the config yet: API credentials arrive in the request body instead of being resolved by provider name (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; empty `api_base` uses the provider type's default). For `type: codex`, `provider_name` is required and the server reads that name's managed OAuth credential; for `type: neuraldeep` with an empty `api_key`, `provider_name` is read the same way, so the tier catalog is listed through a stored hub login (the onboarding sign-in). Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too; no token enters the request body. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, blocking a simple cross-origin probe. A preflighted request can still proceed when CORS admits the origin and authentication succeeds. Malformed body, invalid Codex provider name, or unsupported `type` returns 400.",
 					"operationId": "probeProviderModels",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -4050,7 +4078,7 @@ func openAPISpec() map[string]interface{} {
 									"type":     "object",
 									"required": []string{"type"},
 									"properties": map[string]interface{}{
-										"type":          map[string]interface{}{"type": "string", "enum": []string{"openai", "anthropic", "neuraldeep", "codex"}},
+										"type":          map[string]interface{}{"type": "string", "enum": []string{"openai", "anthropic", "neuraldeep", "codex", "devin"}},
 										"provider_name": map[string]interface{}{"type": "string", "description": "Provider name whose server-side managed credential is used. Required for type codex; for type neuraldeep it is read when api_key is empty, to list the catalog through the stored hub login; ignored otherwise."},
 										"api_base":      map[string]interface{}{"type": "string", "description": "Provider base URL (e.g. http://localhost:11434/v1). Empty uses the type default. Ignored for type codex. For neuraldeep, only https://api.neuraldeep.ru/v1 and https://api.neuraldeep.tech/v1 are accepted; any other value uses the default deployment."},
 										"api_key":       map[string]interface{}{"type": "string"},
@@ -4964,7 +4992,7 @@ func openAPISpec() map[string]interface{} {
 						},
 						"metadata": map[string]interface{}{
 							"type":                 "object",
-							"description":          "Optional. For agent/plan/docs/ask/debug only, `model` key selects `models[].model`; `runPlanSlug` runs the named design plan (switches the session to agent) and is answered with **409** when `model` is `ask`. `surface: \"webui\"` (what the bundled web UI sends with every turn) adds a system prompt block for that turn telling the model the web UI draws `mermaid` and `svg` fences as pictures and typesets LaTeX; any other value, or none, adds nothing. Not allowed for direct completion `model` values.",
+							"description":          "Optional. For agent/plan/docs/ask/debug only, `model` key selects `models[].model`; `runPlanSlug` runs the named design plan (switches the session to agent) and is answered with **409** when `model` is `ask`. `surface: \"webui\"` (what the bundled web UI sends with every turn) adds a system prompt block for that turn telling the model the web UI draws `mermaid` and `svg` fences as pictures and typesets LaTeX; any other value, or none, adds nothing. `lang` (the web UI sends its locale, e.g. `\"ru\"`) is the language of the turn: FoxxyCode's documentation that the turn's `@foxxycode:` mentions attach and the agent's documentation tools read is in it. Direct completion `model` values accept and ignore it. For a profile, an omitted or unsupported locale leaves the choice to the prompt's language.",
 							"additionalProperties": true,
 						},
 					},
@@ -5037,7 +5065,7 @@ func openAPISpec() map[string]interface{} {
 						},
 						"metadata": map[string]interface{}{
 							"type":                 "object",
-							"description":          "Optional. For agent/plan/docs/ask/debug only, `model` key selects `models[].model`; `runPlanSlug` runs the named design plan (switches the session to agent) and is answered with **409** when `model` is `ask`. `surface: \"webui\"` (what the bundled web UI sends with every turn) adds a system prompt block for that turn telling the model the web UI draws `mermaid` and `svg` fences as pictures and typesets LaTeX; any other value, or none, adds nothing.",
+							"description":          "Optional. For agent/plan/docs/ask/debug only, `model` key selects `models[].model`; `runPlanSlug` runs the named design plan (switches the session to agent) and is answered with **409** when `model` is `ask`. `surface: \"webui\"` (what the bundled web UI sends with every turn) adds a system prompt block for that turn telling the model the web UI draws `mermaid` and `svg` fences as pictures and typesets LaTeX; any other value, or none, adds nothing. `lang` (the web UI sends its locale, e.g. `\"ru\"`) is the language of the turn: FoxxyCode's documentation that the turn's `@foxxycode:` mentions attach and the agent's documentation tools read is in it. Direct completion `model` values accept and ignore it. For a profile, an omitted or unsupported locale leaves the choice to the prompt's language.",
 							"additionalProperties": true,
 						},
 						"attachments": map[string]interface{}{
@@ -5197,6 +5225,7 @@ func openAPISpec() map[string]interface{} {
 					"properties": map[string]interface{}{
 						"object":  map[string]string{"type": "string", "example": "foxxycode.docs"},
 						"version": map[string]string{"type": "string", "description": "The version of the binary, which is the version of its documentation."},
+						"lang":    map[string]string{"type": "string", "description": "The language of the contents, en or ru.", "example": "ru"},
 						"groups": map[string]interface{}{
 							"type": "array",
 							"items": map[string]interface{}{
@@ -5214,16 +5243,18 @@ func openAPISpec() map[string]interface{} {
 							},
 						},
 					},
-					"required": []string{"object", "version", "groups"},
+					"required": []string{"object", "version", "lang", "groups"},
 				},
 				"FoxxyCodeDocsPage": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
-						"object":  map[string]string{"type": "string", "example": "foxxycode.docs_page"},
-						"version": map[string]string{"type": "string"},
-						"slug":    map[string]string{"type": "string"},
-						"title":   map[string]string{"type": "string"},
-						"summary": map[string]string{"type": "string"},
+						"object":       map[string]string{"type": "string", "example": "foxxycode.docs_page"},
+						"version":      map[string]string{"type": "string"},
+						"lang":         map[string]string{"type": "string", "description": "The language of the page's text: the one asked for, or en for a page its translation lacks."},
+						"source_title": map[string]string{"type": "string", "description": "The original English title, also accepted as a page reference."},
+						"slug":         map[string]string{"type": "string"},
+						"title":        map[string]string{"type": "string"},
+						"summary":      map[string]string{"type": "string"},
 						"group": map[string]interface{}{
 							"type": "object",
 							"properties": map[string]interface{}{
@@ -5240,22 +5271,23 @@ func openAPISpec() map[string]interface{} {
 								"properties": map[string]interface{}{
 									"level":  map[string]string{"type": "integer"},
 									"text":   map[string]string{"type": "string", "description": "The heading without its inline markup."},
-									"anchor": map[string]string{"type": "string", "description": "The fragment GitHub generates for the heading."},
+									"anchor": map[string]string{"type": "string", "description": "The fragment GitHub generates for the English heading at this position: the section's address in every language."},
 								},
 								"required": []string{"level", "text", "anchor"},
 							},
 						},
 						"prev": map[string]interface{}{"$ref": "#/components/schemas/FoxxyCodeDocsPageRef", "nullable": true},
 						"next": map[string]interface{}{"$ref": "#/components/schemas/FoxxyCodeDocsPageRef", "nullable": true},
-						"url":  map[string]string{"type": "string", "description": "The public address of the page, https://hijera.github.io/foxxy-agent/<slug>.md."},
+						"url":  map[string]string{"type": "string", "description": "The public address of the page in its language, https://hijera.github.io/foxxy-agent/<slug>.md or https://hijera.github.io/foxxy-agent/ru/<slug>.md."},
 					},
-					"required": []string{"object", "version", "slug", "title", "markdown", "headings", "url"},
+					"required": []string{"object", "version", "lang", "slug", "title", "source_title", "markdown", "headings", "url"},
 				},
 				"FoxxyCodeDocsSearch": map[string]interface{}{
 					"type": "object",
 					"properties": map[string]interface{}{
 						"object":  map[string]string{"type": "string", "example": "foxxycode.docs_search"},
 						"version": map[string]string{"type": "string"},
+						"lang":    map[string]string{"type": "string", "description": "The language searched, en or ru."},
 						"query":   map[string]string{"type": "string"},
 						"hits": map[string]interface{}{
 							"type": "array",
@@ -5283,7 +5315,7 @@ func openAPISpec() map[string]interface{} {
 							},
 						},
 					},
-					"required": []string{"object", "version", "query", "hits"},
+					"required": []string{"object", "version", "lang", "query", "hits"},
 				},
 				"FoxxyCodeMentionCandidate": map[string]interface{}{
 					"type": "object",

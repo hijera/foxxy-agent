@@ -846,3 +846,10 @@ func TestSender_GoalTurnsAreMessagesInOrder(t *testing.T) {
 		t.Fatalf("progress posted or answers merged:\n%s", joined)
 	}
 }
+
+func TestHelpTextAllowsACommandReplyInAGroup(t *testing.T) {
+	got := (&Bot{nickname: "bot"}).helpText()
+	if !strings.Contains(got, "commands there need the mention or a direct reply too") {
+		t.Fatalf("help text contradicts reply-addressed commands: %s", got)
+	}
+}

@@ -211,10 +211,13 @@ List stored sessions.
 .TP
 .BI "sessions export " id
 Write a stored session to a file:
-.BI \-\-format " md|html|json|jsonl" ,
+.BI \-\-format " md|html|json|jsonl|pdf|docx" ,
 .BI \-\-out " PATH" ,
 .BR \-\-no\-tools ,
 .BR \-\-no\-thinking .
+Without
+.BR \-\-format ,
+a file extension selects the format; omitted output or an existing directory selects Markdown, and a nonexistent extensionless target is refused.
 .TP
 .B "skills list | enable | disable | add | sync | remove"
 Manage skills: slash commands and
@@ -329,6 +332,15 @@ bounds them), and
 .BI "show " page\fR[\fB#\fIsection\fR]
 a page or one of its sections as Markdown, for example
 .BR "foxxycode docs show features/mentions#completion" .
+Every verb takes
+.BI "\-\-lang " en|ru
+for the language of the pages; without it the language follows
+.BR FOXXYCODE_LANG ,
+then
+.BR LC_ALL ,
+.B LC_MESSAGES
+and
+.BR LANG .
 The console opens the same documentation on
 .BR F1 ,
 the web UI on its Docs screen.

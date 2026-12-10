@@ -244,8 +244,12 @@ describe("hash writers", () => {
     setSchedulerJobRunsHash("night ly");
     expect(window.location.hash).toBe("#/scheduler/jobs/night%20ly/runs");
     setSchedulerJobRunsHash("nightly", "bg_7", { historySidebar: true });
-    expect(window.location.hash).toBe("#/scheduler/jobs/nightly/runs/bg_7?history=1");
-    expect(appNavHrefSchedulerJobRuns("nightly")).toBe("#/scheduler/jobs/nightly/runs");
+    expect(window.location.hash).toBe(
+      "#/scheduler/jobs/nightly/runs/bg_7?history=1",
+    );
+    expect(appNavHrefSchedulerJobRuns("nightly")).toBe(
+      "#/scheduler/jobs/nightly/runs",
+    );
     expect(appNavHrefSchedulerJobRuns("nightly", "bg_1")).toBe(
       "#/scheduler/jobs/nightly/runs/bg_1",
     );
@@ -415,6 +419,16 @@ describe("background tasks routes", () => {
 });
 
 describe("documentation routes", () => {
+  test("a fully encoded page reference keeps its section boundary", () => {
+    setHash("#/docs/features%2Fmentions%23completion");
+    expect(parseAppHash()).toEqual({
+      branch: "docs",
+      slug: "features/mentions",
+      anchor: "completion",
+      historyOpen: false,
+    });
+  });
+
   test("parses the reader, a page and a section of it", () => {
     setHash("#/docs");
     expect(parseAppHash()).toEqual({
@@ -451,13 +465,18 @@ describe("documentation routes", () => {
 
   test("builds the addresses a foxxycode: link and the rail point at", () => {
     expect(appNavHrefDocs()).toBe("#/docs");
-    expect(appNavHrefDocs("features/mentions")).toBe("#/docs/features/mentions");
+    expect(appNavHrefDocs("features/mentions")).toBe(
+      "#/docs/features/mentions",
+    );
     expect(appNavHrefDocs("features/mentions", "completion")).toBe(
       "#/docs/features/mentions#completion",
     );
     expect(docsHrefFromFoxxyCodeLink("foxxycode:reference/config#agent")).toBe(
       "#/docs/reference/config#agent",
     );
+    expect(
+      docsHrefFromFoxxyCodeLink("foxxycode:features%2Fmentions%23completion"),
+    ).toBe("#/docs/features/mentions#completion");
     expect(docsHrefFromFoxxyCodeLink("https://example.com")).toBeNull();
   });
 

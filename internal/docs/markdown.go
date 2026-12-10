@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -15,8 +16,14 @@ type Heading struct {
 	// Text is the heading with its inline markup removed, for display.
 	Text string
 	// Anchor is the fragment GitHub generates for the heading, numbered
-	// from -1 when the same text repeats on the page.
+	// from -1 when the same text repeats on the page. On a translated page
+	// it is the anchor of the English heading at the same position, so one
+	// address names the section in every language.
 	Anchor string
+	// Local is the fragment GitHub generates for the heading as written on
+	// this page: the Anchor of an English page, the anchor of the translated
+	// text on a translated one.
+	Local string
 	// Line is the heading's index in the page's lines, from 0.
 	Line int
 }
@@ -40,51 +47,98 @@ func Anchor(heading string) string {
 	return b.String()
 }
 
-// fence tracks fenced code blocks line by line. A fence opens at a line
-// that starts (indentation aside) with three backticks or tildes, an info
-// string allowed, and closes at the next line that holds nothing but such a
-// run; three backticks in running prose are not a fence.
-type fence struct{ open bool }
+// Fence tracks fenced code blocks line by line. A fence opens at a line that
+// starts (indentation aside) with three or more backticks or tildes, an info
+// string allowed, and closes at the next line that is nothing but a run of the
+// same character at least as long - CommonMark, so a four-backtick fence holds
+// a three-backtick line. Three backticks in running prose are not a fence.
+type Fence struct {
+	open   bool
+	marker byte
+	length int
+}
 
-// step reports whether the line is code or a fence marker, which no reader
+func (f *Fence) Inside() bool { return f.open }
+
+// Step reports whether the line is code or a fence marker, which no reader
 // of prose should look into, and advances the state.
-func (f *fence) step(line string) bool {
+func (f *Fence) Step(line string) bool {
 	t := strings.TrimRight(strings.TrimLeft(line, " \t"), " \t\r")
-	marker := isFenceMarker(t)
-	switch {
-	case f.open:
-		if marker && strings.Trim(t, "`~") == "" {
+	if f.open {
+		if closesFence(t, f.marker, f.length) {
 			f.open = false
 		}
 		return true
-	case marker:
+	}
+	if marker, length, ok := openFence(t); ok {
 		f.open = true
+		f.marker = marker
+		f.length = length
 		return true
 	}
 	return false
 }
 
+// openFence reports the marker character and length of a line that opens a
+// fence, and whether it does.
+func openFence(line string) (marker byte, length int, ok bool) {
+	switch {
+	case strings.HasPrefix(line, "```"):
+		marker = '`'
+	case strings.HasPrefix(line, "~~~"):
+		marker = '~'
+	default:
+		return 0, 0, false
+	}
+	length = 0
+	for length < len(line) && line[length] == marker {
+		length++
+	}
+	if marker == '`' && strings.Contains(line[length:], "`") {
+		return 0, 0, false
+	}
+	return marker, length, true
+}
+
+// closesFence reports whether a line ends the block a fence of that character
+// and length opened: the same character, at least as many of it, and nothing
+// else on the line.
+func closesFence(line string, marker byte, length int) bool {
+	n := 0
+	for n < len(line) && line[n] == marker {
+		n++
+	}
+	return n >= length && n == len(line)
+}
+
 func isFenceMarker(line string) bool {
 	t := strings.TrimLeft(line, " \t")
-	return strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+	_, _, ok := openFence(strings.TrimRight(t, " \t\r"))
+	return ok
 }
 
 // HeadingAnchors returns the anchor of every heading of a Markdown text, in
 // order, numbered the way GitHub numbers a repeated heading.
 func HeadingAnchors(markdown string) []string {
 	var out []string
-	for _, h := range parseHeadings(strings.Split(markdown, "\n")) {
+	for _, h := range ParseHeadings(markdown) {
 		out = append(out, h.Anchor)
 	}
 	return out
 }
 
+// ParseHeadings returns every heading of a Markdown text outside fenced
+// code, in order, with the anchor GitHub gives it (Anchor and Local alike).
+func ParseHeadings(markdown string) []Heading {
+	return parseHeadings(strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n"))
+}
+
 func parseHeadings(lines []string) []Heading {
 	var out []Heading
-	seen := map[string]int{}
-	var f fence
+	used := map[string]bool{}
+	var f Fence
 	for i, line := range lines {
-		if f.step(line) || !strings.HasPrefix(line, "#") {
+		if f.Step(line) || !strings.HasPrefix(line, "#") {
 			continue
 		}
 		level := len(line) - len(strings.TrimLeft(line, "#"))
@@ -93,25 +147,44 @@ func parseHeadings(lines []string) []Heading {
 			continue
 		}
 		title = strings.TrimSpace(title)
-		anchor := Anchor(title)
-		if n := seen[anchor]; n > 0 {
-			seen[anchor]++
-			anchor = fmt.Sprintf("%s-%d", anchor, n)
-		} else {
-			seen[anchor] = 1
+		base := Anchor(title)
+		anchor := base
+		for n := 1; used[anchor]; n++ {
+			anchor = fmt.Sprintf("%s-%d", base, n)
 		}
-		out = append(out, Heading{Level: level, Text: inlineText(title), Anchor: anchor, Line: i})
+		used[anchor] = true
+		out = append(out, Heading{Level: level, Text: inlineText(title), Anchor: anchor, Local: anchor, Line: i})
 	}
 	return out
 }
 
+// heading finds the heading an anchor names: its shared anchor or its own,
+// in any case, written or percent-encoded.
 func (p *Page) heading(anchor string) (Heading, bool) {
+	a := normalAnchor(anchor)
 	for _, h := range p.Headings {
-		if h.Anchor == anchor {
+		if h.Anchor == a {
+			return h, true
+		}
+	}
+	for _, h := range p.Headings {
+		if h.Local == a {
 			return h, true
 		}
 	}
 	return Heading{}, false
+}
+
+// normalAnchor is a fragment as anchors are written: percent-decoded and
+// lower-cased.
+func normalAnchor(anchor string) string {
+	a := strings.TrimSpace(anchor)
+	if strings.Contains(a, "%") {
+		if u, err := url.PathUnescape(a); err == nil {
+			a = u
+		}
+	}
+	return strings.ToLower(a)
 }
 
 func (p *Page) anchors() []string {
@@ -209,60 +282,158 @@ func linkText(s string) string {
 }
 
 var (
-	// linkTargetRE finds an inline link or image: the prefix up to "(" and
-	// the target up to a space, a closing parenthesis or a title.
-	linkTargetRE = regexp.MustCompile(`(!?\[[^\]]*\]\()([^)\s]+)`)
+	// linkTargetRE finds the target of an inline link or image, after its
+	// "](" and up to a space, a closing parenthesis or a title. The link's
+	// text may hold anything, a code span included.
+	linkTargetRE = regexp.MustCompile(`\]\(([^)\s]+)`)
 	// refDefRE is a reference-style definition "[name]: target".
-	refDefRE = regexp.MustCompile(`^(\[[^\]\n]+\]:[ \t]+)(\S+)`)
+	refDefRE = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
 	// htmlAttrRE is an HTML src= or href= attribute.
-	htmlAttrRE = regexp.MustCompile(`((?:src|href)=")([^"]+)`)
+	htmlAttrRE = regexp.MustCompile(`(src|href)="([^"]+)`)
 )
 
-// rewriteLinks makes a page readable outside the repository. A link to
-// another page of the documentation becomes foxxycode:<slug>#<anchor>, so a
-// reader opens it in place; a fragment of the page itself becomes a
-// foxxycode: link too, because a hash-routed reader has no other fragment to
-// give it. An image or a link to a file of the repository becomes its
-// address on GitHub at the release the binary was built from. Absolute
-// URLs and everything inside code are left alone.
-func rewriteLinks(md, slug, ref string) string {
-	lines := strings.Split(md, "\n")
-	var f fence
-	for i, line := range lines {
-		if f.step(line) {
+func escapedDelimiter(s string, i int) bool {
+	n := 0
+	for i--; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// rewriteLineTargets rewrites the link targets of one line outside its code
+// spans: inline links and images, reference definitions, HTML src and href.
+func rewriteLineTargets(line, file, slug, ref string, shared anchorFunc) string {
+	spans := codeSpanRanges(line)
+	inCode := func(i int) bool {
+		for _, r := range spans {
+			if i >= r[0] && i < r[1] {
+				return true
+			}
+		}
+		return false
+	}
+	type edit struct {
+		start, end int
+		image      bool
+	}
+	var edits []edit
+	for _, m := range linkTargetRE.FindAllStringSubmatchIndex(line, -1) {
+		if inCode(m[0]) || escapedDelimiter(line, m[0]) {
 			continue
 		}
-		if video, ok := attachmentVideo(lines, i, slug, ref); ok {
+		// An image is the link whose text opens with "![". Match brackets so a
+		// nested image or an earlier unrelated link cannot supply the opener.
+		open := -1
+		depth := 0
+		for k := m[0] - 1; k >= 0; k-- {
+			if inCode(k) || escapedDelimiter(line, k) {
+				continue
+			}
+			switch line[k] {
+			case ']':
+				depth++
+			case '[':
+				if depth == 0 {
+					open = k
+				} else {
+					depth--
+				}
+			}
+			if open >= 0 {
+				break
+			}
+		}
+		if open >= 0 {
+			image := open > 0 && line[open-1] == '!' && !escapedDelimiter(line, open-1)
+			edits = append(edits, edit{m[2], m[3], image})
+		}
+	}
+	for _, m := range refDefRE.FindAllStringSubmatchIndex(line, -1) {
+		edits = append(edits, edit{m[2], m[3], false})
+	}
+	for _, m := range htmlAttrRE.FindAllStringSubmatchIndex(line, -1) {
+		if !inCode(m[0]) {
+			edits = append(edits, edit{m[4], m[5], line[m[2]:m[3]] == "src"})
+		}
+	}
+	// A descending splice is sound only for disjoint spans: drop an edit that
+	// overlaps one already collected, keeping the first of a nested pair (the
+	// inner link of a reference-definition target, say).
+	kept := edits[:0]
+	for _, e := range edits {
+		overlap := false
+		for _, k := range kept {
+			if e.start < k.end && k.start < e.end {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			kept = append(kept, e)
+		}
+	}
+	sort.Slice(kept, func(a, b int) bool { return kept[a].start > kept[b].start })
+	for _, e := range kept {
+		line = line[:e.start] + rewriteTarget(line[e.start:e.end], file, slug, ref, e.image, shared) + line[e.end:]
+	}
+	return line
+}
+
+// codeSpanRanges returns the byte ranges of a line's inline code spans.
+func codeSpanRanges(line string) [][2]int {
+	var out [][2]int
+	i := 0
+	for i < len(line) {
+		open := strings.IndexByte(line[i:], '`')
+		if open < 0 {
+			break
+		}
+		open += i
+		n := 0
+		for open+n < len(line) && line[open+n] == '`' {
+			n++
+		}
+		closeAt := strings.Index(line[open+n:], line[open:open+n])
+		if closeAt < 0 {
+			break
+		}
+		end := open + n + closeAt + n
+		out = append(out, [2]int{open, end})
+		i = end
+	}
+	return out
+}
+
+// anchorFunc maps a fragment a link names on a page to the page's shared
+// anchor for that section.
+type anchorFunc func(slug, frag string) string
+
+// rewriteLinks makes a page readable outside the repository. file is the
+// page's path in the repository (docs/features/mcp.md, docs/ru/features/mcp.md),
+// which relative targets resolve against. A link to another page of the
+// documentation, in any language folder, becomes foxxycode:<slug>#<anchor>, so a
+// reader opens it in place; a fragment of the page itself becomes a foxxycode:
+// link too, because a hash-routed reader has no other fragment to give it.
+// The anchor is the shared one shared returns, so a translated page's link
+// names the section in every language. An image or a link to a file of the
+// repository becomes its address on GitHub at the release the binary was
+// built from. Absolute URLs and everything inside code are left alone.
+func rewriteLinks(md, file, slug, ref string, shared anchorFunc) string {
+	lines := strings.Split(md, "\n")
+	var f Fence
+	for i, line := range lines {
+		if f.Step(line) {
+			continue
+		}
+		if video, ok := attachmentVideo(lines, i, file, ref); ok {
 			lines[i] = video
 			continue
 		}
-		inline := strings.Contains(line, "](")
 		refDef := strings.HasPrefix(line, "[") && strings.Contains(line, "]:")
-		attr := strings.Contains(line, `src="`) || strings.Contains(line, `href="`)
-		if !inline && !refDef && !attr {
+		if !strings.Contains(line, "](") && !strings.Contains(line, `src="`) && !strings.Contains(line, `href="`) && !refDef {
 			continue
 		}
-		lines[i] = outsideCode(line, func(text string) string {
-			if inline {
-				text = linkTargetRE.ReplaceAllStringFunc(text, func(m string) string {
-					sub := linkTargetRE.FindStringSubmatch(m)
-					return sub[1] + rewriteTarget(sub[2], slug, ref, strings.HasPrefix(sub[1], "!"))
-				})
-			}
-			if refDef {
-				text = refDefRE.ReplaceAllStringFunc(text, func(m string) string {
-					sub := refDefRE.FindStringSubmatch(m)
-					return sub[1] + rewriteTarget(sub[2], slug, ref, false)
-				})
-			}
-			if attr {
-				text = htmlAttrRE.ReplaceAllStringFunc(text, func(m string) string {
-					sub := htmlAttrRE.FindStringSubmatch(m)
-					return sub[1] + rewriteTarget(sub[2], slug, ref, strings.HasPrefix(sub[1], "src"))
-				})
-			}
-			return text
-		})
+		lines[i] = rewriteLineTargets(line, file, slug, ref, shared)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -280,35 +451,41 @@ var (
 // the repository copy linked in the next few lines. The attachment plays only
 // inside GitHub; the copy is fetched from GitHub at the release, like an
 // image, and never enters the binary. A line with no copy under it stays.
-func attachmentVideo(lines []string, i int, slug, ref string) (string, bool) {
+func attachmentVideo(lines []string, i int, file, ref string) (string, bool) {
 	if !attachmentRE.MatchString(strings.TrimSpace(lines[i])) {
 		return "", false
 	}
 	for k := i + 1; k < len(lines) && k <= i+4; k++ {
 		if m := videoCopyRE.FindStringSubmatch(lines[k]); m != nil {
-			return "![Video: " + m[2] + "](" + rewriteTarget(m[1], slug, ref, true) + ")", true
+			return "![Video: " + m[2] + "](" + rewriteTarget(m[1], file, "", ref, true, nil) + ")", true
 		}
 	}
 	return "", false
 }
 
-func rewriteTarget(target, slug, ref string, image bool) string {
-	if strings.HasPrefix(target, "#") {
-		return LinkScheme + slug + target
+func rewriteTarget(target, file, slug, ref string, image bool, shared anchorFunc) string {
+	if shared == nil {
+		shared = func(_, frag string) string { return frag }
+	}
+	if frag, ok := strings.CutPrefix(target, "#"); ok {
+		return LinkScheme + Ref(slug, shared(slug, frag))
 	}
 	if u, err := url.Parse(target); err != nil || u.Scheme != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, "{{") {
 		return target
 	}
-	file, frag, _ := strings.Cut(target, "#")
-	file, _ = url.PathUnescape(file)
-	// The page lives at docs/<slug>.md; the target is relative to its folder.
-	repoPath := path.Clean(path.Join("docs", path.Dir(slug), file))
+	rel, frag, _ := strings.Cut(target, "#")
+	rel, _ = url.PathUnescape(rel)
+	// The target is relative to the folder of the page's file.
+	repoPath := path.Clean(path.Join(path.Dir(file), rel))
 	if strings.HasPrefix(repoPath, "../") {
 		return target
 	}
 	if !image && strings.HasPrefix(repoPath, "docs/") && strings.HasSuffix(repoPath, ".md") {
-		page := strings.TrimSuffix(strings.TrimPrefix(repoPath, "docs/"), ".md")
+		page := trimLangFolder(strings.TrimSuffix(strings.TrimPrefix(repoPath, "docs/"), ".md"))
 		if !strings.HasPrefix(page, "plans/") && page != "README" {
+			if frag != "" {
+				frag = shared(page, frag)
+			}
 			return LinkScheme + Ref(page, frag)
 		}
 	}
@@ -316,41 +493,13 @@ func rewriteTarget(target, slug, ref string, image bool) string {
 	if image {
 		base = githubRaw
 	}
-	out := base + ref + "/" + repoPath
+	// The lookup needed the decoded name; the destination is written with it
+	// escaped again, since a raw space would end it in every Markdown parser.
+	out := base + ref + "/" + (&url.URL{Path: repoPath}).EscapedPath()
 	if frag != "" {
 		out += "#" + frag
 	}
 	return out
-}
-
-// outsideCode applies fn to the parts of a line outside inline code spans.
-func outsideCode(line string, fn func(string) string) string {
-	if !strings.Contains(line, "`") {
-		return fn(line)
-	}
-	var b strings.Builder
-	rest := line
-	for {
-		open := strings.Index(rest, "`")
-		if open < 0 {
-			b.WriteString(fn(rest))
-			return b.String()
-		}
-		n := 0
-		for open+n < len(rest) && rest[open+n] == '`' {
-			n++
-		}
-		fence := rest[open : open+n]
-		closeAt := strings.Index(rest[open+n:], fence)
-		if closeAt < 0 {
-			b.WriteString(fn(rest))
-			return b.String()
-		}
-		end := open + n + closeAt + n
-		b.WriteString(fn(rest[:open]))
-		b.WriteString(rest[open:end])
-		rest = rest[end:]
-	}
 }
 
 var htmlCommentRE = regexp.MustCompile(`<!--.*?-->`)
@@ -385,9 +534,9 @@ func trimListMark(line string) string {
 // emphasis and link targets dropped, code kept, one space between words.
 func plainText(lines []string) string {
 	var b strings.Builder
-	var f fence
+	var f Fence
 	for _, line := range lines {
-		code := f.step(line)
+		code := f.Step(line)
 		if code && isFenceMarker(line) {
 			continue
 		}

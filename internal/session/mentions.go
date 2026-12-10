@@ -46,10 +46,10 @@ const (
 	sessionDigestBytes = 24 << 10
 	// sessionDigestMessageBytes caps one message inside a digest.
 	sessionDigestMessageBytes = 3 << 10
-	// mentionDocBytes caps a page of the built-in documentation: every
-	// guide fits, and a long reference page arrives as its beginning with
-	// the way to read the rest.
-	mentionDocBytes = 64 << 10
+	// mentionDocChars caps a page of the built-in documentation, in
+	// characters: every guide fits, and a long reference page arrives as its
+	// beginning with the way to read the rest.
+	mentionDocChars = 64 << 10
 )
 
 // MentionAgent is a subagent a prompt may mention as "@agent:<name>".
@@ -168,6 +168,9 @@ type mentionResolver struct {
 	// not fetched. CheckMentions runs it, so what the composer marks is what
 	// sending would attach.
 	dry bool
+	// lang is the language of the surface running the turn; empty, a
+	// documentation page is read in the language the prompt is written in.
+	lang string
 }
 
 // ResolvePromptMentions returns blocks with an attachment resource after each
@@ -188,6 +191,7 @@ func (m *Manager) ResolvePromptMentions(ctx context.Context, st *State, blocks [
 		sessionDir: strings.TrimSpace(st.GetPersistedSessionDir()),
 		rules:      st.GetRulesCatalog(),
 		scope:      scope,
+		lang:       st.GetTurnLang(),
 	}
 	if m != nil {
 		r.store = m.store
@@ -203,6 +207,19 @@ func ResolveMentionsInDir(cwd string, blocks []acp.ContentBlock) []acp.ContentBl
 	return r.resolve(blocks)
 }
 
+// ResolveQueuedMentionsInLang resolves the "@" references of one queued
+// message under the language that message carries - its surface's locale when
+// the documentation is written in it, else the language of its own words - so
+// the same follow-up attaches the same documentation whether the turn boundary
+// or the mid-run read picks it up. The answering run's tool language is left
+// as it is: the swap the resolver reads is put back before this returns.
+func (s *State) ResolveQueuedMentionsInLang(msgLang string, blocks []acp.ContentBlock) []acp.ContentBlock {
+	previous := s.GetTurnLang()
+	s.SetTurnLang(turnDocumentationLang(msgLang, blocks))
+	defer s.SetTurnLang(previous)
+	return s.ResolveQueuedMentions(blocks)
+}
+
 func (r *mentionResolver) resolve(blocks []acp.ContentBlock) []acp.ContentBlock {
 	r.seen = map[string]bool{}
 	for _, b := range blocks {
@@ -216,8 +233,12 @@ func (r *mentionResolver) resolve(blocks []acp.ContentBlock) []acp.ContentBlock 
 		if b.Type != acp.ContentTypeText {
 			continue
 		}
+		// The block's language is read once per block and handed to every
+		// token of it: docLang parses the text, and one draft can name the
+		// documentation more than once.
+		lang := r.docLang(b.Text)
 		for _, tok := range mention.Parse(b.Text) {
-			if res, _, ok := r.resolveToken(b.Text, tok); ok {
+			if res, _, ok := r.resolveToken(b.Text, tok, lang); ok {
 				out = append(out, acp.ContentBlock{Type: acp.ContentTypeResource, Resource: res})
 			}
 		}
@@ -252,9 +273,10 @@ func (r *mentionResolver) claim(key string) bool {
 	return true
 }
 
-// resolveToken reads one token. reading is the index of the path reading
-// that won, -1 for a meta reference or a web page.
-func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp.Resource, reading int, ok bool) {
+// resolveToken reads one token, the language of its block (docLang) already
+// known. reading is the index of the path reading that won, -1 for a meta
+// reference or a web page.
+func (r *mentionResolver) resolveToken(text string, tok mention.Token, lang string) (res *acp.Resource, reading int, ok bool) {
 	typed := text[tok.Start+1 : tok.End]
 	// The IDE terminal reference is expanded by the agent from editor state.
 	if typed == "terminal" || strings.HasPrefix(typed, "terminal:") {
@@ -275,7 +297,7 @@ func (r *mentionResolver) resolveToken(text string, tok mention.Token) (res *acp
 		res, ok = r.resolveAgent(tok.Ref, typed)
 		return res, -1, ok
 	case mention.SchemeFoxxyCode:
-		res, ok = r.resolveDoc(tok.Ref, typed)
+		res, ok = r.resolveDoc(tok.Ref, typed, lang)
 		return res, -1, ok
 	}
 	for i, rd := range tok.Readings {
@@ -341,6 +363,7 @@ func (r *mentionResolver) resolvePath(reading mention.PathReading, typed string)
 			return nil, false, true
 		}
 		res.Text = fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		res.InlineFailed = true
 		return res, true, true
 	}
 	if info.IsDir() {
@@ -372,7 +395,7 @@ func (r *mentionResolver) resolvePath(reading mention.PathReading, typed string)
 		return nil, false, true
 	}
 	if !r.dry {
-		res.Text = readMentionFile(loc, info, reading.Range)
+		res.Text, res.InlineFailed = readMentionFile(loc, info, reading.Range)
 	}
 	return res, true, true
 }
@@ -399,13 +422,13 @@ func unwrapPathError(err error) error {
 	return err
 }
 
-// readMentionFile returns the text a file mention inlines: the file, or the
-// lines of its range, or a note saying why there is nothing to inline.
-func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) string {
+// readMentionFile returns the text a file mention inlines and whether it failed:
+// the file, the lines of its range, or a note saying why there is nothing to inline.
+func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) (string, bool) {
 	size := info.Size()
 	if rng.IsZero() && size > MaxPromptAttachmentBytes {
 		return fmt.Sprintf("Not inlined: %s is %s, over the %s a mention inlines. Read the part you need with the read tool (offset and limit), or mention a line range such as @%s:1-200.",
-			loc.Display, humanBytes(size), humanBytes(MaxPromptAttachmentBytes), loc.Display)
+			loc.Display, humanBytes(size), humanBytes(MaxPromptAttachmentBytes), loc.Display), true
 	}
 	limit := int64(MaxPromptAttachmentBytes)
 	if !rng.IsZero() {
@@ -413,22 +436,22 @@ func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) 
 	}
 	f, err := os.Open(loc.Abs)
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err)), true
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err))
+		return fmt.Sprintf("Not inlined: %s could not be read (%v).", loc.Display, unwrapPathError(err)), true
 	}
 	text, _, err := textenc.DecodeToUTF8(data)
 	if err != nil {
-		return fmt.Sprintf("Not inlined: %s is binary, or text in an encoding that could not be detected (%s).", loc.Display, humanBytes(size))
+		return fmt.Sprintf("Not inlined: %s is binary, or text in an encoding that could not be detected (%s).", loc.Display, humanBytes(size)), true
 	}
 	if rng.IsZero() {
 		if text == "" {
-			return "(empty file)"
+			return "(empty file)", false
 		}
-		return text
+		return text, false
 	}
 	sliced, err := sliceLines(text, rng.Start, rng.End)
 	if err != nil {
@@ -436,16 +459,16 @@ func readMentionFile(loc mention.Location, info os.FileInfo, rng mention.Range) 
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			lines++
 		}
-		return fmt.Sprintf("Not inlined: lines %d-%d are past the end of %s, which has %d lines.", rng.Start, rng.End, loc.Display, lines)
+		return fmt.Sprintf("Not inlined: lines %d-%d are past the end of %s, which has %d lines.", rng.Start, rng.End, loc.Display, lines), true
 	}
 	if len(sliced) > MaxPromptAttachmentBytes {
 		cut := sliced[:MaxPromptAttachmentBytes]
 		for !utf8.ValidString(cut) && len(cut) > 0 {
 			cut = cut[:len(cut)-1]
 		}
-		return cut + fmt.Sprintf("\n\n[cut at %s: the range is longer than a mention inlines]", humanBytes(MaxPromptAttachmentBytes))
+		return cut + fmt.Sprintf("\n\n[cut at %s: the range is longer than a mention inlines]", humanBytes(MaxPromptAttachmentBytes)), false
 	}
-	return sliced
+	return sliced, false
 }
 
 func humanBytes(n int64) string {
@@ -608,10 +631,11 @@ func (r *mentionResolver) resolveURL(u string) (*acp.Resource, bool) {
 		text = fmt.Sprintf("Not inlined: %s could not be read (%v). The webfetch tool can try again.", u, err)
 	}
 	return &acp.Resource{
-		URI:      u,
-		MimeType: "text/markdown; charset=utf-8",
-		Text:     text,
-		Mention:  &acp.ResourceMention{Kind: mention.KindURL, Name: u},
+		URI:          u,
+		MimeType:     "text/markdown; charset=utf-8",
+		Text:         text,
+		InlineFailed: err != nil,
+		Mention:      &acp.ResourceMention{Kind: mention.KindURL, Name: u},
 	}, true
 }
 
@@ -847,12 +871,63 @@ func RuleAttachmentPath(cwd, home string, rule *rules.Rule) string {
 	return "rule:" + rule.CanonicalName()
 }
 
+// docLang is the language the documentation pages a text block mentions are
+// read in: the surface's, else the language of the block's own words, the
+// mentions left out (a Cyrillic letter in them means Russian). It parses the
+// text, so callers read it once per block and pass it to every token of it.
+func (r *mentionResolver) docLang(text string) string {
+	if r.lang != "" {
+		return docs.Lang(r.lang)
+	}
+	return docs.LangOfText(withoutMentions(text))
+}
+
+// withoutMentions is a text with its @ mentions left out: the words the person
+// wrote, whose script tells the language they write in.
+func withoutMentions(text string) string {
+	var words strings.Builder
+	at := 0
+	for _, tok := range mention.Parse(text) {
+		if tok.Start >= at {
+			words.WriteString(text[at:tok.Start])
+		}
+		at = max(at, tok.End)
+	}
+	if at < len(text) {
+		words.WriteString(text[at:])
+	}
+	return words.String()
+}
+
+// DocumentationLangForText selects the turn's documentation language from
+// the surface locale and the user's own text, before adding reply context.
+func DocumentationLangForText(surfaceLang, text string) string {
+	return turnDocumentationLang(surfaceLang, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}})
+}
+
+// turnDocumentationLang uses the surface's language when supported and
+// otherwise infers it from the prompt's words, leaving mentions out.
+func turnDocumentationLang(surfaceLang string, blocks []acp.ContentBlock) string {
+	if lang, ok := docs.KnownLang(surfaceLang); ok {
+		return lang
+	}
+	var b strings.Builder
+	for _, block := range blocks {
+		if block.Type == acp.ContentTypeText {
+			b.WriteString(withoutMentions(block.Text))
+			b.WriteByte(' ')
+		}
+	}
+	return docs.LangOfText(b.String())
+}
+
 // resolveDoc attaches a page of FoxxyCode's own documentation, or one section of
-// it: "@foxxycode:features/mentions#completion". The documentation is the one
-// built into this binary, so it is mentionable from every surface and every
-// session, a subagent's task included.
-func (r *mentionResolver) resolveDoc(ref, typed string) (*acp.Resource, bool) {
-	lib, err := docs.Default()
+// it: "@foxxycode:features/mentions#completion", in lang. The documentation is
+// the one built into this binary, so it is mentionable from every surface and
+// every session, a subagent's task included; the address is the same in
+// every language.
+func (r *mentionResolver) resolveDoc(ref, typed, lang string) (*acp.Resource, bool) {
+	lib, err := docs.For(lang)
 	if err != nil {
 		return nil, false
 	}
@@ -867,7 +942,7 @@ func (r *mentionResolver) resolveDoc(ref, typed string) (*acp.Resource, bool) {
 	if r.dry {
 		return &acp.Resource{URI: uri, Mention: &acp.ResourceMention{Kind: mention.KindDoc, Typed: typed}}, true
 	}
-	rd, err := page.Read(docs.ReadOptions{Anchor: anchor, MaxBytes: mentionDocBytes})
+	rd, err := page.Read(docs.ReadOptions{Anchor: anchor, MaxChars: mentionDocChars})
 	if err != nil {
 		return nil, false
 	}
@@ -878,7 +953,7 @@ func (r *mentionResolver) resolveDoc(ref, typed string) (*acp.Resource, bool) {
 	if rd.Next != 0 {
 		// A reference page is longer than a question needs: the attachment
 		// is its beginning, and says how the model reads the rest.
-		text += fmt.Sprintf("\n\n[The page continues at line %d of %d: read the rest with the foxxycode_docs_read tool (page %q, offset %d) or one section of it (page \"%s#<anchor>\").", rd.Next, rd.Total, docs.Ref(page.Slug, anchor), rd.Next, page.Slug)
+		text += fmt.Sprintf("\n\n[The page continues at line %d of %d: read the rest with the foxxycode_docs_read tool (page %q, offset %d, lang %q) or one section of it (page \"%s#<anchor>\").", rd.Next, rd.Total, docs.Ref(page.Slug, anchor), rd.Next, page.Lang, page.Slug)
 		if anchor == "" {
 			text += " Its sections:\n" + page.Outline()
 		}

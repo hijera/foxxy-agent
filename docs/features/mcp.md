@@ -619,7 +619,8 @@ and paged transcript reads, never start a deferred server.
    handshake (transport setup + `initialize` + `tools/list`) is bounded at **20 s**. A server that times out during initialization is tried once more at the next prompt; other failures are not retried automatically.
    The console starts a restored session's configured servers in the background immediately. The web UI also warms a selected session on explicit activation. Other passive surfaces leave them cold until the first
    turn: reading stored history starts no configured MCP process, ACP
-   client-supplied servers still connect on load, and the first turn starts the
+   client-supplied servers are still dialed concurrently, and `session/new` and
+   `session/load` wait for those connection attempts. The first turn starts the
    configured servers through the same trust gate.
 2. A prompt turn — the only thing that needs the tools — waits for that connect to settle
    before it builds its tool set. While it waits, HTTP clients get `event: mcp_phase`
@@ -639,8 +640,8 @@ and paged transcript reads, never start a deferred server.
    continues rather than failing the switch
 7. During the ReAct loop, when LLM calls an MCP tool, the agent forwards the call
    (unless the tool or its server has been disabled since)
-7. Results are returned to the LLM as tool observations
-8. When a session closes it gives its servers back: a project server, and an ACP
+8. Results are returned to the LLM as tool observations
+9. When a session closes it gives its servers back: a project server, and an ACP
    client-supplied one, stops `mcp.idle_timeout_seconds` after the last session that
    held it let it go, and a global server stays up with the process
 

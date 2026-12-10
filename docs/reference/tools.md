@@ -46,7 +46,7 @@ The `background_*` tools are registered only while `tools.background` is enabled
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `share_file` | Copy one regular, non-symlink file from the workspace into the current persisted session as an immutable downloadable artifact. The copy is content-addressed, capped at 25 MiB (100 MiB per session), and does not enter model prompt content or transcript exports. It is unavailable to subagents. | `path` | always | agent |
+| `share_file` | Copy one regular, non-symlink file from the workspace into the current persisted session as an immutable downloadable artifact. The copy is content-addressed, capped at 25 MiB (100 MiB per session), and does not enter model prompt content or transcript exports. It is unavailable to subagents. | `path` | always | agent, debug |
 | `run_command` | Run a shell command in the workspace through the host shell; `background: true` returns a task id and wakes the agent on completion by default where available. A foreground command that outlives its timeout is handed to the pool and also wakes on completion by default; `notify_on_finish: false` disables either wake | `command`, `cwd`, `permission_rationale`, `timeout_seconds`, `background`, `notify_on_finish`, `expected_seconds` | command | agent, plan, debug |
 | `worktree_create` | Fetch origin, create or reuse a [feature worktree](../features/worktrees.md), and move the session into it; a `branch` written as `<remote>/<name>` opens the local `<name>` tracking that remote branch | `branch` | always | agent, debug |
 | `background_list` | List the session's background tasks with status, elapsed time and estimate | none | none | agent, plan, debug |
@@ -62,7 +62,7 @@ The `background_*` tools are registered only while `tools.background` is enabled
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
 | `websearch` | Ask several search engines at once and merge the results; each engine reports its own outcome ([Web search](../features/web-search.md)) | `query`, `page`, `max_results` | none | agent, plan, docs, ask, debug |
-| `webfetch` | Download a public page and return its main text as Markdown; private networks and localhost are refused, every redirect included | `url`, `timeout_seconds`, `max_chars` | none | agent, plan, ask |
+| `webfetch` | Download a public page and return its main text as Markdown; private networks and localhost are refused, every redirect included | `url`, `timeout_seconds`, `max_chars` | none | agent, plan, docs, ask, debug |
 | `http_request` | Send any HTTP or HTTPS request, like curl, and return the status line, headers and body, or save the body to a file ([HTTP requests](../features/http-requests.md)) | `url`, `method`, `query`, `headers`, one of `body` / `body_base64` / `body_file` / `json` / `form` / `form_data`, `output_file`, `follow_redirects`, `proxy`, `verify_tls`, `timeout_seconds`, `permission_rationale` | http | agent, debug |
 
 ## Browser
@@ -131,17 +131,14 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 |---|---|---|---|---|
 | `question` | Ask the user one or more multiple-choice questions and wait for the answers | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` | none (the turn waits for the user) | agent, plan, docs, ask, debug |
 | `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask, debug |
-| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish` | none itself; the child's own calls prompt through the parent | agent, plan, debug (the child of a plan-mode parent stays in plan mode); hidden in docs and ask, at `subagents.max_depth` and where no runtime exists, such as a scheduled run |
-| `question` | Ask the user one or more multiple-choice questions and wait for the answers | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` | none (the turn waits for the user) | agent, plan, ask |
-| `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask |
-| `foxxycode_docs_search` | Search FoxxyCode's own documentation, built into the binary, with BM25 over the sections ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit` | none | agent, plan, ask |
-| `foxxycode_docs_read` | Read a page or a section of that documentation, or its contents without a page; long pages come in parts | `page`, `offset` | none | agent, plan, ask |
-| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | none itself; the child's own calls prompt through the parent | agent, plan (the child of a plan-mode parent stays in plan mode); hidden in ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
-| `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, plan, ask; never offered to a subagent |
+| `foxxycode_docs_search` | Search FoxxyCode's own documentation, built into the binary, with BM25 over the sections, in English or Russian ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit`, `lang` | none | agent, docs, ask, debug |
+| `foxxycode_docs_read` | Read a page or a section of that documentation, or its contents without a page, in the turn's language unless `lang` names one; long pages come in parts | `page`, `offset`, `lang` | none | agent, docs, ask, debug |
+| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | none itself; the child's own calls prompt through the parent | agent, plan, debug (the child of a plan-mode parent stays in plan mode); hidden in docs and ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
+| `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, docs, ask, debug; never offered to a subagent |
 
 ## Todo checklist
 
-The session's plan document as a checklist, persisted in the bundle and shown as the ACP `plan` update ([Sessions](../features/sessions.md#the-todo-checklist)). Agent mode only.
+The session's plan document as a checklist, persisted in the bundle and shown as the ACP `plan` update ([Sessions](../features/sessions.md#the-todo-checklist)). Agent and debug modes only.
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
@@ -168,7 +165,7 @@ Plan documents live at `plans/<slug>.plan.md` inside the session bundle ([Operat
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `compact_context` | Fold the older history into a summary so the session keeps fitting the model's context window ([Context compaction](../features/compaction.md#the-model-can-ask-for-it)) | `instructions`, `model` (the summariser for this one call, passed only when the user named one: a configured model id, its name without the provider, or a part of one that matches exactly one) | none | agent, plan; not in ask, whose tools stay read-only; hidden when `compaction.enable` is false |
+| `compact_context` | Fold the older history into a summary so the session keeps fitting the model's context window ([Context compaction](../features/compaction.md#the-model-can-ask-for-it)) | `instructions`, `model` (the summariser for this one call, passed only when the user named one: a configured model id, its name without the provider, or a part of one that matches exactly one) | none | agent, plan, debug; not in ask (whose tools stay read-only) or docs; hidden when `compaction.enable` is false |
 
 ## The session's own filing
 
@@ -193,7 +190,7 @@ Staged edits to the live `config.yaml` ([config.yaml reference](../reference/con
 
 ## Scheduler
 
-Compiled in with the `scheduler` tag and registered only while the scheduler is enabled (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` is the file basename; every per-job tool takes `scope`, `user` (default, `${FOXXYCODE_HOME}/scheduler`) or `project` (`<session cwd>/.foxxycode/scheduler`, a job that runs only once the operator approved it; no tool approves one); the job fields are those of the frontmatter ([Scheduler](../operate/scheduler.md#tools-when-scheduler-is-enabled)). Agent mode only.
+Compiled in with the `scheduler` tag and registered only while the scheduler is enabled (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` is the file basename; every per-job tool takes `scope`, `user` (default, `${FOXXYCODE_HOME}/scheduler`) or `project` (`<session cwd>/.foxxycode/scheduler`, a job that runs only once the operator approved it; no tool approves one); the job fields are those of the frontmatter ([Scheduler](../operate/scheduler.md#tools-when-scheduler-is-enabled)). Agent and debug modes only.
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|

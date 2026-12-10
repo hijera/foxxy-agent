@@ -67,8 +67,11 @@ func writeDocsJSON(w http.ResponseWriter, v interface{}) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (s *Server) docsLibrary(w http.ResponseWriter) *docs.Library {
-	lib, err := docs.Default()
+// docsLibrary is the documentation in the language a request asks for
+// (?lang=, any spelling of a locale); English for none, or for a language
+// the documentation is not translated into.
+func (s *Server) docsLibrary(w http.ResponseWriter, r *http.Request) *docs.Library {
+	lib, err := docs.For(r.URL.Query().Get("lang"))
 	if err != nil {
 		writeDocsError(w, http.StatusInternalServerError, "the built-in documentation does not load: "+err.Error())
 		return nil
@@ -76,8 +79,8 @@ func (s *Server) docsLibrary(w http.ResponseWriter) *docs.Library {
 	return lib
 }
 
-func (s *Server) foxxycodeDocsContents(w http.ResponseWriter, _ *http.Request) {
-	lib := s.docsLibrary(w)
+func (s *Server) foxxycodeDocsContents(w http.ResponseWriter, r *http.Request) {
+	lib := s.docsLibrary(w, r)
 	if lib == nil {
 		return
 	}
@@ -92,6 +95,7 @@ func (s *Server) foxxycodeDocsContents(w http.ResponseWriter, _ *http.Request) {
 	writeDocsJSON(w, map[string]interface{}{
 		"object":  "foxxycode.docs",
 		"version": lib.Version,
+		"lang":    lib.Lang,
 		"groups":  groups,
 	})
 }
@@ -104,7 +108,7 @@ func neighbour(p *docs.Page) *docsPageRef {
 }
 
 func (s *Server) foxxycodeDocsPage(w http.ResponseWriter, r *http.Request) {
-	lib := s.docsLibrary(w)
+	lib := s.docsLibrary(w, r)
 	if lib == nil {
 		return
 	}
@@ -123,23 +127,25 @@ func (s *Server) foxxycodeDocsPage(w http.ResponseWriter, r *http.Request) {
 		headings = append(headings, docsHeadingJSON{Level: h.Level, Text: h.Text, Anchor: h.Anchor})
 	}
 	writeDocsJSON(w, map[string]interface{}{
-		"object":   "foxxycode.docs_page",
-		"version":  lib.Version,
-		"slug":     page.Slug,
-		"title":    page.Title,
-		"summary":  page.Summary,
-		"group":    map[string]string{"id": page.Group.ID, "title": page.Group.Title},
-		"anchor":   anchor,
-		"markdown": page.Markdown,
-		"headings": headings,
-		"prev":     neighbour(lib.Prev(page)),
-		"next":     neighbour(lib.Next(page)),
-		"url":      page.SiteURL(),
+		"object":       "foxxycode.docs_page",
+		"version":      lib.Version,
+		"lang":         page.Lang,
+		"slug":         page.Slug,
+		"title":        page.Title,
+		"source_title": page.SourceTitle(),
+		"summary":      page.Summary,
+		"group":        map[string]string{"id": page.Group.ID, "title": page.Group.Title},
+		"anchor":       anchor,
+		"markdown":     page.Markdown,
+		"headings":     headings,
+		"prev":         neighbour(lib.Prev(page)),
+		"next":         neighbour(lib.Next(page)),
+		"url":          page.SiteURL(),
 	})
 }
 
 func (s *Server) foxxycodeDocsSearch(w http.ResponseWriter, r *http.Request) {
-	lib := s.docsLibrary(w)
+	lib := s.docsLibrary(w, r)
 	if lib == nil {
 		return
 	}
@@ -160,6 +166,7 @@ func (s *Server) foxxycodeDocsSearch(w http.ResponseWriter, r *http.Request) {
 	writeDocsJSON(w, map[string]interface{}{
 		"object":  "foxxycode.docs_search",
 		"version": lib.Version,
+		"lang":    lib.Lang,
 		"query":   q,
 		"hits":    hits,
 	})

@@ -58,7 +58,7 @@ Without the opt-in, the command is refused with the levels the model does offer.
 
 ## Switching from the permission dialog
 
-While the session asks (`ask`), a permission prompt that belongs to the session itself carries one more choice: **Bypass for this session** (`allow_session_bypass`), and for a file write also **Allow edits for this session** (`allow_session_accept_edits`). The choice approves the call and switches the session, so the rest of the same turn runs without prompts. A prompt relayed from a subagent, a prompt a hook forced, and a `config_commit` or `config_rollback` do not offer them; those two keep asking even under a bypass switched on in the session, because a commit can rewrite the permission policy itself.
+While the session asks (`ask`), a permission prompt that belongs to the session itself carries one more choice: **Bypass for this session** (`allow_session_bypass`), and for a file write also **Allow edits for this session** (`allow_session_accept_edits`). The first choice bypasses ordinary later permission prompts; the second approves only file edits, so a new `run_command` still asks. A prompt relayed from a subagent, a prompt a hook forced, and a `config_commit` or `config_rollback` do not offer them; those two keep asking even under a bypass switched on in the session, because a commit can rewrite the permission policy itself.
 
 ![A run_command prompt in the web UI with Allow, Allow always, Always allow echo, a red Bypass for this session and Reject](../assets/session-settings/session-settings-permission-dialog-dark-1280.png)
 
@@ -118,7 +118,7 @@ An editor sends the commands as prompt text, and `available_commands_update` lis
 
 ### Telegram
 
-The bot passes `/model <id>`, `/reasoning`, `/think`, `/nothink`, `/agent`, `/plan`, `/ask` and `/debug` to the session; a command alone is answered with its notice, and a bare `/model` still opens its keyboard. `/mode` keeps its mode picker. `/permissions` is not a bot command: the bot approves its chat agent's tools itself ([Telegram gateway](../surfaces/gateway.md#commands)). `/resume` also names the model and reasoning level of the resumed session.
+The bot passes `/model <id>`, `/reasoning`, `/think`, `/nothink`, `/agent`, `/plan`, `/ask` and `/debug` to the session; a command alone is answered with its notice, and a bare `/model` still opens its keyboard. `/permissions` is not a bot command: an admin's chat agent has its own tool requests approved so the bot can work unattended, while a non-admin turn has a narrowed tool set and its permission requests are refused ([Telegram gateway](../surfaces/gateway.md#commands)). A background wake or detached subagent in a shared Telegram group has no individual owner for permission routing, so its request is refused rather than displayed. `/resume` also names the model and reasoning level of the resumed session.
 
 ### HTTP
 

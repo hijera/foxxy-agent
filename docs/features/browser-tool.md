@@ -80,7 +80,7 @@ action and shown to the model.
 | `foxxycode_browser_drag` | `from_selector`/`from_x,from_y`, `to_selector`/`to_x,to_y` | Mouse-event drag (sortable lists, sliders; native HTML5 dnd may not react). |
 | `foxxycode_browser_upload_file` | `selector`, `path`/`paths[]` | Attach local files to an `<input type=file>`. |
 | `foxxycode_browser_wait_for` | `text?`, `gone_text?`, `selector?`, `seconds?` | Wait for a page state instead of polling. No permission needed. |
-| `foxxycode_browser_handle_dialog` | `accept`, `prompt_text?` | Arm the answer for the next `alert`/`confirm`/`prompt`/`beforeunload`. Unarmed dialogs are auto-dismissed and logged, so nothing hangs. |
+| `foxxycode_browser_handle_dialog` | `accept`, `prompt_text?` | Arm the answer for the next `alert`/`confirm`/`prompt`/`beforeunload`. Unarmed dialogs are auto-dismissed and logged, except `beforeunload`, which is accepted so navigation proceeds. |
 | `foxxycode_browser_tabs` | `action`, `tab?`, `url?` | List, open, select and close tabs (including pages opened via `target=_blank`). |
 | `foxxycode_browser_resize` | `width`, `height` | Emulate a viewport size (390×844, 1280×800, …); `0,0` resets. |
 | `foxxycode_browser_screenshot` | — | Capture the current page. |

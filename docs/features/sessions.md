@@ -45,7 +45,7 @@ A history that has grown for months is narrowed rather than scrolled, and two fi
 
 **Archiving** takes a conversation out of the working list without taking it off disk. `PATCH /foxxycode/sessions/{id}` with `archived` sets the flag and stamps `archivedAt`; the default listing leaves those sessions out, `archived=only` is the archive and `archived=all` is everything. Nothing else changes: an archived session resumes, exports and rewinds exactly as it did. Emptying the archive is one request, `POST /foxxycode/sessions/bulk-delete` with `{"scope":"archived"}`, and the `all` scope still means the whole history, archive included.
 
-**Where a session came from** is recorded too: `session.json` carries an `origin`, empty for a conversation opened on this host and `gateway:<messenger>` for one a messenger gateway is holding (`gateway:telegram` today). The surface that creates the session writes it once and nothing rewrites it afterwards, so reopening a Telegram chat from the web UI does not relabel it. `GET /foxxycode/sessions?origin=local` and `?origin=gateway` split the two.
+**Where a session came from** is recorded too: `session.json` carries an `origin`, empty for a conversation opened on this host and `gateway:<messenger>` for one a messenger gateway is holding (`gateway:telegram` or `gateway:pachca`). The surface that creates the session writes it once and nothing rewrites it afterwards, so reopening a Telegram chat from the web UI does not relabel it. `GET /foxxycode/sessions?origin=local` and `?origin=gateway` split the two.
 
 All three are visible in the web UI ([Web UI](../surfaces/web-ui.md#session-list)): History has one menu for environment, archive status, grouping (date, folder or tag, with collapsible headings) and order, and the session table in **Settings -> Sessions** filters by archive, sorts by column, and has one button for emptying the archive.
 
@@ -87,7 +87,7 @@ Listings sort by `updatedAt`, newest first; the stamp moves when something is pe
 
 ## Rewind on message edit
 
-Editing a message you already sent rewrites the conversation in place. The pencil on a user bubble in the web UI loads that message back into the composer; sending it calls `POST /foxxycode/sessions/{id}/rewind` with the 0-based index of the user message, and the server truncates the transcript at that point - that message and the messages after it and the UI log rows they produced leave the transcript, their tool call records move into the undo snapshot, and a pending permission prompt of a removed call is dropped - and sends the edited text as the next turn of the same session. The session id stays the same; only the last edit can be taken back.
+Editing a message you already sent rewrites the conversation in place. The pencil on a user bubble in the web UI loads that message back into the composer; sending it calls `POST /foxxycode/sessions/{id}/rewind` with the 0-based index of the user message, and the server truncates the transcript at that point - that message and the messages after it and the UI log rows they produced leave the transcript, their tool call records move into the undo snapshot, and a pending permission prompt of a removed call is dropped - and then the web client submits the edited text as the next turn of the same session in a separate request. Those operations are not atomic: if the transcript reload or the second request fails after a successful rewind, the original tail stays truncated until the user undoes the rewind or resends the edit. The session id stays the same; only the last edit can be taken back.
 
 While the message is in the composer the web UI says so: a banner above the field names the message, the bubble is outlined, and the rows sending will remove are faded. Escape or the banner's cross leaves the edit and puts back the draft the pencil replaced; sending the edit gives that draft back as well.
 
@@ -115,7 +115,7 @@ A subagent run is a child session: a real bundle under `<parent>/subagents/<chil
 
 ```bash
 foxxycode sessions list [--sessions-dir <path>] [--cwd <filter>]
-foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
 ```
 
 `list` prints one tab-separated row per stored session - `SESSION_ID`, `UPDATED_AT`, `CWD`, `TITLE` - newest first, then `(total N)`; scheduler runs and child sessions are left out, and `--cwd` keeps only the sessions saved with that absolute directory. `export` writes a stored session's transcript to a file and accepts a unique id prefix in place of the full id; the formats, the path rules and the trimming options are in [Session export](session-export.md).

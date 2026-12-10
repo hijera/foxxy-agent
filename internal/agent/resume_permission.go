@@ -76,6 +76,14 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 		}
 		return "", err
 	}
+	if st := sessionStatePtr(a.state); st != nil && sd != "" {
+		pending, err := session.ReadPendingPermission(sd)
+		if err == nil && strings.TrimSpace(pending.ToolCall.ToolCallID) == toolCallID {
+			previous := st.GetTurnLang()
+			st.SetTurnLang(pending.TurnLang)
+			defer st.SetTurnLang(previous)
+		}
+	}
 	mode := a.state.EffectiveMode()
 	toolEnv := a.buildToolEnv(mode, sd)
 	if !permission.Approved(perm) {

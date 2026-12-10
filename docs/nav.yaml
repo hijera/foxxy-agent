@@ -267,7 +267,7 @@ groups:
         summary: The site on GitHub Pages - React pages in English and Russian, data baked from the releases and the changelog twins, the comparison, the screenshots, and the workflow that publishes it together with docs/.
       - path: contributing/release-setup.md
         title: Release setup
-        summary: How releases of this fork are published on GitHub - the workflows, the tags and the artefacts, the desktop build included (in Russian).
+        summary: How releases of this fork are published on GitHub - the workflows, the tags and the artefacts, the desktop build included.
       - path: contributing/codex-hooks.md
         title: Codex hooks
         summary: How the Cursor rules reach a Codex CLI session working on this repository.

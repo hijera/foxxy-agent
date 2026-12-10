@@ -45,7 +45,11 @@ export function DocsView(props: {
   slug: string | null;
   anchor: string | null;
   /** Moves the reader, as following a link does. */
-  onOpen: (slug: string, anchor?: string | null, opts?: { replace?: boolean }) => void;
+  onOpen: (
+    slug: string,
+    anchor?: string | null,
+    opts?: { replace?: boolean },
+  ) => void;
   /** Starts a chat with a draft; absent where there is no chat to start. */
   onAsk?: (draft: string) => void;
   onClose?: () => void;
@@ -53,13 +57,22 @@ export function DocsView(props: {
   /** A search to show, from `/docs <words>` in the composer; a new nonce shows it again. */
   searchSeed?: { query: string; nonce: number };
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { slug, anchor, onOpen } = props;
   const [contents, setContents] = useState<DocsContents | null>(null);
   const [page, setPage] = useState<DocsPage | null>(null);
-  const [error, setError] = useState("");
+  const [contentsError, setContentsError] = useState("");
+  const [pageError, setPageError] = useState("");
+  const [pageReloadKey, setPageReloadKey] = useState(0);
+  const [contentsReloadKey, setContentsReloadKey] = useState(0);
+  const [pagePending, setPagePending] = useState(false);
+  const [contentsPending, setContentsPending] = useState(false);
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<DocsHit[] | null>(null);
+  const [hitsState, setHitsState] = useState<{
+    query: string;
+    locale: string;
+    hits: DocsHit[];
+  } | null>(null);
   const [hitIndex, setHitIndex] = useState(0);
   // The results hang under the search box while it is in use.
   const [resultsOpen, setResultsOpen] = useState(false);
@@ -68,7 +81,9 @@ export function DocsView(props: {
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [selection, setSelection] = useState("");
   // The image opened over the page, if any.
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(
+    null,
+  );
   // The section being read, followed as the page scrolls ("On this page").
   const [reading, setReading] = useState<string | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
@@ -76,6 +91,12 @@ export function DocsView(props: {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const contentsFetchedFor = useRef<string | null>(null);
+  const pageFetchedFor = useRef<{
+    slug: string;
+    locale: string;
+    anchor: string | null;
+  } | null>(null);
 
   // /docs <words> arrives as a search already typed, its results open under it.
   const seedQuery = props.searchSeed?.query;
@@ -92,17 +113,29 @@ export function DocsView(props: {
 
   useEffect(() => {
     const ac = new AbortController();
-    void fetchDocsContents(ac.signal)
+    let active = true;
+    setContentsPending(true);
+    void fetchDocsContents(locale, ac.signal)
       .then((res) => {
+        if (!active) return;
         if (res.ok) {
+          contentsFetchedFor.current = locale;
           setContents(res.data);
+          setContentsError("");
         } else {
-          setError(res.message);
+          setContentsError(res.message);
         }
       })
-      .catch(() => {});
-    return () => ac.abort();
-  }, []);
+      .catch(() => {})
+      .finally(() => {
+        if (active) setContentsPending(false);
+      });
+    return () => {
+      active = false;
+      setContentsPending(false);
+      ac.abort();
+    };
+  }, [locale, contentsReloadKey]);
 
   // No page named: the reader opens on the first page of the contents.
   useEffect(() => {
@@ -114,48 +147,151 @@ export function DocsView(props: {
     }
   }, [slug, contents, onOpen]);
 
+  const scrolledRef = useRef<{
+    slug: string | null;
+    anchor: string | null;
+  } | null>(null);
+  // What the page on screen was read as. A failed read may not leave a page
+  // from another slug or another language standing beside its error as if it
+  // were the answer.
   useEffect(() => {
     if (!slug) {
       return undefined;
     }
+    const held = pageFetchedFor.current;
+    const routeSatisfied =
+      held &&
+      held.slug === slug &&
+      held.locale === locale &&
+      page?.slug === slug &&
+      ((anchor && page.headings.some((h) => h.anchor === anchor)) ||
+        (!anchor && held.anchor === null));
+    if (routeSatisfied) {
+      setPagePending(false);
+      setPageError("");
+      return undefined;
+    }
     const ac = new AbortController();
-    void fetchDocsPage(slug, ac.signal)
-      .then((res) => {
-        if (res.ok) {
-          setPage(res.data);
-          setError("");
-        } else {
-          setError(res.message);
+    const requestHash = window.location.hash;
+    let active = true;
+    setPagePending(true);
+    void (async () => {
+      let res = await fetchDocsPage(
+        anchor ? `${slug}#${anchor}` : slug,
+        locale,
+        ac.signal,
+      );
+      if (
+        !active ||
+        ac.signal.aborted ||
+        window.location.hash !== requestHash
+      ) {
+        return;
+      }
+      let fallback = false;
+      if (!res.ok && anchor && res.status === 404) {
+        res = await fetchDocsPage(slug, locale, ac.signal);
+        if (
+          !active ||
+          ac.signal.aborted ||
+          window.location.hash !== requestHash
+        ) {
+          return;
         }
-      })
-      .catch(() => {});
+        fallback = res.ok;
+      }
+      if (res.ok) {
+        pageFetchedFor.current = {
+          slug,
+          locale,
+          anchor: fallback ? null : anchor,
+        };
+        setPage(res.data);
+        setPageError("");
+        if (fallback) {
+          onOpen(slug, null, { replace: true });
+        }
+      } else {
+        setPageError(res.message);
+        const held = pageFetchedFor.current;
+        if (!held || held.slug !== slug || held.locale !== locale) {
+          pageFetchedFor.current = null;
+          scrolledRef.current = null;
+          setPage(null);
+        }
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          setPagePending(false);
+        }
+      });
+    return () => {
+      active = false;
+      ac.abort();
+    };
+  }, [slug, anchor, locale, pageReloadKey]);
+
+  // Opening another page folds the contents and "On this page" shut; a
+  // re-read of the same page in another language leaves the reader's folds
+  // as they are.
+  useEffect(() => {
     setTocOpen(false);
     setOutlineOpen(false);
-    return () => ac.abort();
   }, [slug]);
 
   // Headings get the anchors the server computed, then the reader scrolls to
-  // the section the address names, or to the top of a page just opened.
+  // the section the address names, or to the top of a page just opened. A
+  // re-read of the same page in another language keeps the place the reader
+  // is at: only a new page or a new anchor scrolls.
   useLayoutEffect(() => {
     const root = articleRef.current;
     if (!root || !page || page.slug !== slug) {
       return;
     }
     assignHeadingIds(root, page.headings);
-    addHeadingLinks(root, page.slug, (heading) => t("docs.anchor.label", { heading }));
-    const target = anchor ? root.querySelector(`[id="${CSS.escape(anchor)}"]`) : null;
+    addHeadingLinks(root, page.slug, (heading) =>
+      t("docs.anchor.label", { heading }),
+    );
+    const canonicalAnchor =
+      anchor && page.headings.some((h) => h.anchor === anchor)
+        ? anchor
+        : page.anchor || anchor;
+    const fetched = pageFetchedFor.current;
+    if (
+      anchor &&
+      page.anchor &&
+      page.anchor !== anchor &&
+      fetched &&
+      fetched.slug === slug &&
+      fetched.anchor === anchor
+    ) {
+      onOpen(slug, page.anchor, { replace: true });
+      return;
+    }
+    const last = scrolledRef.current;
+    if (last && last.slug === slug && last.anchor === canonicalAnchor) {
+      return;
+    }
+    scrolledRef.current = { slug, anchor: canonicalAnchor };
+    const target = canonicalAnchor
+      ? root.querySelector(`[id="${CSS.escape(canonicalAnchor)}"]`)
+      : null;
     if (target instanceof HTMLElement) {
       target.scrollIntoView?.({ block: "start" });
     } else {
       root.closest(".docs-body")?.scrollTo?.({ top: 0 });
     }
-  }, [page, slug, anchor, t]);
+  }, [page, slug, anchor, onOpen, t]);
 
   // The header is laid on the columns of the page, but only the body scrolls:
-  // a classic scrollbar narrows the body's columns and not the header's. The
-  // header leaves the same width free on its right (--docs-scrollbar in
-  // styles.css), so the search ends where the text does. The scrollbar comes
-  // and goes with the page's height, which the layout's width follows.
+  // a classic scrollbar takes its width out of the body alone. The body gives
+  // that width out of its right padding (--docs-scrollbar in styles.css), so
+  // the text ends where the search does and the header keeps the same inset
+  // on both sides. The scrollbar's room is reserved from the first frame
+  // (scrollbar-gutter: stable), so the width here is that reserved gutter,
+  // not a bar that comes and goes with the page's height.
   useLayoutEffect(() => {
     const view = viewRef.current;
     const body = bodyRef.current;
@@ -163,7 +299,8 @@ export function DocsView(props: {
     const apply = () => {
       const style = getComputedStyle(body);
       const borders =
-        (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+        (parseFloat(style.borderLeftWidth) || 0) +
+        (parseFloat(style.borderRightWidth) || 0);
       const gutter = Math.max(0, body.offsetWidth - body.clientWidth - borders);
       view.style.setProperty("--docs-scrollbar", `${gutter}px`);
     };
@@ -176,9 +313,16 @@ export function DocsView(props: {
     return () => ro.disconnect();
   }, []);
 
+  const hits =
+    hitsState?.query === query.trim() && hitsState.locale === locale
+      ? hitsState.hits
+      : null;
+
   // The selected hit stays in view as Up and Down move it.
   useEffect(() => {
-    document.getElementById(`docs-hit-${hitIndex}`)?.scrollIntoView?.({ block: "nearest" });
+    document
+      .getElementById(`docs-hit-${hitIndex}`)
+      ?.scrollIntoView?.({ block: "nearest" });
   }, [hitIndex, hits]);
 
   // "On this page" follows the reader: the section whose heading last went
@@ -208,6 +352,7 @@ export function DocsView(props: {
       }
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    update();
     return () => {
       scroller.removeEventListener("scroll", onScroll);
       if (frame) {
@@ -242,14 +387,14 @@ export function DocsView(props: {
   useEffect(() => {
     const q = query.trim();
     if (!q) {
-      setHits(null);
+      setHitsState(null);
       return undefined;
     }
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
-      void searchDocs(q, ac.signal)
+      void searchDocs(q, locale, ac.signal)
         .then((res) => {
-          setHits(res.ok ? res.data : []);
+          setHitsState({ query: q, locale, hits: res.ok ? res.data : [] });
           setHitIndex(0);
         })
         .catch(() => {});
@@ -258,14 +403,20 @@ export function DocsView(props: {
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [query]);
+  }, [query, locale]);
 
   // What the reader selected on the page: "Ask the agent" quotes it.
   useEffect(() => {
     const onChange = () => {
       const sel = document.getSelection();
       const root = articleRef.current;
-      if (!sel || sel.isCollapsed || !root || !sel.anchorNode || !root.contains(sel.anchorNode)) {
+      if (
+        !sel ||
+        sel.isCollapsed ||
+        !root ||
+        !sel.anchorNode ||
+        !root.contains(sel.anchorNode)
+      ) {
         setSelection("");
         return;
       }
@@ -327,7 +478,8 @@ export function DocsView(props: {
 
   // The page being read stays on screen, dimmed, until the next one arrives.
   const shown = page;
-  const loading = !!slug && (!page || page.slug !== slug);
+  const error = pageError || contentsError;
+  const loading = !!slug && !pageError && (!page || page.slug !== slug);
   const activeSection = reading ?? anchor;
   const outline = shown ? outlineHeadings(shown.headings) : [];
 
@@ -342,7 +494,9 @@ export function DocsView(props: {
         <div className="docs-title-block">
           <h1 className="docs-title">{t("docs.title")}</h1>
           <p className="docs-subtitle">
-            {contents ? t("docs.subtitle", { version: contents.version }) : t("docs.loading")}
+            {contentsFetchedFor.current === locale && contents
+              ? t("docs.subtitle", { version: contents.version })
+              : t("docs.loading")}
           </p>
         </div>
         <div
@@ -350,7 +504,9 @@ export function DocsView(props: {
           ref={searchBoxRef}
           onBlur={(e) => {
             // Moving into the results keeps them; leaving the box closes them.
-            if (!searchBoxRef.current?.contains(e.relatedTarget as Node | null)) {
+            if (
+              !searchBoxRef.current?.contains(e.relatedTarget as Node | null)
+            ) {
               setResultsOpen(false);
             }
           }}
@@ -365,7 +521,9 @@ export function DocsView(props: {
             aria-controls="docs-hits"
             aria-expanded={resultsOpen && !!hits && hits.length > 0}
             aria-activedescendant={
-              resultsOpen && hits && hits.length > 0 ? `docs-hit-${hitIndex}` : undefined
+              resultsOpen && hits && hits.length > 0
+                ? `docs-hit-${hitIndex}`
+                : undefined
             }
             placeholder={t("docs.search.placeholder")}
             aria-label={t("docs.search.placeholder")}
@@ -406,17 +564,26 @@ export function DocsView(props: {
                         className={`docs-hit${i === hitIndex ? " is-selected" : ""}`}
                         title={snippetText(h.snippet)}
                         onMouseEnter={() => setHitIndex(i)}
-                        onClick={(ev) => sameTabInAppNavClick(ev, () => openHit(h))}
+                        onClick={(ev) =>
+                          sameTabInAppNavClick(ev, () => openHit(h))
+                        }
                       >
                         <span className="docs-hit-title">
                           {h.title}
                           {h.heading ? (
-                            <span className="docs-hit-heading"> › {h.heading}</span>
+                            <span className="docs-hit-heading">
+                              {" "}
+                              › {h.heading}
+                            </span>
                           ) : null}
                         </span>
                         <span className="docs-hit-snippet">
                           {(h.snippet ?? []).map((f, k) =>
-                            f.hit ? <mark key={k}>{f.text}</mark> : <span key={k}>{f.text}</span>,
+                            f.hit ? (
+                              <mark key={k}>{f.text}</mark>
+                            ) : (
+                              <span key={k}>{f.text}</span>
+                            ),
                           )}
                         </span>
                       </a>
@@ -434,7 +601,11 @@ export function DocsView(props: {
               className="docs-ask"
               data-testid="docs-ask"
               disabled={loading}
-              title={selection ? t("docs.ask.selectionTitle") : t("docs.ask.pageTitle")}
+              title={
+                selection
+                  ? t("docs.ask.selectionTitle")
+                  : t("docs.ask.pageTitle")
+              }
               // Keep the selection the reader made: a click would clear it.
               onMouseDown={(e) => e.preventDefault()}
               onClick={ask}
@@ -460,8 +631,23 @@ export function DocsView(props: {
 
       <div className="docs-body" ref={bodyRef}>
         {error ? (
-          <p className="docs-error" data-testid="docs-error">
-            {t("docs.error", { message: error })}
+          <p className="docs-error" data-testid="docs-error" role="alert">
+            {t("docs.error", { message: error })}{" "}
+            <button
+              type="button"
+              data-testid="docs-retry"
+              disabled={pagePending || contentsPending}
+              onClick={() => {
+                if (pageError) {
+                  setPageReloadKey((v) => v + 1);
+                }
+                if (contentsError) {
+                  setContentsReloadKey((v) => v + 1);
+                }
+              }}
+            >
+              {t("docs.retry")}
+            </button>
           </p>
         ) : null}
 
@@ -476,27 +662,34 @@ export function DocsView(props: {
               <span>{t("docs.toc.label")}</span>
               <Chevron pointing="down" open={tocOpen} />
             </button>
-            <nav className="docs-toc" aria-label={t("docs.toc.label")} data-testid="docs-toc">
-              {contents?.groups.map((g) => (
-                <div key={g.id} className="docs-toc-group">
-                  <div className="docs-toc-group-title">{g.title}</div>
-                  <ul>
-                    {g.pages.map((p) => (
-                      <li key={p.slug}>
-                        <a
-                          href={appNavHrefDocs(p.slug)}
-                          className={`docs-toc-page${p.slug === slug ? " is-active" : ""}`}
-                          aria-current={p.slug === slug ? "page" : undefined}
-                          title={p.summary}
-                          onClick={(ev) => sameTabInAppNavClick(ev, () => onOpen(p.slug))}
-                        >
-                          {p.title}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+            <nav
+              className="docs-toc"
+              aria-label={t("docs.toc.label")}
+              data-testid="docs-toc"
+            >
+              {contentsFetchedFor.current === locale &&
+                contents?.groups.map((g) => (
+                  <div key={g.id} className="docs-toc-group">
+                    <div className="docs-toc-group-title">{g.title}</div>
+                    <ul>
+                      {g.pages.map((p) => (
+                        <li key={p.slug}>
+                          <a
+                            href={appNavHrefDocs(p.slug)}
+                            className={`docs-toc-page${p.slug === slug ? " is-active" : ""}`}
+                            aria-current={p.slug === slug ? "page" : undefined}
+                            title={p.summary}
+                            onClick={(ev) =>
+                              sameTabInAppNavClick(ev, () => onOpen(p.slug))
+                            }
+                          >
+                            {p.title}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
             </nav>
           </aside>
 
@@ -504,7 +697,7 @@ export function DocsView(props: {
             className={`docs-article${loading ? " is-loading" : ""}`}
             ref={articleRef}
             data-testid="docs-article"
-            aria-busy={loading}
+            aria-busy={loading || pagePending}
             onClick={(e) => {
               // An image of the page opens over everything, to be zoomed.
               const img = (e.target as HTMLElement).closest?.("img");
@@ -541,10 +734,16 @@ export function DocsView(props: {
                       href={appNavHrefDocs(shown.prev.slug)}
                       className="docs-pager-link docs-pager-prev"
                       data-testid="docs-prev"
-                      onClick={(ev) => sameTabInAppNavClick(ev, () => onOpen(shown.prev!.slug))}
+                      onClick={(ev) =>
+                        sameTabInAppNavClick(ev, () => onOpen(shown.prev!.slug))
+                      }
                     >
-                      <span className="docs-pager-dir">{t("docs.pager.prev")}</span>
-                      <span className="docs-pager-title">{shown.prev.title}</span>
+                      <span className="docs-pager-dir">
+                        {t("docs.pager.prev")}
+                      </span>
+                      <span className="docs-pager-title">
+                        {shown.prev.title}
+                      </span>
                     </a>
                   ) : (
                     <span />
@@ -554,10 +753,16 @@ export function DocsView(props: {
                       href={appNavHrefDocs(shown.next.slug)}
                       className="docs-pager-link docs-pager-next"
                       data-testid="docs-next"
-                      onClick={(ev) => sameTabInAppNavClick(ev, () => onOpen(shown.next!.slug))}
+                      onClick={(ev) =>
+                        sameTabInAppNavClick(ev, () => onOpen(shown.next!.slug))
+                      }
                     >
-                      <span className="docs-pager-dir">{t("docs.pager.next")}</span>
-                      <span className="docs-pager-title">{shown.next.title}</span>
+                      <span className="docs-pager-dir">
+                        {t("docs.pager.next")}
+                      </span>
+                      <span className="docs-pager-title">
+                        {shown.next.title}
+                      </span>
                     </a>
                   ) : null}
                 </nav>
@@ -582,14 +787,20 @@ export function DocsView(props: {
                 <span>{t("docs.outline.label")}</span>
                 <Chevron pointing="down" open={outlineOpen} />
               </button>
-              <div className="docs-outline-title">{t("docs.outline.label")}</div>
+              <div className="docs-outline-title">
+                {t("docs.outline.label")}
+              </div>
               <ul>
                 {outline.map((h) => (
                   <li key={h.anchor} className={`docs-outline-l${h.level}`}>
                     <a
                       href={appNavHrefDocs(shown!.slug, h.anchor)}
-                      className={h.anchor === activeSection ? "is-active" : undefined}
-                      aria-current={h.anchor === activeSection ? "location" : undefined}
+                      className={
+                        h.anchor === activeSection ? "is-active" : undefined
+                      }
+                      aria-current={
+                        h.anchor === activeSection ? "location" : undefined
+                      }
                       onClick={(ev) =>
                         sameTabInAppNavClick(ev, () => {
                           setOutlineOpen(false);
@@ -607,7 +818,11 @@ export function DocsView(props: {
         </div>
       </div>
       {lightbox ? (
-        <ImageLightbox src={lightbox.src} alt={lightbox.alt} onClose={() => setLightbox(null)} />
+        <ImageLightbox
+          src={lightbox.src}
+          alt={lightbox.alt}
+          onClose={() => setLightbox(null)}
+        />
       ) : null}
     </section>
   );

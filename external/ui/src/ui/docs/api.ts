@@ -23,6 +23,8 @@ export type DocsPage = {
   version: string;
   slug: string;
   title: string;
+  source_title?: string;
+  lang?: string;
   summary: string;
   group: { id: string; title: string };
   anchor: string;
@@ -49,7 +51,11 @@ export type DocsResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
-async function getJSON<T>(path: string, signal?: AbortSignal): Promise<DocsResult<T>> {
+async function getJSON<T>(
+  path: string,
+  signal: AbortSignal | undefined,
+  validate: (value: unknown) => value is T,
+): Promise<DocsResult<T>> {
   const init: RequestInit = { headers: { Accept: "application/json" } };
   if (signal) {
     init.signal = signal;
@@ -71,30 +77,141 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<DocsResul
     try {
       const body = (await res.json()) as { error?: { message?: string } };
       message = body.error?.message || message;
-    } catch {
+    } catch (e) {
+      if ((e as { name?: string })?.name === "AbortError") {
+        throw e;
+      }
       /* not JSON */
+    }
+    if (signal?.aborted) {
+      throw new DOMException("The request was aborted", "AbortError");
     }
     return { ok: false, status: res.status, message };
   }
-  return { ok: true, data: (await res.json()) as T };
+  try {
+    const data: unknown = await res.json();
+    if (!validate(data)) {
+      return { ok: false, status: res.status, message: "unreadable response" };
+    }
+    return { ok: true, data };
+  } catch (e) {
+    if ((e as { name?: string })?.name === "AbortError") {
+      throw e;
+    }
+    return { ok: false, status: res.status, message: String(e) };
+  }
 }
 
-export function fetchDocsContents(signal?: AbortSignal) {
-  return getJSON<DocsContents>("/foxxycode/docs", signal);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function fetchDocsPage(ref: string, signal?: AbortSignal) {
-  return getJSON<DocsPage>(`/foxxycode/docs/page?ref=${encodeURIComponent(ref)}`, signal);
+function isPageRef(value: unknown): value is DocsPageRef {
+  return (
+    isRecord(value) &&
+    typeof value.slug === "string" &&
+    typeof value.title === "string" &&
+    (value.summary === undefined || typeof value.summary === "string")
+  );
+}
+
+function isDocsContents(value: unknown): value is DocsContents {
+  return (
+    isRecord(value) &&
+    typeof value.version === "string" &&
+    Array.isArray(value.groups) &&
+    value.groups.every(
+      (group) =>
+        isRecord(group) &&
+        typeof group.id === "string" &&
+        typeof group.title === "string" &&
+        typeof group.summary === "string" &&
+        Array.isArray(group.pages) &&
+        group.pages.every(isPageRef),
+    )
+  );
+}
+
+function isDocsPage(value: unknown): value is DocsPage {
+  return (
+    isRecord(value) &&
+    typeof value.version === "string" &&
+    typeof value.slug === "string" &&
+    typeof value.title === "string" &&
+    (value.source_title === undefined ||
+      typeof value.source_title === "string") &&
+    (value.lang === undefined || typeof value.lang === "string") &&
+    typeof value.summary === "string" &&
+    isRecord(value.group) &&
+    typeof value.group.id === "string" &&
+    typeof value.group.title === "string" &&
+    typeof value.anchor === "string" &&
+    typeof value.markdown === "string" &&
+    Array.isArray(value.headings) &&
+    value.headings.every(
+      (heading) =>
+        isRecord(heading) &&
+        typeof heading.level === "number" &&
+        typeof heading.text === "string" &&
+        typeof heading.anchor === "string",
+    ) &&
+    (value.prev === null || isPageRef(value.prev)) &&
+    (value.next === null || isPageRef(value.next)) &&
+    typeof value.url === "string"
+  );
+}
+
+function isDocsSearchResponse(value: unknown): value is { hits: DocsHit[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.hits) &&
+    value.hits.every(
+      (hit) =>
+        isRecord(hit) &&
+        typeof hit.slug === "string" &&
+        typeof hit.title === "string" &&
+        typeof hit.group === "string" &&
+        (hit.anchor === undefined || typeof hit.anchor === "string") &&
+        (hit.heading === undefined || typeof hit.heading === "string") &&
+        (hit.snippet === null ||
+          (Array.isArray(hit.snippet) &&
+            hit.snippet.every(
+              (fragment) =>
+                isRecord(fragment) &&
+                typeof fragment.text === "string" &&
+                (fragment.hit === undefined ||
+                  typeof fragment.hit === "boolean"),
+            ))),
+    )
+  );
+}
+
+export function fetchDocsContents(lang: string, signal?: AbortSignal) {
+  return getJSON<DocsContents>(
+    `/foxxycode/docs?lang=${encodeURIComponent(lang)}`,
+    signal,
+    isDocsContents,
+  );
+}
+
+export function fetchDocsPage(ref: string, lang: string, signal?: AbortSignal) {
+  return getJSON<DocsPage>(
+    `/foxxycode/docs/page?ref=${encodeURIComponent(ref)}&lang=${encodeURIComponent(lang)}`,
+    signal,
+    isDocsPage,
+  );
 }
 
 export async function searchDocs(
   q: string,
+  lang: string,
   signal?: AbortSignal,
   limit = 20,
 ): Promise<DocsResult<DocsHit[]>> {
   const res = await getJSON<{ hits: DocsHit[] }>(
-    `/foxxycode/docs/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    `/foxxycode/docs/search?q=${encodeURIComponent(q)}&limit=${limit}&lang=${encodeURIComponent(lang)}`,
     signal,
+    isDocsSearchResponse,
   );
   return res.ok ? { ok: true, data: res.data.hits || [] } : res;
 }

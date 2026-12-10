@@ -43,6 +43,7 @@ func (s *Server) foxxycodeMentionsGet(w http.ResponseWriter, r *http.Request) {
 		Query:     q.Get("q"),
 		Limit:     limit,
 		Refresh:   refresh,
+		Lang:      strings.TrimSpace(q.Get("lang")),
 	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -61,6 +62,7 @@ func (s *Server) foxxycodeMentionsGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) foxxycodeMentionsCheckPost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text string `json:"text"`
+		Lang string `json:"lang"`
 	}
 	body := http.MaxBytesReader(w, r.Body, session.MaxMentionCheckBytes+4096)
 	if err := json.NewDecoder(body).Decode(&req); err != nil {
@@ -84,6 +86,7 @@ func (s *Server) foxxycodeMentionsCheckPost(w http.ResponseWriter, r *http.Reque
 		SessionID: strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID")),
 		CWD:       cwd,
 		Text:      req.Text,
+		Lang:      req.Lang,
 	})
 	if mentions == nil {
 		mentions = []session.CheckedMention{}

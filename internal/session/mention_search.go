@@ -54,6 +54,9 @@ type MentionSearch struct {
 	// index (0: mentionIndexFirstWait). The console waits little and redraws
 	// when the build lands; an HTTP client has nothing to redraw with.
 	Wait time.Duration
+	// Lang is the language of the surface asking: "@foxxycode:" pages and
+	// sections are named in it. Empty reads the language of the query.
+	Lang string
 }
 
 // MentionCandidate is one row a picker offers.
@@ -119,7 +122,7 @@ func (m *Manager) searchMentions(ctx context.Context, req MentionSearch) Mention
 
 	if scheme, rest, ok := strings.Cut(q, ":"); ok {
 		if sc, known := mention.ParseScheme(scheme); known {
-			return m.searchScheme(ctx, st, cwd, sc, rest, limit)
+			return m.searchScheme(ctx, st, cwd, sc, rest, limit, req.Lang)
 		}
 	}
 	if browsesDirectory(q) {
@@ -430,9 +433,9 @@ func (m *Manager) sessionsMentionable(st *State) bool {
 }
 
 // searchScheme lists one kind: "@session:", "@rule:", "@agent:", "@foxxycode:".
-func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc mention.Scheme, q string, limit int) MentionSearchResult {
+func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc mention.Scheme, q string, limit int, lang string) MentionSearchResult {
 	if sc == mention.SchemeFoxxyCode {
-		return docCandidates(q, limit)
+		return docCandidates(q, limit, lang)
 	}
 	var items []MentionCandidate
 	switch sc {
@@ -480,12 +483,44 @@ func (m *Manager) searchScheme(_ context.Context, st *State, cwd string, sc ment
 // docCandidates completes "@foxxycode:": the pages of the built-in documentation
 // in map order for an empty query; the pages whose slug or title the query
 // matches, then the sections its words find; the sections of one page once
-// the query names it and a "#".
-func docCandidates(q string, limit int) MentionSearchResult {
-	lib, err := docs.Default()
+// the query names it and a "#". Titles and headings are in the language of the
+// surface when the documentation is written in it, else in the language of the
+// query; what is inserted is the address every language shares.
+func docCandidates(q string, limit int, lang string) MentionSearchResult {
+	// The surface's locale names the language when the documentation is
+	// written in it; any other locale leaves the choice to the query's words,
+	// the way turnDocumentationLang and CheckMentions resolve a mention.
+	if known, ok := docs.KnownLang(lang); ok {
+		lang = known
+	} else {
+		lang = docs.LangOfText(q)
+	}
+	lib, err := docs.For(lang)
 	if err != nil {
 		return MentionSearchResult{Items: []MentionCandidate{}}
 	}
+	res := docLibraryCandidates(lib, q, limit)
+	// The pages of lang do not answer a query written in another language: the
+	// search then looks where the words are, the way executeDocsSearch falls
+	// back, so the picker offers the page the draft would attach when sent.
+	// The fallback runs whenever the query's words name the other library -
+	// an English query on a Russian surface just as a Russian one on an
+	// English surface.
+	if len(res.Items) == 0 {
+		if other := docs.LangOfText(q); other != lang {
+			if lib, err := docs.For(other); err == nil {
+				if found := docLibraryCandidates(lib, q, limit); len(found.Items) > 0 {
+					return found
+				}
+			}
+		}
+	}
+	return res
+}
+
+// docLibraryCandidates completes "@foxxycode:" in one library of the built-in
+// documentation.
+func docLibraryCandidates(lib *docs.Library, q string, limit int) MentionSearchResult {
 	pageRow := func(p *docs.Page) MentionCandidate {
 		return MentionCandidate{Kind: mention.KindDoc, Insert: "@foxxycode:" + p.Slug, Label: p.Slug, Detail: p.Title}
 	}

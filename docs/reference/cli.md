@@ -36,7 +36,7 @@ Usage:
   foxxycode desktop [flags] (Windows desktop app with embedded UI)
   foxxycode gateway [flags] (messenger gateway: Telegram etc.)
   foxxycode sessions list [flags]
-  foxxycode sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  foxxycode sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   foxxycode skills list
   foxxycode skills enable <name>
   foxxycode skills disable <name>
@@ -67,9 +67,10 @@ Usage:
   foxxycode mcp list [--cwd DIR]
   foxxycode mcp trust <name> [--cwd DIR] (approve a project-local MCP server)
   foxxycode mcp untrust <name> [--cwd DIR]
-  foxxycode docs [list] | search <words> [--limit N] | show <page>[#section] (the
+  foxxycode docs [list] [--lang en|ru] | search <words> [--limit N] [--lang en|ru] | show <page>[#section] [--lang en|ru] (the
         documentation built into this binary; F1 in the console, Docs in the
-        web UI)
+        web UI; without --lang it speaks the terminal's language: FOXXYCODE_LANG,
+        then LC_ALL, LC_MESSAGES, LANG)
   foxxycode update [flags]
 ```
 
@@ -343,9 +344,9 @@ Usage of sessions list:
 ### foxxycode sessions export
 
 ```text
-usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-        export format: md, html, json, jsonl (default: from the --out extension, else md)
+        export format: md, html, json, jsonl, pdf, docx (default: from a file --out extension; md when --out is omitted or names a directory)
   -no-thinking
         leave out the model's reasoning
   -no-tools

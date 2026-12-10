@@ -30,6 +30,7 @@ func (s *Server) registerQueueRoutes() {
 // queueBody is what a client posts to add a follow-up.
 type queueBody struct {
 	Text        string             `json:"text"`
+	Lang        string             `json:"lang,omitempty"`
 	Mode        session.QueueMode  `json:"mode,omitempty"`
 	InlineFiles []acp.ImagePartRef `json:"inline_files,omitempty"`
 }
@@ -156,7 +157,7 @@ func (s *Server) foxxycodeQueuePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	msg, queued, notice, err := s.mgr.EnqueueFollowUpWithMode(r.Context(), id, body.Text, "web", body.Mode, files)
+	msg, queued, notice, err := s.mgr.EnqueueFollowUpWithLocale(r.Context(), id, body.Text, "web", body.Mode, files, body.Lang)
 	switch {
 	case errors.Is(err, session.ErrTurnScopedFollowUp):
 		s.queueError(w, http.StatusConflict, "turn_scoped_follow_up", err)

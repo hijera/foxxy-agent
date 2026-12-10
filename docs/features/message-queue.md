@@ -5,19 +5,19 @@ The moment an operator knows most about what the agent should do next is while i
 - **Steer** enters the running turn at its next ReAct step, between the tool calls the model just made and the request that follows them. The correction lands while the work is still happening.
 - **After turn** waits for the answer and then starts a prompt of its own. Several deferred messages run one at a time, in the order they were queued.
 
-The first time you send during a turn, the browser or the console asks which mode the configured send key (`ui.send_mode`) should use, and saves the answer as `agent.queue_mode` in `config.yaml`; you can change it later in **Settings → Agent**. While a turn runs, the configured send key uses that mode and **Tab** the other one; the browser's send button uses the Enter mode. Until the agent reads a message it is still yours: its mode can be switched, and taking it back returns the text and its images to the draft.
+The first time you send during a turn, the browser or the console asks which mode the primary queue action should use, and saves the answer as `agent.queue_mode` in `config.yaml`; you can change it later in **Settings → ReAct loop**. In the console **Enter** uses that saved mode and **Tab** the other one. In the browser the key configured by `ui.send_mode` uses the saved mode and **Tab** the other one, while the send button always uses `agent.queue_mode`, including when `ui.send_mode: off` leaves no keyboard send binding. Until the agent reads a message it is still yours: its mode can be switched, and taking it back returns the text and its images to the draft.
 
 ![First-use queue mode chooser in the browser](../assets/message-queue/message-queue-choice-dark-1280.png)
 
-*The first message written during a turn asks which mode Enter should use.*
+*The first message written during a turn asks which mode the configured send key should use.*
 
 ![Queue mode chooser on a narrow screen](../assets/message-queue/message-queue-choice-dark-390.png)
 
 *The choice wraps within a narrow composer.*
 
-![The queue mode in Settings, on the Agent tab](../assets/message-queue/message-queue-settings-dark-1280.png)
+![The queue mode in Settings, on the ReAct loop tab](../assets/message-queue/message-queue-settings-dark-1280.png)
 
-*The answer is saved as `agent.queue_mode` and can be changed on the Agent tab of Settings.*
+*The answer is saved as `agent.queue_mode` and can be changed on the ReAct loop tab of Settings.*
 
 ## What the agent sees
 
@@ -83,7 +83,7 @@ A **child (subagent) session** takes nothing. Its only turn is the task its pare
 
 *Modes and image counts remain visible at 390 px.*
 
-The composer stays live while the agent works. With a draft in the field, the round control at its right queues it in the Enter mode instead of stopping the turn; with the field empty it is still **Stop**, which is how a turn is cancelled. Queued messages stack above the composer in the order the agent will read them. A click on a message's mode switches it; the cross in its corner takes it back and puts its text and images into the draft, ahead of anything typed since, so taking a message back is how it gets edited. A message the agent read before the cross was pressed is already in the conversation, and nothing returns.
+The composer stays live while the agent works. With a draft in the field, the round control at its right queues it in the saved `agent.queue_mode` instead of stopping the turn; with the field empty it is still **Stop**, which is how a turn is cancelled. Queued messages stack above the composer in the order the agent will read them. A click on a message's mode switches it; the cross in its corner takes it back and puts its text and images into the draft, ahead of anything typed since, so taking a message back is how it gets edited. A message the agent read before the cross was pressed is already in the conversation, and nothing returns.
 
 The browser checks the selected session's activity and queue when opening it and reconnecting, but skips both reads while its own prompt request awaits admission. Stop and queueing remain available for a running turn even when that tab has lost its stream reader or the session is outside the current History page. Stop sends the cancellation request and closes the tab's own reader right away, so the request never waits for the connection that reader holds when other tabs have taken the rest a browser allows to one host; a failed request shows an error, the tab rejoins the running turn, and the controls stay available for another attempt. The server may still need time to release the turn after acknowledging Stop; an old turn-end event overlapping the next pending or admitted prompt requires a fresh activity read before the browser declares idle.
 

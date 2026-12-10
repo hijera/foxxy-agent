@@ -13,6 +13,7 @@ func TestPendingPermissionRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	params := acp.PermissionRequestParams{
 		SessionID: "sess_test",
+		TurnLang:  "ru",
 		ToolCall: acp.PermissionToolCall{
 			ToolCallID: "call_1",
 			Title:      "Run: run_command",
@@ -38,6 +39,9 @@ func TestPendingPermissionRoundTrip(t *testing.T) {
 	}
 	if got.ToolName != "run_command" {
 		t.Fatalf("toolName %q", got.ToolName)
+	}
+	if got.TurnLang != "ru" {
+		t.Fatalf("turnLang %q, want ru", got.TurnLang)
 	}
 	if err := session.ClearPendingPermission(dir); err != nil {
 		t.Fatal(err)
