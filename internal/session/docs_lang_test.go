@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +10,38 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/mention"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
+
+func TestDeferredPromptUsesItsOwnDocumentationLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		if len(languages) == 1 {
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID, "explain this", "web", session.QueueModeAfterTurn, nil, "ru-RU"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
+}
 
 // A "@foxxycode:" mention attaches the page in the language of the surface that
 // started the turn, else in the language the person wrote the prompt in; the
@@ -73,6 +106,138 @@ func TestSearchMentionsDocumentationInRussian(t *testing.T) {
 	}
 	if got := search("foxxycode:", ""); len(got) == 0 || got[0].Detail != "Quickstart" {
 		t.Fatalf("no language is English: %+v", got)
+	}
+	// A surface locale the documentation is not written in is no clamp to
+	// English, and neither is a named one when the query is Russian: the
+	// picker searches the language the words are written in, the page the
+	// draft would attach when it is sent.
+	for _, lang := range []string{"uk", "en"} {
+		if got := search("foxxycode:упоминания", lang); len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions" {
+			t.Fatalf("a Cyrillic query on a %q surface finds the Russian page: %+v", lang, got)
+		}
+	}
+}
+
+// The fallback to the other library runs whenever the query's words are
+// written in the other language: an English query on a Russian surface finds
+// the English page the draft would attach when it is sent.
+func TestSearchMentionsFallsBackToTheQueryLanguage(t *testing.T) {
+	root := t.TempDir()
+	m, sid := mentionTestManager(t, root)
+	search := func(q, lang string) []session.MentionCandidate {
+		t.Helper()
+		res, _ := m.SearchMentions(context.Background(), session.MentionSearch{SessionID: sid, Query: q, Lang: lang})
+		return res.Items
+	}
+	got := search("foxxycode:behind", "ru")
+	if len(got) == 0 || got[0].Insert != "@foxxycode:operate/proxy" {
+		t.Fatalf("an English query on a Russian surface finds the English page: %+v", got)
+	}
+}
+
+// A steer batch queued while a deferred prompt runs answers the turn it was
+// written for and keeps that turn's language: the deferred prompt's language
+// is its own and lasts its run only.
+func TestSteerAfterADeferredPromptKeepsTheTurnLanguage(t *testing.T) {
+	var manager *session.Manager
+	var languages []string
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		languages = append(languages, st.GetTurnLang())
+		switch len(languages) {
+		case 1:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "объясни это", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			if _, _, err := manager.EnqueueTurnMessageWithMode(st.ID, "one more thing", session.QueueModeSteer, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"en", "ru", "en"}; !slices.Equal(languages, want) {
+		t.Fatalf("languages %v, want %v", languages, want)
+	}
+}
+
+// A queued follow-up resolves its mentions under the language the message
+// itself carries, whatever the answering run's language is: the same steer
+// message attaches the same documentation whether the turn boundary or the
+// mid-run read picks it up.
+func TestQueuedFollowUpResolvesMentionsInTheMessageLanguage(t *testing.T) {
+	var manager *session.Manager
+	var attached []string
+	runs := 0
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		runs++
+		if runs == 1 {
+			// A steer message written on a Russian surface, queued against an
+			// English turn: its text is English on purpose, so only its lang
+			// can ask for the Russian section.
+			if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID,
+				"explain @foxxycode:features/mentions#what-the-model-receives",
+				"web", session.QueueModeSteer, nil, "ru"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, b := range prompt {
+			if b.Resource != nil && b.Resource.Mention != nil && b.Resource.Mention.Kind == mention.KindDoc {
+				attached = append(attached, b.Resource.Mention.Name)
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start the work"}}
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: parent.ID, Prompt: prompt,
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Упоминания > Что получает модель"}; !slices.Equal(attached, want) {
+		t.Fatalf("attached %v, want the Russian section %v", attached, want)
+	}
+}
+
+func TestQueuedBatchDeduplicatesAttachmentsByLanguage(t *testing.T) {
+	var manager *session.Manager
+	runs := 0
+	docAttachments := 0
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		runs++
+		if runs == 1 {
+			for i := 0; i < 2; i++ {
+				if _, _, _, err := manager.EnqueueFollowUpWithLocale(ctx, st.ID, "explain @foxxycode:features/mentions#what-the-model-receives", "web", session.QueueModeSteer, nil, "ru"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return string(acp.StopReasonEndTurn), nil
+		}
+		for _, block := range prompt {
+			if block.Resource != nil && block.Resource.Mention != nil && block.Resource.Mention.Kind == mention.KindDoc {
+				docAttachments++
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
+	manager, _, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, manager, root)
+	if _, err := manager.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{SessionID: parent.ID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "start"}}}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 || docAttachments != 1 {
+		t.Fatalf("runs = %d attachments = %d, want 2 and 1", runs, docAttachments)
 	}
 }
 

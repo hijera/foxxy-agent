@@ -9,6 +9,19 @@
 # FoxxyCode for VS Code changes
 
 ## Unreleased — 2026-12-04
+## Unreleased — 2026-12-10
+
+**Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.
+
+**Russian help fixes.** Section links open the correct heading in the Russian documentation, and short Russian queries match words using the written query. The reader loads the selected result in the current language, never opens a superseded result from a previous query, lets you retry a failed load, and refreshes the active outline section immediately.
+
+**The help in Russian, on every surface.** FoxxyCode's built-in documentation now has a Russian translation: the web UI, the console, `/docs` and the agent's tools read it. A link someone sent opens the matching section of the Russian help, `/docs` also accepts exact English titles in the Russian interface, and mention highlighting follows the interface language.
+
+**The documentation reader's header lines up with the page.** The search box and the close button sit the same distance from the edge as the page text; the scrollbar no longer pushes them farther in on its side.
+
+## 0.3.66 — 2026-12-04
+
+**Fenced code blocks stay intact across reasoning channels.** When a model switches between reasoning and answer text inside a code fence, both parts stay code in the web UI and the editor panel — in both directions, including late reasoning that lands above its answer and continues the fence below. The fence survives tool calls, reconnects and a page reload.
 
 **Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. Its collapse button stays visible below the header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
 

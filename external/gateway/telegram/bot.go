@@ -469,6 +469,11 @@ func (b *Bot) processMessage(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 	if text == "" && quoted == "" {
 		return
 	}
+	locale := ""
+	if msg.From != nil {
+		locale = msg.From.LanguageCode
+	}
+	lang := session.DocumentationLangForText(locale, text)
 	if !isSettingsCommand(msg) && !isCommand(msg, "goal") {
 		text = replyquote.Prompt(author, quoted, text)
 	}
@@ -548,13 +553,7 @@ func (b *Bot) processMessage(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 	mirrored, releaseMirror := session.Mirror(b.mirror, st.GetID(), sender)
 	defer releaseMirror()
 
-	// A chat has no status bar: no provider usage refresh at the end. The
-	// sender's Telegram locale is the language the turn's documentation reads
-	// and @foxxycode: mentions speak; a message without a sender names none.
-	lang := ""
-	if msg.From != nil {
-		lang = msg.From.LanguageCode
-	}
+	// A chat has no status bar: no provider usage refresh at the end.
 	result, err := b.runner.HandleSessionPromptWithSender(ctx2, acp.SessionPromptParams{
 		SessionID: st.GetID(),
 		Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},

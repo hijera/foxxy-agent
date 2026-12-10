@@ -20,18 +20,17 @@
 - `svn_info`, `svn_status`, `svn_diff`, `svn_log` и `svn_list`, пока включён `vcs.svn`;
 - `load_skill` и `spawn_agent`, чей дочерний процесс остаётся в режиме plan;
 - `compact_context` для сжатия истории длинного исследования ([Сжатие контекста](compaction.md#модель-может-попросить-сжатие-сама)) и `session_describe` для заголовка и тегов сессии ([Сессии](sessions.md#теги-и-архив));
-- `foxxycode_docs_search` и `foxxycode_docs_read` для документации FoxxyCode ([Встроенная документация](built-in-docs.md));
 - инструменты подключённых MCP-серверов.
 
 Встроенной записи файлов и todo-инструментов нет: когда план готов, реализация происходит в режиме agent.
 
 ### `docs`
 
-Предназначен для написания и поддержки документации. Модель получает `read`, `keep_result`, `glob`, `grep`, `websearch`, `webfetch`, `foxxycode_docs_search`, `foxxycode_docs_read` и `question`, плюс `docs_write` и `docs_edit`, которые создают и редактируют только Markdown-файлы - `README.md`, `AGENTS.md`, `DESIGN.md` и страницы в `docs/` - и никогда исходный код или шаблоны промптов, а также `session_describe` для заголовка и тегов сессии. Нет shell, инструментов MCP или `spawn_agent`. Системный промпт приходит из `docs.md` (`prompts.docs_prompt`).
+Предназначен для написания и поддержки документации. Модель получает `read`, `keep_result`, `glob`, `grep`, `websearch`, `webfetch`, `foxxycode_docs_search`, `foxxycode_docs_read` и `question`, плюс `docs_write` и `docs_edit`, которые создают и редактируют только Markdown-файлы - `README.md`, `AGENTS.md`, `DESIGN.md` и страницы в `docs/` - и никогда исходный код или шаблоны промптов, а также `session_describe` для заголовка и тегов сессии и `switch_model` для модели и уровня рассуждения. Нет shell, инструментов MCP или `spawn_agent`. Системный промпт приходит из `docs.md` (`prompts.docs_prompt`).
 
 ### `ask`
 
-Предназначен для вопросов о кодовой базе, ревью, диагностики и веб-исследования. Модель получает `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read` и `session_describe`, и больше ничего: нет shell, инструментов plan, todo или config, `spawn_agent` или инструментов MCP. Файловая регистрация записывает только заголовок и теги сессии. Тот же список снова обеспечивается при выполнении вызова, что отличает ask от plan (см. [Режим ask при выполнении](#режим-ask-при-выполнении)).
+Предназначен для вопросов о кодовой базе, ревью, диагностики и веб-исследования. Модель получает `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read`, `session_describe` и `switch_model`, и больше ничего: нет shell, инструментов plan, todo или config, `spawn_agent` или инструментов MCP. Файловая регистрация записывает только заголовок и теги сессии. Тот же список снова обеспечивается при выполнении вызова, что отличает ask от plan (см. [Режим ask при выполнении](#режим-ask-при-выполнении)).
 
 ### `debug`
 
@@ -81,4 +80,4 @@ Allowlist зафиксированы в `internal/agent.ToolSetForMode`; реж�
 
 Разовый запуск выбирает режим так же: `foxxycode --mode ask -p "..."` отвечает без изменения рабочей папки. Руководства интерфейсов: [Консоль (TUI)](../surfaces/console.md), [Web UI](../surfaces/web-ui.md), [Протокол ACP](../reference/acp-protocol.md), [HTTP API](../reference/http-api.md), [Telegram-шлюз](../surfaces/gateway.md), [Планировщик](../operate/scheduler.md).
 
-<!-- docsgen:source sha256=36a47f67a2741e23 -->
+<!-- docsgen:source sha256=8474daad8e8de3fb -->

@@ -22,6 +22,10 @@ func (m *Manager) EnqueueTurnMessage(sessionID, text string) (QueuedMessage, []Q
 }
 
 func (m *Manager) EnqueueTurnMessageWithMode(sessionID, text string, mode QueueMode, parts []acp.ImagePartRef) (QueuedMessage, []QueuedMessage, error) {
+	return m.enqueueTurnMessage(sessionID, text, mode, parts, "")
+}
+
+func (m *Manager) enqueueTurnMessage(sessionID, text string, mode QueueMode, parts []acp.ImagePartRef, lang string) (QueuedMessage, []QueuedMessage, error) {
 	st, err := m.queueSession(sessionID)
 	if err != nil {
 		return QueuedMessage{}, nil, err
@@ -33,7 +37,7 @@ func (m *Manager) EnqueueTurnMessageWithMode(sessionID, text string, mode QueueM
 	if ParseGoalCommand(text).Kind != GoalCommandNone {
 		mode = QueueModeAfterTurn
 	}
-	msg, err := st.EnqueueMessageWithMode(text, mode, parts)
+	msg, err := st.enqueueMessage(text, mode, parts, lang)
 	if err != nil {
 		return QueuedMessage{}, st.QueuedMessages(), err
 	}
@@ -52,6 +56,11 @@ func (m *Manager) EnqueueFollowUp(ctx context.Context, sessionID, text, source s
 }
 
 func (m *Manager) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef) (msg QueuedMessage, queued bool, notice string, err error) {
+	return m.EnqueueFollowUpWithLocale(ctx, sessionID, text, source, mode, parts, "")
+}
+
+// EnqueueFollowUpWithLocale carries the sending surface's locale to a deferred prompt.
+func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, queued bool, notice string, err error) {
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, false, "", fmt.Errorf("invalid queue mode %q", mode)
 	}
@@ -60,7 +69,7 @@ func (m *Manager) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 		return QueuedMessage{}, false, "", err
 	}
 	if line.Empty() {
-		msg, _, err = m.EnqueueTurnMessageWithMode(sessionID, text, mode, parts)
+		msg, _, err = m.enqueueTurnMessage(sessionID, text, mode, parts, lang)
 		return msg, err == nil, "", err
 	}
 	st, err := m.queueSession(sessionID)
@@ -89,7 +98,7 @@ func (m *Manager) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 	if taken.Handled && len(parts) == 0 {
 		return QueuedMessage{}, false, taken.Notice, nil
 	}
-	msg, _, err = m.EnqueueTurnMessageWithMode(sessionID, line.Rest, mode, parts)
+	msg, _, err = m.enqueueTurnMessage(sessionID, line.Rest, mode, parts, lang)
 	return msg, err == nil, taken.Notice, err
 }
 

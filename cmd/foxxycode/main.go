@@ -228,7 +228,7 @@ func printUsage(w io.Writer) {
         UI sign-in account into config.yaml; the password is read from the
         terminal, or from stdin when it is a pipe)
   %[1]s sessions list [--cwd DIR] [--origin local|gateway|print] [--sessions-dir DIR]
-  %[1]s sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  %[1]s sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   %[1]s skills list
   %[1]s skills enable <name>
   %[1]s skills disable <name>

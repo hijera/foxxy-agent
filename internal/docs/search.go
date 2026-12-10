@@ -248,6 +248,34 @@ func (idx *index) expand(q string) []expansion {
 	return out
 }
 
+// queryExpansions matches a query stem exactly and also expands the written
+// query it came from, so Snowball shortening cannot hide a three-letter prefix.
+func queryExpansions(idx *index, q string, forms []string) []expansion {
+	written := q
+	for _, form := range forms {
+		if stem(form) == q && utf8.RuneCountInString(form) > utf8.RuneCountInString(written) {
+			written = form
+		}
+	}
+	out := idx.expand(q)
+	if written != q {
+		out = append(out, idx.expand(written)...)
+	}
+	seen := map[string]int{}
+	merged := make([]expansion, 0, len(out))
+	for _, e := range out {
+		if at, ok := seen[e.term]; ok {
+			if e.weight > merged[at].weight {
+				merged[at] = e
+			}
+			continue
+		}
+		seen[e.term] = len(merged)
+		merged = append(merged, e)
+	}
+	return merged
+}
+
 // idf is the inverse document frequency of a query term over the sections
 // that hold it or a word it expands to.
 func (idx *index) idf(df int) float64 {
@@ -291,13 +319,14 @@ func (l *Library) Search(query string, limit int) []Hit {
 	}
 	scores := map[int]*acc{}
 	hitTerms := map[string]bool{}
+	forms := indexTokens(query)
 	for _, q := range terms {
 		// A term and the words it begins count as one word: their
 		// frequencies add up (the begun ones discounted) and they share one
 		// document frequency, so a rare word the query merely starts cannot
 		// outrank the common word it spells out.
 		tfs := map[int]*[fieldCount]float64{}
-		for _, e := range idx.expand(q) {
+		for _, e := range queryExpansions(idx, q, forms) {
 			for _, p := range idx.postings[e.term] {
 				tf := tfs[p.unit]
 				if tf == nil {

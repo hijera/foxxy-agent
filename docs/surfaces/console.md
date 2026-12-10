@@ -283,8 +283,8 @@ does not rewrite the memory, and `foxxycode -p` always follows the configuration
 
 *After `/permissions bypass` and `/model stub/foxxycode-mini --once /reasoning high --count=3`: `bypass` in the footer, the turn overrides under the model, nothing in the transcript.*
 
-Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl]
-[path]` writes the transcript into the workspace (`docs/features/session-export.md`);
+Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl|pdf|docx]
+[path] [--no-tools] [--no-thinking]` writes the transcript into the workspace (`docs/features/session-export.md`);
 under `--remote` the file lands on the server.
 
 The `/usage` heading identifies the provider brand and, for a named profile, its row (for example `Codex · codex-work`).
@@ -381,9 +381,12 @@ typing searches the sections, **enter** opens one at its section, **tab** moves
 between sections, **n** and **p** turn the pages, **escape** goes back.
 `/docs [words or page]` opens the same screen where the terminal keeps F1 for
 itself (GNOME Terminal does), on a search or straight on a page:
-`/docs features/mentions#completion`. The pages are in the terminal's language,
-`FOXXYCODE_LANG` or the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`), and so is the
-documentation the console's turns attach and the agent reads.
+`/docs features/mentions#completion`. The terminal's language - `FOXXYCODE_LANG`
+or the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) - selects the F1 help and
+`foxxycode docs`. The console's turns carry it as their documentation language
+when it is one the documentation is written in, and the same language is what
+the turn attaches and the agent reads; a turn whose terminal names another
+language falls back to the language of the prompt.
 
 ![The console help on F1: the sections a search found](../assets/cli-tui/19-docs-search.png)
 
@@ -480,9 +483,12 @@ offers the same tools; under `--remote` the server owns the reload.
 | up / down | history at the first/last line; cursor movement otherwise |
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/mode/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/mode/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 The question modal spends every row on its option label and prints the
 description of the highlighted option under the list, word-wrapped over the
@@ -537,9 +543,12 @@ The block belongs to the running console only. Reopening the session with
 `!!` command is written to disk.
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/reasoning/permission/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/reasoning/permission/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 A background subagent keeps working after the turn that spawned it has ended,
 and when it needs a permission it asks through the same modal, titled
@@ -579,7 +588,7 @@ continues (errors when none exists; mutually exclusive with `--session-id` and
 until you choose, print runs left out of it too (mutually exclusive with
 `--session-id`; `--model`,
 `--mode`, and `--permission-mode` apply to whichever session the picker
-selects). `--model`, `--mode agent|plan`, and
+selects). `--model`, `--mode agent|plan|docs|ask|debug`, and
 `--permission-mode ask|accept_edits|bypass` apply through the validated
 manager config-option API before the UI starts, in every launch mode
 (interactive, `--continue`, `--resume`, and `--prompt`), and they are written

@@ -214,14 +214,18 @@ func Generate(o Options) (*Result, error) {
 
 	res.Problems = append(res.Problems, CheckNav(o.Root, nav)...)
 	for _, lang := range Translations {
-		for _, p := range CheckTranslation(o.Root, nav, lang, read) {
+		// Every problem that only says a translation is behind its English
+		// page, from the pages and from the translated schema descriptions
+		// alike, is what -stale-translations warn downgrades to a warning.
+		problems := CheckTranslation(o.Root, nav, lang, read)
+		problems = append(problems, CheckConfigDescriptions(o.Root, lang, config.ConfigSchemaJSON())...)
+		for _, p := range problems {
 			if o.StaleTranslationsWarn && IsStaleTranslation(p) {
 				res.Warnings = append(res.Warnings, p)
 				continue
 			}
 			res.Problems = append(res.Problems, p)
 		}
-		res.Problems = append(res.Problems, CheckConfigDescriptions(o.Root, lang, config.ConfigSchemaJSON())...)
 	}
 	res.Problems = append(res.Problems, CheckAssets(assets)...)
 	linkFiles, err := markdownToCheck(o.Root)

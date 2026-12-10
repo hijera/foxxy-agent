@@ -68,7 +68,7 @@ These files belong to the site, not to the documentation: they never go under `d
 
 ## Publishing
 
-`.github/workflows/site.yaml` (**Website**) builds the site and publishes GitHub Pages. The artifact is the whole `docs/` tree as it is on `main`, with the build laid over it by `scripts/assemble.mjs`. Every address `docs/` already had stays valid - most importantly `updatePlugins.xml`, which JetBrains IDEs poll for plugin updates, and `config.schema.json`, which FoxxyCode writes into every config it saves. The assembly fails instead of overwriting a documentation file, so the site may never add a path that `docs/` already has (`index.html`, `compare/`, `changelog/`, `site-assets/`, `screenshots/`). If the site itself fails to build, `docs/` is published alone and the run still fails.
+`.github/workflows/site.yaml` (**Website**) builds the site and publishes GitHub Pages. The artifact is the whole `docs/` tree as it is on `main`, with the build laid over it by `scripts/assemble.mjs`. Every address `docs/` already had stays valid - most importantly `updatePlugins.xml`, which JetBrains IDEs poll for plugin updates, and `config.schema.json`, which FoxxyCode writes into every config it saves. The assembly fails instead of overwriting a documentation file, so the site may never add a path that `docs/` already has (`index.html`, `compare/`, `changelog/`, `site-assets/`, `screenshots/`). If the **Build the website** step fails, `docs/` is published alone and the run still fails.
 
 The workflow runs:
 

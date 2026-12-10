@@ -134,11 +134,52 @@ var (
 // normalizeSource is a page as a translation follows it: LF line ends, the
 // stamp and the bodies of generated blocks removed, trailing blanks trimmed.
 func normalizeSource(text string) string {
-	s := strings.ReplaceAll(text, "\r\n", "\n")
-	s = stampRE.ReplaceAllString(s, "")
-	s = generatedBlockRE.ReplaceAllString(s, "<!-- docsgen:$1 -->")
+	s, _, _ := withoutStamp(text)
+	s = stripGeneratedBlocks(s)
 	s = trailingBlankRE.ReplaceAllString(s, "")
 	return strings.TrimRight(s, "\n")
+}
+
+func stripGeneratedBlocks(text string) string {
+	startRE := regexp.MustCompile(`^[ \t]*<!-- docsgen:([a-z]+):start -->[ \t]*$`)
+	endRE := regexp.MustCompile(`^[ \t]*<!-- docsgen:([a-z]+):end -->[ \t]*$`)
+	lines := strings.Split(text, "\n")
+	var out strings.Builder
+	var f docs.Fence
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if f.Step(line) {
+			out.WriteString(line + "\n")
+			continue
+		}
+		start := startRE.FindStringSubmatch(line)
+		if start == nil {
+			out.WriteString(line + "\n")
+			continue
+		}
+		startAt := i
+		closed := false
+		var blockFence docs.Fence
+		for i++; i < len(lines); i++ {
+			if blockFence.Step(lines[i]) {
+				continue
+			}
+			end := endRE.FindStringSubmatch(lines[i])
+			if end != nil && end[1] == start[1] {
+				closed = true
+				break
+			}
+		}
+		if !closed {
+			for j := startAt; j < len(lines); j++ {
+				out.WriteString(lines[j] + "\n")
+			}
+			i = len(lines) - 1
+			continue
+		}
+		out.WriteString("<!-- docsgen:" + start[1] + " -->\n")
+	}
+	return out.String()
 }
 
 // SourceDigest is the digest of an English page a translation records in its
@@ -152,18 +193,46 @@ func SourceDigest(text string) string {
 // StampLine is the last line of a translated page.
 func StampLine(digest string) string { return "<!-- docsgen:source sha256=" + digest + " -->" }
 
+func endsInsideFence(text string) bool {
+	var f docs.Fence
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		f.Step(line)
+	}
+	return f.Inside()
+}
+
+func withoutStamp(text string) (body, digest string, ok bool) {
+	body = strings.ReplaceAll(text, "\r\n", "\n")
+	if endsInsideFence(body) {
+		return body, "", false
+	}
+	lines := strings.Split(body, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		m := stampRE.FindStringSubmatch(lines[i])
+		if m == nil {
+			return body, "", false
+		}
+		lines = append(lines[:i], lines[i+1:]...)
+		return strings.Join(lines, "\n"), m[1], true
+	}
+	return body, "", false
+}
+
 // ReadStamp returns the digest a translated page records.
 func ReadStamp(text string) (string, bool) {
-	m := stampRE.FindStringSubmatch(strings.ReplaceAll(text, "\r\n", "\n"))
-	if m == nil {
-		return "", false
-	}
-	return m[1], true
+	_, digest, ok := withoutStamp(text)
+	return digest, ok
 }
 
 // SetStamp replaces the stamp of a translated page, or adds it as the last line.
 func SetStamp(text, digest string) string {
-	s := stampRE.ReplaceAllString(strings.ReplaceAll(text, "\r\n", "\n"), "")
+	if endsInsideFence(text) {
+		return text
+	}
+	s, _, _ := withoutStamp(text)
 	return strings.TrimRight(s, "\n") + "\n\n" + StampLine(digest) + "\n"
 }
 
@@ -205,6 +274,32 @@ func sourceCommit(root, source, digest string) string {
 	return ""
 }
 
+func translationPath(root, rel string) (string, error) {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	current := resolvedRoot
+	for _, part := range strings.Split(filepath.Clean(filepath.FromSlash(rel)), string(os.PathSeparator)) {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("%s: invalid translation path", rel)
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s: translation path contains a symlink at %s", rel, current)
+		}
+	}
+	within, err := filepath.Rel(resolvedRoot, current)
+	if err != nil || within == ".." || strings.HasPrefix(within, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("%s: translation path leaves the repository", rel)
+	}
+	return current, nil
+}
+
 // Stamp writes the stamp of each translated page: the digest of its English
 // page as it is now. It refuses a page whose translation (stamp and generated
 // blocks aside) is what HEAD has, since an English change then went
@@ -218,7 +313,11 @@ func Stamp(root string, files []string, unchanged bool) ([]string, error) {
 		if lang == "" {
 			return report, fmt.Errorf("%s is not a page of a translation (docs/<lang>/...)", f)
 		}
-		ru, err := os.ReadFile(filepath.Join(root, rel))
+		ruPath, err := translationPath(root, rel)
+		if err != nil {
+			return report, err
+		}
+		ru, err := os.ReadFile(ruPath)
 		if err != nil {
 			return report, err
 		}
@@ -231,21 +330,48 @@ func Stamp(root string, files []string, unchanged bool) ([]string, error) {
 			report = append(report, rel+": already current")
 			continue
 		}
-		if head, err := gitCmd(root, "show", "HEAD:"+rel); err == nil && normalizeSource(head) == normalizeSource(string(ru)) {
-			if !unchanged {
-				return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
+		read := func(rel string) (string, error) {
+			data, err := os.ReadFile(filepath.Join(root, rel))
+			return string(data), err
+		}
+		exists := func(rel string) bool {
+			_, err := os.Stat(filepath.Join(root, rel))
+			return err == nil
+		}
+		if endsInsideFence(string(ru)) {
+			return report, fmt.Errorf("%s: cannot stamp a page with an unclosed code fence", rel)
+		}
+		head, headErr := gitCmd(root, "show", "HEAD:"+rel)
+		if headErr != nil {
+			tree, err := gitCmd(root, "ls-tree", "-z", "HEAD", "--", rel)
+			if err != nil {
+				return report, fmt.Errorf("%s: cannot inspect HEAD: %w", rel, err)
 			}
-			line := rel + ": stamped unchanged"
-			if old, ok := ReadStamp(string(ru)); ok {
-				if c := sourceCommit(root, source, old); c != "" {
-					line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
+			if strings.TrimSpace(tree) != "" {
+				return report, fmt.Errorf("%s: cannot read the translation from HEAD: %w", rel, headErr)
+			}
+		}
+		if headErr == nil {
+			localizedHead := normalizeSource(localizeLinks(rel, head, read, exists))
+			current := normalizeSource(string(ru))
+			if localizedHead == current || localizedHead == normalizeSource(localizeLinks(rel, string(ru), read, exists)) {
+				if !unchanged {
+					return report, fmt.Errorf("%s: the translation is the same as at HEAD while %s changed; translate the change first, or pass -unchanged when the English change needs no translation", rel, source)
 				}
+				line := rel + ": stamped unchanged"
+				if old, ok := ReadStamp(string(ru)); ok {
+					if c := sourceCommit(root, source, old); c != "" {
+						line += "; the English change it accepts: git diff " + c[:12] + " -- " + source
+					}
+				}
+				report = append(report, line)
+			} else {
+				report = append(report, rel+": stamped")
 			}
-			report = append(report, line)
 		} else {
 			report = append(report, rel+": stamped")
 		}
-		if err := os.WriteFile(filepath.Join(root, rel), []byte(SetStamp(string(ru), digest)), 0o644); err != nil {
+		if err := os.WriteFile(ruPath, []byte(SetStamp(string(ru), digest)), 0o644); err != nil {
 			return report, err
 		}
 	}
@@ -264,12 +390,33 @@ func translatedPages(nav *Nav, lang string) []string {
 	return out
 }
 
-// staleMarker starts the message of a translation whose English page moved;
-// the pre-commit hook reports these as warnings.
+// staleMarker starts the message of a translation whose English page moved.
 const staleMarker = "translates an older "
 
-// IsStaleTranslation reports a problem that only says a translation is behind.
-func IsStaleTranslation(p Problem) bool { return strings.Contains(p.Message, staleMarker) }
+// staleDriftMarkers are the messages of a translated entry that still
+// translates older English text: a title or summary in the map, a schema
+// description. Together with staleMarker they are what -stale-translations
+// warn downgrades; an entry that is missing is missing, not behind, and stays
+// an error.
+var staleDriftMarkers = []string{
+	"the English title or summary changed",
+	"the English description changed",
+}
+
+// IsStaleTranslation reports a problem that only says a translation is behind
+// its English page: the page's stamp is old, or a translated title, summary or
+// schema description still translates the old English text.
+func IsStaleTranslation(p Problem) bool {
+	if strings.Contains(p.Message, staleMarker) {
+		return true
+	}
+	for _, marker := range staleDriftMarkers {
+		if strings.Contains(p.Message, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // CheckTranslation checks the translation of the documentation into lang
 // against the English tree: every page and the hub translated, nothing else
@@ -332,35 +479,70 @@ func CheckTranslation(root string, nav *Nav, lang string, read func(rel string) 
 		startsWith := func(s, h1 string) bool {
 			return strings.HasPrefix(strings.ReplaceAll(s, "\r\n", "\n"), "# "+h1+"\n")
 		}
+		var structural []headingDefect
 		if t, ok := titles[rel]; ok && startsWith(en, t.en) && !startsWith(text, t.tr) {
-			problems = append(problems, Problem{rel, fmt.Sprintf("must start with \"# %s\", its title in %s", t.tr, TranslatedNavFile(lang))})
+			structural = append(structural, headingDefect{problem: Problem{rel, fmt.Sprintf("must start with \"# %s\", its title in %s", t.tr, TranslatedNavFile(lang))}, kind: headingTitleDefect})
 		} else if !strings.HasPrefix(text, "# ") {
-			problems = append(problems, Problem{rel, "must start with an H1 title"})
+			structural = append(structural, headingDefect{problem: Problem{rel, "must start with an H1 title"}, kind: headingTitleDefect})
 		}
-		problems = append(problems, checkHeadings(rel, source, text, en)...)
+		structural = append(structural, checkHeadingDefects(rel, source, text, en)...)
 		if source == ChangelogFile {
+			problems = append(problems, headingProblems(structural)...)
 			continue // generated from the English changelog, release notes as published
 		}
+		stale := false
+		previousSource := ""
 		if stamp, ok := ReadStamp(text); !ok {
-			problems = append(problems, Problem{rel, "no stamp: translate " + source + ", then stamp the page with make docs-stamp"})
+			if endsInsideFence(text) {
+				problems = append(problems, Problem{rel, "ends inside an unclosed code fence"})
+			} else {
+				problems = append(problems, Problem{rel, "no stamp: translate " + source + ", then stamp the page with make docs-stamp"})
+			}
 		} else if digest := SourceDigest(en); stamp != digest {
+			stale = true
 			hint := " (the version it follows is not in the local history)"
 			if c := sourceCommit(root, source, stamp); c != "" {
 				hint = " (what changed since: git diff " + c[:12] + " -- " + source + ")"
+				previousSource, _ = gitCmd(root, "show", c+":"+source)
 			}
 			problems = append(problems, Problem{rel, staleMarker + source + ": translate what changed in it" + hint})
+		}
+		for _, defect := range structural {
+			fatal := !defect.canFollowSource()
+			if stale && !fatal {
+				if previousSource == "" {
+					fatal = defect.kind != headingCountDefect
+				} else {
+					for _, old := range checkHeadingDefects(rel, source, text, previousSource) {
+						if old.same(defect) {
+							fatal = true
+							break
+						}
+					}
+				}
+			}
+			p := defect.problem
+			if stale && !fatal {
+				p.Message = staleMarker + source + ": " + p.Message
+			}
+			problems = append(problems, p)
 		}
 		problems = append(problems, lintTranslation(rel, lang, text)...)
 	}
 
 	// Nothing but translations and the translation's own files.
+	ignored := gitIgnored(root, dir)
 	_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
+		if ignored.has(rel) {
+			return nil
+		}
 		switch {
+		case siteOnlyFiles[rel]:
 		case translationMeta(lang)[rel]:
 		case strings.HasSuffix(rel, ".md"):
 			if _, ok := expected[rel]; !ok {
@@ -421,26 +603,113 @@ func checkTranslatedNav(nav *Nav, tr *TranslatedNav, lang string) []Problem {
 // checkHeadings holds a translation to the outline of its source: the same
 // sequence of heading levels, and no heading whose own anchor is the shared
 // anchor of another one.
+type headingDefectKind uint8
+
+const (
+	headingTitleDefect headingDefectKind = iota
+	headingCountDefect
+	headingLevelDefect
+	headingDuplicateTitleDefect
+	headingConfigKeyDefect
+	headingAnchorDefect
+)
+
+type headingDefect struct {
+	problem Problem
+	kind    headingDefectKind
+	heading int
+	other   int
+	key     string
+}
+
+func (d headingDefect) canFollowSource() bool {
+	switch d.kind {
+	case headingCountDefect, headingLevelDefect, headingDuplicateTitleDefect:
+		return true
+	default:
+		return false
+	}
+}
+
+func (d headingDefect) same(other headingDefect) bool {
+	return d.kind == other.kind && d.heading == other.heading && d.other == other.other && d.key == other.key
+}
+
+func headingProblems(defects []headingDefect) []Problem {
+	out := make([]Problem, 0, len(defects))
+	for _, d := range defects {
+		out = append(out, d.problem)
+	}
+	return out
+}
+
 func checkHeadings(rel, source, text, en string) []Problem {
+	return headingProblems(checkHeadingDefects(rel, source, text, en))
+}
+
+func checkHeadingDefects(rel, source, text, en string) []headingDefect {
 	local, shared := docs.ParseHeadings(text), docs.ParseHeadings(en)
 	if len(local) != len(shared) {
-		return []Problem{{rel, fmt.Sprintf("%d headings here, %d in %s: a translation keeps every heading of its source", len(local), len(shared), source)}}
+		return []headingDefect{{
+			problem: Problem{rel, fmt.Sprintf("%d headings here, %d in %s: a translation keeps every heading of its source", len(local), len(shared), source)},
+			kind:    headingCountDefect,
+		}}
 	}
-	var problems []Problem
+	var problems []headingDefect
 	sharedAt := map[string]int{}
+	localTitles := map[string]int{}
 	for i, h := range shared {
 		sharedAt[h.Anchor] = i
 	}
 	for i := range local {
 		if local[i].Level != shared[i].Level {
-			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q) is level %d, level %d in %s", i+1, local[i].Text, local[i].Level, shared[i].Level, source)})
+			problems = append(problems, headingDefect{
+				problem: Problem{rel, fmt.Sprintf("heading %d (%q) is level %d, level %d in %s", i+1, local[i].Text, local[i].Level, shared[i].Level, source)},
+				kind:    headingLevelDefect,
+				heading: i,
+			})
 			break
 		}
+		title := strings.ToLower(local[i].Text)
+		if j, ok := localTitles[title]; ok && !strings.EqualFold(shared[i].Text, shared[j].Text) {
+			problems = append(problems, headingDefect{
+				problem: Problem{rel, fmt.Sprintf("headings %d and %d both say %q but translate different headings in %s", j+1, i+1, local[i].Text, source)},
+				kind:    headingDuplicateTitleDefect,
+				heading: i,
+				other:   j,
+			})
+		} else if !ok {
+			localTitles[title] = i
+		}
+		if source == ConfigRefFile && configHeadingKey(shared[i].Text) != "" &&
+			configHeadingKey(local[i].Text) != configHeadingKey(shared[i].Text) {
+			problems = append(problems, headingDefect{
+				problem: Problem{rel, fmt.Sprintf("heading %d (%q) must keep the configuration key %q from %s", i+1, local[i].Text, shared[i].Text, source)},
+				kind:    headingConfigKeyDefect,
+				heading: i,
+				key:     configHeadingKey(shared[i].Text),
+			})
+		}
 		if j, ok := sharedAt[local[i].Local]; ok && j != i {
-			problems = append(problems, Problem{rel, fmt.Sprintf("heading %d (%q): its own anchor #%s is the shared anchor of heading %d of %s, so it could not be named", i+1, local[i].Text, local[i].Local, j+1, source)})
+			problems = append(problems, headingDefect{
+				problem: Problem{rel, fmt.Sprintf("heading %d (%q): its own anchor #%s is the shared anchor of heading %d of %s, so it could not be named", i+1, local[i].Text, local[i].Local, j+1, source)},
+				kind:    headingAnchorDefect,
+				heading: i,
+				other:   j,
+				key:     local[i].Local,
+			})
 		}
 	}
 	return problems
+}
+
+var configHeadingKeyRE = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+
+func configHeadingKey(text string) string {
+	if configHeadingKeyRE.MatchString(text) {
+		return text
+	}
+	return ""
 }
 
 var (
@@ -482,14 +751,9 @@ func lintTranslation(rel, lang, text string) []Problem {
 	text = generatedBlockRE.ReplaceAllStringFunc(text, func(block string) string {
 		return strings.Repeat("\n", strings.Count(block, "\n"))
 	})
-	fence := false
+	var f docs.Fence
 	for i, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fence = !fence
-			continue
-		}
-		if fence {
+		if f.Step(line) {
 			continue
 		}
 		if hrRE.MatchString(line) {
@@ -614,7 +878,7 @@ func schemaDescriptions(schemaJSON []byte) (descriptionSet, error) {
 // changelogHeaders are the title and introduction of a translated changelog;
 // the release notes under them are copied as published.
 var changelogHeaders = map[string]string{
-	docs.Russian: "# История изменений\n\nЗаметки к каждой опубликованной версии, собранные из [GitHub Releases](%s) репозитория командой `make docs-changelog`. `foxxycode update` печатает заметки версий, через которые перескакивает обновление, так что ответ на вопрос \"что изменилось\" после обновления виден и на экране. Тексты релизов приводятся так, как они опубликованы, на английском.\n",
+	docs.Russian: "# История изменений\n\nЗаметки к версиям FoxxyCode публикуются в [GitHub Releases](%s). При обновлении `foxxycode update` показывает заметки к версиям, которые вошли в обновление.\n",
 }
 
 var releasesURLRE = regexp.MustCompile(`https://github\.com/[^/\s)]+/[^/\s)]+/releases`)

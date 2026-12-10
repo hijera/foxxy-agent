@@ -418,7 +418,7 @@ When an operator action supersedes the check of an interrupted goal turn, FoxxyC
 - a `resource` without `text` is read from disk, anywhere the client names it: a file, a line range of it, or a folder's listing. A missing file or lines past the end fail the prompt, since the client asked for them explicitly;
 - a `resource_link` (the block every ACP agent must accept) to a local file or folder is read like a mention of it; a link FoxxyCode cannot open itself - an editor-internal URI, a web address - reaches the model as a line naming it.
 
-`@` mentions typed into a `text` block are resolved the way every surface resolves them - files anywhere on disk, folders, line ranges, `@session:<id>`, `@rule:<name>`, `@agent:<name>`, `@foxxycode:<page>#<section>`, web pages - into attachments of the same user message ([Mentions](../features/mentions.md)). A mention never fails the prompt: one that names nothing stays prose.
+`@` mentions typed into a `text` block are resolved the way every surface resolves them - files anywhere on disk, folders, line ranges, `@session:<id>`, `@rule:<name>`, `@agent:<name>`, `@foxxycode:<page>#<section>`, web pages - into attachments of the same user message ([Mentions](../features/mentions.md)). A mention never fails the prompt: one that names nothing stays prose. An ACP client names no language, so the documentation language of the turn is the script of the prompt.
 
 ### Subagent runs and child sessions (FoxxyCode-specific)
 

@@ -143,10 +143,10 @@ export function parseAppHash(): ParsedAppHash {
     return { branch: "swarm", historyOpen };
   }
   if (h === "docs" || h.startsWith("docs/")) {
-    const rest = h.slice("docs".length).replace(/^\//, "");
+    const rest = decodeLoosely(h.slice("docs".length).replace(/^\//, ""));
     const cut = rest.indexOf("#");
-    const slug = decodeLoosely(cut < 0 ? rest : rest.slice(0, cut)).trim();
-    const anchor = cut < 0 ? "" : decodeLoosely(rest.slice(cut + 1)).trim();
+    const slug = (cut < 0 ? rest : rest.slice(0, cut)).trim();
+    const anchor = cut < 0 ? "" : rest.slice(cut + 1).trim();
     return {
       branch: "docs",
       slug: slug || null,
@@ -595,7 +595,7 @@ export function docsHrefFromFoxxyCodeLink(href: string): string | null {
   if (!href.startsWith("foxxycode:")) {
     return null;
   }
-  const ref = href.slice("foxxycode:".length);
+  const ref = decodeLoosely(href.slice("foxxycode:".length));
   const cut = ref.indexOf("#");
   return appNavHrefDocs(
     cut < 0 ? ref : ref.slice(0, cut),

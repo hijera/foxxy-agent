@@ -320,6 +320,13 @@ func TestResumeAfterPermissionRejectContinuesWithoutExecutingTool(t *testing.T) 
 		},
 	}
 	st.Messages[1].ToolCalls = append(st.Messages[1].ToolCalls, llm.ToolCall{ID: "call_sibling", Name: "run_command", InputJSON: `{"command":"printf SIBLING_MUST_NOT_RUN"}`})
+	if err := session.WritePendingPermission(sessionDir, acp.PermissionRequestParams{
+		SessionID: st.ID,
+		ToolCall:  acp.PermissionToolCall{ToolCallID: "call_blocked"},
+		TurnLang:  "ru",
+	}, "run_command", ""); err != nil {
+		t.Fatal(err)
+	}
 	provider := &resumePermissionProvider{t: t}
 	ag := NewAgent(&config.Config{
 		Providers: []config.ProviderConfig{{Name: "fake", Type: "openai", APIKey: "test"}},
@@ -327,6 +334,9 @@ func TestResumeAfterPermissionRejectContinuesWithoutExecutingTool(t *testing.T) 
 		Agent:     config.Agent{Model: "fake/model"},
 	}, st, resumePermissionSender{}, nil)
 	ag.providerFactory = func(llm.ProviderInput) (llm.Provider, error) {
+		if lang := st.GetTurnLang(); lang != "ru" {
+			t.Fatalf("resumed turn language %q, want ru", lang)
+		}
 		return provider, nil
 	}
 
@@ -339,6 +349,9 @@ func TestResumeAfterPermissionRejectContinuesWithoutExecutingTool(t *testing.T) 
 	}
 	if stop != string(acp.StopReasonEndTurn) {
 		t.Fatalf("stop reason %q", stop)
+	}
+	if lang := st.GetTurnLang(); lang != "" {
+		t.Fatalf("resumed language leaked outside the turn: %q", lang)
 	}
 	var toolMsg *llm.Message
 	for i := range st.GetMessages() {

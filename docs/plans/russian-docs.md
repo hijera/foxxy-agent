@@ -2,8 +2,10 @@
 
 Status: v2 after one cross-review round of the plan (foxxycode on neuraldeep/qwen3.8-27b-noreason,
 foxxycode on devin/swe-2, foxxycode on codex/gpt-5.6-sol, cursor agent on auto; all four answered, verdict
-"approve with changes"). Round-1 changes are marked `[rev]`. Implemented on this branch; the
-implementation notes are in section 6. The code was cross-reviewed by the same four reviewers in
+"approve with changes"). Round-1 changes are marked `[rev]`. Implemented on this branch, except
+the site machinery of section 2.7 and the Russian changelog generation of section 2.3, which this
+fork deliberately does not carry (see `upstream-1.2.89-port.md`); the implementation notes are in
+section 6. The code was cross-reviewed by the same four reviewers in
 three parts (engine, surfaces, contract; twelve answers, all "approve with changes"); the changes
 that review brought to the design are marked `[rev2]`.
 Branch: `feat/russian-docs`.
@@ -85,10 +87,11 @@ the checks below own it `[rev]`.
 The pre-commit hook reports a stale stamp as a warning and CI fails on it, so a work-in-progress
 commit of an English page is allowed and the pull request is not `[rev]`.
 
-`make docs` regenerates the Russian hub, the Russian generated blocks (config tables with the
-Russian descriptions and headers, the same CLI help screens) and the Russian changelog, offline from
-the English changelog file: a Russian title and introduction, the release sections copied as they
-are `[rev]`. It never writes a stamp. A stamp is written by
+`make docs` regenerates the Russian hub and the Russian generated blocks (config tables with the
+Russian descriptions and headers, the same CLI help screens). The Russian changelog generation of
+the same design (offline from the English changelog file: a Russian title and introduction, the
+release sections copied as they are) is upstream's, and this fork does not carry it - it keeps no
+English `docs/getting-started/changelog.md` source (`upstream-1.2.89-port.md`) `[rev]`. It never writes a stamp. A stamp is written by
 `go run ./cmd/docsgen -stamp docs/ru/<page>.md ...` (`make docs-stamp PAGES="..."`), only for pages
 named, and it refuses a page whose Russian text (stamp and generated blocks aside) is the same as at
 `HEAD`, unless `-unchanged` says the English change needs no Russian one, in which case it prints
@@ -146,9 +149,15 @@ the console alike `[rev]`.
 - **Precedence** `[rev]`, the same for a `@foxxycode:` mention in a prompt and for both agent tools:
   an explicit `lang` argument of the tool, then the turn language, then the script of the text the
   person wrote (a query, or the prompt without its mentions; Cyrillic means Russian), then English.
-  The tool descriptions say so.
+  The tool descriptions say so. Correction note: a search that names no `lang` and finds nothing in
+  the chosen language retries in the language of the query (`docs/features/built-in-docs.md`,
+  `internal/tools/docs_search.go`), which this bullet does not record.
 
 ### 2.7 The site (`foxxycode-project.github.io`)
+
+Upstream design, not carried by this fork (`upstream-1.2.89-port.md`): the fork publishes through
+its existing `-publish` path at `https://hijera.github.io/foxxy-agent` (`SiteBase`,
+`internal/docs/library.go`). The bullets below stay as the upstream design record.
 
 - `foxxycode.dev/ru/docs/<slug>` opens `docs/ru/<slug>.md` on GitHub, `foxxycode.dev/ru/docs/<slug>.md` its
   raw Markdown, `foxxycode.dev/ru/docs` the Russian hub; the generated `docs-redirect.js` handles both

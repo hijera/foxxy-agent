@@ -127,19 +127,20 @@ func (s *Server) foxxycodeDocsPage(w http.ResponseWriter, r *http.Request) {
 		headings = append(headings, docsHeadingJSON{Level: h.Level, Text: h.Text, Anchor: h.Anchor})
 	}
 	writeDocsJSON(w, map[string]interface{}{
-		"object":   "foxxycode.docs_page",
-		"version":  lib.Version,
-		"lang":     page.Lang,
-		"slug":     page.Slug,
-		"title":    page.Title,
-		"summary":  page.Summary,
-		"group":    map[string]string{"id": page.Group.ID, "title": page.Group.Title},
-		"anchor":   anchor,
-		"markdown": page.Markdown,
-		"headings": headings,
-		"prev":     neighbour(lib.Prev(page)),
-		"next":     neighbour(lib.Next(page)),
-		"url":      page.SiteURL(),
+		"object":       "foxxycode.docs_page",
+		"version":      lib.Version,
+		"lang":         page.Lang,
+		"slug":         page.Slug,
+		"title":        page.Title,
+		"source_title": page.SourceTitle(),
+		"summary":      page.Summary,
+		"group":        map[string]string{"id": page.Group.ID, "title": page.Group.Title},
+		"anchor":       anchor,
+		"markdown":     page.Markdown,
+		"headings":     headings,
+		"prev":         neighbour(lib.Prev(page)),
+		"next":         neighbour(lib.Next(page)),
+		"url":          page.SiteURL(),
 	})
 }
 

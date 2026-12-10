@@ -2,6 +2,7 @@ package tools_test
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestDocsToolsFollowTheLanguage(t *testing.T) {
 	for _, want := range []string{
 		"] Упоминания > Что получает модель\n",
 		"reference: features/mentions#what-the-model-receives,",
-		"public address: https://hijera.github.io/foxxy-agent/ru/features/mentions.md#what-the-model-receives",
+		"public address: https://hijera.github.io/foxxy-agent/ru/features/mentions.md#" + url.PathEscape("что-получает-модель"),
 		"\n## Что получает модель\n",
 	} {
 		if !strings.Contains(ru, want) {
@@ -68,5 +69,18 @@ func TestDocsToolsFollowTheLanguage(t *testing.T) {
 	}
 	if contents := run(apptools.ToolDocsRead, `{"lang":"ru"}`, ""); !strings.Contains(contents, "- features/mentions - Упоминания: ") {
 		t.Fatalf("the Russian contents:\n%.800s", contents)
+	}
+}
+
+func TestDocsContinuationKeepsTheEffectiveLanguage(t *testing.T) {
+	out, err := apptools.NewRegistry().Execute(context.Background(), apptools.ToolDocsRead, `{"page":"reference/config","lang":"ru"}`, &apptools.Env{CWD: "/tmp", SessionID: "sess-docs-lang", Lang: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "continues at line") {
+		t.Fatal("the fixture did not paginate")
+	}
+	if !strings.Contains(out, `lang="ru"`) {
+		t.Fatalf("the continuation lost Russian: %s", out[strings.Index(out, "continues at line"):])
 	}
 }

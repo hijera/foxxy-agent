@@ -107,3 +107,5 @@ worktrees/
 # both sides regenerate the same concatenation of all of them.
 /docs/llms.txt
 /docs/llms-full.txt
+/docs/ru/llms.txt
+/docs/ru/llms-full.txt

@@ -1057,6 +1057,10 @@ func (a *Agent) runReActLoop(
 		// what a provider failure mid-answer keeps (keepInterruptedAnswer),
 		// since the reader may hand back no response once the stream broke.
 		var answerBuf strings.Builder
+		// segments records the reasoning and content runs of this call in the
+		// order the stream produced them, so the assistant message it becomes
+		// can keep an interleaving the two buffers flatten.
+		var segments segmentLedger
 		maybeMarkReasonEnd := func(now time.Time) {
 			if reasonClockStart.IsZero() || !reasonClockEnd.IsZero() {
 				return
@@ -1154,6 +1158,7 @@ func (a *Agent) runReActLoop(
 			sawDelta.Store(true)
 			streamedAny = true
 			reasoningBuf.WriteString(d)
+			segments.add(llm.SegmentKindReasoning, d)
 			a.progress.streamed(d)
 			// The clock measures wall time between the first reasoning delta and the
 			// first answer text. A blocking response replays both back to back once
@@ -1174,6 +1179,7 @@ func (a *Agent) runReActLoop(
 			sawDelta.Store(true)
 			streamedAny = true
 			answerBuf.WriteString(delta)
+			segments.add(llm.SegmentKindContent, delta)
 			if markReasonEnd && strings.TrimSpace(delta) != "" {
 				maybeMarkReasonEnd(now)
 			}
@@ -1462,7 +1468,7 @@ func (a *Agent) runReActLoop(
 		// user Stop. A real cancellation racing the guard wins: the user asked to stop,
 		// so the turn must not be re-prompted.
 		if loopAbort != loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, reasonClockStart, reasonClockEnd, streamRepeatCycles)
+			a.persistLoopAbortedMessage(transport.model, response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd, streamRepeatCycles)
 			if loopNudges >= loopNudgeBudget {
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
@@ -1491,7 +1497,7 @@ func (a *Agent) runReActLoop(
 		// nothing to continue from, so it is handled as a silent call below and the
 		// identical request is replayed.
 		if stalled && loopAbort == loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			if a.persistStalledMessage(response, &reasoningBuf, reasonClockStart, reasonClockEnd) {
+			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd) {
 				// fork(continue-path): the partial answer is kept either way; with
 				// agent.llm_continue off, or its budget at 0, the turn ends here and
 				// says why, which is what upstream 1.1.47 always does.
@@ -1651,7 +1657,7 @@ func (a *Agent) runReActLoop(
 			// and the limit wait's.
 			if hasAnyOutput && !stalled && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
 				a.cfg.Agent.LLMContinueEnabled() && llm.IsTransientProviderError(streamErr) {
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), reasonClockStart, reasonClockEnd)
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd)
 				if stallContinues >= a.continuationBudget() {
 					return string(acp.StopReasonRefused), providerGaveUpError(streamErr, stallContinues)
 				}
@@ -1746,6 +1752,7 @@ func (a *Agent) runReActLoop(
 						Reasoning:           reasonStore,
 						ReasoningSignature:  reasonSig,
 						ReasoningDurationMs: reasoningMs,
+						Segments:            segmentsFromLedger(&segments, reasonStore, response.Content),
 						Model:               transport.model,
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 					}
@@ -1887,6 +1894,7 @@ func (a *Agent) runReActLoop(
 			ReasoningSignature:  reasonSig,
 			ToolCalls:           response.ToolCalls,
 			ReasoningDurationMs: reasoningMs,
+			Segments:            segmentsFromLedger(&segments, reasonStore, response.Content),
 			Model:               transport.model,
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		}
@@ -2246,6 +2254,7 @@ func (a *Agent) persistLoopAbortedMessage(
 	model string,
 	response *llm.Response,
 	reasoningBuf *strings.Builder,
+	segments *segmentLedger,
 	reasonClockStart, reasonClockEnd time.Time,
 	minCycles int,
 ) {
@@ -2300,6 +2309,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		Reasoning:           reasonStore,
 		ReasoningSignature:  reasonSig,
 		ReasoningDurationMs: reasoningMs,
+		Segments:            segmentsFromLedger(segments, reasonStore, content),
 		Model:               model,
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 	}
@@ -2660,6 +2670,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				SessionSwitch: a.subagent == nil && !hookRes.ask,
 			}),
 			SessionPermissionMode: askedUnder,
+			TurnLang:              env.Lang,
 		})
 		timedOut := permCtx.Err() == context.DeadlineExceeded
 		if cancelPerm != nil {

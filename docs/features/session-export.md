@@ -11,7 +11,7 @@ as document attachments.
 ## Usage
 
 ```text
-/export [md|html|json|jsonl] [path] [--no-tools] [--no-thinking]
+/export [md|html|json|jsonl|pdf|docx] [path] [--no-tools] [--no-thinking]
 ```
 
 | Command | Result |
@@ -27,7 +27,7 @@ The reply names the file relative to the workspace and gives its full path. The 
 
 ### Format
 
-The first word after `/export` is the format when it names one: `md` (or `markdown`), `html`, `json`, `jsonl`. Without it the target's extension decides (`.md`, `.markdown`, `.html`, `.htm`, `.json`, `.jsonl`); an empty target or a directory exports markdown. A bare word that is neither a format nor an existing directory is refused, so `/export yaml` reports the supported formats instead of creating a file called `yaml`.
+The first word after `/export` is the format when it names one: `md` (or `markdown`), `html`, `json`, `jsonl`, `pdf`, `docx`. Without it the target's extension decides (`.md`, `.markdown`, `.html`, `.htm`, `.json`, `.jsonl`, `.pdf`, `.docx`); an empty target or a directory exports markdown. A bare word that is neither a format nor an existing directory is refused, so `/export yaml` reports the supported formats instead of creating a file called `yaml`.
 
 ### Path
 
@@ -116,7 +116,7 @@ Empty fields are omitted, with one exception: `tool_calls[].result` is present a
 The same export is available without a running agent, the way `foxxycode plugin` twins `/plugin`:
 
 ```bash
-foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
 ```
 
 - `<session-id>` is a folder id from `foxxycode sessions list`, or a prefix that matches exactly one stored session; an ambiguous prefix lists the candidates.
@@ -137,7 +137,7 @@ foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <pat
 
 ## Code
 
-- `internal/session/transcript_export.go`: the document (`BuildExportDocument`), the renderers (`RenderExport`), target resolution (`ResolveExportRequest`, `ResolveExportTarget`), and the guarded write (`WriteExportFile`, `ExportSession`).
+- `internal/export/document.go`: the document (`BuildExportDocument`), the renderers (`RenderExport`), target resolution (`ResolveExportRequest`, `ResolveExportTarget`), and the guarded write (`WriteExportFile`, `ExportSession`); the individual renderers live in `internal/export/markdown`, `html`, `pdf` and `docx`.
 - `internal/agent/export_command.go`: parsing and the reply; `Agent.Run` dispatches the command before the ReAct loop.
 - `cmd/foxxycode/sessions.go`: the `foxxycode sessions export` subcommand (`PrepareExportOutput` maps `--out` onto an output root, `FileStore.ResolveSessionID` accepts a unique id prefix); spec `features/session_export_cli.feature`, harness `cmd/foxxycode/bdd_sessions_export_test.go`.
 - `features/session_export.feature`: the happy-path specification, driven over `POST /v1/responses` by `external/httpserver/bdd_session_export_test.go` (runs under `-tags http`); escapes, symlinks, unknown formats and options are covered by the unit tests next to the code.

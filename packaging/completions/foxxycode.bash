@@ -65,26 +65,39 @@ _foxxycode() {
             # aside: --lang may stand anywhere, before the verb too. Bash
             # splits --lang=ru into --lang, = and ru, so a value after = is
             # skipped as well.
-            local verb="" npos=0 i
+            local verb="" npos=0 terminated=0 i
             for ((i = 2; i < COMP_CWORD; i++)); do
+                if [ "${terminated}" -eq 1 ]; then
+                    if [ -z "${verb}" ]; then verb="${COMP_WORDS[i]}"; else ((npos++)); fi
+                    continue
+                fi
                 case "${COMP_WORDS[i]}" in
                     --lang|--limit)
                         ((i++))
                         [ "${COMP_WORDS[i]}" = "=" ] && ((i++))
                         ;;
                     --lang=*|--limit=*) ;;
+                    --) terminated=1 ;;
                     *) if [ -z "${verb}" ]; then verb="${COMP_WORDS[i]}"; else ((npos++)); fi ;;
                 esac
             done
-            if [ "${prev}" = "--lang" ] || { [ "${prev}" = "=" ] && [ "${COMP_WORDS[COMP_CWORD-2]}" = "--lang" ]; }; then
+            if [ "${terminated}" -eq 1 ]; then
+                if [ "${verb}" = show ] && [ "${npos}" -eq 0 ]; then
+                    COMPREPLY=($(compgen -W "$(foxxycode docs list --slugs 2>/dev/null)" -- "${cur}"))
+                else
+                    COMPREPLY=()
+                fi
+            elif [ "${prev}" = "--lang" ] || { [ "${prev}" = "=" ] && [ "${COMP_WORDS[COMP_CWORD-2]}" = "--lang" ]; }; then
                 COMPREPLY=($(compgen -W "en ru" -- "${cur}"))
             elif [[ "${cur}" == --lang=* ]]; then
                 COMPREPLY=($(compgen -P "--lang=" -W "en ru" -- "${cur#--lang=}"))
+            elif [ "${prev}" = "--limit" ] || { [ "${prev}" = "=" ] && [ "${COMP_WORDS[COMP_CWORD-2]}" = "--limit" ]; }; then
+                COMPREPLY=()
             elif [ -z "${verb}" ]; then
                 COMPREPLY=($(compgen -W "list search show --lang" -- "${cur}"))
             elif [ "${verb}" = show ] && [ "${npos}" -eq 0 ]; then
                 # The pages the binary carries, from the binary itself.
-                COMPREPLY=($(compgen -W "$(foxxycode docs list --slugs 2>/dev/null)" -- "${cur}"))
+                COMPREPLY=($(compgen -W "--lang $(foxxycode docs list --slugs 2>/dev/null)" -- "${cur}"))
             elif [ "${verb}" = search ]; then
                 COMPREPLY=($(compgen -W "--limit --lang" -- "${cur}"))
             else

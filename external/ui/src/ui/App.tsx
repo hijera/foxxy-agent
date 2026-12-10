@@ -49,7 +49,12 @@ import {
   type TranscriptWindow,
 } from "./chat/transcriptWindow";
 import { sessionMessageFiles } from "./chat/sessionMessageFiles";
-import { isAbortError, remoteHttpErrorMessage, remoteSendErrorMessage, errorDetail } from "./env/remoteErrors";
+import {
+  isAbortError,
+  remoteHttpErrorMessage,
+  remoteSendErrorMessage,
+  errorDetail,
+} from "./env/remoteErrors";
 import { subscribeSharedServerEvents } from "./chat/sharedServerEvents";
 import { readOpening, type OpeningRead } from "./chat/openingRead";
 import {
@@ -372,7 +377,10 @@ import {
   listBackgroundTasks,
   stopBackgroundTask,
 } from "./tasks/api";
-import { awaitingPermissionCount, tasksPollIntervalMs } from "./tasks/taskStatus";
+import {
+  awaitingPermissionCount,
+  tasksPollIntervalMs,
+} from "./tasks/taskStatus";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
 import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
@@ -650,12 +658,14 @@ export function App() {
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const setPendingWorkspace = useCallback(
-    (next: {
-      path?: string;
-      branch?: string;
-      worktree?: boolean;
-      vcs?: "git" | "svn";
-    } | null) => {
+    (
+      next: {
+        path?: string;
+        branch?: string;
+        worktree?: boolean;
+        vcs?: "git" | "svn";
+      } | null,
+    ) => {
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
     },
@@ -1237,36 +1247,33 @@ export function App() {
   }
 
   /** Reads the queue as it stands, for a tab that attaches to a turn already running. */
-  const refreshQueue = useCallback(
-    async (sid: string) => {
-      const key = sid.trim();
-      if (!key) return;
-      // A snapshot read over REST can cross a newer frame on a stream; the fence
-      // taken before the request is what lets the delivery order refuse it.
-      const fence = queueOrderRef.current.capture(key);
-      try {
-        const res = await fetch(
-          `/foxxycode/sessions/${encodeURIComponent(key)}/queue`,
-          { headers: { [HDR]: key } },
-        );
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => null)) as {
-          messages?: QueuedMessage[];
-          version?: number;
-        } | null;
-        const messages = data?.messages;
-        if (
-          Array.isArray(messages) &&
-          queueOrderRef.current.acceptSnapshot(key, data?.version ?? 0, fence)
-        ) {
-          setQueueBySid((prev) => ({ ...prev, [key]: messages }));
-        }
-      } catch {
-        // The next message_queue frame brings the list.
+  const refreshQueue = useCallback(async (sid: string) => {
+    const key = sid.trim();
+    if (!key) return;
+    // A snapshot read over REST can cross a newer frame on a stream; the fence
+    // taken before the request is what lets the delivery order refuse it.
+    const fence = queueOrderRef.current.capture(key);
+    try {
+      const res = await fetch(
+        `/foxxycode/sessions/${encodeURIComponent(key)}/queue`,
+        { headers: { [HDR]: key } },
+      );
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        messages?: QueuedMessage[];
+        version?: number;
+      } | null;
+      const messages = data?.messages;
+      if (
+        Array.isArray(messages) &&
+        queueOrderRef.current.acceptSnapshot(key, data?.version ?? 0, fence)
+      ) {
+        setQueueBySid((prev) => ({ ...prev, [key]: messages }));
       }
-    },
-    [],
-  );
+    } catch {
+      // The next message_queue frame brings the list.
+    }
+  }, []);
 
   async function attachViewedComposer(sid: string) {
     const canAttach = () =>
@@ -1566,7 +1573,10 @@ export function App() {
   const [changesViewerOpen, setChangesViewerOpen] = useState(
     initialRoute.branch === "session" && initialRoute.editsOpen === true,
   );
-  const [editFile, setEditFile] = useState<{ sessionId: string; path: string } | null>(null);
+  const [editFile, setEditFile] = useState<{
+    sessionId: string;
+    path: string;
+  } | null>(null);
   // A card the shell asks the Tasks panel to open from a task-targeted link. Which
   // cards are open otherwise is the panel's own business and is not part of the address.
   //
@@ -1819,14 +1829,16 @@ export function App() {
     pendingPermissionMode || shownConfiguredPermissionMode;
   const [llmModelIds, setLlmModelIds] = useState<string[]>([]);
   const [llmModel, setLlmModel] = useState("");
-  const applyContextUsage = useStableHandler((sid: string, u: ContextUsageUpdate) => {
-    setContextBreakdown((prev) => withContextUsedTokens(prev, u.used));
-    setSessionContextWindows((prev) => ({
-      ...prev,
-      [sid]: { model: llmModel, epoch: configEpoch, size: u.size },
-    }));
-    debouncedRefreshSessionStats(sid);
-  });
+  const applyContextUsage = useStableHandler(
+    (sid: string, u: ContextUsageUpdate) => {
+      setContextBreakdown((prev) => withContextUsedTokens(prev, u.used));
+      setSessionContextWindows((prev) => ({
+        ...prev,
+        [sid]: { model: llmModel, epoch: configEpoch, size: u.size },
+      }));
+      debouncedRefreshSessionStats(sid);
+    },
+  );
   // Provider account usage for the composer's usage section and banner: read
   // over REST at session open, model change and after each viewed turn, pushed
   // by the events stream in between (chat/useProviderUsage.ts).
@@ -1969,7 +1981,15 @@ export function App() {
       });
       applyStreamItemsForSession(key, (prev) => {
         const ridInner = p.requestId;
-        if (prev.some((x) => x.type === "question_prompt" && !x.resolved && x.payload.requestId === ridInner)) return prev;
+        if (
+          prev.some(
+            (x) =>
+              x.type === "question_prompt" &&
+              !x.resolved &&
+              x.payload.requestId === ridInner,
+          )
+        )
+          return prev;
         const withoutStalePending = prev.filter(
           (x) => !(x.type === "question_prompt" && !x.resolved),
         );
@@ -2102,8 +2122,7 @@ export function App() {
           );
           const existing = at >= 0 ? prev[at] : undefined;
           const row: TranscriptItem = {
-            id:
-              existing?.type === "plan_document" ? existing.id : newId("pd"),
+            id: existing?.type === "plan_document" ? existing.id : newId("pd"),
             type: "plan_document",
             slug: s,
             name: String(doc.name ?? ""),
@@ -2513,7 +2532,11 @@ export function App() {
       const picked = pendingWorkspaceRef.current;
       setWorkspaceCtx(
         picked?.branch
-          ? { ...ctx, branch: picked.branch, is_worktree: Boolean(picked.worktree) }
+          ? {
+              ...ctx,
+              branch: picked.branch,
+              is_worktree: Boolean(picked.worktree),
+            }
           : ctx,
       );
     } catch {
@@ -2714,7 +2737,8 @@ export function App() {
         const gen = ++workspaceCtxGenRef.current;
         try {
           const res = await fetch(
-            "/foxxycode/workspace/context?path=" + encodeURIComponent(payload.path),
+            "/foxxycode/workspace/context?path=" +
+              encodeURIComponent(payload.path),
           );
           if (res.ok) {
             const ctx = (await res.json()) as WorkspaceContext;
@@ -2953,7 +2977,9 @@ export function App() {
   // Requests about one project job carry the chat's session, so a job of the
   // chat's workspace opens and is approved before the scheduler scans it.
   useEffect(() => {
-    setSchedulerSessionHeaders(workspaceScope(sessionId, chatWorkspace).headers);
+    setSchedulerSessionHeaders(
+      workspaceScope(sessionId, chatWorkspace).headers,
+    );
   }, [sessionId, chatWorkspace]);
 
   const schedulerJobsSeqRef = useRef(0);
@@ -3080,7 +3106,9 @@ export function App() {
       setTasksOpen(
         (wasOpen) =>
           p.tasksOpen ||
-          ((p.filesOpen === true || p.editsOpen === true || !isStackedShell()) &&
+          ((p.filesOpen === true ||
+            p.editsOpen === true ||
+            !isStackedShell()) &&
             wasOpen),
       );
       if (p.filesOpen) {
@@ -3410,7 +3438,10 @@ export function App() {
     const scope = workspaceScope(sid, chatWorkspace);
     void (async () => {
       const res = await fetchJSON<{ items?: Array<{ name: string }> }>(
-        withWorkspaceQuery("/foxxycode/slash-commands?page=1&page_size=200", scope),
+        withWorkspaceQuery(
+          "/foxxycode/slash-commands?page=1&page_size=200",
+          scope,
+        ),
         { headers: scope.headers },
       );
       if (gen !== knownSkillsGenRef.current) {
@@ -3442,11 +3473,19 @@ export function App() {
     }
     // Keep the fast cadence while a detached subagent awaits permission, even
     // when the server stops counting it as running.
-    const id = window.setInterval(() => {
-      void refreshBackgroundTasks({ silent: true });
-    }, tasksPollIntervalMs(backgroundRunning + backgroundAwaiting));
+    const id = window.setInterval(
+      () => {
+        void refreshBackgroundTasks({ silent: true });
+      },
+      tasksPollIntervalMs(backgroundRunning + backgroundAwaiting),
+    );
     return () => window.clearInterval(id);
-  }, [sessionId, backgroundRunning, backgroundAwaiting, refreshBackgroundTasks]);
+  }, [
+    sessionId,
+    backgroundRunning,
+    backgroundAwaiting,
+    refreshBackgroundTasks,
+  ]);
 
   // Elapsed labels must advance between polls, so the clock ticks on its own
   // while something is actually running.
@@ -3975,7 +4014,8 @@ export function App() {
         const { setStatusLineEnabled, readStatusLineFromConfigDoc } =
           await import("./chat/statusLineConfig");
         setStatusLineEnabled(readStatusLineFromConfigDoc(res.data));
-        const { applyUiEffectsFromConfigDoc } = await import("./theme/uiEffects");
+        const { applyUiEffectsFromConfigDoc } =
+          await import("./theme/uiEffects");
         applyUiEffectsFromConfigDoc(res.data);
         const agent = res.data.agent as { queue_mode?: QueueMode } | undefined;
         const preferred = agent?.queue_mode;
@@ -4448,7 +4488,8 @@ export function App() {
     // new POST or relay took the session over while this read was in flight; the
     // transcript epoch below (fork) asks whether the snapshot may be painted.
     const streamGeneration = streamGenerationBySidRef.current.get(sid);
-    const sameStream = () => streamGenerationBySidRef.current.get(sid) === streamGeneration;
+    const sameStream = () =>
+      streamGenerationBySidRef.current.get(sid) === streamGeneration;
     const requestEpoch =
       opts?.expectedEpoch !== undefined
         ? opts.expectedEpoch
@@ -4535,7 +4576,8 @@ export function App() {
             serverMode,
             currentMode: modeRef.current,
             knownModes: PROFILE_MODES,
-            editSeqAtTurnStart: opts.modeEditSeqAtTurnStart ?? modeEditSeqRef.current,
+            editSeqAtTurnStart:
+              opts.modeEditSeqAtTurnStart ?? modeEditSeqRef.current,
             editSeqNow: modeEditSeqRef.current,
           })
         ) {
@@ -4565,7 +4607,8 @@ export function App() {
       // Every read says whether the last rewind can still be taken back.
       const undoIdx = res.data.rewindUndo?.userMessageIndex;
       const snapshotId = res.data.rewindUndo?.snapshotId;
-      const offered = typeof undoIdx === "number" && undoIdx >= 0 && !!snapshotId;
+      const offered =
+        typeof undoIdx === "number" && undoIdx >= 0 && !!snapshotId;
       setRewindUndo(offered ? { sid, userMsgIdx: undoIdx, snapshotId } : null);
       // A banner put away belongs to that undo only: once it is gone, the
       // next edit of the same prompt announces itself again.
@@ -4648,15 +4691,16 @@ export function App() {
     merged = mergeStoredQuestionPromptsIntoTranscript(merged, sid);
     merged = patchQuestionToolArgsFromPromptRecords(merged, sid);
     merged = pinPlanDocumentsToTurnEnd(merged);
-    const appliedRaw = localAligned && !opts?.freshLoad
-      ? (keepLocalTranscriptIfServerEmpty({
-          serverNext: merged,
-          sid,
-          viewingSid: viewingNow,
-          prevShadow,
-          prevItems: itemsRef.current,
-        }) ?? merged)
-      : merged;
+    const appliedRaw =
+      localAligned && !opts?.freshLoad
+        ? (keepLocalTranscriptIfServerEmpty({
+            serverNext: merged,
+            sid,
+            viewingSid: viewingNow,
+            prevShadow,
+            prevItems: itemsRef.current,
+          }) ?? merged)
+        : merged;
     const withStableIds = preserveTranscriptItemIds(
       appliedRaw,
       localAligned
@@ -4676,25 +4720,25 @@ export function App() {
       (x) => x.type === "permission_prompt" && !x.resolved,
     );
     if (canApplySnapshot()) {
-    setPermissionPendingSids((prev) => {
-      const next = new Set(prev);
-      if (hasPendingPermission) {
-        next.add(sid);
-      } else {
-        next.delete(sid);
-      }
-      return next;
-    });
-    const hasPendingQuestion = hasUnresolvedQuestionPrompt(applied);
-    setQuestionPendingSids((prev) => {
-      const next = new Set(prev);
-      if (hasPendingQuestion) {
-        next.add(sid);
-      } else {
-        next.delete(sid);
-      }
-      return next;
-    });
+      setPermissionPendingSids((prev) => {
+        const next = new Set(prev);
+        if (hasPendingPermission) {
+          next.add(sid);
+        } else {
+          next.delete(sid);
+        }
+        return next;
+      });
+      const hasPendingQuestion = hasUnresolvedQuestionPrompt(applied);
+      setQuestionPendingSids((prev) => {
+        const next = new Set(prev);
+        if (hasPendingQuestion) {
+          next.add(sid);
+        } else {
+          next.delete(sid);
+        }
+        return next;
+      });
     }
     const noteSnapshotRev = (items: readonly TranscriptItem[]) => {
       if (serverOnly && typeof snapshotRev === "number") {
@@ -5233,7 +5277,9 @@ export function App() {
         body: JSON.stringify({ pinned }),
       });
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
         return;
       }
       // The row does not move here: a pin changes the order, and the order is
@@ -5264,7 +5310,9 @@ export function App() {
         body: JSON.stringify({ ids }),
       });
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
       }
     } catch {
       setSessionsError(t("sessions.backendUnavailable", { status: 0 }));
@@ -5285,13 +5333,18 @@ export function App() {
     setUnarchiving(true);
     archivingRef.current.add(sid);
     try {
-      const res = await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
-        method: "PATCH",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: false }),
-      });
+      const res = await fetch(
+        `/foxxycode/sessions/${encodeURIComponent(sid)}`,
+        {
+          method: "PATCH",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ archived: false }),
+        },
+      );
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
         return;
       }
       // Same ordering as archiveSession: the write is recorded before the
@@ -5495,7 +5548,9 @@ export function App() {
       }
       // The history changed under this client the way a rewind changes it.
       setRewindUndo((current) =>
-        current?.sid === sid && current.snapshotId === snapshotId ? null : current,
+        current?.sid === sid && current.snapshotId === snapshotId
+          ? null
+          : current,
       );
       streamShadowBySidRef.current.delete(sid);
       clearPermissionPromptRecords(sid);
@@ -5771,10 +5826,12 @@ export function App() {
     }
     let active = false;
     try {
-      const act = await fetchJSON<{ turnActive?: boolean; messageSeq?: number }>(
-        `/foxxycode/sessions/${encodeURIComponent(key)}/activity`,
-        { headers: { [HDR]: key } },
-      );
+      const act = await fetchJSON<{
+        turnActive?: boolean;
+        messageSeq?: number;
+      }>(`/foxxycode/sessions/${encodeURIComponent(key)}/activity`, {
+        headers: { [HDR]: key },
+      });
       if (!act.ok) {
         // The server answered something other than a probe result; treat it as
         // a failed probe so a server that has stopped answering is given up on.
@@ -5843,10 +5900,13 @@ export function App() {
     const attempts = liveReconnectAttemptsRef.current.get(key) ?? 0;
     liveReconnectAttemptsRef.current.set(key, attempts + 1);
     markReconnecting(key);
-    window.setTimeout(() => {
-      // Go through the ref so the delayed call uses the current render's closure.
-      reconnectLiveStreamRef.current(key, { reconcileIfDone: true });
-    }, delayMs ?? liveReconnectDelayMs(attempts));
+    window.setTimeout(
+      () => {
+        // Go through the ref so the delayed call uses the current render's closure.
+        reconnectLiveStreamRef.current(key, { reconcileIfDone: true });
+      },
+      delayMs ?? liveReconnectDelayMs(attempts),
+    );
   }
 
   /**
@@ -5906,7 +5966,8 @@ export function App() {
    */
   function startDiskFallbackPoll(rawSid: string): void {
     const key = rawSid.trim();
-    if (!appMountedRef.current || !key || diskFallbackTimerRef.current.has(key)) return;
+    if (!appMountedRef.current || !key || diskFallbackTimerRef.current.has(key))
+      return;
     let firstTick = true;
     let quietTicks = 0;
 
@@ -5922,10 +5983,12 @@ export function App() {
       let active = false;
       let messageSeq: number | undefined;
       try {
-        const act = await fetchJSON<{ turnActive?: boolean; messageSeq?: number }>(
-          `/foxxycode/sessions/${encodeURIComponent(key)}/activity`,
-          { headers: { [HDR]: key } },
-        );
+        const act = await fetchJSON<{
+          turnActive?: boolean;
+          messageSeq?: number;
+        }>(`/foxxycode/sessions/${encodeURIComponent(key)}/activity`, {
+          headers: { [HDR]: key },
+        });
         if (!act.ok) {
           noteActivityFailure(key);
           return;
@@ -5933,7 +5996,9 @@ export function App() {
         activityFailuresRef.current.delete(key);
         active = !!act.data?.turnActive;
         messageSeq =
-          typeof act.data?.messageSeq === "number" ? act.data.messageSeq : undefined;
+          typeof act.data?.messageSeq === "number"
+            ? act.data.messageSeq
+            : undefined;
         noteViewedTurnActive(key, active);
       } catch {
         noteActivityFailure(key);
@@ -5994,8 +6059,6 @@ export function App() {
     void reconnectLiveStreamIfActive(sid, opts);
   };
   scheduleLiveStreamReconnectRef.current = scheduleLiveStreamReconnect;
-
-
 
   // On return to foreground (alt-tab back, tool window shown), re-attach to any
   // in-flight turn whose live stream was cut while the webview was backgrounded.
@@ -6080,7 +6143,11 @@ export function App() {
     // One reader per session: a POST or a relay that already owns the stream is
     // not replaced. Every caller checks first; this is the backstop for the race
     // between the activity reconciler and the fork's own re-attach paths.
-    if (postAbortBySidRef.current.has(key) || relayAbortBySidRef.current.has(key)) return;
+    if (
+      postAbortBySidRef.current.has(key) ||
+      relayAbortBySidRef.current.has(key)
+    )
+      return;
 
     bumpTranscriptEpoch(key);
     const fetchCtl = new AbortController();
@@ -6279,8 +6346,7 @@ export function App() {
         onMcpConnecting: (connecting: boolean) =>
           setMcpConnecting(key, connecting),
         onLlmRetrying: (retrying: boolean) => setLlmRetrying(key, retrying),
-        onDesignPlan: (slug: string) =>
-          handleComposerSseDesignPlan(key, slug),
+        onDesignPlan: (slug: string) => handleComposerSseDesignPlan(key, slug),
         onModeChanged: (m: string) => onServerModeChanged(key, m),
         onMessageQueue: (q) => {
           if (ownsRelay() && !fetchCtl.signal.aborted) {
@@ -6423,7 +6489,8 @@ export function App() {
 
       void loadSessionsList(true);
       let ok = transcriptHasFilledAssistant(
-        streamShadowBySidRef.current.get(key) ?? [], finalAssistantId,
+        streamShadowBySidRef.current.get(key) ?? [],
+        finalAssistantId,
       );
       if (!ok) ok = await syncAssistantFromServer();
       for (let i = 0; i < 10 && !ok; i++) {
@@ -6722,7 +6789,10 @@ export function App() {
           : [];
       optimisticBlobUrls = optimisticFiles
         .map((f) => f.previewUrl)
-        .filter((url): url is string => typeof url === "string" && url.startsWith("blob:"));
+        .filter(
+          (url): url is string =>
+            typeof url === "string" && url.startsWith("blob:"),
+        );
       const userItem: TranscriptItem = {
         id: newId("u"),
         type: "user_message",
@@ -6836,21 +6906,23 @@ export function App() {
           (a) =>
             a.startLine != null &&
             a.endLine != null &&
-            pasteLiteralsRef.current.has(`${a.path}:${a.startLine}-${a.endLine}`),
+            pasteLiteralsRef.current.has(
+              `${a.path}:${a.startLine}-${a.endLine}`,
+            ),
         );
         if (literalAtts.length > 0) {
           reqBody.attachments = literalAtts.map((a) => {
-          const literal = pasteLiteralsRef.current.get(
-            `${a.path}:${a.startLine}-${a.endLine}`,
-          );
-          return {
-            path: a.path,
-            source: {
-              ...(literal != null ? { literal } : {}),
-              startLine: a.startLine,
-              endLine: a.endLine,
-            },
-          };
+            const literal = pasteLiteralsRef.current.get(
+              `${a.path}:${a.startLine}-${a.endLine}`,
+            );
+            return {
+              path: a.path,
+              source: {
+                ...(literal != null ? { literal } : {}),
+                startLine: a.startLine,
+                endLine: a.endLine,
+              },
+            };
           });
         }
         const wk = sid.trim() || WORKSPACE_AT_RECENTS_NO_SESSION_KEY;
@@ -7309,7 +7381,9 @@ export function App() {
         } else {
           mergedForSyncProbe = sh ?? [];
         }
-        if (transcriptHasFilledAssistant(mergedForSyncProbe, finalAssistantId)) {
+        if (
+          transcriptHasFilledAssistant(mergedForSyncProbe, finalAssistantId)
+        ) {
           break;
         }
         await new Promise((r) => setTimeout(r, 16));
@@ -7935,7 +8009,8 @@ export function App() {
         sid,
         "selection",
         { selectedReasoning: lv },
-        () => applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
+        () =>
+          applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
         (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
       );
     },
@@ -8122,22 +8197,25 @@ export function App() {
   }, [sessionId]);
 
   /** Opens the review window, or the file drawer when the card names a path. */
-  const openEditsWindow = useCallback((path?: string) => {
-    const sid = sessionId.trim();
-    if (!sid) {
-      return;
-    }
-    setSessionsOpen(false);
-    setSchedulerOpen(false);
-    setSchedulerEditor(null);
-    setSettingsRoute(false);
-    setDocsRoute(null);
-    setSwarmRoute(false);
-    setFilesOpen(false);
-    setEditFile(path ? { sessionId: sid, path } : null);
-    setChangesViewerOpen(true);
-    setSessionChangesHash(sid);
-  }, [sessionId]);
+  const openEditsWindow = useCallback(
+    (path?: string) => {
+      const sid = sessionId.trim();
+      if (!sid) {
+        return;
+      }
+      setSessionsOpen(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSettingsRoute(false);
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      setFilesOpen(false);
+      setEditFile(path ? { sessionId: sid, path } : null);
+      setChangesViewerOpen(true);
+      setSessionChangesHash(sid);
+    },
+    [sessionId],
+  );
 
   /** Puts the edits window away; the address goes back to the chat, or to the
    *  tasks when the dock under it shows them on the stacked shell. */
@@ -8468,8 +8546,10 @@ export function App() {
   }, []);
 
   /** Opens the reader over whatever is on screen, remembering it for the close. */
+  const docsCommandSeqRef = useRef(0);
   const openDocsAt = useCallback(
     (slug: string | null, anchor: string | null) => {
+      docsCommandSeqRef.current++;
       if (parseAppHash().branch !== "docs") {
         docsReturnHashRef.current = window.location.hash;
       }
@@ -8492,6 +8572,9 @@ export function App() {
     query: string;
     nonce: number;
   } | null>(null);
+  useEffect(() => {
+    docsCommandSeqRef.current++;
+  }, [locale]);
 
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
@@ -8506,8 +8589,19 @@ export function App() {
         openDocsFromNav();
         return;
       }
+      const requestHash = window.location.hash;
+      const seq = ++docsCommandSeqRef.current;
       void fetchDocsPage(arg, locale).then((res) => {
-        if (res.ok && docsCommandOpensPage(arg, res.data.title)) {
+        if (
+          seq !== docsCommandSeqRef.current ||
+          window.location.hash !== requestHash
+        ) {
+          return;
+        }
+        if (
+          res.ok &&
+          docsCommandOpensPage(arg, res.data.title, res.data.source_title)
+        ) {
           setDocsSearchSeed(null);
           openDocsAt(res.data.slug, res.data.anchor || null);
           return;
@@ -8649,7 +8743,8 @@ export function App() {
   // shell's backdrop covers the chat under.
   const editsPresentation = useEditsPresentation();
   const useCard = editsPresentation === "card";
-  const reviewPath = useCard && editFile?.sessionId === sessionId ? editFile.path : "";
+  const reviewPath =
+    useCard && editFile?.sessionId === sessionId ? editFile.path : "";
   const chatWindowOpen = (filesOpen || changesViewerOpen) && !!sessionId.trim();
   const shellBackdropOpen =
     chatWindowOpen ||
@@ -8956,6 +9051,7 @@ export function App() {
                 text: body,
                 mode,
                 inline_files: inlineFiles,
+                lang: locale,
               }),
             },
           );
@@ -8969,6 +9065,9 @@ export function App() {
           Array.isArray(payload?.messages)
         ) {
           applyQueue(sid, payload.messages, payload.version ?? 0, queueEpoch);
+          // An attachment the server could not send to a model that reads no
+          // images is gone from the queued row: say so rather than let the
+          // paperclip disappear with it.
           const dropped = Number(payload?.images_dropped ?? 0);
           if (dropped > 0 && viewedSessionIdRef.current.trim() === sid) {
             applyStreamItemsForSession(sid, (prev) => [
@@ -9001,6 +9100,7 @@ export function App() {
           setDraft((current) => current || body);
           setComposerFiles((current) => [...files, ...current]);
         }
+        const code = payload?.error?.code;
         applyStreamItemsForSession(sid, (prev) => [
           ...prev,
           {
@@ -9008,9 +9108,11 @@ export function App() {
             type: "system_notice",
             level: "error" as const,
             message:
-              payload?.error?.code === "queue_full"
+              code === "queue_full"
                 ? t("composer.queueFull")
-                : t("composer.queueFailed"),
+                : code === "session_busy"
+                  ? t("composer.queueBusyElsewhere")
+                  : t("composer.queueFailed"),
             createdAtUtc: new Date().toISOString(),
           },
         ]);
@@ -9084,33 +9186,35 @@ export function App() {
    * its answer. The answer carries the whole queue; a message the agent read a
    * moment ago answers 404 and the next `message_queue` frame settles the list.
    */
-  const handleSetQueuedMode = useStableHandler((id: string, mode: QueueMode) => {
-    const sid = sessionId.trim();
-    const messageID = id.trim();
-    if (!sid || !messageID) return;
-    const queueEpoch = queueOrderRef.current.capture(sid).epoch;
-    void (async () => {
-      try {
-        const res = await fetch(
-          `/foxxycode/sessions/${encodeURIComponent(sid)}/queue/${encodeURIComponent(messageID)}`,
-          {
-            method: "PATCH",
-            headers: { [HDR]: sid, "Content-Type": "application/json" },
-            body: JSON.stringify({ mode }),
-          },
-        );
-        const data = (await res.json().catch(() => null)) as {
-          messages?: QueuedMessage[];
-          version?: number;
-        } | null;
-        if (res.ok && Array.isArray(data?.messages)) {
-          applyQueue(sid, data.messages, data.version ?? 0, queueEpoch);
+  const handleSetQueuedMode = useStableHandler(
+    (id: string, mode: QueueMode) => {
+      const sid = sessionId.trim();
+      const messageID = id.trim();
+      if (!sid || !messageID) return;
+      const queueEpoch = queueOrderRef.current.capture(sid).epoch;
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/foxxycode/sessions/${encodeURIComponent(sid)}/queue/${encodeURIComponent(messageID)}`,
+            {
+              method: "PATCH",
+              headers: { [HDR]: sid, "Content-Type": "application/json" },
+              body: JSON.stringify({ mode }),
+            },
+          );
+          const data = (await res.json().catch(() => null)) as {
+            messages?: QueuedMessage[];
+            version?: number;
+          } | null;
+          if (res.ok && Array.isArray(data?.messages)) {
+            applyQueue(sid, data.messages, data.version ?? 0, queueEpoch);
+          }
+        } catch {
+          // The next message_queue frame corrects the list.
         }
-      } catch {
-        // The next message_queue frame corrects the list.
-      }
-    })();
-  });
+      })();
+    },
+  );
   /**
    * The goal popover's prompts (`/goal resume`, `/goal <objective>`) go the
    * way a typed message goes - a turn of this chat, its optimistic row, the
@@ -9420,29 +9524,29 @@ export function App() {
           </div>
         ) : null}
         {dockOpen ? (
-            <BackgroundTasksPanel
-              open
-              focus={
-                tasksFocus && tasksFocus.sid === sessionId.trim()
-                  ? tasksFocus
-                  : null
-              }
-              onFocusHonoured={spendTasksFocus}
-              tasks={backgroundTasks}
-              loadOutput={loadBackgroundTaskOutput}
-              listError={backgroundListError}
-              loading={backgroundListLoading}
-              nowMs={backgroundNowMs}
-              onClose={closeTasksDrawer}
-              onStopTask={stopBackgroundTaskById}
-              onClearFinished={() => {
-                void clearFinishedTasks();
-              }}
-              onOpenSession={openSessionInPlace}
-              onRefresh={() => {
-                void refreshBackgroundTasks({ silent: true });
-              }}
-            />
+          <BackgroundTasksPanel
+            open
+            focus={
+              tasksFocus && tasksFocus.sid === sessionId.trim()
+                ? tasksFocus
+                : null
+            }
+            onFocusHonoured={spendTasksFocus}
+            tasks={backgroundTasks}
+            loadOutput={loadBackgroundTaskOutput}
+            listError={backgroundListError}
+            loading={backgroundListLoading}
+            nowMs={backgroundNowMs}
+            onClose={closeTasksDrawer}
+            onStopTask={stopBackgroundTaskById}
+            onClearFinished={() => {
+              void clearFinishedTasks();
+            }}
+            onOpenSession={openSessionInPlace}
+            onRefresh={() => {
+              void refreshBackgroundTasks({ silent: true });
+            }}
+          />
         ) : null}
 
         {/* After the dock, so on the stacked shell, where both are sheets over
@@ -9506,7 +9610,9 @@ export function App() {
             worktreePref={worktreePref}
             svnFolderPref={svnFolderPref}
             workspaceLocked={items.length > 0}
-            onWorkspacePickFolder={(p: string) => void switchWorkspace({ path: p })}
+            onWorkspacePickFolder={(p: string) =>
+              void switchWorkspace({ path: p })
+            }
             onWorkspacePickBranch={(branch, worktree, remoteRef) =>
               void switchWorkspace({ branch, worktree }, remoteRef)
             }
@@ -9647,7 +9753,10 @@ export function App() {
                       runPlanSlug: slug,
                     });
                   },
-                  onPlanDocumentDiscard: async (itemId: string, slug: string) => {
+                  onPlanDocumentDiscard: async (
+                    itemId: string,
+                    slug: string,
+                  ) => {
                     const sid = sessionId.trim();
                     if (!sid) return;
                     try {
@@ -9683,10 +9792,14 @@ export function App() {
             {...(!subagentTranscript && rewindUndo?.sid === sessionId.trim()
               ? {
                   rewindUndoUserMsgIdx: rewindUndo.userMsgIdx,
-                  rewindUndoBanner: rewindUndoDismissed !== rewindUndo.snapshotId,
-                  rewindUndoBusy: rewindUndoBusy || rewindSending.has(rewindUndo.sid),
-                  onUndoEdit: () => void handleUndoEdit(rewindUndo.sid, rewindUndo.snapshotId),
-                  onDismissRewindUndo: () => setRewindUndoDismissed(rewindUndo.snapshotId),
+                  rewindUndoBanner:
+                    rewindUndoDismissed !== rewindUndo.snapshotId,
+                  rewindUndoBusy:
+                    rewindUndoBusy || rewindSending.has(rewindUndo.sid),
+                  onUndoEdit: () =>
+                    void handleUndoEdit(rewindUndo.sid, rewindUndo.snapshotId),
+                  onDismissRewindUndo: () =>
+                    setRewindUndoDismissed(rewindUndo.snapshotId),
                 }
               : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}

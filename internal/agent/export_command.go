@@ -20,9 +20,9 @@ import (
 const ExportCommandName = "export"
 
 // exportUsage closes every reply that could not run the command as typed.
-const exportUsage = "Usage: /export [md|html|json|jsonl] [path] [--no-tools] [--no-thinking]. The path is relative to " +
+const exportUsage = "Usage: /export [md|html|json|jsonl|pdf|docx] [path] [--no-tools] [--no-thinking]. The path is relative to " +
 	"the session workspace: a directory receives foxxycode-export-<timestamp>.<ext>, any other path names the file, and " +
-	"when the format is omitted it follows the file extension (markdown by default). --no-tools leaves out tool calls " +
+	"when the format is omitted it follows the file extension; an existing directory or omitted path defaults to markdown, while a nonexistent extensionless target is refused. --no-tools leaves out tool calls " +
 	"and results, --no-thinking leaves out the model's reasoning."
 
 // exportCommandArgs is the parsed form of one /export invocation.

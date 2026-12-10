@@ -98,7 +98,7 @@ type llmsText struct {
 var llmsTexts = map[string]llmsText{
 	docs.Russian: {
 		title:     "# FoxxyCode Agent - документация на русском",
-		note:      "Каждая страница ниже - перевод документации из репозитория, это Markdown прямо из ветки main, поэтому он всегда соответствует коду. Английский оригинал описан в " + docs.SiteBase + "llms.txt, а страница для людей открывается по адресу " + docs.SiteBase + "ru/<путь>.md. Все страницы подряд собраны в llms-full.txt рядом с этим файлом. Исходники - https://github.com/hijera/foxxy-agent",
+		note:      "Страницы docs/ ниже - перевод документации из репозитория, это Markdown прямо из ветки main, поэтому он всегда соответствует коду. Страницы из корня репозитория даны в оригинале на английском. Английский оригинал описан в " + docs.SiteBase + "llms.txt, а страница для людей открывается по адресу " + docs.SiteBase + "ru/<путь>.md. Все страницы docs/ подряд собраны в llms-full.txt рядом с этим файлом. Исходники - https://github.com/hijera/foxxy-agent",
 		fullTitle: "# FoxxyCode Agent, вся документация на русском",
 		fullNote:  "Собрано из docs/nav.yaml и docs/ru/ командой make site. Каждый раздел - одна страница документации в порядке чтения; строка Source называет файл.",
 		source:    "Source",
@@ -148,7 +148,11 @@ func RenderLLMSFullLang(nav *Nav, tr *TranslatedNav, lang string, read func(rel 
 				return "", fmt.Errorf("%s: %w", path, err)
 			}
 			fmt.Fprintf(&b, "\n\n# %s / %s\n\n%s: %s\n\n", g.Title, p.Title, text.source, strings.TrimRight(base, "/")+"/"+path)
-			b.WriteString(strings.TrimRight(stampRE.ReplaceAllString(data, ""), "\n"))
+			body, _, ok := withoutStamp(data)
+			if !ok {
+				body = stampRE.ReplaceAllString(strings.ReplaceAll(data, "\r\n", "\n"), "")
+			}
+			b.WriteString(strings.TrimRight(body, "\n"))
 			b.WriteString("\n")
 		}
 	}

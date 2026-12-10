@@ -30,6 +30,10 @@ func docsUsage() string {
 func docsLang(args []string) (lang string, rest []string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
 		value, isLang := "", false
 		switch {
 		case a == "--lang":
@@ -86,9 +90,14 @@ func runDocs(args []string, out io.Writer) error {
 	if len(args) > 0 {
 		verb, args = args[0], args[1:]
 	}
+	terminated := false
+	if verb != "search" && len(args) > 0 && args[0] == "--" {
+		terminated = true
+		args = args[1:]
+	}
 	switch verb {
 	case "list":
-		if len(args) > 0 && args[0] == "--slugs" {
+		if !terminated && len(args) > 0 && args[0] == "--slugs" {
 			// One slug per line, for shell completion.
 			for _, p := range lib.Pages() {
 				_, _ = fmt.Fprintln(out, p.Slug)
@@ -102,7 +111,14 @@ func runDocs(args []string, out io.Writer) error {
 		fs := flag.NewFlagSet("docs search", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		limit := fs.Int("limit", 10, "sections to print")
-		var words []string
+		var words, literal []string
+		for i, arg := range args {
+			if arg == "--" {
+				literal = args[i+1:]
+				args = args[:i]
+				break
+			}
+		}
 		// Flags may come before, between or after the words.
 		for len(args) > 0 {
 			if err := fs.Parse(args); err != nil {
@@ -114,6 +130,7 @@ func runDocs(args []string, out io.Writer) error {
 			words = append(words, fs.Arg(0))
 			args = fs.Args()[1:]
 		}
+		words = append(words, literal...)
 		query := strings.Join(words, " ")
 		if strings.TrimSpace(query) == "" {
 			return usage

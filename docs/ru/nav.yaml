@@ -540,10 +540,10 @@ pages:
       summary: "The site on GitHub Pages - React pages in English and Russian, data baked from the releases and the changelog twins, the comparison, the screenshots, and the workflow that publishes it together with docs/."
   contributing/release-setup.md:
     title: "Настройка релизов"
-    summary: "Как релизы этого форка публикуются на GitHub: workflow, теги и артефакты, включая сборку desktop (на русском)."
+    summary: "Как релизы этого форка публикуются на GitHub: workflow, теги и артефакты, включая сборку desktop."
     en:
       title: "Release setup"
-      summary: "How releases of this fork are published on GitHub - the workflows, the tags and the artefacts, the desktop build included (in Russian)."
+      summary: "How releases of this fork are published on GitHub - the workflows, the tags and the artefacts, the desktop build included."
   contributing/kimi-code-hooks.md:
     title: "Хуки Kimi Code"
     summary: "Детерминированная доставка правил Cursor в сессии Kimi Code, работающие с этим репозиторием."

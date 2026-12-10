@@ -326,13 +326,14 @@ func TestTurnCarriesTheSendersLanguage(t *testing.T) {
 	b := New(&config.TelegramGatewayConfig{DefaultAccess: config.AccessAll, DefaultIsolation: config.IsolationIndividual, Admins: []int64{9}},
 		runner, t.TempDir(), slog.New(slog.DiscardHandler), "", nil)
 	b.botName = "foxxycode_bot"
-	for _, lang := range []string{"ru", ""} {
+	for _, lang := range []string{"ru-RU", "de", ""} {
 		msg := f.userMessage(9, 9, "hello")
 		msg.From.LanguageCode = lang
+		msg.ReplyToMessage = &tgbotapi.Message{Text: "Русская цитата", From: &tgbotapi.User{FirstName: "Собеседник"}}
 		key := sessionstore.SessionKey(adapterName, 9, 9, config.IsolationIndividual, false)
 		b.processMessage(context.Background(), f.api, msg, key)
 	}
-	if len(runner.langs) != 2 || runner.langs[0] != "ru" || runner.langs[1] != "" {
-		t.Fatalf("turn languages %q, want [ru \"\"]", runner.langs)
+	if got := strings.Join(runner.langs, ","); got != "ru,en,en" {
+		t.Fatalf("turn languages %q, want [ru en en]", runner.langs)
 	}
 }

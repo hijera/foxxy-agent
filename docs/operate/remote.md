@@ -136,6 +136,8 @@ The active environment is asked the same way on load, every 30 seconds and on wi
 
 ![The active relay refuses its token and the banner names swarm.auth_token](../assets/remote/remote-token-banner-dark-1280.png)
 
+*The active relay refuses its token, and the banner names `swarm.auth_token`.*
+
 ## What runs where
 
 | On the server | On the client |

@@ -198,11 +198,16 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 	lib := testLibrary(t, "dev")
 	for _, tc := range []struct{ in, slug, anchor string }{
 		{"guide/proxy", "guide/proxy", ""},
+		{"https://foxxycode.dev/docs/guide/proxy", "guide/proxy", ""},
+		{"https://www.foxxycode.dev/docs/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"guide/proxy.md", "guide/proxy", ""},
 		{"docs/guide/proxy.md", "guide/proxy", ""},
 		{"foxxycode:guide/proxy#environment", "guide/proxy", "environment"},
 		{"@foxxycode:guide/proxy#Environment", "guide/proxy", "environment"},
 		{"https://hijera.github.io/foxxy-agent/guide/proxy.md", "guide/proxy", ""},
+		{"https://foxxycode.dev/docs/guide/proxy", "guide/proxy", ""},
+		{"https://www.foxxycode.dev/docs/guide/proxy#environment", "guide/proxy", "environment"},
+		{"https://github.com/hijera/foxxy-agent/blob/main/docs/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"https://hijera.github.io/foxxy-agent/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"hijera.github.io/foxxy-agent/ref/keys.md#agentmax_turns", "ref/keys", "agentmax_turns"},
 		{" proxy ", "guide/proxy", ""},
@@ -217,6 +222,36 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 		if p.Slug != tc.slug || anchor != tc.anchor {
 			t.Errorf("Resolve(%q) = %s#%s, want %s#%s", tc.in, p.Slug, anchor, tc.slug, tc.anchor)
 		}
+	}
+}
+
+func TestRewriteLineTargetsLeavesAClosingBracketWithoutAnOpener(t *testing.T) {
+	line := rewriteLineTargets("Prose ](foo) is not a link.", "docs/features/start.md", "features/start", "main", nil)
+	if line != "Prose ](foo) is not a link." {
+		t.Fatalf("plain text was rewritten as a link: %s", line)
+	}
+}
+
+func TestRewriteLineTargetsMatchesTheActualOpeningBracket(t *testing.T) {
+	for _, tc := range []struct{ name, line, want string }{
+		{"linked image", "[![alt](img.png)](mcp.md)", "[![alt](https://raw.githubusercontent.com/hijera/foxxy-agent/main/docs/features/img.png)](foxxycode:features/mcp)"},
+		{"stray delimiter after a link", "[Proxy](proxy.md), then the literal ](example.md).", "[Proxy](foxxycode:features/proxy), then the literal ](example.md)."},
+		{"escaped closing bracket", `[Literal \]](mcp.md)`, `[Literal \]](foxxycode:features/mcp)`},
+		{"escaped candidate", `[literal \](mcp.md)`, `[literal \](mcp.md)`},
+		{"escaped image marker", `\![MCP](mcp.md)`, `\![MCP](foxxycode:features/mcp)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rewriteLineTargets(tc.line, "docs/features/start.md", "features/start", "main", nil); got != tc.want {
+				t.Fatalf("got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadingAnchorsDoNotCollideWithGeneratedSuffixes(t *testing.T) {
+	got := HeadingAnchors("## Setup\n\n## Setup\n\n## Setup-1\n")
+	if want := []string{"setup", "setup-1", "setup-1-1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("anchors = %v, want %v", got, want)
 	}
 }
 

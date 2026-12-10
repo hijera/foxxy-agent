@@ -16,9 +16,9 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
-	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/mention"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -1613,6 +1613,17 @@ func (m *Manager) admissible(sessionID string, state *State) error {
 	return nil
 }
 
+func claimQueuedAttachment(out []acp.ContentBlock, claimed map[string]int, key string, block acp.ContentBlock) []acp.ContentBlock {
+	if i, ok := claimed[key]; ok {
+		if out[i].Resource != nil && out[i].Resource.InlineFailed && block.Resource != nil && !block.Resource.InlineFailed {
+			out[i] = block
+		}
+		return out
+	}
+	claimed[key] = len(out)
+	return append(out, block)
+}
+
 // BeginTurn admits a turn that a caller drives itself instead of going through
 // BeginTurn admits a turn that a caller drives itself instead of going through
 // HandleSessionPromptWithSender (the HTTP permission resume runs the ReAct
@@ -1759,14 +1770,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// documentation is written in, else the language the person wrote the
 	// prompt in (its mentions aside), so every surface - ACP editors, API
 	// clients, a subagent's task - gets the documentation it asks in.
-	turnLang := ""
+	surfaceLang := ""
 	if opts != nil {
-		turnLang, _ = docs.KnownLang(opts.Lang)
+		surfaceLang = opts.Lang
 	}
-	if turnLang == "" {
-		turnLang = promptLang(params.Prompt)
-	}
-	state.SetTurnLang(turnLang)
+	state.SetTurnLang(turnDocumentationLang(surfaceLang, params.Prompt))
 	defer state.SetTurnLang("")
 	// A turn no person started says so, the same way: held for this turn
 	// only, taken by the agent for the first message, and announced to the
@@ -1996,16 +2004,53 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
 		prompt := QueuedPromptBlocks(queued)
+		// A deferred prompt carries a language of its own, and it lasts that
+		// run only: the turn's own language comes back for whatever the queue
+		// delivers next, since a steer batch answers the turn it was written
+		// for. The swap is the run's tool language; the mentions below resolve
+		// each message under its own.
+		previousLang := ""
+		if afterTurn {
+			previousLang = state.GetTurnLang()
+			state.SetTurnLang(turnDocumentationLang(queued[0].Lang, prompt))
+		}
 		var queuedGoalCmd GoalCommand
 		if len(queued) == 1 {
 			queuedGoalCmd = goalCommandOf(prompt)
 			queuedGoalCmd.queueMessageID = queued[0].ID
 		}
-		prompt = state.ResolveQueuedMentions(prompt)
+		// Each message's references resolve under the language that message
+		// carries, not under the answering run's, so a steer follow-up
+		// attaches the same documentation however it was picked up. The batch
+		// stays one prompt - the texts joined above, then each distinct
+		// attachment in first-message order (mentions.go).
+		var queuedAttachments []acp.ContentBlock
+		claimed := map[string]int{}
+		for _, q := range queued {
+			one := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: q.Text}}
+			lang := turnDocumentationLang(q.Lang, one)
+			for _, block := range state.ResolveQueuedMentionsInLang(q.Lang, one)[1:] {
+				if block.Resource == nil {
+					continue
+				}
+				key := block.Resource.URI
+				if block.Resource.Mention != nil {
+					key = block.Resource.Mention.Kind + "|" + key
+					if block.Resource.Mention.Kind == mention.KindDoc {
+						key += "|" + lang
+					}
+				}
+				queuedAttachments = claimQueuedAttachment(queuedAttachments, claimed, key, block)
+			}
+		}
+		prompt = append(prompt, queuedAttachments...)
 		if droppedNote != "" {
 			prompt = append(prompt, acp.ContentBlock{Type: acp.ContentTypeText, Text: droppedNote})
 		}
 		run, err = m.runSupervisedTurn(withPromptEcho(turnCtx, params.SessionID), state, prompt, sender, opts, queuedGoalCmd, run.deferredGoalID)
+		if afterTurn {
+			state.SetTurnLang(previousLang)
+		}
 		if run.interruption != nil {
 			interruption = run.interruption
 		}

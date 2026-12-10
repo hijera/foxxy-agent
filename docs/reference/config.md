@@ -424,7 +424,7 @@ Cron-driven scheduled jobs (used only by binaries built with -tags scheduler). J
 
 ### `gateways`
 
-Messenger bot adapters (used only by binaries built with -tags gateway, or -tags gateway.telegram / gateway.pachca for one adapter; run with foxxycode gateway). See https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md and https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
+Messenger bot adapters (used only by binaries built with -tags gateway, or -tags gateway.telegram / gateway.pachca for one adapter; run with foxxycode serve; the standalone foxxycode gateway command is Telegram-only). See https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md and https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -764,7 +764,7 @@ Subversion support: working copy detection for the composer chips plus the `svn_
 
 The diagnostics switch (`config.Debug`, `internal/config/debug.go`), off by default and free when off; the guide is [Diagnostics](../operate/debugging.md). It is not related to the `debug` session mode: that one changes how the model works, this one changes what FoxxyCode records.
 
-The `--debug` flag on `foxxycode acp`, `foxxycode http` and `foxxycode gateway` forces `enable: true` for that process. It only ever turns the layer on: the flag applies only when passed, so a default-false flag cannot silently override a config-enabled layer. `foxxycode desktop` and the console have no flag but honour `debug.enable` from `config.yaml`. `PUT /foxxycode/config` applies a change to `debug.enable` without a restart - the log level is re-set on a shared `slog.LevelVar` and the capture flag is atomic.
+The `--debug` flag on `foxxycode acp`, `foxxycode http` and `foxxycode gateway` forces `enable: true` for that process. It only ever turns the layer on: the flag applies only when passed, so a default-false flag cannot silently override a config-enabled layer. `foxxycode desktop` and the console have no flag but honour `debug.enable` from `config.yaml`. `PUT /foxxycode/config` applies a change to `debug.enable` without a restart - the log level is re-set on a shared `slog.LevelVar` and the capture flag is atomic - except that starting `foxxycode http` with `--debug` keeps the process override in force across reloads, including when the PUT sets `debug.enable: false`.
 
 ## Related environment variables
 
@@ -775,7 +775,7 @@ These control config discovery itself, not individual fields (see [Configuration
 | `FOXXYCODE_HOME` | `--home` | Agent state directory (default `~/.foxxycode`). |
 | `FOXXYCODE_CWD` | `--cwd` | Default session working directory. |
 | `FOXXYCODE_CONFIG` | `--config` | Explicit path to `config.yaml`. |
-| `FOXXYCODE_SWARM_TOKEN` | `--auth-token` (swarm) | Client credential for `foxxycode serve` (see [`swarm`](#swarm)). |
-| `FOXXYCODE_SWARM_PAIRING_TOKEN` | `--pairing-token` | Registration credential for `foxxycode serve` (see [`swarm`](#swarm)). |
+| `FOXXYCODE_SWARM_TOKEN` | `--swarm-auth-token` | Client credential for `foxxycode serve` (see [`swarm`](#swarm)). |
+| `FOXXYCODE_SWARM_PAIRING_TOKEN` | `--swarm-pairing-token` | Registration credential for `foxxycode serve` (see [`swarm`](#swarm)). |
 | `NAME_API_KEY` | - | Per-provider API key fallback (see [`providers`](#providers)). |
 | `TELEGRAM_BOT_TOKEN` | - | Telegram bot token fallback (see [`gateways.telegram`](#gatewaystelegram)). |

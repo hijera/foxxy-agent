@@ -23,12 +23,7 @@ func (p Problem) String() string { return p.File + ": " + p.Message }
 // linkRE matches markdown links and images "](target)", reference-style
 // definitions "[name]: target" and HTML "src=" or "href=" attributes. Only
 // the target is captured.
-var linkRE = regexp.MustCompile(`(?m)(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(\S+)`)
-
-// fencedRE strips fenced code blocks so a "](x)" inside an example is not a
-// link. A fence opens and closes at the start of a line, with backticks or
-// tildes: three backticks in running prose are not a fence.
-var fencedRE = regexp.MustCompile("(?ms)^[ \\t]*(```|~~~).*?^[ \\t]*(```|~~~)[ \\t]*\\r?$")
+var linkRE = regexp.MustCompile(`(?m)\]\(<([^>\n]+)>|(?:\]\(|(?:src|href)=")([^)"\s]+)[)"]|^\[[^\]\n]+\]:[ \t]+(?:<([^>\n]+)>|(\S+))`)
 
 // htmlAnchorRE matches an explicit <a id="..."> or <a name="..."> target.
 var htmlAnchorRE = regexp.MustCompile(`<a\s+(?:id|name)="([^"]+)"`)
@@ -36,14 +31,25 @@ var htmlAnchorRE = regexp.MustCompile(`<a\s+(?:id|name)="([^"]+)"`)
 // inlineCodeRE strips inline code spans for the same reason.
 var inlineCodeRE = regexp.MustCompile("`[^`\n]*`")
 
+func outsideFencedMarkdown(data string) string {
+	lines := strings.Split(data, "\n")
+	var f docs.Fence
+	for i, line := range lines {
+		if f.Step(line) {
+			lines[i] = ""
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // CheckLinks verifies that every relative link and image in the given
 // markdown files (paths relative to root) points at an existing file, and
 // that a "#fragment" on a markdown target names a heading of that file.
-// Absolute URLs, mailto: and bare fragments are not checked.
+// Absolute URLs and mailto: are not checked.
 func CheckLinks(root string, files []string) []Problem {
 	return CheckLinksIn(root, files, func(rel string) (string, error) {
-		b, err := os.ReadFile(filepath.Join(root, rel))
-		return string(b), err
+		data, err := readFile(filepath.Join(root, rel))
+		return string(data), err
 	})
 }
 
@@ -52,31 +58,47 @@ func CheckLinks(root string, files []string) []Problem {
 // right for its folder), not as the disk holds them before it writes. The
 // headings a fragment names are read from the disk: a run moves no heading.
 func CheckLinksIn(root string, files []string, read func(rel string) (string, error)) []Problem {
+	return checkLinks(files, read, func(rel string) bool {
+		_, err := os.Stat(filepath.Join(root, rel))
+		return err == nil
+	})
+}
+
+func checkLinks(files []string, read func(string) (string, error), exists func(string) bool) []Problem {
 	var problems []Problem
 	headings := map[string]map[string]bool{}
+	anchors := func(rel string) map[string]bool {
+		if headings[rel] == nil {
+			data, _ := read(rel)
+			headings[rel] = anchorsInMarkdown(data)
+		}
+		return headings[rel]
+	}
 	for _, rel := range files {
 		data, err := read(rel)
 		if err != nil {
 			problems = append(problems, Problem{rel, err.Error()})
 			continue
 		}
-		text := inlineCodeRE.ReplaceAllString(fencedRE.ReplaceAllString(data, ""), "")
+		text := inlineCodeRE.ReplaceAllString(outsideFencedMarkdown(data), "")
 		dir := filepath.Dir(rel)
-		self := filepath.ToSlash(filepath.Join(root, rel))
 		for _, m := range linkRE.FindAllStringSubmatch(text, -1) {
 			target := m[1]
 			if target == "" {
 				target = m[2]
+			}
+			if target == "" {
+				target = m[3]
+			}
+			if target == "" {
+				target = m[4]
 			}
 			if strings.HasPrefix(target, "{{") || strings.HasPrefix(target, "<") {
 				continue
 			}
 			if strings.HasPrefix(target, "#") {
 				// A fragment of this very page.
-				if headings[self] == nil {
-					headings[self] = headingAnchors(self)
-				}
-				if !headings[self][normalFragment(target[1:])] {
+				if !anchors(rel)[normalFragment(target[1:])] {
 					problems = append(problems, Problem{rel, "link " + target + ": no heading with that anchor on this page"})
 				}
 				continue
@@ -89,19 +111,15 @@ func CheckLinksIn(root string, files []string, read func(rel string) (string, er
 			}
 			path, frag, _ := strings.Cut(target, "#")
 			path, _ = url.PathUnescape(path)
-			abs := filepath.Clean(filepath.Join(root, dir, path))
-			if _, err := os.Stat(abs); err != nil {
+			dest := filepath.ToSlash(filepath.Join(dir, path))
+			if !exists(dest) {
 				problems = append(problems, Problem{rel, "broken link " + target})
 				continue
 			}
 			if frag == "" || !strings.HasSuffix(strings.ToLower(path), ".md") {
 				continue
 			}
-			key := filepath.ToSlash(abs)
-			if headings[key] == nil {
-				headings[key] = headingAnchors(abs)
-			}
-			if !headings[key][normalFragment(frag)] {
+			if !anchors(dest)[normalFragment(frag)] {
 				problems = append(problems, Problem{rel, fmt.Sprintf("link %s: no heading with anchor #%s in %s", target, frag, path)})
 			}
 		}
@@ -122,37 +140,13 @@ func normalFragment(frag string) string {
 // headingAnchors returns the GitHub-style anchors of every heading in a file,
 // read the way the binary's documentation reader reads them (internal/docs),
 // so an anchor this check accepts is one every reader finds.
-func headingAnchors(path string) map[string]bool {
+func anchorsInMarkdown(data string) map[string]bool {
 	out := map[string]bool{}
-	data, err := readFile(path)
-	if err != nil {
-		return out
-	}
-	text := fencedRE.ReplaceAllString(string(data), "")
-	// An explicit HTML anchor is a target GitHub honours as well; the Russian
-	// README uses them where a heading's generated anchor is not stable.
-	for _, m := range htmlAnchorRE.FindAllStringSubmatch(text, -1) {
+	for _, m := range htmlAnchorRE.FindAllStringSubmatch(outsideFencedMarkdown(data), -1) {
 		out[strings.ToLower(m[1])] = true
 	}
-	if !strings.Contains(text, "\n#") && !strings.HasPrefix(text, "#") {
-		return out
-	}
-	seen := map[string]int{}
-	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(line, "#") {
-			continue
-		}
-		title := strings.TrimLeft(line, "#")
-		if !strings.HasPrefix(title, " ") {
-			continue
-		}
-		slug := Slug(strings.TrimSpace(title))
-		if n := seen[slug]; n > 0 {
-			out[fmt.Sprintf("%s-%d", slug, n)] = true
-		} else {
-			out[slug] = true
-		}
-		seen[slug]++
+	for _, h := range docs.ParseHeadings(data) {
+		out[h.Anchor] = true
 	}
 	return out
 }

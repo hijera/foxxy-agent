@@ -11,52 +11,65 @@ Download the archive for your platform from
 (Unix: `~/.local/bin`; Windows: `%LOCALAPPDATA%\Programs\foxxycode`).
 
 The Linux and macOS archives also carry **`foxxycode.1`**, **`foxxycode.bash`** and
-**`foxxycode.zsh`** beside the binary. Put them under the **`share`** directory that pairs with
-the **`bin`** you installed into (`~/.local/bin` -> `~/.local/share`) and **`foxxycode update`**
-refreshes them along with the binary, so **`man foxxycode`** and Tab completion never fall behind
-the release that is running (see [update.md](update.md#the-man-page-and-the-completions-beside-it)).
+**`foxxycode.zsh`** beside the binary. With the binary at **`~/.local/bin`**, place them at
+**`~/.local/share/man/man1/foxxycode.1`**, **`~/.local/share/bash-completion/completions/foxxycode`**
+and **`~/.local/share/zsh/site-functions/_foxxycode`** respectively; **`foxxycode update`** refreshes
+them along with the binary, so **`man foxxycode`** and Tab completion never fall behind the release
+that is running (see [update.md](update.md#the-man-page-and-the-completions-beside-it)).
 
 Bootstrap the config when missing:
 
 ```bash
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
+  tmp="$(mktemp)" &&
+    curl -fsSL https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml -o "$tmp" &&
+    mkdir -p ~/.foxxycode &&
+    mv "$tmp" ~/.foxxycode/config.yaml
+  status=$?
+  rm -f "$tmp"
+  (exit "$status")
+fi
 ```
 
-The script installs no systemd unit. On Linux, to keep **`foxxycode serve`** running as a service of
+Replace **`0.3.66`** in that URL with the release you installed, so the example matches the binary's schema.
+
+A manual installation installs no systemd unit. On Linux, to keep **`foxxycode serve`** running as a service of
 your account, run **`foxxycode serve install`** once the configuration has a provider key: it writes
-**`~/.config/systemd/user/foxxycode.service`** for the binary the script installed, enables it and
-starts it in **`~/FoxxyCode`**. The script ends by saying so. See
+**`~/.config/systemd/user/foxxycode.service`** for the binary you installed, enables it and
+starts it in **`~/FoxxyCode`**. See
 [the service guide](../operate/serve.md#as-a-systemd-user-service-on-linux).
 
 ## Linux packages (deb, rpm)
 
 Every release publishes a **`.deb`** and an **`.rpm`** for **x86_64** and **arm64** beside the
 archives, so FoxxyCode can be installed the way the rest of the system is - and removed the same way.
-Prefer this over the install script on a machine you administer: the files are tracked by the
+Prefer this over manual archive installation on a machine you administer: the files are tracked by the
 package database, the man page and shell completions are wired up for you, and `foxxycode update`
 knows not to fight your package manager.
 
 **Debian, Ubuntu and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.deb" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.deb" SHA256SUMS | sha256sum -c - &&
+  sudo apt-get install "./foxxycode_${version}_linux_${arch}.deb"
 ```
 
 **Fedora, RHEL, openSUSE and derivatives**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.rpm" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.rpm" SHA256SUMS | sha256sum -c - &&
+  sudo dnf install "./foxxycode_${version}_linux_${arch}.rpm"
 ```
 
-Replace **`0.2.63`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The
-[releases page](https://github.com/hijera/foxxy-agent/releases) lists what each tag
-published, and **`SHA256SUMS`** beside them covers the packages too:
-
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+Replace **`0.3.66`** with the release you want and **`amd64`** with **`arm64`** on 64-bit ARM. The examples download **`SHA256SUMS`** and verify the selected package before calling the installer. On openSUSE, use **`sudo zypper install ./foxxycode_${version}_linux_${arch}.rpm`** instead of the **`dnf`** command.
 
 The packages suggest **`tmux`** and do not install it. FoxxyCode runs without it, and its console runs
 well inside it: a session there outlives a closed terminal or a dropped SSH connection. **`apt`**
@@ -186,8 +199,8 @@ foxxycode serve install    # Linux: as a systemd user service
 ```
 
 On Linux with systemd, **`foxxycode serve install`** runs it as a user service of your account instead:
-it enables the unit a package installed, or writes one for a binary the install script put in
-place, and starts it working in **`~/FoxxyCode`**. **`foxxycode serve uninstall`** takes it away again. See
+it enables the unit a package installed, or writes one for a manually installed binary,
+and starts it working in **`~/FoxxyCode`**. **`foxxycode serve uninstall`** takes it away again. See
 [the service guide](../operate/serve.md#as-a-systemd-user-service-on-linux) for the log, keeping it
 running after logout and removing it. **`foxxycode serve --daemon`** is the route where there is no
 systemd.

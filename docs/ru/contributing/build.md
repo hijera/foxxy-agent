@@ -10,7 +10,7 @@
 
 Дополнительно:
 
-- **`golangci-lint` v2.x** (собранный Go **1.26** или новее) - для **`make lint`**, который выполняет один проход без тегов и по одному для каждого дополнительного тега (**`cli`**, **`browser`**, **`gateway`**, **`swarm`**, **`http,scheduler,memory,gateway,swarm`**); **`make lint-ui`** добавляет проход встроенной SPA, а **`make lint-windows`** - Windows. CI устанавливает закреплённую версию через **`go install`** и вызывает те же цели, поэтому локальное и CI-покрытие не расходятся.
+- **`golangci-lint` v2.x** (собранный Go **1.26** или новее) - для **`make lint`**, который выполняет проходы без тегов, со всеми тегами кроме UI и с полным набором тегов, затем **`ui-typecheck`**; **`make lint-ui`** запускает полный проход встроенной SPA, а **`make lint-windows`** повторяет три прохода для Windows, добавляя **`desktop`**. CI устанавливает закреплённую версию через **`go install`** и вызывает те же цели, поэтому локальное и CI-покрытие не расходятся.
 - **Python 3.8+** - только для интерактивного мастера сборки ([`scripts/build.py`](../../../scripts/build.py)); только stdlib, без пакетов `pip`.
 
 ## Интерактивный мастер сборки
@@ -60,7 +60,7 @@ python scripts/build.py --target all --preset full
 | IntelliJ | **`editors/intellij/build/distributions/*.zip`** |
 | VS Code | **`editors/vscode/*.vsix`** (по одному на **`--vscode-target`**) |
 
-**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
+**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway swarm` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
 
 Выполните **`python scripts/build.py --help`** для полного списка флагов (описания на русском).
 
@@ -69,7 +69,7 @@ python scripts/build.py --target all --preset full
 **HTTP gateway**, **встроенная SPA**, **планировщик** и **память** управляются build-тегами Go. Для одного бинарника, соответствующего стандартному образу **Docker** и включающего каждую дополнительную возможность:
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway"
+make build TAGS="http ui scheduler memory cli browser gateway swarm"
 ```
 
 Результат: **`build/foxxycode`**.
@@ -79,7 +79,7 @@ make build TAGS="http ui scheduler memory cli browser gateway"
 ```bash
 make ui-build   # only when using -tags=...,ui,... with http; Makefile runs this for you on `make build`
 VERSION="$(make -s print-version)"
-go build -tags=http,ui,scheduler,memory,cli,browser,gateway \
+go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm \
   -ldflags "-X github.com/hijera/foxxycode-agent/internal/version.Version=${VERSION}" \
   -o build/foxxycode \
   ./cmd/foxxycode/
@@ -227,7 +227,16 @@ python scripts/build.py --target cli --preset desktop
 
 **Замечание о лицензии:** сборки desktop связывают [`github.com/jchv/go-webview2`](https://github.com/jchv/go-webview2) (лицензия **`Other/NOASSERTION`** в **`go.mod`**). Проверьте перед распространением.
 
-**Ручной smoke:** удалите **`%USERPROFILE%\.foxxycode\config.yaml`**, запустите **`build\foxxycode-desktop.exe`**, завершите onboarding, перезапустите и подтвердите, что modal остаётся закрытым.
+**Ручной smoke:** используйте новый временный домашний каталог для обоих запусков, не затрагивая настоящую конфигурацию и сессии.
+
+```powershell
+$smokeHome = Join-Path $env:TEMP ("foxxycode-desktop-smoke-" + [guid]::NewGuid().ToString("N"))
+$env:FOXXYCODE_HOME = $smokeHome
+& build\foxxycode-desktop.exe
+# Complete onboarding, close the app, then run it once more in this same shell.
+& build\foxxycode-desktop.exe
+# The onboarding modal stays closed. Remove only $smokeHome afterwards.
+```
 
 ## Пакеты распространения
 
@@ -404,16 +413,6 @@ python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-
 
 `--max-files`, `--max-conflict-blocks` и `--max-divergences` добавляют разрезы по стоимости на безопасных checkpoint релизов. Стоимость файлов и строк использует чистый диапазон и исключает пути, помеченные `cost: false` в `upstream-policy.yaml`, а также распознанные медиа. Блоки конфликтов измеряются тем же нормализованным трёхсторонним слиянием, что `preview`, поэтому запрос этого бюджета дороже и требует закоммиченной базы форка. Один слишком большой PR искусственно не разделяется: он получает `over_budget: true` и предупреждение. Два прочтения бюджета намеренно различаются: разрез выполняется, когда волна *достигает* бюджета (поэтому разрезанная так волна находится на бюджете и может закрыться), а `over_budget` отмечает только волну, которая действительно его *превышает*, - это возможно только при отсутствии другого безопасного checkpoint для разреза. Без этих опций планировщик сохраняет поведение по коммитам и тегам и не запускает предпросмотры слияний. План является только помощью планирования; он ничего не получает, не применяет, не записывает и не проверяет.
 
-### Оценка эквивалентности от upstream
-
-```bash
-python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HEAD
-```
-
-По умолчанию на похожую возможность форка отвечают `adapt_upstream`: берут реализацию upstream с минимальными намеренными изменениями форка и адаптируют её тесты. Не пропускайте источник только потому, что в FoxxyCode уже есть сопоставимая возможность. Так будущие порты остаются близки к upstream и не сохраняют случайные расхождения.
-
-`identical_upstream` - строгое исключение. Каждый файл реализации и тестов, изменённый коммитом, должен совпадать после обычной нормализации branding и окончаний строк репозитория, включая удаления и executable-режимы. При rename должен совпадать пункт назначения, а старый путь форка должен отсутствовать, если пути различаются. Двоичное, не UTF-8, структурное или различающееся содержимое не даёт такой рекомендации. Редакторские файлы сообщаются отдельно и не определяют идентичность кода. Отчёт предлагает `ported` только для этого случая и `adapted` в остальных. Он никогда не пишет реестр, не убирает расхождение и не заменяет необходимые поведенческие тесты.
-
 ### Сравнение с форком
 
 ```bash
@@ -423,6 +422,16 @@ python scripts/upstream.py overlap --from 1.2.27 --to 1.3.0 --fork-base HEAD
 `overlap` отвечает на один вопрос для каждого изменённого файла: форк уже совпадает с нормализованной целью upstream? Он сравнивает только содержимое без слияния и сообщает `identical` (уже портировано), `mode_only`, `differs`, `absent` (нет аналога в форке), `remains_in_fork` (upstream удалил, форк сохранил), `already_absent` и неопределённые dispositions `binary`, `non_utf8` и `special_entry`. Пути отображаются теми же правилами branding, что `preview`, а текст upstream ребрендируется, тогда как текст форка получает только нормализацию окончаний строк.
 
 `identical` означает совпадение байтов после механической нормализации, а не проверенный порт. Используйте его, чтобы убрать уже поглощённые файлы из списка ревью, а не как доказательство.
+
+### Оценка эквивалентности от upstream
+
+```bash
+python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HEAD
+```
+
+По умолчанию на похожую возможность форка отвечают `adapt_upstream`: берут реализацию upstream с минимальными намеренными изменениями форка и адаптируют её тесты. Не пропускайте источник только потому, что в FoxxyCode уже есть сопоставимая возможность. Так будущие порты остаются близки к upstream и не сохраняют случайные расхождения.
+
+`identical_upstream` - строгое исключение. Каждый файл реализации и тестов, изменённый коммитом, должен совпадать после обычной нормализации branding и окончаний строк репозитория, включая удаления и executable-режимы. При rename должен совпадать пункт назначения, а старый путь форка должен отсутствовать, если пути различаются. Двоичное, не UTF-8, структурное или различающееся содержимое не даёт такой рекомендации. Редакторские файлы сообщаются отдельно и не определяют идентичность кода. Отчёт предлагает `ported` только для этого случая и `adapted` в остальных. Он никогда не пишет реестр, не убирает расхождение и не заменяет необходимые поведенческие тесты.
 
 ### Применение чистых слияний
 
@@ -580,13 +589,16 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`**, **`foxxycode_X.Y.Z_linux_arm64.deb`** и соответствующие файлы **`.rpm`** | Пакеты Linux для x86_64 и arm64 |
 | **`foxxycode_X.Y.Z_android_arm64.tar.gz`**, **`foxxycode_X.Y.Z_android_amd64.tar.gz`** | Android arm64 и x86_64 под Termux (см. [выше](#android-termux)) |
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
-| **`SHA256SUMS`** | Checksums для архивов выше |
+| **`foxxycode.rb`** | Homebrew cask, собранный из архивов macOS |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Оболочка desktop Windows на WebView2 |
+| **`SHA256SUMS`** | Контрольные суммы архивов CLI, desktop и пакетов Linux выше, но не ассетов плагинов редакторов; cask сам закрепляет контрольные суммы macOS |
 
-Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**. Ручной запуск после существования тега:
+Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Ручной запуск после существования тега:
 
 ```bash
 gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z
@@ -604,4 +616,4 @@ go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=84d138293381992a -->
+<!-- docsgen:source sha256=33cbb813e054e233 -->

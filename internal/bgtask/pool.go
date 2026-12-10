@@ -26,6 +26,8 @@ const (
 	maxClockTimeoutSeconds   = int(math.MaxInt64 / int64(time.Second))
 )
 
+var terminateProcessGroupByPID = platform.TerminateProcessGroupByPID
+
 // ErrPoolFull is returned when a session already runs its maximum number of
 // concurrent tasks.
 var ErrPoolFull = errors.New("background task pool is full for this session")
@@ -648,8 +650,8 @@ func (p *Pool) Output(sessionID, taskID string, tailLines int) (string, Snapshot
 func (p *Pool) Stop(sessionID, taskID string) (Snapshot, error) {
 	t, err := p.lookup(sessionID, taskID)
 	if err != nil {
-		if survivor, ok := p.stopSurvivor(sessionID, taskID); ok {
-			return survivor, nil
+		if survivor, ok, stopErr := p.stopSurvivor(sessionID, taskID); ok {
+			return survivor, stopErr
 		}
 		return Snapshot{}, err
 	}
@@ -702,12 +704,12 @@ func (p *Pool) Wait(ctx context.Context, sessionID, taskID string, timeout time.
 // stopSurvivor terminates a task left behind by an earlier foxxycode process, using
 // the process group id the bundle recorded. Reports false when the bundle has no
 // such task.
-func (p *Pool) stopSurvivor(sessionID, taskID string) (Snapshot, bool) {
+func (p *Pool) stopSurvivor(sessionID, taskID string) (Snapshot, bool, error) {
 	p.mu.RLock()
 	dir := p.sessionDirs[strings.TrimSpace(sessionID)]
 	p.mu.RUnlock()
 	if dir == "" {
-		return Snapshot{}, false
+		return Snapshot{}, false, nil
 	}
 
 	for _, snap := range LoadPersisted(dir) {
@@ -717,15 +719,18 @@ func (p *Pool) stopSurvivor(sessionID, taskID string) (Snapshot, bool) {
 		// Same reasoning as Survivors: a finished record's pid is stale, and
 		// pids get reused.
 		if snap.Status == StatusOrphaned && snap.PID > 0 && platform.ProcessGroupAlive(snap.PID, snap.ProcessStartedAt) {
-			_ = platform.TerminateProcessGroupByPID(snap.PID, snap.ProcessStartedAt, defaultStopGrace)
+			if err := terminateProcessGroupByPID(snap.PID, snap.ProcessStartedAt, defaultStopGrace); err != nil {
+				snap.Error = err.Error()
+				return snap, true, err
+			}
 			snap.Status = StatusStopped
 			finished := p.now()
 			snap.FinishedAt = &finished
 			writePersistedSnapshot(dir, snap)
 		}
-		return snap, true
+		return snap, true, nil
 	}
-	return Snapshot{}, false
+	return Snapshot{}, false, nil
 }
 
 // Survivors returns the tasks of a session whose processes outlived the foxxycode
@@ -764,8 +769,8 @@ func (p *Pool) Survivors(sessionID string) []Snapshot {
 	return out
 }
 
-// ReapSurvivors terminates every survivor of a session and returns what it
-// killed.
+// ReapSurvivors attempts to terminate every survivor of a session and returns
+// which groups stopped and which could not be stopped.
 func (p *Pool) ReapSurvivors(sessionID string) []Snapshot {
 	p.mu.RLock()
 	dir := p.sessionDirs[strings.TrimSpace(sessionID)]
@@ -773,7 +778,10 @@ func (p *Pool) ReapSurvivors(sessionID string) []Snapshot {
 
 	reaped := p.Survivors(sessionID)
 	for i := range reaped {
-		_ = platform.TerminateProcessGroupByPID(reaped[i].PID, reaped[i].ProcessStartedAt, defaultStopGrace)
+		if err := terminateProcessGroupByPID(reaped[i].PID, reaped[i].ProcessStartedAt, defaultStopGrace); err != nil {
+			reaped[i].Error = err.Error()
+			continue
+		}
 		reaped[i].Status = StatusStopped
 		finished := p.now()
 		reaped[i].FinishedAt = &finished

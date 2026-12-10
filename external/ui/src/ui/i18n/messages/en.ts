@@ -1875,6 +1875,7 @@ export const messagesEn: Record<string, string> = {
   "docs.subtitle": "FoxxyCode {version}",
   "docs.loading": "Loading…",
   "docs.error": "The documentation could not be loaded: {message}",
+  "docs.retry": "Retry",
   "docs.search.placeholder": "Search the documentation",
   "docs.search.label": "Search results",
   "docs.search.empty": "Nothing matches; try other or fewer words",

@@ -11,6 +11,80 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestRussianBuiltInDocsSharedAnchors(t *testing.T) {
+	lib, err := For(Russian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[string]string{
+		"reference/config#autocomplete-1":                            "autocomplete",
+		"reference/config#vcssvn":                                    "vcs.svn",
+		"reference/config#debug-1":                                   "debug",
+		"reference/tools#browser":                                    "Браузер",
+		"reference/tools#subversion":                                 "Subversion",
+		"getting-started/configuration#full-configuration-schema":    "Полная схема конфигурации",
+		"getting-started/configuration#devin":                        "devin",
+		"features/message-queue#in-the-console":                      "В консоли",
+		"features/mcp#streamable-http-supported":                     "Streamable HTTP (поддерживается)",
+		"features/compaction#result-eviction":                        "Вытеснение результатов",
+		"reference/http-api#workspace-files-and-edits":               "Файлы рабочей папки и правки",
+		"contributing/architecture#prompt-templates-internalprompts": "Шаблоны промптов (internal/prompts)",
+	} {
+		page, anchor, err := lib.Resolve(ref)
+		if err != nil {
+			t.Errorf("%s: %v", ref, err)
+			continue
+		}
+		heading, _ := page.heading(anchor)
+		if heading.Text != want {
+			t.Errorf("%s: heading %q, want %q", ref, heading.Text, want)
+		}
+	}
+}
+
+func TestRussianPublicSectionURLResolvesThroughItsLocalHeading(t *testing.T) {
+	lib, err := LoadLang(translatedFS(), "dev", English)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{
+		"https://hijera.github.io/foxxy-agent/ru/guide/start.md#%D1%83%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BA%D0%B0",
+		"ru/start.md#установка",
+		"ru/Guide/start.md#установка",
+	} {
+		_, anchor, err := lib.Resolve(ref)
+		if err != nil || anchor != "install" {
+			t.Fatalf("%s: anchor = %q, err = %v; want install", ref, anchor, err)
+		}
+	}
+}
+
+func TestRussianThreeLetterPrefixUsesTheWrittenQuery(t *testing.T) {
+	terms := tokenize("фай")
+	if !reflect.DeepEqual(terms, []string{"фа"}) {
+		t.Fatalf("terms = %v", terms)
+	}
+	idx := &index{vocab: []string{"файл"}, postings: map[string][]posting{"файл": {}}}
+	if got := queryExpansions(idx, terms[0], indexTokens("фай")); len(got) == 0 {
+		t.Fatal("three-letter query prefix does not expand to файл")
+	}
+}
+
+func TestQueryExpansionsDoNotCountOneTermTwice(t *testing.T) {
+	idx := &index{
+		vocab: []string{"файл", "файлы"},
+		postings: map[string][]posting{
+			"файл":  {},
+			"файлы": {},
+		},
+	}
+	got := queryExpansions(idx, "файл", []string{"файлы"})
+	want := []expansion{{term: "файл", weight: 1}, {term: "файлы", weight: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expansions = %#v, want %#v", got, want)
+	}
+}
+
 func TestLangTakesEverySpellingOfALocale(t *testing.T) {
 	for in, want := range map[string]string{
 		"ru":          Russian,
@@ -347,9 +421,33 @@ func TestStemRussian(t *testing.T) {
 		"поиск":        "поиск",
 		"поиска":       "поиск",
 		"ход":          "ход",
+		// The derivational -ость is removed only from R2: it stays on
+		// скорость and goes on возможность.
+		"скорость":    "скорост",
+		"возможность": "возможн",
 	} {
 		if got := stemRussian(in); got != want {
 			t.Errorf("stemRussian(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// ruRegions starts RV after the first vowel and R2 after the first
+// non-vowel that follows a vowel, twice; a region that does not exist starts
+// at the end of the word.
+func TestRuRegions(t *testing.T) {
+	for _, tc := range []struct {
+		word   string
+		pV, p2 int
+	}{
+		{"ббб", 3, 3},
+		{"мама", 2, 4},
+		{"скорость", 3, 6},
+		{"возможность", 2, 6},
+	} {
+		pV, p2 := ruRegions([]rune(tc.word))
+		if pV != tc.pV || p2 != tc.p2 {
+			t.Errorf("ruRegions(%q) = %d, %d, want %d, %d", tc.word, pV, p2, tc.pV, tc.p2)
 		}
 	}
 }

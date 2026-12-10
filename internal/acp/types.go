@@ -860,6 +860,10 @@ type PermissionRequestParams struct {
 	// instead of the configuration, so a session switched to ask on a server
 	// configured for bypass is still asked (permission.AutoApproves).
 	SessionPermissionMode string `json:"-"`
+
+	// TurnLang preserves the documentation language when a sender persists
+	// this request for a later resume.
+	TurnLang string `json:"-"`
 }
 
 // PermissionToolCall describes the tool call needing permission.
@@ -1000,6 +1004,9 @@ type Resource struct {
 	URI      string `json:"uri"`
 	MimeType string `json:"mimeType,omitempty"`
 	Text     string `json:"text,omitempty"`
+
+	// InlineFailed marks a resource whose read failed, independently of its display text.
+	InlineFailed bool `json:"-"`
 
 	// Mention describes a resource the agent resolved from an "@" reference.
 	// It stays in the process: the model reads it as attributes of the

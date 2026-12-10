@@ -20,11 +20,13 @@ Codex собирает цепочку инструкций **один раз з�
 | `SessionStart` | `startup\|resume\|clear\|compact\|fork` | каждое правило, во frontmatter которого есть `alwaysApply: true` |
 | `PreToolUse` | `^(apply_patch\|Edit\|Write)$` | правила, чьи `globs` покрывают файл из ожидающего патча |
 
+Конфигурация находится в `.codex/hooks.json`. Оба обработчика запускают один скрипт, который ветвится по `hook_event_name` из payload хука. Команда по умолчанию использует `python3`; `commandWindows` использует `python`, потому что Windows может разрешить `python3` в заглушку Microsoft Store вместо установленного интерпретатора. Обе команды требуют Python 3 на `PATH`. Лаунчер `commandWindows` поднимается от рабочего каталога вверх в поисках `attach_rules.py` и завершается с кодом 0 без вложений, если его нет, поэтому сессия вне репозитория не блокируется хуком.
+
+Лаунчер Windows использует `python -X utf8` и ищет `.codex/hooks/attach_rules.py`, поднимаясь от текущего каталога Python через родительские. Так пути остаются в Unicode, вложенный каталог работает, а путь не передаётся через stdout нативной команды. В частности, Windows PowerShell может декодировать UTF-8-вывод `git rev-parse` с кодовой страницей OEM, превращая кириллическое имя пользователя в другой путь ещё до запуска Python. Успешная проверка в терминале с UTF-8-профилем не доказывает, что раннер хуков Codex сможет запустить эту команду.
 
 
 
-
-В этом репозитории при старте сессии приходит `russian-wording`. Тематические правила для Go, HTTP, шлюза и UI привязаны к путям и подключаются по необходимости. Правка `external/httpserver/server.go` подтягивает `api-layer`, `architecture`, `code-style`, `implementation-order`, `testing` и `workflow`, а правка в `external/ui/src/` подтягивает ещё `ui-spa` и `ui-verification`.
+В этом репозитории при старте сессии приходит `russian-wording`. Тематические правила для Go, HTTP, шлюза и UI привязаны к путям и подключаются по необходимости. Правка `external/httpserver/server.go` подтягивает `api-layer`, `architecture`, `code-style`, `implementation-order`, `testing`, `workflow` и `upstream-divergences`, а правка в `external/ui/src/` подтягивает ещё `ui-spa` и `ui-verification`.
 
 ## Как это работает
 
@@ -61,7 +63,7 @@ make test-agent-rules
 
 Она проверяет `globs` в виде скаляра и списка YAML, структурированные пути правок, активацию правил провайдера, доставку в OpenCode и отсутствие ручного индекса для Codex.
 
-Запустите скрипт вручную с искусственными входными данными. Он читает JSON со stdin и пишет JSON в stdout, поэтому сессия Codex не нужна.
+Запустите скрипт вручную с искусственными входными данными. Он читает JSON со stdin и пишет JSON в stdout, поэтому сессия Codex не нужна. В Git Bash в Windows замените `python3` на `python` в этих проверках:
 
 ```bash
 echo '{"hook_event_name":"PreToolUse","session_id":"probe","tool_input":{"command":"*** Begin Patch\n*** Update File: external/httpserver/server.go\n*** End Patch"}}' | python3 .codex/hooks/attach_rules.py
@@ -81,15 +83,17 @@ rm -rf "${TMPDIR:-/tmp}"/codex-attach-rules-*
 
 Если в настоящей сессии хук ничего не выводит, сначала проверьте `/hooks`. Обычно причина в доверии.
 
+Статистика хуков отличает пропущенный хук от неудачного запуска. Если строка сообщает `hook exited with code 1`, хук запустился и упал; повторное одобрение команду не исправит. Разверните строку, чтобы увидеть вывод. Старый лаунчер Windows мог завершаться с этой общей ошибкой ещё до `attach_rules.py`, хотя непосредственный запуск скрипта проходил. Обновите обе Windows-команды до лаунчера из этого чекаута, просмотрите изменённые определения через `/hooks` и возобновите или перезапустите сессию, чтобы `SessionStart` снова доставил постоянные правила.
 
-
-
+Запустите регрессионные проверки лаунчера в Windows:
 
 ```powershell
 python -X utf8 scripts/test_codex_hooks.py
 ```
 
 
+
+Они прогоняют настроенные команды через `cmd.exe` и Windows PowerShell с OEM-декодированием во временном чекауте с пробелами и кириллицей в пути. Проверяются правила при старте сессии, правило по путям из вложенного каталога с абсолютным путём Unicode к файлу, подавление дубликатов и matcher `fork` при старте.
 
 ## Добавление и изменение правила
 
@@ -116,6 +120,8 @@ codex execpolicy check --pretty --rules ~/.codex/rules/default.rules -- go test 
 | Cursor | `alwaysApply: true` в `.cursor/rules/*.mdc` | `globs` в том же frontmatter |
 | Claude Code | `CLAUDE.md` (здесь это символическая ссылка на `AGENTS.md`) | родная привязка к путям в `.claude/rules/*.md` |
 | Codex | `AGENTS.md` и хук `SessionStart` | хук `PreToolUse`, эта страница |
+| ZCode | [конфигурация хуков рабочей папки](zcode-hooks.md) | хук `PreToolUse` над полями путей в JSON |
+| Kimi Code | [конфигурация хуков пользовательского уровня](kimi-code-hooks.md) | хук `PreToolUse` над полями путей в JSON |
 
 Документация Codex - [Hooks](https://developers.openai.com/codex/hooks) и [Custom instructions with AGENTS.md](https://developers.openai.com/codex/guides/agents-md).
 

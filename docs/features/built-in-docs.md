@@ -9,7 +9,7 @@ The same pages are open from every surface:
 | Web UI | **Docs** in the rail, **F1**, `/docs [words or page]` in the composer, or an address `#/docs/<page>#<section>` | A reader: contents, the page, the sections of the page, search, the page before and after, **Ask the agent** |
 | Console | **F1**, or `/docs [words or page]` | A help screen over the editor: search, then the page opened at the section found |
 | Shell | `foxxycode docs list`, `foxxycode docs search <words>`, `foxxycode docs show <page>[#section]` | The contents, the best sections, a page or a section as Markdown |
-| The agent | the tools `foxxycode_docs_search` and `foxxycode_docs_read` | Search and read, in every mode |
+| The agent | the tools `foxxycode_docs_search` and `foxxycode_docs_read` | Search and read in agent, docs, ask and debug mode; not in plan mode |
 | A prompt | `@foxxycode:<page>#<section>` | The page or the section attached to the message |
 
 ## Pages and sections
@@ -24,23 +24,23 @@ Images, videos and links to files of the repository point at GitHub at the relea
 
 ## Languages
 
-The documentation is written in English and translated into Russian: every page has its translation under `docs/ru/`, at the same path, and the binary carries both. There is no language switch in the reader. Every surface shows the language it already knows you use:
+The documentation is written in English and translated into Russian: every page the map carries under `docs/` has its translation under `docs/ru/`, at the same path, and the binary carries both. The design records of `docs/plans/`, the assets and the pages the map keeps at the root of the repository stay English; a Russian page embeds the same screenshots. There is no language switch in the reader. Every surface shows the language it already knows you use:
 
 | Surface | The language it shows |
 | --- | --- |
 | Web UI (and the Telegram Mini App) | the language of the interface, **Settings → Appearance** or the browser's |
-| Telegram and other messengers | the language the person's Telegram client reports (`language_code`), else the language they write in |
+| Telegram and other messengers | Telegram: the language the person's client reports (`language_code`), else the language they write in; other messengers, Pachca among them: the language they write in |
 | Console, `foxxycode docs` | `FOXXYCODE_LANG`, else the terminal's locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG`; `foxxycode docs --lang ru` for one command |
 | The agent's tools | the `lang` the call names, else the language of the turn: the surface's, else the language the person wrote the prompt in |
 | `@foxxycode:` in a prompt | the language of the surface the turn came from, else the language you wrote the prompt in |
 
-A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt, and a prompt in neither reads English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://foxxycode.dev/ru/docs/<page>`.
+A surface whose language has no translation (a German terminal, a Ukrainian Telegram client) leaves the choice to the language of the prompt. The fallback is script-based: any Cyrillic letter selects Russian; everything else selects English. A page keeps its address in both languages, and so does a section: a Russian heading answers to the anchor of the English heading at the same place, so `foxxycode:features/mentions#completion`, `@foxxycode:features/mentions#completion` or `#/docs/features/mentions#completion` open the same section whatever the language, and a link the agent wrote in one opens in the other. The public copy of a Russian page is `https://hijera.github.io/foxxy-agent/ru/<page>.md`.
 
 ## Search
 
 The search ranks sections, not pages, so a hit lands on the paragraph that answers. It scores each section with BM25 over three fields - the page title, the section heading and the text - with the heading and the title counting more than the text, so a query that names a chapter finds the chapter. Words match regardless of case after stemming, a light English one (`sessions` finds `session`) and the Snowball stemmer for Russian (`сессиями` finds `сессия`, `ё` reads as `е`), an identifier is matched whole and by its parts (`max_turns` and `turns` both find `agent.max_turns`), and a word of three letters or more also finds the words it begins, so a query typed letter by letter finds pages before it is finished. At most three sections of one page are shown, so a long page does not push the others out. Each hit carries a snippet: the run of the section's text holding the most matched words, with those words marked.
 
-The index is built the first time something searches, in about a tenth of a second, and kept for the life of the process.
+The index is built once per language the first time something searches that language, in about a tenth of a second, and kept for the life of the process.
 
 ## The web UI reader
 
@@ -96,9 +96,9 @@ The agent reaches for its documentation when a question is about FoxxyCode itsel
 
 A search that names no `lang` and finds nothing in the language of the turn tries the language of the query, so a Russian query in a turn an editor started in English still finds the Russian sections.
 
-Both need no permission and are offered in agent, plan and ask mode, to subagents, and to the built-in `explore` subagent. In the chat a call reads as what it does, with the query or the page beside it: *searching the documentation* and *reading the documentation* in the web UI, *Searching the docs* and *Reading the docs* in the console. A page is read in parts of about 24 thousand characters: a long one ends with the line to continue at and the list of its sections, so the model reads the section it needs rather than the whole page.
+Both need no permission and are offered in agent, docs, ask and debug mode, to subagents, and to the built-in `explore` subagent. They are not offered in plan mode. In the chat a call reads as what it does, with the query or the page beside it: *searching the documentation* and *reading the documentation* in the web UI, *Searching the docs* and *Reading the docs* in the console. A page is read in parts of about 24 thousand characters: a long one ends with the line to continue at and the list of its sections, so the model reads the section it needs rather than the whole page.
 
-Pointing a user at a page, the agent writes the mention `@foxxycode:<page>#<section>` or a `foxxycode:` link rather than an address: both open the page in the reader of the very binary that answered. The public address `https://github.com/hijera/foxxy-agent/blob/main/docs/<page>.md` is for what leaves FoxxyCode, and the only command line spelling is the one the binary answers, `foxxycode docs show <page>[#section]` beside `foxxycode docs search` and `foxxycode docs list`.
+Pointing a user at a page, the agent writes the mention `@foxxycode:<page>#<section>` or a `foxxycode:` link rather than an address: both open the page in the reader of the very binary that answered. The public address `https://hijera.github.io/foxxy-agent/<page>.md` (`https://hijera.github.io/foxxy-agent/ru/<page>.md` for the Russian page) is for what leaves FoxxyCode, and the only command line spelling is the one the binary answers, `foxxycode docs show <page>[#section]` beside `foxxycode docs search` and `foxxycode docs list`.
 
 ## Mentioning a page
 

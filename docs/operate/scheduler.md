@@ -6,7 +6,7 @@ The scheduler is an optional cron-like runner. It reads flat `*.md` job files (Y
 
 Pieces:
 
-- **`external/scheduler`** - the **`Serve`** entry **`foxxycode serve`** runs under **`scheduler.enable`**; the console and **`foxxycode acp`** start the same daemon with **`--scheduler`**.
+- **`external/scheduler`** - the **`Serve`** entry **`foxxycode serve`** runs under **`scheduler.enable`**; the console starts the same daemon with **`--scheduler`**, and **`foxxycode acp`** with **`-scheduler-enabled`**.
 - **`external/scheduler/daemon`** - the UTC minute tick and the **runtime**: what starts a run, stops it, knows whether a job is running, applies retention and keeps the job session.
 - **`external/scheduler/storage`** - flat job discovery in both roots, the containment rules of project jobs, YAML frontmatter, UTC cron, the **`.state`** sidecar, the approvals of project jobs (**`scheduler-trust.json`**) and the workspaces the daemon scans (**`scheduler-workspaces.json`**).
 - **`external/scheduler/service`** (**`schedservice`**) - shared CRUD, the run rows, HTTP and tool payloads (no cycles with **`internal/tools`**).
@@ -38,7 +38,7 @@ REST routes under **`/foxxycode/scheduler`** require **`-tags=http,scheduler`**;
 
 *The job editor: the cron hint, the mode, the model, the subagent and the permission mode of a run, the markdown body, and Runs, Pause and Delete at the foot*
 
-Jobs are **`*.md`** files **directly** in one of two folders; nested subdirectories are not used for discovery. The extension is case-insensitive (`.md`, `.MD`, `.Md` and `.mD`); discovery, cron runs and operations by job id preserve the actual filename. Neither folder is configurable.
+Jobs are **`*.md`** files **directly** in one of two folders; nested subdirectories are not used for discovery. The extension is case-insensitive (`.md`, `.MD`, `.Md` and `.mD`); discovery, cron runs and operations by job id preserve the actual filename. Within a folder, keep each filename stem unique across those spellings: on a case-sensitive filesystem `backup.md` and `backup.MD` can coexist with the same id `backup`, and an operation by that id prefers `backup.md`. Neither folder is configurable.
 
 - **User jobs** live in **`${FOXXYCODE_HOME}/scheduler`**. They are yours and always trusted.
 - **Project jobs** live in **`<workspace>/.foxxycode/scheduler`** and travel with the repository, so a team can keep its scheduled work next to the code. They run only once trusted (next section).

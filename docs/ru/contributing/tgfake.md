@@ -42,8 +42,8 @@ go test -tags gateway ./external/gateway/telegram/
 make test
 ```
 
-Сквозной прогон запускает бинарник и настоящий `foxxycode serve` с ботом,
-направленным на него, и проверяет, что на сообщение приходит ответ, `/clear` и
+Сквозной прогон запускает `tgfake` и настоящий `foxxycode serve` с ботом,
+направленным на поддельный Bot API, и проверяет, что на сообщение приходит ответ, `/clear` и
 `/resume` возвращают в ту же сессию, а фоновая задача будит агента в чате.
 
 ```bash
@@ -144,7 +144,7 @@ tgfake, а не обработчика, написанного здесь. В р
 go 1.26.0
 
 use (
-	./foxxycode-agent
+	./foxxy-agent
 	./tgfake
 )
 
@@ -159,4 +159,4 @@ GOWORK=$PWD/../foxxycode-tgfake.work go test -tags gateway ./external/gateway/te
 рабочего пространства никогда не коммитится - CI и все остальные чекауты
 используют зафиксированный релиз.
 
-<!-- docsgen:source sha256=f7791093d2501850 -->
+<!-- docsgen:source sha256=17de0abba4fb03b4 -->

@@ -19,7 +19,7 @@ User prompt
     ▼
 ReAct loop (internal/agent/react.go)
     │
-    ├── tools.NewRegistryFor(cfg) registers builtins (internal/tools/export.go)
+    ├── tools.NewRegistryForEnvironment(cfg, env) registers builtins (internal/tools/export.go)
     │
     ├── Registry.AllToolDefinitions()
     │
@@ -91,112 +91,37 @@ type Env struct {
 }
 ```
 
-Use `env.CWD` as the base for relative paths. Use `resolvePath(path, env.CWD)` (package-private
-helper) to convert user-supplied paths to absolute paths.
+Use `env.CWD` as the base for relative paths. Use `tools.ResolvePath(path, env.CWD)` to convert
+user-supplied paths to absolute paths.
 
 If your tool wants to push plan state to the client, call `sendPlanUpdate(env, entries)` — a
-package-private helper in `internal/tools/todo.go` that nil-checks `Sender` before sending.
+package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `Sender` before sending.
 
 ---
 
 ## Step-by-Step: Creating a Built-in Tool
 
-### 1. Create the tool constructor
+### 1. Define a genuinely new capability
 
-Add a new `.go` file in `internal/tools/` (or add to an existing file if thematically related).
+The complete `git_log` example below adds a capability that does not already exist; do not register a second name for an existing built-in such as `webfetch`. When a new capability fetches a URL, do not build a raw `http.DefaultClient`: it would accept private and loopback addresses, follow redirects unchecked and read an unbounded body. Implement that capability inside `internal/tools/web` beside the guarded client and reuse its private `send` and bounded-reader path; those guards are deliberately not exported for callers to bypass or duplicate.
 
-```go
-package tools
+### 2. Define arguments only for a new capability
 
-import (
-    "context"
-    "fmt"
-    "net/http"
+A new capability needs its own typed arguments, decoded with `tooling.ParseArgs[T]`, rather than an untyped map. The existing `webfetch` tool already takes `url`, `timeout_seconds` and `max_chars`.
 
-    "github.com/hijera/foxxycode-agent/internal/llm"
-)
+### 3. Implement `Execute` with bounded I/O
 
-// fetchURLTool returns a tool that performs an HTTP GET request.
-func fetchURLTool() *Tool {
-    return &Tool{
-        Definition: llm.ToolDefinition{
-            Name:        "fetch_url",
-            Description: "Perform an HTTP GET request and return the response body as text.",
-            InputSchema: map[string]interface{}{
-                "type": "object",
-                "properties": map[string]interface{}{
-                    "url": map[string]interface{}{
-                        "type":        "string",
-                        "description": "Full URL to fetch, e.g. https://example.com/api/data",
-                    },
-                },
-                "required": []string{"url"},
-            },
-        },
-        RequiresPermission: false,
-        Execute:            executeFetchURL,
-    }
-}
-```
+When your capability does need an `Execute` function, decode with `tooling.ParseArgs[T]`, honor `context.Context` cancellation and bound both the time and the bytes read. Private-network access, redirect policy and output limits belong in the shared web client.
 
-### 2. Define the arguments struct
+### 4. Register the tool in `NewRegistryForEnvironment()`
+
+Open `internal/tools/export.go` and add `r.Register(...)` inside `NewRegistryForEnvironment()` (or register from a helper such as `internal/tools/fs/register.go` if you are extending the filesystem bundle).
 
 ```go
-type fetchURLArgs struct {
-    URL string `json:"url"`
-}
-```
-
-### 3. Implement the `Execute` function
-
-```go
-func executeFetchURL(ctx context.Context, argsJSON string, _ *Env) (string, error) {
-    args, err := parseArgs[fetchURLArgs](argsJSON)
-    if err != nil {
-        return "", err
-    }
-
-    req, err := http.NewRequestWithContext(ctx, http.MethodGet, args.URL, nil)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: invalid request: %w", err)
-    }
-
-    resp, err := http.DefaultClient.Do(req)
-    if err != nil {
-        return "", fmt.Errorf("fetch_url: %w", err)
-    }
-    defer resp.Body.Close()
-
-    body := make([]byte, 0, 4096)
-    buf := make([]byte, 512)
-    for {
-        n, readErr := resp.Body.Read(buf)
-        body = append(body, buf[:n]...)
-        if readErr != nil {
-            break
-        }
-    }
-
-    return fmt.Sprintf("HTTP %d\n%s", resp.StatusCode, string(body)), nil
-}
-```
-
-Key rules for `Execute`:
-- Return `("", error)` for real errors (wrong args, IO failure, etc.)
-- Return `(errorMessage, nil)` when the command runs but produces a non-success result — this
-  lets the LLM see the failure and decide what to do next
-- Use `context.Context` for cancellation and timeouts
-- Use `parseArgs[T]` to unmarshal JSON arguments into a typed struct
-
-### 4. Register the tool in `NewRegistryFor()`
-
-Open `internal/tools/export.go` and add `r.Register(...)` inside `NewRegistryFor()` (or register from a helper such as `internal/tools/fs/register.go` if you are extending the filesystem bundle).
-
-```go
-func NewRegistryFor(cfg *config.Config) *Registry {
+func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environment) *Registry {
     r := tooling.NewRegistry()
     // ...
-    r.Register(fetchURLTool()) // <-- add here
+    r.Register(gitLogTool()) // <-- add here
     registerSchedulerTools(r, cfg)
     return r
 }
@@ -214,9 +139,9 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to a **fixed allowlist** (`read_file`, `list_dir`, `search_files`, `websearch`, `webfetch`, `run_command`). Other builtins (writes, todo tools, scheduler, memory, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, plan persistence, read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
 
-When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend tests in `internal/agent/toolsets_test.go`.
+When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`.
 
 ### `RequiresPermission`
 
@@ -232,7 +157,7 @@ Network tools may still use `RequiresPermission: false` when the implementation 
 
 Use `RequiresPermission: false` for:
 - Read-only operations
-- Writes within the working directory (can be controlled by `env.RequirePermissionForWrites`)
+- Writes within the working directory, when the active permission mode and the tool's registration already allow them
 
 ---
 
@@ -299,9 +224,13 @@ import (
     "bytes"
     "context"
     "fmt"
+    "io"
     "os/exec"
+    "strings"
+    "time"
 
     "github.com/hijera/foxxycode-agent/internal/llm"
+    "github.com/hijera/foxxycode-agent/internal/tooling"
 )
 
 func gitLogTool() *Tool {
@@ -333,33 +262,63 @@ type gitLogArgs struct {
     Branch string `json:"branch"`
 }
 
+type cappedWriter struct {
+    w         io.Writer
+    remaining int64
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+    original := len(p)
+    if w.remaining <= 0 {
+        return original, nil
+    }
+    if int64(len(p)) > w.remaining {
+        p = p[:w.remaining]
+    }
+    w.remaining -= int64(len(p))
+    if len(p) == 0 {
+        return original, nil
+    }
+    _, err := w.w.Write(p)
+    return original, err
+}
+
 func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, error) {
-    args, err := parseArgs[gitLogArgs](argsJSON)
+    args, err := tooling.ParseArgs[gitLogArgs](argsJSON)
     if err != nil {
         return "", err
     }
 
-    limit := 10
-    if args.Limit > 0 {
-        limit = args.Limit
+    limit := min(max(args.Limit, 0), 100)
+    if limit == 0 {
+        limit = 10
     }
+    ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
 
-    cmdArgs := []string{
-        "log",
-        fmt.Sprintf("--max-count=%d", limit),
-        "--oneline",
-        "--decorate",
-    }
+    target := "HEAD"
     if args.Branch != "" {
-        cmdArgs = append(cmdArgs, args.Branch)
+        if strings.HasPrefix(args.Branch, "-") {
+            return "", fmt.Errorf("invalid branch %q", args.Branch)
+        }
+        target = args.Branch
+    }
+    resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
+    resolve.Dir = env.CWD
+    commitID, err := resolve.Output()
+    if err != nil {
+        return "", fmt.Errorf("resolve branch: %w", err)
     }
 
-    cmd := exec.CommandContext(ctx, "git", cmdArgs...)
+    cmd := exec.CommandContext(ctx, "git", "log",
+        fmt.Sprintf("--max-count=%d", limit), "--oneline", "--decorate",
+        strings.TrimSpace(string(commitID)), "--")
     cmd.Dir = env.CWD
 
     var out bytes.Buffer
-    cmd.Stdout = &out
-    cmd.Stderr = &out
+    bounded := &cappedWriter{w: &out, remaining: 64 * 1024}
+    cmd.Stdout = bounded
+    cmd.Stderr = bounded
 
     if err := cmd.Run(); err != nil {
         return fmt.Sprintf("git log failed: %v\n%s", err, out.String()), nil
@@ -368,6 +327,9 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     result := out.String()
     if result == "" {
         return "(no commits)", nil
+    }
+    if bounded.remaining == 0 {
+        result += "\n[output capped at 64 KiB]"
     }
     return result, nil
 }
@@ -389,11 +351,11 @@ Before submitting a new tool, verify:
 - [ ] Description clearly explains what the tool does and when to use it
 - [ ] All required fields are listed in `InputSchema.required`
 - [ ] Optional fields have sensible defaults documented in their description
-- [ ] If the tool must be visible in **plan** mode, add its name to `planToolNames` in `internal/agent/toolsets.go` and extend `internal/agent/toolsets_test.go`
+- [ ] If the tool must be visible in **plan** mode, add its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`
 - [ ] `RequiresPermission` is set to `true` for destructive shell commands or sensitive writes
 - [ ] `Execute` returns `("", error)` for argument parsing failures
 - [ ] `Execute` returns `(errorMessage, nil)` for runtime failures so the LLM can see them
-- [ ] The tool constructor is registered in `NewRegistry()`
+- [ ] The tool constructor is registered in `NewRegistryForEnvironment()`
 - [ ] `go build ./...` and `go test ./...` pass
 
 ---

@@ -48,9 +48,39 @@ func TestBashCompletionOfDocsReadsLangWithAnEqualsSign(t *testing.T) {
 		// A bash whose COMP_WORDBREAKS has no "=" keeps the word whole.
 		{[]string{"foxxycode", "docs", "--lang=r"}, []string{"--lang=ru"}},
 		{[]string{"foxxycode", "docs", "--lang=ru", "search", ""}, []string{"--limit", "--lang"}},
+		{[]string{"foxxycode", "docs", "show", "--l"}, []string{"--lang"}},
 	} {
 		if got := completeBash(t, tc.words...); !slices.Equal(got, tc.want) {
 			t.Errorf("completing %q: %q, want %q", tc.words, got, tc.want)
+		}
+	}
+}
+
+func TestBashCompletionHonorsDocsOptionTerminator(t *testing.T) {
+	for _, words := range [][]string{
+		{"foxxycode", "docs", "show", "--", ""},
+		{"foxxycode", "docs", "search", "proxy", "--", "--limit"},
+	} {
+		if got := completeBash(t, words...); slices.Contains(got, "--lang") || slices.Contains(got, "--limit") {
+			t.Fatalf("completing %q offered flags after the terminator: %q", words, got)
+		}
+	}
+}
+
+func TestBashCompletionCountsFlagShapedWordsAfterDocsTerminator(t *testing.T) {
+	got := completeBash(t, "foxxycode", "docs", "show", "--", "--lang", "")
+	if slices.Contains(got, "features/mentions") {
+		t.Fatalf("completion ignored a positional word after the terminator: %q", got)
+	}
+}
+
+func TestBashCompletionDoesNotOfferFlagsAsLimitValue(t *testing.T) {
+	for _, words := range [][]string{
+		{"foxxycode", "docs", "search", "--limit", ""},
+		{"foxxycode", "docs", "search", "--limit", "=", ""},
+	} {
+		if got := completeBash(t, words...); len(got) != 0 {
+			t.Fatalf("completing %q: %q, want no suggestions", words, got)
 		}
 	}
 }

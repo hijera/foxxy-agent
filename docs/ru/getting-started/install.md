@@ -1,70 +1,63 @@
 # Установка FoxxyCode
 
-
-
-
-
-
-
-**`foxxycode update`** обновляет эти файлы вместе с бинарником, поэтому **`man foxxycode`** и дополнение по
-Tab никогда не отстают от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
-
-
-
-```bash
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
-```
-
-Скрипт не устанавливает юнит systemd. Чтобы в Linux **`foxxycode serve`** работал как сервис вашей
-учётной записи, выполните **`foxxycode serve install`**, когда в конфигурации появится ключ провайдера.
-Команда записывает **`~/.config/systemd/user/foxxycode.service`** для бинарника, который поставил скрипт,
-включает этот юнит и запускает его в **`~/FoxxyCode`**. Об этом скрипт и сообщает в конце работы. См.
-[руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
+FoxxyCode Agent основан на [coddy-agent](https://github.com/coddy-project/coddy-agent). Скрипты установки upstream `coddy.dev` устанавливают исходный проект, а не этот форк - используйте один из способов ниже.
 
 ## Архив релиза
 
 Скачайте архив для своей платформы из **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** (например, `foxxycode_X.Y.Z_linux_amd64.tar.gz`), распакуйте его и поместите бинарник **`foxxycode`** в `PATH` (Unix: `~/.local/bin`; Windows: `%LOCALAPPDATA%\Programs\foxxycode`).
 
-Архивы Linux и macOS также содержат **`foxxycode.1`**, **`foxxycode.bash`** и **`foxxycode.zsh`** рядом с бинарником. Поместите их в каталог **`share`**, соответствующий каталогу **`bin`**, в который вы установили бинарник (`~/.local/bin` -> `~/.local/share`), и **`foxxycode update`** будет обновлять их вместе с бинарником, поэтому **`man foxxycode`** и Tab-completion не отстанут от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
+Архивы Linux и macOS также содержат **`foxxycode.1`**, **`foxxycode.bash`** и **`foxxycode.zsh`** рядом с бинарником. Если бинарник находится в **`~/.local/bin`**, поместите их соответственно в **`~/.local/share/man/man1/foxxycode.1`**, **`~/.local/share/bash-completion/completions/foxxycode`** и **`~/.local/share/zsh/site-functions/_foxxycode`**; **`foxxycode update`** будет обновлять их вместе с бинарником, поэтому **`man foxxycode`** и Tab-completion не отстанут от работающего релиза (см. [update.md](update.md#man-страница-и-автодополнения-рядом-с-бинарником)).
 
 Создайте конфигурацию, если её нет.
 
 ```bash
-mkdir -p ~/.foxxycode && cp config.example.yaml ~/.foxxycode/config.yaml
+if [ ! -f "$HOME/.foxxycode/config.yaml" ]; then
+  tmp="$(mktemp)" &&
+    curl -fsSL https://raw.githubusercontent.com/hijera/foxxy-agent/0.3.66/config.example.yaml -o "$tmp" &&
+    mkdir -p ~/.foxxycode &&
+    mv "$tmp" ~/.foxxycode/config.yaml
+  status=$?
+  rm -f "$tmp"
+  (exit "$status")
+fi
 ```
 
-Скрипт не устанавливает systemd unit. В Linux, чтобы **`foxxycode serve`** работал как сервис вашей учётной записи, после настройки ключа провайдера один раз выполните **`foxxycode serve install`**: он запишет **`~/.config/systemd/user/foxxycode.service`** для установленного бинарника, включит его и запустит в **`~/FoxxyCode`**. Скрипт сообщает об этом в конце. См. [руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
+Замените **`0.3.66`** в этом URL на установленный релиз, чтобы пример соответствовал схеме бинарника.
+
+Ручная установка не устанавливает systemd unit. В Linux, чтобы **`foxxycode serve`** работал как сервис вашей учётной записи, после настройки ключа провайдера один раз выполните **`foxxycode serve install`**: он запишет **`~/.config/systemd/user/foxxycode.service`** для установленного вами бинарника, включит его и запустит в **`~/FoxxyCode`**. См. [руководство по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux).
 
 
 ## Пакеты для Linux (deb, rpm)
 
 Каждый релиз рядом с архивами публикует **`.deb`** и **`.rpm`** для **x86_64** и **arm64**, так
 что FoxxyCode можно поставить так же, как остальную систему, и так же удалить. На машине, которую вы
-администрируете, выбирайте этот путь вместо скрипта установки. Файлы учитывает база пакетов,
+администрируете, выбирайте этот путь вместо ручной установки из архива. Файлы учитывает база пакетов,
 man-страница и автодополнения оболочки подключаются за вас, а `foxxycode update` знает, что спорить с
 вашим пакетным менеджером не нужно.
 
 **Debian, Ubuntu и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.deb
-sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.deb" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.deb" SHA256SUMS | sha256sum -c - &&
+  sudo apt-get install "./foxxycode_${version}_linux_${arch}.deb"
 ```
 
 **Fedora, RHEL, openSUSE и производные дистрибутивы**
 
 ```bash
-curl -fsSLO https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode_0.2.63_linux_amd64.rpm
-sudo dnf install ./foxxycode_0.2.63_linux_amd64.rpm
+version=0.3.66
+arch=amd64
+curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/foxxycode_${version}_linux_${arch}.rpm" &&
+  curl -fsSLO "https://github.com/hijera/foxxy-agent/releases/download/${version}/SHA256SUMS" &&
+  grep -F "foxxycode_${version}_linux_${arch}.rpm" SHA256SUMS | sha256sum -c - &&
+  sudo dnf install "./foxxycode_${version}_linux_${arch}.rpm"
 ```
 
-Замените **`0.2.63`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. На
-[странице релизов](https://github.com/hijera/foxxy-agent/releases) перечислено, что
-опубликовал каждый тег, а **`SHA256SUMS`** рядом с файлами покрывает и пакеты.
-
-```bash
-sha256sum -c --ignore-missing SHA256SUMS
-```
+Замените **`0.3.66`** на нужный релиз, а на 64-битном ARM замените **`amd64`** на **`arm64`**. Примеры скачивают **`SHA256SUMS`** и проверяют выбранный пакет перед запуском установщика. В openSUSE вместо команды **`dnf`** выполните **`sudo zypper install ./foxxycode_${version}_linux_${arch}.rpm`**.
 
 Пакеты предлагают **`tmux`**, но не устанавливают его. FoxxyCode работает и без него, а консоль FoxxyCode
 хорошо работает внутри tmux, потому что сессия там переживает закрытый терминал или оборванное
@@ -75,7 +68,7 @@ SSH-соединение. **`apt`** показывает его в списке 
 
 | Путь | Что |
 |------|------|
-| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**) |
+| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**) |
 | **`/usr/share/man/man1/foxxycode.1.gz`** | **`man foxxycode`** |
 | **`/usr/share/bash-completion/completions/foxxycode`** | автодополнение bash |
 | **`/usr/share/zsh/site-functions/_foxxycode`** | автодополнение zsh |
@@ -176,7 +169,9 @@ brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/
 
 
 
-В Termux скрипт скачивает сборку для Android - **`foxxycode_X.Y.Z_android_arm64.tar.gz`** на
+Скачайте архив для **Android** с [GitHub Releases](https://github.com/hijera/foxxy-agent/releases), распакуйте его и добавьте `foxxycode` в `PATH`. Полные команды приведены на странице [Android (Termux)](android.md#установка).
+
+В Termux скачивается сборка для Android - **`foxxycode_X.Y.Z_android_arm64.tar.gz`** на
 64-битном ARM-устройстве и **`foxxycode_X.Y.Z_android_amd64.tar.gz`** на x86_64. Архив для Linux там
 не запускается. Termux, нацеленный на Android 10 и новее, запускает каждую программу через
 компоновщик Android, а тот отвергает статический исполняемый файл с ошибкой
@@ -198,7 +193,7 @@ foxxycode serve install    # Linux: as a systemd user service
 
 В Linux с systemd **`foxxycode serve install`** вместо этого запускает FoxxyCode как пользовательский сервис
 вашей учётной записи. Команда включает юнит, который установил пакет, или записывает свой для
-бинарника, который поставил скрипт установки, и запускает сервис с рабочей папкой **`~/FoxxyCode`**.
+вручную установленного бинарника и запускает сервис с рабочей папкой **`~/FoxxyCode`**.
 **`foxxycode serve uninstall`** снова убирает его. Про лог, работу после выхода из системы и удаление
 читайте в [руководстве по сервису](../operate/serve.md#как-пользовательский-сервис-systemd-в-linux). Там, где
 systemd нет, используйте **`foxxycode serve --daemon`**.
@@ -218,7 +213,7 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ### PATH в текущей сессии
 
-`install.ps1` добавляет каталог бинарника в **пользовательский** `PATH`. Новые терминалы подхватывают его автоматически, а терминал, из которого вы устанавливали, **нет**. Откройте новый терминал или обновите переменную на месте.
+После добавления каталога бинарника в **пользовательский** `PATH` новые терминалы подхватывают его автоматически, а терминал, из которого вы устанавливали, **нет**. Откройте новый терминал или обновите переменную на месте.
 
 ```powershell
 $env:Path = [Environment]::GetEnvironmentVariable("Path","User") + ";" + [Environment]::GetEnvironmentVariable("Path","Machine")
@@ -254,4 +249,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=d6038dc80e847d84 -->
+<!-- docsgen:source sha256=0762c519fc9f920a -->

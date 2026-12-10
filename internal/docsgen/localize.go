@@ -27,6 +27,9 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		return text
 	}
 	headings := map[string][]docs.Heading{}
+	sourceFiles := map[string]bool{}
+	sourceRead := false
+	sourceLoaded := false
 	parse := func(file string) []docs.Heading {
 		if h, ok := headings[file]; ok {
 			return h
@@ -80,22 +83,70 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		if err != nil {
 			unescaped = p
 		}
-		// What the link means on the English page decides: a page of the
-		// documentation is its translation, anything else the same file. A
-		// link that names nothing from the English folder is taken as already
-		// written for the translation's.
+		here := path.Clean(path.Join(path.Dir(rel), unescaped))
+		there := path.Clean(path.Join(path.Dir(source), unescaped))
+		hereExists := !strings.HasPrefix(here, "../") && exists(here)
+		thereExists := !strings.HasPrefix(there, "../") && exists(there)
+		if hereExists && strings.HasPrefix(unescaped, "./") && !strings.HasSuffix(here, ".md") {
+			return t
+		}
+		if thereExists && !sourceRead {
+			sourceRead = true
+			sourceText, err := read(source)
+			if err == nil {
+				sourceLoaded = true
+				var f docs.Fence
+				for _, line := range strings.Split(sourceText, "\n") {
+					if f.Step(line) {
+						continue
+					}
+					replaceTargets(line, func(target string) string {
+						if strings.HasPrefix(target, "{{") || strings.HasPrefix(target, "<") || strings.HasPrefix(target, "/") {
+							return target
+						}
+						u, err := url.Parse(target)
+						if err != nil || u.Scheme != "" {
+							return target
+						}
+						p, _, _ := strings.Cut(target, "#")
+						if p == "" {
+							return target
+						}
+						if decoded, err := url.PathUnescape(p); err == nil {
+							p = decoded
+						}
+						sourceFiles[path.Clean(path.Join(path.Dir(source), p))] = true
+						return target
+					})
+				}
+			}
+		}
+		copiedFromSource := sourceFiles[here] || sourceFiles[there]
 		var file string
-		if there := path.Clean(path.Join(path.Dir(source), unescaped)); !strings.HasPrefix(there, "../") && exists(there) {
+		switch {
+		case copiedFromSource && hereExists && sourceFiles[here]:
+			file = here
+			if tr := translationOf(rel, here); tr != "" && exists(tr) {
+				file = tr
+			}
+		case copiedFromSource && thereExists && sourceFiles[there]:
 			file = there
 			if tr := translationOf(rel, there); tr != "" && exists(tr) {
 				file = tr
 			}
-			p = relativePath(path.Dir(rel), file)
-		} else if here := path.Clean(path.Join(path.Dir(rel), unescaped)); !strings.HasPrefix(here, "../") && exists(here) {
+		case hereExists && (!thereExists || (sourceLoaded && !copiedFromSource && !strings.HasSuffix(there, ".md"))):
 			file = here
-		} else {
+		case thereExists:
+			file = there
+			if tr := translationOf(rel, there); tr != "" && exists(tr) {
+				file = tr
+			}
+		case hereExists:
+			file = here
+		default:
 			return t // CheckLinks reports it
 		}
+		p = (&url.URL{Path: relativePath(path.Dir(rel), file)}).EscapedPath()
 		if hasFrag && strings.HasSuffix(file, ".md") {
 			frag = anchor(file, frag)
 		}
@@ -105,14 +156,9 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 		return p
 	}
 	lines := strings.Split(text, "\n")
-	fence := false
+	var f docs.Fence
 	for i, line := range lines {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fence = !fence
-			continue
-		}
-		if fence || (!strings.Contains(line, "](") && !strings.Contains(line, `="`) && !strings.HasPrefix(line, "[")) {
+		if f.Step(line) || (!strings.Contains(line, "](") && !strings.Contains(line, `="`) && !strings.HasPrefix(line, "[")) {
 			continue
 		}
 		lines[i] = replaceTargets(line, target)
@@ -121,9 +167,11 @@ func localizeLinks(rel, text string, read func(string) (string, error), exists f
 }
 
 var (
-	targetInlineRE = regexp.MustCompile(`\]\(([^)\s]+)`)
-	targetAttrRE   = regexp.MustCompile(`(?:src|href)="([^"]+)`)
-	targetRefDefRE = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
+	targetInlineAngleRE = regexp.MustCompile(`\]\(<([^>]+)>`)
+	targetInlineRE      = regexp.MustCompile(`\]\(([^)\s]+)`)
+	targetAttrRE        = regexp.MustCompile(`(?:src|href)="([^"]+)`)
+	targetRefDefAngleRE = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+<([^>\n]+)>`)
+	targetRefDefRE      = regexp.MustCompile(`^\[[^\]\n]+\]:[ \t]+(\S+)`)
 )
 
 // replaceTargets rewrites every link target of a line outside its code
@@ -141,7 +189,7 @@ func replaceTargets(line string, fn func(string) string) string {
 	}
 	type edit struct{ start, end int }
 	var edits []edit
-	for _, re := range []*regexp.Regexp{targetInlineRE, targetAttrRE, targetRefDefRE} {
+	for _, re := range []*regexp.Regexp{targetInlineAngleRE, targetInlineRE, targetAttrRE, targetRefDefAngleRE, targetRefDefRE} {
 		for _, m := range re.FindAllStringSubmatchIndex(line, -1) {
 			if !inCode(m[0]) {
 				edits = append(edits, edit{m[2], m[3]})
@@ -151,8 +199,24 @@ func replaceTargets(line string, fn func(string) string) string {
 	if len(edits) == 0 {
 		return line
 	}
-	sort.Slice(edits, func(a, b int) bool { return edits[a].start > edits[b].start })
+	// A descending splice is sound only for disjoint spans: drop an edit that
+	// overlaps one already collected, keeping the first of a nested pair (the
+	// inner link of a reference-definition target, say).
+	kept := edits[:0]
 	for _, e := range edits {
+		overlap := false
+		for _, k := range kept {
+			if e.start < k.end && k.start < e.end {
+				overlap = true
+				break
+			}
+		}
+		if !overlap {
+			kept = append(kept, e)
+		}
+	}
+	sort.Slice(kept, func(a, b int) bool { return kept[a].start > kept[b].start })
+	for _, e := range kept {
 		line = line[:e.start] + fn(line[e.start:e.end]) + line[e.end:]
 	}
 	return line

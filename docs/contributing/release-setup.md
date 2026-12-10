@@ -1,246 +1,165 @@
-# Настройка релизов в GitHub
+# GitHub release setup
 
-Как выпускать сборки foxxyCode на `github.com/hijera/foxxy-agent` — тот же набор
-дистрибутивов, что и у upstream coddy, плюс foxxy-специфичный desktop `.exe`.
+How to publish FoxxyCode builds to `github.com/hijera/foxxy-agent`: the same set of distributions as upstream coddy, plus the FoxxyCode-specific desktop `.exe`.
 
-> **Почему сейчас релизов нет.** На форке все workflow'ы активны, но их ни разу
-> не запускали: коммиты идут напрямую в `main` (без PR), а версионные теги
-> `X.Y.Z` в `origin` не пушились. Оркестратор `Tag release on merge` срабатывает
-> только на **смердженный PR** в `main` (или ручной запуск), а `Release binaries`
-> и `Docker` дополнительно ловят **push тега** вида `X.Y.Z`. Ни того, ни другого
-> на форке не происходило — отсюда 0 релизов.
->
-> Релизы `coddy_0.9.35_*`, которые видны через `gh` без флага `-R`, принадлежат
-> **upstream `coddy-project/coddy-agent`**, а не форку. Всегда указывай репозиторий:
-> `gh release list -R hijera/foxxy-agent`.
+> The fork has published releases. List their actual tags and assets with `gh release list -R hijera/foxxy-agent` and `gh release view <tag> -R hijera/foxxy-agent`. Always name the repository: without `-R`, `gh` may resolve to upstream `coddy-project/coddy-agent` instead.
 
----
-
-## 1. Как устроен релиз-пайплайн
+## 1. Release pipeline
 
 ```
-merge PR в main
-      │
-      ▼
+merge PR into main
+      |
+      v
 Tag release on merge (.github/workflows/tag-on-merge.yaml)
-  • берёт последний semver-тег origin, бампит patch (X.Y.Z+1),
-    но не ниже границы линии MIN_VERSION (сейчас 0.3.0)
-  • пушит новый тег
-  • через workflow_call запускает дочерние сборки:
-      ├─ Release binaries   → CLI-бинарники + desktop .exe + SHA256SUMS → GitHub Release
-      ├─ Docker build&push  → образ в ghcr.io/hijera/foxxy-agent
-      ├─ IntelliJ plugin    → zip плагина → GitHub Release
-      │                      + updatePlugins.xml → docs/ в main и ассет релиза (раздел 5)
-      ├─ VS Code extension  → universal .vsix → GitHub Release
-      ├─ Release notes      → «What's Changed» в описание релиза — после Release binaries,
-      │                       IntelliJ plugin и VS Code extension, даже если какая-то упала
-      └─ Website            → GitHub Pages: сайт + вся docs/ из main (updatePlugins.xml
-                              в том числе) — после тех же сборок, даже если какая-то упала
+  * reads the latest SemVer tag on origin and bumps the patch (X.Y.Z+1),
+    but never goes below the MIN_VERSION line floor (currently 0.3.0)
+  * pushes the new tag
+  * invokes child builds through workflow_call:
+      |- Release binaries   -> CLI binaries + desktop .exe + SHA256SUMS -> GitHub Release
+      |- Docker build&push  -> image in ghcr.io/hijera/foxxy-agent
+      |- IntelliJ plugin    -> plugin zip -> GitHub Release
+      |                      + updatePlugins.xml -> docs/ on main and a release asset (section 5)
+      |- VS Code extension  -> universal .vsix -> GitHub Release
+      |- Release notes      -> "What's Changed" in the release description - after Release binaries,
+      |                       IntelliJ plugin and VS Code extension, even if one fails
+      `- Website            -> GitHub Pages: website + all of docs/ from main (including
+                               updatePlugins.xml) - after the same builds, even if one fails
 ```
 
-Описание релиза пишет **отдельный job** (`.github/workflows/release-notes.yaml`), и запускается
-он последним, а не внутри сборок. Три сборки прикладывают ассеты к одному релизу одновременно:
-`softprops/action-gh-release` заводит в каждой свой черновик и оставляет самый ранний. Заметки,
-сгенерированные внутри одной из сборок, пропадали, если первым успевал черновик другой, — так
-вышли пустыми 0.2.87 и 0.2.91. Поэтому в первые минуты после merge у релиза уже есть ассеты, но
-ещё нет описания — это нормально. Уже заполненное описание job не трогает.
+The release description is written by a **separate job** (`.github/workflows/release-notes.yaml`), which runs last rather than inside the builds. Three builds attach assets to the same release concurrently: `softprops/action-gh-release` creates a draft in each and keeps the earliest. Notes generated inside one build were lost when another build's draft won, which left 0.2.87 and 0.2.91 empty. For the first few minutes after a merge, the release can therefore have assets but no description; this is normal. The job does not replace a description that is already populated.
 
-Дополнительно `Release binaries` и `Docker build and push` независимо ловят
-**ручной push тега** `X.Y.Z` (`on: push: tags`) и `workflow_dispatch`.
+`Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension` also independently listen for a **manually pushed tag** `X.Y.Z` (`on: push: tags`) and `workflow_dispatch`. `Release notes` and `Website` remain separate dispatches for this path.
 
----
+## 2. One-time repository setup
 
-## 2. Разовая настройка репозитория (один раз)
+1. **Workflow token permissions.** No repository-wide read/write setting is required: each release job declares the write scopes it needs - `contents: write` where tags or assets are written, `packages: write` for the Docker image, and `pages: write` for Pages publication.
 
-1. **Права workflow-токена.** GitHub → **Settings → Actions → General →
-   Workflow permissions** → выбрать **«Read and write permissions»** → **Save**.
-   Без этого CI не сможет надёжно пушить тег и создавать Release
-   (сейчас стоит `read`).
+2. **Actions are enabled** - already done (check with `gh api repos/hijera/foxxy-agent/actions/permissions`).
 
-2. **Actions включены** — уже да (проверка: `gh api repos/hijera/foxxy-agent/actions/permissions`).
+   **GitHub Pages** is published by the **Website** workflow (`.github/workflows/site.yaml`), with **GitHub Actions** as its source (check with `gh api repos/hijera/foxxy-agent/pages --jq .build_type`, which returns `workflow`). The artifact is the entire `docs/` directory from `main`, with the website built from `site/` laid over it. All existing addresses therefore remain live: `updatePlugins.xml` for IntelliJ (section 5), `config.schema.json`, and the documentation pages. See [website.md](website.md) for details.
 
-   **GitHub Pages** публикует workflow **Website** (`.github/workflows/site.yaml`),
-   источник — **GitHub Actions** (проверка: `gh api repos/hijera/foxxy-agent/pages --jq .build_type`
-   → `workflow`). Артефакт — это вся папка `docs/` из `main` как есть, поверх которой лежит
-   собранный сайт из `site/`. Поэтому все прежние адреса живы: `updatePlugins.xml` для IntelliJ
-   (раздел 5), `config.schema.json`, страницы документации. Подробности — в
-   [website.md](website.md).
+   **One-time migration from branch publishing to Actions** (after merging the PR containing `site.yaml`):
+   1. wait for the `Website` job in the `Tag release on merge` run: while the source is a branch, it builds and uploads the artifact but skips deployment with a notice;
+   2. select **Settings -> Pages -> Build and deployment -> Source -> GitHub Actions**;
+   3. immediately run **Actions -> Website -> Run workflow** on `main` and verify `curl -fsSI https://hijera.github.io/foxxy-agent/updatePlugins.xml`.
 
-   **Разовый переход с ветки на Actions** (после мерджа PR с `site.yaml`):
-   1. дождаться job `Website` в запуске `Tag release on merge`: пока источник — ветка, он
-      собирает и выкладывает артефакт, но деплой пропускает с notice;
-   2. **Settings → Pages → Build and deployment → Source → GitHub Actions**;
-   3. сразу **Actions → Website → Run workflow** (ветка `main`) и проверить
-      `curl -fsSI https://hijera.github.io/foxxy-agent/updatePlugins.xml`.
+   **Rollback**: restore **Source -> Deploy from a branch -> `main` / `/docs`**. The `docs/` directory on `main` has not changed, so the rollback is immediate and lossless.
 
-   **Откат**: вернуть **Source → Deploy from a branch → `main` / `/docs`**. `docs/` в `main` не
-   менялась, так что откат мгновенный и без потерь.
+3. **Version line.** Auto-bump increments only the patch number, so `0.2.95` does not become `0.3.0` by itself. The line is set by `MIN_VERSION` in the "Get latest SemVer tag and bump patch" step of `tag-on-merge.yaml`: while "latest tag + 1" is below the floor, the release gets the floor itself (`0.2.95` -> `0.3.0`), followed by `0.3.1`, `0.3.2`, and so on. To start the next line from the [roadmap](../../ROADMAP.md), raise `MIN_VERSION` (and `releaseLineFloor` in `internal/update/tag_on_merge_workflow_test.go`) in an ordinary PR; merging it releases `0.4.0`. Do not push a tag manually for this: release notes and the Pages publication remain separate dispatches on that path. Fork numbering is independent of upstream's numbering.
 
-3. **Линия версий.** Авто-бамп поднимает только последнее число, поэтому `0.2.95`
-   сам по себе в `0.3.0` не превратится. Линию задаёт `MIN_VERSION` в шаге
-   «Get latest SemVer tag and bump patch» файла `tag-on-merge.yaml` — нижняя граница
-   версии: пока «старший тег + 1» меньше границы, релиз получает саму границу
-   (`0.2.95` → `0.3.0`), дальше идут `0.3.1`, `0.3.2`… Чтобы начать следующую линию
-   из [дорожной карты](../../ROADMAP.md), подними `MIN_VERSION` (и `releaseLineFloor` в
-   `internal/update/tag_on_merge_workflow_test.go`) обычным PR — его мердж и выйдет
-   как `0.4.0`. Тег руками для этого пушить не надо: ручной push тега собирает только
-   бинарники и Docker-образ, без плагинов, `updatePlugins.xml` и описания релиза.
-   Нумерация форка не связана с upstream-овской `0.9.x`.
+## 3. Three ways to publish a release
 
----
-
-## 3. Как выпустить релиз — три способа
-
-### A. Через PR (штатный путь)
+### A. Through a PR (the normal path)
 
 ```bash
 git switch -c my-change
-# ...правки, коммиты...
+# ...edits and commits...
 git push -u origin my-change
 ```
-Открыть PR в `main` на GitHub → **Merge**. `Tag release on merge` сам создаст
-тег и релиз со всеми артефактами.
 
-> ⚠️ Прямой `git push` в `main` релиз **не** создаёт — нужен именно merge PR
-> либо способы B/C.
+Open a PR into `main` on GitHub and select **Merge**. The resulting push to `main` starts `Tag release on merge`. The workflow checks that GitHub records the pushed commit as a PR merge, then tags that commit and publishes the artifacts. A direct push without a matching merged PR skips the release.
 
-### B. Ручной тег (быстрее всего получить релиз прямо сейчас)
+> A direct `git push` to `main` does **not** create a release: it must be a PR merge or method B/C.
 
-Коммит уже должен быть в `origin/main` (гейт «tag must be on main»):
+### B. A manual tag (the fastest way to publish immediately)
+
+The commit must already be on `origin/main` (the "tag must be on main" gate). Fetch the remote tags and choose an unused version rather than reusing an existing tag:
 
 ```bash
-git push origin main            # если ещё не запушен
-git tag 0.9.36                  # следующая версия
-git push origin 0.9.36
+git fetch origin main --tags
+git ls-remote --tags --sort=-version:refname --refs origin "0.*" | head -20  # inspect real fork versions and choose an unused one
+version=X.Y.Z                                     # replace with that unused version
+git tag "$version" origin/main                    # tag the intended commit explicitly
+git push origin "$version"                       # push only the tag, not main
 ```
-Запустятся `Release binaries` + `Docker build and push` по `push: tags`. Сайт и
-`updatePlugins.xml` на Pages сами не обновятся: после сборок запустите
-**Actions → Website → Run workflow**.
 
-### C. Вручную из UI (workflow_dispatch)
+This starts all four tag-triggered builds: `Release binaries`, `Docker build and push`, `IntelliJ plugin` and `VS Code extension`. Wait for the release to exist, for **Release binaries** and the other applicable asset builds to finish, and for the IntelliJ job to commit `docs/updatePlugins.xml` to `main`, then run **Actions -> Release notes -> Run workflow** with the tag and **Actions -> Website -> Run workflow**; an earlier Website dispatch can publish the previous download data and plugin manifest.
 
-GitHub → **Actions → «Tag release on merge» → Run workflow**:
-- пустой ввод — бампит тег на текущем `HEAD` ветки `main` и делает релиз;
-- `release_tag = X.Y.Z` — пересобирает уже существующий тег без бампа.
+### C. Manually from the UI (`workflow_dispatch`)
 
-Также можно запустить отдельно **«Release binaries»** с полем `tag`.
+GitHub -> **Actions -> Tag release on merge -> Run workflow**, selecting the **`main`** ref:
+- empty input bumps the tag at the current `HEAD` of `main` and creates a release;
+- `release_tag = X.Y.Z` rebuilds an existing tag without bumping.
 
-Описание релизу, у которого его нет (ручной тег из способа B, релиз после
-пересборки), дописывает **Actions → «Release notes» → Run workflow** с полем
-`tag`. Существующее описание он не перезаписывает.
+You can also run **Release binaries** separately with its `tag` field.
 
----
+To add a missing description (a manual tag from method B, or a rebuilt release), run **Actions -> Release notes -> Run workflow** with the `tag` field. It does not overwrite an existing description.
 
-## 4. Что появится в результате
+## 4. Resulting artifacts
 
-GitHub Release (`hijera/foxxy-agent/releases`) с ассетами:
+A GitHub Release at `hijera/foxxy-agent/releases` contains:
 
-| Ассет | Что это |
+| Asset | Contents |
 |---|---|
-| `foxxycode_<ver>_linux_amd64.tar.gz` / `_linux_arm64.tar.gz` | CLI Linux |
-| `foxxycode_<ver>_darwin_amd64.tar.gz` / `_darwin_arm64.tar.gz` | CLI macOS |
-| `foxxycode_<ver>_windows_amd64.zip` | CLI Windows |
-| `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop-приложение (WebView2)** |
-| `SHA256SUMS` | контрольные суммы всех архивов |
-| `*.vsix` | расширение VS Code (universal) |
-| `*.zip` (IntelliJ) | плагин JetBrains |
-| `updatePlugins.xml` | документ репозитория плагинов (см. раздел 5) |
+| `foxxycode_<ver>_linux_amd64.tar.gz` / `_linux_arm64.tar.gz` | Linux CLI |
+| `foxxycode_<ver>_android_amd64.tar.gz` / `_android_arm64.tar.gz` | Android (Termux) CLI |
+| `foxxycode_<ver>_darwin_amd64.tar.gz` / `_darwin_arm64.tar.gz` | macOS CLI |
+| `foxxycode_<ver>_windows_amd64.zip` | Windows CLI |
+| `foxxycode_<ver>_linux_amd64.deb` / `_linux_arm64.deb`, and the corresponding `.rpm` files | Linux packages |
+| `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop application (WebView2)** |
+| `foxxycode.rb` | Rendered Homebrew cask |
+| `SHA256SUMS` | Checksums for the CLI and desktop archives and Linux packages, not the editor plugin assets |
+| `*.vsix` | VS Code extension (universal) |
+| `*.zip` (IntelliJ) | JetBrains plugin |
+| `updatePlugins.xml` | Plugin repository document (see section 5) |
 
-Плюс Docker-образ в `ghcr.io/hijera/foxxy-agent` (теги `X.Y.Z`, `X.Y`, `X`,
-`latest`).
+There is also a Docker image in `ghcr.io/hijera/foxxy-agent` with tags `X.Y.Z`, `X.Y`, `X`, and `latest`.
 
----
+## 5. IntelliJ plugin repository (automatic updates)
 
-## 5. Репозиторий плагина для IntelliJ (автообновление)
+A JetBrains plugin repository is **one URL serving `updatePlugins.xml`**. The zip can live anywhere, so no separate mirror server is needed: the document points directly to a GitHub Release asset, and this repository's GitHub Pages site (the `docs/` directory from `main`, published by the `Website` workflow) acts as the update server.
 
-JetBrains-репозиторий плагинов — это **один URL, отдающий `updatePlugins.xml`**. Сам zip
-может лежать где угодно, поэтому отдельный сервер-зеркало не нужен: документ указывает
-прямо на ассет GitHub Release, а роль «сервера обновлений» играет GitHub Pages этого
-репозитория (папка `docs/` из `main`, её публикует workflow `Website`).
-
-Адрес, который пользователь один раз добавляет в
-**Settings → Plugins → ⚙ → Manage Plugin Repositories → +**:
+The address a user adds once under **Settings -> Plugins -> gear icon -> Manage Plugin Repositories -> +**:
 
 ```text
 https://hijera.github.io/foxxy-agent/updatePlugins.xml
 ```
 
-Запасной адрес — тот же документ, приложенный к самому свежему релизу:
+The fallback address is the same document attached to the latest release:
 
 ```text
 https://github.com/hijera/foxxy-agent/releases/latest/download/updatePlugins.xml
 ```
 
-После этого FoxxyCode ищется во вкладке **Marketplace** и обновляется штатным механизмом
-IDE, как любой плагин из маркетплейса.
+FoxxyCode then appears on the **Marketplace** tab and updates through the IDE's normal mechanism, like any marketplace plugin.
 
-### Что делает пайплайн
+### What the pipeline does
 
-На каждом релизном теге job `intellij-plugin.yaml` — уже **после** того, как zip приложен к релизу
-(поэтому сбой этих шагов делает job красным, но не оставляет релиз без плагина):
+On every release tag, `intellij-plugin.yaml` runs the following **after** the zip has been attached to the release (so a failure here makes the job red but does not leave the release without the plugin):
 
-1. читает `META-INF/plugin.xml` **из собранного архива** (а не из исходников) —
-   `id`, `name`, `version`, `vendor`, `since-build`, `until-build`;
-2. проверяет, что id — `dev.foxxycode.intellij`, имя — `FoxxyCode`, а версия внутри
-   плагина совпадает с тегом; при расхождении job падает и документ не двигается;
-3. прикладывает `updatePlugins.xml` к релизу — документ появляется только рядом с уже
-   опубликованным zip и никогда не рекламирует ассет, которого ещё нет;
-4. коммитит `docs/updatePlugins.xml` в `main`. Пуш повторяется до трёх раз, если в `main` в
-   этот момент влился соседний PR;
-5. после всех сборок `Tag release on merge` вызывает `Website`, и тот публикует Pages из
-   свежего `main`. Коммит из шага 4 сделан через `GITHUB_TOKEN`, а такой пуш не запускает
-   никаких workflow, поэтому без этого вызова Pages раздавал бы старый документ.
+1. reads `META-INF/plugin.xml` **from the built archive**, not from the sources: `id`, `name`, `version`, `vendor`, `since-build`, and `until-build`;
+2. verifies that the id is `dev.foxxycode.intellij`, the name is `FoxxyCode`, and the plugin version matches the tag; on a mismatch the job fails and the document does not move;
+3. attaches `updatePlugins.xml` to the release only beside the already-published zip, never advertising an asset that does not exist yet;
+4. commits `docs/updatePlugins.xml` to `main`, retrying the push up to three times if another PR lands meanwhile;
+5. after all builds, `Tag release on merge` invokes `Website`, which publishes Pages from the new `main`. Step 4 commits with `GITHUB_TOKEN`, and such a push triggers no workflows, so without this invocation Pages would keep serving the old document.
 
-Документ всегда описывает **одну** версию: JetBrains разрешает указывать id плагина в
-`updatePlugins.xml` только один раз. Старые версии никуда не деваются — они остаются
-ассетами своих релизов, и любую можно поставить через **Install Plugin from Disk**.
+The document always describes **one** version: JetBrains permits a plugin id only once in `updatePlugins.xml`. Older versions remain assets of their releases and can be installed with **Install Plugin from Disk**.
 
-Автоматически версия двигается только вперёд: пересборка старого тега
-(`workflow_dispatch` в `tag-on-merge.yaml`) документ не откатит.
+The version only moves forward automatically: rebuilding an old tag (`workflow_dispatch` in `tag-on-merge.yaml`) does not roll the document back.
 
-### Откат и ресинк вручную
+### Manual rollback and resynchronization
 
-**Actions → IntelliJ plugin repository → Run workflow**, поле `version` — тег `X.Y.Z`.
-Плагин не пересобирается: берётся zip, уже приложенный к этому релизу. Это единственный
-способ указать документу на **более старую** версию — например, когда свежий релиз
-оказался плохим и всем нужно вернуть предыдущий. Pages этот workflow переопубликует сам
-(job `Website` после публикации документа).
+Run **Actions -> IntelliJ plugin repository -> Run workflow** with `version` set to tag `X.Y.Z`. The plugin is not rebuilt: the workflow uses the zip already attached to that release. This is the only way to point the document to an **older** version, for example to move everyone back from a bad release. The workflow republishes Pages itself (the `Website` job after publishing the document).
 
-### Если IDE не видит обновление
+### If the IDE does not see an update
 
 ```bash
 curl -fsS https://hijera.github.io/foxxy-agent/updatePlugins.xml
 ```
 
-- **версия не сдвинулась** — сначала сравните с `main`: если в `docs/updatePlugins.xml` новая
-  версия, а Pages отдаёт старую, смотрите job `Website` в запуске `Tag release on merge` (или
-  `IntelliJ plugin repository`); если и в `main` старая — шаг `Publish updatePlugins.xml to
-  GitHub Pages` в job `IntelliJ plugin`. Деплой занимает ещё около минуты после job;
-- **`plugin ID mismatch` / `plugin version mismatch` в логе** — в собранном архиве не тот
-  `id` или версия не совпала с тегом; проверьте
-  `editors/intellij/src/main/resources/META-INF/plugin.xml` и передачу `PLUGIN_VERSION` в
-  Gradle;
-- **версия сдвинулась, а IDE молчит** — проверьте, что ссылка `url=` из документа
-  скачивается (`curl -I -L <url>`), и что `since-build` не выше сборки вашей IDE.
+- **The version did not move**: compare it with `main`. If `docs/updatePlugins.xml` has the new version but Pages serves the old one, inspect the `Website` job in the `Tag release on merge` run (or `IntelliJ plugin repository`). If `main` also has the old version, inspect the `Publish updatePlugins.xml to GitHub Pages` step in `IntelliJ plugin`. Deployment takes about another minute after the job.
+- **`plugin ID mismatch` / `plugin version mismatch` in the log**: the built archive has the wrong `id` or its version differs from the tag. Check `editors/intellij/src/main/resources/META-INF/plugin.xml` and how `PLUGIN_VERSION` reaches Gradle.
+- **The version moved but the IDE is silent**: verify that the document's `url=` downloads (`curl -I -L <url>`) and that `since-build` is not newer than your IDE build.
 
----
-
-## 6. Диагностика
+## 6. Diagnostics
 
 ```bash
-gh run list     -R hijera/foxxy-agent --limit 10   # запуски workflow
-gh release list -R hijera/foxxy-agent              # созданные релизы
-gh run view <run-id> -R hijera/foxxy-agent         # детали + логи джобов
+gh run list     -R hijera/foxxy-agent --limit 10   # workflow runs
+gh release list -R hijera/foxxy-agent              # created releases
+gh run view <run-id> -R hijera/foxxy-agent         # details and job logs
 ```
 
-- Гейт **«tag must be on main»**: если тег-коммит не является предком
-  `origin/main`, сборка бинарников пропускается (в логе `skipping binary release`).
-- **Релиз без «What's Changed»** (на странице только `Release X.Y.Z (auto-tag on PR merge)`).
-  Сразу после merge так и должно быть, пока идут сборки. Если описание не появилось и после них,
-  смотрите job `Release notes / Write the release notes` в запуске `Tag release on merge`, затем
-  допишите описание вручную: **Actions → «Release notes»**, поле `tag`. Что сборки гонялись за
-  создание релиза, видно в логе шага `Upload assets to GitHub Release` / `Attach … to GitHub Release`:
-  `Using release … instead of duplicate draft …`. Это штатно, описание всё равно запишет `Release notes`.
-- Предупреждения **«Node.js 20 is deprecated»** в логах безвредны.
-- Если `gh` показывает не тот репозиторий — добавляй `-R hijera/foxxy-agent`
-  (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
+- **The "tag must be on main" gate**: if the tagged commit is not an ancestor of `origin/main`, the binary build is skipped (`skipping binary release` in the log).
+- **A release without "What's Changed"** (the page contains only `Release X.Y.Z (auto-tag on PR merge)`): this is expected immediately after a merge while the builds run. If the description is still absent after they finish, inspect `Release notes / Write the release notes` in the `Tag release on merge` run, then add it manually through **Actions -> Release notes** with the `tag` field. The `Upload assets to GitHub Release` / `Attach ... to GitHub Release` step shows the builds racing to create the release as `Using release ... instead of duplicate draft ...`; this is normal, and `Release notes` still writes the description.
+- **"Node.js 20 is deprecated"** warnings in the logs are harmless.
+- If `gh` shows the wrong repository, add `-R hijera/foxxy-agent` (by default it may resolve to upstream `coddy-project/coddy-agent`).
