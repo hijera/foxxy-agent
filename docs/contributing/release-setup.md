@@ -57,7 +57,7 @@ git switch -c my-change
 git push -u origin my-change
 ```
 
-Open a PR into `main` on GitHub and select **Merge**. `Tag release on merge` creates the tag and the release with all artifacts.
+Open a PR into `main` on GitHub and select **Merge**. The resulting push to `main` starts `Tag release on merge`. The workflow checks that GitHub records the pushed commit as a PR merge, then tags that commit and publishes the artifacts. A direct push without a matching merged PR skips the release.
 
 > A direct `git push` to `main` does **not** create a release: it must be a PR merge or method B/C.
 
