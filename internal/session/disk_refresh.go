@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -260,7 +260,7 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
-	if !snap.Meta.IsSubagentRun() && !snap.Meta.SchedulerRun && strings.TrimSpace(snap.Meta.SessionPermissionMode) != "" {
+	if !snap.Meta.IsSubagentRun() && !snap.Meta.SchedulerRun && config.IsPermissionMode(snap.Meta.SessionPermissionMode) {
 		st.RestorePermissionModeWithoutPersist(snap.Meta.SessionPermissionMode)
 	}
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)

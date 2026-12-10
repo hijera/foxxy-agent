@@ -41,6 +41,12 @@ func latestSessionID(store *session.FileStore, cwd string, includePrintRuns bool
 	if err != nil {
 		return "", fmt.Errorf("list sessions: %w", err)
 	}
+	if len(entries) == 0 && includePrintRuns {
+		entries, err = store.ListSnapshotsWith(session.ListOptions{CWD: cwd, IncludePrintRuns: true})
+		if err != nil {
+			return "", fmt.Errorf("list legacy sessions: %w", err)
+		}
+	}
 	if len(entries) == 0 {
 		return "", fmt.Errorf("no previous session in %s (start one with `foxxycode` or pick any with --resume)", cwd)
 	}

@@ -301,7 +301,7 @@ func (l *CommandLine) add(cmd Command, value string, turns int, sessionOnly bool
 		target.Mode = &v
 	case SettingPermissionMode:
 		target.PermissionMode = &v
-		target.SessionOnly = target.SessionOnly || sessionOnly
+		target.SessionOnly = sessionOnly
 	}
 }
 
@@ -470,7 +470,7 @@ func FormatSettingsCommands(changes []SettingsChange) string {
 				lines = append(lines, "/"+v+flag)
 			case SettingPermissionMode:
 				scope := flag
-				if ch.SessionOnly {
+				if ch.SessionOnly && ch.Turns == 0 {
 					scope += " --session"
 				}
 				lines = append(lines, "/permissions "+v+scope)

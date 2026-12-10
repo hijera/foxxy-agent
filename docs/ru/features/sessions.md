@@ -120,7 +120,7 @@ Worktree, который FoxxyCode открывает для сессии, со�
 
 ```bash
 foxxycode sessions list [--sessions-dir <path>] [--cwd <filter>] [--origin local|gateway|print]
-foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
 ```
 
 `list` печатает по одной строке на каждую сохранённую сессию, поля разделены табуляцией (`SESSION_ID`, `UPDATED_AT`, `CWD`, `TITLE`), новые первыми, а в конце `(total N)`; запуски планировщика и дочерние сессии не выводятся, запуски режима печати выводятся, `--cwd` оставляет только сессии, сохранённые с этой абсолютной папкой, а `--origin` только сессии одного интерфейса. `export` записывает транскрипт сохранённой сессии в файл и вместо полного идентификатора принимает его уникальный префикс; форматы, правила путей и параметры сокращения описаны на странице [Экспорт сессии](session-export.md).
@@ -130,4 +130,4 @@ foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <pat
 - исполняемые спецификации в `features/` - `print_sessions.feature` (запуск режима печати помечается и не попадает в окно выбора, `-c -p` его продолжает, интерактивный `-c` пропускает, `--ephemeral` ничего не оставляет; харнес `external/cli/bdd_print_sessions_test.go`), `acp_session_integration.feature` (переоткрытый бандл проигрывает свой транскрипт после ответа на `session/new`; харнес `internal/session/bdd_acp_session_test.go`), `session_rewind.feature` (транскрипт обрезается на исправленном сообщении; `external/httpserver/bdd_rewind_test.go`), `session_rewind_undo.feature` (отмена возвращает исходные ходы; тот же харнес), `session_export.feature` и `session_export_cli.feature` ([Экспорт сессии](session-export.md));
 - модульные тесты - `internal/session/filesystem_test.go` (структура бандла и список сессий), `internal/session/rewind_test.go` (обрезка на месте и очистка артефактов), `internal/session/rewind_undo_test.go` (сохранённый хвост, момент, когда отмена становится недоступной, восстановленный журнал UI и записи вызовов инструментов), `external/cli/continue_test.go` (разрешение `-c`), а в SPA - `external/ui/src/ui/messages/userMsgIndices.test.ts` (индекс пользовательского сообщения, который называет правка или откат; пробуждение считается ходом).
 
-<!-- docsgen:source sha256=5db5543cf59f5fdd -->
+<!-- docsgen:source sha256=1e1b79923532b9f0 -->

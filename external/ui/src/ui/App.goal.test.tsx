@@ -28,6 +28,7 @@ type Goal = Record<string, unknown> | null;
 let goal: Goal;
 let version: number;
 let posted: Array<{ input?: string }>;
+let failNextResponse: boolean;
 let goalCalls: Array<{ method: string; body: unknown }>;
 
 function activeGoal(over: Record<string, unknown> = {}): Goal {
@@ -112,6 +113,10 @@ const fetchMock = vi.fn(
     const path = String(input);
     if (path === "/foxxycode/events") return eventsStream();
     if (path === "/v1/responses") {
+      if (failNextResponse) {
+        failNextResponse = false;
+        return json({ error: { message: "not ready" } }, 500);
+      }
       posted.push(JSON.parse(String(init?.body)));
       return emptyStream();
     }
@@ -162,6 +167,7 @@ beforeEach(() => {
   goal = activeGoal();
   version = 100;
   posted = [];
+  failNextResponse = false;
   goalCalls = [];
   initLocale("en");
   localStorage.clear();
@@ -253,6 +259,19 @@ test("Resume sends /goal resume as a prompt and leaves the draft alone", async (
   expect(posted[0]!.input).toBe("/goal resume");
   expect((field as HTMLTextAreaElement).value).toBe("a draft in progress");
   expect(goalCalls).toEqual([]);
+});
+
+test("a refused Resume does not turn the machine command into draft text", async () => {
+  goal = activeGoal({ status: "paused", statusReason: "usage limit" });
+  await mountSession();
+  const field = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "a draft in progress" } });
+  failNextResponse = true;
+  fireEvent.click(mark());
+  fireEvent.click(screen.getByTestId("goal-resume"));
+  await settle();
+  expect(posted).toEqual([]);
+  expect((field as HTMLTextAreaElement).value).toBe("a draft in progress");
 });
 
 test("the events stream moves the mark; an older or another session's snapshot does not", async () => {

@@ -309,3 +309,30 @@ test("the title the server kept wins over the late suggestion", async () => {
     expect(applied).toHaveBeenCalledWith("sess_x", "Pinned by operator");
   });
 });
+
+test("cancellation while reading a patch response blocks onApplied", async () => {
+  let releaseBody!: (value: { title: string }) => void;
+  const patch = new Response(null, { status: 200 });
+  patch.json = () => new Promise((resolve) => {
+    releaseBody = resolve;
+  });
+  const applied = vi.fn();
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes("/foxxycode/describe")) {
+      return new Response(JSON.stringify({ short: "Automatic" }), { status: 200 });
+    }
+    return patch;
+  });
+  const naming = startSuggestSessionTitle({
+    userText: "name this chat",
+    sessionIdPromise: Promise.resolve("sess_x"),
+    getPreviewSessionId: () => "sess_x",
+    onApplied: applied,
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+  });
+  await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+  naming.cancel();
+  releaseBody({ title: "Too late" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(applied).not.toHaveBeenCalled();
+});

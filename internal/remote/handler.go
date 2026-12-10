@@ -404,13 +404,31 @@ func (h *Handler) HandleSessionList(ctx context.Context, params acp.SessionListP
 // the newest stamp of the page rather than its first row; includePrint counts
 // the runs of one-shot print mode, which only a print run continues.
 func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (string, error) {
+	latest, err := h.latestRemoteSessionID(ctx, includePrint, false)
+	if err != nil {
+		return "", err
+	}
+	if latest == "" && includePrint {
+		latest, err = h.latestRemoteSessionID(ctx, true, true)
+		if err != nil {
+			return "", err
+		}
+	}
+	if latest == "" {
+		return "", errors.New(`no previous session on the remote server (run one first, e.g. foxxycode --remote <server> -p "...")`)
+	}
+	return latest, nil
+}
+
+func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legacy bool) (string, error) {
 	latest, latestAt := "", time.Time{}
 	cursor := ""
 	for {
-		res, err := h.listSessions(ctx, cursor, "", includePrint)
+		res, err := h.listSessionsQuery(ctx, cursor, "", includePrint, legacy)
 		if err != nil {
 			return "", fmt.Errorf("list remote sessions: %w", err)
 		}
+		sawUnpinned := false
 		for _, row := range res.Sessions {
 			at, err := time.Parse(time.RFC3339Nano, row.UpdatedAt)
 			if err != nil {
@@ -419,14 +437,15 @@ func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (strin
 			if latest == "" || at.After(latestAt) {
 				latest, latestAt = row.ID, at
 			}
+			sawUnpinned = sawUnpinned || !row.Pinned
 		}
-		if res.NextCursor == "" {
+		if sawUnpinned || res.NextCursor == "" {
 			break
 		}
+		if len(res.Sessions) == 0 || res.NextCursor == cursor {
+			return "", errors.New("remote session pagination did not advance")
+		}
 		cursor = res.NextCursor
-	}
-	if latest == "" {
-		return "", errors.New(`no previous session on the remote server (run one first, e.g. foxxycode --remote <server> -p "...")`)
 	}
 	return latest, nil
 }

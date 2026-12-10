@@ -218,3 +218,39 @@ func TestResponseIdempotencyIncludesAndValidatesSessionOrigin(t *testing.T) {
 		t.Fatalf("invalid origin: status=%d calls=%d", invalid.Code, s.calls)
 	}
 }
+
+func TestResponseIdempotencyReplaysBareLegacyPrintReceipt(t *testing.T) {
+	s := &idempotencyFeature{root: t.TempDir()}
+	s.boot()
+	defer s.srv.Drain()
+	seed := s.requestOrigin("seed-print-session", "seed", false, session.PrintOrigin)
+	if seed.Code != http.StatusOK {
+		t.Fatalf("seed print session: status=%d", seed.Code)
+	}
+	sessionID := seed.Header().Get("X-FoxxyCode-Session-ID")
+	s.calls = 0
+	body := `{"model":"agent","input":"fix it","stream":false}`
+	receipt, claimed, err := s.srv.mgr.FileStore().ClaimResponseRequest("legacy-print", session.ObservationHash("/v1/responses", "", body), sessionID)
+	if err != nil || !claimed {
+		t.Fatalf("seed legacy receipt: claimed=%v err=%v", claimed, err)
+	}
+	file, err := receipt.CreateBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("legacy answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Completed = true
+	receipt.Code = http.StatusOK
+	if err := receipt.Save(); err != nil {
+		t.Fatal(err)
+	}
+	w := s.requestOrigin("legacy-print", "fix it", false, session.PrintOrigin)
+	if w.Code != http.StatusOK || w.Header().Get("Idempotency-Replayed") != "true" || w.Body.String() != "legacy answer" || s.calls != 0 {
+		t.Fatalf("legacy replay: status=%d replayed=%q body=%q calls=%d", w.Code, w.Header().Get("Idempotency-Replayed"), w.Body.String(), s.calls)
+	}
+}

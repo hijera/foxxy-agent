@@ -2147,7 +2147,7 @@ func (s *Server) deleteSessionBundle(id string) error {
 // route answers with: a tree that would not settle is a retryable conflict,
 // anything else is a server error.
 func sessionDeleteStatus(err error) int {
-	if errors.Is(err, session.ErrTurnNotSettled) || errors.Is(err, session.ErrTreeUnstable) {
+	if errors.Is(err, session.ErrTurnNotSettled) || errors.Is(err, session.ErrTreeUnstable) || errors.Is(err, session.ErrSessionNotEmpty) {
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
@@ -2167,12 +2167,18 @@ func (s *Server) foxxycodeSessionDelete(w http.ResponseWriter, r *http.Request) 
 	if fs == nil {
 		return
 	}
-	if err := s.deleteSessionBundle(id); err != nil {
+	var err error
+	if r.URL.Query().Get("if_empty") == "true" {
+		err = s.mgr.DeleteEmptySessionTree(id, bgtask.Default())
+	} else {
+		err = s.deleteSessionBundle(id)
+	}
+	if err != nil {
 		status := sessionDeleteStatus(err)
 		if status == http.StatusConflict {
-			// A turn of the tree ignored its cancellation, or descendants
-			// kept appearing while the tree was being marked; nothing was
-			// removed, the client may retry once the tree is quiet.
+			// A conditional delete found content or active work, a turn of
+			// the tree ignored its cancellation, or descendants kept appearing
+			// while the tree was being marked; nothing was removed.
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), status)
 			return
 		}

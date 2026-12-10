@@ -267,6 +267,7 @@ type sessionListResponse struct {
 		Title     string `json:"title,omitempty"`
 		UpdatedAt string `json:"updatedAt,omitempty"`
 		CWD       string `json:"cwd,omitempty"`
+		Pinned    bool   `json:"pinned,omitempty"`
 	} `json:"sessions"`
 	NextCursor string `json:"nextCursor,omitempty"`
 }
@@ -275,6 +276,10 @@ type sessionListResponse struct {
 // narrows it to that workspace, the way ACP session/list does, and
 // includePrint adds the runs of one-shot print mode the listing leaves out.
 func (h *Handler) listSessions(ctx context.Context, cursor, cwd string, includePrint bool) (*sessionListResponse, error) {
+	return h.listSessionsQuery(ctx, cursor, cwd, includePrint, false)
+}
+
+func (h *Handler) listSessionsQuery(ctx context.Context, cursor, cwd string, includePrint, legacy bool) (*sessionListResponse, error) {
 	q := url.Values{"limit": {"100"}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
@@ -283,7 +288,11 @@ func (h *Handler) listSessions(ctx context.Context, cursor, cwd string, includeP
 		q.Set("cwd", cwd)
 	}
 	if includePrint {
-		q.Set("origin", string(session.OriginPrint))
+		if legacy {
+			q.Set("include_print", "true")
+		} else {
+			q.Set("origin", string(session.OriginPrint))
+		}
 	}
 	var res sessionListResponse
 	if err := h.getJSON(ctx, "/foxxycode/sessions?"+q.Encode(), &res); err != nil {

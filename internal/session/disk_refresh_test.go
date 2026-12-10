@@ -285,6 +285,33 @@ func TestTurnRereadsPermissionModeAnotherProcessChanged(t *testing.T) {
 	}
 }
 
+func TestReopenIgnoresInvalidPersistedPermissionMode(t *testing.T) {
+	p := newTwoProcesses(t)
+	id := p.startShared(t)
+	live := p.a.SessionByID(id)
+	live.SetPermissionMode("bypass")
+	if err := p.a.FileStore().Save(live); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(p.root, id, "session.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(string(raw), `"sessionPermissionMode":"bypass"`, `"sessionPermissionMode":"invalid"`, 1))
+	if err := os.WriteFile(metaPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.a.ForgetLiveSession(id)
+	reopened, err := p.a.EnsureHTTPSession(context.Background(), id, p.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.GetPermissionMode(); got != "bypass" {
+		t.Fatalf("invalid stored mode replaced the kept mode: %q", got)
+	}
+}
+
 func TestReopenPrefersPersistedPermissionModeOverKeptProcessState(t *testing.T) {
 	p := newTwoProcesses(t)
 	id := p.startShared(t)

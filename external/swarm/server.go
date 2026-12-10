@@ -408,7 +408,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			// a preview revalidated), and it reads the ETag and the range back:
 			// the node's own CORS answer is dropped on the way, so the relay
 			// allows and exposes them itself.
-			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-FoxxyCode-Session-ID, X-FoxxyCode-Session-Origin, Last-Event-ID, Range, If-None-Match")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-FoxxyCode-Session-ID, X-FoxxyCode-Session-Origin, Last-Event-ID, Range, If-None-Match")
 			h.Set("Access-Control-Expose-Headers", "ETag, Content-Range, Accept-Ranges, Content-Disposition")
 			h.Set("Access-Control-Max-Age", "600")
 		}

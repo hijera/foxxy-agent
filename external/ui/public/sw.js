@@ -25,7 +25,7 @@ const OPEN = "foxxycode-open";
 /** How long a tag counts as shown: the tabs of one browser hear an event at once. */
 const SHOWN_TAG_MS = 30 * 1000;
 
-/** Tags shown lately, by the time they were shown. */
+/** Tags shown lately, with their time and kind. */
 const shownTags = new Map();
 
 async function appWindows() {
@@ -74,13 +74,15 @@ async function showForTab(msg, sourceId) {
   const tag = typeof msg.tag === "string" ? msg.tag : "";
   const attemptedAt = Date.now();
   if (tag) {
-    for (const [seen, at] of shownTags) {
-      if (attemptedAt - at > SHOWN_TAG_MS) shownTags.delete(seen);
+    for (const [seen, shown] of shownTags) {
+      if (attemptedAt - shown.at > SHOWN_TAG_MS) shownTags.delete(seen);
     }
-    if (shownTags.has(tag)) {
+    const previous = shownTags.get(tag);
+    const failureReplaces = previous && previous.kind !== "turn_failed" && msg.kind === "turn_failed";
+    if (previous && !failureReplaces) {
       return;
     }
-    shownTags.set(tag, attemptedAt);
+    shownTags.set(tag, { at: attemptedAt, kind: typeof msg.kind === "string" ? msg.kind : "" });
   }
   const options = {
     body: typeof msg.body === "string" ? msg.body : "",
@@ -97,7 +99,7 @@ async function showForTab(msg, sourceId) {
   try {
     await self.registration.showNotification(msg.title, options);
   } catch (err) {
-    if (tag && shownTags.get(tag) === attemptedAt) shownTags.delete(tag);
+    if (tag && shownTags.get(tag)?.at === attemptedAt) shownTags.delete(tag);
     throw err;
   }
 }

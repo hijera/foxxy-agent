@@ -2241,13 +2241,18 @@ func openAPISpec() map[string]interface{} {
 					"summary": "Delete a persisted session",
 					"description": "Removes the whole session directory (messages, **`tool_calls/`**, **`stats.json`**, assets, background task logs) and the in-memory MCP clients, after stopping anything the session left running. " +
 						"The delete covers the session tree: every child session spawned by **spawn_agent** (found by **parentSessionId**, nested descendants included) goes with it. The task representing each child run is stopped and awaited first, root to leaf, then every remaining task of every node, and only then are the bundles removed deepest first, so nothing writes into a removed directory. Deleting a child session directly removes that child and its own descendants and stops its task in the parent's tasks drawer. " +
-						"Deleting an id with no bundle on disk still answers **200**.",
+						"Deleting an id with no bundle on disk still answers **200**. With **`if_empty=true`**, deletion proceeds only while the root has no messages, children or active turn; otherwise it answers **409** without cancelling work or removing anything.",
 					"operationId": "foxxycodeSessionDelete",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name": "id", "in": "path", "required": true,
 							"schema":      map[string]string{"type": "string"},
 							"description": "Session id.",
+						},
+						map[string]interface{}{
+							"name": "if_empty", "in": "query", "required": false,
+							"schema":      map[string]string{"type": "boolean"},
+							"description": "Delete only a session that still has no messages, children or active turn.",
 						},
 					},
 					"responses": map[string]interface{}{
@@ -2267,7 +2272,7 @@ func openAPISpec() map[string]interface{} {
 						},
 						"400": errorResponseRef(),
 						"409": map[string]interface{}{
-							"description": "Nothing was removed: either a cancelled turn of the session tree was still running after the settle timeout, or descendants kept appearing while the tree was being marked. Retry once the tree is quiet.",
+							"description": "Nothing was removed: a conditional delete found content or active work, a cancelled turn of the session tree was still running after the settle timeout, or descendants kept appearing while the tree was being marked. Retry once the tree is quiet.",
 							"content": map[string]interface{}{
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{"$ref": "#/components/schemas/ErrorEnvelope"},

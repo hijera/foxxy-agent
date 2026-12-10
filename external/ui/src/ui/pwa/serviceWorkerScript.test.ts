@@ -116,6 +116,15 @@ describe("the service worker", () => {
     expect(showNotification).toHaveBeenCalledTimes(2);
   });
 
+  test("a failure replaces a completion with the same tag, but not vice versa", async () => {
+    await notify({ kind: "turn_finished" });
+    await notify({ kind: "turn_failed", body: "The turn failed." });
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(showNotification.mock.calls[1]?.[1]).toMatchObject({ body: "The turn failed." });
+    await notify({ kind: "turn_finished" });
+    expect(showNotification).toHaveBeenCalledTimes(2);
+  });
+
   test("shows nothing while another window of the app has the focus", async () => {
     windows = [client("tab-1"), client("tab-2", true)];
     await notify({});

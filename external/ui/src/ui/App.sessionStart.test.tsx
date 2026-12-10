@@ -398,6 +398,25 @@ test("an empty successful opening read releases loading before stats answers", a
   releaseStats();
 });
 
+test("a first-send 404 keeps the optimistic row and releases loading", async () => {
+  await startOnPickedFolder();
+  const sid = await sendFirstMessage();
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) =>
+          String(input).includes(`/sessions/${sid}/messages`) ||
+          String(input).includes(`/sessions/${sid}/messages?`),
+      ),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("no"));
+  expect(rows()).toContainEqual({ type: "user_message", text: "hello there" });
+  expect(responsesPosted).toBe(0);
+  answerWorkspace(ctx(DATA_WORKSPACE));
+  await waitFor(() => expect(responsesPosted).toBe(1));
+});
+
 test("a 404 clears the previous chat's rows", async () => {
   history.replaceState(null, "", "/#/s/sess_previous");
   const passthrough = fetchMock.getMockImplementation()!;

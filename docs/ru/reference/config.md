@@ -610,21 +610,31 @@ models:
 
 ### `autocomplete`
 
-Переопределения шаблонов системного промпта (`config.Prompts`, `internal/config/prompts.go`). Поля шаблонов описаны на странице [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации).
+Автодополнение кода с помощью LLM (`config.AutocompleteConfig`, `internal/config/autocomplete.go`; собирается всегда): редактор показывает серый вариант продолжения после каретки и принимает его клавишей Tab. Редакторы запрашивают его через `POST /foxxycode/completion` - один разовый вызов LLM без инструментов, сессии и цикла агента, - а через `GET /foxxycode/completion/config` узнают, когда делать запросы ([HTTP API](http-api.md)).
+
+В отличие от [`compaction`](#compaction) и [`title`](#title), этот раздел **выключен, пока его явно не включат**: подсказки запрашиваются во время ввода, поэтому включение по умолчанию тратило бы токены на каждое нажатие клавиши. Укажите в `model` небольшую и быструю запись из `models[]`: скорость здесь важнее качества рассуждения, потому что подсказка бесполезна, если пользователь уже напечатал дальше.
+
+Повторные попытки для этого вызова отключены независимо от `agent.llm_retry_max`: повторно полученная подсказка пришла бы после того, как пользователь ушёл дальше. Рассуждение моделей семейства Qwen3 принудительно выключено (`chat_template_kwargs.enable_thinking: false`) независимо от настроек сервера, потому что модель может потратить весь небольшой бюджет на блок рассуждения и не вернуть ответа. Генерация останавливается на последовательностях, выбранных по запросу, - на переводе строки для однострочной подсказки, на точной следующей строке из суффикса и серии пустых строк для блока, - а в режиме чата потоковый ответ обрезается, как только отступ выходит за область каретки. `GET /foxxycode/completion/stats` сообщает задержку, стоимость в токенах и долю принятых подсказок по данным редактора.
+
+**Оценка качества на действующем хабе.** `make e2e-autocomplete` с заданной `NEURALDEEP_API_KEY` запускает `external/httpserver/e2e_neuraldeep_autocomplete_test.go`: десяток позиций каретки в Go, Python, TypeScript, JavaScript и Kotlin, каждая со своим мягким правилом приёмки, выполняются для каждой модели из `FOXXYCODE_E2E_MODELS` в каждом режиме промпта из `FOXXYCODE_E2E_MODES` (по умолчанию `auto,chat`). Тест печатает отчёт в markdown с подсказками и задержками, записывает его в `FOXXYCODE_E2E_REPORT`, если переменная задана, и завершается ошибкой только при результате ниже `FOXXYCODE_E2E_MIN_SCORE`. Без ключа тест пропускается, поэтому CI не обращается к хабу.
 
 ### `prompts`
 
-Файлы инструкций, которые оператор добавляет в промпт (`config.Instructions`, `internal/config/instructions.go`). По умолчанию список пуст и только добавляет файлы. `AGENTS.md` и `DESIGN.md` из домашней папки агента, из папки сессии и из папок, в которые заходит инструмент, читаются независимо от того, названы ли они в списке, а файлы списка идут после них в указанном порядке. Запись, которая указывает на файл, уже входящий в промпт (например, собственный `AGENTS.md` папки сессии), пропускается. См. [rules.md](../features/rules.md#agentsmd-и-designmd).
+Переопределения шаблонов системного промпта (`config.Prompts`, `internal/config/prompts.go`). Поля шаблонов описаны на странице [Конфигурация](../getting-started/configuration.md#полная-схема-конфигурации).
 
 ### `instructions`
 
-Поиск скилов (`config.Skills`, `internal/config/skills.go`).
+Файлы инструкций, которые оператор добавляет в промпт (`config.Instructions`, `internal/config/instructions.go`). По умолчанию список пуст и только добавляет файлы. `AGENTS.md` и `DESIGN.md` из домашней папки агента, из папки сессии и из папок, в которые заходит инструмент, читаются независимо от того, названы ли они в списке, а файлы списка идут после них в указанном порядке. Запись, которая указывает на файл, уже входящий в промпт (например, собственный `AGENTS.md` папки сессии), пропускается. См. [rules.md](../features/rules.md#agentsmd-и-designmd).
 
 ### `skills`
 
-Поиск правил (`config.Rules`, `internal/config/rules.go`) в папках внутри рабочей папки и в собственной папке оператора `${FOXXYCODE_HOME}/rules`. См. [rules.md](../features/rules.md).
+Поиск скилов (`config.Skills`, `internal/config/skills.go`).
 
 ### `rules`
+
+Поиск правил (`config.Rules`, `internal/config/rules.go`) в папках рабочей области и в собственной папке оператора `${FOXXYCODE_HOME}/rules`. См. [rules.md](../features/rules.md).
+
+### `mcp`
 
 Настройки MCP, не привязанные к записи отдельного сервера (`config.MCP`, `internal/config/mcp.go`).
 
@@ -646,13 +656,9 @@ JSON, переключатели отдельных инструментов з�
 На той же вкладке редактируется и сама эта политика (`POST /foxxycode/mcp/project-trust`), поэтому
 отдельным разделом настроек она не показывается. См. `docs/features/mcp.md`.
 
-### `mcp`
-
-Политика разрешений (`config.Tools`, `internal/config/tools.go`).
-
 ### `tools`
 
-Permission policy (`config.Tools`, `internal/config/tools.go`).
+Политика разрешений (`config.Tools`, `internal/config/tools.go`).
 
 #### `tools.output_limits`
 
@@ -706,6 +712,8 @@ foxxycode serve --log-level "info,gateway.telegram=debug"
 
 Сжатие контекста (`config.Compaction`, `internal/config/compaction.go`) - пересказ старой истории диалога, чтобы длинные сессии продолжали помещаться в окно контекста модели. Действует и для ручной команды сжатия, и для автоматического срабатывания по порогу.
 
+Coddy вставляет строку сводки и повторяет историю от последней такой сводки. FoxxyCode публикует уменьшившееся окно модели через `usage_update` и сохраняет его в статистике сессии. Существующие конфигурации OpenCode переключаются на Coddy с предупреждением о миграции. Порог и старые настройки описаны в разделе [Переход с OpenCode](../features/compaction.md#переход-с-opencode).
+
 #### `compaction.result_eviction`
 
 При сборке запроса к LLM сворачивает непомеченные результаты инструментов `read`/`grep` в короткие заглушки (`config.ResultEviction`), чтобы постраничное чтение большого файла или широкий поиск не закрепляли ненужные строки во всех последующих ходах. Результат сохраняется, если модель его пометила (инструментом `keep_result` или `keep: true` в вызове) или если он попадает в последнее рабочее окно; запись в файл делает недействительными более ранние чтения и поиски по нему. В сохранённом бандле сессии все результаты остаются целиком.
@@ -738,20 +746,25 @@ foxxycode serve --log-level "info,gateway.telegram=debug"
 
 Шлюзы мессенджеров (`config.GatewayConfig`, `internal/config/gateway.go`; тег сборки `gateway` или `gateway.telegram`; запускаются через `foxxycode serve`). См. [gateway.md](../surfaces/gateway.md).
 
-
 #### `gateways.telegram`
 
 ### `browser`
 
-The interactive browser tool (`config.BrowserConfig`, `internal/config/browser.go`): a local Chrome or Chromium driven over the DevTools Protocol through chromedp. It needs the `browser` build tag and is off by default; the tools it registers are listed in [Tools](tools.md#чек-лист-задач) and the guide is [Browser tool](../features/browser-tool.md).
+Интерактивный инструмент браузера (`config.BrowserConfig`, `internal/config/browser.go`): локальный Chrome или Chromium управляется через DevTools Protocol с помощью chromedp. Для него нужен тег сборки `browser`, по умолчанию он выключен. Регистрируемые инструменты перечислены в разделе [Инструменты](tools.md#браузер), а руководство находится на странице [Инструмент браузера](../features/browser-tool.md).
 
 ### `vcs`
 
-Version control integration (`config.VCSConfig`, `internal/config/vcs.go`). Git needs no configuration; the section carries the Subversion settings.
+Интеграция с системами контроля версий (`config.VCSConfig`, `internal/config/vcs.go`). Git не требует настройки; в этом разделе находятся настройки Subversion.
 
 #### `vcs.svn`
 
+Поддержка Subversion: определение рабочей копии для элементов поля ввода и инструменты `svn_*` ([Инструменты](tools.md#subversion)). Определение не зависит от git, поэтому папка ветки, в которой также есть репозиторий git, сообщает об обоих. Если клиент svn не установлен, проверка сообщает `available: false`, элемент скрывается, а инструменты не регистрируются; остальное не меняется.
+
 ### `debug`
+
+Переключатель диагностики (`config.Debug`, `internal/config/debug.go`), по умолчанию выключенный и не требующий ресурсов в выключенном состоянии; см. [Диагностика](../operate/debugging.md). Он не связан с режимом сессии `debug`: режим меняет работу модели, а этот переключатель определяет, что записывает FoxxyCode.
+
+Флаг `--debug` у `foxxycode acp`, `foxxycode http` и `foxxycode gateway` принудительно задаёт `enable: true` для процесса. Он только включает слой: флаг действует, лишь когда передан, поэтому значение false по умолчанию не может незаметно переопределить включённый в конфигурации слой. У `foxxycode desktop` и консоли флага нет, но они учитывают `debug.enable` из `config.yaml`. `PUT /foxxycode/config` применяет изменение `debug.enable` без перезапуска - уровень логирования обновляется через общий `slog.LevelVar`, а флаг захвата атомарен, - но запуск `foxxycode http` с `--debug` сохраняет переопределение процесса при перезагрузках, в том числе когда PUT задаёт `debug.enable: false`.
 
 ## Связанные переменные окружения
 

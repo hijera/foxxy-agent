@@ -500,16 +500,32 @@ func docCandidates(q string, limit int, lang string) MentionSearchResult {
 		return MentionSearchResult{Items: []MentionCandidate{}}
 	}
 	res := docLibraryCandidates(lib, q, limit)
-	// The pages of lang do not answer a query written in another language: the
-	// search then looks where the words are, the way executeDocsSearch falls
-	// back, so the picker offers the page the draft would attach when sent.
-	// The fallback runs whenever the query's words name the other library -
-	// an English query on a Russian surface just as a Russian one on an
-	// English surface.
-	if strings.TrimSpace(q) != "" && !strings.ContainsAny(q, "/#") {
+	// The pages of lang may not answer a query written in another language. An
+	// empty result falls back for every query form; a plain query with results in
+	// both libraries keeps both, with the query language leading.
+	if strings.TrimSpace(q) != "" {
 		if other := docs.LangOfText(q); other != lang {
-			if lib, err := docs.For(other); err == nil {
-				if found := docLibraryCandidates(lib, q, limit); len(found.Items) > 0 {
+			if otherLib, err := docs.For(other); err == nil {
+				found := docLibraryCandidates(otherLib, q, limit)
+				if len(res.Items) == 0 {
+					return found
+				}
+				if !strings.ContainsAny(q, "/#") && len(found.Items) > 0 {
+					items := append([]MentionCandidate(nil), found.Items...)
+					seen := make(map[string]bool, len(items)+len(res.Items))
+					for _, item := range items {
+						seen[item.Insert] = true
+					}
+					for _, item := range res.Items {
+						if !seen[item.Insert] {
+							items = append(items, item)
+						}
+					}
+					found.Total = len(items)
+					if len(items) > limit {
+						items = items[:limit]
+					}
+					found.Items = items
 					return found
 				}
 			}
@@ -517,8 +533,6 @@ func docCandidates(q string, limit int, lang string) MentionSearchResult {
 	}
 	return res
 }
-
-// docLibraryCandidates completes "@foxxycode:" in one library of the built-in
 
 // docLibraryCandidates completes "@foxxycode:" in one library of the built-in
 // documentation.

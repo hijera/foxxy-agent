@@ -27,6 +27,7 @@ const SESSION = "sess_existing";
 
 /** What GET /foxxycode/info names; null answers 404 (a server that says nothing). */
 let infoMode: string | null;
+let infoOmitsMode: boolean;
 /** The configured mode the stored session's snapshot names. */
 let sessionConfiguredMode: string;
 /** Whether the next POST /v1/responses fails before any answer. */
@@ -85,7 +86,7 @@ const fetchMock = vi.fn(
             object: "foxxycode.info",
             version: "1.2.3",
             hostname: "box",
-            permissionMode: infoMode,
+            ...(infoOmitsMode ? {} : { permissionMode: infoMode }),
           });
     }
     if (path === "/v1/responses") {
@@ -155,6 +156,7 @@ const fetchMock = vi.fn(
 beforeEach(() => {
   eventsController = null;
   infoMode = "bypass";
+  infoOmitsMode = false;
   sessionConfiguredMode = "bypass";
   failNextPost = false;
   holdInfo = null;
@@ -475,8 +477,19 @@ test("a reconnect resets the start-mode watermark after a server restart", async
     },
   });
   infoMode = "accept_edits";
+  infoOmitsMode = true;
   version = 1;
   await pushEvent("ready", {});
+  await pushEvent("session_settings", {
+    object: "foxxycode.session_settings",
+    settings: {
+      sessionId: "sess_other",
+      version: 1,
+      configuredPermissionMode: "accept_edits",
+      permissionMode: "accept_edits",
+      overrides: [],
+    },
+  });
   await waitFor(() =>
     expect(permissionChip()).toHaveTextContent("Accept edits"),
   );

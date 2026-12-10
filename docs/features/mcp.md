@@ -445,7 +445,7 @@ no effect on `stdio` servers, which do not open a TLS connection at all.
 
 Because the flag decides *how* the endpoint is contacted, it is part of the approved
 declaration: turning it on changes the fingerprint of a project-local entry, which
-withdraws its workspace approval and asks again (see the trust gate below).
+withdraws its workspace approval and asks again (see the trust gate above).
 
 ## Tool Namespacing
 

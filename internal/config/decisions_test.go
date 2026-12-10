@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestDecisionsDefaults(t *testing.T) {
 	cfg, err := parseValidateYAMLBytes("", Paths{})
@@ -102,6 +105,10 @@ func TestDecisionsThresholdValidationAndDefault(t *testing.T) {
 		if _, err := parseValidateYAMLBytes("decisions:\n  threshold: "+bad+"\n", Paths{}); err == nil {
 			t.Fatalf("threshold %s must fail validation", bad)
 		}
+	}
+	d := DecisionsConfig{Threshold: math.NaN()}
+	if got := d.EffectiveThreshold(); got != DecisionsDefaultThreshold {
+		t.Fatalf("NaN threshold = %v, want the safe default %v", got, DecisionsDefaultThreshold)
 	}
 }
 

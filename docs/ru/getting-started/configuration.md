@@ -431,21 +431,19 @@ debug:
 
 
 
-Если в старом двухпольном формате под **`logger`** задан **`file`**, но нет **`outputs`**, загрузчик разворачивает это в **`stderr`** плюс **`file`**, чтобы запись в файл заработала.
-
 ## Диагностика
 
 ```yaml
-# Общий выключатель диагностики (Go: config.Debug, internal/config/debug.go)
+# Diagnostics master switch (Go: config.Debug, internal/config/debug.go)
 debug:
-  # По умолчанию выключено и бесплатно. Когда true: уровень логирования debug,
-  # захват сырых тел запросов и ответов LLM, трассировка каждого соединения
-  # (маршрут прокси, dial, TLS, паузы, завершение каждого запроса) и
-  # <session>/debug_trace.jsonl.
+  # Off by default and free when off. When true: forces the process logger to
+  # debug level (overriding logger.level), captures raw LLM HTTP request and
+  # response bodies, traces every LLM connection (proxy route, dial, TLS,
+  # silences, how each request ended), and writes <session>/debug_trace.jsonl.
   enable: false
-  # Управляет только захватом тел. Если не задано, следует за enable. false
-  # сохраняет журналы и обе трассировки, но не записывает тела, которые
-  # содержат весь разговор, включая прочитанные агентом файлы.
+  # Gates only the raw body capture. Omit to follow `enable`. Set to false to
+  # keep debug logs and both traces while suppressing bodies, which carry the whole
+  # conversation including the contents of every file the agent read.
   # capture_llm: false
 ```
 

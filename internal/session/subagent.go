@@ -41,6 +41,10 @@ var ErrSessionGone = errors.New("session is no longer live")
 // appearing across the maximum number of rescans; nothing was removed.
 var ErrTreeUnstable = errors.New("session tree kept growing while it was being marked; nothing was deleted")
 
+// ErrSessionNotEmpty reports a conditional delete whose session gained content,
+// a child, or an active turn. The session is left untouched.
+var ErrSessionNotEmpty = errors.New("session is no longer empty; nothing was deleted")
+
 // maxTreeRescans bounds DeleteSessionTree's mark-and-rescan loop. Every round
 // marks the nodes found so far and a child under a marked parent is refused,
 // so each round can only add a deeper generation; the bound is far above any
@@ -913,6 +917,16 @@ func (m *Manager) addLegacyChildren(children map[string][]SessionTreeNode, index
 //
 // pool may be nil when no task pool exists (tests without a pool).
 func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
+	return m.deleteSessionTree(rootID, pool, false)
+}
+
+// DeleteEmptySessionTree removes rootID only while it has no messages,
+// children or active turn. Admission stays closed during the check and removal.
+func (m *Manager) DeleteEmptySessionTree(rootID string, pool *bgtask.Pool) error {
+	return m.deleteSessionTree(rootID, pool, true)
+}
+
+func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty bool) error {
 	nodes, err := m.SessionTree(rootID)
 	if err != nil {
 		return err
@@ -967,6 +981,36 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 	if !stable {
 		return fmt.Errorf("%w: %s", ErrTreeUnstable, rootID)
 	}
+	var emptyUnlock func()
+	if onlyEmpty {
+		if len(nodes) != 1 || m.SessionTurnActiveInProcess(rootID) {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		st := m.getSession(rootID)
+		if st == nil {
+			st = &State{ID: rootID, SessionDir: m.store.SessionPath(rootID)}
+		}
+		unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
+		if lockErr != nil {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		emptyUnlock = unlock
+		defer func() {
+			if emptyUnlock != nil {
+				emptyUnlock()
+			}
+		}()
+		if len(st.GetMessages()) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		snap, readErr := m.store.readSnapshotAt(m.store.SessionPath(rootID), rootID)
+		if readErr == nil && len(snap.Messages) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
+		}
+	}
 	if err := m.cancelAndAwaitTurns(nodes); err != nil {
 		return err
 	}
@@ -981,6 +1025,10 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 		for _, n := range nodes {
 			pool.StopSession(n.ID)
 		}
+	}
+	if emptyUnlock != nil {
+		emptyUnlock()
+		emptyUnlock = nil
 	}
 	for i := len(nodes) - 1; i >= 0; i-- {
 		n := nodes[i]

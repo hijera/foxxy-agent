@@ -15205,22 +15205,10 @@ ports:
     module/toolchain state is preserved.
   remaining: []
 - upstream_sha: f4a9da2624decd6f6391862ad226e74478968ec1
-  status: adapted
-  fork_commits:
-  - 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  status: skipped
+  fork_commits: []
   reason: Reviewed the x/net dependency update; the current FoxxyCode module state
     already carries the required compatible dependency set.
-  status: skipped
-  fork_commits: []
-  reason: 'Reviewed the Go toolchain link fix; the FoxxyCode toolchain is
-    already newer than the version upstream names, so nothing needed
-    carrying.'
-  remaining: []
-- upstream_sha: f4a9da2624decd6f6391862ad226e74478968ec1
-  status: skipped
-  fork_commits: []
-  reason: 'Reviewed the x/net dependency update; the current FoxxyCode module
-    state already carries the required compatible dependency set.'
   remaining: []
 - upstream_sha: eccd0879fb57903d446161c85dfd5d3040c0f104
   status: adapted

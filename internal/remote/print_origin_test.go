@@ -206,3 +206,52 @@ func TestRemoteLatestSessionFollowsPaginationAndFiltersPrintOrigin(t *testing.T)
 		t.Fatalf("queries = %q, want a second page", queries)
 	}
 }
+
+func TestRemoteLatestPrintSessionFallsBackToUnmarkedLegacyRun(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if r.URL.Query().Get("origin") == "print" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []any{}})
+			return
+		}
+		if r.URL.Query().Get("include_print") != "true" {
+			t.Errorf("legacy fallback query = %q", r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"}}})
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.LatestSessionID(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess_legacy_print" || len(queries) != 2 {
+		t.Fatalf("latest = %q, queries = %q", id, queries)
+	}
+}
+
+func TestRemoteLatestSessionRejectsARepeatedCursor(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sessions":   []map[string]any{{"id": "sess_pinned", "updatedAt": "2026-12-01T10:00:00Z", "pinned": true}},
+			"nextCursor": "same",
+		})
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.LatestSessionID(context.Background(), false); err == nil || !strings.Contains(err.Error(), "did not advance") {
+		t.Fatalf("repeated cursor error = %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("requests = %d, want 2", calls)
+	}
+}

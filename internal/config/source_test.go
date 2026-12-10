@@ -131,7 +131,7 @@ agent:
 	for _, bigEndian := range []bool{false, true} {
 		home := t.TempDir()
 		path := filepath.Join(home, "config.yaml")
-		if err := os.WriteFile(path, utf16Text(body, bigEndian), 0o644); err != nil {
+		if err := os.WriteFile(path, utf16Text(body, bigEndian), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		rep, err := Check(CLIPaths{Home: home, Config: path})

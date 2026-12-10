@@ -71,6 +71,20 @@ func TestLatestSessionIDFailsClearlyWhenTheFolderHasNoSessions(t *testing.T) {
 	}
 }
 
+func TestLatestPrintSessionFallsBackToUnmarkedLegacyRun(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	writeSnapshotFixture(t, store.Root, "sess-legacy-print", work, time.Now())
+	id, err := latestSessionID(store, work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "sess-legacy-print" {
+		t.Fatalf("print continuation picked %q, want the legacy run", id)
+	}
+}
+
 func TestLatestPrintSessionIgnoresNewerInteractiveSessions(t *testing.T) {
 	root := t.TempDir()
 	work := filepath.Join(root, "work")

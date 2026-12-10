@@ -44,7 +44,8 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID"))
-	fingerprint := session.ObservationHash(r.URL.Path, sid, string(body))
+	legacyFingerprint := session.ObservationHash(r.URL.Path, sid, string(body))
+	fingerprint := legacyFingerprint
 	if origin != "" {
 		fingerprint = session.ObservationHash(r.URL.Path, sid, string(body), origin)
 	}
@@ -52,7 +53,30 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 	if origin != "" {
 		claimKey += "\x00" + origin
 	}
-	receipt, claimed, err := fs.ClaimResponseRequest(claimKey, fingerprint, sid)
+	var receipt *session.ResponseReceipt
+	claimed := false
+	if origin == session.PrintOrigin {
+		receipt, err = fs.LookupResponseRequest(key, legacyFingerprint)
+		if err == nil && receipt != nil {
+			meta, metaErr := fs.ReadMeta(receipt.SessionID)
+			switch {
+			case metaErr == nil && session.IsPrintOrigin(meta.Origin):
+			case metaErr == nil:
+				receipt = nil
+			default:
+				receipt = nil
+				err = session.ErrResponseRequestConflict
+			}
+		}
+		if err != nil && !errors.Is(err, session.ErrResponseRequestConflict) {
+			s.log.Error("legacy response request lookup", "error", err)
+			http.Error(w, `{"error":{"message":"request receipt unavailable; retry the same key"}}`, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if receipt == nil && err == nil {
+		receipt, claimed, err = fs.ClaimResponseRequest(claimKey, fingerprint, sid)
+	}
 	if err != nil {
 		if errors.Is(err, session.ErrResponseRequestConflict) {
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusConflict)

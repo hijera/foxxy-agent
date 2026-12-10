@@ -185,6 +185,7 @@ export function startSuggestSessionTitle(
         } catch {
           // Older servers and empty responses return no title; the suggestion stands.
         }
+        if (cancelled()) return;
         deps.onApplied?.(sid, kept);
         return;
       }

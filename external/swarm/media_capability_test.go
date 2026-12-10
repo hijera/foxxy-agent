@@ -280,7 +280,7 @@ func TestRelayCORSCarriesTheFilesWindowHeaders(t *testing.T) {
 	}
 	_ = res.Body.Close()
 	allowed := strings.ToLower(res.Header.Get("Access-Control-Allow-Headers"))
-	for _, h := range []string{"authorization", "if-none-match", "range", "x-foxxycode-session-origin"} {
+	for _, h := range []string{"authorization", "idempotency-key", "if-none-match", "range", "x-foxxycode-session-origin"} {
 		if !strings.Contains(allowed, h) {
 			t.Errorf("preflight allows headers %q, missing %s", allowed, h)
 		}

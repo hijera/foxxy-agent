@@ -34,8 +34,9 @@ import type { SubagentPermissionEvent } from "../chat/serverEvents";
 
 export const TURN_END_SETTLE_MS = 400;
 
-/** How many prompts a tab remembers having announced. */
+/** How many prompts and sessions a tab remembers. */
 const ANNOUNCED_LIMIT = 500;
+const SESSION_LIMIT = 500;
 
 export type AttentionTrackerOptions = {
   /** The session on screen, "" on the start screen. */
@@ -71,10 +72,28 @@ export class AttentionTracker {
     );
   }
 
+  private boundSessions(): void {
+    for (const entries of [this.sent, this.announcedPrompts]) {
+      while (entries.size > ANNOUNCED_LIMIT) {
+        const oldest = entries.values().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+    }
+    for (const entries of [this.turnVersions, this.streamErrors]) {
+      while (entries.size > SESSION_LIMIT) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
+    }
+  }
+
   /** noteSent: this tab sent a prompt to the session. */
   noteSent(sessionId: string): void {
     const sid = sessionId.trim();
     if (sid) this.sent.add(sid);
+    this.boundSessions();
   }
 
   private turnVersion(sessionId: string): number {
@@ -93,13 +112,16 @@ export class AttentionTracker {
         this.streamErrorKey(sid, this.turnVersion(sid)),
         message.trim(),
       );
+      this.boundSessions();
     }
   }
 
   /** turnStarted starts a new outcome slot without touching the previous turn's. */
   turnStarted(sessionId: string): void {
     const sid = sessionId.trim();
+    if (!sid) return;
     this.turnVersions.set(sid, this.turnVersion(sid) + 1);
+    this.boundSessions();
   }
 
   /** setLive: false while the events stream is down or replaying, true from `ready`. */
@@ -109,9 +131,12 @@ export class AttentionTracker {
 
   turnEnded(sessionId: string, at: string): void {
     const sid = sessionId.trim();
-    if (!this.follows(sid)) return;
     const version = this.turnVersion(sid);
     const errorKey = this.streamErrorKey(sid, version);
+    if (!this.follows(sid)) {
+      this.streamErrors.delete(errorKey);
+      return;
+    }
     this.setTimer(() => {
       const error = this.streamErrors.get(errorKey) ?? "";
       this.streamErrors.delete(errorKey);

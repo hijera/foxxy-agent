@@ -2982,6 +2982,15 @@ export function App() {
   }, [sessionId, chatWorkspace]);
 
   const schedulerJobsSeqRef = useRef(0);
+  const schedulerSettleTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (schedulerSettleTimerRef.current !== null) {
+        window.clearTimeout(schedulerSettleTimerRef.current);
+      }
+    },
+    [],
+  );
   const refreshSchedulerJobs = useCallback(
     async (opts?: { silent?: boolean }) => {
       const silent = !!opts?.silent;
@@ -3047,6 +3056,7 @@ export function App() {
       }
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
+      return res.data.scheduler?.runs_active ?? 0;
     },
     [sessionId, chatWorkspace, t, isAppEnvironment],
   );
@@ -4122,9 +4132,27 @@ export function App() {
   // job list. A run is a turn like any other, so every turn edge reads it
   // again, whether or not the Scheduler is open.
   const noteSchedulerTurn = () => {
+    if (schedulerSettleTimerRef.current !== null) {
+      window.clearTimeout(schedulerSettleTimerRef.current);
+      schedulerSettleTimerRef.current = null;
+    }
     if (schedulerHttpLinked === true) {
       void refreshSchedulerJobs({ silent: true });
     }
+  };
+  const settleSchedulerTurn = () => {
+    if (schedulerSettleTimerRef.current !== null) {
+      window.clearTimeout(schedulerSettleTimerRef.current);
+      schedulerSettleTimerRef.current = null;
+    }
+    if (schedulerHttpLinked !== true) return;
+    void refreshSchedulerJobsRef.current({ silent: true }).then((active) => {
+      if (!active || schedulerHttpLinked !== true) return;
+      schedulerSettleTimerRef.current = window.setTimeout(() => {
+        schedulerSettleTimerRef.current = null;
+        settleSchedulerTurn();
+      }, 100);
+    });
   };
 
   // Handlers are read through a ref so the subscription below can mount once: it must
@@ -4158,8 +4186,7 @@ export function App() {
     },
     turnEnded: (sid: string, at: string) => {
       void loadSessionsList(true);
-      noteSchedulerTurn();
-      window.setTimeout(noteSchedulerTurn, 100);
+      settleSchedulerTurn();
       const key = sid.trim();
       if (!key) return;
       attention.turnEnded(key, at);
@@ -4425,6 +4452,12 @@ export function App() {
       resetNewChatSettings();
     }
     setSessionLoading(false);
+    if (
+      activeComposerSidRef.current.has(sid) ||
+      postAbortBySidRef.current.has(sid)
+    ) {
+      return;
+    }
     setItems([]);
     streamShadowBySidRef.current.delete(sid);
   }
@@ -6560,6 +6593,7 @@ export function App() {
        * refused as busy) - and never for a retry, whose text was not typed.
        */
       restoreOnRefusal?: boolean;
+      onAccepted?: () => void;
     },
   ) {
     // One key per intentional submission; reconnects attach to the existing stream.
@@ -6858,7 +6892,6 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
-        const failedWorkspace = pendingWorkspaceRef.current;
         const workspaceFailed = await applyPendingWorkspace(sid);
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
@@ -6867,10 +6900,13 @@ export function App() {
           giveBack();
           // The folder may already have created an empty bundle before the
           // branch failed; do not leave it hidden in History.
-          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
-            method: "DELETE",
-            headers: { [HDR]: sid },
-          }).catch(() => undefined);
+          void fetch(
+            `/foxxycode/sessions/${encodeURIComponent(sid)}?if_empty=true`,
+            {
+              method: "DELETE",
+              headers: { [HDR]: sid },
+            },
+          ).catch(() => undefined);
           naming?.cancel();
           setSessions((prev) => prev.filter((row) => row.id !== sid));
           setDescribePreview((p) => (p?.sessionId === sid ? null : p));
@@ -6893,7 +6929,6 @@ export function App() {
             }
           }
           if (viewing === sid) clearSessionRoute();
-          setPendingWorkspace(failedWorkspace);
           completedNormally = true;
           return;
         }
@@ -7044,6 +7079,7 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
+      if (res.ok) opts?.onAccepted?.();
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");
@@ -9242,7 +9278,9 @@ export function App() {
     ) {
       return;
     }
-    void streamResponses(text, { restoreOnRefusal: true });
+    void streamResponses(text, {
+      restoreOnRefusal: text.trim() !== "/goal resume",
+    });
   });
   const goalActions = useMemo<GoalActions>(
     () => ({
@@ -9759,7 +9797,6 @@ export function App() {
                     void streamResponses(t("chat.runPlanMessage"), {
                       modeOverride: "agent",
                       runPlanSlug: slug,
-                      restoreOnRefusal: true,
                     });
                   },
                   onPlanDocumentDiscard: async (
@@ -9914,9 +9951,6 @@ export function App() {
             })();
           }}
           onRunPlan={(n) => {
-            setDesktopNotifications((prev) =>
-              prev.filter((x) => x.id !== n.id),
-            );
             const sid = n.sessionId.trim();
             if (
               !sid ||
@@ -9928,6 +9962,10 @@ export function App() {
             void streamResponses(t("chat.runPlanMessage"), {
               modeOverride: "agent",
               runPlanSlug: n.slug,
+              onAccepted: () =>
+                setDesktopNotifications((prev) =>
+                  prev.filter((x) => x.id !== n.id),
+                ),
             });
           }}
         />

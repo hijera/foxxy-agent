@@ -636,6 +636,19 @@ describe("taskCardHeading", () => {
     ).toEqual({ tag: null, title: "review", detail: "cron 2026-10-10 07:09 UTC" });
   });
 
+  test("only a full scheduler timestamp splits the title", () => {
+    expect(taskCardHeading(agentRun("explore", "review · manual steps"))).toEqual({
+      tag: "explore",
+      title: "review · manual steps",
+      detail: "",
+    });
+    expect(taskCardHeading(agentRun("İ", "İ · çalışıyor"))).toEqual({
+      tag: null,
+      title: "İ",
+      detail: "çalışıyor",
+    });
+  });
+
   test("a tag that says something the title does not stays", () => {
     expect(
       taskCardHeading(agentRun("explore", "agent explore: map the repository")),

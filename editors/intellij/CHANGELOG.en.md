@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-10
 
+**First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too.
+
 **Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.
 
 **Russian help fixes.** Section links open the correct heading in the Russian documentation, and short Russian queries match words using the written query. The reader loads the selected result in the current language, never opens a superseded result from a previous query, lets you retry a failed load, and refreshes the active outline section immediately.

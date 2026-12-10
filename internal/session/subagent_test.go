@@ -533,6 +533,59 @@ func TestDeleteSessionTreeCancelsAnActiveParentTurn(t *testing.T) {
 	}
 }
 
+func TestDeleteEmptySessionTreeLeavesAnActiveTurnAlone(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		close(entered)
+		select {
+		case <-release:
+			return string(acp.StopReasonEndTurn), nil
+		case <-ctx.Done():
+			return string(acp.StopReasonCancelled), nil
+		}
+	}
+	m, store, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, m, root)
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+			SessionID: parent.ID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "admitted"}},
+		})
+		turnDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn never started")
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); !errors.Is(err, session.ErrSessionNotEmpty) {
+		t.Fatalf("conditional delete = %v, want ErrSessionNotEmpty", err)
+	}
+	if !m.SessionTurnActiveInProcess(parent.ID) {
+		t.Fatal("the conditional delete cancelled the active turn")
+	}
+	close(release)
+	if err := <-turnDone; err != nil {
+		t.Fatal(err)
+	}
+	if !store.HasPersistedSnapshot(parent.ID) {
+		t.Fatal("the conditional delete removed the active session")
+	}
+}
+
+func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.HasPersistedSnapshot(parent.ID) {
+		t.Fatal("the empty bundle still exists")
+	}
+}
+
 // While a tree is being deleted, a prompt against any of its nodes is refused
 // instead of recreating the bundle.
 func TestPromptDuringDeleteIsRefused(t *testing.T) {

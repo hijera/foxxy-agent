@@ -33,7 +33,7 @@ The Permission column uses the classes the gate in `internal/agent/react.go` app
 
 ## Documentation (docs mode)
 
-The two writers docs mode has instead of the file tools: Markdown only, and only `README.md`, `AGENTS.md`, `DESIGN.md` and files under `docs/`, never source code or prompt templates (`internal/tools/docs_write.go`, `docs_edit.go`).
+The two writers docs mode has instead of the file tools: Markdown files only, inside the working directory after resolving links, and never under `internal/prompts` (`internal/tools/docs_write.go`, `docs_edit.go`).
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
@@ -113,7 +113,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 | `svn_log` | Revision history of the working copy, a path or a URL | `target`, `limit` | none | agent, plan, debug |
 | `svn_list` | Repository entries, for example the branches directory | `target` | none | agent, plan, debug |
 | `svn_add` | Schedule the listed paths for addition (`--parents`) | `paths` | write | agent, debug |
-| `svn_update` | Bring the working copy up to date | `revision` | write | agent, debug |
+| `svn_update` | Bring the working copy up to date; an empty `paths` updates the whole working copy | `paths`, `revision` | write | agent, debug |
 | `svn_commit` | Commit the listed paths with a message | `paths`, `message` | write | agent, debug |
 | `svn_revert` | Discard local changes in the listed paths | `paths` | write | agent, debug |
 | `svn_resolve` | Mark conflicted paths resolved | `paths`, `accept` | write | agent, debug |

@@ -89,7 +89,7 @@ func (d *DecisionsConfig) Validate() error {
 // EffectiveThreshold returns threshold with the default applied.
 func (d *DecisionsConfig) EffectiveThreshold() float64 {
 	if math.IsNaN(d.Threshold) {
-		return 1
+		return DecisionsDefaultThreshold
 	}
 	if d.Threshold <= 0 {
 		return DecisionsDefaultThreshold

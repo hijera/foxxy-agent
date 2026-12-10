@@ -215,6 +215,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       title: notice.title,
       body: notice.body,
       tag,
+      kind: notice.kind,
       sessionId: notice.sessionId,
       env,
       url: sessionAddress(notice.sessionId),

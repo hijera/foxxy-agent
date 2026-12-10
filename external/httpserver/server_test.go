@@ -4457,6 +4457,37 @@ func TestFoxxyCodeSessionDeleteRemovesRetiredChildAndToleratesMissing(t *testing
 	}
 }
 
+func TestFoxxyCodeSessionDeleteIfEmptyRefusesContent(t *testing.T) {
+	mgr, srv, sessRoot := testHTTPServerPersist(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	ctx := context.Background()
+	empty, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ := httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+empty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete empty: status %d", status)
+	}
+	nonempty, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(nonempty.SessionID)
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "admitted elsewhere"})
+	if err := mgr.FileStore().Save(st); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+nonempty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusConflict {
+		t.Fatalf("delete nonempty: status %d", status)
+	}
+	if _, err := os.Stat(filepath.Join(sessRoot, nonempty.SessionID)); err != nil {
+		t.Fatalf("nonempty bundle was removed: %v", err)
+	}
+}
+
 func TestFoxxyCodeSubagentsCatalogAndTrustRoutes(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")

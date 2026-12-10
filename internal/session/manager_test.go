@@ -1486,6 +1486,7 @@ func TestParseSettingsCommands(t *testing.T) {
 		{name: "effort alias", text: "/effort low", session: session.SettingsChange{Reasoning: str("low")}, wantNames: 1},
 		{name: "permissions spelling", text: "/permissions accept-edits", session: session.SettingsChange{PermissionMode: str("accept_edits")}, wantNames: 1},
 		{name: "permission launch scope", text: "/permissions bypass --session", session: session.SettingsChange{PermissionMode: str("bypass"), SessionOnly: true}, wantNames: 1},
+		{name: "later permission scope wins", text: "/permissions bypass --session\n/permissions ask", session: session.SettingsChange{PermissionMode: str("ask")}, wantNames: 2},
 		{name: "rest is another command", text: "/model x --once /compact", turns: []session.SettingsChange{{Model: str("x"), Turns: 1}}, rest: "/compact", wantNames: 1},
 		{name: "mid-line is prose", text: "hello /model x", rest: "hello /model x"},
 		{name: "not a settings command", text: "/compact keep the api", rest: "/compact keep the api"},
@@ -1535,6 +1536,14 @@ func TestParseSettingsCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFormatSettingsCommandsDoesNotCombineTurnAndSessionScopes(t *testing.T) {
+	mode := "bypass"
+	got := session.FormatSettingsCommands([]session.SettingsChange{{PermissionMode: &mode, Turns: 2, SessionOnly: true}})
+	if got != "/permissions bypass --count=2" {
+		t.Fatalf("formatted turn permission = %q", got)
 	}
 }
 

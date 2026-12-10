@@ -114,6 +114,19 @@ describe("the end of a turn", () => {
     });
   });
 
+  test("forgets a stream error when an unfollowed chat ends", () => {
+    viewed = "sess_a";
+    const t = tracker();
+    t.noteStreamError("sess_a", "first failed");
+    viewed = "sess_b";
+    t.turnEnded("sess_a", "t1");
+    viewed = "sess_a";
+    t.turnEnded("sess_a", "t2");
+    settle();
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ kind: "turn_finished", key: "t2" });
+  });
+
   test("names a chat with no title yet by the product", () => {
     viewed = "sess_new";
     const t = tracker();

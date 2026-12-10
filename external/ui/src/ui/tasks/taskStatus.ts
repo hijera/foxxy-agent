@@ -187,26 +187,17 @@ export function taskCardHeading(task: BackgroundTask): TaskCardHeading {
   }
   const tag = taskTag(task);
   const name = tag.trim().toLowerCase();
-  const lower = title.trim().toLowerCase();
-  if (name && lower === name) {
-    return { tag: null, title: title.trim(), detail: "" };
+  const head = title.trim();
+  if (name && head.toLowerCase() === name) {
+    return { tag: null, title: head, detail: "" };
   }
-  const scheduled = / · (cron|manual) /.exec(lower);
-  if (scheduled?.index !== undefined && scheduled.index > 0) {
-    const head = title.trim();
-    return {
-      tag: null,
-      title: head.slice(0, scheduled.index),
-      detail: head.slice(scheduled.index + 3).trim(),
-    };
+  const scheduled = /^(.+?) · ((?:cron|manual) \d{4}-\d{2}-\d{2} .+)$/i.exec(head);
+  if (scheduled) {
+    return { tag: null, title: scheduled[1]!, detail: scheduled[2]! };
   }
-  if (name && lower.startsWith(`${name} · `)) {
-    const head = title.trim();
-    return {
-      tag: null,
-      title: head.slice(0, name.length),
-      detail: head.slice(name.length + 3).trim(),
-    };
+  const prefixed = /^(.+?) · (.+)$/.exec(head);
+  if (name && prefixed && prefixed[1]!.trim().toLowerCase() === name) {
+    return { tag: null, title: prefixed[1]!, detail: prefixed[2]!.trim() };
   }
   return { tag, title, detail: "" };
 }
