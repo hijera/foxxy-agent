@@ -126,6 +126,17 @@ func workflowStepEnv(t *testing.T, workflow, step string) map[string]string {
 	return nil
 }
 
+func TestTagOnMergeCanReadCommitPullRequests(t *testing.T) {
+	t.Parallel()
+	job, ok := readWorkflow(t, tagOnMergeWorkflow).Jobs["eligible"]
+	if !ok {
+		t.Fatal("no eligible job in", tagOnMergeWorkflow)
+	}
+	if got := job.Permissions["contents"]; got != "read" {
+		t.Fatalf("eligible contents permission = %q, want read", got)
+	}
+}
+
 func TestTagOnMergeRequiresTheExactMergedCommit(t *testing.T) {
 	t.Parallel()
 	bash := requireGitBash(t)

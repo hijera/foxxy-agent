@@ -168,10 +168,11 @@ type workflowFile struct {
 }
 
 type workflowJob struct {
-	Needs jobNeeds       `yaml:"needs"`
-	If    string         `yaml:"if"`
-	Uses  string         `yaml:"uses"`
-	Steps []workflowStep `yaml:"steps"`
+	Needs       jobNeeds          `yaml:"needs"`
+	If          string            `yaml:"if"`
+	Uses        string            `yaml:"uses"`
+	Permissions map[string]string `yaml:"permissions"`
+	Steps       []workflowStep    `yaml:"steps"`
 }
 
 type workflowStep struct {
