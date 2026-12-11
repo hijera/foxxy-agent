@@ -616,9 +616,11 @@ runs out: the web UI's History until its **CLI runs** filter is chosen,
 list` still lists them, so a run that timed out is found by its folder and
 continued with `--session-id <id> -p "..."`. A session the run reopens (`-c`,
 an existing `--session-id`) keeps the origin it had. When no marked print run exists,
-the legacy fallback considers only unmarked sessions, never gateway conversations;
-exactly one unmarked candidate may be continued, while several are ambiguous and
-require `--session-id <id>` rather than risking an interactive conversation. Permission requests
+the legacy fallback considers only unmarked sessions and excludes sessions marked
+as gateway conversations. It cannot identify an older gateway or adopted session
+that has no origin mark; use `--session-id <id>` for an exact run. Exactly one
+unmarked candidate may be continued, while several are ambiguous and require
+`--session-id <id>` rather than risking an interactive conversation. Permission requests
 resolve non-interactively: `bypass` allows, anything else rejects the call
 with a note on stderr. The question tool returns empty answers. `--model`,
 `--mode`, `--permission-mode`, `--session-id`, and `--continue` all combine

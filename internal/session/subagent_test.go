@@ -589,6 +589,58 @@ func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
 	}
 }
 
+func TestDeleteEmptySessionTreeAcceptsAnAbsentBundleWithLiveState(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatalf("conditional delete of an absent live bundle: %v", err)
+	}
+	if got := m.SessionByID(parent.ID); got != nil {
+		t.Fatal("the absent session remained live")
+	}
+}
+
+func TestDeleteEmptySessionTreeRefusesAnAbsentBundleWithLiveMessages(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "not persisted"})
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); !errors.Is(err, session.ErrSessionNotEmpty) {
+		t.Fatalf("conditional delete with live messages = %v, want ErrSessionNotEmpty", err)
+	}
+	if got := m.SessionByID(parent.ID); got == nil {
+		t.Fatal("the non-empty live session was forgotten")
+	}
+}
+
+func TestDeleteEmptySessionTreeStopsTasksWhenTheBundleIsAlreadyAbsent(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	if _, err := pool.Launch(bgtask.Spec{SessionID: parent.ID, Kind: bgtask.KindCommand, Command: "hold"},
+		func(string, io.Writer) (bgtask.Handle, error) { return handle, nil }); err != nil {
+		t.Fatal(err)
+	}
+	m.ForgetLiveSession(parent.ID)
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, pool); err != nil {
+		t.Fatalf("conditional delete of an absent bundle: %v", err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("the absent session's background task is still running")
+	}
+}
+
 func TestDeleteEmptySessionTreePreservesAnUnreadableTranscript(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

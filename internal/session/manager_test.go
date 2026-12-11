@@ -97,6 +97,24 @@ func TestInitializeWithPersistenceAdvertisesLoad(t *testing.T) {
 	}
 }
 
+func TestSessionNewFailsWhenInitialSaveFails(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	id := "sess_initial_save_failure"
+	if err := os.MkdirAll(filepath.Join(store.SessionPath(id), "session.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	m.SetPreferredSessionID(id)
+
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err == nil {
+		t.Fatal("session/new succeeded despite the initial save failure")
+	}
+	if got := m.SessionByID(id); got != nil {
+		t.Fatal("a session whose initial save failed remained usable")
+	}
+}
+
 func TestManagerSessionNewUsesDefaultCWWhenClientEmpty(t *testing.T) {
 	defaultDir := t.TempDir()
 	want, err := filepath.Abs(defaultDir)

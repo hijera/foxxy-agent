@@ -2982,6 +2982,8 @@ export function App() {
   }, [sessionId, chatWorkspace]);
 
   const schedulerJobsSeqRef = useRef(0);
+  const schedulerHttpLinkedRef = useRef(schedulerHttpLinked);
+  schedulerHttpLinkedRef.current = schedulerHttpLinked;
   const schedulerSettleTimerRef = useRef<number | null>(null);
   const schedulerSettleGenerationRef = useRef(0);
   useEffect(
@@ -3004,15 +3006,23 @@ export function App() {
         setSchedulerListLoading(true);
         setSchedulerListError(null);
       }
-      const res = await schedulerListJobs(
-        false,
-        workspaceScope(sessionId, chatWorkspace),
-      );
+      let res: Awaited<ReturnType<typeof schedulerListJobs>>;
+      try {
+        res = await schedulerListJobs(
+          false,
+          workspaceScope(sessionId, chatWorkspace),
+        );
+      } catch {
+        if (!silent) {
+          setSchedulerListLoading(false);
+        }
+        return null;
+      }
       if (!silent) {
         setSchedulerListLoading(false);
       }
       if (seq !== schedulerJobsSeqRef.current) {
-        return;
+        return null;
       }
       if (!res.ok) {
         let msg = res.message;
@@ -3039,7 +3049,7 @@ export function App() {
           setSchedulerListError(msg);
           setSchedulerJobs([]);
           setSchedulerInfo(null);
-          return;
+          return null;
         }
         if (res.status === 503) {
           msg = t("scheduler.disabled");
@@ -3048,14 +3058,14 @@ export function App() {
             setSchedulerJobs([]);
             setSchedulerInfo(null);
           }
-          return;
+          return null;
         }
         if (!silent) {
           setSchedulerListError(msg);
           setSchedulerJobs([]);
           setSchedulerInfo(null);
         }
-        return;
+        return null;
       }
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
@@ -4004,6 +4014,8 @@ export function App() {
       pruneArchiveLists,
     ],
   );
+  const loadSessionsListRef = useRef(loadSessionsList);
+  loadSessionsListRef.current = loadSessionsList;
 
   useEffect(() => {
     void (async () => {
@@ -4134,16 +4146,6 @@ export function App() {
   // The Scheduler's rail count is the scheduler's runs_active, read with the
   // job list. A run is a turn like any other, so every turn edge reads it
   // again, whether or not the Scheduler is open.
-  const noteSchedulerTurn = () => {
-    schedulerSettleGenerationRef.current += 1;
-    if (schedulerSettleTimerRef.current !== null) {
-      window.clearTimeout(schedulerSettleTimerRef.current);
-      schedulerSettleTimerRef.current = null;
-    }
-    if (schedulerHttpLinked === true) {
-      void refreshSchedulerJobs({ silent: true });
-    }
-  };
   const settleSchedulerTurn = () => {
     const generation = ++schedulerSettleGenerationRef.current;
     if (schedulerSettleTimerRef.current !== null) {
@@ -4151,31 +4153,39 @@ export function App() {
       schedulerSettleTimerRef.current = null;
     }
     if (schedulerHttpLinked !== true) return;
-    const poll = (attempt: number) => {
+    const schedule = (attempt: number) => {
       if (
         generation !== schedulerSettleGenerationRef.current ||
+        schedulerHttpLinkedRef.current !== true ||
         !isAppEnvironment()
       )
         return;
-      void refreshSchedulerJobsRef.current({ silent: true }).then((active) => {
-        if (
-          !active ||
-          attempt >= 8 ||
-          generation !== schedulerSettleGenerationRef.current ||
-          !isAppEnvironment()
-        )
-          return;
-        schedulerSettleTimerRef.current = window.setTimeout(
-          () => {
-            schedulerSettleTimerRef.current = null;
-            poll(attempt + 1);
-          },
-          Math.min(100 * 2 ** attempt, 1000),
-        );
-      });
+      schedulerSettleTimerRef.current = window.setTimeout(
+        () => {
+          schedulerSettleTimerRef.current = null;
+          poll(attempt + 1);
+        },
+        Math.min(100 * 2 ** attempt, 1000),
+      );
+    };
+    const poll = (attempt: number) => {
+      if (
+        generation !== schedulerSettleGenerationRef.current ||
+        schedulerHttpLinkedRef.current !== true ||
+        !isAppEnvironment()
+      )
+        return;
+      void refreshSchedulerJobsRef
+        .current({ silent: true })
+        .then((active) => {
+          if (active === 0) return;
+          schedule(attempt);
+        })
+        .catch(() => schedule(attempt));
     };
     poll(0);
   };
+  const noteSchedulerTurn = () => settleSchedulerTurn();
 
   // Handlers are read through a ref so the subscription below can mount once: it must
   // survive re-renders, and the callbacks it needs are redefined on every one of them.
@@ -6929,11 +6939,14 @@ export function App() {
               headers: { [HDR]: sid },
             },
           )
-            .catch(() => undefined)
-            .then(() => {
-              setSessions((prev) => prev.filter((row) => row.id !== sid));
-              setDescribePreview((p) => (p?.sessionId === sid ? null : p));
-              void loadSessionsList(true);
+            .then((res) => res.ok || res.status === 404)
+            .catch(() => false)
+            .then((removed) => {
+              if (removed) {
+                setSessions((prev) => prev.filter((row) => row.id !== sid));
+                setDescribePreview((p) => (p?.sessionId === sid ? null : p));
+              }
+              void loadSessionsListRef.current(true);
             });
           naming?.cancel();
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);

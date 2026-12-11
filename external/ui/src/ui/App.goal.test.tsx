@@ -28,8 +28,11 @@ type Goal = Record<string, unknown> | null;
 let goal: Goal;
 let version: number;
 let posted: Array<{ input?: string }>;
+let attempted: Array<{ input?: string }>;
 let failNextResponse: boolean;
 let busyNextResponse: boolean;
+let busyActivity: boolean;
+let composerStreamReads: number;
 let goalCalls: Array<{ method: string; body: unknown }>;
 
 function activeGoal(over: Record<string, unknown> = {}): Goal {
@@ -114,8 +117,10 @@ const fetchMock = vi.fn(
     const path = String(input);
     if (path === "/foxxycode/events") return eventsStream();
     if (path === "/v1/responses") {
+      attempted.push(JSON.parse(String(init?.body)));
       if (busyNextResponse) {
         busyNextResponse = false;
+        busyActivity = true;
         return json(
           {
             error: {
@@ -159,12 +164,15 @@ const fetchMock = vi.fn(
         if (method === "DELETE") goal = null;
         return json(envelope());
       }
-      if (suffix === "/composer-stream") return emptyStream();
+      if (suffix === "/composer-stream") {
+        composerStreamReads++;
+        return emptyStream();
+      }
       if (suffix === "/tool-calls") return json({ toolCalls: [] });
       if (suffix === "/stats") return json({ stats: {} });
       if (suffix === "/background-tasks") return json({ data: [], running: 0 });
       if (suffix === "/activity")
-        return json({ sessionId: sid, turnActive: false });
+        return json({ sessionId: sid, turnActive: busyActivity });
       if (!suffix) return json({});
     }
     if (path === "/foxxycode/config") return json({});
@@ -181,8 +189,11 @@ beforeEach(() => {
   goal = activeGoal();
   version = 100;
   posted = [];
+  attempted = [];
   failNextResponse = false;
   busyNextResponse = false;
+  busyActivity = false;
+  composerStreamReads = 0;
   goalCalls = [];
   initLocale("en");
   localStorage.clear();
@@ -296,7 +307,9 @@ test("a busy Resume reattaches without inserting the machine command", async () 
   busyNextResponse = true;
   fireEvent.click(mark());
   fireEvent.click(screen.getByTestId("goal-resume"));
-  await settle();
+  await waitFor(() => expect(attempted.length).toBe(1));
+  expect(attempted[0]!.input).toBe("/goal resume");
+  await waitFor(() => expect(composerStreamReads).toBeGreaterThan(0));
   expect((field as HTMLTextAreaElement).value).toBe("");
 });
 

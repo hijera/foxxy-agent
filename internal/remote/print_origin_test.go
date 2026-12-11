@@ -258,6 +258,37 @@ func TestRemoteLatestPrintSessionRejectsAmbiguousLegacyRuns(t *testing.T) {
 	}
 }
 
+func TestRemoteLatestPrintSessionDeduplicatesLegacyRowsAcrossPages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("origin") == "print" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []any{}})
+			return
+		}
+		if r.URL.Query().Get("cursor") == "next" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": []map[string]any{
+				{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"},
+			}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"sessions":   []map[string]any{{"id": "sess_legacy_print", "updatedAt": "2026-12-01T10:00:00Z"}},
+			"nextCursor": "next",
+		})
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.LatestSessionID(context.Background(), true)
+	if err != nil {
+		t.Fatalf("one legacy session duplicated at a page boundary was ambiguous: %v", err)
+	}
+	if id != "sess_legacy_print" {
+		t.Fatalf("latest = %q, want sess_legacy_print", id)
+	}
+}
+
 func TestRemoteLatestSessionRejectsARepeatedCursor(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

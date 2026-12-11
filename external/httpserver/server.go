@@ -728,6 +728,10 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 				writeSessionBusy(w, sessionID, sessionBusyMessage)
 				return
 			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+				return
+			}
 			s.log.Error("session turn lock", "error", lockErr)
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
 			return
@@ -1355,6 +1359,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		if lockErr != nil {
 			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
 				writeSessionBusy(w, sid, sessionBusyMessage)
+				return
+			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 				return
 			}
 			s.log.Error("session turn lock", "error", lockErr)

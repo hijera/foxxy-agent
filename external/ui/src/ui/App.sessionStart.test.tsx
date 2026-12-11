@@ -82,14 +82,26 @@ vi.mock("./chat/ChatScreen", () => ({
 }));
 
 vi.mock("./sessions/SessionsSidebar", () => ({
-  SessionsSidebar: (props: { sessions: SessionRow[] }) => (
-    <ul data-testid="history">
-      {props.sessions.map((s) => (
-        <li key={s.id} data-testid={`row-${s.id}`}>
-          {s.title ?? ""}
-        </li>
-      ))}
-    </ul>
+  SessionsSidebar: (props: {
+    sessions: SessionRow[];
+    onArchiveFilterChange?: (value: "active" | "archived" | "all") => void;
+  }) => (
+    <div>
+      <button
+        type="button"
+        data-testid="history-archived"
+        onClick={() => props.onArchiveFilterChange?.("archived")}
+      >
+        archived
+      </button>
+      <ul data-testid="history">
+        {props.sessions.map((s) => (
+          <li key={s.id} data-testid={`row-${s.id}`}>
+            {s.title ?? ""}
+          </li>
+        ))}
+      </ul>
+    </div>
   ),
 }));
 
@@ -123,6 +135,8 @@ let responsesPosted = 0;
 let holdDescribe = false;
 let answerDescribe: (body: unknown) => void = () => {};
 const namedSessions: string[] = [];
+let listedSession: SessionRow | null = null;
+let failSessionLists = false;
 
 const fetchMock = vi.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -130,7 +144,12 @@ const fetchMock = vi.fn(
     const url = new URL(raw, "http://foxxycode.test");
     if (raw === "/foxxycode/events") return heldStream();
     if (raw === "/v1/models") return json({ data: [] });
-    if (raw.startsWith("/foxxycode/sessions?")) return json({ sessions: [] });
+    if (raw.startsWith("/foxxycode/sessions?")) {
+      if (failSessionLists) {
+        return json({ error: { message: "list unavailable" } }, 500);
+      }
+      return json({ sessions: listedSession ? [listedSession] : [] });
+    }
     if (url.pathname === "/foxxycode/workspace/context") {
       return ctx(url.searchParams.get("path") || DEFAULT_WORKSPACE);
     }
@@ -180,6 +199,8 @@ beforeEach(() => {
   holdDescribe = false;
   answerDescribe = () => {};
   namedSessions.length = 0;
+  listedSession = null;
+  failSessionLists = false;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -319,6 +340,105 @@ test("History resynchronizes after conditional cleanup is refused", async () => 
   releaseDelete();
   await waitFor(() => expect(listReads()).toBeGreaterThan(before));
   fetchMock.mockImplementation(passthrough);
+});
+
+test("a refused conditional cleanup keeps the surviving History row when resync fails", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  let releaseDelete: () => void = () => {};
+  const deleteHeld = new Promise<void>((resolve) => {
+    releaseDelete = resolve;
+  });
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), "http://foxxycode.test");
+    if (
+      init?.method === "DELETE" &&
+      /^\/foxxycode\/sessions\/[^/]+$/.test(url.pathname)
+    ) {
+      await deleteHeld;
+      return json({ error: { message: "session is not empty" } }, 409);
+    }
+    return passthrough(input, init);
+  });
+  await startOnPickedFolder();
+  const sid = await sendFirstMessage();
+  listedSession = { id: sid, title: "still stored" };
+  failWorkspace();
+  await waitFor(() =>
+    expect(screen.getByTestId("session").textContent).toBe("home"),
+  );
+  goTo("#/history");
+  await waitFor(() => expect(screen.getByTestId(`row-${sid}`)).toBeTruthy());
+
+  const before = fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/foxxycode/sessions?"),
+  ).length;
+  failSessionLists = true;
+  releaseDelete();
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith("/foxxycode/sessions?"),
+      ).length,
+    ).toBeGreaterThan(before),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  fetchMock.mockImplementation(passthrough);
+  expect(screen.getByTestId(`row-${sid}`)).toHaveTextContent("still stored");
+});
+
+test("conditional cleanup resynchronizes with the latest History filters", async () => {
+  const passthrough = fetchMock.getMockImplementation()!;
+  let releaseDelete: () => void = () => {};
+  const deleteHeld = new Promise<void>((resolve) => {
+    releaseDelete = resolve;
+  });
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), "http://foxxycode.test");
+    if (
+      init?.method === "DELETE" &&
+      /^\/foxxycode\/sessions\/[^/]+$/.test(url.pathname)
+    ) {
+      await deleteHeld;
+      return json({ error: { message: "session is not empty" } }, 409);
+    }
+    return passthrough(input, init);
+  });
+  await startOnPickedFolder();
+  await sendFirstMessage();
+  failWorkspace();
+  await waitFor(() =>
+    expect(screen.getByTestId("session").textContent).toBe("home"),
+  );
+  goTo("#/history");
+  fireEvent.click(await screen.findByTestId("history-archived"));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).includes("archived=archived"),
+      ),
+    ).toBe(true),
+  );
+
+  const before = fetchMock.mock.calls.filter(([input]) =>
+    String(input).startsWith("/foxxycode/sessions?"),
+  ).length;
+  releaseDelete();
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith("/foxxycode/sessions?"),
+      ).length,
+    ).toBeGreaterThan(before),
+  );
+  const queries = fetchMock.mock.calls
+    .map(([input]) => String(input))
+    .filter((input) => input.startsWith("/foxxycode/sessions?"));
+  fetchMock.mockImplementation(passthrough);
+  expect(
+    new URL(queries.at(-1)!, "http://foxxycode.test").searchParams.get(
+      "archived",
+    ),
+  ).toBe("archived");
 });
 
 function goTo(hash: string) {

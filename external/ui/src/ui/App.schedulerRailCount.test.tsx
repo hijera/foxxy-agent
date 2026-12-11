@@ -43,6 +43,7 @@ class EventsStream {
 }
 
 let runsActive = 0;
+let malformedJobs = 0;
 let streams: EventsStream[] = [];
 /** Answers of GET /foxxycode/scheduler/jobs a test holds back, in request order. */
 let holdJobs: Array<Promise<void>> = [];
@@ -55,6 +56,12 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     return stream.response;
   }
   if (path.startsWith("/foxxycode/scheduler/jobs")) {
+    if (malformedJobs > 0) {
+      malformedJobs--;
+      return new Response("not json", {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     // The count is read when the request is answered by the server, not when
     // the test lets the answer through.
     const body = {
@@ -85,6 +92,7 @@ beforeEach(() => {
   localStorage.clear();
   history.replaceState(null, "", "/");
   runsActive = 0;
+  malformedJobs = 0;
   streams = [];
   holdJobs = [];
   fetchMock.mockClear();
@@ -170,7 +178,7 @@ test("the post-end reread clears a count captured before reservation release", a
   await waitFor(() => expect(count()).toBeNull(), { timeout: 1000 });
 });
 
-test("an unrelated long run cannot keep post-turn polling alive indefinitely", async () => {
+test("an unrelated long run keeps post-turn polling at a bounded rate until the count settles", async () => {
   runsActive = 1;
   mountApp();
   await waitFor(() => expect(count()).toHaveTextContent("1"));
@@ -183,7 +191,26 @@ test("an unrelated long run cannot keep post-turn polling alive indefinitely", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(20_000);
   });
-  expect(jobReads() - before).toBeLessThanOrEqual(9);
+  expect(jobReads() - before).toBeGreaterThan(9);
+  expect(jobReads() - before).toBeLessThanOrEqual(23);
+});
+
+test("a malformed settling answer is retried and does not strand the rail count", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  malformedJobs = 1;
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  runsActive = 0;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_100);
+  });
+  expect(malformedJobs).toBe(0);
+  expect(count()).toBeNull();
 });
 
 test("an in-flight settling answer cannot restart polling after unmount", async () => {

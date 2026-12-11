@@ -422,7 +422,7 @@ func (h *Handler) LatestSessionID(ctx context.Context, includePrint bool) (strin
 
 func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legacy bool) (string, error) {
 	latest, latestAt := "", time.Time{}
-	legacyCandidates := 0
+	legacyCandidates := map[string]struct{}{}
 	cursor := ""
 	for {
 		res, err := h.listSessionsQuery(ctx, cursor, "", includePrint, legacy)
@@ -442,7 +442,7 @@ func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legac
 				latest, latestAt = row.ID, at
 			}
 			if legacy {
-				legacyCandidates++
+				legacyCandidates[row.ID] = struct{}{}
 			}
 			sawUnpinned = sawUnpinned || !row.Pinned
 		}
@@ -454,8 +454,8 @@ func (h *Handler) latestRemoteSessionID(ctx context.Context, includePrint, legac
 		}
 		cursor = res.NextCursor
 	}
-	if legacy && legacyCandidates > 1 {
-		return "", fmt.Errorf("cannot identify the previous legacy print run among %d unmarked sessions; use --session-id <id>", legacyCandidates)
+	if legacy && len(legacyCandidates) > 1 {
+		return "", fmt.Errorf("cannot identify the previous legacy print run among %d unmarked sessions; use --session-id <id>", len(legacyCandidates))
 	}
 	return latest, nil
 }

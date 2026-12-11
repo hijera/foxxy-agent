@@ -9,6 +9,18 @@ import (
 
 func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
 	defer unlock()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == sessionMetaFile || entry.Name() == turnLockFileName {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
 	// Remove admission metadata before RemoveAll can unlink the locked inode.
 	// A process that creates and locks a replacement file afterwards sees no
 	// session.json in the admission wrapper and cannot start a turn.

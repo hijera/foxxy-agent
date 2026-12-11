@@ -94,9 +94,9 @@ type Env struct {
 Use `env.CWD` as the base for relative paths. Use `tools.ResolvePath(path, env.CWD)` to convert
 user-supplied paths to absolute paths.
 
-If a tool inside `internal/tools/todo` wants to push plan state to the client, call `sendPlanUpdate(env, entries)` — a
+If a tool inside `internal/tools/todo` wants to push plan state to the client, call `sendPlanUpdate(env, entries)` - a
 package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `Sender` before sending. Tools in other
-packages cannot call it; expose plan changes through their own `Env` hooks instead.
+packages cannot call it. After `env.SetPlan(entries)`, they must also call `env.Sender.SendSessionUpdate(env.SessionID, acp.PlanUpdate{SessionUpdate: acp.UpdateTypePlan, Entries: entries})`, guarded by `env.Sender != nil`; `SetPlan` alone changes session state without notifying the client.
 
 ---
 
@@ -140,7 +140,7 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, `load_skill`, plan persistence (`plan_write`, `plan_list`, `plan_read`, `plan_exit`), read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, `keep_result`, shell and background observation, questions, `load_skill` (registered only while `skills.auto_discovery` is on), plan persistence (`plan_write`, `plan_list`, `plan_read`), leaving plan mode (`plan_exit`, omitted under `tools.plan_no_self_run`), read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
 
 When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`.
 
@@ -244,7 +244,7 @@ func gitLogTool() *Tool {
                 "properties": map[string]interface{}{
                     "limit": map[string]interface{}{
                         "type":        "integer",
-                        "description": "Number of commits to show (default: 10)",
+                        "description": "Number of commits to show (default: 10, maximum: 100)",
                     },
                     "branch": map[string]interface{}{
                         "type":        "string",
@@ -266,15 +266,18 @@ type gitLogArgs struct {
 type cappedWriter struct {
     w         io.Writer
     remaining int64
+    truncated bool
 }
 
 func (w *cappedWriter) Write(p []byte) (int, error) {
     original := len(p)
     if w.remaining <= 0 {
+        w.truncated = w.truncated || len(p) > 0
         return original, nil
     }
     if int64(len(p)) > w.remaining {
         p = p[:w.remaining]
+        w.truncated = true
     }
     w.remaining -= int64(len(p))
     if len(p) == 0 {
@@ -306,9 +309,11 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     }
     resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
     resolve.Dir = env.CWD
+    var resolveErr bytes.Buffer
+    resolve.Stderr = &resolveErr
     commitID, err := resolve.Output()
     if err != nil {
-        return "", fmt.Errorf("resolve branch: %w", err)
+        return fmt.Sprintf("resolve branch failed: %v\n%s", err, resolveErr.String()), nil
     }
 
     cmd := exec.CommandContext(ctx, "git", "log",
@@ -329,7 +334,7 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     if result == "" {
         return "(no commits)", nil
     }
-    if bounded.remaining == 0 {
+    if bounded.truncated {
         result += "\n[output capped at 64 KiB]"
     }
     return result, nil

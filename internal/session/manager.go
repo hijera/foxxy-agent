@@ -834,7 +834,8 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 
 	if m.store != nil && !deferBundle {
 		if err := m.store.Save(state); err != nil {
-			m.log.Warn("initial session save", "error", err)
+			m.ForgetLiveSession(id)
+			return nil, fmt.Errorf("session/new: initial save: %w", err)
 		}
 	}
 

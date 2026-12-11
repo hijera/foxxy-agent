@@ -5,6 +5,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
@@ -22,20 +23,28 @@ func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.Name() == turnLockFileName {
+		if entry.Name() == sessionMetaFile || entry.Name() == turnLockFileName {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
 			return err
 		}
 	}
+	if err := os.Remove(filepath.Join(dir, sessionMetaFile)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	unlock()
 	locked = false
-	if err := os.Remove(filepath.Join(dir, turnLockFileName)); err != nil && !os.IsNotExist(err) {
-		return err
+	var lastErr error
+	for attempt := 0; attempt < 20; attempt++ {
+		lastErr = os.Remove(filepath.Join(dir, turnLockFileName))
+		if lastErr == nil || os.IsNotExist(lastErr) {
+			lastErr = os.Remove(dir)
+			if lastErr == nil || os.IsNotExist(lastErr) {
+				return nil
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return lastErr
 }

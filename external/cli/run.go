@@ -74,7 +74,7 @@ func Run(args []string, deps CommandDeps) error {
 	sessionID := fs.String("session-id", "", "reopen or create the session under this id")
 	resume := fs.Bool("resume", false, "open the session picker before starting")
 	var contFlag bool
-	fs.BoolVar(&contFlag, "continue", false, "continue the most recent session in this folder (a one-shot run continues the previous one-shot run as well)")
+	fs.BoolVar(&contFlag, "continue", false, "continue the most recent session in this folder (with a one-shot prompt, continue the latest print run; legacy fallback requires exactly one unmarked session, else use --session-id)")
 	fs.BoolVar(&contFlag, "c", false, "shorthand for --continue")
 	ephemeral := fs.Bool("ephemeral", false, "one-shot runs only: delete the run's session when the run ends, however it ends (it is stored while it runs; a crash can leave it behind, hidden like every one-shot run)")
 	prompt := newPromptRequest()

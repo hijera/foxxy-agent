@@ -987,11 +987,23 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
 		}
 		st := m.getSession(rootID)
-		if st == nil {
-			dir := m.store.SessionPath(rootID)
-			if _, statErr := os.Stat(dir); os.IsNotExist(statErr) {
-				return nil
+		if st != nil && len(st.GetMessages()) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		dir := m.store.SessionPath(rootID)
+		if _, statErr := os.Stat(dir); statErr != nil {
+			if !os.IsNotExist(statErr) {
+				return fmt.Errorf("stat empty session %s: %w", rootID, statErr)
 			}
+			if pool != nil {
+				pool.StopSession(rootID)
+			}
+			m.ForgetLiveSession(rootID)
+			m.store.ForgetPersistedMessages(dir)
+			m.store.ForgetChildDir(rootID)
+			return nil
+		}
+		if st == nil {
 			st = &State{ID: rootID, SessionDir: dir}
 		}
 		unlock, lockErr := m.acquirePromptTurnLock(rootID, st)

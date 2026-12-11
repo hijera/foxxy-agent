@@ -98,7 +98,7 @@ Usage of cli (interactive console, also the default for bare foxxycode on a term
   -config string
         path to config.yaml (FOXXYCODE_CONFIG, else <home>/config.yaml)
   -continue
-        continue the most recent session in this folder (a one-shot run continues the previous one-shot run as well)
+        continue the most recent session in this folder (with a one-shot prompt, continue the latest print run; legacy fallback requires exactly one unmarked session, else use --session-id)
   -cwd string
         session working directory (FOXXYCODE_CWD, default process cwd)
   -dry-run
