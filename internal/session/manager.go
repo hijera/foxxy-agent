@@ -191,6 +191,8 @@ type Manager struct {
 		// afterTreeScan runs once DeleteSessionTree took its first snapshot
 		// of the tree and before it marks anything.
 		afterTreeScan func(rootID string)
+		// beforeInitialSessionSave runs after the layout and startup hooks exist.
+		beforeInitialSessionSave func(sessionID string)
 	}
 }
 
@@ -798,7 +800,10 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	// it runs as a session without a store, which every path already knows.
 	deferBundle := m.store != nil && m.deferNewBundle.Load()
 	var sessionDir string
+	createdBundle := false
 	if m.store != nil && !deferBundle {
+		_, statErr := os.Stat(m.store.SessionPath(id))
+		createdBundle = os.IsNotExist(statErr)
 		sessionDir, err = m.store.EnsureLayout(id)
 		if err != nil {
 			return nil, fmt.Errorf("session/new: layout: %w", err)
@@ -833,8 +838,15 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	m.runSessionStartHooks(ctx, state, hookSourceStartup)
 
 	if m.store != nil && !deferBundle {
+		if hook := m.testHooks.beforeInitialSessionSave; hook != nil {
+			hook(id)
+		}
 		if err := m.store.Save(state); err != nil {
 			m.ForgetLiveSession(id)
+			if createdBundle {
+				_ = os.RemoveAll(sessionDir)
+				m.store.ForgetChildDir(id)
+			}
 			return nil, fmt.Errorf("session/new: initial save: %w", err)
 		}
 	}
@@ -2763,6 +2775,9 @@ func (m *Manager) reconcileConfiguredMCPServer(ctx context.Context, st *State, g
 func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (func(), error) {
 	unlock, err := m.acquirePromptTurnLock(sessionID, st)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrSessionGone, sessionID)
+		}
 		return nil, err
 	}
 	if dir := strings.TrimSpace(st.GetPersistedSessionDir()); dir != "" {

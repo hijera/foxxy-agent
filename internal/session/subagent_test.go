@@ -641,6 +641,39 @@ func TestDeleteEmptySessionTreeStopsTasksWhenTheBundleIsAlreadyAbsent(t *testing
 	}
 }
 
+func TestDeleteEmptySessionTreeStopsParentOwnedTaskWhenChildBundleIsAbsent(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	_, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(taskID string, _ io.Writer) (bgtask.Handle, error) {
+		_, err := m.CreateSubagentSession(context.Background(), session.SubagentSpec{
+			ID: childID, ParentSessionID: parent.ID, Name: "reviewer", TaskID: taskID, CWD: root, Depth: 1,
+		})
+		return handle, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := os.RemoveAll(store.SessionPath(childID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("conditional child deletion left the parent-owned agent task running")
+	}
+}
+
 func TestDeleteEmptySessionTreePreservesAnUnreadableTranscript(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

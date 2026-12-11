@@ -426,6 +426,7 @@ async function markFoxxyCodeSessionActivityRead(id: string): Promise<void> {
 
 /** Poll job list while scheduler UI is open (running, next_run_utc, paused). */
 const SCHEDULER_JOBS_POLL_MS = 12_000;
+const SCHEDULER_SETTLE_MAX_FAILURES = 8;
 
 type SchedulerEditorState =
   | null
@@ -3013,8 +3014,14 @@ export function App() {
           workspaceScope(sessionId, chatWorkspace),
         );
       } catch {
+        if (seq !== schedulerJobsSeqRef.current) {
+          return null;
+        }
         if (!silent) {
           setSchedulerListLoading(false);
+          setSchedulerListError(t("scheduler.offline"));
+          setSchedulerJobs([]);
+          setSchedulerInfo(null);
         }
         return null;
       }
@@ -3053,10 +3060,11 @@ export function App() {
         }
         if (res.status === 503) {
           msg = t("scheduler.disabled");
+          setSchedulerHttpLinked(false);
+          setSchedulerJobs([]);
+          setSchedulerInfo(null);
           if (!silent) {
             setSchedulerListError(msg);
-            setSchedulerJobs([]);
-            setSchedulerInfo(null);
           }
           return null;
         }
@@ -4153,7 +4161,7 @@ export function App() {
       schedulerSettleTimerRef.current = null;
     }
     if (schedulerHttpLinked !== true) return;
-    const schedule = (attempt: number) => {
+    const schedule = (attempt: number, failures: number) => {
       if (
         generation !== schedulerSettleGenerationRef.current ||
         schedulerHttpLinkedRef.current !== true ||
@@ -4163,12 +4171,12 @@ export function App() {
       schedulerSettleTimerRef.current = window.setTimeout(
         () => {
           schedulerSettleTimerRef.current = null;
-          poll(attempt + 1);
+          poll(attempt + 1, failures);
         },
         Math.min(100 * 2 ** attempt, 1000),
       );
     };
-    const poll = (attempt: number) => {
+    const poll = (attempt: number, failures: number) => {
       if (
         generation !== schedulerSettleGenerationRef.current ||
         schedulerHttpLinkedRef.current !== true ||
@@ -4179,11 +4187,19 @@ export function App() {
         .current({ silent: true })
         .then((active) => {
           if (active === 0) return;
-          schedule(attempt);
+          if (active === null) {
+            if (failures >= SCHEDULER_SETTLE_MAX_FAILURES) return;
+            schedule(attempt, failures + 1);
+            return;
+          }
+          schedule(attempt, 0);
         })
-        .catch(() => schedule(attempt));
+        .catch(() => {
+          if (failures >= SCHEDULER_SETTLE_MAX_FAILURES) return;
+          schedule(attempt, failures + 1);
+        });
     };
-    poll(0);
+    poll(0, 0);
   };
   const noteSchedulerTurn = () => settleSchedulerTurn();
 

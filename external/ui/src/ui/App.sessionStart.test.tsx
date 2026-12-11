@@ -12,6 +12,7 @@ import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
 import type { TranscriptItem } from "./chat/types";
+import type { SessionArchiveFilter } from "./sessions/sessionQuery";
 import type { SessionRow } from "./sessions/types";
 import {
   readWorkspaceAtRecents,
@@ -84,13 +85,13 @@ vi.mock("./chat/ChatScreen", () => ({
 vi.mock("./sessions/SessionsSidebar", () => ({
   SessionsSidebar: (props: {
     sessions: SessionRow[];
-    onArchiveFilterChange?: (value: "active" | "archived" | "all") => void;
+    onArchiveFilterChange?: (value: SessionArchiveFilter) => void;
   }) => (
     <div>
       <button
         type="button"
         data-testid="history-archived"
-        onClick={() => props.onArchiveFilterChange?.("archived")}
+        onClick={() => props.onArchiveFilterChange?.("only")}
       >
         archived
       </button>
@@ -382,6 +383,7 @@ test("a refused conditional cleanup keeps the surviving History row when resync 
     ).toBeGreaterThan(before),
   );
   await new Promise((resolve) => setTimeout(resolve, 30));
+  expectConditionalDelete();
   fetchMock.mockImplementation(passthrough);
   expect(screen.getByTestId(`row-${sid}`)).toHaveTextContent("still stored");
 });
@@ -414,7 +416,7 @@ test("conditional cleanup resynchronizes with the latest History filters", async
   await waitFor(() =>
     expect(
       fetchMock.mock.calls.some(([input]) =>
-        String(input).includes("archived=archived"),
+        String(input).includes("archived=only"),
       ),
     ).toBe(true),
   );
@@ -433,13 +435,29 @@ test("conditional cleanup resynchronizes with the latest History filters", async
   const queries = fetchMock.mock.calls
     .map(([input]) => String(input))
     .filter((input) => input.startsWith("/foxxycode/sessions?"));
+  expectConditionalDelete();
   fetchMock.mockImplementation(passthrough);
   expect(
     new URL(queries.at(-1)!, "http://foxxycode.test").searchParams.get(
       "archived",
     ),
-  ).toBe("archived");
+  ).toBe("only");
 });
+
+function expectConditionalDelete() {
+  const deletes = fetchMock.mock.calls.filter(
+    ([input, init]) =>
+      init?.method === "DELETE" &&
+      /^\/foxxycode\/sessions\/[^/]+$/.test(
+        new URL(String(input), "http://foxxycode.test").pathname,
+      ),
+  );
+  expect(deletes.length).toBeGreaterThan(0);
+  for (const [input] of deletes) {
+    const url = new URL(String(input), "http://foxxycode.test");
+    expect(url.searchParams.get("if_empty")).toBe("true");
+  }
+}
 
 function goTo(hash: string) {
   act(() => {

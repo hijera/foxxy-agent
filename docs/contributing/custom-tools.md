@@ -413,5 +413,7 @@ If you want to add tools without modifying the agent source (e.g. for project-sp
 third-party integrations, or tools in other languages), use the
 [MCP server integration](../features/mcp.md).
 
-MCP tools are registered at runtime with the prefix `serverName__toolName` and follow the same
-`RequiresPermission`/plan allowlist model as built-in tools.
+MCP tools are registered at runtime with the prefix `serverName__toolName`. Their definitions are
+appended in agent, plan and debug modes rather than filtered through the built-in plan allowlist,
+and their calls do not use the built-in `RequiresPermission` prompt. Use the server/tool disable
+switches and least-privilege servers described by the [MCP permission model](../features/mcp.md#permission-model).

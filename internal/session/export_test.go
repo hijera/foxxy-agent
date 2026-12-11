@@ -41,6 +41,11 @@ func (m *Manager) SetTreeScanHookForTest(fn func(rootID string)) {
 	m.testHooks.afterTreeScan = fn
 }
 
+// SetInitialSaveHookForTest runs fn after the new session's layout and startup hooks exist.
+func (m *Manager) SetInitialSaveHookForTest(fn func(sessionID string)) {
+	m.testHooks.beforeInitialSessionSave = fn
+}
+
 // SetDeleteSettleTimeoutForTest overrides how long DeleteSessionTree waits
 // for a cancelled turn, returning a restore function.
 func SetDeleteSettleTimeoutForTest(d time.Duration) (restore func()) {

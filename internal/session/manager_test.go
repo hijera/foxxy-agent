@@ -115,6 +115,44 @@ func TestSessionNewFailsWhenInitialSaveFails(t *testing.T) {
 	}
 }
 
+func TestSessionNewRollsBackLayoutWhenInitialSaveFails(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	id := "sess_initial_save_after_layout"
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	m.SetInitialSaveHookForTest(func(sessionID string) {
+		path := filepath.Join(store.SessionPath(sessionID), "messages.json")
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	m.SetPreferredSessionID(id)
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err == nil {
+		t.Fatal("session/new succeeded despite the initial save failure")
+	}
+	if _, err := os.Stat(store.SessionPath(id)); !os.IsNotExist(err) {
+		t.Fatalf("the failed session's layout remains at %s", store.SessionPath(id))
+	}
+
+	m.SetInitialSaveHookForTest(nil)
+	m.SetPreferredSessionID(id)
+	m.SetNextSessionOrigin(string(session.OriginPrint))
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	meta, err := store.ReadMeta(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Origin != string(session.OriginPrint) {
+		t.Fatalf("retry origin = %q, want %q", meta.Origin, session.OriginPrint)
+	}
+}
+
 func TestManagerSessionNewUsesDefaultCWWhenClientEmpty(t *testing.T) {
 	defaultDir := t.TempDir()
 	want, err := filepath.Abs(defaultDir)

@@ -74,7 +74,7 @@ The settings commands are taken first, by `session.ParseSettingsCommands`, befor
 The four built-ins are recognised on the whole prompt (`parseCompactCommand`, `parsePluginCommand` and `parseExportCommand` in `internal/agent`, `ParseGoalCommand` in `internal/session`):
 
 - after trimming, the text must be exactly `/compact`, `/goal`, `/plugin` or `/export`, or start with one of them followed by whitespace; a built-in in the middle of a sentence is not a command;
-- `/goal <text>` replaces the objective and continuation count; bare `/goal` shows its status, and `/goal clear` removes it; the options `--model` and `--reasoning` come first, as after `/compact`;
+- `/goal <text>` replaces the objective and continuation count; bare `/goal` shows its status, and `/goal clear` removes it; the options `--model` and `--reasoning` come first, as after `/compact`, except that with `resume` they may go before or after it;
 - after `/compact`, the options come first (`--model <id>`, `--model=<id>` or `-m <id>`, and `--reasoning <level>`, `--reasoning=<level>` or `-r <level>`; an unknown option or an option without a value answers with the usage line and compacts nothing), and everything from the first word that is not an option is the summariser's instructions, verbatim apart from the whitespace around them; only a `--` word, `-m` and `-r` are options, so instructions that open with a list item stay instructions;
 - the words after `/plugin` are split into the subcommand and its arguments;
 - after `/export`, `--no-tools` and `--no-thinking` may appear anywhere, the first remaining word is the format when it names one, and the rest joined by single spaces is the target path;

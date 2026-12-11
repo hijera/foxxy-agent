@@ -367,7 +367,10 @@ Print the version and exit.
 Console: continue the most recent session for this directory. The
 interactive console skips the sessions of one\-shot runs; with
 .B \-p
-the previous one\-shot run is continued as well.
+it continues the latest one\-shot run. If no session is marked as a
+one\-shot run, exactly one unmarked legacy session may be continued;
+several are ambiguous and require
+.BR \-\-session\-id .
 .TP
 .BR \-p ", " \-\-prompt " " \fIPROMPT\fR
 Console: run one prompt, print the answer, and exit. A

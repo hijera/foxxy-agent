@@ -996,6 +996,12 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 				return fmt.Errorf("stat empty session %s: %w", rootID, statErr)
 			}
 			if pool != nil {
+				root := nodes[0]
+				if root.SubagentRun && root.ParentSessionID != "" && root.SubagentTaskID != "" {
+					if _, err := pool.Stop(root.ParentSessionID, root.SubagentTaskID); err != nil && !errors.Is(err, bgtask.ErrNotFound) {
+						m.log.Warn("stop subagent task before delete", "session", root.ID, "task", root.SubagentTaskID, "error", err)
+					}
+				}
 				pool.StopSession(rootID)
 			}
 			m.ForgetLiveSession(rootID)

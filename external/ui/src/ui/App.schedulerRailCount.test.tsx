@@ -44,6 +44,7 @@ class EventsStream {
 
 let runsActive = 0;
 let malformedJobs = 0;
+let jobsStatus = 0;
 let streams: EventsStream[] = [];
 /** Answers of GET /foxxycode/scheduler/jobs a test holds back, in request order. */
 let holdJobs: Array<Promise<void>> = [];
@@ -56,6 +57,9 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     return stream.response;
   }
   if (path.startsWith("/foxxycode/scheduler/jobs")) {
+    if (jobsStatus !== 0) {
+      return json({ error: { message: "scheduler unavailable" } }, jobsStatus);
+    }
     if (malformedJobs > 0) {
       malformedJobs--;
       return new Response("not json", {
@@ -93,6 +97,7 @@ beforeEach(() => {
   history.replaceState(null, "", "/");
   runsActive = 0;
   malformedJobs = 0;
+  jobsStatus = 0;
   streams = [];
   holdJobs = [];
   fetchMock.mockClear();
@@ -211,6 +216,58 @@ test("a malformed settling answer is retried and does not strand the rail count"
   });
   expect(malformedJobs).toBe(0);
   expect(count()).toBeNull();
+});
+
+test("a disabled scheduler stops settling and clears the rail count", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  jobsStatus = 503;
+  const before = jobReads();
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+  expect(count()).toBeNull();
+  expect(jobReads() - before).toBe(1);
+});
+
+test("persistent malformed answers stop after a bounded failure run", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  malformedJobs = 100;
+  const before = jobReads();
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(jobReads() - before).toBeLessThanOrEqual(9);
+});
+
+test("a malformed foreground read shows an error instead of an empty Scheduler", async () => {
+  mountApp();
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  await waitFor(() => expect(jobReads()).toBeGreaterThan(0));
+  malformedJobs = 1;
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-list-error")).toHaveTextContent(
+      "FoxxyCode is not reachable",
+    ),
+  );
+  expect(screen.queryByTestId("scheduler-list-empty")).toBeNull();
 });
 
 test("an in-flight settling answer cannot restart polling after unmount", async () => {

@@ -5,6 +5,7 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -18,6 +19,16 @@ func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
 			unlock()
 		}
 	}()
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(dir)
+	}
+	if data, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return os.Remove(dir)
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -30,7 +41,7 @@ func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
 			return err
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, sessionMetaFile)); err != nil && !os.IsNotExist(err) {
+	if err := os.RemoveAll(filepath.Join(dir, sessionMetaFile)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	unlock()
