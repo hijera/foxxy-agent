@@ -57,6 +57,14 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     return stream.response;
   }
   if (path.startsWith("/foxxycode/scheduler/jobs")) {
+    // The count is read when the request is answered by the server, not when
+    // the test lets the answer through.
+    const body = {
+      scheduler: { enabled: true, runs_active: runsActive },
+      jobs: [],
+    };
+    const held = holdJobs.shift();
+    if (held) await held;
     if (jobsStatus !== 0) {
       return json({ error: { message: "scheduler unavailable" } }, jobsStatus);
     }
@@ -66,14 +74,6 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    // The count is read when the request is answered by the server, not when
-    // the test lets the answer through.
-    const body = {
-      scheduler: { enabled: true, runs_active: runsActive },
-      jobs: [],
-    };
-    const held = holdJobs.shift();
-    if (held) await held;
     return json(body);
   }
   if (path === "/v1/models") return json({ data: [] });
@@ -234,6 +234,30 @@ test("a disabled scheduler stops settling and clears the rail count", async () =
   });
   expect(count()).toBeNull();
   expect(jobReads() - before).toBe(1);
+  expect(screen.getByTestId("nav-scheduler")).toBeTruthy();
+});
+
+test("a disabled scheduler keeps its route and shows the disabled explanation", async () => {
+  jobsStatus = 503;
+  mountApp();
+  await waitFor(() => expect(screen.getByTestId("nav-scheduler")).toBeTruthy());
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-list-error")).toHaveTextContent(
+      "Scheduler is disabled",
+    ),
+  );
+  expect(window.location.hash).toBe("#/scheduler");
+  jobsStatus = 0;
+  await act(async () => {
+    streams[0]!.frame("config_reloaded", { at: new Date().toISOString() });
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("scheduler-list-error")).toBeNull(),
+  );
 });
 
 test("persistent malformed answers stop after a bounded failure run", async () => {
@@ -250,7 +274,8 @@ test("persistent malformed answers stop after a bounded failure run", async () =
   await act(async () => {
     await vi.advanceTimersByTimeAsync(20_000);
   });
-  expect(jobReads() - before).toBeLessThanOrEqual(9);
+  expect(jobReads() - before).toBe(9);
+  expect(count()).toBeNull();
 });
 
 test("a malformed foreground read shows an error instead of an empty Scheduler", async () => {
@@ -268,6 +293,76 @@ test("a malformed foreground read shows an error instead of an empty Scheduler",
     ),
   );
   expect(screen.queryByTestId("scheduler-list-empty")).toBeNull();
+});
+
+test("a stale malformed foreground read does not leave Scheduler loading", async () => {
+  mountApp();
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  await waitFor(() => expect(jobReads()).toBeGreaterThan(0));
+  let releaseMalformed: () => void = () => {};
+  holdJobs.push(
+    new Promise<void>((resolve) => {
+      releaseMalformed = resolve;
+    }),
+  );
+  malformedJobs = 1;
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(holdJobs.length).toBe(0));
+  await act(async () => {
+    streams[0]!.frame("turn_started", { sessionId: "sess_run" });
+  });
+  await waitFor(() => expect(jobReads()).toBeGreaterThan(1));
+  await act(async () => releaseMalformed());
+  await waitFor(() =>
+    expect(screen.queryByTestId("scheduler-list-loading")).toBeNull(),
+  );
+});
+
+test("a successful silent read clears an earlier foreground error", async () => {
+  mountApp();
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  malformedJobs = 1;
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-list-error")).toHaveTextContent(
+      "FoxxyCode is not reachable",
+    ),
+  );
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("scheduler-list-error")).toBeNull(),
+  );
+});
+
+test("stream recovery refreshes a count stranded by endpoint failures", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  malformedJobs = 100;
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(count()).toBeNull();
+  malformedJobs = 0;
+  runsActive = 2;
+  await act(async () => {
+    streams[0]!.frame("ready", {});
+    await vi.runAllTimersAsync();
+  });
+  expect(count()).toHaveTextContent("2");
 });
 
 test("an in-flight settling answer cannot restart polling after unmount", async () => {

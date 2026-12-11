@@ -991,7 +991,7 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
 		}
 		dir := m.store.SessionPath(rootID)
-		if _, statErr := os.Stat(dir); statErr != nil {
+		if _, statErr := os.Lstat(dir); statErr != nil {
 			if !os.IsNotExist(statErr) {
 				return fmt.Errorf("stat empty session %s: %w", rootID, statErr)
 			}
@@ -1002,6 +1002,7 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 						m.log.Warn("stop subagent task before delete", "session", root.ID, "task", root.SubagentTaskID, "error", err)
 					}
 				}
+				pool.StopAgentSession(rootID)
 				pool.StopSession(rootID)
 			}
 			m.ForgetLiveSession(rootID)
@@ -1012,14 +1013,27 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 		if st == nil {
 			st = &State{ID: rootID, SessionDir: dir}
 		}
-		unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
-		if lockErr != nil {
-			if errors.Is(lockErr, ErrSessionTurnBusy) {
-				return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, lockErr)
-			}
-			return fmt.Errorf("lock empty session %s: %w", rootID, lockErr)
+		linked, linkErr := sessionBundleIsLink(dir)
+		if linkErr != nil {
+			return fmt.Errorf("stat empty session %s: %w", rootID, linkErr)
 		}
-		emptyUnlock = unlock
+		if linked {
+			// Removing a linked bundle unlinks only the link. Do not create or
+			// write a turn lock in the target just to establish that fact.
+			if TurnLockHeld(dir) {
+				return fmt.Errorf("%w: %s: linked target has an active turn", ErrSessionNotEmpty, rootID)
+			}
+			emptyUnlock = func() {}
+		} else {
+			unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
+			if lockErr != nil {
+				if errors.Is(lockErr, ErrSessionTurnBusy) {
+					return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, lockErr)
+				}
+				return fmt.Errorf("lock empty session %s: %w", rootID, lockErr)
+			}
+			emptyUnlock = unlock
+		}
 		defer func() {
 			if emptyUnlock != nil {
 				emptyUnlock()

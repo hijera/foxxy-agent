@@ -383,7 +383,7 @@ test("a refused conditional cleanup keeps the surviving History row when resync 
     ).toBeGreaterThan(before),
   );
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expectConditionalDelete();
+  expectConditionalDelete(sid);
   fetchMock.mockImplementation(passthrough);
   expect(screen.getByTestId(`row-${sid}`)).toHaveTextContent("still stored");
 });
@@ -406,7 +406,7 @@ test("conditional cleanup resynchronizes with the latest History filters", async
     return passthrough(input, init);
   });
   await startOnPickedFolder();
-  await sendFirstMessage();
+  const sid = await sendFirstMessage();
   failWorkspace();
   await waitFor(() =>
     expect(screen.getByTestId("session").textContent).toBe("home"),
@@ -435,7 +435,7 @@ test("conditional cleanup resynchronizes with the latest History filters", async
   const queries = fetchMock.mock.calls
     .map(([input]) => String(input))
     .filter((input) => input.startsWith("/foxxycode/sessions?"));
-  expectConditionalDelete();
+  expectConditionalDelete(sid);
   fetchMock.mockImplementation(passthrough);
   expect(
     new URL(queries.at(-1)!, "http://foxxycode.test").searchParams.get(
@@ -444,7 +444,7 @@ test("conditional cleanup resynchronizes with the latest History filters", async
   ).toBe("only");
 });
 
-function expectConditionalDelete() {
+function expectConditionalDelete(sessionID: string) {
   const deletes = fetchMock.mock.calls.filter(
     ([input, init]) =>
       init?.method === "DELETE" &&
@@ -455,6 +455,7 @@ function expectConditionalDelete() {
   expect(deletes.length).toBeGreaterThan(0);
   for (const [input] of deletes) {
     const url = new URL(String(input), "http://foxxycode.test");
+    expect(url.pathname).toBe(`/foxxycode/sessions/${sessionID}`);
     expect(url.searchParams.get("if_empty")).toBe("true");
   }
 }

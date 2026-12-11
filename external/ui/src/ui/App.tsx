@@ -2983,6 +2983,7 @@ export function App() {
   }, [sessionId, chatWorkspace]);
 
   const schedulerJobsSeqRef = useRef(0);
+  const schedulerForegroundSeqRef = useRef(0);
   const schedulerHttpLinkedRef = useRef(schedulerHttpLinked);
   schedulerHttpLinkedRef.current = schedulerHttpLinked;
   const schedulerSettleTimerRef = useRef<number | null>(null);
@@ -3004,6 +3005,7 @@ export function App() {
       // latest one sets the list and the rail count.
       const seq = ++schedulerJobsSeqRef.current;
       if (!silent) {
+        schedulerForegroundSeqRef.current = seq;
         setSchedulerListLoading(true);
         setSchedulerListError(null);
       }
@@ -3014,18 +3016,20 @@ export function App() {
           workspaceScope(sessionId, chatWorkspace),
         );
       } catch {
+        if (!silent && schedulerForegroundSeqRef.current === seq) {
+          setSchedulerListLoading(false);
+        }
         if (seq !== schedulerJobsSeqRef.current) {
           return null;
         }
         if (!silent) {
-          setSchedulerListLoading(false);
           setSchedulerListError(t("scheduler.offline"));
           setSchedulerJobs([]);
           setSchedulerInfo(null);
         }
         return null;
       }
-      if (!silent) {
+      if (!silent && schedulerForegroundSeqRef.current === seq) {
         setSchedulerListLoading(false);
       }
       if (seq !== schedulerJobsSeqRef.current) {
@@ -3060,13 +3064,10 @@ export function App() {
         }
         if (res.status === 503) {
           msg = t("scheduler.disabled");
-          setSchedulerHttpLinked(false);
           setSchedulerJobs([]);
           setSchedulerInfo(null);
-          if (!silent) {
-            setSchedulerListError(msg);
-          }
-          return null;
+          setSchedulerListError(msg);
+          return 0;
         }
         if (!silent) {
           setSchedulerListError(msg);
@@ -3075,6 +3076,7 @@ export function App() {
         }
         return null;
       }
+      setSchedulerListError(null);
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
       return res.data.scheduler?.runs_active ?? 0;
@@ -4176,6 +4178,18 @@ export function App() {
         Math.min(100 * 2 ** attempt, 1000),
       );
     };
+    const retryFailure = (attempt: number, failures: number) => {
+      if (failures < SCHEDULER_SETTLE_MAX_FAILURES) {
+        schedule(attempt, failures + 1);
+        return;
+      }
+      if (
+        generation === schedulerSettleGenerationRef.current &&
+        isAppEnvironment()
+      ) {
+        setSchedulerInfo(null);
+      }
+    };
     const poll = (attempt: number, failures: number) => {
       if (
         generation !== schedulerSettleGenerationRef.current ||
@@ -4188,16 +4202,12 @@ export function App() {
         .then((active) => {
           if (active === 0) return;
           if (active === null) {
-            if (failures >= SCHEDULER_SETTLE_MAX_FAILURES) return;
-            schedule(attempt, failures + 1);
+            retryFailure(attempt, failures);
             return;
           }
           schedule(attempt, 0);
         })
-        .catch(() => {
-          if (failures >= SCHEDULER_SETTLE_MAX_FAILURES) return;
-          schedule(attempt, failures + 1);
-        });
+        .catch(() => retryFailure(attempt, failures));
     };
     poll(0, 0);
   };
@@ -4254,6 +4264,9 @@ export function App() {
       setConfigEpoch((e) => e + 1);
       noteSettingsConfigReloaded();
       void refreshConfiguredRemotes();
+      if (schedulerHttpLinkedRef.current === true) {
+        void refreshSchedulerJobsRef.current({ silent: true });
+      }
     },
     // A session is shared: this is what someone else queued, in another
     // browser or from a console attached over --remote.
@@ -4299,6 +4312,9 @@ export function App() {
     ready: () => {
       startModeVersionRef.current = 0;
       void loadSessionsList(true);
+      if (schedulerHttpLinkedRef.current === true) {
+        void refreshSchedulerJobsRef.current({ silent: true });
+      }
       // A config_reloaded may have been missed while the stream was down: the
       // Settings copy is read again if the drawer ever held one, and so is the
       // permission mode a new chat starts under.

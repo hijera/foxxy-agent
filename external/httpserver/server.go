@@ -660,7 +660,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	st, sessionID, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
 		if errors.Is(err, errSessionNotFound) {
-			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+			writeErrorReply(w, session.ErrSessionGone)
 			return
 		}
 		if errors.Is(err, errInvalidSessionHeader) {
@@ -684,6 +684,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if httpModelIsFoxxyCodeProfile(model) {
+		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sessionID, st, composerTurnLockWait)
+		if lockErr != nil {
+			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
+				writeSessionBusy(w, sessionID, sessionBusyMessage)
+				return
+			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				writeErrorReply(w, lockErr)
+				return
+			}
+			s.log.Error("session turn lock", "error", lockErr)
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
+			return
+		}
+		defer unlock()
 		if err := applyProfileSettings(ctx, s.mgr, st, sessionID, model, req.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
@@ -719,24 +734,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		prompt := []acp.ContentBlock{{Type: "text", Text: last.Content}}
 		// Every profile turn publishes to a relay, whatever shape the caller asked its own
 		// answer to take: a script POSTing stream:false is exactly the turn someone wants to
-		// watch from a browser. The lock is taken first in both branches - beginComposerRelay
-		// evicts any relay already registered for the session, so an unlocked second POST
-		// could cut the watchers off the first turn.
-		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sessionID, st, composerTurnLockWait)
-		if lockErr != nil {
-			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
-				writeSessionBusy(w, sessionID, sessionBusyMessage)
-				return
-			}
-			if errors.Is(lockErr, session.ErrSessionGone) {
-				writeErrorReply(w, lockErr)
-				return
-			}
-			s.log.Error("session turn lock", "error", lockErr)
-			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
-			return
-		}
-		defer unlock()
+		// watch from a browser. Admission is already locked before profile settings change.
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, req.Stream)
 		defer cancelProfile()
 		rel := s.beginComposerRelay(sessionID)
@@ -1265,7 +1263,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	st, sid, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
 		if errors.Is(err, errSessionNotFound) {
-			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+			writeErrorReply(w, session.ErrSessionGone)
 			return
 		}
 		if errors.Is(err, errInvalidSessionHeader) {
@@ -1288,6 +1286,21 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	}
 
 	if httpModelIsFoxxyCodeProfile(model) {
+		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
+		if lockErr != nil {
+			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
+				writeSessionBusy(w, sid, sessionBusyMessage)
+				return
+			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				writeErrorReply(w, lockErr)
+				return
+			}
+			s.log.Error("session turn lock", "error", lockErr)
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
+			return
+		}
+		defer unlock()
 		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
@@ -1353,23 +1366,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 
 		// See the same block in handleChatCompletions: the relay is opened for every profile
-		// turn, and the turn lock is taken before it in both branches.
+		// turn after locked admission and any profile settings change.
 		var bridge *Sender
-		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
-		if lockErr != nil {
-			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
-				writeSessionBusy(w, sid, sessionBusyMessage)
-				return
-			}
-			if errors.Is(lockErr, session.ErrSessionGone) {
-				writeErrorReply(w, lockErr)
-				return
-			}
-			s.log.Error("session turn lock", "error", lockErr)
-			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
-			return
-		}
-		defer unlock()
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, body.Stream)
 		defer cancelProfile()
 		rel := s.beginComposerRelay(sid)

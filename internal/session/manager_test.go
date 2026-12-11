@@ -153,6 +153,49 @@ func TestSessionNewRollsBackLayoutWhenInitialSaveFails(t *testing.T) {
 	}
 }
 
+func TestSessionNewSerializesCrossManagerCreation(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	id := "sess_cross_manager_creation"
+	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	winnerEntered := make(chan struct{})
+	releaseWinner := make(chan struct{})
+	winner.SetInitialSaveHookForTest(func(string) {
+		close(winnerEntered)
+		<-releaseWinner
+	})
+	winner.SetPreferredSessionID(id)
+	winnerDone := make(chan error, 1)
+	go func() {
+		_, err := winner.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		winnerDone <- err
+	}()
+	<-winnerEntered
+
+	loser.SetPreferredSessionID(id)
+	loserDone := make(chan error, 1)
+	go func() {
+		_, err := loser.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		loserDone <- err
+	}()
+	select {
+	case err := <-loserDone:
+		t.Fatalf("the second creator finished while the first initial save was pending: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseWinner)
+	if err := <-winnerDone; err != nil {
+		t.Fatalf("first creator: %v", err)
+	}
+	if err := <-loserDone; err != nil {
+		t.Fatalf("second creator after the first saved: %v", err)
+	}
+	if _, err := store.ReadMeta(id); err != nil {
+		t.Fatalf("the successful creator's bundle was not preserved: %v", err)
+	}
+}
+
 func TestManagerSessionNewUsesDefaultCWWhenClientEmpty(t *testing.T) {
 	defaultDir := t.TempDir()
 	want, err := filepath.Abs(defaultDir)

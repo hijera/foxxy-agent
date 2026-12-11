@@ -765,28 +765,38 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	// spawned this child a moment ago, and answering "not stored" here would
 	// put a fresh, writable session over its bundle instead of reopening the
 	// read-only transcript.
-	if m.store != nil && preferredConsumed != "" {
-		if _, err := m.store.readSnapshotAt(m.store.sessionPath(id, true), id); err == nil {
-			// The replay is parked, not written: the client learns this id from
-			// the response it has not received yet. Over HTTP the same branch is
-			// reachable through manager_load_flight.go, where no ACP dispatch will
-			// ever call HandleSessionReady - which is why loadOrCreateSession
-			// drains it itself rather than leaving a whole transcript closed over.
-			loadResult, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
-				SessionID:  id,
-				CWD:        params.CWD,
-				MCPServers: params.MCPServers,
-			}, true)
-			if err != nil {
-				return nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
-			}
-			_ = loadResult
-			st := m.getSession(id)
-			return &acp.SessionNewResult{
-				SessionID:     id,
-				ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
-				Modes:         m.sessionResultModes(st),
-			}, nil
+	reopenPersisted := func() (bool, *acp.SessionNewResult, error) {
+		if m.store == nil || preferredConsumed == "" {
+			return false, nil, nil
+		}
+		if _, err := m.store.readSnapshotAt(m.store.sessionPath(id, true), id); err != nil {
+			return false, nil, nil
+		}
+		// The replay is parked, not written: the client learns this id from
+		// the response it has not received yet. Over HTTP the same branch is
+		// reachable through manager_load_flight.go, where no ACP dispatch will
+		// ever call HandleSessionReady - which is why loadOrCreateSession
+		// drains it itself rather than leaving a whole transcript closed over.
+		loadResult, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
+			SessionID:  id,
+			CWD:        params.CWD,
+			MCPServers: params.MCPServers,
+		}, true)
+		if err != nil {
+			return false, nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
+		}
+		_ = loadResult
+		st := m.getSession(id)
+		return true, &acp.SessionNewResult{
+			SessionID:     id,
+			ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
+			Modes:         m.sessionResultModes(st),
+		}, nil
+	}
+	deferBundle := m.store != nil && m.deferNewBundle.Load()
+	if m.store == nil || deferBundle {
+		if ok, result, err := reopenPersisted(); ok || err != nil {
+			return result, err
 		}
 	}
 
@@ -798,10 +808,27 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	// A console's session is written with its first prompt (issue #357): one
 	// started and closed without a prompt leaves nothing on disk. Until then
 	// it runs as a session without a store, which every path already knows.
-	deferBundle := m.store != nil && m.deferNewBundle.Load()
 	var sessionDir string
 	createdBundle := false
+	var creationUnlock func()
 	if m.store != nil && !deferBundle {
+		creationUnlock, err = m.store.lockSessionCreation(id)
+		if err != nil {
+			return nil, fmt.Errorf("session/new: creation lock: %w", err)
+		}
+		defer func() {
+			if creationUnlock != nil {
+				creationUnlock()
+			}
+		}()
+		// Another process may have finished the same explicit id while this call
+		// waited for admission. Reopen its completed bundle instead of saving a
+		// second fresh state over it.
+		if ok, result, reopenErr := reopenPersisted(); ok || reopenErr != nil {
+			creationUnlock()
+			creationUnlock = nil
+			return result, reopenErr
+		}
 		_, statErr := os.Stat(m.store.SessionPath(id))
 		createdBundle = os.IsNotExist(statErr)
 		sessionDir, err = m.store.EnsureLayout(id)

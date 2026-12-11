@@ -24,19 +24,20 @@ import (
 const MessagesFileName = "messages.json"
 
 const (
-	sessionMetaFile      = "session.json"
-	messagesFile         = MessagesFileName
-	uiLogFile            = "ui_log.json"
-	permissionGrantsFile = "permission_grants.json"
-	sessionWriteLockFile = ".foxxycode-session.lock"
-	todosDirName         = "todos"
-	todosArchiveName     = "archive"
-	activeTodoFile       = "active.md"
-	toolCallsDirName     = "tool_calls"
-	sessionFileLayout    = 1
-	messagesLayout       = 1
-	uiLogLayout          = 1
-	permissionGrantsVer  = 1
+	sessionMetaFile         = "session.json"
+	messagesFile            = MessagesFileName
+	uiLogFile               = "ui_log.json"
+	permissionGrantsFile    = "permission_grants.json"
+	sessionWriteLockFile    = ".foxxycode-session.lock"
+	sessionCreationLocksDir = ".creation-locks"
+	todosDirName            = "todos"
+	todosArchiveName        = "archive"
+	activeTodoFile          = "active.md"
+	toolCallsDirName        = "tool_calls"
+	sessionFileLayout       = 1
+	messagesLayout          = 1
+	uiLogLayout             = 1
+	permissionGrantsVer     = 1
 )
 
 // FileStore persists session state under Root/<sessionId>/. A session spawned
@@ -204,6 +205,29 @@ func (f *FileStore) pathMutex(path string) *sync.Mutex {
 // protects because Save writes more than one file as one logical update.
 func (f *FileStore) lockSessionBundle(dir string) (func(), error) {
 	path := filepath.Join(dir, sessionWriteLockFile)
+	mu := f.pathMutex(path)
+	mu.Lock()
+	unlockFile, err := platform.LockFile(path)
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		unlockFile()
+		mu.Unlock()
+	}, nil
+}
+
+// lockSessionCreation admits one initial layout/save for an id across every
+// process sharing the store. Its lock lives outside the sessions root so a
+// rollback or whole-history delete leaves no bundle-shaped residue behind.
+func (f *FileStore) lockSessionCreation(sessionID string) (func(), error) {
+	root := filepath.Clean(f.Root)
+	dir := filepath.Join(filepath.Dir(root), "."+filepath.Base(root)+sessionCreationLocksDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, sessionID+".lock")
 	mu := f.pathMutex(path)
 	mu.Lock()
 	unlockFile, err := platform.LockFile(path)

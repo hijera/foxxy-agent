@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -671,6 +673,68 @@ func TestDeleteEmptySessionTreeStopsParentOwnedTaskWhenChildBundleIsAbsent(t *te
 	case <-handle.done:
 	default:
 		t.Fatal("conditional child deletion left the parent-owned agent task running")
+	}
+}
+
+func TestDeleteEmptySessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) {
+	m, _, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	if _, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(string, io.Writer) (bgtask.Handle, error) {
+		return handle, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := m.DeleteEmptySessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("delete before CreateSubagentSession left the parent-owned task running")
+	}
+}
+
+func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	id := newTestSessionID(t)
+	target := filepath.Join(root, "linked-target")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"version":1,"id":` + strconv.Quote(id) + `,"cwd":` + strconv.Quote(root) + `}`
+	if err := os.WriteFile(filepath.Join(target, "session.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "messages.json"), []byte(`{"version":1,"messages":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(store.Root, id)
+	if runtime.GOOS == "windows" {
+		if err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, target).Run(); err != nil {
+			t.Skipf("junction unavailable: %v", err)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := m.DeleteEmptySessionTree(id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("bundle link still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "session.json")); err != nil {
+		t.Fatalf("target metadata was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, ".foxxycode-turn.lock")); !os.IsNotExist(err) {
+		t.Fatalf("conditional delete created a turn lock in the target: %v", err)
 	}
 }
 

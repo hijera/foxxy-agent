@@ -9,11 +9,11 @@ import (
 
 func removeSessionBundleWithTurnLock(dir string, unlock func()) error {
 	defer unlock()
-	info, err := os.Lstat(dir)
+	linked, err := sessionBundleIsLink(dir)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if linked {
 		return os.Remove(dir)
 	}
 	entries, err := os.ReadDir(dir)

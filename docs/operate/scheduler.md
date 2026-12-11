@@ -127,7 +127,7 @@ A scheduled run sits at spawn depth **0**: within **`subagents.max_depth`** it m
 
 Runs of the scheduler shipped before this design (top-level **`sched_`** bundles) stay hidden from History, but **`GET /foxxycode/scheduler/jobs/{job_id}/runs`** still lists them. Their transcript remains readable through the session API. These historical rows have no task or job session id; the runs panel, which reads the job session's background tasks, shows runs created by the new scheduler.
 
-A run is the scheduler's work, not a conversation: it stays out of History, and while it runs it is counted on the **Scheduler** item of the nav rail, never on **History**. The count follows every run's start and end whether or not the Scheduler is open.
+A run is the scheduler's work, not a conversation: it stays out of History, and while it runs it is counted on the **Scheduler** item of the nav rail, never on **History**. The count follows every run's start and end whether or not the Scheduler is open. Failed settling reads stop after a bounded retry run and clear a stale count; a stream reconnect or configuration reload reads it again. A **`503`** keeps the Scheduler route and rail item available and explains that the scheduler is disabled; only a **`404`**, meaning the build has no scheduler surface, removes them. A later successful background read also clears an earlier foreground list error.
 
 Daemon process logging stays short (**`slog`**: **`scheduler_run_spawn`** and **`scheduler_run_finish`** with the job, the run session, the task and the status); full traces live in the run session.
 

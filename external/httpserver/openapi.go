@@ -2241,7 +2241,7 @@ func openAPISpec() map[string]interface{} {
 					"summary": "Delete a persisted session",
 					"description": "Removes the whole session directory (messages, **`tool_calls/`**, **`stats.json`**, assets, background task logs) and the in-memory MCP clients, after stopping anything the session left running. " +
 						"The delete covers the session tree: every child session spawned by **spawn_agent** (found by **parentSessionId**, nested descendants included) goes with it. The task representing each child run is stopped and awaited first, root to leaf, then every remaining task of every node, and only then are the bundles removed deepest first, so nothing writes into a removed directory. Deleting a child session directly removes that child and its own descendants and stops its task in the parent's tasks drawer. " +
-						"Deleting an id with no bundle on disk still answers **200**. With **`if_empty=true`**, deletion proceeds only while the root has no messages, children or active turn; otherwise it answers **409** without cancelling work or removing anything. A damaged or unreadable transcript read required by that check is preserved and answers **500**; an unconditional delete does not require the transcript to be readable for that check. Values other than true or false (ASCII case-insensitive), or a repeated parameter, answer **400**.",
+						"Deleting an id with no bundle on disk still answers **200**. With **`if_empty=true`**, deletion proceeds only while the root has no messages, children or active turn; otherwise it answers **409** without cancelling work or removing anything. A damaged or unreadable transcript read required by that check is preserved and answers **500**; an unconditional delete does not require the transcript to be readable for that check. Conditional deletion of a linked session directory removes only the symlink or Windows junction and preserves its target. Values other than true or false (ASCII case-insensitive), or a repeated parameter, answer **400**.",
 					"operationId": "foxxycodeSessionDelete",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -5543,7 +5543,7 @@ func openAPISpec() map[string]interface{} {
 // can re-attach to the running turn via GET /foxxycode/sessions/{id}/composer-stream.
 func sessionBusyResponseRef() map[string]interface{} {
 	out := errorResponseRef()
-	out["description"] = "Session busy - another agent turn is in progress. `error.code` is `session_busy`, `error.sessionId` names the busy session, `error.turnActive` is true. Streaming requests wait up to 3s for the lock first, so a send issued right after `POST /foxxycode/sessions/{id}/cancel` succeeds while the cancelled turn unwinds."
+	out["description"] = "Session busy - another agent turn is in progress. `error.code` is `session_busy`, `error.sessionId` names the busy session, `error.turnActive` is true. Requests with either response shape wait up to 3s for the lock first, so a send issued right after `POST /foxxycode/sessions/{id}/cancel` succeeds while the cancelled turn unwinds."
 	return out
 }
 

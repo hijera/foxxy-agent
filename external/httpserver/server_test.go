@@ -230,6 +230,68 @@ func TestCompletionRoutesReturnJSONNotFoundWhenLiveSessionBundleIsGone(t *testin
 	}
 }
 
+func TestCompletionRoutesRejectProfileChangesWhenLiveSessionBundleIsGone(t *testing.T) {
+	routes := []struct {
+		name string
+		path string
+		body string
+	}{
+		{name: "responses", path: "/v1/responses", body: `{"model":"ask","input":"hello","stream":false}`},
+		{name: "chat completions", path: "/v1/chat/completions", body: `{"model":"ask","messages":[{"role":"user","content":"hello"}],"stream":false}`},
+	}
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+			cfg := &config.Config{
+				Agent:  config.Agent{Model: "openai/gpt-4o"},
+				Models: []config.ModelEntry{{Model: "openai/gpt-4o"}},
+			}
+			var runs atomic.Int32
+			mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+				runs.Add(1)
+				return string(acp.StopReasonEndTurn), nil
+			}, slog.Default(), root, store)
+			srv := New(cfg, mgr, slog.Default(), root)
+			t.Cleanup(srv.Drain)
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+
+			sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(store.SessionPath(sn.SessionID), "session.json")); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequest(http.MethodPost, ts.URL+route.path, strings.NewReader(route.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			body, _ := io.ReadAll(res.Body)
+			if res.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "session not found") {
+				t.Fatalf("status = %d, body = %s; want 404 session not found", res.StatusCode, body)
+			}
+			if got := res.Header.Get("Content-Type"); got != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+			if runs.Load() != 0 {
+				t.Fatal("runner executed for a deleted session")
+			}
+			if got := mgr.SessionByID(sn.SessionID).GetMode(); got != string(session.ModeAgent) {
+				t.Fatalf("deleted session mode changed to %q", got)
+			}
+		})
+	}
+}
+
 func TestResponsesAskProfileSetsSessionMode(t *testing.T) {
 	cfg := &config.Config{
 		Agent:  config.Agent{Model: "openai/gpt-4o"},
