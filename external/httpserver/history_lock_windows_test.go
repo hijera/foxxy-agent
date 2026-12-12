@@ -27,6 +27,9 @@ func TestHistoryListDoesNotPublishPartialResultsDuringMetadataLock(t *testing.T)
 	if err := os.WriteFile(metaPath, []byte(`{"version":1,"id":"sess_locked_history","cwd":"C:/plain-folder"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "messages.json"), []byte(`{"messages":[{"role":"user","content":"hello"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{Paths: config.Paths{Home: home}}
 	mgr := session.NewManager(cfg, noopSender{}, nil, slog.Default(), home, store)
 	server := New(cfg, mgr, slog.Default(), home)

@@ -509,6 +509,14 @@ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 	// turn keeps waiting.
 	ch := registerPermissionWait(sid, tcid, sd)
 	defer unregisterPermissionWait(sid, tcid, sd)
+	clearOwnRecord := func() {
+		if sd == "" || relayed {
+			return
+		}
+		if rec, err := session.ReadPendingPermission(sd); err == nil && strings.TrimSpace(rec.ToolCall.ToolCallID) == tcid {
+			_ = session.ClearPendingPermission(sd)
+		}
+	}
 	if sd != "" && !relayed {
 		_ = writePendingPermission(sd, params, toolName, argsJSON)
 		// The record exists so a prompt can still be answered after the stream
@@ -518,7 +526,7 @@ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 		// tryResumePendingPermission, which reports the late answer as handled
 		// and then fails with "already has a result". Deferred after the
 		// registration, the removal runs before unregisterPermissionWait.
-		defer func() { _ = session.ClearPendingPermission(sd) }()
+		defer clearOwnRecord()
 	}
 	s.broadcastEditProposed(sid, tcid, toolName, argsJSON)
 	if err := s.writeNamedEventJSON("permission", params); err != nil {
@@ -532,15 +540,21 @@ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionReq
 		// /foxxycode/sessions/{id}/permission on a connection of its own, and a
 		// watcher can pick the prompt up there.
 	}
+	// A wait that ends without an answer still ends the prompt: the turn
+	// records the call as refused (a Stop, a cancelled turn), so a record left
+	// behind would only keep the session "permission pending" in History.
+	// Only this call's record goes; a crash, which runs none of this, keeps it.
 	select {
 	case res := <-ch:
 		if res == nil {
+			clearOwnRecord()
 			return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
 		}
 		return res, nil
 	case <-ctx.Done():
 		// The turn was cancelled, or tools.permission_timeout_seconds expired.
 		// Either way the tool call is already finished with a denial.
+		clearOwnRecord()
 		return &acp.PermissionResult{Outcome: "cancelled", OptionID: "reject"}, nil
 	}
 }

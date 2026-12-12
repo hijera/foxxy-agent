@@ -42,6 +42,7 @@ vi.mock("./chat/ChatScreen", () => ({
     onSend: (text: string) => void;
     draft: string;
     workspaceError?: string;
+    startNotice?: string;
     onWorkspaceRefreshBranches?: () => Promise<{ status: string } | null>;
   }) => (
     <>
@@ -84,6 +85,7 @@ vi.mock("./chat/ChatScreen", () => ({
         pick branch
       </button>
       {props.workspaceError && <p role="alert">{props.workspaceError}</p>}
+      {props.startNotice && <p role="alert">{props.startNotice}</p>}
       <output data-testid="workspace-draft">{props.draft}</output>
       <button
         type="button"
@@ -474,12 +476,17 @@ test("a context read during the refresh does not hide the fetched branches", asy
 
 test("a vanished remote branch keeps the first prompt in the composer", async () => {
   history.replaceState(null, "", "/#/");
+  let branchAttempts = 0;
   const request = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith("/workspace") && init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { path?: string };
         if (body.path) return json({ path: body.path, branch: "main" });
-        return json({ error: { message: "no remote branch" } }, 409);
+        branchAttempts += 1;
+        if (branchAttempts === 1) {
+          return json({ error: { message: "no remote branch" } }, 409);
+        }
+        return json({ path: PICKED, branch: "feat/fresh", is_worktree: true });
       }
       return fetchMock(input, init);
     },
@@ -514,4 +521,76 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
   expect(
     request.mock.calls.some(([url]) => String(url) === "/v1/responses"),
   ).toBe(false);
+  expect(
+    request.mock.calls.some(
+      ([url, init]) =>
+        String(url).match(/^\/foxxycode\/sessions\/sess_[^/]+$/) &&
+        init?.method === "DELETE",
+    ),
+  ).toBe(true);
+
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await waitFor(() =>
+    expect(
+      request.mock.calls.some(([url]) => String(url) === "/v1/responses"),
+    ).toBe(true),
+  );
+  const retrySwitch = request.mock.calls.filter(
+    ([url, init]) =>
+      String(url).endsWith("/workspace") &&
+      String(init?.body).includes('"branch"'),
+  );
+  expect(JSON.parse(String(retrySwitch.at(-1)?.[1]?.body))).toMatchObject({
+    branch: "refs/remotes/origin/feat/fresh",
+    worktree: true,
+  });
+});
+
+// The branch list stays pickable while its fetch runs. A branch picked then is
+// the newer choice: the context the fetch read may be from before the
+// checkout, and must not put the old branch back on the plate when it lands.
+test("a branch picked while the remotes are fetched stays the choice", async () => {
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
+  );
+  let releaseFetch: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    releaseFetch = resolve;
+  });
+  const passthrough = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.startsWith("/foxxycode/workspace/fetch")) {
+      // Read before the checkout, answered after it.
+      const answer = await passthrough(input, init);
+      await held;
+      return answer;
+    }
+    if (path === "/foxxycode/sessions/sess_active/workspace") {
+      headBranch = "feat/fresh";
+      return json({
+        path: ACTIVE_WORKSPACE,
+        name: "active",
+        is_git_repo: true,
+        is_worktree: false,
+        branch: "feat/fresh",
+      });
+    }
+    return passthrough(input, init);
+  });
+
+  fireEvent.click(screen.getByTestId("refresh-branches"));
+  await waitFor(() => expect(fetchCalls()).toHaveLength(1));
+  fireEvent.click(screen.getByTestId("pick-remote-branch"));
+  await waitFor(() =>
+    expect(state().getAttribute("data-branch")).toBe("feat/fresh"),
+  );
+  await act(async () => {
+    releaseFetch();
+  });
+  await waitFor(() => expect(document.body.dataset.refresh).toBeTruthy());
+  expect(state().getAttribute("data-branch")).toBe("feat/fresh");
+  fetchMock.mockImplementation(passthrough);
+  delete document.body.dataset.refresh;
 });

@@ -29,11 +29,16 @@ type errorReply struct {
 // as it is, a 5xx becomes 502 Bad Gateway, a 504 or a timeout 504 Gateway
 // Timeout, and a 429 or a 503 carries Retry-After when the provider named a
 // pause; the error names type upstream_error and upstream_status. 500 is
-// left for failures of FoxxyCode's own, and 409 for a session that is busy or
-// read-only.
+// left for failures of FoxxyCode's own, 404 for a session deleted before
+// admission, and 409 for a session that is busy or read-only.
 func replyForError(err error) errorReply {
 	e := map[string]any{"message": err.Error()}
 	reply := errorReply{status: http.StatusInternalServerError, body: map[string]any{"error": e}}
+	if errors.Is(err, session.ErrSessionGone) {
+		reply.status = http.StatusNotFound
+		e["message"] = "session not found"
+		return reply
+	}
 	if errors.Is(err, session.ErrSessionTurnBusy) || isSubagentReadOnly(err) {
 		reply.status = http.StatusConflict
 		return reply

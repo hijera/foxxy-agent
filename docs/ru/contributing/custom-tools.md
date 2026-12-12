@@ -23,7 +23,7 @@ ReAct loop (internal/agent/react.go)
     │
     ├── FilterToolDefinitions(..., ToolSetForMode(mode))  ← internal/agent/toolsets.go
     │
-    ├── (agent or plan mode, never ask) append MCP tool definitions
+    ├── (agent, plan, or debug mode, never ask or docs) append MCP tool definitions
     │
     ├── passes tool definitions to LLM via provider.Stream()
     │
@@ -90,21 +90,23 @@ type Env struct {
 Относительные пути отсчитывайте от `env.CWD`. Чтобы превратить пути, которые передал пользователь,
 в абсолютные, используйте `tools.ResolvePath(path, env.CWD)`.
 
-Если инструменту нужно отправить клиенту состояние плана, вызовите `sendPlanUpdate(env, entries)` - закрытую вспомогательную функцию пакета в `internal/tools/todo/planupdate.go`, которая сначала проверяет `Sender` на nil.
+Если инструменту внутри `internal/tools/todo` нужно отправить клиенту состояние плана, вызовите `sendPlanUpdate(env, entries)` -
+закрытую вспомогательную функцию пакета из `internal/tools/todo/planupdate.go`, которая перед отправкой проверяет `Sender` на nil.
+Инструменты других пакетов вызвать её не могут. После `env.SetPlan(entries)` им также нужно вызвать `env.Sender.SendSessionUpdate(env.SessionID, acp.PlanUpdate{SessionUpdate: acp.UpdateTypePlan, Entries: entries})`, предварительно проверив `env.Sender != nil`; один `SetPlan` меняет состояние сессии, но не уведомляет клиента.
 
 ## Создание встроенного инструмента шаг за шагом
 
 ### 1. Определите действительно новую возможность
 
-Полный пример `git_log` ниже добавляет возможность, которой ещё нет; не регистрируйте второе имя для существующего встроенного инструмента вроде `webfetch`. Если новая возможность скачивает URL, не создавайте простой `http.DefaultClient`: он разрешит приватные и loopback-адреса, последует редиректам без проверки и прочитает неограниченное тело. Реализуйте такую возможность в `internal/tools/web` рядом с защищённым клиентом и используйте его закрытые `send` и bounded-reader; эти проверки намеренно не экспортируются, чтобы вызывающий код не обходил и не дублировал их.
+Полный пример `git_log` ниже добавляет возможность, которой раньше не было; не регистрируйте второе имя для существующего встроенного инструмента вроде `webfetch`. Если новая возможность загружает URL, не создавайте простой `http.DefaultClient`: он принимает частные и loopback-адреса, без проверки следует перенаправлениям и читает неограниченное тело. Реализуйте такую возможность внутри `internal/tools/web` рядом с защищённым клиентом и используйте его закрытые `send` и ограниченное чтение. Эти проверки намеренно не экспортируются, чтобы вызывающий код не мог обойти или продублировать их.
 
-### 2. Описывайте аргументы только для новой возможности
+### 2. Задайте аргументы только для новой возможности
 
-Для новой возможности нужны собственные типизированные аргументы, декодируемые через `tooling.ParseArgs[T]`, а не нетипизированная map. Существующий `webfetch` уже принимает `url`, `timeout_seconds` и `max_chars`.
+Новой возможности нужны собственные типизированные аргументы, декодируемые через `tooling.ParseArgs[T]`, а не нетипизированная map. Существующий инструмент `webfetch` уже принимает `url`, `timeout_seconds` и `max_chars`.
 
 ### 3. Реализуйте `Execute` с ограниченным вводом-выводом
 
-Если вашей возможности действительно нужна функция `Execute`, декодируйте аргументы через `tooling.ParseArgs[T]`, учитывайте отмену через `context.Context` и ограничивайте и время, и число прочитанных байтов. Доступ к приватной сети, политика редиректов и ограничения вывода относятся к общему веб-клиенту.
+Если возможности нужна функция `Execute`, декодируйте аргументы через `tooling.ParseArgs[T]`, учитывайте отмену `context.Context` и ограничивайте и время, и число прочитанных байтов. Доступ к частным сетям, политика перенаправлений и лимиты вывода принадлежат общему веб-клиенту.
 
 ### 4. Зарегистрируйте инструмент в `NewRegistryForEnvironment()`
 
@@ -130,7 +132,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 определяет список разрешённых инструментов `ToolSet`:
 
 - режим **`agent`** использует **пустой** `ToolSet`, то есть работает **без фильтрации** - модели предлагается каждый инструмент из реестра, а инструменты MCP добавляются в конец;
-- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, shell и наблюдение за фоном, вопросы, сохранение плана, чтение конфигурации (`config_get`, `config_changes`), `spawn_agent`, инструменты сессии вроде `compact_context` и `session_describe` и дополнения SVN только для чтения. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик и т. п.) остаются зарегистрированными, чтобы выполнение было согласованным, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
+- режим **`plan`** сужает встроенные инструменты **реестра** до фиксированного списка **`planToolNames`**: чтение репозитория и веба, `keep_result`, наблюдение за shell и фоновыми задачами, вопросы, `load_skill` (регистрируется только при включённом `skills.auto_discovery`), сохранение плана (`plan_write`, `plan_list`, `plan_read`), выход из режима "План" (`plan_exit`, исключается при `tools.plan_no_self_run`), чтение конфигурации (`config_get`, `config_changes`), `spawn_agent`, инструменты сессии вроде `compact_context` и `session_describe`, а также чтение SVN. Остальные встроенные инструменты (запись рабочей папки, инструменты todo, планировщик и т. п.) остаются зарегистрированными для согласованного выполнения, но **скрыты** от LLM. Определения инструментов **MCP** с подключённых серверов **всё равно добавляются** после этого фильтра, так же как в режиме "Агент".
 
 Если новый встроенный инструмент должен быть безопасен для режима "План", добавьте его имя в `planToolNames` в `internal/agent/toolsets.go` и дополните `TestPlanToolSetFiltersToReadWebAndShell` в `internal/agent/react_test.go`.
 
@@ -148,7 +150,7 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 
 Ставьте `RequiresPermission: false` для:
 - операций только для чтения;
-- записи внутри рабочей папки, когда это уже позволяют активный режим разрешений и регистрация инструмента.
+- записи внутри рабочей папки, если активный режим разрешений и регистрация инструмента уже их разрешают.
 
 ## JSON Schema для `InputSchema`
 
@@ -230,7 +232,7 @@ func gitLogTool() *Tool {
                 "properties": map[string]interface{}{
                     "limit": map[string]interface{}{
                         "type":        "integer",
-                        "description": "Number of commits to show (default: 10)",
+                        "description": "Number of commits to show (default: 10, maximum: 100)",
                     },
                     "branch": map[string]interface{}{
                         "type":        "string",
@@ -252,15 +254,18 @@ type gitLogArgs struct {
 type cappedWriter struct {
     w         io.Writer
     remaining int64
+    truncated bool
 }
 
 func (w *cappedWriter) Write(p []byte) (int, error) {
     original := len(p)
     if w.remaining <= 0 {
+        w.truncated = w.truncated || len(p) > 0
         return original, nil
     }
     if int64(len(p)) > w.remaining {
         p = p[:w.remaining]
+        w.truncated = true
     }
     w.remaining -= int64(len(p))
     if len(p) == 0 {
@@ -292,9 +297,11 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     }
     resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
     resolve.Dir = env.CWD
+    var resolveErr bytes.Buffer
+    resolve.Stderr = &resolveErr
     commitID, err := resolve.Output()
     if err != nil {
-        return "", fmt.Errorf("resolve branch: %w", err)
+        return fmt.Sprintf("resolve branch failed: %v\n%s", err, resolveErr.String()), nil
     }
 
     cmd := exec.CommandContext(ctx, "git", "log",
@@ -315,7 +322,7 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     if result == "" {
         return "(no commits)", nil
     }
-    if bounded.remaining == 0 {
+    if bounded.truncated {
         result += "\n[output capped at 64 KiB]"
     }
     return result, nil
@@ -346,11 +353,11 @@ r.Register(gitLogTool())
 ## Встроенные инструменты плана и todo
 
 Чек-листом управляют семь инструментов **`foxxycode_`** (`internal/tools/todo`). Изменения плана
-отправляют `session/update` с содержимым **`plan`**. Эти инструменты регистрируются для каждой сессии, но **предлагаются LLM только в режиме `agent`** (режим плана скрывает их через `ToolSet`).
+отправляют `session/update` с содержимым **`plan`**. Эти инструменты регистрируются для каждой сессии, но **предлагаются LLM только в режимах `agent` и `debug`** (режим плана скрывает их через `ToolSet`).
 
 | Имя инструмента | Назначение |
 |-----------|---------|
-| **`foxxycode_todo_plan_read`** | Возвращает активный план в виде markdown-чек-листа (`{}`). |
+| **`foxxycode_todo_plan_read`** | Возвращает активный план в виде markdown-чек-листа (`{}`); если активного плана нет, возвращает однострочную пометку с именем **`foxxycode_todo_plan_replace`** вместо пустой строки. |
 | **`foxxycode_todo_plan_replace`** | Заменяет весь план (`markdown`). Отклоняется, пока есть незавершённая строка, если сначала не вызвать **`foxxycode_todo_plan_archive`**. Завершённые списки перед заменой архивируют **`todos/active.md`**. |
 | **`foxxycode_todo_plan_archive`** | Помечает каждую незавершённую строку как **`completed`**, записывает **`todos/archive/plan_<unix_seconds>.md`**, если задан **`SessionDir`**, очищает план в памяти и отправляет пустой **`plan`**. |
 | **`foxxycode_todo_item_add`** | Добавляет строку в конец или вставляет её (`content`, необязательные `status` и `after_index`; `-1` вставляет в начало). |
@@ -388,7 +395,9 @@ r.Register(gitLogTool())
 проекта, сторонние интеграции или инструменты на других языках), используйте
 [интеграцию с MCP-серверами](../features/mcp.md).
 
-Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName` и подчиняются
-той же модели `RequiresPermission` и списка разрешённых для плана, что и встроенные инструменты.
+Инструменты MCP регистрируются во время работы с префиксом `serverName__toolName`. Их определения
+добавляются в режимах agent, plan и debug, а не фильтруются через встроенный список разрешённых для плана,
+а их вызовы не используют встроенный запрос `RequiresPermission`. Применяйте выключатели серверов и
+инструментов и принцип минимальных привилегий из [модели разрешений MCP](../features/mcp.md#модель-разрешений).
 
-<!-- docsgen:source sha256=aba9fda9decd815d -->
+<!-- docsgen:source sha256=8a02f394ab917000 -->

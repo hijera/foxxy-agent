@@ -629,7 +629,7 @@ type ToolCallUpdate struct {
 	SessionUpdate string `json:"sessionUpdate"` // "tool_call"
 	ToolCallID    string `json:"toolCallId"`
 	Title         string `json:"title,omitempty"`
-	Kind          string `json:"kind,omitempty"` // "read", "write", "run_command", "other", "switch_mode"
+	Kind          string `json:"kind,omitempty"` // the agent's kind ("read", "write", "run_command", "other"); the ACP server sends WireToolKind of it
 	Status        string `json:"status"`         // "pending"
 }
 
@@ -700,7 +700,15 @@ type TurnProgressUpdate struct {
 	ElapsedMs    int64 `json:"elapsedMs"`
 	OutputTokens int   `json:"outputTokens"`
 	Estimated    bool  `json:"estimated"`
+	// Phase is TurnPhasePreparing on the update a turn sends as soon as it is
+	// taken, while it still brings in its MCP servers and waits for its model's
+	// context window; empty once the loop runs (issue #357).
+	Phase string `json:"phase,omitempty"`
 }
+
+// TurnPhasePreparing is the TurnProgressUpdate phase of a turn that was taken
+// and is not yet talking to its model.
+const TurnPhasePreparing = "preparing"
 
 // UsageUpdate reports how much of the model context window is currently occupied.
 type UsageUpdate struct {

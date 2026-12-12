@@ -490,6 +490,14 @@ export function Composer(props: {
   /** Known skill names from the catalog — chips confirmed `/name` tokens in the mirror overlay. */
   knownSkillNames?: Set<string>;
   onModeChange: (mode: string) => void;
+  /**
+   * The opened session is still loading, its settings included: the selectors
+   * above name another session's, and a prompt carries the mode, the model and
+   * the level from them while the server keeps what it is given. Send and
+   * Enter wait (the app also refuses any other sender); a message for a
+   * running turn still joins the queue, which carries none of them.
+   */
+  sessionLoading?: boolean | undefined;
   /** The session's permission mode (ask, accept_edits, bypass) and the one a
    *  restart would give back; the chip is hidden without a handler. */
   permissionMode?: string;
@@ -553,7 +561,7 @@ export function Composer(props: {
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
-  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  /** Fetches the remotes while the branch list shows; resolves with the outcome. */
   onWorkspaceRefreshBranches?:
     | (() => Promise<WorkspaceBranchFetch | null>)
     | undefined;
@@ -2440,6 +2448,7 @@ export function Composer(props: {
       queueDraft();
       return;
     }
+    if (props.sessionLoading) return;
     const txt = props.value.trim();
     // Attachments alone are a valid send; chips for a non-multimodal model are
     // excluded here as well as from the request.
@@ -2456,6 +2465,7 @@ export function Composer(props: {
     }
   }, [
     props.generating,
+    props.sessionLoading,
     props.editingMessage?.busy,
     props.value,
     props.onSend,
@@ -4134,7 +4144,8 @@ export function Composer(props: {
                 }
                 disabled={
                   props.editingMessage?.busy ||
-                  (!props.generating && idleSendDisabled)
+                  (!props.generating &&
+                    (idleSendDisabled || props.sessionLoading))
                 }
                 onClick={() => {
                   if (queueArmed) {

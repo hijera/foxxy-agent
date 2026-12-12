@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -164,6 +165,305 @@ func TestResponsesDocsProfileSetsSessionMode(t *testing.T) {
 	}
 	if st.GetMode() != string(session.ModeDocs) {
 		t.Fatalf("session mode: want docs got %q", st.GetMode())
+	}
+}
+
+func TestCompletionRoutesReturnJSONNotFoundWhenLiveSessionBundleIsGone(t *testing.T) {
+	routes := []struct {
+		name string
+		path string
+		body string
+	}{
+		{name: "responses", path: "/v1/responses", body: `{"model":"agent","input":"hello","stream":false}`},
+		{name: "chat completions", path: "/v1/chat/completions", body: `{"model":"agent","messages":[{"role":"user","content":"hello"}],"stream":false}`},
+	}
+	for _, route := range routes {
+		for _, wholeBundle := range []bool{false, true} {
+			t.Run(route.name+"/whole="+strconv.FormatBool(wholeBundle), func(t *testing.T) {
+				root := t.TempDir()
+				store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+				cfg := &config.Config{
+					Agent:  config.Agent{Model: "openai/gpt-4o"},
+					Models: []config.ModelEntry{{Model: "openai/gpt-4o"}},
+				}
+				mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+					t.Fatal("the runner ran for a deleted session")
+					return "", nil
+				}, slog.Default(), root, store)
+				srv := New(cfg, mgr, slog.Default(), root)
+				t.Cleanup(srv.Drain)
+				ts := httptest.NewServer(srv.Handler())
+				defer ts.Close()
+
+				sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wholeBundle {
+					err = os.RemoveAll(store.SessionPath(sn.SessionID))
+				} else {
+					err = os.Remove(filepath.Join(store.SessionPath(sn.SessionID), "session.json"))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				req, err := http.NewRequest(http.MethodPost, ts.URL+route.path, strings.NewReader(route.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+				res, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				body, _ := io.ReadAll(res.Body)
+				if res.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "session not found") {
+					t.Fatalf("status = %d, body = %s; want 404 session not found", res.StatusCode, body)
+				}
+				if got := res.Header.Get("Content-Type"); got != "application/json" {
+					t.Fatalf("Content-Type = %q, want application/json", got)
+				}
+			})
+		}
+	}
+}
+
+func TestCompletionRoutesRejectProfileChangesWhenLiveSessionBundleIsGone(t *testing.T) {
+	routes := []struct {
+		name string
+		path string
+		body string
+	}{
+		{name: "responses", path: "/v1/responses", body: `{"model":"ask","input":"hello","stream":false}`},
+		{name: "chat completions", path: "/v1/chat/completions", body: `{"model":"ask","messages":[{"role":"user","content":"hello"}],"stream":false}`},
+	}
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+			cfg := &config.Config{
+				Agent:  config.Agent{Model: "openai/gpt-4o"},
+				Models: []config.ModelEntry{{Model: "openai/gpt-4o"}},
+			}
+			var runs atomic.Int32
+			mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+				runs.Add(1)
+				return string(acp.StopReasonEndTurn), nil
+			}, slog.Default(), root, store)
+			srv := New(cfg, mgr, slog.Default(), root)
+			t.Cleanup(srv.Drain)
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+
+			sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(store.SessionPath(sn.SessionID), "session.json")); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequest(http.MethodPost, ts.URL+route.path, strings.NewReader(route.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			body, _ := io.ReadAll(res.Body)
+			if res.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "session not found") {
+				t.Fatalf("status = %d, body = %s; want 404 session not found", res.StatusCode, body)
+			}
+			if got := res.Header.Get("Content-Type"); got != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+			if runs.Load() != 0 {
+				t.Fatal("runner executed for a deleted session")
+			}
+			if got := mgr.SessionByID(sn.SessionID).GetMode(); got != string(session.ModeAgent) {
+				t.Fatalf("deleted session mode changed to %q", got)
+			}
+		})
+	}
+}
+
+func TestResponsesValidatesAttachmentsBeforeTurnAdmission(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	cfg := &config.Config{
+		Agent:  config.Agent{Model: "openai/gpt-4o"},
+		Models: []config.ModelEntry{{Model: "openai/gpt-4o"}},
+	}
+	mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return string(acp.StopReasonEndTurn), nil
+	}, slog.Default(), root, store)
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sn.SessionID)
+	unlock, err := mgr.AcquireComposerTurnLockWaiting(context.Background(), sn.SessionID, st, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"model":"agent","input":"hello","attachments":[{"path":"missing.txt"}],"stream":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s; want attachment 400 before the busy turn lock", res.StatusCode, body)
+	}
+}
+
+func TestResponsesAttachmentValidationUsesSSEErrorFrame(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	cfg := &config.Config{Agent: config.Agent{Model: "openai/gpt-4o"}, Models: []config.ModelEntry{{Model: "openai/gpt-4o"}}}
+	mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return string(acp.StopReasonEndTurn), nil
+	}, slog.Default(), root, store)
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"model":"agent","input":"hello","attachments":[{"path":"folder"}],"stream":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	payload, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body = %s; want 200 with an SSE error frame", res.StatusCode, payload)
+	}
+	if got := res.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
+		t.Fatalf("Content-Type = %q, want event stream", got)
+	}
+	if !strings.Contains(string(payload), `"error"`) || !strings.Contains(string(payload), "folder paths cannot be attached") {
+		t.Fatalf("body = %s; want attachment error frame", payload)
+	}
+}
+
+func TestResponsesDeletedBundleWinsOverAttachmentErrors(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(strconv.FormatBool(stream), func(t *testing.T) {
+			root := t.TempDir()
+			store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+			cfg := &config.Config{Agent: config.Agent{Model: "openai/gpt-4o"}, Models: []config.ModelEntry{{Model: "openai/gpt-4o"}}}
+			mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+				t.Fatal("runner executed for a deleted session")
+				return "", nil
+			}, slog.Default(), root, store)
+			srv := New(cfg, mgr, slog.Default(), root)
+			t.Cleanup(srv.Drain)
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+			sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(store.SessionPath(sn.SessionID), "session.json")); err != nil {
+				t.Fatal(err)
+			}
+			body := fmt.Sprintf(`{"model":"agent","input":"hello","attachments":[{"path":"missing.txt"}],"stream":%s}`, strconv.FormatBool(stream))
+			req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			payload, _ := io.ReadAll(res.Body)
+			if res.StatusCode != http.StatusNotFound || !strings.Contains(string(payload), "session not found") {
+				t.Fatalf("status = %d, body = %s; want 404 before attachment errors", res.StatusCode, payload)
+			}
+			if got := res.Header.Get("Content-Type"); got != "application/json" {
+				t.Fatalf("Content-Type = %q, want application/json", got)
+			}
+		})
+	}
+}
+
+func TestResponsesRefusesWorkspaceChangeDuringAttachmentHydration(t *testing.T) {
+	workspaceA := t.TempDir()
+	workspaceB := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspaceA, "notes.txt"), []byte("from workspace A"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	cfg := &config.Config{Agent: config.Agent{Model: "openai/gpt-4o"}, Models: []config.ModelEntry{{Model: "openai/gpt-4o"}}}
+	var runs atomic.Int32
+	mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		runs.Add(1)
+		return string(acp.StopReasonEndTurn), nil
+	}, slog.Default(), workspaceA, store)
+	srv := New(cfg, mgr, slog.Default(), workspaceA)
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	sn, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: workspaceA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var switchErr error
+	mgr.SetComposerTurnLockHookForTest(func(string) {
+		switchErr = mgr.SetSessionWorkspace(context.Background(), mgr.SessionByID(sn.SessionID), workspaceB)
+	})
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"model":"agent","input":"hello","attachments":[{"path":"notes.txt"}],"stream":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	payload, _ := io.ReadAll(res.Body)
+	if switchErr != nil {
+		t.Fatalf("workspace switch: %v", switchErr)
+	}
+	if res.StatusCode != http.StatusConflict || !strings.Contains(string(payload), "retry the request") {
+		t.Fatalf("status = %d, body = %s; want retryable workspace conflict", res.StatusCode, payload)
+	}
+	if runs.Load() != 0 {
+		t.Fatal("turn ran with attachments from the previous workspace")
 	}
 }
 
@@ -1290,6 +1590,7 @@ func TestFoxxyCodeSessionsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := res.SessionID
+	giveConversation(t, mgr, sid)
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -1907,6 +2208,7 @@ func TestFoxxyCodeSessionsListIncludeActivityCountsBackgroundTasks(t *testing.T)
 		t.Fatal(err)
 	}
 	sid := res.SessionID
+	giveConversation(t, mgr, sid)
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -4455,6 +4757,62 @@ func TestFoxxyCodeSessionDeleteRemovesRetiredChildAndToleratesMissing(t *testing
 	}
 }
 
+func TestFoxxyCodeSessionDeleteIfEmptyRefusesContent(t *testing.T) {
+	mgr, srv, sessRoot := testHTTPServerPersist(t)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	ctx := context.Background()
+	empty, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ := httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+empty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete empty: status %d", status)
+	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+empty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("retry delete of absent empty session: status %d", status)
+	}
+	uppercase, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+uppercase.SessionID+"?if_empty=TRUE", "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("delete empty with case-insensitive true: status %d", status)
+	}
+	for _, value := range []string{"", "%20%20", "1", "yes", "tru", "true&if_empty=false", "true;foo=bar"} {
+		candidate, newErr := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+		if newErr != nil {
+			t.Fatal(newErr)
+		}
+		status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+candidate.SessionID+"?if_empty="+value, "", nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("if_empty=%q: status %d, want 400", value, status)
+		}
+		if _, statErr := os.Stat(filepath.Join(sessRoot, candidate.SessionID)); statErr != nil {
+			t.Fatalf("if_empty=%q removed the bundle: %v", value, statErr)
+		}
+	}
+	nonempty, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(nonempty.SessionID)
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "admitted elsewhere"})
+	if err := mgr.FileStore().Save(st); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = httpJSON(t, ts, http.MethodDelete, "/foxxycode/sessions/"+nonempty.SessionID+"?if_empty=true", "", nil)
+	if status != http.StatusConflict {
+		t.Fatalf("delete nonempty: status %d", status)
+	}
+	if _, err := os.Stat(filepath.Join(sessRoot, nonempty.SessionID)); err != nil {
+		t.Fatalf("nonempty bundle was removed: %v", err)
+	}
+}
+
 func TestFoxxyCodeSubagentsCatalogAndTrustRoutes(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
@@ -5029,6 +5387,8 @@ func TestFoxxyCodeSessionsListFiltersByWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	giveConversation(t, mgr, inWorkspace.SessionID)
+	giveConversation(t, mgr, elsewhere.SessionID)
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -5894,6 +6254,17 @@ func TestReplyForErrorMapsProviderStatus(t *testing.T) {
 	}
 }
 
+func TestReplyForErrorMapsGoneSessionToNotFound(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeErrorReply(rec, fmt.Errorf("prompt: %w", session.ErrSessionGone))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	if got := gjson.Get(rec.Body.String(), "error.message").String(); got != "session not found" {
+		t.Fatalf("error.message = %q, want session not found", got)
+	}
+}
+
 func TestFoxxyCodeSkillsSourcesSyncDelete(t *testing.T) {
 	offlineSystemSources(t)
 	home := t.TempDir()
@@ -5933,7 +6304,6 @@ func TestFoxxyCodeSkillsSourcesSyncDelete(t *testing.T) {
 	if cfgData, _ := os.ReadFile(cfgPath); strings.Contains(string(cfgData), "owner/repo") {
 		t.Fatalf("the source was written into config.yaml: %s", cfgData)
 	}
-
 	// Empty sync (the source just added would need network) - assert the
 	// endpoint responds with a result shape. Declare no sources again so sync
 	// does no network and returns ok cleanly.
@@ -6620,5 +6990,74 @@ func TestFoxxyCodeMCPSaveKeepsRedactedValues(t *testing.T) {
 	}
 	if !mcp.NewTrustStore(home).Approved(home, servers[0]) {
 		t.Fatal("the saved project entry is not approved")
+	}
+}
+
+// giveConversation writes a first prompt into a live session: a conversation
+// nobody wrote in is left out of the session list (issue #357).
+func giveConversation(t *testing.T, mgr *session.Manager, sid string) {
+	t.Helper()
+	st := mgr.SessionByID(sid)
+	if st == nil {
+		t.Fatalf("session %s is not live", sid)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "hello"})
+}
+
+// A new chat is in History from its first send: its first turn appends the
+// prompt only once its MCP servers and its model's context window are in, and
+// a turn running in a session that holds no message yet keeps it listed.
+func TestFoxxyCodeSessionsListKeepsANewChatWhoseFirstTurnRuns(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		close(entered)
+		<-release
+		return string(acp.StopReasonEndTurn), nil
+	}
+	mgr, srv, _ := testHTTPServerPersistWithRunner(t, runner)
+	res, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := res.SessionID
+	turn := make(chan error, 1)
+	go func() {
+		_, err := mgr.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+			SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "hi"}},
+		})
+		turn <- err
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-turn; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	resHTTP, err := http.Get(ts.URL + "/foxxycode/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ioReadAllClose(resHTTP.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		ActiveCount int `json:"active_count"`
+		Sessions    []struct {
+			ID string `json:"id"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Sessions) != 1 || parsed.Sessions[0].ID != sid {
+		t.Fatalf("listing = %s, want the chat whose first turn runs", b)
+	}
+	if parsed.ActiveCount != 1 {
+		t.Fatalf("active_count = %d, want 1", parsed.ActiveCount)
 	}
 }

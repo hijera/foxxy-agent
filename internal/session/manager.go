@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -75,12 +76,16 @@ type Manager struct {
 
 	// preferredNewSessionID, when non-empty before session/new is handled, selects the id for the next new session (--session-id).
 	preferredNewSessionID string
-	// newSessionMu makes pinning preferredNewSessionID and consuming it in session/new one
-	// step, so two concurrent creates cannot swap ids (see loadOrCreateSession).
-	newSessionMu sync.Mutex
 
 	// loadFlights deduplicates concurrent loads of the same session id (manager_load_flight.go).
-	loadFlights sync.Map // sessionID -> *loadFlight
+	loadFlights  sync.Map // sessionID -> *loadFlight
+	initializing sync.Map // sessionID -> *sessionInitialization
+
+	// nextSessionOrigin, when non-empty before session/new is handled, is the
+	// origin the next session/new stamps on the session it creates (one-shot
+	// print mode marks its runs "print"); a session/new that reopens a stored
+	// bundle spends it without applying it.
+	nextSessionOrigin string
 
 	sessions        map[string]*State
 	closingSessions map[string]chan struct{} // guarded by mu
@@ -90,6 +95,12 @@ type Manager struct {
 	// opens, new or restored, to a worker the state owns
 	// (SetBackgroundMCPConnect); only the console sets it.
 	backgroundMCP atomic.Bool
+	// backgroundNewMCP does the same for new sessions only
+	// (SetNewSessionsBackgroundMCP); foxxycode serve sets it.
+	backgroundNewMCP atomic.Bool
+	// deferNewBundle leaves a new session's bundle off the disk until its
+	// first prompt (SetDeferNewSessionBundle); the console sets it.
+	deferNewBundle atomic.Bool
 	// mcpConnectTimeout overrides defaultMCPConnectTimeout; tests shorten it.
 	mcpConnectTimeout time.Duration
 	// mcpPool shares the configured MCP servers between the sessions of the
@@ -169,6 +180,8 @@ type Manager struct {
 		// beforeSubagentPublish runs once a child state is built (for a
 		// resumed child: its bundle read) and before it is published.
 		beforeSubagentPublish func(*State)
+		// beforeComposerTurnLock runs before the HTTP composer starts admission.
+		beforeComposerTurnLock func(sessionID string)
 		// beforeTurnAdmission runs at the start of beginTurn, after the
 		// caller resolved its state and before anything is registered.
 		beforeTurnAdmission func(sessionID string)
@@ -178,6 +191,12 @@ type Manager struct {
 		// afterTreeScan runs once DeleteSessionTree took its first snapshot
 		// of the tree and before it marks anything.
 		afterTreeScan func(rootID string)
+		// beforeSessionCreationLock runs immediately before creation admission.
+		beforeSessionCreationLock func(sessionID string)
+		// beforeLinkedDeleteProbe runs with linked-delete admission held.
+		beforeLinkedDeleteProbe func(sessionID string)
+		// beforeInitialSessionSave runs after the layout and startup hooks exist.
+		beforeInitialSessionSave func(sessionID string)
 	}
 }
 
@@ -626,6 +645,15 @@ func (m *Manager) SetPreferredSessionID(id string) {
 	m.preferredNewSessionID = strings.TrimSpace(id)
 }
 
+// SetNextSessionOrigin sets the origin the next session/new records when it
+// creates a session: written before the first save of session.json, so no
+// listing ever sees the bundle unmarked. A session/new that reopens a stored
+// session spends it without applying it - continuing somebody's chat from a
+// script does not relabel it.
+func (m *Manager) SetNextSessionOrigin(origin string) {
+	m.nextSessionOrigin = strings.TrimSpace(origin)
+}
+
 // SetServer injects the update sender (used when server and manager are constructed together).
 func (m *Manager) SetServer(server acp.UpdateSender) {
 	m.serverMu.Lock()
@@ -708,7 +736,16 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		preferredConsumed = strings.TrimSpace(m.preferredNewSessionID)
 		m.preferredNewSessionID = ""
 	}
+	origin := m.nextSessionOrigin
+	m.nextSessionOrigin = ""
+	return m.newSession(ctx, params, preferredConsumed, origin)
+}
 
+// newSession creates a session under preferredConsumed (a fresh id when it is
+// empty), or reopens the stored bundle of that id, and records origin on a
+// session it creates. EnsureHTTPSessionAs calls it with explicit values rather
+// than through the one-shot fields, which concurrent requests would share.
+func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, preferredConsumed, origin string) (result *acp.SessionNewResult, retErr error) {
 	var id string
 	if preferredConsumed != "" {
 		if err := ValidateFolderSessionID(preferredConsumed); err != nil {
@@ -732,28 +769,48 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 	// spawned this child a moment ago, and answering "not stored" here would
 	// put a fresh, writable session over its bundle instead of reopening the
 	// read-only transcript.
-	if m.store != nil && preferredConsumed != "" {
-		if _, err := m.store.readSnapshotAt(m.store.sessionPath(id, true), id); err == nil {
-			// The replay is parked, not written: the client learns this id from
-			// the response it has not received yet. Over HTTP the same branch is
-			// reachable through manager_load_flight.go, where no ACP dispatch will
-			// ever call HandleSessionReady - which is why loadOrCreateSession
-			// drains it itself rather than leaving a whole transcript closed over.
-			loadResult, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
-				SessionID:  id,
-				CWD:        params.CWD,
-				MCPServers: params.MCPServers,
-			}, true)
+	reopenPersisted := func() (bool, *acp.SessionNewResult, error) {
+		if m.store == nil || preferredConsumed == "" {
+			return false, nil, nil
+		}
+		if m.store.SessionInitializationInProgress(id) {
+			return false, nil, nil
+		}
+		if _, err := m.store.readSnapshotAt(m.store.sessionPath(id, true), id); err != nil {
+			return false, nil, nil
+		}
+		// The replay is parked, not written: the client learns this id from
+		// the response it has not received yet. Over HTTP the same branch is
+		// reachable through manager_load_flight.go, where no ACP dispatch will
+		// ever call HandleSessionReady - which is why loadOrCreateSession
+		// drains it itself rather than leaving a whole transcript closed over.
+		loadResult, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
+			SessionID:  id,
+			CWD:        params.CWD,
+			MCPServers: params.MCPServers,
+		}, true)
+		if err != nil {
+			return false, nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
+		}
+		_ = loadResult
+		st := m.getSession(id)
+		return true, &acp.SessionNewResult{
+			SessionID:     id,
+			ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
+			Modes:         m.sessionResultModes(st),
+		}, nil
+	}
+	deferBundle := m.store != nil && m.deferNewBundle.Load()
+	if m.store == nil || deferBundle {
+		if deferBundle && m.store.SessionInitializationInProgress(id) {
+			unlock, err := m.store.lockSessionCreation(ctx, id)
 			if err != nil {
-				return nil, fmt.Errorf("session/new: reopen persisted session %s: %w", id, err)
+				return nil, fmt.Errorf("session/new: deferred creation lock: %w", err)
 			}
-			_ = loadResult
-			st := m.getSession(id)
-			return &acp.SessionNewResult{
-				SessionID:     id,
-				ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
-				Modes:         m.sessionResultModes(st),
-			}, nil
+			defer unlock()
+		}
+		if ok, result, err := reopenPersisted(); ok || err != nil {
+			return result, err
 		}
 	}
 
@@ -762,8 +819,48 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		return nil, fmt.Errorf("session/new: %w", err)
 	}
 
+	// A console's session is written with its first prompt (issue #357): one
+	// started and closed without a prompt leaves nothing on disk. Until then
+	// it runs as a session without a store, which every path already knows.
 	var sessionDir string
-	if m.store != nil {
+	createdBundle := false
+	initialSaveSucceeded := false
+	var creationUnlock func()
+	if m.store != nil && !deferBundle {
+		_, statErr := os.Stat(m.store.SessionPath(id))
+		createdBundle = os.IsNotExist(statErr) || m.store.SessionInitializationInProgress(id)
+		if hook := m.testHooks.beforeSessionCreationLock; hook != nil {
+			hook(id)
+		}
+		creationUnlock, err = m.store.lockSessionCreation(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("session/new: creation lock: %w", err)
+		}
+		defer func() {
+			if creationUnlock != nil {
+				creationUnlock()
+			}
+		}()
+		// Another process may have finished the same explicit id while this call
+		// waited for admission. Reopen its completed bundle instead of saving a
+		// second fresh state over it.
+		if ok, result, reopenErr := reopenPersisted(); ok || reopenErr != nil {
+			creationUnlock()
+			creationUnlock = nil
+			return result, reopenErr
+		}
+		sessionDir = m.store.SessionPath(id)
+		if createdBundle {
+			defer func() {
+				if !initialSaveSucceeded {
+					_ = os.RemoveAll(sessionDir)
+					m.store.ForgetChildDir(id)
+				}
+			}()
+		}
+		if err := m.store.markSessionInitializing(id); err != nil {
+			return nil, fmt.Errorf("session/new: initialization marker: %w", err)
+		}
 		sessionDir, err = m.store.EnsureLayout(id)
 		if err != nil {
 			return nil, fmt.Errorf("session/new: layout: %w", err)
@@ -774,27 +871,56 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 	if err != nil {
 		return nil, err
 	}
+	// Before anything can persist the bundle: the SessionStart hooks below
+	// and the initial save both write session.json.
+	state.SetOriginWithoutPersist(origin)
+	if deferBundle {
+		state.bundleDeferred.Store(true)
+	}
+
+	if m.store != nil && !deferBundle {
+		init := &sessionInitialization{done: make(chan struct{}), st: state}
+		m.initializing.Store(id, init)
+		defer func() {
+			init.err = retErr
+			m.initializing.Delete(id)
+			close(init.done)
+		}()
+		ctx = context.WithValue(ctx, sessionInitializationContextKey{}, id)
+	}
 
 	m.attachGoalNotifier(state)
-	m.lockAfterSessionClose(id, &m.mu)
-	prev := m.sessions[id]
-	m.sessions[id] = state
-	m.mu.Unlock()
-	if prev != nil {
-		// A state registered while this one was being built can only be a
-		// duplicate spawned by a racing load (the bundle already exists on
-		// disk once EnsureLayout ran): it holds an empty snapshot and nothing
-		// runs on it. A genuinely live session is caught by the check above
-		// before the build starts, so the fresh state takes the slot here.
-		prev.CloseAll()
+	publish := func() {
+		m.lockAfterSessionClose(id, &m.mu)
+		prev := m.sessions[id]
+		m.sessions[id] = state
+		m.mu.Unlock()
+		if prev != nil {
+			prev.CloseAll()
+		}
+	}
+	if m.store == nil || deferBundle {
+		publish()
 	}
 
 	m.runSessionStartHooks(ctx, state, hookSourceStartup)
 
-	if m.store != nil {
-		if err := m.store.Save(state); err != nil {
-			m.log.Warn("initial session save", "error", err)
+	if m.store != nil && !deferBundle {
+		if hook := m.testHooks.beforeInitialSessionSave; hook != nil {
+			hook(id)
 		}
+		if err := m.store.Save(state); err != nil {
+			state.CloseAll()
+			return nil, fmt.Errorf("session/new: initial save: %w", err)
+		}
+		if err := m.store.clearSessionInitializing(id); err != nil {
+			state.CloseAll()
+			return nil, fmt.Errorf("session/new: clear initialization marker: %w", err)
+		}
+		initialSaveSucceeded = true
+		// Other callers see the session only once its real metadata and
+		// transcript are durable. Startup hooks use the initialization context.
+		publish()
 	}
 
 	m.log.Info("session created", "id", id, "cwd", cwd, "mode", state.Mode)
@@ -806,6 +932,34 @@ func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 	}, nil
 }
 
+// DefaultPermissionMode is the permission mode a new session starts in: the
+// one the operator chose last on any surface (config.ReadDefaultPermissionMode,
+// <home>/permission-mode.json), else the fallback of a Config built in code,
+// else ask. A session copies it when it is created and keeps its own (#512).
+func (m *Manager) DefaultPermissionMode() string {
+	cfg := m.activeCfg()
+	if cfg == nil {
+		return config.PermModeAsk
+	}
+	if mode := config.ReadDefaultPermissionMode(cfg.Paths.Home); mode != "" {
+		return mode
+	}
+	return cfg.Tools.ResolvedPermMode()
+}
+
+// rememberPermissionMode records a session switched to mode as the operator's
+// latest choice, the default of the sessions created after it. Without an
+// agent home (a manager over a Config built in code) nothing is written.
+func (m *Manager) rememberPermissionMode(mode string) {
+	cfg := m.activeCfg()
+	if cfg == nil || strings.TrimSpace(cfg.Paths.Home) == "" {
+		return
+	}
+	if err := config.WriteDefaultPermissionMode(cfg.Paths.Home, mode); err != nil {
+		m.log.Warn("could not record the permission mode new sessions start in", "mode", mode, "error", err)
+	}
+}
+
 func (m *Manager) buildFreshState(ctx context.Context, id, cwd, sessionDir string, mcpServers []acp.MCPServer) (*State, error) {
 	active := m.activeCfg()
 	loadedSkills, err := m.loadSkills(cwd, active)
@@ -814,9 +968,12 @@ func (m *Manager) buildFreshState(ctx context.Context, id, cwd, sessionDir strin
 	}
 
 	state := &State{
-		ID:             id,
-		CWD:            cwd,
-		Mode:           ModeAgent,
+		ID:   id,
+		CWD:  cwd,
+		Mode: ModeAgent,
+		// The session starts in the mode chosen last and keeps it in its
+		// own metadata until it is switched (#512).
+		PermissionMode: m.DefaultPermissionMode(),
 		Skills:         loadedSkills,
 		SessionDir:     sessionDir,
 		contextWindows: m,
@@ -939,6 +1096,16 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		// A surface let go of this session earlier in this process: its
 		// permission mode and its armed overrides come back with it.
 		st.restoreProcessSettings(kept)
+	} else {
+		// A session opened in a new process: its permission mode is in its
+		// metadata (#512); one saved before sessions kept it takes the
+		// default now and keeps it from its next save. What was armed for
+		// its next turns was not written and starts over.
+		mode := snap.Meta.SessionPermissionMode
+		if !config.IsPermissionMode(strings.ToLower(strings.TrimSpace(mode))) {
+			mode = m.DefaultPermissionMode()
+		}
+		st.RestorePermissionModeWithoutPersist(mode)
 	}
 	restorePersistedFields(st, snap)
 	st.RestoreActivityFromSnapshot(snap.Meta.ActivitySeq, snap.Meta.ReadActivitySeq, snap.Meta.LastErrorSeq)
@@ -1021,6 +1188,13 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 // The client named the session itself here, so the replayed history is written
 // before the response, as ACP requires - nothing is deferred.
 func (m *Manager) HandleSessionLoad(ctx context.Context, params acp.SessionLoadParams) (*acp.SessionLoadResult, error) {
+	if m.store != nil && m.store.SessionInitializationInProgress(params.SessionID) {
+		unlock, err := m.store.lockSessionCreation(ctx, params.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("session/load creation lock: %w", err)
+		}
+		defer unlock()
+	}
 	return m.loadSessionFromDisk(ctx, params, false)
 }
 
@@ -1028,7 +1202,14 @@ func (m *Manager) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 // reuse active session, load from disk if a snapshot exists, or create an empty persisted bundle using the pinned id.
 // Concurrent callers for the same id share one load (see manager_load_flight.go).
 func (m *Manager) EnsureHTTPSession(ctx context.Context, sessionID string, defaultCWD string) (*State, error) {
-	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, true)
+	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, true, "")
+}
+
+// EnsureHTTPSessionAs is EnsureHTTPSession for a caller that says where a
+// session it creates comes from: origin is recorded only when the bundle is
+// created here, never on a session that is live or stored already.
+func (m *Manager) EnsureHTTPSessionAs(ctx context.Context, sessionID, defaultCWD, origin string) (*State, error) {
+	return m.ensureSessionSingleFlight(ctx, sessionID, defaultCWD, true, strings.TrimSpace(origin))
 }
 
 // ForgetLiveSession removes the live state and closes its browser and MCP clients.
@@ -1320,7 +1501,7 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 
 // AcquireComposerTurnLock acquires the exclusive per-session turn lock used by agent turns.
 func (m *Manager) AcquireComposerTurnLock(sessionID string, st *State) (unlock func(), err error) {
-	return m.acquireTurnLockWithReloadDrain(sessionID, st)
+	return m.acquireTurnLockWithReloadDrain(context.Background(), sessionID, st, turnAdmissionMaxWait)
 }
 
 // WriteCrossProcessCancelRequest writes the on-disk cancel signal for a persisted session bundle.
@@ -1360,7 +1541,7 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 	unlock := func() {}
 	if !adm.skipLock {
 		var err error
-		unlock, err = m.acquireTurnLockWithReloadDrain(sessionID, state)
+		unlock, err = m.acquireTurnLockWithReloadDrain(ctx, sessionID, state, turnAdmissionMaxWait)
 		if err != nil {
 			clearActive()
 			if !m.SessionTurnActiveInProcess(sessionID) {
@@ -1368,6 +1549,17 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 			}
 			return nil, nil, err
 		}
+	}
+	// The ran marker lives on this admission's context, so a concurrent
+	// admission that loses the lock cannot reset it. Cancellation is live
+	// before the preparing update gives a surface a reason to use it.
+	markedCtx, ran := withTurnRanMarker(ctx)
+	turnCtx, cancel := context.WithCancel(markedCtx)
+	state.SetCancel(cancel)
+	sessionDir := strings.TrimSpace(state.GetPersistedSessionDir())
+	if sessionDir != "" {
+		_ = ClearCancelRequest(sessionDir)
+		go m.runCrossProcessCancelPoll(turnCtx, state, sessionDir)
 	}
 	// From here the session is running a turn, so a follow-up written while it
 	// works has somewhere to go (turn_queue.go), and the clients watching this
@@ -1379,12 +1571,11 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		state.SetTurnSender(adm.sender)
 		state.SetQueueNotifier(func() { m.PublishMessageQueue(sessionID, state) })
 		state.OpenMessageQueue()
+		// The turn is taken: the surface hears so now, before the MCP servers
+		// and the context window below, which can take seconds, and the loop's
+		// own progress takes over from the same clock (issue #357).
+		announceTurnPreparing(sessionID, adm.sender, turnStartedAt)
 	}
-	// The ran marker lives on this admission's context, so a concurrent
-	// admission that loses the lock cannot reset it.
-	markedCtx, ran := withTurnRanMarker(ctx)
-	turnCtx, cancel := context.WithCancel(markedCtx)
-	state.SetCancel(cancel)
 	finishUndoWatch := func() {}
 	if adm.rewindUndo {
 		finishUndoWatch = watchRewindUndoCancel(turnCtx, state, cancel)
@@ -1452,6 +1643,84 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 		m.AwaitContextWindows(turnCtx, cfg, []string{state.EffectiveModelID(cfg)}, ContextWindowWait)
 	}
 	return turnCtx, finish, nil
+}
+
+// SetDeferNewSessionBundle leaves the bundle of every new session this manager
+// opens from now on off the disk until its first prompt: settings, a mode, a
+// hook's context stay in memory and are written with that prompt, and a
+// session closed without one leaves no folder behind (issue #357). Only the
+// console turns it on: its prompt takes the turn lock after the bundle is
+// written, while the HTTP surface takes the lock before it reads the prompt.
+func (m *Manager) SetDeferNewSessionBundle(on bool) {
+	m.deferNewBundle.Store(on)
+}
+
+// writeDeferredBundle lays out and saves the bundle of a session whose bundle
+// waited for its first prompt; it does nothing for any other session.
+func (m *Manager) writeDeferredBundle(ctx context.Context, state *State) error {
+	if m.store == nil || !state.bundleDeferred.Load() {
+		return nil
+	}
+	id := state.GetID()
+	unlock, err := m.store.lockSessionCreation(ctx, id)
+	if err != nil {
+		return fmt.Errorf("session creation lock: %w", err)
+	}
+	defer unlock()
+	if !state.bundleDeferred.Load() {
+		return nil
+	}
+	if m.store.HasPersistedSnapshot(id) && !m.store.SessionInitializationInProgress(id) {
+		state.bundleDeferred.Store(false)
+		return nil
+	}
+	dir := m.store.SessionPath(id)
+	completed := false
+	defer func() {
+		if !completed {
+			_ = os.RemoveAll(dir)
+			m.store.ForgetChildDir(id)
+		}
+	}()
+	if err := m.store.markSessionInitializing(id); err != nil {
+		return fmt.Errorf("session initialization marker: %w", err)
+	}
+	dir, err = m.store.EnsureLayout(id)
+	if err != nil {
+		return fmt.Errorf("session layout: %w", err)
+	}
+	state.setSessionDir(dir)
+	if err := m.store.Save(state); err != nil {
+		state.setSessionDir("")
+		return fmt.Errorf("session save: %w", err)
+	}
+	if err := m.store.clearSessionInitializing(id); err != nil {
+		state.setSessionDir("")
+		return fmt.Errorf("session clear initialization marker: %w", err)
+	}
+	completed = true
+	// Only a written bundle ends the wait: a failed save is tried again by
+	// the next prompt.
+	state.bundleDeferred.Store(false)
+	return nil
+}
+
+// announceTurnPreparing sends the first turn_progress of a turn admitted at
+// startedAt: the preparing phase, no tokens yet.
+func announceTurnPreparing(sessionID string, sender acp.UpdateSender, startedAt time.Time) {
+	if sender == nil || startedAt.IsZero() {
+		return
+	}
+	elapsed := time.Since(startedAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	_ = sender.SendSessionUpdate(sessionID, acp.TurnProgressUpdate{
+		SessionUpdate: acp.UpdateTypeTurnProgress,
+		StartedAt:     startedAt.UTC().Format(time.RFC3339Nano),
+		ElapsedMs:     elapsed.Milliseconds(),
+		Phase:         acp.TurnPhasePreparing,
+	})
 }
 
 // admissible decides, under the live-map lock, whether a turn may run on
@@ -1564,7 +1833,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if opts != nil && opts.SettingsTaken {
 			turnSettings = opts.TurnSettings
 		} else {
-			taken, err := m.TakeSettingsCommands(ctx, params.SessionID, params.Prompt, "command")
+			// A messenger user who is not the bot's admin changes the
+			// settings of the chat's session only.
+			restricted := opts != nil && opts.Restriction != nil
+			taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted)
 			if err != nil {
 				return nil, err
 			}
@@ -1575,6 +1847,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			params.Prompt = taken.Prompt
 			turnSettings = taken.TurnChanges
 		}
+	}
+
+	// The first prompt that is more than settings commands writes a deferred
+	// bundle, before the turn takes its lock in the bundle's folder.
+	if err := m.writeDeferredBundle(ctx, state); err != nil {
+		return nil, err
 	}
 
 	turnBase := ctx
@@ -1638,10 +1916,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 
 	sessionDir := strings.TrimSpace(state.GetPersistedSessionDir())
-	if sessionDir != "" {
-		_ = ClearCancelRequest(sessionDir)
-		go m.runCrossProcessCancelPoll(turnCtx, state, sessionDir)
-	}
 
 	// The only place that waits for the configured MCP servers. Sitting here rather than in the
 	// HTTP handlers covers every surface at once — both HTTP turn routes, ACP session/prompt,
@@ -2600,15 +2874,30 @@ func (m *Manager) reconcileConfiguredMCPServer(ctx context.Context, st *State, g
 // AcquireComposerTurnLockWaiting, and HandleSessionPromptWithSender - so no
 // path can finish a turn without draining. The waiting variant matters most:
 // it is what the streaming HTTP composer takes before handing the turn on with
-// SkipTurnLock, so without it the main SPA path would never drain at all.
+// SkipTurnLock, so without it the main SPA path would never drain at all. The
+// session.json check also runs here so that path cannot admit a bundle a
+// conditional delete removed while this process waited for the lock.
 //
 // SetSessionWorkspace deliberately takes the raw lock instead: it has just
 // redialled for the new working directory itself, and draining on top would
 // repeat that work.
-func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (func(), error) {
-	unlock, err := m.acquirePromptTurnLock(sessionID, st)
+func (m *Manager) acquireTurnLockWithReloadDrain(ctx context.Context, sessionID string, st *State, maxWait time.Duration) (func(), error) {
+	unlock, err := m.acquirePromptTurnLockWithAdmissionWait(ctx, sessionID, st, maxWait)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrSessionGone, sessionID)
+		}
 		return nil, err
+	}
+	if dir := strings.TrimSpace(st.GetPersistedSessionDir()); dir != "" {
+		_, statErr := os.Stat(filepath.Join(dir, sessionMetaFile))
+		if statErr != nil {
+			unlock()
+			if os.IsNotExist(statErr) {
+				return nil, fmt.Errorf("%w: %s", ErrSessionGone, sessionID)
+			}
+			return nil, fmt.Errorf("check session bundle %s: %w", sessionID, statErr)
+		}
 	}
 	// fork(session-disk-refresh): under the lock another process holding the
 	// same bundle is not in a turn, so what it wrote is complete.
@@ -2631,10 +2920,10 @@ func (m *Manager) acquireTurnLockWithReloadDrain(sessionID string, st *State) (f
 // another process, so its in-memory counter may be behind the generation that
 // process persisted. Refreshing before the runner records its outcome makes
 // the next outcome allocation monotonic across processes. The refresh is an
-// optimization: a bundle that cannot be read (deleted mid-session, a corrupt
-// or half-written session.json from an older build) must not refuse the turn
-// itself - the in-memory counter stays a safe floor because outcome
-// recording is monotonic, and the next successful persist re-syncs.
+// optimization: a corrupt or half-written session.json from an older build
+// does not fail the turn here - the in-memory counter stays a safe floor because
+// outcome recording is monotonic, and the next successful persist re-syncs. A
+// bundle deleted before admission was already refused by the lock wrapper.
 func (m *Manager) synchronizeActivityAfterTurnLock(st *State) error {
 	if m.store == nil || st == nil || strings.TrimSpace(st.GetPersistedSessionDir()) == "" {
 		return nil

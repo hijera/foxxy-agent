@@ -133,6 +133,28 @@ func TestSearchMentionsFallsBackToTheQueryLanguage(t *testing.T) {
 	if len(got) == 0 || got[0].Insert != "@foxxycode:operate/proxy" {
 		t.Fatalf("an English query on a Russian surface finds the English page: %+v", got)
 	}
+	got = search("foxxycode:features/mentions#what", "ru")
+	if len(got) == 0 || got[0].Insert != "@foxxycode:features/mentions#what-the-model-receives" {
+		t.Fatalf("an empty section result falls back to English: %+v", got)
+	}
+	got = search("foxxycode:mcp", "ru")
+	if len(got) == 0 || !strings.Contains(got[0].Detail, "MCP") {
+		t.Fatalf("a Russian result must not be replaced by the English fallback: %+v", got)
+	}
+}
+
+func TestSearchMentionsCountsAllBilingualMatchesBeforeTruncating(t *testing.T) {
+	root := t.TempDir()
+	m, sid := mentionTestManager(t, root)
+	search := func(limit int) session.MentionSearchResult {
+		res, _ := m.SearchMentions(context.Background(), session.MentionSearch{SessionID: sid, Query: "foxxycode:mcp", Lang: "ru", Limit: limit})
+		return res
+	}
+	all := search(session.MaxMentionLimit)
+	one := search(1)
+	if len(one.Items) != 1 || one.Total != all.Total || one.Total <= 2 {
+		t.Fatalf("paged total = %d with %d items; full total = %d", one.Total, len(one.Items), all.Total)
+	}
 }
 
 // A steer batch queued while a deferred prompt runs answers the turn it was

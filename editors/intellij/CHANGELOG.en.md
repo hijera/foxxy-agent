@@ -7,7 +7,9 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-10
+## Unreleased — 2026-12-12
+
+**First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too. Repeating a conditional delete for an absent session stops its background tasks without an error, and a refused delete no longer hides its History row. The scheduler's active-run count keeps refreshing slowly until the run actually settles, including after a malformed server response, while a disabled or permanently unreachable scheduler stops retrying. A recovered scheduler read clears stale errors and counts, and a disabled scheduler keeps its explanatory drawer available. Session cleanup preserves linked directories, rolls back a failed first save, and stops a child's parent-owned task. Concurrent creation admits only completed bundles, maximum-length session ids work without per-session lock residue, and non-regular prompt attachments are rejected before turn admission. Scheduler recovery preserves newer counts, job metadata, and Run or Cancel action errors. A workspace change during attachment hydration is rejected instead of mixing files and tools from different folders.
 
 **Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.
 
@@ -25,7 +27,11 @@
 
 **Unsaved settings.** Save stands out while the form has unsaved edits. Closing Settings or navigating away with the sidebar offers to save the edits first. Edits made during a save or a server switch are preserved for the server they belong to.
 
-**Permission mode on the start screen.** Before a session exists, the chip shows the mode from the server's current configuration. An explicit choice travels with the first message even if it matches the displayed default, and survives a retry after a connection failure.
+**Permission mode on the start screen.** Before a session exists, the chip shows the mode chosen last on the server. An explicit choice travels with the first message and survives a retry after a connection failure. A session's permission mode also survives a server restart.
+
+**Files and the installable app.** The Files window colours source code, renders images, SVG, PDF and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. A new optional decisions check screens unsafe shell commands before the permission gate.
+
+**Recovery after failures.** A failed Stop keeps the partial answer and resumes the live turn after the last frame shown. A new chat shows its first message at once, with its title and tags arriving when ready.
 
 ## 0.3.65 — 2026-12-03
 

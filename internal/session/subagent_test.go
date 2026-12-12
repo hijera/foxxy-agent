@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,6 +535,332 @@ func TestDeleteSessionTreeCancelsAnActiveParentTurn(t *testing.T) {
 	}
 }
 
+func TestDeleteEmptySessionTreeLeavesAnActiveTurnAlone(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		st.AddMessage(acpToLLM(prompt))
+		close(entered)
+		select {
+		case <-release:
+			return string(acp.StopReasonEndTurn), nil
+		case <-ctx.Done():
+			return string(acp.StopReasonCancelled), nil
+		}
+	}
+	m, store, root := newSubagentTestManagerWithRunner(t, runner)
+	parent := newParent(t, m, root)
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+			SessionID: parent.ID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "admitted"}},
+		})
+		turnDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the turn never started")
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); !errors.Is(err, session.ErrSessionNotEmpty) {
+		t.Fatalf("conditional delete = %v, want ErrSessionNotEmpty", err)
+	}
+	if !m.SessionTurnActiveInProcess(parent.ID) {
+		t.Fatal("the conditional delete cancelled the active turn")
+	}
+	close(release)
+	if err := <-turnDone; err != nil {
+		t.Fatal(err)
+	}
+	if !store.HasPersistedSnapshot(parent.ID) {
+		t.Fatal("the conditional delete removed the active session")
+	}
+}
+
+func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.HasPersistedSnapshot(parent.ID) {
+		t.Fatal("the empty bundle still exists")
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatalf("deleting the already absent bundle: %v", err)
+	}
+}
+
+func TestDeleteEmptySessionTreeAcceptsAnAbsentBundleWithLiveState(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); err != nil {
+		t.Fatalf("conditional delete of an absent live bundle: %v", err)
+	}
+	if got := m.SessionByID(parent.ID); got != nil {
+		t.Fatal("the absent session remained live")
+	}
+}
+
+func TestDeleteEmptySessionTreeRefusesAnAbsentBundleWithLiveMessages(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "not persisted"})
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, nil); !errors.Is(err, session.ErrSessionNotEmpty) {
+		t.Fatalf("conditional delete with live messages = %v, want ErrSessionNotEmpty", err)
+	}
+	if got := m.SessionByID(parent.ID); got == nil {
+		t.Fatal("the non-empty live session was forgotten")
+	}
+}
+
+func TestDeleteEmptySessionTreeStopsTasksWhenTheBundleIsAlreadyAbsent(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	if _, err := pool.Launch(bgtask.Spec{SessionID: parent.ID, Kind: bgtask.KindCommand, Command: "hold"},
+		func(string, io.Writer) (bgtask.Handle, error) { return handle, nil }); err != nil {
+		t.Fatal(err)
+	}
+	m.ForgetLiveSession(parent.ID)
+	if err := os.RemoveAll(store.SessionPath(parent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(parent.ID, pool); err != nil {
+		t.Fatalf("conditional delete of an absent bundle: %v", err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("the absent session's background task is still running")
+	}
+}
+
+func TestDeleteEmptySessionTreeStopsParentOwnedTaskWhenChildBundleIsAbsent(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	_, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(taskID string, _ io.Writer) (bgtask.Handle, error) {
+		_, err := m.CreateSubagentSession(context.Background(), session.SubagentSpec{
+			ID: childID, ParentSessionID: parent.ID, Name: "reviewer", TaskID: taskID, CWD: root, Depth: 1,
+		})
+		return handle, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := os.RemoveAll(store.SessionPath(childID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteEmptySessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("conditional child deletion left the parent-owned agent task running")
+	}
+}
+
+func TestDeleteEmptySessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) {
+	m, _, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	if _, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(string, io.Writer) (bgtask.Handle, error) {
+		return handle, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := m.DeleteEmptySessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("delete before CreateSubagentSession left the parent-owned task running")
+	}
+}
+
+func TestDeleteSessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) {
+	m, _, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	if _, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(string, io.Writer) (bgtask.Handle, error) {
+		return handle, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := m.DeleteSessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("unconditional delete before CreateSubagentSession left the parent-owned task running")
+	}
+}
+
+func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	id := newTestSessionID(t)
+	target := filepath.Join(root, "linked-target")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"version":1,"id":` + strconv.Quote(id) + `,"cwd":` + strconv.Quote(root) + `}`
+	if err := os.WriteFile(filepath.Join(target, "session.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "messages.json"), []byte(`{"version":1,"messages":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(store.Root, id)
+	if runtime.GOOS == "windows" {
+		if err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, target).Run(); err != nil {
+			t.Skipf("junction unavailable: %v", err)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	otherStore := &session.FileStore{Root: store.Root}
+	other := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, otherStore)
+	st, err := other.EnsureHTTPSession(context.Background(), id, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeEntered := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	m.SetLinkedDeleteProbeHookForTest(func(string) {
+		close(probeEntered)
+		<-releaseProbe
+	})
+	deleteDone := make(chan error, 1)
+	go func() { deleteDone <- m.DeleteEmptySessionTree(id, nil) }()
+	<-probeEntered
+	if unlock, err := other.AcquireComposerTurnLockWaiting(context.Background(), id, st, 0); err == nil {
+		unlock()
+		t.Fatal("a turn acquired the linked target while conditional delete owned admission")
+	} else if !errors.Is(err, session.ErrSessionTurnBusy) {
+		t.Fatalf("turn admission error = %v, want busy", err)
+	}
+	close(releaseProbe)
+	if err := <-deleteDone; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("bundle link still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "session.json")); err != nil {
+		t.Fatalf("target metadata was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, ".foxxycode-turn.lock")); !os.IsNotExist(err) {
+		t.Fatalf("conditional delete created a turn lock in the target: %v", err)
+	}
+}
+
+func TestDeleteEmptySessionTreePreservesAnUnreadableTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(string) error
+	}{
+		{"invalid JSON", func(path string) error { return os.WriteFile(path, []byte("{"), 0o644) }},
+		{"read failure", func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Mkdir(path, 0o755)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, root := newSubagentTestManager(t)
+			parent := newParent(t, m, root)
+			dir := store.SessionPath(parent.ID)
+			if err := tc.damage(filepath.Join(dir, "messages.json")); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.DeleteEmptySessionTree(parent.ID, nil); err == nil || errors.Is(err, session.ErrSessionNotEmpty) {
+				t.Fatalf("conditional delete = %v, want a transcript read error", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "session.json")); err != nil {
+				t.Fatalf("the damaged bundle was not preserved: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeleteEmptySessionTreeDoesNotReportLockOpenFailureAsBusy(t *testing.T) {
+	m, store, _ := newSubagentTestManager(t)
+	id := newTestSessionID(t)
+	if err := os.WriteFile(store.SessionPath(id), []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := m.DeleteEmptySessionTree(id, nil)
+	if err == nil || errors.Is(err, session.ErrSessionNotEmpty) || errors.Is(err, session.ErrSessionTurnBusy) {
+		t.Fatalf("conditional delete lock-open failure = %v, want a server error", err)
+	}
+}
+
+func TestBeginTurnRefusesABundleRemovedWhileWaitingForItsLock(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.Remove(filepath.Join(store.SessionPath(parent.ID), "session.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, finish, err := m.BeginTurn(context.Background(), parent.ID, nil)
+	if finish != nil {
+		finish()
+	}
+	if !errors.Is(err, session.ErrSessionGone) {
+		t.Fatalf("BeginTurn = %v, want ErrSessionGone", err)
+	}
+	if m.SessionTurnActiveInProcess(parent.ID) {
+		t.Fatal("the refused turn remained active")
+	}
+}
+
+func TestComposerLockRefusesABundleRemovedBeforeAdmission(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	if err := os.Remove(filepath.Join(store.SessionPath(parent.ID), "session.json")); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := m.AcquireComposerTurnLock(parent.ID, parent)
+	if unlock != nil {
+		unlock()
+	}
+	if !errors.Is(err, session.ErrSessionGone) {
+		t.Fatalf("AcquireComposerTurnLock = %v, want ErrSessionGone", err)
+	}
+}
+
 // While a tree is being deleted, a prompt against any of its nodes is refused
 // instead of recreating the bundle.
 func TestPromptDuringDeleteIsRefused(t *testing.T) {
@@ -760,7 +1088,9 @@ func TestABundleInTheSessionsRootIsNeverReadAsDelegated(t *testing.T) {
 	if snap.Meta.IsSubagentRun() {
 		t.Fatalf("a session in the sessions root reads as a delegated run: %+v", snap.Meta)
 	}
-	rows, err := store.ListSnapshotsWith(session.ListOptions{})
+	// The bundle holds no message yet; the listing for people leaves such a
+	// conversation out, which is not what this test is about.
+	rows, err := store.ListSnapshotsWith(session.ListOptions{IncludeEmpty: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 )
@@ -60,9 +59,7 @@ func (s *Server) RunBackgroundWake(ctx context.Context, wake agent.Wake) (bool, 
 	}
 	sessionID := strings.TrimSpace(wake.SessionID)
 	if s.mgr.SessionByID(sessionID) == nil {
-		if _, err := s.mgr.HandleSessionLoad(ctx, acp.SessionLoadParams{
-			SessionID: sessionID,
-		}); err != nil {
+		if _, err := s.mgr.LoadPersistedSession(ctx, sessionID, s.sessionDefaultCWD()); err != nil {
 			return true, err
 		}
 	}

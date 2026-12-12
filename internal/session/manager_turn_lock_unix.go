@@ -3,6 +3,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,22 +20,40 @@ type turnLockMeta struct {
 }
 
 func (m *Manager) acquirePromptTurnLock(sessionID string, st *State) (unlock func(), err error) {
+	return m.acquirePromptTurnLockWithAdmissionWait(context.Background(), sessionID, st, turnAdmissionMaxWait)
+}
+
+func (m *Manager) acquirePromptTurnLockWithAdmissionWait(ctx context.Context, sessionID string, st *State, maxWait time.Duration) (unlock func(), err error) {
 	dir := strings.TrimSpace(st.GetPersistedSessionDir())
 	if dir == "" {
 		return m.acquireStubTurnLock(sessionID)
 	}
+	complete, releaseAlias, err := m.beginTurnAdmission(ctx, dir, maxWait)
+	if err != nil {
+		return nil, err
+	}
 	for attempt := 0; attempt < 4; attempt++ {
 		u, err := acquireTurnLockFlock(dir)
 		if err == nil {
-			return u, nil
+			complete()
+			return func() {
+				u()
+				releaseAlias()
+			}, nil
 		}
 		if !errors.Is(err, ErrSessionTurnBusy) {
+			complete()
+			releaseAlias()
 			return nil, err
 		}
 		if !tryBreakStaleTurnLock(dir) {
+			complete()
+			releaseAlias()
 			return nil, ErrSessionTurnBusy
 		}
 	}
+	complete()
+	releaseAlias()
 	return nil, ErrSessionTurnBusy
 }
 

@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -151,4 +152,51 @@ func assertArmedOverrides(t *testing.T, got, want []acp.TurnOverride) {
 			t.Fatalf("overrides[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}
+}
+
+func TestPermissionLaunchFlagKeepsSessionOnlyScope(t *testing.T) {
+	mode := "bypass"
+	t.Run("existing remote session", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPatch {
+				http.NotFound(w, r)
+				return
+			}
+			var body map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body["permissionMode"] != mode || body["sessionOnly"] != true {
+				t.Errorf("PATCH body = %+v, want session-only bypass", body)
+			}
+			_, _ = w.Write([]byte(`{"settings":{"sessionId":"sess_x","version":1,"permissionMode":"bypass"}}`))
+		}))
+		defer srv.Close()
+		h, err := NewHandler(Options{BaseURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.SetServer(&collectSender{})
+		if _, err := h.ApplySessionSettings(context.Background(), "sess_x", session.SettingsChange{PermissionMode: &mode, SessionOnly: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("deferred remote session", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+		}))
+		defer srv.Close()
+		h, err := NewHandler(Options{BaseURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.SetServer(&collectSender{})
+		if _, err := h.ApplySessionSettings(context.Background(), "sess_x", session.SettingsChange{PermissionMode: &mode, SessionOnly: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.takePendingSettings(h.session("sess_x")); got != "/permissions bypass --session" {
+			t.Fatalf("first prompt settings = %q, want session-only scope", got)
+		}
+	})
 }

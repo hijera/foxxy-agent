@@ -102,6 +102,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	}
 	if ch.PermissionMode != nil {
 		body["permissionMode"] = *ch.PermissionMode
+		body["sessionOnly"] = ch.SessionOnly
 	}
 	if ch.Turns > 0 {
 		body["turns"] = ch.Turns

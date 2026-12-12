@@ -41,6 +41,10 @@ var ErrSessionGone = errors.New("session is no longer live")
 // appearing across the maximum number of rescans; nothing was removed.
 var ErrTreeUnstable = errors.New("session tree kept growing while it was being marked; nothing was deleted")
 
+// ErrSessionNotEmpty reports a conditional delete whose session gained content,
+// a child, or an active turn. The session is left untouched.
+var ErrSessionNotEmpty = errors.New("session is no longer empty; nothing was deleted")
+
 // maxTreeRescans bounds DeleteSessionTree's mark-and-rescan loop. Every round
 // marks the nodes found so far and a child under a marked parent is refused,
 // so each round can only add a deeper generation; the bound is far above any
@@ -913,6 +917,16 @@ func (m *Manager) addLegacyChildren(children map[string][]SessionTreeNode, index
 //
 // pool may be nil when no task pool exists (tests without a pool).
 func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
+	return m.deleteSessionTree(rootID, pool, false)
+}
+
+// DeleteEmptySessionTree removes rootID only while it has no messages,
+// children or active turn. Admission stays closed during the check and removal.
+func (m *Manager) DeleteEmptySessionTree(rootID string, pool *bgtask.Pool) error {
+	return m.deleteSessionTree(rootID, pool, true)
+}
+
+func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty bool) error {
 	nodes, err := m.SessionTree(rootID)
 	if err != nil {
 		return err
@@ -967,6 +981,90 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 	if !stable {
 		return fmt.Errorf("%w: %s", ErrTreeUnstable, rootID)
 	}
+	var emptyUnlock func()
+	if onlyEmpty {
+		if len(nodes) != 1 || m.SessionTurnActiveInProcess(rootID) {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		st := m.getSession(rootID)
+		if st != nil && len(st.GetMessages()) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		dir := m.store.SessionPath(rootID)
+		if _, statErr := os.Lstat(dir); statErr != nil {
+			if !os.IsNotExist(statErr) {
+				return fmt.Errorf("stat empty session %s: %w", rootID, statErr)
+			}
+			if pool != nil {
+				root := nodes[0]
+				if root.SubagentRun && root.ParentSessionID != "" && root.SubagentTaskID != "" {
+					if _, err := pool.Stop(root.ParentSessionID, root.SubagentTaskID); err != nil && !errors.Is(err, bgtask.ErrNotFound) {
+						m.log.Warn("stop subagent task before delete", "session", root.ID, "task", root.SubagentTaskID, "error", err)
+					}
+				}
+				pool.StopAgentSession(rootID)
+				pool.StopSession(rootID)
+			}
+			m.ForgetLiveSession(rootID)
+			m.store.ForgetPersistedMessages(dir)
+			m.store.ForgetChildDir(rootID)
+			return nil
+		}
+		if st == nil {
+			st = &State{ID: rootID, SessionDir: dir}
+		}
+		linked, linkErr := sessionBundleIsLink(dir)
+		if linkErr != nil {
+			return fmt.Errorf("stat empty session %s: %w", rootID, linkErr)
+		}
+		if linked {
+			// Hold the same canonical-path admission as a turn through unlink,
+			// without creating or writing a lock in the linked target.
+			complete, releaseAlias, admissionErr := m.beginTurnAdmission(context.Background(), dir, turnAdmissionMaxWait)
+			if admissionErr != nil {
+				if errors.Is(admissionErr, ErrSessionTurnBusy) {
+					return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, admissionErr)
+				}
+				return fmt.Errorf("lock linked session %s: %w", rootID, admissionErr)
+			}
+			emptyUnlock = func() {
+				complete()
+				releaseAlias()
+			}
+			if hook := m.testHooks.beforeLinkedDeleteProbe; hook != nil {
+				hook(rootID)
+			}
+			if TurnLockHeld(dir) {
+				emptyUnlock()
+				emptyUnlock = nil
+				return fmt.Errorf("%w: %s: linked target has an active turn", ErrSessionNotEmpty, rootID)
+			}
+		} else {
+			unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
+			if lockErr != nil {
+				if errors.Is(lockErr, ErrSessionTurnBusy) {
+					return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, lockErr)
+				}
+				return fmt.Errorf("lock empty session %s: %w", rootID, lockErr)
+			}
+			emptyUnlock = unlock
+		}
+		defer func() {
+			if emptyUnlock != nil {
+				emptyUnlock()
+			}
+		}()
+		if len(st.GetMessages()) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		history, readErr := readMessagesFileAt(m.store.SessionPath(rootID))
+		if readErr == nil && len(history.Messages) > 0 {
+			return fmt.Errorf("%w: %s", ErrSessionNotEmpty, rootID)
+		}
+		if readErr != nil && !os.IsNotExist(readErr) {
+			return readErr
+		}
+	}
 	if err := m.cancelAndAwaitTurns(nodes); err != nil {
 		return err
 	}
@@ -979,6 +1077,7 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 			}
 		}
 		for _, n := range nodes {
+			pool.StopAgentSession(n.ID)
 			pool.StopSession(n.ID)
 		}
 	}
@@ -987,8 +1086,15 @@ func (m *Manager) DeleteSessionTree(rootID string, pool *bgtask.Pool) error {
 		m.ForgetLiveSession(n.ID)
 		// A node that was not live any more may still have its history
 		// remembered by the store from an earlier save.
-		m.store.ForgetPersistedMessages(m.store.SessionPath(n.ID))
-		if err := os.RemoveAll(m.store.SessionPath(n.ID)); err != nil && !os.IsNotExist(err) {
+		dir := m.store.SessionPath(n.ID)
+		m.store.ForgetPersistedMessages(dir)
+		if emptyUnlock != nil {
+			unlock := emptyUnlock
+			emptyUnlock = nil
+			if err := removeSessionBundleWithTurnLock(dir, unlock); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove session %s: %w", n.ID, err)
+			}
+		} else if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove session %s: %w", n.ID, err)
 		}
 		// The bundle is gone; the index must not answer for it again, or an

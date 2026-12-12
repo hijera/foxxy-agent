@@ -445,7 +445,7 @@ no effect on `stdio` servers, which do not open a TLS connection at all.
 
 Because the flag decides *how* the endpoint is contacted, it is part of the approved
 declaration: turning it on changes the fingerprint of a project-local entry, which
-withdraws its workspace approval and asks again (see the trust gate below).
+withdraws its workspace approval and asks again (see the trust gate above).
 
 ## Tool Namespacing
 
@@ -610,26 +610,54 @@ and the next prompt waits for the bounded connection attempt before receiving
 its tool list. Passive reads, including slash completion, MCP Settings lists,
 and paged transcript reads, never start a deferred server.
 
-1. On `session/new`, the agent starts
-   connecting every enabled server from the merged `~/.foxxycode/mcp.json` +
-   `./.foxxycode/mcp.json` list, then any ACP client-supplied servers. Configured servers
-   connect **in the background and in parallel**, so creating or loading a session never waits
-   on them — over HTTP that call sits on a request an editor panel is blocked on, and a cold
-   `npx` server that downloads its package on first run used to hold it for minutes. Each
-   handshake (transport setup + `initialize` + `tools/list`) is bounded at **20 s**. A server that times out during initialization is tried once more at the next prompt; other failures are not retried automatically.
-   The console starts a restored session's configured servers in the background immediately. The web UI also warms a selected session on explicit activation. Other passive surfaces leave them cold until the first
-   turn: reading stored history starts no configured MCP process, ACP
-   client-supplied servers are still dialed concurrently, and `session/new` and
-   `session/load` wait for those connection attempts. The first turn starts the
-   configured servers through the same trust gate.
-2. A prompt turn — the only thing that needs the tools — waits for that connect to settle
-   before it builds its tool set. While it waits, HTTP clients get `event: mcp_phase`
-   (`connecting`, then `ready`) so the panel can say what is holding the turn up; a session
-   whose servers are already connected sends nothing and starts immediately.
-3. The agent calls `tools/list` on each server and registers the tools
-4. Edits of the home `mcp.json`, including edits made with file tools, are watched and reconciled one server at a time. A changed declaration is re-evaluated through the trust gate; unrelated connections and ACP client-supplied servers stay connected. API and Settings mutations trigger the same reconciliation.
-5. `mcp.project_trust` still lives in `config.yaml`. A policy change reconciles live sessions through the same gate. A turn in flight keeps its admitted tool set: removed or newly denied servers close when the turn releases its lock, and new connections start before the next turn. No pending dial may publish an obsolete declaration or connection generation.
-6. Switching the session workspace (`POST /foxxycode/sessions/{id}/workspace` —
+1. On `session/new`, the session takes every enabled server from the merged
+   `~/.foxxycode/mcp.json` + `./.foxxycode/mcp.json` list that the workspace
+   trust gate admits, then connects any ACP client-supplied servers. A configured
+   server another session runs already is shared, not started again
+   ([Shared servers](#shared-servers)). The servers are
+   dialed **concurrently**, each under its own 20-second bound - the servers
+   an ACP client sends too, which get no second try since only that client
+   can declare them again (a new session does): the call costs
+   the slowest server rather than the sum of them, and a server that starts
+   and never answers `initialize` - a stdio command as much as a remote URL
+   that accepts the connection and stays silent - fails alone, with a
+   warning, while the others connect beside it. A session restored from
+   disk - reopened by an editor with `session/load`, or read by the web UI or
+   a chat - connects its configured servers before its first turn instead,
+   through the same gate: reading a stored conversation starts no process,
+   where it used to start a set per session that stayed for the life of the
+   server. Its ACP client-supplied servers still connect on load. The
+   interactive console goes one step further and connects the servers of the
+   session it opens, new or resumed, **after its first frame**
+   ([Console](../surfaces/console.md)): `foxxycode` draws at once, the footer
+   counts the servers while they come up, and a prompt sent before they have
+   answered waits for its tool list on the status line (`Connecting MCP
+   servers`). `foxxycode serve` does the same for the sessions it creates - the
+   first message of a web chat, a messenger chat - and only for those: the
+   session exists at once, and its first turn says it was taken (a
+   `turn_progress` in the `preparing` phase) before it waits for the servers,
+   so a cold server no longer holds the first message of a chat without a
+   byte on the wire. A stored session it loads still starts its servers only
+   for its first turn
+2. The agent calls `tools/list` on each server and registers the tools
+3. An edit of `~/.foxxycode/mcp.json` while sessions run - in an editor, in Settings, by the
+   agent with its file tools - reaches them as [Edits made outside
+   FoxxyCode](#edits-made-outside-foxxycode) says: each server whose declaration or switch moved
+   is reconciled on its own, an idle session at once, a session in the middle of a turn
+   when its next turn starts. ACP client-supplied servers are not touched
+4. A changed `mcp.project_trust` (a settings save, `config_commit`, the policy picker of
+   the MCP tab) reconnects the configured
+   servers for every active session; ACP client-supplied per-session servers
+   stay connected. The reconnect is a **fresh trust evaluation**, not a replay of
+   what the session started with: an unapproved project declaration stays cold,
+   and one whose approval was withdrawn in the meantime does not come back. A
+   session with a **turn in flight** is not swapped mid-turn - that turn already
+   handed the model a tool list, so the reload is parked and applied the moment
+   the turn releases its lock. All sessions share one deadline per save, and a
+   dial it cuts short is discarded rather than installed: a server hanging in
+   the session reconnected first must not strip the others of their tools. Those
+   sessions keep the servers they have and retry on their next turn
+5. Switching the session workspace (`POST /foxxycode/sessions/{id}/workspace` —
    folder pick, worktree jump, or an in-place branch checkout) re-dials the
    configured servers for the new cwd through the same pending + turn-lock path:
    the new workspace's `.foxxycode/mcp.json` is merged and freshly gated (a project
@@ -640,8 +668,8 @@ and paged transcript reads, never start a deferred server.
    continues rather than failing the switch
 7. During the ReAct loop, when LLM calls an MCP tool, the agent forwards the call
    (unless the tool or its server has been disabled since)
-8. Results are returned to the LLM as tool observations
-9. When a session closes it gives its servers back: a project server, and an ACP
+7. Results are returned to the LLM as tool observations
+8. When a session closes it gives its servers back: a project server, and an ACP
    client-supplied one, stops `mcp.idle_timeout_seconds` after the last session that
    held it let it go, and a global server stays up with the process
 

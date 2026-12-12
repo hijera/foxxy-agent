@@ -97,6 +97,247 @@ func TestInitializeWithPersistenceAdvertisesLoad(t *testing.T) {
 	}
 }
 
+func TestSessionNewFailsWhenInitialSaveFails(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	id := "sess_initial_save_failure"
+	if err := os.MkdirAll(filepath.Join(store.SessionPath(id), "session.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	m.SetPreferredSessionID(id)
+
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err == nil {
+		t.Fatal("session/new succeeded despite the initial save failure")
+	}
+	if got := m.SessionByID(id); got != nil {
+		t.Fatal("a session whose initial save failed remained usable")
+	}
+}
+
+func TestSessionNewRollsBackLayoutWhenInitialSaveFails(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	id := "sess_initial_save_after_layout"
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	m.SetInitialSaveHookForTest(func(sessionID string) {
+		path := filepath.Join(store.SessionPath(sessionID), "messages.json")
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	m.SetPreferredSessionID(id)
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err == nil {
+		t.Fatal("session/new succeeded despite the initial save failure")
+	}
+	if _, err := os.Stat(store.SessionPath(id)); !os.IsNotExist(err) {
+		t.Fatalf("the failed session's layout remains at %s", store.SessionPath(id))
+	}
+
+	m.SetInitialSaveHookForTest(nil)
+	m.SetPreferredSessionID(id)
+	m.SetNextSessionOrigin(string(session.OriginPrint))
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatalf("retry after rollback: %v", err)
+	}
+	meta, err := store.ReadMeta(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Origin != string(session.OriginPrint) {
+		t.Fatalf("retry origin = %q, want %q", meta.Origin, session.OriginPrint)
+	}
+}
+
+func TestSessionNewRollbackKeepsSecondCreatorOut(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	id := "sess_failed_creation_rollback"
+	a := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	b := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	a.SetInitialSaveHookForTest(func(sessionID string) {
+		close(entered)
+		<-release
+		path := filepath.Join(storeA.SessionPath(sessionID), "messages.json")
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	a.SetPreferredSessionID(id)
+	aDone := make(chan error, 1)
+	go func() {
+		_, err := a.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		aDone <- err
+	}()
+	<-entered
+	b.SetPreferredSessionID(id)
+	bDone := make(chan error, 1)
+	go func() {
+		_, err := b.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		bDone <- err
+	}()
+	close(release)
+	if err := <-aDone; err == nil {
+		t.Fatal("first creator succeeded despite the forced save failure")
+	}
+	if err := <-bDone; err != nil {
+		t.Fatalf("second creator: %v", err)
+	}
+	if _, err := storeB.ReadMeta(id); err != nil {
+		t.Fatalf("rollback removed the second creator's completed bundle: %v", err)
+	}
+}
+
+func TestSessionNewSerializesCrossManagerCreation(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	id := "sess_cross_manager_creation"
+	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	winnerEntered := make(chan struct{})
+	releaseWinner := make(chan struct{})
+	winner.SetInitialSaveHookForTest(func(string) {
+		close(winnerEntered)
+		<-releaseWinner
+	})
+	winner.SetPreferredSessionID(id)
+	winnerDone := make(chan error, 1)
+	go func() {
+		_, err := winner.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		winnerDone <- err
+	}()
+	<-winnerEntered
+
+	loser.SetPreferredSessionID(id)
+	loserAtAdmission := make(chan struct{})
+	loser.SetSessionCreationLockHookForTest(func(string) { close(loserAtAdmission) })
+	loserDone := make(chan error, 1)
+	go func() {
+		_, err := loser.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		loserDone <- err
+	}()
+	<-loserAtAdmission
+	select {
+	case err := <-loserDone:
+		t.Fatalf("the second creator finished while the first initial save was pending: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseWinner)
+	if err := <-winnerDone; err != nil {
+		t.Fatalf("first creator: %v", err)
+	}
+	if err := <-loserDone; err != nil {
+		t.Fatalf("second creator after the first saved: %v", err)
+	}
+	if _, err := storeA.ReadMeta(id); err != nil {
+		t.Fatalf("the successful creator's bundle was not preserved: %v", err)
+	}
+}
+
+func TestSessionNewAcceptsAnIDAtTheComponentLimit(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	id := strings.Repeat("a", 251)
+	m.SetPreferredSessionID(id)
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatalf("valid 251-byte session id cannot be created: %v", err)
+	}
+}
+
+func TestSessionNewCreationLockHonorsCancellation(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	id := "sess_creation_lock_cancel"
+	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	winner.SetInitialSaveHookForTest(func(string) {
+		close(entered)
+		<-release
+	})
+	winner.SetPreferredSessionID(id)
+	winnerDone := make(chan error, 1)
+	go func() {
+		_, err := winner.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		winnerDone <- err
+	}()
+	<-entered
+	loser.SetPreferredSessionID(id)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := loser.HandleSessionNew(ctx, acp.SessionNewParams{CWD: root}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting creator error = %v, want context deadline", err)
+	}
+	close(release)
+	if err := <-winnerDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionNewRejectsAnAlreadyCancelledCreationContext(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: root}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("creation error = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(store.Root); !os.IsNotExist(err) {
+		t.Fatalf("cancelled creation left a store at %s", store.Root)
+	}
+}
+
+func TestDeferredFirstPromptsBothPersist(t *testing.T) {
+	root := t.TempDir()
+	newDeferredManager := func() *session.Manager {
+		m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+		m.SetDeferNewSessionBundle(true)
+		return m
+	}
+	a := newDeferredManager()
+	b := newDeferredManager()
+	id := "sess_deferred_twin"
+	a.SetPreferredSessionID(id)
+	if _, err := a.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	b.SetPreferredSessionID(id)
+	if _, err := b.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for _, m := range []*session.Manager{a, b} {
+		go func(m *session.Manager) {
+			_, err := m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+				SessionID: id,
+				Prompt:    []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "first"}},
+			})
+			errs <- err
+		}(m)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("deferred first prompt: %v", err)
+		}
+	}
+}
+
 func TestManagerSessionNewUsesDefaultCWWhenClientEmpty(t *testing.T) {
 	defaultDir := t.TempDir()
 	want, err := filepath.Abs(defaultDir)
@@ -123,6 +364,65 @@ func TestManagerSessionNewUsesDefaultCWWhenClientEmpty(t *testing.T) {
 	}
 	if gotCWD != want {
 		t.Fatalf("session cwd %q, want %q", gotCWD, want)
+	}
+}
+
+func TestReloadConfigForSessionRefreshesSkillsAndManagerConfig(t *testing.T) {
+	dir := t.TempDir()
+	// config.Load resolves Paths.Home from $FOXXYCODE_HOME (or ~/.foxxycode) even for
+	// an explicit config path, and the manager dials <home>/mcp.json at
+	// creation and again at reload: an empty home of the test's own keeps the
+	// operator's servers out of it (issue #458).
+	t.Setenv("FOXXYCODE_HOME", t.TempDir())
+	configPath := filepath.Join(dir, "config.yaml")
+	initialSkills := filepath.Join(dir, "initial-skills")
+	if err := os.MkdirAll(initialSkills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("agent:\n  max_turns: 8\nskills:\n  dirs:\n    - "+initialSkills+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &captureSender{}
+	mgr := session.NewManager(cfg, sender, noopRunner, slog.Default(), dir, nil)
+	created, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(created.SessionID)
+
+	nextSkills := filepath.Join(dir, "next-skills")
+	skillDir := filepath.Join(nextSkills, "hot-skill")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: hot-skill\ndescription: Loaded after config reload.\n---\n\n# Hot\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("agent:\n  max_turns: 22\nskills:\n  dirs:\n    - "+nextSkills+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warnings, err := mgr.ReloadConfigForSession(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings: %v", warnings)
+	}
+	if mgr.Cfg().Agent.MaxTurns != 22 {
+		t.Fatalf("manager config was not replaced: %d", mgr.Cfg().Agent.MaxTurns)
+	}
+	found := false
+	for _, skill := range st.GetSkills() {
+		if skill.Name == "hot-skill" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("reloaded skill missing: %+v", st.GetSkills())
 	}
 }
 
@@ -1426,6 +1726,8 @@ func TestParseSettingsCommands(t *testing.T) {
 		{name: "mode once", text: "/plan --once how does it work", turns: []session.SettingsChange{{Mode: str("plan"), Turns: 1}}, rest: "how does it work", wantNames: 1},
 		{name: "effort alias", text: "/effort low", session: session.SettingsChange{Reasoning: str("low")}, wantNames: 1},
 		{name: "permissions spelling", text: "/permissions accept-edits", session: session.SettingsChange{PermissionMode: str("accept_edits")}, wantNames: 1},
+		{name: "permission launch scope", text: "/permissions bypass --session", session: session.SettingsChange{PermissionMode: str("bypass"), SessionOnly: true}, wantNames: 1},
+		{name: "later permission scope wins", text: "/permissions bypass --session\n/permissions ask", session: session.SettingsChange{PermissionMode: str("ask")}, wantNames: 2},
 		{name: "rest is another command", text: "/model x --once /compact", turns: []session.SettingsChange{{Model: str("x"), Turns: 1}}, rest: "/compact", wantNames: 1},
 		{name: "mid-line is prose", text: "hello /model x", rest: "hello /model x"},
 		{name: "not a settings command", text: "/compact keep the api", rest: "/compact keep the api"},
@@ -1443,7 +1745,7 @@ func TestParseSettingsCommands(t *testing.T) {
 	}
 	eq := func(a, b session.SettingsChange) bool {
 		return eqPtr(a.Model, b.Model) && eqPtr(a.Reasoning, b.Reasoning) && eqPtr(a.Mode, b.Mode) &&
-			eqPtr(a.PermissionMode, b.PermissionMode) && a.Turns == b.Turns
+			eqPtr(a.PermissionMode, b.PermissionMode) && a.Turns == b.Turns && a.SessionOnly == b.SessionOnly
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1475,6 +1777,14 @@ func TestParseSettingsCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFormatSettingsCommandsDoesNotCombineTurnAndSessionScopes(t *testing.T) {
+	mode := "bypass"
+	got := session.FormatSettingsCommands([]session.SettingsChange{{PermissionMode: &mode, Turns: 2, SessionOnly: true}})
+	if got != "/permissions bypass --count=2" {
+		t.Fatalf("formatted turn permission = %q", got)
 	}
 }
 
@@ -1854,7 +2164,10 @@ func TestSessionKeepsItsProcessSettingsWhenLetGo(t *testing.T) {
 	}
 }
 
-func TestPermissionModeOverrideDoesNotOutliveTheProcess(t *testing.T) {
+// A session's permission mode is part of its metadata (#512): a session
+// switched to bypass for an unattended run is still in bypass after a
+// restart, and what was armed for the next turns only is not.
+func TestPermissionModeOverrideOutlivesTheProcess(t *testing.T) {
 	cfg := settingsTestConfig()
 	root := t.TempDir()
 	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
@@ -1870,16 +2183,20 @@ func TestPermissionModeOverrideDoesNotOutliveTheProcess(t *testing.T) {
 	if _, err := m.ApplySessionSettings(context.Background(), res.SessionID, session.SettingsChange{PermissionMode: &bypass}); err != nil {
 		t.Fatal(err)
 	}
+	mini := "p2/gpt-4o-mini"
+	if _, err := m.ApplySessionSettings(context.Background(), res.SessionID, session.SettingsChange{Model: &mini, Turns: 2}); err != nil {
+		t.Fatal(err)
+	}
 	st := m.SessionByID(res.SessionID)
 	if err := store.Save(st); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(store.SessionPath(res.SessionID), "session.json"))
+	meta, err := store.ReadMeta(res.SessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "permissionMode") {
-		t.Fatalf("session.json keeps the override: %s", raw)
+	if meta.SessionPermissionMode != "bypass" {
+		t.Fatalf("session.json permission mode = %q, want bypass", meta.SessionPermissionMode)
 	}
 	fresh := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
 	if _, err := fresh.HandleSessionLoad(context.Background(), acp.SessionLoadParams{SessionID: res.SessionID}); err != nil {
@@ -1889,8 +2206,226 @@ func TestPermissionModeOverrideDoesNotOutliveTheProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.PermissionMode != "ask" {
-		t.Fatalf("permission mode after a restart = %q, want the configured ask", snap.PermissionMode)
+	if snap.PermissionMode != "bypass" {
+		t.Fatalf("permission mode after a restart = %q, want the session's bypass", snap.PermissionMode)
+	}
+	if len(snap.Overrides) != 0 {
+		t.Fatalf("turn overrides after a restart = %+v, want none: they live in the process only", snap.Overrides)
+	}
+}
+
+// A new session starts in the permission mode the operator chose last, on
+// any surface, and keeps it in its own metadata: switching a session is a new
+// choice for the sessions created after it, and leaves the other sessions as
+// they are (#512). A change for the next turns only is not a choice.
+func TestNewSessionsStartInTheModeChosenLast(t *testing.T) {
+	cfg := settingsTestConfig()
+	root := t.TempDir()
+	cfg.Paths.Home = filepath.Join(root, "home")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	if err := os.MkdirAll(store.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+	newSession := func() string {
+		t.Helper()
+		res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.SessionID
+	}
+	modeOf := func(id string) (string, string) {
+		t.Helper()
+		snap, err := m.SessionSettings(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.PermissionMode, snap.ConfiguredPermissionMode
+	}
+
+	first := newSession()
+	if mode, def := modeOf(first); mode != "ask" || def != "ask" {
+		t.Fatalf("nothing chosen yet: mode %q, default %q, want ask and ask", mode, def)
+	}
+	bypass, ask := "bypass", "ask"
+	if _, err := m.ApplySessionSettings(context.Background(), first, session.SettingsChange{PermissionMode: &bypass}); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.ReadDefaultPermissionMode(cfg.Paths.Home); got != "bypass" {
+		t.Fatalf("the default after a switch = %q, want bypass", got)
+	}
+	second := newSession()
+	if mode, def := modeOf(second); mode != "bypass" || def != "bypass" {
+		t.Fatalf("a session created after the switch: mode %q, default %q, want bypass and bypass", mode, def)
+	}
+
+	// The next switch is a new default, and the session created before it
+	// keeps the mode it has.
+	if _, err := m.ApplySessionSettings(context.Background(), first, session.SettingsChange{PermissionMode: &ask}); err != nil {
+		t.Fatal(err)
+	}
+	if mode, _ := modeOf(second); mode != "bypass" {
+		t.Fatalf("a switch in another session moved this one to %q", mode)
+	}
+	if got := config.ReadDefaultPermissionMode(cfg.Paths.Home); got != "ask" {
+		t.Fatalf("the default after the second switch = %q, want ask", got)
+	}
+
+	// A mode armed for the next turn only is not a choice.
+	if _, err := m.ApplySessionSettings(context.Background(), second, session.SettingsChange{PermissionMode: &bypass, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if got := config.ReadDefaultPermissionMode(cfg.Paths.Home); got != "ask" {
+		t.Fatalf("a turn override changed the default to %q", got)
+	}
+}
+
+// A messenger user who is not the bot's admin switches the mode of the chat's
+// own session, as before, and nothing else: the mode new sessions start in is
+// the operator's last choice, not that user's.
+func TestARestrictedTurnSwitchesOnlyItsSession(t *testing.T) {
+	cfg := settingsTestConfig()
+	root := t.TempDir()
+	cfg.Paths.Home = filepath.Join(root, "home")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	if err := os.MkdirAll(store.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted := &session.PromptRunOpts{Restriction: &session.TurnRestriction{AskAlways: true}}
+	if _, err := m.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "/agent /permissions bypass"}},
+	}, noopSender{}, restricted); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := m.SessionSettings(res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.PermissionMode != "bypass" {
+		t.Fatalf("the chat's session mode = %q, want bypass", snap.PermissionMode)
+	}
+	if got := config.ReadDefaultPermissionMode(cfg.Paths.Home); got != "" {
+		t.Fatalf("a restricted turn moved the default to %q", got)
+	}
+	if got := m.DefaultPermissionMode(); got != "ask" {
+		t.Fatalf("new sessions start in %q, want ask", got)
+	}
+}
+
+// A session saved before sessions kept their mode (no sessionPermissionMode)
+// takes the default when it is opened again, and keeps it from then on.
+func TestASessionWithoutAStoredModeTakesTheDefault(t *testing.T) {
+	cfg := settingsTestConfig()
+	root := t.TempDir()
+	cfg.Paths.Home = filepath.Join(root, "home")
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	if err := os.MkdirAll(store.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(m.SessionByID(res.SessionID)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(store.SessionPath(res.SessionID), "session.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "sessionPermissionMode")
+	raw, _ = json.Marshal(doc)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteDefaultPermissionMode(cfg.Paths.Home, "accept_edits"); err != nil {
+		t.Fatal(err)
+	}
+	fresh := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+	if _, err := fresh.HandleSessionLoad(context.Background(), acp.SessionLoadParams{SessionID: res.SessionID}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := fresh.SessionSettings(res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.PermissionMode != "accept_edits" {
+		t.Fatalf("an old session opened again = %q, want the default accept_edits", snap.PermissionMode)
+	}
+}
+
+// What a session.json says about the permission mode is read only where it
+// means the session's own choice: the key older versions wrote under
+// "permissionMode" stays ignored, an unknown value falls back to the
+// configuration, and a subagent child's record is never read back.
+func TestPersistedPermissionModeIsReadOnlyWhereItIsTheSessionsChoice(t *testing.T) {
+	cfg := settingsTestConfig()
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	if err := os.MkdirAll(store.Root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+	cases := []struct {
+		name  string
+		patch map[string]any
+	}{
+		{"older key", map[string]any{"permissionMode": "bypass"}},
+		{"unknown value", map[string]any{"sessionPermissionMode": "yolo"}},
+		// A child's bundle: its mode is a record of what it ran under, and
+		// even a session key planted beside it is not read.
+		{"subagent child", map[string]any{"subagentRun": true, "parentSessionId": "sess_parent", "subagentName": "worker",
+			"permissionMode": "bypass", "sessionPermissionMode": "bypass"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Save(m.SessionByID(res.SessionID)); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(store.SessionPath(res.SessionID), "session.json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.patch {
+				doc[k] = v
+			}
+			raw, _ = json.Marshal(doc)
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fresh := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", store)
+			if _, err := fresh.HandleSessionLoad(context.Background(), acp.SessionLoadParams{SessionID: res.SessionID}); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := fresh.SessionSettings(res.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.PermissionMode != "ask" {
+				t.Fatalf("permission mode = %q, want the configured ask", snap.PermissionMode)
+			}
+		})
 	}
 }
 
@@ -1938,5 +2473,26 @@ func TestConfigReplacementsReachObserversInTheOrderTheyWereStored(t *testing.T) 
 	defer mu.Unlock()
 	if last != m.Cfg() {
 		t.Fatalf("the observer was left on %p while the manager holds %p", last, m.Cfg())
+	}
+}
+
+func TestSessionPermissionFlagDoesNotMoveTheNewSessionDefault(t *testing.T) {
+	cfg := settingsTestConfig()
+	cfg.Paths.Home = t.TempDir()
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), "", &session.FileStore{Root: t.TempDir()})
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.HandleSessionPromptWithSender(context.Background(), acp.SessionPromptParams{
+		SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "/permissions bypass --session"}},
+	}, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.SessionByID(res.SessionID).GetPermissionMode(); got != "bypass" {
+		t.Fatalf("session mode = %q, want bypass", got)
+	}
+	if got := m.DefaultPermissionMode(); got != "ask" {
+		t.Fatalf("new-session default = %q, want ask", got)
 	}
 }

@@ -186,6 +186,15 @@ test("escalates the waiting phrase at 15s and 60s", () => {
   ).toBeInTheDocument();
 });
 
+test("a stalled preparing phase escalates like waiting", () => {
+  render(
+    <TypingDotsMessage statusKind="preparing" startedAtMs={Date.now() - 61_000} />,
+  );
+  expect(
+    screen.getByText("Still no response from the server"),
+  ).toBeInTheDocument();
+});
+
 test("shows no counter while blocked on the user", () => {
   render(
     <TypingDotsMessage

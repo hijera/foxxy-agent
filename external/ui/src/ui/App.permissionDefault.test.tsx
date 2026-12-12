@@ -16,7 +16,7 @@ import { writeLastWorkspaceDir } from "./chat/workspaceCookies";
 /**
  * The start screen has no session, so no settings snapshot says which
  * permission mode the first turn will run under. GET /foxxycode/info names the one
- * the server is configured with (tools.permission_mode): the chip shows it, and
+ * a new session starts in (the mode chosen last on any surface): the chip shows it, and
  * a mode picked there rides in with the first message as `/permissions <mode>`
  * whenever it is not that mode - an explicit "Ask first" under a bypass
  * configuration included, and any pick while the server has not said.
@@ -27,6 +27,7 @@ const SESSION = "sess_existing";
 
 /** What GET /foxxycode/info names; null answers 404 (a server that says nothing). */
 let infoMode: string | null;
+let infoOmitsMode: boolean;
 /** The configured mode the stored session's snapshot names. */
 let sessionConfiguredMode: string;
 /** Whether the next POST /v1/responses fails before any answer. */
@@ -85,7 +86,7 @@ const fetchMock = vi.fn(
             object: "foxxycode.info",
             version: "1.2.3",
             hostname: "box",
-            permissionMode: infoMode,
+            ...(infoOmitsMode ? {} : { permissionMode: infoMode }),
           });
     }
     if (path === "/v1/responses") {
@@ -155,6 +156,7 @@ const fetchMock = vi.fn(
 beforeEach(() => {
   eventsController = null;
   infoMode = "bypass";
+  infoOmitsMode = false;
   sessionConfiguredMode = "bypass";
   failNextPost = false;
   holdInfo = null;
@@ -301,6 +303,38 @@ test("a configuration reload moves the start screen's chip, never a pick", async
   expect(await send("hello")).toBe("/permissions bypass\nhello");
 });
 
+test("a session switched elsewhere moves the start screen's chip, never a pick", async () => {
+  // A new session starts in the mode chosen last on any surface (#512): every
+  // settings snapshot names it, whichever session it is about.
+  await mountHome();
+  await waitFor(() => expect(permissionChip()).toHaveTextContent("Bypass"));
+  const snapshot = (v: number, configured: string) => ({
+    sessionId: "sess_elsewhere",
+    settings: {
+      sessionId: "sess_elsewhere",
+      version: v,
+      model: MODEL,
+      reasoning: "",
+      reasoningChoices: [],
+      mode: "agent",
+      permissionMode: configured,
+      configuredPermissionMode: configured,
+      overrides: [],
+    },
+    notice: "",
+    source: "api",
+  });
+  await pushEvent("session_settings", snapshot(500, "accept_edits"));
+  await waitFor(() =>
+    expect(permissionChip()).toHaveTextContent("Accept edits"),
+  );
+  // An older snapshot does not move it back.
+  await pushEvent("session_settings", snapshot(400, "ask"));
+  await settle();
+  expect(permissionChip()).toHaveTextContent("Accept edits");
+  expect(await send("hello")).toBe("hello");
+});
+
 test("a new chat after a session starts from the mode configured now", async () => {
   infoMode = "ask";
   sessionConfiguredMode = "ask";
@@ -427,4 +461,36 @@ test("a pick made while the first send applies its folder rides in with it", asy
   holdWorkspace = null;
   await waitFor(() => expect(posted.length).toBeGreaterThan(0));
   expect(posted[0]!.input).toBe("/permissions ask\nhello");
+});
+
+test("a reconnect resets the start-mode watermark after a server restart", async () => {
+  await mountHome();
+  await waitFor(() => expect(permissionChip()).toHaveTextContent("Bypass"));
+  await pushEvent("session_settings", {
+    object: "foxxycode.session_settings",
+    settings: {
+      sessionId: "sess_other",
+      version: 5000,
+      configuredPermissionMode: "bypass",
+      permissionMode: "bypass",
+      overrides: [],
+    },
+  });
+  infoMode = "accept_edits";
+  infoOmitsMode = true;
+  version = 1;
+  await pushEvent("ready", {});
+  await pushEvent("session_settings", {
+    object: "foxxycode.session_settings",
+    settings: {
+      sessionId: "sess_other",
+      version: 1,
+      configuredPermissionMode: "accept_edits",
+      permissionMode: "accept_edits",
+      overrides: [],
+    },
+  });
+  await waitFor(() =>
+    expect(permissionChip()).toHaveTextContent("Accept edits"),
+  );
 });

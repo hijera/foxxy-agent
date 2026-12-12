@@ -803,6 +803,28 @@ func (p *Pool) StopSession(sessionID string) {
 	}
 }
 
+// StopAgentSession terminates every task representing a child session, including
+// one still owned by its parent before the child bundle has been created.
+func (p *Pool) StopAgentSession(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	p.mu.RLock()
+	tasks := make([]*task, 0, len(p.tasks))
+	for _, t := range p.tasks {
+		tasks = append(tasks, t)
+	}
+	p.mu.RUnlock()
+	for _, t := range tasks {
+		snap := t.Snapshot(p.now())
+		if snap.Kind != KindAgent || snap.Agent == nil || snap.Agent.SessionID != sessionID || snap.Status.Finished() {
+			continue
+		}
+		_, _ = p.Stop(snap.SessionID, snap.ID)
+	}
+}
+
 // SetDraining opens or closes the pool to new work. Server shutdown closes it
 // before stopping tasks, so a turn that is still winding down cannot start work
 // nothing will clean up; constructing a server opens it again, because a
@@ -1060,6 +1082,7 @@ func cloneAgentInfo(in *AgentInfo) *AgentInfo {
 	out.Name = strings.TrimSpace(out.Name)
 	out.SessionID = strings.TrimSpace(out.SessionID)
 	out.Model = strings.TrimSpace(out.Model)
+	out.Reasoning = strings.TrimSpace(out.Reasoning)
 	return &out
 }
 
