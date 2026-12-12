@@ -38,6 +38,10 @@ var errSessionNotFound = errors.New("session not found")
 
 var errInvalidSessionHeader = errors.New("invalid X-FoxxyCode-Session-ID")
 
+// errInvalidOriginHeader refuses an X-FoxxyCode-Session-Origin the server does not
+// record: only a print run's mark is accepted from a client.
+var errInvalidOriginHeader = errors.New(`invalid ` + session.OriginHeader + `: the only accepted value is "print"`)
+
 // Server serves OpenAI-compatible HTTP endpoints.
 type Server struct {
 	workspaceMediaKey string
@@ -47,9 +51,13 @@ type Server struct {
 	// logLevel backs the process logger's slog.LevelVar so PUT /foxxycode/config can
 	// flip verbosity at runtime (debug.enable forces debug level). Nil when the server
 	// was constructed by a caller that did not hand one in (tests).
-	logLevel             *slog.LevelVar
-	defaultCWD           string
-	mux                  *http.ServeMux
+	logLevel   *slog.LevelVar
+	defaultCWD string
+	mux        *http.ServeMux
+	// revealFile asks the host desktop to show a verified artifact path
+	// (platform.RevealFile). Tests replace it: the real one starts the
+	// desktop's opener, which outlives the test and its temporary folder.
+	revealFile           func(path string) error
 	providerFactory      func(*config.Config) (llm.Provider, error)
 	agentProviderFactory func(llm.ProviderInput) (llm.Provider, error)
 	// extraAuthTokens are bearer tokens supplied out-of-band via --auth-token / FOXXYCODE_HTTP_TOKEN.
@@ -205,6 +213,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		logLevel:             lv,
 		defaultCWD:           defaultCWD,
 		mux:                  http.NewServeMux(),
+		revealFile:           platform.RevealFile,
 		providerFactory:      defaultProviderFromAgentModel,
 		agentProviderFactory: llm.NewProvider,
 		makeLLMFromYAML:      defaultMakeLLMFromYAML,
@@ -651,11 +660,15 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	st, sessionID, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
 		if errors.Is(err, errSessionNotFound) {
-			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+			writeErrorReply(w, session.ErrSessionGone)
 			return
 		}
 		if errors.Is(err, errInvalidSessionHeader) {
 			http.Error(w, `{"error":{"message":"invalid X-FoxxyCode-Session-ID"}}`, http.StatusBadRequest)
+			return
+		}
+		if errors.Is(err, errInvalidOriginHeader) {
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, errInvalidOriginHeader.Error()), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, `{"error":{"message":"session unavailable"}}`, http.StatusInternalServerError)
@@ -671,6 +684,21 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if httpModelIsFoxxyCodeProfile(model) {
+		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sessionID, st, composerTurnLockWait)
+		if lockErr != nil {
+			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
+				writeSessionBusy(w, sessionID, sessionBusyMessage)
+				return
+			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				writeErrorReply(w, lockErr)
+				return
+			}
+			s.log.Error("session turn lock", "error", lockErr)
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
+			return
+		}
+		defer unlock()
 		if err := applyProfileSettings(ctx, s.mgr, st, sessionID, model, req.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
@@ -706,20 +734,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		prompt := []acp.ContentBlock{{Type: "text", Text: last.Content}}
 		// Every profile turn publishes to a relay, whatever shape the caller asked its own
 		// answer to take: a script POSTing stream:false is exactly the turn someone wants to
-		// watch from a browser. The lock is taken first in both branches - beginComposerRelay
-		// evicts any relay already registered for the session, so an unlocked second POST
-		// could cut the watchers off the first turn.
-		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sessionID, st, composerTurnLockWait)
-		if lockErr != nil {
-			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
-				writeSessionBusy(w, sessionID, sessionBusyMessage)
-				return
-			}
-			s.log.Error("session turn lock", "error", lockErr)
-			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
-			return
-		}
-		defer unlock()
+		// watch from a browser. Admission is already locked before profile settings change.
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, req.Stream)
 		defer cancelProfile()
 		rel := s.beginComposerRelay(sessionID)
@@ -934,26 +949,36 @@ func profileTurnContext(ctx context.Context, st *session.State, stream bool) (co
 }
 
 func (s *Server) resolveSession(ctx context.Context, r *http.Request) (st *session.State, id string, createdNew bool, err error) {
+	// The origin a client asks a session it creates to carry (a remote
+	// `foxxycode -p` marks its run "print"); recorded only when this request
+	// creates the bundle, never on a session that exists already.
+	origin, ok := session.ParseRequestedOrigin(r.Header.Get(session.OriginHeader))
+	if !ok {
+		return nil, "", false, errInvalidOriginHeader
+	}
 	sid := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID"))
 	if sid != "" {
 		if err := session.ValidateFolderSessionID(sid); err != nil {
 			return nil, "", false, errInvalidSessionHeader
 		}
-		st2, err := s.mgr.EnsureHTTPSession(ctx, sid, s.sessionDefaultCWD())
+		st2, err := s.mgr.EnsureHTTPSessionAs(ctx, sid, s.sessionDefaultCWD(), origin)
 		if err != nil {
 			return nil, "", false, err
 		}
 		return st2, sid, false, nil
 	}
-	res, err := s.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: s.sessionDefaultCWD()})
+	// A fresh id through the same path, not session/new: the origin travels
+	// as an argument rather than through the manager's one-shot fields, which
+	// concurrent requests would share.
+	newID, err := session.NewSessionID()
 	if err != nil {
 		return nil, "", false, err
 	}
-	st = s.mgr.SessionByID(res.SessionID)
-	if st == nil {
-		return nil, "", false, fmt.Errorf("internal session")
+	st, err = s.mgr.EnsureHTTPSessionAs(ctx, newID, s.sessionDefaultCWD(), origin)
+	if err != nil {
+		return nil, "", false, err
 	}
-	return st, res.SessionID, true, nil
+	return st, newID, true, nil
 }
 
 func openAIMessagesToLLM(messages []openAIMessage) ([]llm.Message, error) {
@@ -1238,11 +1263,15 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	st, sid, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
 		if errors.Is(err, errSessionNotFound) {
-			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+			writeErrorReply(w, session.ErrSessionGone)
 			return
 		}
 		if errors.Is(err, errInvalidSessionHeader) {
 			http.Error(w, `{"error":{"message":"invalid X-FoxxyCode-Session-ID"}}`, http.StatusBadRequest)
+			return
+		}
+		if errors.Is(err, errInvalidOriginHeader) {
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, errInvalidOriginHeader.Error()), http.StatusBadRequest)
 			return
 		}
 		http.Error(w, `{"error":{"message":"session unavailable"}}`, http.StatusInternalServerError)
@@ -1256,7 +1285,74 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	var promptBlocks []acp.ContentBlock
+	hydratedCWD := ""
 	if httpModelIsFoxxyCodeProfile(model) {
+		if dir := strings.TrimSpace(st.GetPersistedSessionDir()); dir != "" {
+			if _, err := os.Stat(filepath.Join(dir, "session.json")); err != nil {
+				if os.IsNotExist(err) {
+					writeErrorReply(w, session.ErrSessionGone)
+				} else {
+					http.Error(w, `{"error":{"message":"session bundle unavailable"}}`, http.StatusInternalServerError)
+				}
+				return
+			}
+		}
+		// Filesystem hydration belongs outside turn admission: a slow attachment
+		// must not make every other composer send report session_busy.
+		cwdAbs, err := filepath.Abs(st.GetCWD())
+		if err != nil {
+			s.log.Error("responses prompt cwd", "error", err)
+			http.Error(w, `{"error":{"message":"session cwd unavailable"}}`, http.StatusInternalServerError)
+			return
+		}
+		hydratedCWD = cwdAbs
+		promptBlocks, err = session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
+		if err != nil {
+			code := http.StatusBadRequest
+			if !errors.Is(err, session.ErrPathTraversal) &&
+				!errors.Is(err, session.ErrFolderAttach) &&
+				!errors.Is(err, session.ErrNotRegularFile) &&
+				!errors.Is(err, session.ErrNotDecodableText) &&
+				!os.IsNotExist(err) &&
+				!strings.Contains(err.Error(), "file too large") &&
+				!strings.Contains(err.Error(), "UTF-8") &&
+				!strings.Contains(err.Error(), "invalid attachment") {
+				code = http.StatusInternalServerError
+			}
+			if code == http.StatusInternalServerError {
+				s.log.Error("responses prompt attachments", "error", err)
+			}
+			if body.Stream {
+				writeSSEHeaders(w)
+				_, _ = io.WriteString(w, fmt.Sprintf("data: {\"error\":{\"message\":%q}}\n\n", err.Error()))
+			} else {
+				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), code)
+			}
+			return
+		}
+	}
+
+	if httpModelIsFoxxyCodeProfile(model) {
+		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
+		if lockErr != nil {
+			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
+				writeSessionBusy(w, sid, sessionBusyMessage)
+				return
+			}
+			if errors.Is(lockErr, session.ErrSessionGone) {
+				writeErrorReply(w, lockErr)
+				return
+			}
+			s.log.Error("session turn lock", "error", lockErr)
+			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
+			return
+		}
+		defer unlock()
+		if !session.SameWorkspacePath(hydratedCWD, st.GetCWD()) {
+			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
+			return
+		}
 		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
@@ -1291,50 +1387,9 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
-		cwdAbs, err := filepath.Abs(st.GetCWD())
-		if err != nil {
-			s.log.Error("responses prompt cwd", "error", err)
-			http.Error(w, `{"error":{"message":"session cwd unavailable"}}`, http.StatusInternalServerError)
-			return
-		}
-		promptBlocks, err := session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
-		if err != nil {
-			code := http.StatusBadRequest
-			if !errors.Is(err, session.ErrPathTraversal) &&
-				!errors.Is(err, session.ErrFolderAttach) &&
-				!errors.Is(err, session.ErrNotDecodableText) &&
-				!os.IsNotExist(err) &&
-				!strings.Contains(err.Error(), "file too large") &&
-				!strings.Contains(err.Error(), "UTF-8") &&
-				!strings.Contains(err.Error(), "invalid attachment") {
-				code = http.StatusInternalServerError
-			}
-			if code == http.StatusInternalServerError {
-				s.log.Error("responses prompt attachments", "error", err)
-			}
-			if body.Stream {
-				writeSSEHeaders(w)
-				_, _ = io.WriteString(w, fmt.Sprintf("data: {\"error\":{\"message\":%q}}\n\n", err.Error()))
-			} else {
-				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), code)
-			}
-			return
-		}
-
 		// See the same block in handleChatCompletions: the relay is opened for every profile
-		// turn, and the turn lock is taken before it in both branches.
+		// turn after locked admission and any profile settings change.
 		var bridge *Sender
-		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
-		if lockErr != nil {
-			if errors.Is(lockErr, session.ErrSessionTurnBusy) {
-				writeSessionBusy(w, sid, sessionBusyMessage)
-				return
-			}
-			s.log.Error("session turn lock", "error", lockErr)
-			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, lockErr.Error()), http.StatusInternalServerError)
-			return
-		}
-		defer unlock()
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, body.Stream)
 		defer cancelProfile()
 		rel := s.beginComposerRelay(sid)

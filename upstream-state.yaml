@@ -1,10 +1,10 @@
 version: 1
 upstream: https://github.com/coddy-project/coddy-agent
 checkpoint:
-  upstream_sha: 8fd087c88f2c7c645a4db5b291dc42afb3cb08e7
-  tag: 1.2.89
-  fork_commit: 70bc3956f48d9f00de940e2dc4fd6b99a49831b6
+  upstream_sha: c63f30db86be9fbd929469fb01711ab08d9f1694
+  tag: 1.3.2
+  fork_commit: 6be3197a2e470e2206f2a85f79a7149c6f02e06e
 target:
-  upstream_sha: b977ded3935b01fb6adbc54c145aca4b93a514be
-  tag: 1.4.0
+  upstream_sha: c63f30db86be9fbd929469fb01711ab08d9f1694
+  tag: 1.3.2
 selective_ports: []

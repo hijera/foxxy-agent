@@ -47,10 +47,18 @@ func outsideFencedMarkdown(data string) string {
 // that a "#fragment" on a markdown target names a heading of that file.
 // Absolute URLs and mailto: are not checked.
 func CheckLinks(root string, files []string) []Problem {
-	return checkLinks(files, func(rel string) (string, error) {
+	return CheckLinksIn(root, files, func(rel string) (string, error) {
 		data, err := readFile(filepath.Join(root, rel))
 		return string(data), err
-	}, func(rel string) bool {
+	})
+}
+
+// CheckLinksIn is CheckLinks over the text read gives for each file: a run
+// checks the links of the pages as it leaves them (a translation's links made
+// right for its folder), not as the disk holds them before it writes. The
+// headings a fragment names are read from the disk: a run moves no heading.
+func CheckLinksIn(root string, files []string, read func(rel string) (string, error)) []Problem {
+	return checkLinks(files, read, func(rel string) bool {
 		_, err := os.Stat(filepath.Join(root, rel))
 		return err == nil
 	})

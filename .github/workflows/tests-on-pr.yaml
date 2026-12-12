@@ -451,6 +451,9 @@ jobs:
       - name: Run platform-dependent tests
         run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/svnws/... ./internal/tools/svn/... ./internal/update/... ./internal/hooks/... ./internal/rules/... ./internal/skills/...
 
+      - name: Run session bundle cleanup tests
+        run: go test ./internal/session -run '^(TestRemoveSessionBundle.*|TestDeleteEmptySessionTree.*)$' -count=1
+
       - name: Run console TUI tests (fake terminal, no pty)
         run: go test -tags=cli ./external/cli/...
 

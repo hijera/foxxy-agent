@@ -73,11 +73,11 @@ Allowlist зафиксированы в `internal/agent.ToolSetForMode`; реж�
 | Консоль | `/mode` в чате (любой режим, который рекламирует агент), `/agent`, `/plan`, `/ask` или `/debug`, либо `--mode` при запуске, что также сочетается с `-c`, `--resume` и `-p`; в режиме `--remote` выбор меняет серверную сессию |
 | ACP | `session/set_config_option` с `configId` `mode` и любым из пяти id режимов (предпочтительно) или legacy `session/set_mode` с `modeId`; агент отвечает `current_mode_update` и `config_option_update`, а `session/new` рекламирует все пять в `configOptions` и `modes` |
 | HTTP API | `model`, заданный id режима в `POST /v1/responses` или `POST /v1/chat/completions`; `GET /v1/models` перечисляет пять с `owned_by` `foxxycode`, а `metadata.model` выбирает backend |
-| Telegram | `/mode` открывает inline-клавиатуру с режимами сессии |
+| Telegram | `/agent`, `/plan`, `/ask` или `/debug` меняет режим сессии |
 | Планировщик | `mode:` во frontmatter файла задания, `agent` при отсутствии |
 
 Каждая команда также принимает `--once` или `--count=N`, которые переключают режим на следующий ход или следующие N ходов, а затем возвращаются к собственному режиму сессии: `/plan --once how would you split this package?` планирует один ответ и оставляет сессию в agent. Команды работают так же через ACP и HTTP при отправке в начале текста промпта ([Настройки сессии](session-settings.md)).
 
 Разовый запуск выбирает режим так же: `foxxycode --mode ask -p "..."` отвечает без изменения рабочей папки. Руководства интерфейсов: [Консоль (TUI)](../surfaces/console.md), [Web UI](../surfaces/web-ui.md), [Протокол ACP](../reference/acp-protocol.md), [HTTP API](../reference/http-api.md), [Telegram-шлюз](../surfaces/gateway.md), [Планировщик](../operate/scheduler.md).
 
-<!-- docsgen:source sha256=8474daad8e8de3fb -->
+<!-- docsgen:source sha256=73fa4da49e0e9900 -->

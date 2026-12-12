@@ -94,8 +94,9 @@ type Env struct {
 Use `env.CWD` as the base for relative paths. Use `tools.ResolvePath(path, env.CWD)` to convert
 user-supplied paths to absolute paths.
 
-If your tool wants to push plan state to the client, call `sendPlanUpdate(env, entries)` — a
-package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `Sender` before sending.
+If a tool inside `internal/tools/todo` wants to push plan state to the client, call `sendPlanUpdate(env, entries)` - a
+package-private helper in `internal/tools/todo/planupdate.go` that nil-checks `Sender` before sending. Tools in other
+packages cannot call it. After `env.SetPlan(entries)`, they must also call `env.Sender.SendSessionUpdate(env.SessionID, acp.PlanUpdate{SessionUpdate: acp.UpdateTypePlan, Entries: entries})`, guarded by `env.Sender != nil`; `SetPlan` alone changes session state without notifying the client.
 
 ---
 
@@ -139,7 +140,7 @@ Mode-specific visibility is **not** configured on the `Tool` struct. Instead, `i
 defines a `ToolSet` allowlist:
 
 - **`agent`** mode uses an **empty** `ToolSet`, which means **no filtering** - every tool in the registry is advertised, and MCP tools are appended.
-- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, shell and background observation, questions, plan persistence, read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
+- **`plan`** mode filters **registry** builtins to the fixed **`planToolNames`** allowlist: repository and web reads, `keep_result`, shell and background observation, questions, `load_skill` (registered only while `skills.auto_discovery` is on), plan persistence (`plan_write`, `plan_list`, `plan_read`), leaving plan mode (`plan_exit`, omitted under `tools.plan_no_self_run`), read-only configuration inspection (`config_get`, `config_changes`), `spawn_agent`, session tools such as `compact_context` and `session_describe`, and read-only SVN additions. Other builtins (workspace writes, todo tools, scheduler, etc.) stay registered for execution consistency but are **hidden** from the LLM. **MCP** tool definitions from connected servers are **still appended** after that filter, same wiring as agent mode.
 
 When you add a new built-in that should be plan-safe, append its name to `planToolNames` in `internal/agent/toolsets.go` and extend `TestPlanToolSetFiltersToReadWebAndShell` in `internal/agent/react_test.go`.
 
@@ -243,7 +244,7 @@ func gitLogTool() *Tool {
                 "properties": map[string]interface{}{
                     "limit": map[string]interface{}{
                         "type":        "integer",
-                        "description": "Number of commits to show (default: 10)",
+                        "description": "Number of commits to show (default: 10, maximum: 100)",
                     },
                     "branch": map[string]interface{}{
                         "type":        "string",
@@ -265,15 +266,18 @@ type gitLogArgs struct {
 type cappedWriter struct {
     w         io.Writer
     remaining int64
+    truncated bool
 }
 
 func (w *cappedWriter) Write(p []byte) (int, error) {
     original := len(p)
     if w.remaining <= 0 {
+        w.truncated = w.truncated || len(p) > 0
         return original, nil
     }
     if int64(len(p)) > w.remaining {
         p = p[:w.remaining]
+        w.truncated = true
     }
     w.remaining -= int64(len(p))
     if len(p) == 0 {
@@ -305,9 +309,11 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     }
     resolve := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
     resolve.Dir = env.CWD
+    var resolveErr bytes.Buffer
+    resolve.Stderr = &resolveErr
     commitID, err := resolve.Output()
     if err != nil {
-        return "", fmt.Errorf("resolve branch: %w", err)
+        return fmt.Sprintf("resolve branch failed: %v\n%s", err, resolveErr.String()), nil
     }
 
     cmd := exec.CommandContext(ctx, "git", "log",
@@ -328,7 +334,7 @@ func executeGitLog(ctx context.Context, argsJSON string, env *Env) (string, erro
     if result == "" {
         return "(no commits)", nil
     }
-    if bounded.remaining == 0 {
+    if bounded.truncated {
         result += "\n[output capped at 64 KiB]"
     }
     return result, nil
@@ -363,11 +369,11 @@ Before submitting a new tool, verify:
 ## Built-in Plan / Todo Tools
 
 Seven **`foxxycode_`** tools (`internal/tools/todo`) drive the checklist. Plan mutations emit
-`session/update` with **`plan`** payloads. They are registered for every session but **only advertised to the LLM in `agent` mode** (plan mode hides them via `ToolSet`).
+`session/update` with **`plan`** payloads. They are registered for every session but **only advertised to the LLM in `agent` and `debug` modes** (plan mode hides them via `ToolSet`).
 
 | Tool name | Purpose |
 |-----------|---------|
-| **`foxxycode_todo_plan_read`** | Return the markdown checklist rendering of the active plan (`{}`). |
+| **`foxxycode_todo_plan_read`** | Return the markdown checklist rendering of the active plan (`{}`); when no plan is active, a one-line note naming **`foxxycode_todo_plan_replace`**, not an empty string. |
 | **`foxxycode_todo_plan_replace`** | Swap the entire plan (`markdown`). Rejected while any row is unfinished unless you **`foxxycode_todo_plan_archive`** first. Completed lists archive **`todos/active.md`** before swapping. |
 | **`foxxycode_todo_plan_archive`** | Mark every unfinished row **`completed`**, write **`todos/archive/plan_<unix_seconds>.md`** when **`SessionDir`**, clear in-memory plan, emit empty **`plan`**. |
 | **`foxxycode_todo_item_add`** | Append or insert (`content`, optional `status`, optional `after_index`; `-1` prepends). |
@@ -407,5 +413,7 @@ If you want to add tools without modifying the agent source (e.g. for project-sp
 third-party integrations, or tools in other languages), use the
 [MCP server integration](../features/mcp.md).
 
-MCP tools are registered at runtime with the prefix `serverName__toolName` and follow the same
-`RequiresPermission`/plan allowlist model as built-in tools.
+MCP tools are registered at runtime with the prefix `serverName__toolName`. Their definitions are
+appended in agent, plan and debug modes rather than filtered through the built-in plan allowlist,
+and their calls do not use the built-in `RequiresPermission` prompt. Use the server/tool disable
+switches and least-privilege servers described by the [MCP permission model](../features/mcp.md#permission-model).

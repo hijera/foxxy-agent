@@ -123,6 +123,18 @@ round-trips through the footer Save because the whole config doc is PUT back.
 - **`window.foxxycodeUi`** global API (**`external/ui/src/ui/theme/foxxycodeUiApi.ts`**, installed in **`main.tsx`**): **`setTheme`** / **`getTheme`** / **`getThemes`** / **`onThemeChange`** — lets a host (IntelliJ plugin via JCEF `executeJavaScript`) switch themes live. See [`docs/contributing/intellij-embedding.md`](../contributing/intellij-embedding.md).
 - **Toggle:** **Settings** (**`#/settings`**) → **Appearance** → **Dark** / **Light** (**`data-testid="theme-toggle-dark"`**, **`theme-toggle-light`**).
 - **Schema field localization:** schema-driven settings sections (providers, models, agent, supervisor, tools, subagents, hooks, memory, compaction, scheduler, logger, gateways, sessions and the Prompts tab) localize field labels and descriptions through **`settings.schema.<section>.<path>.label`** / **`.desc`**. A key no dictionary defines falls back to the server's English text.
+
+- **Default:** dark theme on first visit; language resolves from **`navigator.language`** (RU if Russian, else EN).
+- **Theme cookie:** **`foxxycode_ui_theme`** with the seven theme ids (**`dark`**, **`light`**, **`midnight`**, **`solarized-dark`**, **`monokai`**, **`nord`**, **`rose-pine`**; path **`/`**, **`SameSite=Lax`**, 1-year `Max-Age`).
+- **Theme picker:** **Settings** (**`#/settings`**) → **Appearance** → theme swatch grid (**`data-testid="theme-swatch-<id>"`** inside **`appearance-theme-picker`**). Selection applies immediately and is client-side only (no config save).
+- **Language picker:** one native select **directly under the theme grid** (**`data-testid="appearance-language-select"`**) with **Auto** (resolves from **`navigator.language`**, stores no cookie) followed by every locale registered in **`locales.ts`**. The current registry renders **English** and **Русский**; changing the select applies the locale immediately.
+- **Notifications switch:** under the language picker (**`data-testid="appearance-notifications-switch"`**): system notifications while FoxxyCode is in the background, kept in the cookie **`foxxycode_ui_notify`** ([Notifications](#notifications)).
+- **Language cookie:** **`foxxycode_ui_lang`** stores a registered locale id (currently **`en`** or **`ru`**), with the same flags as the theme cookie. Choosing **Auto** clears it. Resolution order on load: **`?lang=<registered-id>`** in the URL (also persisted to the cookie) > cookie > **`navigator.language`**. Switching sets **`document.documentElement.lang`** and re-renders without a reload. The documentation follows it: the reader asks for its pages in that language (**`lang=`** on **`/foxxycode/docs*`**) and every turn names it (**`metadata.lang`**), so the agent reads and attaches FoxxyCode's documentation in it too ([Built-in documentation](../features/built-in-docs.md#languages)). Nothing is written to the config.
+- **i18n engine:** **`external/ui/src/ui/i18n/`** (**`translate`/`t`**, locale store, **`I18nProvider`** + **`useT()`**). **`locales.ts`** is the single registry for supported ids, picker labels, and dictionaries; picker generation, locale validation, bootstrap, and parity tests derive from it. **`main.tsx`** wraps the app plus shared confirmation provider in **`I18nProvider`**. **`useT()` falls back to `translate` outside a provider**, so components render in tests without wrapping; default-English values match the former hardcoded literals exactly.
+- **Locale maintenance:** adding a locale requires its dictionary plus one **`locales.ts`** entry. Every registered dictionary must add or change the same key and interpolation tokens in one patch; **`messagesParity.test.ts`** enforces both.
+- **Plural copy:** counted strings use **`translatePlural`** / **`tp(key, count)`** with one dictionary entry per CLDR category (**`key.one`**, **`key.few`**, **`key.many`**, **`key.other`**), so Russian declines the noun by the number instead of falling back to one form. Each locale must supply exactly the categories its own **`Intl.PluralRules`** produces; the parity test derives that set per locale.
+- **Coverage:** Appearance + Settings surfaces are translated (Settings shell, sections, MCP, Skills, CodexAuth, ModelField/Picker, Combobox), schema-driven settings field labels and descriptions are translated too (see below), and the conversation surfaces are translated too: nav rail, hero title, composer (modes, model picker, attachments, slash/@ menus, environment and folder modals), message rendering (thinking, tool calls, compaction, copy controls), permission and question prompts, plan document card, History sidebar, scheduler drawer and job editor, background tasks panel, the env health banner, and the swarm screen with its topology graph. Shared destructive confirmations for drafts, chats, and scheduler jobs are translated as well.
+- **Schema field localization:** settings sections rendered from the server JSON Schema (providers, models, agent, supervisor, tools, subagents, hooks, memory, compaction, scheduler, logger, gateways, sessions, and the parts of the Prompts tab) localize their field labels and descriptions client-side via **`settings/schemaI18n.ts`**: the dictionary key derives deterministically from the section id and the dotted field path (**`settings.schema.<section>.<path>.label` / `.desc`**, the parts of the Prompts tab, folded in from the `prompts` and `instructions` keys, as **`settings.schema.system.<child>.<path>`**). A key no dictionary defines falls back to the schema's own English text, so unmapped or newly added server fields never leak a raw key. Array item rows inherit the domain for their nested fields but keep their own fallback for the row label, so the enclosing fieldset legend and description are not repeated per row.
 - **Settings shows one tab at a time**: Appearance and Skills are tabs of the same list as the configuration sections.
 - **Persistence:** switching theme writes the cookie and sets **`document.documentElement.dataset.theme`**; reload must keep the chosen theme.
 - **CSS contract:** **`--text`** and **`--bg`** on **`[data-theme="light"]`** are **`#18181b`** and **`#f8f8fa`**; glass panels use **`rgba(255, 255, 255, 0.9)`** (not dark tint). Dark defaults remain on **`:root`** / **`[data-theme="dark"]`**.
@@ -317,7 +329,7 @@ sees, set the request budget and capture only when the model asks. See the
 
 ## Settings: tabs and form layout
 
-- The tabs read in groups: **Appearance** and **Sessions**; where the models come from (**LLM providers**, **Logical models**); the loop that runs them (**ReAct loop**, **Context compaction**, **Memory**); what the agent can do (**Tools and permissions**, **MCP servers**, **Skills**, **Subagents**, **Hooks**); what runs it without a person at the composer (**Scheduler**, **Gateways**); and the operation of the process (**Logger**, **Prompts**). **Prompts** holds the prompt templates and the instruction files and is always last.
+- The tabs read in groups: **Appearance** and **Sessions**; where the models come from (**LLM providers**, **Logical models**); the loop that runs them (**ReAct loop**, **Session goal**, **Context compaction**, **Memory**); what the agent can do (**Command safety (decisions)**, **Tools and permissions**, **MCP servers**, **Skills**, **Subagents**, **Hooks**); what runs it without a person at the composer (**Scheduler**, **Gateways**); and the operation of the process (**Logger**, **Prompts**). **Prompts** holds the prompt templates and the instruction files and is always last.
 - **Sessions** edits where the session bundles are stored (**Storage**, `sessions.dir`) above the table of stored sessions; the table itself acts at once, the storage path saves with **Save all**.
 - A tab's own **Enabled** switch opens the form, above every block (Subagents, Hooks, Memory, Context compaction, Scheduler). The other fields sit in fieldsets by meaning, for example **Model and turns**, **Retries**, **Stream timeouts**, **Loop guard** and **Usage limits** on **ReAct loop**; a list (definition directories, fallback models, component levels) is a block of its own beside them. Inside a nested block a list keeps its frame (the Telegram admins, user groups and per-chat overrides).
 - A list of values is its inputs, each with a trash button, and **Add** under them: no per-row label and no rule between rows. An entry of a list of objects is a frame of its own, without a numbered title.
@@ -402,9 +414,51 @@ Off unless the server has an account, and a server without one renders exactly a
 
 Server behaviour, the cookie and the CSRF rule: [HTTP API](../reference/http-api.md#web-ui-sign-in-optional). Visual contract: [DESIGN.md](../../DESIGN.md).
 
+## Installing the web UI as an app
+
+The web UI is a web app a browser can install (issue [#508](https://github.com/hijera/foxxy-agent/issues/508)). It carries a web app manifest (`/manifest.webmanifest`), icons for a home screen, a dock and a taskbar, and a service worker (`/sw.js`). An installed FoxxyCode opens in a window of its own, with its own icon, and its title bar takes the colour of the theme picked in **Settings → Appearance**.
+
+- **Chrome and Edge on a desktop** - the install icon at the right end of the address bar, or the install item of the browser's menu.
+- **Chrome on Android** - **Add to Home screen** or **Install app** in the browser's menu.
+- **Safari on macOS** - **File → Add to Dock**.
+- **Safari on iPhone and iPad** - **Share → Add to Home Screen**.
+
+A browser offers the install only on a secure page: `https://`, or `http://localhost` and `http://127.0.0.1` on the machine that runs `foxxycode serve`. A server reached by its network address over plain http (`http://192.168.1.10:12345`) stays an ordinary page; publish it behind a TLS proxy, as for the [Telegram Mini App](gateway.md#mini-app).
+
+The installed app is the same page. It talks to the server that served it, keeps the sign-in of the browser it was installed from (a home-screen app on iPhone and iPad keeps a sign-in of its own, so you sign in there once more), and every environment, remote and relay works in it as in a tab. The service worker caches nothing: every request still goes to the server, a new build reaches the app on its next load, and with the server down the app shows the error a tab would.
+
+## Notifications
+
+![Settings, Appearance tab: the switch of system notifications under the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
+
+*The switch of system notifications in Settings → Appearance, under the language picker.*
+
+While FoxxyCode is in the background - another tab, another window, the app minimized - the browser can tell you that the agent needs you. Turn it on in **Settings → Appearance → Notifications**. The switch asks the browser for the permission, and the choice is kept in this browser only (cookie `foxxycode_ui_notify`), like the theme.
+
+A tab notifies about the chats it follows, the chat on screen and every chat you sent a prompt to from that tab, when:
+
+- a turn ends: **The agent finished its turn.**, or the error a failed turn ended with;
+- the agent asks for permission to run a tool: **Permission needed:** and the tool;
+- the agent asks you a question: its first line;
+- a background subagent of the chat asks for permission after the chat's turn ended.
+
+The notification carries the chat's title, and a click on it brings the tab forward and opens the chat. Nothing is shown while its tab is visible in a focused window. An active service worker also suppresses a notice while another window of the app has the focus; the direct `new Notification` fallback checks only the sending tab. Several tabs of one browser that follow the same chat show one notification. Only SPA windows at `/`, `/index.html`, `/app` or `/app/` count as app tabs: a focused Swagger or unrelated same-origin window does not suppress a notice and is not chosen for its click. Success and failure of one turn end share a tag. When an active service worker delivers the notice, its 30-second shown-tag window lets a failure replace a completion already shown under that tag and prevents a later completion from hiding that failure. The direct `new Notification` fallback has no cross-tab failure-precedence state. A failed `showNotification` leaves the tag free for another tab to deliver it. The turns of a Telegram conversation, a scheduler run or a subagent's own session are not announced unless the tab shows their chat.
+
+Limits:
+
+- Notifications need a secure page, like the install; on plain http the switch is off and says why.
+- The browser's permission decides. While the browser blocks notifications for the site the switch stays off and says where to allow them (the site settings of the browser). Turning the switch off stops the notifications and leaves the permission as it is.
+- A tab of FoxxyCode has to be open, in the background or minimized. With every tab closed nothing is announced: notifications that reach a closed browser (Web Push) are not planned for now, and the design a contribution can follow is [docs/plans/pwa-push-notifications.md](../plans/pwa-push-notifications.md).
+- Safari on iPhone and iPad shows notifications only to FoxxyCode added to the home screen and opened from it.
+- Inside the [Telegram Mini App](gateway.md#mini-app) there is no switch: Telegram shows a Mini App's page no notifications.
+
+The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
+
 ## Environment (local / remote server)
 
 - **Environment menu.** Open the environment switcher from the rail. The menu lists Local, configured remotes and **Connect to…**.
+
+- **Rail item:** the environment is an item of the nav rail (**`nav/EnvironmentSwitcher.tsx`**, **`data-testid="nav-environment"`**) at its foot, below Settings and above **Sign out** when there is one, the last item otherwise; the composer has no environment chip. Its icon is the host - a laptop for this browser's own server, two chevrons pointing at each other, one a little above the other, for another host - with the active environment's dot on its corner; the tooltip reads **`Environment: <host>`**, the short host name of the machine the page's own server runs on (**`devbox`** for **`devbox.example.org`**, read from **`GET /foxxycode/info`**; **Local** until it is known), or the remote's name; the wide rail shows the name beside the icon, cut with an ellipsis when it is longer than the rail, the whole host name in its tooltip. On the top bar of a tablet or a phone it is one of the icons and never folds behind **More**. It opens a portal menu (**`data-testid="env-menu"`**, mode-menu family; a bottom sheet on the stacked shell) with an **Environment** section (**Local**) and a **Remote** section (configured remotes + **`Connect to…`**). On the desktop the menu opens beside the rail with its foot level with the item's, grows upward and stays inside the window; it is as tall as the room above the item's foot and scrolls past it, since a relay's agents and the hints under a remote that cannot be used can outgrow the window. The menu with every kind of remote is shown in [Remote mode](../operate/remote.md#the-environment-menu).
 - **Select = connect:** choosing **Local** or a remote connects **immediately** (no confirm step); there is no per-select token prompt. Between two remotes the app starts over on the new one in place, without reloading the page (**`EnvScope`**, **`onEnvironmentSwitch`**); to or from Local the page reloads. A **bearer token** comes from the remote's `httpserver.remotes` entry when it carries one, else it is entered in **`Connect to…`** (name / URL / token) and remembered per-remote in the browser. A remote that refuses its token and has none in the configuration offers **Enter token**, which opens that form filled in for it.
 - **Where each environment was left:** switching the environment starts the app over, so the route is remembered per environment (**`foxxycode_env_routes`**): back on Local the app opens the conversation Local was left in, a remote opens where it was left or at its home, and a relay's map never follows the app to a plain agent.
 - **Reachability dots:** each remote is probed on menu open (**`env/remoteProbe.ts`**) - **green** when it answers and accepts the token, **red** when it does not, **amber** while probing; **Local** is always green. A red remote says why on a line under it: it does not answer, it refuses the token (an agent's **`httpserver.auth_token`**, a relay's **`swarm.auth_token`**), or the browser keeps its answer from the page, which is how a CORS setting that leaves this origin out looks from a browser (the line names the origin and the two keys, and, when the page itself is on a loopback address - the laptop's own `foxxycode serve` - the `allow_loopback` toggle that admits it on any port, **`isLoopbackOrigin`** in **`env/loopbackOrigin.ts`**). An agent is asked for **`GET /v1/models`**; a relay, which serves no **`/v1`**, is recognised by its public **`GET /swarm/info`** and its token is checked on **`GET /swarm/nodes`**, and a no-CORS request tells a remote that answers from one that does not.
@@ -422,7 +476,7 @@ Server behaviour, the cookie and the CSRF rule: [HTTP API](../reference/http-api
 
 ![The wide rail with labels at 1920 px](../assets/nav-rail-wide-1920.png)
 
-*The wide rail with labels at 1920 px*
+*The wide rail with labels at 1920 px; the environment item at its foot names the machine the page's server runs on*
 
 ![The same shell at 390 px: the rail becomes a top bar](../assets/nav-topbar-mobile-390.png)
 
@@ -540,6 +594,7 @@ Session title
 - UI shows the session title in the chat header.
 - When the title is missing, UI shows `New chat`.
 - Title is editable inline. On blur the UI saves via `PATCH /foxxycode/sessions/{id}`.
+- While a new chat is being named, the header shows a shimmering bar where the title will be instead of the first message ([Session list](#session-list)).
 
 ### Per-session model
 
@@ -571,7 +626,8 @@ Session title
 
 - The composer mirrors the session's settings snapshot ([Session settings](../features/session-settings.md)): **`settings`** on **`GET /foxxycode/sessions/{id}/messages`** and on the **`PATCH /foxxycode/sessions/{id}`** answer, and **`event: session_settings`** on the turn stream and on **`GET /foxxycode/events`**. **`chat/sessionSettings.ts`** parses it; **`App.tsx`** keeps the highest **`version`** per session (**`isNewerSettings`**), so the same change arriving down both connections, or an answer arriving after the event of a later change, is applied once and never rolled back.
 - **Mode**, **Model** and **Reasoning** follow a change made anywhere - a typed command, the permission dialog, the model's **`switch_model`**, a console or an editor on the same session. Every **`POST /v1/responses`** carries **`metadata.settingsVersion`**, the version the tab last applied; the server ignores the tab's **`model`** / **`reasoning`** / mode when a newer snapshot has been published since, so a stale tab cannot undo a change it has not seen.
-- The **permission chip** (**`data-testid="composer-permission"`**) is the last selector of the row, after **Model** and **Reasoning**: **Ask first**, **Accept edits** or **Bypass**, the last in red with a glow, its tooltip naming the configuration's mode the session returns to after a restart. Its menu calls **`PATCH`** **`permissionMode`**. On a new chat - the start screen or a draft, before a session exists - the chip names the mode the server is configured with: **`permissionMode`** of **`GET /foxxycode/info`** (**`tools.permission_mode`**), read through the active environment (the local server, a remote, a node behind a relay's mount) and read again on every **`config_reloaded`** and every reconnect of **`GET /foxxycode/events`**. An explicit pick is sent as a **`/permissions <mode>`** line ahead of the first message, even if it matches the last reported default. With no pick and an unknown default, the client sends the mode shown on the chip. A first message the server never took keeps the pick for the next try into the same session. Contract: **`App.permissionDefault.test.tsx`**.
+- **Mode**, **Model** and **Reasoning** belong to the session on screen. Opening a session shows the mode of its snapshot (**`settings.mode`**); a new chat - **New chat**, the Back button to **`#/`**, a draft in History, a session id the server answers **404** to - starts in **Agent** with a new chat's default model and level, never in the mode of the chat just left, and a mode picked on the start screen creates the chat in it. While the opened session is loading, the selectors still show the session left, and a prompt would carry their mode, **`metadata.model`** and **`metadata.reasoning`** with no **`settingsVersion`** of the opened session, so the server would keep them: **Send** and **Enter** wait until the session's own snapshot is applied, and the draft stays in the field. A read that fails is tried again after 1, 3 and 9 seconds and then every 30 seconds while the chat stays open, and only the server's **404** opens the address as a new chat: History holds one page, so a session missing from it may well exist. A message for a running turn still joins the queue, which carries none of them. Contract: **`App.settingsPerSession.test.tsx`**, **`Composer.sessionLoading.test.tsx`**, **`features/web_ui_session_settings.feature`**.
+- The **permission chip** (**`data-testid="composer-permission"`**) is the last selector of the row, after **Model** and **Reasoning**: **Ask first**, **Accept edits** or **Bypass**, the last in red with a glow, its tooltip naming the mode new sessions start in (*new sessions start in: bypass*). Its menu calls **`PATCH`** **`permissionMode`**, and the session's new mode also becomes the mode new sessions start in. On a new chat - the start screen or a draft, before a session exists - the chip names the mode a new session starts in, the one chosen last on any surface: **`permissionMode`** of **`GET /foxxycode/info`**, read through the active environment (the local server, a remote, a node behind a relay's mount) and read again on every **`config_reloaded`** and every reconnect of **`GET /foxxycode/events`**, and moved by **`configuredPermissionMode`** of every newer **`event: session_settings`**, whichever session it is about. A pick there is held and sent as a **`/permissions <mode>`** line ahead of the first message unless it is that mode; while that mode is not known (no answer yet, a server that does not say) the pick is always sent, so an explicit **Ask first** while new sessions start in **`bypass`** is never dropped, and with no pick the mode the chip shows is sent, so the first turn never runs under a mode the page could not name. A first message the server never took keeps the pick for the next try into the same session. Contract: **`App.permissionDefault.test.tsx`**.
 - The **overrides line** (**`data-testid="composer-overrides"`**) lists what is changed for the next turns (**`stub/qwen3.8-demo, 2 turns left`**, **`plan this turn`**), with the full list in its tooltip; it shrinks with an ellipsis on narrow shells rather than pushing the send button off the bar.
 - A prompt of settings commands only runs no turn: the stream ends with **`foxxycode_meta.settings_only`**, the tab drops its optimistic user and assistant rows and re-reads the transcript. The change shows on the selectors and the overrides line, and the transcript gets no row for it.
 - A **SYSTEM** notice row is left only by a change the agent made itself: its **`switch_model`** call, a skill's frontmatter (`Model: stub/qwen3.8-27b for this session`). What the user picks - a selector, a command, the permission dialog, the model and the mode a console or **`foxxycode -p`** started the session with - is on the selectors already; the rows a session saved by an earlier version holds for such changes are not shown.
@@ -604,20 +660,34 @@ Functional checklist for **Settings -> Logical models -> Reasoning levels**
 - A workspace bar renders above the composer card (**`WorkspaceBar.tsx`**). Before the first prompt its picks (**`WorkspaceChips.tsx`**, helpers in **`chat/workspaceContext.ts`**) offer the **folder** (workspace basename, full path in tooltip), **branch** (current git branch; only when the workspace is a git repository), a **worktree checkbox**, and — when an svn working copy is detected — an **SVN branch** plus its **branch-folder checkbox**. Once the chat starts, the bar names the folder and branch instead, and its line counts open **Edits**.
 - Context loads from **`GET /foxxycode/workspace/context`** with **`X-FoxxyCode-Session-ID`** whenever the viewed session changes; without a session the server default cwd is shown.
 - **A new chat follows the folder it picked**: before the first message there is no session, and the pick is kept in **`App.tsx`** (**`pendingWorkspaceRef`**, mirrored in the **`pendingWorkspacePath`** state) and applied on the first send. Everything the composer lists while you type is asked for that folder: every cwd-scoped request (**`/foxxycode/slash-commands`**, **`/foxxycode/mentions`**, **`POST /foxxycode/mentions/check`**, **`/foxxycode/workspace/file`**) carries **`cwd=<folder>`** next to **`X-FoxxyCode-Session-ID`** (helper **`chat/workspaceScope.ts`**), so the **`/`** menu lists that folder's **`.foxxycode/skills`**, **`@agent:`** its subagents and **`@`** its files. The known skill names that mark a **`/name`** as a skill in the composer and in the transcript follow the same folder: another pick drops them at once and asks again, and an answer for a folder left since is discarded; a slower preview of an earlier pick never paints over a later one. Settings → Skills and Subagents list the same folder; Skills also sends it with marketplace sync, install and update, so those actions never fall back to the server default after a folder was picked.
-- **Chosen once**: folder + branch + worktree are set before the conversation starts. Once the transcript has messages the picks give way to read-only folder and branch labels, and the server answers **409** to **`POST .../workspace`**; a turn already in flight answers **409** as well.
-- **Folder chip** opens the **Recent** menu (Claude Desktop style): MRU folders from **`localStorage`** **`foxxycode_workspace_recents_v1`** (**`chat/workspaceRecents.ts`**), current workspace marked with **✓**, a local filter field for a long recent list, then **`Open folder…`** at the bottom which opens the **folder browser modal** (**`WorkspaceFolderModal.tsx`**) fed by **`GET /foxxycode/workspace/folders?path=`**: rows navigate into folders, **`..`** goes up, **Open** picks the currently browsed folder, **Cancel** dismisses. The folder list is the dialog's only scrollport: it is the one child allowed to shrink (**`min-height: 0`**), so **Cancel** / **Open** stay reachable on a short browser window instead of being clipped by the dialog's height cap, and a wheel gesture past the last folder stays in the list instead of scrolling the page behind it. Verified in WebKit with **`external/ui/scripts/webkit-scroll-check.mjs`** (see below).
-- **Size**: a centred card 560px wide (less on a narrow window) from the tablet width up; on a phone it opens where History opens, as the same glass panel under the top bar, so the folder list gets the full height of the screen. The head is drawn like the heads of History and the Scheduler, and the field, the rows and the buttons use the app's font.
-- **Links to folders**: a directory symlink in the list carries an arrow on its folder icon and its target after the name (**`→ /path/to/target`**), so a link does not read as an ordinary folder; clicking it browses the link's path.
-- **New folder** (the square **+** at the left of the footer, on the colours of the Scheduler's add button, with the **Show hidden** switch right after it; **Cancel** / **Open** sit on the right) opens an inline name row **between the path field and the list** - a sibling of the list, not a row inside it, so it never scrolls away under you and it stays whole on a short window where the list itself has shrunk to nothing. **Enter** or **Create folder** posts **`POST /foxxycode/workspace/folders`** **`{"path": <browsed folder>, "name"}`**; the dialog then shows the listing the server answers with, which is the **new folder**, so **Open** picks it straight away. **Escape** or the row's **×** abandons it; with no row open, **Escape** closes the dialog as **Cancel** does. The button is disabled on the drive level (there is no directory to create in) and while the row is already open; **Create folder** stays disabled until a name is typed. A name that is already taken (**409**) keeps the row open with the typed text and says so, and so does any other failure - nothing is created and the browsed folder does not change.
-- **Leaving the drive (Windows)** — **`..`** from a drive root opens the **drive level** (**`?path=:drives:`**, **`drives:true`** in the response): one row per volume (**`C:`**, **`D:`**, …), no **`..`** above it, and **Open** disabled because it is a place to navigate, not a workspace. The **path row is an editable field** (**`workspace-modal-path`**): typing or pasting a path and pressing **Enter** jumps there, surrounding quotes from Explorer's *Copy as path* are stripped (**`cleanPathInput`**), and while the field holds an unvisited path the primary button reads **Go** instead of **Open**, so a pasted path is never mistaken for the folder being opened. The browser starts at **`pathParent(ctx.path)`**, which keeps the current drive (it used to collapse Windows paths to **`/`**). Picking calls **`POST /foxxycode/sessions/{id}/workspace`** **`{"path"}`** — the session cwd switches and persists; skills, project rules, slash commands, configured MCP servers (re-dialed for the new workspace through its trust gate, the old workspace's closed) and the SessionStart hook context re-derive from the new cwd.
-- **Branch chip** opens the branch list (current first, marked selected) with a local filter for long lists. Picking one posts **`{"branch", "worktree": <checkbox>}`**: in-place checkout by default, or a dedicated feature worktree under **`<repo>/.foxxycode/worktrees/<branch>/`** when the checkbox is on. Worktree creation fetches `origin`, starts a new branch from the fresh `origin/HEAD` default and refuses the default branch or one tracking it. Without the checkbox, selecting a branch already checked out in another worktree jumps there (including back to the main checkout).
-- **The branch list is fresh**: every time it opens, the list first fetches every configured remote of the repository (**`POST /foxxycode/workspace/fetch`**, the folder the new chat picked or the session's), shows **Fetching branches from the remotes…** while it waits, and then lists the branches as git has them after the fetch, so a branch pushed since the last fetch is there without a terminal, and one deleted on its remote since is gone from it (a local branch of that name stays, it is yours). The fetch is `git fetch --all --prune` without tags: it only moves remote-tracking refs and never checks out, resets, merges or touches the working tree, the index, local branches or tags. It uses the repository's own credentials (a credential helper, the ssh agent) and never asks for one, in a terminal or in an askpass dialog; without the git binary only remotes that need no credentials, or take ssh keys from the agent, can be refreshed. The whole refresh is bounded to 20 seconds, past which it counts as failed.
-- **Branches only on a remote** are in the same list as the local ones, in one alphabetical order after the current branch, named as a local branch would be (**`feature/search`**, not **`origin/feature/search`**) and marked with a cloud at the start of the row; a branch you already have locally is listed once, as the local one, and a name that several remotes carry is listed once too. Picking one creates the local branch tracking the remote one - origin's when origin has it, else that of the first remote by name - in place or in a worktree as the checkbox says; before the first message the bar shows the pick and the branch is made when the chat starts.
-- **A failed refresh** (no network, a refused login, a remote that does not answer) keeps the list it had and says so in an amber note over it, **Could not refresh the remote branches. The list may be out of date.**, with git's first line of the reason under it and the whole of it in the note's tooltip. The cached rows remain selectable. If the selected remote ref was pruned in the meantime, the switch fails and the first message stays in the composer.
+- **What the start screen remembers**: the folder last picked for a new chat, in this browser (cookie **`foxxycode_workspace_dir`**, one per environment), else the server's default folder, and the worktree checkbox (cookie **`foxxycode_worktree`**), one choice for every folder with git. A chat left for the start screen hands it nothing of its own: not its folder, not its linked worktree, not its branch. The branch shown is the one the folder is on now, read again when the start screen opens and when the page gets the focus back, so a `git switch` in a terminal shows; it can be changed there for the new chat.
+- **A new chat follows the folder it picked**: before the first message there is no session, and the pick is kept in **`App.tsx`** (**`pendingWorkspaceRef`**, mirrored in the **`pendingWorkspacePath`** state) and applied on the first send. Everything the composer lists while you type is asked for that folder: every cwd-scoped request (**`/foxxycode/slash-commands`**, **`/foxxycode/mentions`**, **`POST /foxxycode/mentions/check`**, **`/foxxycode/workspace/file`**) carries **`cwd=<folder>`** next to **`X-FoxxyCode-Session-ID`** (helper **`chat/workspaceScope.ts`**), so the **`/`** menu lists that folder's **`.foxxycode/skills`**, **`@agent:`** its subagents and **`@`** its files. The known skill names that mark a **`/name`** as a skill in the composer and in the transcript follow the same folder: another pick drops them at once and asks again, and an answer for a folder left since is discarded; a slower preview of an earlier pick never paints over a later one. Settings → Skills and Subagents list the same folder.
+- **The first message shows at once** (issue #357): the chat opens on it in the frame it is sent, with the live line under it reading `Preparing the session…`, while the folder and the branch picked on the start screen are applied and the server brings in the session's MCP servers. A folder or a branch that cannot be applied is not given up on silently: nothing is sent into another workspace, the start screen comes back as the message was sent from it - the picks, the text and the files in place - and says why under the composer (`The workspace could not be prepared: … The message was not sent.`), so sending again applies the picks again. The text waits on the start screen even when you went to another chat while the picks were being applied, and the chat that was never started does not stay in History.
+- **Chosen once**: folder + branch + worktree are set before the conversation starts. Once the transcript has messages (**`workspaceLocked`**) the picks give way to [the plate of a running chat](#the-plate-over-the-composer), which names where the chat works; the server answers **409** to **`POST .../workspace`**, and a turn already in flight answers **409** as well.
+- **The folder pick** opens the **Recent** menu (Claude Desktop style): MRU folders from **`localStorage`** **`foxxycode_workspace_recents_v1`** (**`chat/workspaceRecents.ts`**), current workspace marked with **✓**, a local filter field for a long recent list, then **`Open folder…`** at the bottom which opens the **folder browser modal** (**`WorkspaceFolderModal.tsx`**) fed by **`GET /foxxycode/workspace/folders?path=`**: rows navigate into folders, **`..`** goes up, **Open** picks the currently browsed folder, **Cancel** dismisses. The folder list is the dialog's only scrollport: it is the one child allowed to shrink (**`min-height: 0`**), so **Cancel** / **Open** stay reachable on a short browser window instead of being clipped by the dialog's height cap, and a wheel gesture past the last folder stays in the list instead of scrolling the page behind it. Verified in WebKit with **`external/ui/scripts/webkit-scroll-check.mjs`** (see below).
+- **The branch pick** opens the branch list (current first, marked selected) with a local filter for long lists. Picking one posts **`{"branch", "worktree": <checkbox>}`**: in-place checkout by default, or a dedicated feature worktree under **`<repo>/.foxxycode/worktrees/<branch>/`** when the checkbox is on. Worktree creation fetches `origin`, starts a new branch from the fresh `origin/HEAD` default and refuses the default branch or one tracking it. Without the checkbox, selecting a branch already checked out in another worktree jumps there (including back to the main checkout).
+- **The branch list is fresh**: every time it opens, the list shows the branches it already knows - the local ones and the remote ones as the last fetch left them - and fetches every configured remote of the repository in the background (**`POST /foxxycode/workspace/fetch`**, the folder the new chat picked or the session's). A spinner at the right end of the filter field says the fetch is running; the rows stay on screen and can be picked meanwhile, so the menu keeps the size it opened with. When the fetch answers, the list shows the branches as git has them after it, so a branch pushed since the last fetch joins the list without a terminal, and one deleted on its remote since leaves it (a local branch of that name stays, it is yours). A branch picked before the fetch answers stays the choice. Only a list with no branch to show yet reads **Fetching branches from the remotes…** while it waits. The fetch is `git fetch --all --prune` without tags: it only moves remote-tracking refs and never checks out, resets, merges or touches the working tree, the index, local branches or tags. It uses the repository's own credentials (a credential helper, the ssh agent) and never asks for one, in a terminal or in an askpass dialog; without the git binary only remotes that need no credentials, or take ssh keys from the agent, can be refreshed. The whole refresh is bounded to 20 seconds, past which it counts as failed.
+- **Branches only on a remote** are in the same list as the local ones, in one alphabetical order after the current branch, named as a local branch would be (**`feature/search`**, not **`origin/feature/search`**) and marked with a cloud at the start of the row; a branch you already have locally is listed once, as the local one, and a name that several remotes carry is listed once too. Picking one creates the local branch tracking the remote one - origin's when origin has it, else that of the first remote by name - in place or in a worktree as the checkbox says; before the first message the plate shows the pick and the branch is made when the chat starts.
+- **A failed refresh** (no network, a refused login, a remote that does not answer) keeps the list it had and says so in an amber note over it, **Could not refresh the remote branches. The list may be out of date.**, with git's first line of the reason under it and the whole of it in the note's tooltip. The workspace stays usable: the branches listed can still be picked.
+
+![The branch list while the remotes are fetched: the branches it already knows stay listed and pickable, a small spinner at the right end of the filter field](../assets/ui-branch-menu/branch-menu-refreshing-dark-1280.png)
+
+*While the remotes are fetched, the list stays and the spinner in the filter field marks the refresh*
 
 ![The branch list after the refresh: the current branch first, then local branches and branches only on a remote in one alphabetical list, a cloud opening each remote-only row](../assets/ui-branch-menu/branch-menu-remote-dark-1280.png)
 
 *The branch list after the refresh: branches only on a remote are marked with a cloud*
+
+![A refresh that failed: an amber note over the list with git's reason, the cached branches still listed and pickable](../assets/ui-branch-menu/branch-menu-fetch-failed-dark-1280.png)
+
+*A refresh that failed keeps the cached list under a warning*
+
+- **Worktree checkbox** (**`composer-worktree-checkbox`**, real **`input[type=checkbox]`**) is the worktree preference; when the session already runs inside a linked worktree it shows checked and disabled.
+- **History folder grouping** uses the main checkout path returned as `repoRoot` on each git session row. A conversation in `main` and conversations in its worktrees appear under one project heading, while each session keeps its own cwd. See [Git worktrees](../features/worktrees.md).
+- **Pre-session (draft/home)**: picks are stored client-side, previewed via **`GET /foxxycode/workspace/context?path=`**, and applied to the new session id on first send before **`POST /v1/responses`**. Returning from a project conversation to the start screen keeps that conversation's folder as the next-chat preview; switching to another session drops pending picks.
+- Errors (missing folder **400**, git conflicts / locked workspace **409**) keep the current chips; the context is re-fetched to stay truthful.
+- Automated checks: **`chat/workspaceContext.test.ts`**, **`chat/workspaceRecents.test.ts`** (helpers), **`chat/WorkspaceChips.test.tsx`** (chips, menus, the refresh behind the open branch list, the warning, remote rows, modal, lock), **`App.workspaceHome.test.tsx`** (which folder a refresh is asked for, and that a branch picked during it stays the choice), the scenario of the branch list during a refresh in **`features/web_ui_menus.feature`**; backend behavior is specified executable in **`features/workspace_switching.feature`** (godog), the fetch itself in **`internal/gitws/remotes_test.go`** (every remote, prune, nothing local touched, the refspec guard, the deadline, both git backends).
+
 
 ![The workspace error identifies the missing remote branch, and the draft is still in the composer](../assets/ui-branch-menu/branch-menu-stale-selection-dark-1280.png)
 
@@ -634,6 +704,7 @@ Functional checklist for **Settings -> Logical models -> Reasoning levels**
 - **Pre-session (draft/home)**: Returning home retains the selected chat's folder for the next conversation. Folder and branch picks are stored client-side, previewed via **`GET /foxxycode/workspace/context?path=`**, and applied to the new session id on first send before **`POST /v1/responses`**. Switching to another session drops pending picks.
 - Errors (missing folder **400**, git conflicts / locked workspace **409**) keep the current chips; the context is re-fetched to stay truthful.
 - Automated checks: **`chat/workspaceContext.test.ts`**, **`chat/workspaceRecents.test.ts`** (helpers), **`chat/WorkspaceChips.test.tsx`** (chips, menus, the refresh before the branch list, the warning, remote rows, modal, lock), **`App.workspaceHome.test.tsx`** (which folder a refresh is asked for); backend behavior is specified executable in **`features/workspace_switching.feature`** and **`features/svn_workspace.feature`** (godog), the fetch itself in **`internal/gitws/remotes_test.go`** (every remote, prune, nothing local touched, the refspec guard, the deadline, both git backends).
+
 ## Session list
 
 On desktop, selecting a conversation or closing History through its backdrop keeps
@@ -671,6 +742,10 @@ a fresh panel must first obtain a successful listing.
 
 *Pinned conversations lead every mode as one group, dragged into order by the row itself; the row being moved fades and the one it would land on is picked out*
 
+![History while a new chat started with a slash command is being named: a shimmering bar for its title and two for its tags](../assets/session-title-naming-dark-1280.png)
+
+*The chat started with `/rpa-init` while the describe call works out its name: its History row holds a placeholder for the title and the tags instead of the command.*
+
 ![The row menu of one conversation](../assets/sessions-history-row-menu-dark-1280.png)
 
 *One control per row: pin, rename and tags, then a rule and the two that take the conversation out of the list, with delete in the destructive colour*
@@ -681,7 +756,7 @@ a fresh panel must first obtain a successful listing.
 
 ![The History filter menu](../assets/sessions-history-filters-dark-1280.png)
 
-*Four rows, each naming its question and the answer in force; only a value moved off its default is coloured, and the choices open beside the row*
+*Four rows, each naming its question and the answer in force; only a value moved off its default is coloured, and the choices open beside the row. Here **CLI runs** is chosen, and the list holds only the runs scripts started with `foxxycode -p`*
 
 ![The History filter menu on a phone](../assets/sessions-history-filters-phone-dark-390.png)
 
@@ -696,7 +771,7 @@ a fresh panel must first obtain a successful listing.
 - Optional **`q`** query string (**title, workspace path, a tag, or the first **`user`** message content**, case insensitive substring; **not** full-chat search). Search input updates use client debouncing.
 - **Everything that decides what the list shows is one control**: the sliders button at the right end of the search row opens a menu of four rows (**`SessionsFilterMenu.tsx`**). It sits with the search because both narrow the list below; the drawer head keeps only its close button. Each row names its question and the answer in force, and its choices open beside it - hover a row with the mouse, or click or tap it, and the one before it folds; clicking the row the mouse has just opened keeps it open. The menu is rendered into the document rather than into the drawer, which clips what overflows it, so a submenu reaches past the drawer's edge. A list opens on whichever side has its whole width, the right first and the left near the window's edge; on a phone, where neither side has it, the choices fold out under their row inside the menu, and a tap on a row opens or folds it. The menu is never wider than the room left of its control, and with a list folded in it scrolls rather than run off the bottom of the screen.
   - **Status** - **Active** (the default), **Archived**, **All**: the **`archived`** query parameter. It leads, because it is the question asked most often.
-  - **Environment** - **All**, **Local**, **Gateway**, then one row per configured remote. The first three narrow the listing of whichever server is being read (**`origin`**): every conversation, the ones opened on this host, or the chats a messenger gateway is holding. They are a **filter**, so they reload nothing. A remote row is a **switch**: it points the whole app at that server, the same one the composer's environment chip makes, and that does reload - the origin filter goes with everything else. The section is left out entirely when there is only one row to choose from.
+  - **Environment** - **All**, **Local**, **Gateway**, **CLI runs**, then one row per configured remote. The first four narrow the listing of whichever server is being read (**`origin`**): every conversation, the ones opened on this host, the chats a messenger gateway is holding, or the runs of one-shot print mode (**`foxxycode -p`**), which every other row leaves out ([Sessions](../features/sessions.md#tags-and-the-archive)). They are a **filter**, so they reload nothing. A remote row is a **switch**: it points the whole app at that server, the same one the environment menu of the rail makes, and that does reload - the origin filter goes with everything else. The section is left out entirely when there is only one row to choose from.
   - **Group by** - **None**, **Date**, **Folder** (the default - a conversation is remembered by which checkout it was about far more often than by which day it happened on), **Tag**.
   - **Sort by** - **Last activity** (the default), **Date created**, **Name**: the **`sort`** parameter, each with the direction that reads naturally for its kind of value.
 
@@ -713,6 +788,7 @@ a fresh panel must first obtain a successful listing.
 - **An archived conversation is dimmed in the list and cannot be written to**: its row is muted, and opening it replaces the composer with a notice saying it is archived and one button that takes it back out. Nothing is refused on the server - the archive is a shelf, not a lock - but leaving the composer there would invite a prompt that silently undoes the operator's own *not now*. The composer learns this from **`GET /foxxycode/sessions/{id}/messages`**, which carries **`archived`**: the session listing skips the archive, so the conversation on screen may be in no page the client holds.
 - **Archiving** takes a conversation out of the working list without deleting it (**`PATCH`** with **`archived`**). The row leaves the list at once, the request goes behind it, and the list is not read again, so the rows scrolling has loaded and the place in the list stay where they were - the next conversation to archive is right there. A refused request puts the row back where it stood and says so on the row itself (*The conversation was not archived*), because the top of the list, where a list error shows, is usually out of view by then; the note goes when you try again or close History. A listing already on its way when the request settled cannot put the row back, and the next page starts one row earlier for each conversation archived out of the loaded part, so none falls between two pages. An archived row carries the archive **mark** beside its title - the state a conversation is in, not a label among its tags - and the same menu item puts it back. Archiving the conversation that is on screen swaps the composer for the same archived notice at once, and putting it back brings the composer back - the flag follows the **`PATCH`** answer, so it does not wait for the next transcript load. The **Status** filter remembers what it was set to, so a session put aside stays out of the way until the operator asks for it.
 - **Tags** of a row render under its title as small chips (the title keeps the first line to itself). They are proposed by the title generation, edited by hand in the **Tags** editor of the row menu, and written by the model's own `session_describe` tool ([Sessions](../features/sessions.md#tags-and-the-archive)).
+- **A chat being named** - the `POST /foxxycode/describe` call of a new chat's first message - shows a shimmering bar where its title will be, on its History row and in the chat header, and two short bars where its tags will be, instead of the first message (a `/rpa-init` token) or *New chat*. Both take the name and the tags the moment the call answers; an empty answer, a failure or 30 seconds without one end the placeholder too, and a name that arrives later still lands. The bars stand still under `prefers-reduced-motion`. A first message that runs a command is named by what the command does ([Sessions](../features/sessions.md#tags-and-the-archive)).
 - **The tag editor is one component in both places that show tags** (**`SessionTagEditor.tsx`**): a cross on every chip, a box that offers the labels this history already uses (most used first, its own excluded, prefix matches leading), **Enter** to file what was typed, arrow keys and **Enter** to take a suggestion, **Backspace** on an empty box to drop the last chip, **Escape** to close. There is no Save: every change is a **`PATCH`** at once. The row takes the new set **before** the request, so a second gesture made while the first is still in flight builds on it instead of undoing it; the set the server answers with - folded to lower case, whitespace as hyphens, at most eight - then replaces it, so a chip never changes spelling one refresh later, and a refused write puts back what the row carried. The folded form of what is being typed is shown under the box only when it differs from what was typed.
 - Indicators
   - A pulsing dot - the violet unread dot, a third darker - appears on every row whose turn is still running, the open conversation included. It also appears on a row with **background tasks still in flight and no turn running**, because detached work outlives the turn that started it and a row without the mark reads as finished; the dot's tooltip names which of the two it is. The count is **`backgroundRunning`** of the session listing (the model's own tasks, nothing finished, no system errand), and the listing is re-read on the turn events and on the drawer's poll, so a task that starts or ends **outside** a turn moves the dot on the next poll rather than at once. A turn waiting on a permission or a question shows that mark instead.
@@ -747,14 +823,15 @@ Session delete UX
 
 ![The session management table with the open conversation protected](../assets/sessions-management-table-dark-1280.png)
 
-*Everything stored, the archive included: a row says where it sits and what it is filed under, the **+** after its tags opens the same editor History uses, the columns sort the whole listing, and the two icons beside the search are the only destructive controls*
+*Everything stored, the archive and the print runs included: a row says where it sits and what it is filed under, a terminal sign leads the title of a run `foxxycode -p` started, the **+** after its tags opens the same editor History uses, the two selects under the search narrow the archive and the source, the columns sort the whole listing, and the two icons beside the search are the only destructive controls*
 
 **Settings -> Sessions** (**`#/settings/sessions_manager`**, **`SessionsManager.tsx`**, pure helpers in **`sessions/sessionManagerRows.ts`**) is the stored history as a table rather than a list to scroll, in a **Session management** fieldset whose (i) says what the table is for. It is a client-side tab like Appearance: the table reads and removes session bundles over **`/foxxycode/sessions`**, so it renders before the config schema has loaded. Its id is **`sessions_manager`** because **`sessions`** is already a config key - the storage directory, which this tab edits above the table (**Storage**) once the schema is in, saved with **Save all**.
 
-- **Rows** come from **`GET /foxxycode/sessions?include_stats=true`**, 50 at a time with a **Load more** button. Each one shows the title with its **workspace** underneath, the **model** the session overrode (**`default`** when it never did, meaning whatever **`agent.model`** was at the time), the **message count**, the **total tokens** (input and output in the cell tooltip), and **created** / **updated** dates (the exact instant in the tooltip). A bundle stored before FoxxyCode recorded a creation stamp shows **—** rather than a date invented from a later save.
+- **Rows** come from **`GET /foxxycode/sessions?include_stats=true&include_print=true`**, 50 at a time with a **Load more** button. Each one shows the title with its **workspace** underneath, the **model** the session overrode (**`default`** when it never did, meaning whatever **`agent.model`** was at the time), the **message count**, the **total tokens** (input and output in the cell tooltip), and **created** / **updated** dates (the exact instant in the tooltip). A bundle stored before FoxxyCode recorded a creation stamp shows **—** rather than a date invented from a later save.
 - **Search** is the same **`q`** filter the History drawer uses - title, workspace, a tag or the first user message, case insensitive - debounced as you type.
 - **Sorting** is the column headers: **Conversation** (title), **Msgs**, **Tokens**, **Created** and **Updated** are buttons, the sorted one carries a caret and an **`aria-sort`**. Clicking the column that is already sorted flips it; a different one starts where its kind of value reads naturally, a date or a count at its largest and a title at its first letter. The order goes to the server (**`sort`** and **`order`**) and applies to the **whole filtered listing before paging**, so **Load more** continues the sorted result rather than re-sorting a page.
 - **The archive** is a select beside the search: **Working list** (the default), **Archive**, **Everything**. An archived row carries a neutral **archived** badge whose tooltip says when it was put aside. Conversations are archived from **History**, not here; this tab is where you look at what the archive holds and empty it.
+- **The source** is a second select: **All sources** (the default), **Local**, **Gateway**, **CLI runs** (**`origin`**). Unlike History, the table lists the runs of one-shot print mode (**`foxxycode -p`**) with the rest, because this is where they are cleaned up, and such a row leads its title with a terminal sign whose tooltip reads **CLI run** ([Sessions](../features/sessions.md#tags-and-the-archive)). Both delete scopes reach print runs too.
 - **Deleting is two scopes, never more**: a trash icon beside the search field removes the **ticked** rows (**`POST /foxxycode/sessions/bulk-delete`** with their ids), and an archive-box icon beside it empties the **archive** (**`scope: "archived"`**, with the open conversation named in **`except`** so the protection below holds even for a scope the server resolves), both behind the shared confirmation dialog. What each does is its **tooltip** and its accessible name, not a label on its face; the only text drawn is the **selection count** badge on the first, which a tooltip cannot show at a glance. The ticked rows are what the operator can see; the archive is a scope the server resolves, because the archive may hold more than the page does - which the confirmation says in words. There is no third button that reaches further than either.
 - **Tags** render under the title as chips. Clicking one narrows the table to the conversations filed under it (**`tags`**), and a line under the toolbar says which tag is showing with a link that clears it.
 - A row has **no delete of its own**: the tick and the one button are the whole per-row surface, so the scope of a destructive click is never ambiguous.
@@ -946,7 +1023,16 @@ The fork also checks configurable send shortcuts, live bubble rotation and reatt
 ## Composer file attachments (multimodal)
 
 - The paperclip button (**`data-testid="composer-file-input"`** hidden `<input type="file">` triggered by a visible icon button) appears in the composer **only** when the active model has **`multimodal: true`** from **`GET /v1/models`**. The flag is derived from **`models[].multimodal`** in YAML config and propagated through **`ModelInfo.multimodal`** → **`llmModelMultimodal`** in **`App.tsx`** → **`Composer`** prop.
-- Attached files are held in **`attachedFiles: File[]`** state on **`Composer`**. Preview chips appear above the composer input showing file name and type icon.
+- Besides the paperclip picker, files enter **`attachedFiles`** through two more ingress paths, both gated on **`llmModelMultimodal`**:
+  - **Clipboard paste** in **`textarea#composer`**: image items (`kind === "file"`, `image/*`) are attached and the default paste is cancelled; plain-text paste is untouched. Pasted images get deterministic names **`pasted-<n>.<ext>`** (browsers name every clipboard image `image.png`).
+  - **Drag & drop** onto **`.composer-card`**: dropped files attach like a picker selection; while files are dragged over the card it shows the **`.composer-card--dragover`** drop-target affordance.
+- When the model is **not** multimodal, paste/drop rejection shows the transient inline notice **`.composer-attach-hint`** (`role="status"`, auto-clears after ~4s) instead of attaching.
+- An `image/*` attachment is a **preview card**, not a chip: the picture fills a **128×96** card (**`.composer-attachment-card`** on the composer side, **`.msg-user-file-card`** in the sent bubble, `object-fit: cover`, 12px radius) so the operator can see what was attached. Hovering highlights the card, the cursor is **`zoom-in`**, and a click opens the image in the shared viewer (**`ui/components/ImageLightbox.tsx`**: zoom levels, **+ / - / 0**, drag to pan, wheel and pinch to zoom, **Esc**, portal into `document.body`). Non-image files and locked edit-mode chips keep the icon chip with the file name. A right click on the picture, in the card or in the viewer, offers **Copy image** and **Save image** ([Workspace files](#workspace-files) describes the menu).
+  - In the composer the card's **remove** control (**`composer.removeAttachment`**) sits in its top-right corner and fades in on hover; it stays in the tab order and is visible on **`:focus-visible`**, and removing never opens the viewer. The picture the viewer opens is the local object URL - the file itself, at full size.
+  - The **sent user bubble** first renders an optimistic **`previewUrl`** blob in the card, then replaces it with the backend **`files[].preview_url`** after persistence; the blob URL is revoked at that point. What the card opens is **`files[].url`**, the original bytes from the session bundle; a message sent before that field existed opens its **`preview_url`** instead of losing the click. Reloading the dialog restores both through **`GET /foxxycode/sessions/{id}/messages`**.
+- **Attachment-only send** is valid while the selected model is multimodal: **Send** (button or **Enter**) unlocks with attachments even when the draft is empty and submits **`onSend("", files)`**; the server accepts an empty-string `input` alongside `inline_files`. If the user switches to a non-multimodal model, existing chips remain visible with **`.composer-attachment-chip--disabled`**, attachment-only Send becomes disabled, and a text send omits and retains those files.
+- The HTTP handler independently filters **`inline_files`** against the effective YAML model. This keeps a custom or stale client from forwarding or persisting files when **`multimodal`** is false.
+- Attached files are held in **`attachedFiles: File[]`** state on **`Composer`**. Preview chips appear above the composer input showing file name and type icon (or thumbnail for images).
 - On send, **`App.tsx`** reads each file as a data URL via **`FileReader`** and includes **`inline_files: [{name, data_url}]`** in the **`POST /v1/responses`** body.
 - **Agent / plan turns**: the server writes each file to **`~/.foxxycode/sessions/<id>/assets/`** (permissions **`0o444`**) and injects a **`<foxxycode_session_assets>`** XML block into the user message so the agent can **`read`** or **`cp`** those paths. Duplicate asset names get **`_1`**, **`_2`** suffixes (see `internal/session/assets.go` **`SavePartsToAssets`**).
 - **Direct YAML model turns**: each file becomes an **`image_url`** content part sent inline to the provider.
@@ -1101,9 +1187,13 @@ The chat transcript renders a flat list of UI message blocks. Each block has a `
 
 For the whole of a running turn, streaming text included, the typing dots carry a live status line (`TypingDotsMessage.tsx`, pure derivation in `chat/liveStatus.ts`, visual contract in `DESIGN.md`):
 
-![A running turn: 1m 54s, 2.6k tokens, 1 running task, Writing the answer](../assets/turn-progress-live-line-dark-1280.png)
+![A running turn: 18s, 99 tokens, 1 running task, Writing the answer](../assets/turn-progress-live-line-dark-1280.png)
 
 *The live line of a running turn: the turn clock, the generated tokens, the running background task and what the agent is doing*
+
+![The first message of a new chat on screen at once, the live line reading Preparing the session while the session's MCP server starts](../assets/session-start-preparing-dark-1280.png)
+
+*A new chat three seconds after its first message: the message is on screen, the chat already named, and the live line says the session is being prepared while its MCP server starts*
 
 - The turn's own numbers lead the line: how long the turn has been running, how many tokens the model has generated in it, how many background tasks are running right now (`15m 08s · 13.5k tokens · 1 running task · Thinking…`). Before the first token the line is the clock and the phrase alone (`57s · Waiting for the model`), and the tasks segment appears only while something runs. It is a button: it opens the [Tasks panel](../features/background-tasks.md#ui).
 - The clock and the tokens are the server's: the agent publishes `turn_progress` on the turn stream ([HTTP API](../reference/http-api.md)) and keeps the same numbers behind `GET /foxxycode/sessions/{id}/activity`, which a reloaded tab reads, so the clock carries on where it was. `chat/turnProgress.ts` folds the two sources: a reading names its turn by the server's `startedAt` and is dated by the turn's age on the server's clock, so the newer reading wins whichever way it came - an activity answer read before the stream's last frame and delivered after it is dropped, and an answer a throttled tab handles seconds late is still the same turn. The tab drops the numbers when the turn ends and on any activity read that finds the session idle, so the next turn never opens on the previous turn's clock. A server that predates `turn_progress` leaves the clock counting from the turn's user message, without tokens.
@@ -1111,6 +1201,8 @@ For the whole of a running turn, streaming text included, the typing dots carry 
 - Priority: unresolved permission prompt → unresolved question prompt → running tool call (an `in_progress` call beats a later announced `pending` one) → in-progress thinking (`Thinking…`) → a memory run in flight (`Working with memory`, from the `memory_run` events of the stream; the run itself is an invisible `memory_run` item of the turn, nothing renders it) → answer text as the turn's newest row (`Writing the answer`) → waiting on the model. The line always carries a phrase; it is never three bare dots.
 - The two prompt states render **no** step counter: nothing is running while the operator decides. The turn clock keeps counting.
 - A plain wait escalates with time: `Waiting for the model` → `The model is taking longer than usual` (15 s, `typing-dots-status--slow`) → `Still no response from the server` (60 s).
+- Before that, a turn that has shown nothing since its message reads `Preparing the session…` until the server reports it talks to its model: the first `turn_progress` of a turn carries the `preparing` phase while the turn brings in its MCP servers and waits for its model's context window (`withPreparingPhase` in `chat/liveStatus.ts`). The wait does not escalate meanwhile, since it is not the model that is slow.
+- A tool FoxxyCode does not define takes the generic `Running a tool`, which says nothing about a call an MCP server serves, so that one phrase names the server and the tool instead - `Calling browser_navigate on the MCP server playwright`. That is the identity of the step, not its arguments; what the call acts on is read on the transcript row above, which names the server and the tool as well.
 - Derivation scans back to the last `user_message`, so a stale `in_progress` row from a finished turn never drives the label. The console twin of the phrase table lives in `external/cli/status.go`.
 
 ![Separate turn and command clocks during a long-running command](../assets/status-timers-command-dark-1280.png)
@@ -1194,6 +1286,8 @@ When a later assistant answer refers to verified shared files, their cards rende
 ![Subagent arguments and transcript action](../assets/upstream-1.2.54/subagent-dark-1280.png)
 
 On a labelled wide rail, the active-turn badge sits immediately after **History** or **Scheduler**; icon-only rails keep the badge over the icon. History counts active child-subagent turns as well as ordinary active chats, while still keeping child transcripts out of the History list itself.
+
+The active-turn badge of **History** and **Scheduler** sits over the item's icon, on its top right corner, in every shape of the rail: icon-only, labelled (wide) and the rows of the phone's **More** menu; it never follows the label. History counts active chats and the turns of their subagents, while still keeping child transcripts out of the History list itself; a scheduler run is counted on **Scheduler** alone. The Scheduler's count is read when the page opens and again at every turn's start and end, whether or not the Scheduler is open.
 
 The happy path is in `features/spawn_agent_card.feature`, run by the `http,ui` godog harness through the React DOM test in `SpawnAgentCard.test.tsx`. Edge cases cover invalid arguments, absent/invalid timeouts, escaped prompt text, and history fetch failure.
 
@@ -1301,7 +1395,7 @@ Screenshot: `docs/assets/screenshot-fullhd-tasks.png`.
 The panel is docked **inside the session**, to the right of the transcript (`.bgtasks-panel`), not a shell drawer: a task belongs to the chat that started it. On `min-width: 1200px` the chat column yields only what the panel actually covers, so opening the panel on a wide window leaves the transcript and composer where they were. The route is `#/s/<sessionId>/tasks`, so a reload restores the chat and the panel together; closing writes `#/s/<sessionId>` back. A link that names a task (`#/s/<sessionId>/tasks/<task_id>`) still opens that card, and the address then drops the id. Backed by `/foxxycode/sessions/{id}/background-tasks*` (see `docs/features/background-tasks.md`).
 
 - It **polls** rather than listening on SSE, because a background task outlives the turn that started it: every 2.5s while anything runs, every 15s otherwise. A poll against an unreachable server yields a normal error result, never an unhandled rejection.
-- **Every task is one card** (`TaskCard`): status dot, a tag (`taskTag`: `shell`, the agent's name, `memory`), the title (`taskTitle`: the command, or the description of an agent run without the `agent <name>:` prefix the pool writes) and a meta line (`taskMetaLine`: elapsed against the estimate while it runs, `20s · 12:50` afterwards - the outcome is the dot's colour, and in words only in the open card's foot). An agent run carries the model and the tokens its calls spent at the right of the meta line (`agentUsage`: `agent.model` by its short name, `agent.input_tokens` plus `agent.output_tokens`), dropping under the status whole when the two do not fit; the full model id and the input / output split are the opener's `title`. Running cards stand at the top under no heading of their own - everything above the **Finished N** counter is running - and add Stop, a **bell** after the title (`.bgtask-notify`, `data-testid="bgtask-notify-<id>"`, `title` and accessible name *Wakes the agent when it ends*) when the task carries `notify_on_finish`, and, only when the model supplied `expected_seconds`, a progress bar. A finished card keeps the bell when the row carries `woke_agent` - its end started a turn - with *Woke the agent when it ended*: the woken turn shows nothing in the transcript, so the card is where the web UI says what woke the agent.
+- **Every task is one card** (`TaskCard`): status dot, a tag when it adds information the title does not already carry (`taskTag`: `shell`, the agent's name, `memory`), the title (`taskTitle`: the command, or the description of an agent run without the `agent <name>:` prefix the pool writes) and a meta line (`taskMetaLine`: start time, duration and, when supplied, the estimate or an overdue marker while it runs, start time, duration and end time once finished - the outcome is the dot's colour, and in words only in the open card's foot). An agent run carries the model, localized reasoning level and the tokens its calls spent at the right of the meta line (`agentUsage`: `agent.model` by its short name, `agent.reasoning`, `agent.input_tokens` plus `agent.output_tokens`), dropping under the status whole when the two do not fit; the full model id and the input / output split are the opener's `title`. Running cards stand at the top under no heading of their own - everything above the **Finished N** counter is running - and add Stop, a **bell** after the title (`.bgtask-notify`, `data-testid="bgtask-notify-<id>"`, `title` and accessible name *Wakes the agent when it ends*) when the task carries `notify_on_finish`, and, only when the model supplied `expected_seconds`, a progress bar. A finished card keeps the bell when the row carries `woke_agent` - its end started a turn - with *Woke the agent when it ended*: the woken turn shows nothing in the transcript, so the card is where the web UI says what woke the agent.
 - **The card is one control and opens in place.** The opener button is stretched over the card's summary, so a click anywhere expands it and the summary tints under the pointer; Stop is a sibling above that surface and never toggles the card. The open card shows the command with a copy control (an agent run shows **Show transcript** instead), the error unless it only repeats the exit code (`taskErrorText`), the output in a box with its own scroll, and once the task has finished a foot with the outcome, the exit code and the duration (`Failed · Exit code 2 · Duration 10s`; no exit code for an agent run: the pool's code for it is synthetic). Any number of cards are open at once, each reading its own output through the panel's `loadOutput` (again every 2.5 s while its task runs, once more when it ends); there is no detail pane. Which cards are open is the panel's state, not the address: the route is `#/s/<id>/tasks`, and a link that still names a task (`#/s/<id>/tasks/<task_id>`) opens that card through the panel's `focus` prop, after which the address drops the id. The pointer names its chat and is good for one use (`onFocusHonoured`): every session numbers its tasks from `bg_1` and the panel unmounts with the drawer, so a pointer the shell kept would open a card again on the next opening, in whichever chat is on screen.
 - **Finished N** is a counter; expanding it shows the same cards, capped at 40 rendered with a note naming what stays on disk - a card that is open is shown wherever it stands, so a pointer naming a task on an early row of a long session does not open a card nobody can see - and an open card whose task has just ended opens the section with it. **Clear** drops the finished history for the session.
 - Ordering is purely by start time, newest first, among the live cards and inside the finished history alike.
@@ -1337,7 +1431,7 @@ Multiple requests keep the transcript's 10px spacing. A new request scrolls into
 
 ![Two background permission cards with the standard transcript spacing](../assets/subagents/chat-permissions-spaced-dark-1280.png)
 
-*The real ChatScreen rendered with two deterministic pending task rows, Dark theme, 1280px wide.*
+*Two background subagents of one turn asking for permission at the end of the parent chat, Dark theme, 1280px wide.*
 
 Automated checks:
 
@@ -1365,6 +1459,255 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 - **external/ui/src/ui/settings/settingsSections.test.ts** (translated label and blurb for the `hooks` config tab)
 
 ![A completed subagent in Tasks](../assets/upstream-1.2.54/tasks-dark-1280.png)
+
+## Views of a chat
+
+A chat has three views beside the conversation: its **files**, its **background
+tasks** and its **edits**. Files and background tasks are a row of buttons at the top
+of the chat: **Files**, and **Tasks** at the right edge. On a desktop and a tablet
+Files is an icon with a short name; a phone shows the icon alone, the size of its top
+bar's buttons. Tasks is the control the header always had: a dot and, once the chat
+has tasks, how many run out of how many there are, the dot lit while work is in
+flight. Every button has its full name in a tooltip, the Files one with its key. A
+button opens its view, and pressed again puts it away; the button of the view on show brightens, its
+text, border and ground, the way a pointed-at one does, and the accent is kept for
+tasks that run. The background tasks open in the dock beside the chat, the files in a window
+over the chat. The edits have no button in the header: git's count on [the plate over
+the composer](#the-plate-over-the-composer) opens them. Each icon beside a word sits on
+the middle of its lowercase letters, not of the capitals: the words are mostly
+lowercase, and centred on the line the icon reads a pixel high.
+
+![A running chat: the view buttons Files and Tasks at the top, and the plate over the composer naming the repository, the branch and git's count](../assets/views-toolbar-dark-1280.png)
+
+*The view buttons at the top of a chat, and the plate over its composer*
+
+On a phone: [390 px](../assets/views-toolbar-dark-390.png). `Ctrl+Shift+F`
+(`Cmd+Shift+F` on a Mac) opens and closes the Files window from anywhere in a chat,
+the composer included.
+
+## Workspace files
+
+The **Files** window shows the session's workspace over the chat, the way the
+documentation reader does: the tree on the left, the files opened from it as tabs on
+the right. Open it with the **Files** button of the chat header, with `Ctrl+Shift+F`,
+or by clicking a workspace mention in a sent message or a file tool's path. Its address keeps the file and an
+optional line, `#/s/<id>/files?path=notes/readme.md&line=15`, so a reload opens it
+there. Escape or the close button returns to the chat and gives the focus back to
+what opened the window; whatever the dock showed stays under it, on a phone or a
+tablet too, and a click beside the window closes it the same way. Reopened, the window
+shows the files it had open, each at its line, and the address names the one on show.
+
+![The Files window: the workspace tree beside two open files, README.md on show as its source with numbered lines](../assets/workspace-files-window-dark-1280.png)
+
+*The Files window over a chat: folders first in the tree, the open files as tabs*
+
+Additional captures: [Light theme, 1280 px](../assets/workspace-files-window-light-1280.png)
+and [phone, 390 px](../assets/workspace-files-window-dark-390.png).
+
+The tree lists folders first, then files, and loads each folder as it opens. The
+filter above it searches the **whole workspace by name**, folders nobody opened
+included, with the same index as the composer's `@` picker; Escape clears it. The
+window's **⋮** menu shows hidden files (dotfiles, `node_modules`, `vendor`), wraps
+long lines, switches an SVG or an HTML file between what it draws and its source
+(**Preview**), and for the file on show reloads it, copies its path or downloads it.
+Showing hidden files does not restrict access: an explicit workspace path may still
+open a hidden file. Symlinks and special files are listed with ↗ but are not opened.
+The tree switch at the left of the head folds the tree away, and the arrows at the
+right expand the window over the whole screen. The open files stay open for the life
+of the page, so closing and reopening the window finds them where they were. Tabs that
+do not fit scroll sideways with the wheel or a swipe, and the tab on show is brought
+into view.
+
+An open file is its content and nothing over it: the tab names it, so the window shows
+no second name, no size or time and no switch of views over the file. Text files show
+numbered line windows, a line's number level with its text; a line an address or a
+link names is scrolled to, not marked, since for now a file is only read. A long file
+scrolls through without the old 512 KiB file limit: the next lines are read as you near
+the end of those on screen, so there are no pages to click. Markdown is text like any other: its source, line by line, so a
+picture or HTML in it is a line to read and nothing is loaded or run. Raster images
+have fit and actual size controls; images above 20 MiB remain downloadable.
+
+A right click on a picture (a long press on a touch screen) opens a menu with **Copy
+image** and **Save image**, here and everywhere else the web UI shows a picture: an
+attachment or a tool's picture in the chat, a diagram, the documentation and the
+full-screen viewer. **Copy image** puts the picture on the clipboard as a PNG, an SVG
+drawn at its own size; it is offered only where the browser lets a page write a
+picture there, which a page served over plain HTTP from another host does not.
+**Save image** downloads the picture, a file of the workspace under its own name.
+Escape closes the menu and leaves the viewer under it open. A picture from another
+site keeps the browser's own menu.
+
+![The Files window with the menu a right click opens on a picture: Copy image and Save image](../assets/workspace-files-window-image-menu-dark-1280.png)
+
+*The menu of a picture in the Files window*
+
+Source is coloured with the grammars of the chat's code blocks, in the active theme's
+colours, so a language the chat colours (Dart, Elixir, Haskell, Scala, PowerShell, a `Dockerfile`, a `Jenkinsfile`,
+`CMakeLists.txt` and the rest) is coloured in the window too; the grammar is chosen by
+the file's extension or name, never guessed. The lines on screen are coloured as one
+text, so a block comment or a string that spans lines keeps its colour on every line.
+A line longer than 4096 characters, a minified bundle for example, stays plain, and
+past 200,000 characters on screen the text is shown without colour.
+
+![The Files window showing an SVG drawing of the workspace as a picture](../assets/workspace-files-window-svg-dark-1280.png)
+
+*An SVG opens as a picture; **Preview** in the ⋮ menu switches it to its source*
+
+An **SVG** opens as a picture and an **HTML** file as its source; **Preview** in the
+⋮ menu switches the kind to its other view, and the browser remembers the choice for
+every file of that kind. The picture of an SVG is an image of its bytes, so a script
+in it never runs and nothing it links to is loaded. An HTML page is drawn in a
+sandboxed frame that runs no script, submits no form, opens no window and loads
+nothing from the network: its inline styles and embedded `data:` pictures show, while
+its scripts, stylesheet links and relative pictures do not, and a link out of the page
+does nothing. The page draws on a white canvas whatever the theme, as a browser tab
+would show it. A page longer than 2,000,000 characters is not drawn; its source still
+is.
+
+![The Files window drawing an HTML report of the workspace in a sandboxed frame](../assets/workspace-files-window-html-preview-dark-1280.png)
+
+*An HTML page with **Preview** on: its own styles apply, its scripts never run*
+
+Audio and video use native controls and byte ranges, including on an authenticated
+remote server and through a swarm relay, which carries the file's temporary signed
+address to the node without vouching for it ([Swarm](../operate/swarm.md)). The
+address expires after one hour; **Reload** renews it.
+
+A **PDF** opens in the browser's own viewer, the one it uses for a PDF opened from a
+link (Chrome, Edge, Firefox and Safari on a computer have one). Its bytes come through
+the same authenticated reader as a picture, up to 50 MiB, so a remote server and a
+swarm relay work too. A browser without a viewer of its own, Chrome on Android for
+one, offers the PDF as a download, as does a PDF the window could not read. Other
+binary formats can be downloaded safely.
+
+![The Files window showing a one-page PDF in the browser's own viewer](../assets/workspace-files-window-pdf-dark-1280.png)
+
+*A PDF in the browser's own viewer*
+
+Returning to the page or finishing a tool call checks the open file and the open folders again. A file that
+did not change is not read again, so the text stays where it is and a sound or a
+film keeps playing; a changed file shows *This file changed. The preview has been refreshed.* and starts over at its top
+instead of combining lines from different versions. Folders keep the rows **Load
+more files** added, and a folder that is gone folds away. The filter offers files of
+the workspace only, never paths above it or elsewhere on the disk. Selected remote environments apply to file previews and session image thumbnails. On a phone the window shows the tree or the file, one at a
+time: a file picked in the tree takes its place, and the tree switch brings the tree
+back.
+
+## Edits of a chat
+
+The edits of a chat are what git reports for its folder: every tracked file that
+differs from `HEAD`, staged or not, and every new file git does not ignore. Nothing is
+recorded per turn, so a file written by the `edit` tool, by a shell command or by an
+editor beside FoxxyCode reads the same, and a folder that is not in a git repository has
+no edits to show. Without the `git` binary on PATH the server answers through its
+built-in implementation (go-git); that one detects no renames, so a staged rename
+reads as a deletion plus an addition.
+
+- Data comes from `GET /foxxycode/sessions/{id}/changes`. One copy per chat
+  (`changes/workingCopy.ts`) serves every view that shows it: git's count on the
+  plate over the composer and the edits window. It is read when
+  the chat opens, after every turn of any chat (`event: turn_ended` on
+  `GET /foxxycode/events`, whichever surface ran the turn: chats share folders, so another
+  chat's turn moves this one's too), after a discard (`event: session_changes`),
+  shortly after a burst of finished tool calls, and when the page gets the focus back,
+  since the folder may have been edited elsewhere. A failed read keeps the last answer
+  on screen, since a restarting server must not look like a clean folder, and the
+  edits window says why the read failed when it has nothing to show yet.
+- New files are read up to 500 of them and 2 MB each; the edits window says how many
+  it left out. A repository nested in the folder is one entry, the way
+  git lists it: nothing in it is read or discarded. Files git ignores never appear.
+- When the session runs in a subfolder of a repository, only that subfolder is
+  reported, by paths relative to it.
+
+### The plate over the composer
+
+![A running chat in a linked worktree: the plate joined to the top of the composer names the repository, the worktree's branch, and git's count framed at its right edge](../assets/workspace-bar-worktree-dark-1280.png)
+
+*The plate over the composer of a chat that runs in a linked worktree*
+
+Before the first message the plate offers the folder, the branch and the worktree as a
+choice ([Per-session workspace](#per-session-workspace-folder--branch--worktree--svn)); there
+is no git count before a session. Once a chat runs, where it works is a fact rather than
+a choice, and the plate names it (`WorkspaceBar.tsx`). The plate looks like a queued message and is joined to the top edge of the composer card,
+the card's top border being the seam between them. On the left it names the
+repository (the main checkout's name in a linked worktree, with the full path in the
+tooltip) and the branch; at the right edge, while the folder has uncommitted changes,
+git's `+A −D` for it. The count sits in a light frame so it reads as a button; on hover
+the frame and the ground brighten, and it opens the edits window. A chat that runs in a
+linked worktree shows the same branch icon, and the tooltip names the worktree's
+folder. The plate is git's: a running chat in a folder that is in no git repository has
+no plate, and its composer card keeps its rounded top. The count's right edge is the
+improve-prompt wand's under it, and on a phone or a touch screen the count keeps its slim
+look with an invisible 40px hit area laid over it.
+
+### The edits window
+
+The edits have one view: a window over the chat (`EditsView.tsx`) holding every diff
+of the folder's uncommitted changes in one scrollable document. It is framed and
+headed the way the [Files window](#workspace-files) is, in the same place and at
+the same distance from the edges of the browser window: on the left of its head the
+tree switch and the title **Edits** over the folder's name and git's `+A −D`, on the
+right the **⋮** menu, the expand button and the close button. The menu holds **Side by
+side** (the split view, not offered on a phone or a tablet, where every diff reads
+inline), **Collapse all diffs** / **Expand all diffs** and **Discard all**. Git's count on the plate
+over the composer opens the window; Escape, the close button or a click beside it puts
+it away. Its address is `#/s/<id>/changes`, so a reload opens it again. There is no dock
+face for the edits: the dock beside the chat holds the background tasks, and stays as
+it was under the window.
+
+On the left the tree lists the changed files and only them, git's uncommitted changes
+in the folders they sit in, each with git's letter at the end of its row (**A** added,
+**M** modified, **D** deleted). The diffs follow in the same order. Its filter narrows the list by path; a
+file picked there scrolls the diffs to it and stays put while the diffs above it are
+still loading, and as you scroll the tree marks the file at the top, scrolling itself
+to keep that row in view when the list is long. On a
+phone the window opens on the diffs and the tree switch brings the list over them.
+
+A file section has a sticky header: the name, which folds the diff, then copy-path and
+discard, always in sight, and the file's `+a −b` at the right end. Between hunks sits a wordless separator
+rather than an `N unmodified lines` filler row. In a folder with nothing to show it says
+so: clean, or not in a git repository.
+
+![The edits window: the changed files in the tree on the left, one section per changed file on the right](../assets/session-changes-review-window-dark-1280.png)
+
+*The edits window over the folder's uncommitted changes: the tree of the changed files beside every diff in one scrollable document*
+
+**Discard** in a file's header puts that file back at `HEAD`, and **Discard all** in the
+menu every change. Each asks first in the shared confirmation dialog, which says whether the file
+goes back to its last committed content or, new since that commit, is deleted; Escape
+there answers the question and leaves the window open. Then the page posts
+`.../changes/revert` with `{"paths":[...]}` or `{"all":true}`: a tracked file gets its
+content and index entry from `HEAD` back, a file `HEAD` does not hold is deleted along
+with any folder it leaves empty, and files git ignores are never touched. A turn running in
+that folder, in this chat or in another one working there, refuses the discard
+(**409**); so does a file git no longer reports - committed or put
+back meanwhile - and then nothing of the request is applied. A commit is not offered:
+the window reads, and discarding is the one thing it writes.
+
+Code is coloured by `lowlight` (highlight.js behind a tree API, the same engine
+`rehype-highlight` gives the markdown renderer), so the `hljs-*` styles already
+in the stylesheet apply and the viewer never injects markup. The grammar comes
+from the file extension via `diffLanguage.ts`; an unknown extension renders as
+plain text rather than being guessed at.
+
+The detail route reads only the file it was asked for (`gitws.WorktreeChangeFor`):
+the viewer loads one patch at a time, and resolving the whole set per request meant a
+git subprocess per changed file on every one of them. A new file is only read once
+git has named it, so the route cannot be pointed at an arbitrary file. When git's
+report moves, the window reads again only the files whose state moved.
+
+Automated checks:
+
+- **external/ui/src/ui/changes/workingCopy.test.tsx** (one read for every view of a chat, the reads on the server's word, a tool call and the page's focus, a failed read, a folder in no repository, another environment)
+- **external/ui/src/ui/chat/WorkspaceBar.test.tsx** (the repository, the branch and the worktree in its tooltip, the count and its language)
+- **external/ui/src/ui/changes/sessionChangesText.test.ts** (path splitting) and **plurals.test.ts** (file counts by locale)
+- **external/ui/src/ui/changes/diffRows.test.ts** (unified and split row building, uneven runs, hunk gaps)
+- **external/ui/src/ui/changes/fileTree.test.ts** (directory grouping and single-child chain collapsing)
+- **external/ui/src/ui/changes/EditsView.test.tsx** (the frame and head of the Files window, the menu: side by side, collapse all, discard all; the tree of the changed files only, its filter, a pick scrolled to and marked; copy path, the skipped banner, the no-git notice, colouring on and off, a re-read only of the files that moved, discarding a file and everything after a question)
+- **external/ui/src/ui/changes/diffLanguage.test.ts** + **highlightLine.test.ts** (grammar choice, and that colouring reproduces the line exactly)
+- **internal/linediff** (unified diff and line stats; Myers' O(ND) algorithm in linear space, so a scattered edit in a large file stays a scattered edit - the old LCS table had to be abandoned above a size cap and reported such a file as a whole rewrite. The search is bounded by `snakeBudget`, which only a pair that is both enormous and almost entirely different can exhaust; that pair falls back to a wholesale replacement)
+- **internal/gitws** (`changes_test.go`, `backend_test.go`: every scenario with the git binary and again with it hidden from PATH - working-copy statuses, untracked files and the read caps, .gitignore, whitespace-preserving blob reads, a nested repository, discarding a file, a subfolder or everything, and paths outside the change set refused before anything is touched; renames with the binary only)
+- **features/session_changes.feature** (end to end over a repository: a turn edits a file and git reports it, an edit made outside the agent too, the viewer reads the diff, one file and then everything is discarded)
 
 ### Subagent transcripts
 
@@ -1992,6 +2335,69 @@ FOXXYCODE_BIN=build/foxxycode npm --prefix external/ui run check:queue
 ```
 
 **`FOXXYCODE_SHOTS_DIR`** also takes the screenshots of [Message queue](../features/message-queue.md) on a second node reached directly, **`FOXXYCODE_BROWSER_PATH`** points at an installed Chromium, **`FOXXYCODE_PORT_BASE`** moves its four ports and **`FOXXYCODE_E2E_KEEP=1`** leaves the stand running. CI runs it in the **`http,scheduler,ui,memory,cli,swarm`** job of the test matrix, after the transcript check.
+
+### Checking the views of a chat through a swarm relay
+
+The view buttons, the dock and the Files window are checked against the real binary by
+**`external/ui/scripts/files-check.mjs`**: it serves a scripted model whose first
+answer writes a file through the `write` tool, starts a **`foxxycode serve`** node that
+asks for a bearer token and a **`foxxycode serve --swarm`** relay that mounts it with its
+own client token, and drives a browser through the relay's mount only. It checks:
+
+- **the view buttons** show Files and Tasks in that order beside the title and no
+  Edits button, Files an 18px icon with its short name on a desktop, Tasks the dot,
+  the tooltip in the window on hover (the Files one with its key), the pressed one for
+  the view on show, brighter and not in the accent, which a second press puts away;
+- **the plate over the composer** names the repository and the branch, is joined to
+  the top of the composer card with the same left and right edges, carries git's count
+  at its right edge with no outline, and lightens the count's background on hover; a
+  chat in a clean folder has the plate without a count;
+- **the edits window** opens from the count, with the file the turn wrote and its
+  address, and Escape puts it away; **the dock** shows the background tasks, with no
+  tab strip anywhere; every icon beside a word sits on the middle of its lowercase
+  letters, at every width;
+- **discarding** a file from the edits window asks first, goes through the relay, and
+  with nothing left the window says the folder is clean and the count leaves the
+  plate;
+- **the Files window** opens over the chat with the filter focused, lists folders
+  first, finds a file three folders down by name, opens files as tabs with nothing over
+  the file, shows a README as its source with no picture loaded, loads a picture of the
+  workspace through the relay, expands over the rail, closes
+  on Escape, opens and closes on `Ctrl+Shift+F` with its tabs kept, and opens a
+  mention of the conversation at its line;
+- **the kinds the window draws**: a comment over three lines is coloured on each; an
+  SVG opens as a picture read through the relay, its script never runs and the beacon
+  it names is never fetched, and **Preview** turned off shows its source; an HTML file
+  opens as its source, **Preview** draws it in a frame with `sandbox=""` that fills the
+  file's place, its own style applies, its script never runs and nothing it names is
+  fetched; a PDF opens in the browser's own viewer from a `blob:` address, in a frame
+  with no sandbox (the run takes the full Chromium for this, since the headless shell
+  has no PDF viewer, and checks the download notice instead where it has none);
+- **a sound plays through the relay** from its signed address alone, the address
+  answers a range with no header, a forged one is refused by the node, and
+  **Download** saves the file under its name;
+- **on a phone** the window fits the screen, shows a file opened by its address
+  without the tree, Files is a 40 px icon beside the title, Tasks the dot and its word,
+  and the plate stays joined to the composer card with the count at its right edge;
+- **from another origin** (the node's own web UI with the relay as its environment)
+  the window reads through the relay, a `HEAD` with `If-None-Match` passes the
+  relay's preflight, the `ETag` is readable, and an open file is revalidated;
+- **at every tier of the grid** (600 to 1920 px), in English and in Russian, the
+  window fits the viewport with the tree beside the file, and the view buttons sit
+  beside the title in one row, icon and short name whole, at the top bar's height.
+
+```bash
+make build TAGS="http ui swarm"
+npm --prefix external/ui i --no-save playwright && npx --prefix external/ui playwright install chromium
+FOXXYCODE_BIN=build/foxxycode npm --prefix external/ui run check:files
+```
+
+**`FOXXYCODE_ENGINE=webkit`** runs it in WebKit, **`FOXXYCODE_SHOTS_DIR`** also takes the
+screenshots of this page on a third node reached directly, **`FOXXYCODE_BROWSER_PATH`**
+points at an installed Chromium, **`FOXXYCODE_PORT_BASE`** moves its four ports and
+**`FOXXYCODE_E2E_KEEP=1`** leaves the stand running. CI runs it in the
+**`http,scheduler,ui,memory,cli,swarm`** job of the test matrix, after the message
+queue check.
 
 ### Checking the Telegram Mini App
 

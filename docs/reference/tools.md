@@ -4,7 +4,7 @@ The built-in tools the model can call, their arguments, permissions and the mode
 
 ## Permissions
 
-The Permission column uses the classes the gate in `internal/agent/react.go` applies under `tools.permission_mode` (`ask` by default, `accept_edits`, `bypass`; see [Security and trust](../operate/security.md#permission-modes-and-prompts)):
+The Permission column uses the classes the gate in `internal/agent/react.go` applies under the session's permission mode (`ask` until another is chosen, `accept_edits`, `bypass`; see [Security and trust](../operate/security.md#permission-modes-and-prompts)):
 
 - `none`: never prompts;
 - `write`: the file-write class - prompts under `ask` unless the path was granted in this session, auto-approved under `accept_edits` and `bypass`;
@@ -33,7 +33,7 @@ The Permission column uses the classes the gate in `internal/agent/react.go` app
 
 ## Documentation (docs mode)
 
-The two writers docs mode has instead of the file tools: Markdown only, and only `README.md`, `AGENTS.md`, `DESIGN.md` and files under `docs/`, never source code or prompt templates (`internal/tools/docs_write.go`, `docs_edit.go`).
+The two writers docs mode has instead of the file tools: Markdown files only, inside the working directory after resolving links, and never under `internal/prompts` (`internal/tools/docs_write.go`, `docs_edit.go`).
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
@@ -113,7 +113,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 | `svn_log` | Revision history of the working copy, a path or a URL | `target`, `limit` | none | agent, plan, debug |
 | `svn_list` | Repository entries, for example the branches directory | `target` | none | agent, plan, debug |
 | `svn_add` | Schedule the listed paths for addition (`--parents`) | `paths` | write | agent, debug |
-| `svn_update` | Bring the working copy up to date | `revision` | write | agent, debug |
+| `svn_update` | Bring the working copy up to date; an empty `paths` updates the session folder recursively | `paths`, `revision` | write | agent, debug |
 | `svn_commit` | Commit the listed paths with a message | `paths`, `message` | write | agent, debug |
 | `svn_revert` | Discard local changes in the listed paths | `paths` | write | agent, debug |
 | `svn_resolve` | Mark conflicted paths resolved | `paths`, `accept` | write | agent, debug |
@@ -133,7 +133,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 | `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask, debug |
 | `foxxycode_docs_search` | Search FoxxyCode's own documentation, built into the binary, with BM25 over the sections, in English or Russian ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit`, `lang` | none | agent, docs, ask, debug |
 | `foxxycode_docs_read` | Read a page or a section of that documentation, or its contents without a page, in the turn's language unless `lang` names one; long pages come in parts | `page`, `offset`, `lang` | none | agent, docs, ask, debug |
-| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | none itself; the child's own calls prompt through the parent | agent, plan, debug (the child of a plan-mode parent stays in plan mode); hidden in docs and ask, at `subagents.max_depth` unless the session's own definition declared a `spawns` allowlist, and where no runtime exists, such as a scheduled run |
+| `spawn_agent` | Delegate a self-contained task to a subagent, waiting for its report or running it as a background task. A detached child wakes the parent on completion by default where available; `notify_on_finish: false` disables it. `resume` continues a finished run in its own child session instead of starting over ([Subagents](../features/subagents.md#the-spawn_agent-tool)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | none itself; the child's own calls prompt through the parent | agent, plan, debug (the child of a plan-mode parent stays in plan mode); hidden in docs and ask, and at `subagents.max_depth` except within these delegating modes when an effective built-in or user-scope `spawns` allowlist keeps it for exactly one extra level; hidden where no runtime exists |
 | `switch_model` | Change the model or reasoning level only when the user asks; applies from the next request for the session by default, or only this turn with `scope: turn` ([Session settings](../features/session-settings.md#changing-the-model-on-request)) | `model`, `reasoning`, `scope` (`session` or `turn`) | none | agent, docs, ask, debug; never offered to a subagent |
 
 ## Todo checklist
@@ -142,7 +142,7 @@ The session's plan document as a checklist, persisted in the bundle and shown as
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `foxxycode_todo_plan_read` | Read the checklist without changing it | none | none | agent, debug |
+| `foxxycode_todo_plan_read` | Read the checklist without changing it; with no checklist it answers with a note that none is active and names `foxxycode_todo_plan_replace`, never an empty result | none | none | agent, debug |
 | `foxxycode_todo_plan_replace` | Replace the whole checklist from Markdown | `markdown` | none | agent, debug |
 | `foxxycode_todo_plan_archive` | Finalise the checklist: incomplete items are marked completed and the plan is archived | none | none | agent, debug |
 | `foxxycode_todo_item_add` | Add one item, at the end or after an index | `content`, `status`, `after_index` | none | agent, debug |
@@ -220,7 +220,7 @@ With the `memory` tag, every user turn starts a memory subagent, a child agent r
 
 ## MCP tools
 
-Every enabled tool of every connected MCP server joins the same function-calling list under the name `server__tool`, with the server's own input schema and a description prefixed with `[server]` (`internal/mcp/client.go`; [MCP servers](../features/mcp.md#tool-namespacing)). Because `__` is the separator, a server name may not contain it. The definitions are appended in agent and plan mode and never in ask mode, where a call to such a name is refused at execution time. A call whose name contains `__` bypasses the registry: the agent routes it to the owning server and applies the `default` output limit to the result. There is no built-in permission prompt for MCP calls; whether a server may start is the workspace trust decision, and the per-server and per-tool disable switches bound what a running server may do ([MCP servers](../features/mcp.md#permission-model)).
+Every enabled tool of every connected MCP server joins the same function-calling list under the name `server__tool`, with the server's own input schema and a description prefixed with `[server]` (`internal/mcp/client.go`; [MCP servers](../features/mcp.md#tool-namespacing)). Because `__` is the separator, a server name may not contain it. The definitions are appended in agent, plan and debug modes and never in docs or ask mode. Ask mode also refuses such a call at execution time; docs mode omits the definitions without an execution-time MCP refusal. A call whose name contains `__` bypasses the registry: the agent routes it to the owning server and applies the `default` output limit to the result. There is no built-in permission prompt for MCP calls; whether a server may start is the workspace trust decision, and the per-server and per-tool disable switches bound what a running server may do ([MCP servers](../features/mcp.md#permission-model)).
 
 Such a call reads as an action like every built-in one rather than as its registry id: the transcript row and the console box say *calling `browser_navigate` on the MCP server `playwright`* (Russian: *запускаю browser_navigate на MCP-сервере playwright*), and the live status line spends its target on `playwright/browser_navigate`, since the generic verb cannot say what the call does. The `mcp__server__tool` spelling other agents use is read the same way. Beside the label the row names what the call acts on, from its `path`, `url` or `name` argument as for a built-in tool; a server that names its arguments otherwise falls back to the first one that reads as a label - single-line, not a body ([Web UI](../surfaces/web-ui.md#tool-call-card-bundled-spa-current)).
 

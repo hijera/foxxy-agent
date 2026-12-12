@@ -15,6 +15,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // restTimeout bounds plain REST calls; streaming requests manage their own
@@ -106,7 +107,8 @@ func (h *Handler) getJSON(ctx context.Context, path string, out interface{}) err
 	return json.Unmarshal(body, out)
 }
 
-// postJSON performs POST path with the given body; out may be nil (204/200).
+// postJSON performs POST path with the given body; out may be nil. Any 2xx is
+// success: the queue answers a new message with 201 Created.
 func (h *Handler) postJSON(ctx context.Context, path string, in interface{}, out interface{}) error {
 	ctx, cancel := context.WithTimeout(ctx, restTimeout)
 	defer cancel()
@@ -128,7 +130,7 @@ func (h *Handler) postJSON(ctx context.Context, path string, in interface{}, out
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return h.remoteError(res, body)
 	}
 	if out == nil || len(body) == 0 {
@@ -265,19 +267,33 @@ type sessionListResponse struct {
 		Title     string `json:"title,omitempty"`
 		UpdatedAt string `json:"updatedAt,omitempty"`
 		CWD       string `json:"cwd,omitempty"`
+		Origin    string `json:"origin,omitempty"`
+		Pinned    bool   `json:"pinned,omitempty"`
 	} `json:"sessions"`
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
 // listSessions reads one page of the server's session list; a non-empty cwd
-// narrows it to that workspace, the way ACP session/list does.
-func (h *Handler) listSessions(ctx context.Context, cursor, cwd string) (*sessionListResponse, error) {
+// narrows it to that workspace, the way ACP session/list does, and
+// includePrint adds the runs of one-shot print mode the listing leaves out.
+func (h *Handler) listSessions(ctx context.Context, cursor, cwd string, includePrint bool) (*sessionListResponse, error) {
+	return h.listSessionsQuery(ctx, cursor, cwd, includePrint, false)
+}
+
+func (h *Handler) listSessionsQuery(ctx context.Context, cursor, cwd string, includePrint, legacy bool) (*sessionListResponse, error) {
 	q := url.Values{"limit": {"100"}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
 	if cwd != "" {
 		q.Set("cwd", cwd)
+	}
+	if includePrint {
+		if legacy {
+			q.Set("include_print", "true")
+		} else {
+			q.Set("origin", string(session.OriginPrint))
+		}
 	}
 	var res sessionListResponse
 	if err := h.getJSON(ctx, "/foxxycode/sessions?"+q.Encode(), &res); err != nil {
@@ -332,6 +348,13 @@ func (h *Handler) sessionMessages(ctx context.Context, id string) (*messagesResp
 		return nil, err
 	}
 	return &res, nil
+}
+
+// DeleteSession removes a session and everything it spawned on the server
+// (DELETE /foxxycode/sessions/{id}): how an --ephemeral print run leaves nothing
+// behind there.
+func (h *Handler) DeleteSession(ctx context.Context, id string) error {
+	return h.deleteJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id), nil)
 }
 
 func (h *Handler) cancelSession(ctx context.Context, id string) error {

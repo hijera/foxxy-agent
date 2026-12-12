@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -40,8 +41,15 @@ func (s *idempotencyFeature) boot() {
 }
 
 func (s *idempotencyFeature) request(key, input string, stream bool) *httptest.ResponseRecorder {
+	return s.requestOrigin(key, input, stream, "")
+}
+
+func (s *idempotencyFeature) requestOrigin(key, input string, stream bool, origin string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"agent","input":%q,"stream":%t}`, input, stream)))
 	req.Header.Set("Idempotency-Key", key)
+	if origin != "" {
+		req.Header.Set(session.OriginHeader, origin)
+	}
 	w := httptest.NewRecorder()
 	s.srv.Handler().ServeHTTP(w, req)
 	return w
@@ -168,8 +176,10 @@ func TestResponseIdempotencyCORSHeaders(t *testing.T) {
 	preflight.Header.Set("Access-Control-Request-Method", "POST")
 	w := httptest.NewRecorder()
 	s.srv.Handler().ServeHTTP(w, preflight)
-	if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Idempotency-Key") {
-		t.Fatal("idempotency header not allowed")
+	for _, header := range []string{"Idempotency-Key", session.OriginHeader} {
+		if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), header) {
+			t.Fatalf("%s not allowed", header)
+		}
 	}
 	for _, origin := range []string{"https://first.example", "https://second.example"} {
 		r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"agent","input":"hello"}`))
@@ -180,5 +190,67 @@ func TestResponseIdempotencyCORSHeaders(t *testing.T) {
 		if w.Header().Get("Access-Control-Allow-Origin") != origin {
 			t.Fatalf("replayed stale CORS policy: %v", w.Header())
 		}
+	}
+}
+
+func TestResponseIdempotencyIncludesAndValidatesSessionOrigin(t *testing.T) {
+	s := &idempotencyFeature{root: t.TempDir()}
+	s.boot()
+	defer s.srv.Drain()
+	first := s.request("origin-key", "local text", false)
+	if first.Code != 200 {
+		t.Fatalf("first status = %d", first.Code)
+	}
+	printRun := s.requestOrigin("origin-key", "print text", false, session.PrintOrigin)
+	if printRun.Code != 200 || printRun.Header().Get("Idempotency-Replayed") != "" || s.calls != 2 {
+		t.Fatalf("print request conflicted with the local response: status=%d calls=%d headers=%v", printRun.Code, s.calls, printRun.Header())
+	}
+	printReplay := s.requestOrigin("origin-key", "print text", false, session.PrintOrigin)
+	if printReplay.Code != 200 || printReplay.Header().Get("Idempotency-Replayed") != "true" || s.calls != 2 {
+		t.Fatalf("print response was not replayed in its own origin: status=%d calls=%d headers=%v", printReplay.Code, s.calls, printReplay.Header())
+	}
+	localReplay := s.request("origin-key", "local text", false)
+	if localReplay.Code != 200 || localReplay.Header().Get("Idempotency-Replayed") != "true" || s.calls != 2 {
+		t.Fatalf("local response was not replayed in its own origin: status=%d calls=%d headers=%v", localReplay.Code, s.calls, localReplay.Header())
+	}
+	invalid := s.requestOrigin("origin-key", "same text", false, "gateway")
+	if invalid.Code != http.StatusBadRequest || s.calls != 2 {
+		t.Fatalf("invalid origin: status=%d calls=%d", invalid.Code, s.calls)
+	}
+}
+
+func TestResponseIdempotencyReplaysBareLegacyPrintReceipt(t *testing.T) {
+	s := &idempotencyFeature{root: t.TempDir()}
+	s.boot()
+	defer s.srv.Drain()
+	seed := s.requestOrigin("seed-print-session", "seed", false, session.PrintOrigin)
+	if seed.Code != http.StatusOK {
+		t.Fatalf("seed print session: status=%d", seed.Code)
+	}
+	sessionID := seed.Header().Get("X-FoxxyCode-Session-ID")
+	s.calls = 0
+	body := `{"model":"agent","input":"fix it","stream":false}`
+	receipt, claimed, err := s.srv.mgr.FileStore().ClaimResponseRequest("legacy-print", session.ObservationHash("/v1/responses", "", body), sessionID)
+	if err != nil || !claimed {
+		t.Fatalf("seed legacy receipt: claimed=%v err=%v", claimed, err)
+	}
+	file, err := receipt.CreateBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("legacy answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Completed = true
+	receipt.Code = http.StatusOK
+	if err := receipt.Save(); err != nil {
+		t.Fatal(err)
+	}
+	w := s.requestOrigin("legacy-print", "fix it", false, session.PrintOrigin)
+	if w.Code != http.StatusOK || w.Header().Get("Idempotency-Replayed") != "true" || w.Body.String() != "legacy answer" || s.calls != 0 {
+		t.Fatalf("legacy replay: status=%d replayed=%q body=%q calls=%d", w.Code, w.Header().Get("Idempotency-Replayed"), w.Body.String(), s.calls)
 	}
 }

@@ -1,10 +1,10 @@
 # Инструменты
 
-Встроенные инструменты, которые может вызывать модель, их аргументы, разрешения и режимы, в которых они доступны. Имена инструментов, имена аргументов и флаги разрешений взяты из конструкторов в `internal/tools` и в необязательных пакетах; `internal/tools.NewRegistryFor` собирает из них реестр, а `internal/agent.ToolSetForMode` в `internal/agent/toolsets.go` решает, какие определения каждый режим отправляет модели. Режимы "Агент" и `debug` ничем не ограничены, у режимов "План", `docs` и "Чат" фиксированные белые списки, а режим "Чат" перепроверяет свой список при выполнении, чтобы вызов, повторённый из истории, не мог выйти за его пределы. Почему режимы устроены именно так, объяснено в разделе [Режимы работы](../features/modes.md#пять-режимов), а как добавить инструмент, описано в разделе [Собственные инструменты](../contributing/custom-tools.md).
+Встроенные инструменты, которые может вызывать модель, их аргументы, разрешения и режимы, в которых они доступны. Имена инструментов, имена аргументов и флаги разрешений взяты из конструкторов в `internal/tools` и в необязательных пакетах; `internal/tools.NewRegistryFor` собирает из них реестр, а `internal/agent.ToolSetForMode` в `internal/agent/toolsets.go` решает, какие определения каждый режим отправляет модели. Режимы "Агент" и "Отладка" ничем не ограничены; у режимов "План", "Документация" и "Чат" фиксированные белые списки, а режим "Чат" перепроверяет свой список при выполнении, чтобы вызов, повторённый из истории, не мог выйти за его пределы. Почему режимы устроены именно так, объяснено в разделе [Режимы работы](../features/modes.md#пять-режимов), а как добавить инструмент, описано в разделе [Собственные инструменты](../contributing/custom-tools.md).
 
 ## Разрешения
 
-Столбец "Разрешение" использует классы, которые применяет проверка разрешений в `internal/agent/react.go` при заданном `tools.permission_mode` (`ask` по умолчанию, `accept_edits`, `bypass`; см. [Безопасность и доверие](../operate/security.md#режимы-разрешений-и-запросы)):
+Столбец "Разрешение" использует классы, которые применяет проверка разрешений в `internal/agent/react.go` при режиме разрешений сессии (`ask`, пока не выбран другой, `accept_edits`, `bypass`; см. [Безопасность и доверие](../operate/security.md#режимы-разрешений-и-запросы)):
 
 - `none` - никогда не спрашивает;
 - `write` - класс записи файлов. При `ask` спрашивает, если путь не был разрешён в этой сессии, при `accept_edits` и `bypass` одобряется автоматически;
@@ -17,28 +17,28 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `read` | Читает файл как текст, при необходимости в диапазоне строк с отсчётом от 1, или выводит содержимое каталога; текст в другой кодировке (UTF-16, устаревшая кодовая страница) переводится в UTF-8. Файл PNG, JPEG, GIF или WebP (тип определяется по содержимому) показывается модели с `models[].multimodal: true` как картинка размером до 3,75 МБ и до 8000 пикселей по стороне, только если файл читается целиком до конца, причём GIF - своим первым кадром, и веб-интерфейс и чат Telegram тоже его показывают ([Изображения](../features/images.md)); любой другой двоичный файл (PDF, архив), как и картинка для модели без `multimodal`, отклоняется с указанием типа и размера | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `keep_result` | Помечает уже прочитанную страницу или результат grep как полезные, чтобы вытеснение результатов их сохранило ([Сжатие контекста](../features/compaction.md#вытеснение-результатов)) | `path`, `offset`, `limit`, `pattern` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `glob` | Ищет файлы по glob-шаблону, сначала самые новые, не больше 100 путей | `pattern`, `path` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `grep` | Ищет по содержимому файлов регулярным выражением | `pattern`, `path`, `glob`, `case_sensitive`, `max_results`, `keep` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `print_tree` | Выводит дерево каталогов, как `tree` | `path`, `depth` | none | `agent`, `plan`, `ask`, `debug` |
-| `edit` | Заменяет точный фрагмент текста; окончания строк сохраняются | `path`, `oldString`, `newString`, `replaceAll` | write | `agent`, `debug` |
-| `write` | Создаёт или перезаписывает файл; родительские каталоги создаются | `path`, `content` | write | `agent`, `debug` |
-| `apply_patch` | Применяет unified diff или патч Codex V4A | `path`, `patch` | write | `agent`, `debug` |
-| `mkdir` | Создаёт каталог; `parents` работает как `mkdir -p` | `path`, `parents` | write | `agent`, `debug` |
-| `rmdir` | Удаляет пустой каталог | `path` | write | `agent`, `debug` |
-| `touch` | Создаёт пустой файл или обновляет время его изменения | `path`, `create_parents` | write | `agent`, `debug` |
-| `rm` | Удаляет файл или, с `recursive`, всё дерево | `path`, `recursive` | write | `agent`, `debug` |
-| `mv` | Перемещает или переименовывает; родительские каталоги назначения создаются | `src`, `dst` | write | `agent`, `debug` |
+| `read` | Читает файл как текст, при необходимости в диапазоне строк с отсчётом от 1, или выводит содержимое каталога; текст в другой кодировке (UTF-16, устаревшая кодовая страница) переводится в UTF-8. Файл PNG, JPEG, GIF или WebP (тип определяется по содержимому) показывается модели с `models[].multimodal: true` как картинка размером до 3,75 МБ и до 8000 пикселей по стороне, только если файл читается целиком до конца, причём GIF - своим первым кадром, и веб-интерфейс и чат Telegram тоже его показывают ([Изображения](../features/images.md)); любой другой двоичный файл (PDF, архив), как и картинка для модели без `multimodal`, отклоняется с указанием типа и размера | `path`, `offset`, `limit`, `recursive`, `show_hidden`, `keep` | none | agent, plan, docs, ask, debug |
+| `keep_result` | Помечает уже прочитанную страницу или результат grep как полезные, чтобы вытеснение результатов их сохранило ([Сжатие контекста](../features/compaction.md#вытеснение-результатов)) | `path`, `offset`, `limit`, `pattern` | none | agent, plan, docs, ask, debug |
+| `glob` | Ищет файлы по glob-шаблону, сначала самые новые, не больше 100 путей | `pattern`, `path` | none | agent, plan, docs, ask, debug |
+| `grep` | Ищет по содержимому файлов регулярным выражением | `pattern`, `path`, `glob`, `case_sensitive`, `max_results`, `keep` | none | agent, plan, docs, ask, debug |
+| `print_tree` | Выводит дерево каталогов, как `tree` | `path`, `depth` | none | agent, plan, ask, debug |
+| `edit` | Заменяет точный фрагмент текста; окончания строк сохраняются | `path`, `oldString`, `newString`, `replaceAll` | write | agent, debug |
+| `write` | Создаёт или перезаписывает файл; родительские каталоги создаются | `path`, `content` | write | agent, debug |
+| `apply_patch` | Применяет unified diff или патч Codex V4A | `path`, `patch` | write | agent, debug |
+| `mkdir` | Создаёт каталог; `parents` работает как `mkdir -p` | `path`, `parents` | write | agent, debug |
+| `rmdir` | Удаляет пустой каталог | `path` | write | agent, debug |
+| `touch` | Создаёт пустой файл или обновляет время его изменения | `path`, `create_parents` | write | agent, debug |
+| `rm` | Удаляет файл или, с `recursive`, всё дерево | `path`, `recursive` | write | agent, debug |
+| `mv` | Перемещает или переименовывает; родительские каталоги назначения создаются | `src`, `dst` | write | agent, debug |
 
-## Документация (режим Документация)
+## Документация (режим docs)
 
-В режиме документации два инструмента редактируют Markdown в `README.md`, `AGENTS.md`, `DESIGN.md` и под `docs/`.
+Два инструмента записи, которые есть в режиме docs вместо файловых: только Markdown-файлы внутри рабочей папки после разрешения ссылок и никогда внутри `internal/prompts` (`internal/tools/docs_write.go`, `docs_edit.go`).
 
-| Инструмент | Назначение | Аргументы |
-|---|---|---|
-| `docs_write` | Создать документ или перезаписать его с флагом `overwrite` | `path`, `content`, `overwrite` |
-| `docs_edit` | Заменить точный фрагмент текста в документе | `path`, `oldString`, `newString` |
+| Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
+|---|---|---|---|---|
+| `docs_write` | Создать документационный файл или перезаписать его при `overwrite` | `path`, `content`, `overwrite` | нет | docs |
+| `docs_edit` | Заменить точный диапазон текста в документационном файле | `path`, `oldString`, `newString` | нет | docs |
 
 ## Оболочка и фоновые задачи
 
@@ -46,24 +46,24 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `run_command` | Выполняет команду в рабочей папке через оболочку хоста; необязательный `cwd` меняет каталог только для этой команды. `background: true` возвращает идентификатор задачи и по умолчанию будит агента по завершении, где это возможно. Команда переднего плана, которая не уложилась в свой тайм-аут, передаётся в пул и тоже по умолчанию будит агента по завершении; `notify_on_finish: false` отключает оба пробуждения | `command`, `cwd`, `permission_rationale`, `timeout_seconds`, `background`, `notify_on_finish`, `expected_seconds` | command | `agent`, `plan`, `debug` |
-| `share_file` | Копирует один обычный файл, не символическую ссылку, из рабочей папки в текущую сохранённую сессию как неизменяемый артефакт для скачивания. Копия адресуется по содержимому, ограничена 25 МиБ (100 МиБ на сессию) и не попадает ни в промпты модели, ни в экспорт транскрипта. Субагентам инструмент недоступен. | `path` | always | `agent`, `debug` |
-| `worktree_create` | Делает fetch из origin, создаёт или переиспользует [worktree для ветки фичи](../features/worktrees.md) от ветки по умолчанию (для создания нужен доступный `origin`) и переносит в него сессию; `branch` в виде `<remote>/<name>` открывает локальную ветку `<name>`, которая отслеживает эту удалённую ветку | `branch` | always | `agent`, `debug` |
-| `background_list` | Выводит фоновые задачи сессии со статусом, прошедшим временем и оценкой | нет | none | `agent`, `plan`, `debug` |
-| `background_output` | Возвращает собранные stdout и stderr задачи | `task_id`, `tail_lines` | none | `agent`, `plan`, `debug` |
-| `background_wait` | Ждёт завершения задачи; ожидание ограничено значением по умолчанию и максимумом | `task_id`, `timeout_seconds` | none | `agent`, `plan`, `debug` |
-| `background_stop` | Завершает задачу и всё, что она запустила | `task_id` | none | `agent`, `plan`, `debug` |
-| `background_reap` | Находит и завершает процессы этой сессии, которые пережили запустивший их запуск | нет | always | `agent`, `debug` |
-| `preview_server` | Раздаёт каталог проекта как статический сайт на свободном порту localhost и возвращает адрес, который пользователь может открыть; сервер работает как фоновая задача, пока его не остановят ([Сервер предпросмотра](../features/preview-server.md)) | `path`, `timeout_seconds` | none | `agent`, `debug` |
-| `ssh_run_command` | Выполняет команду на удалённом хосте по SSH, используя сокет SSH-агента, а затем файлы ключей ([Конфигурация](../getting-started/configuration.md#удалённое-выполнение-по-ssh)) | `host`, `command`, `port`, `timeout_seconds`, `permission_rationale` | always | `agent`, `debug` |
+| `run_command` | Выполняет команду в рабочей папке через оболочку хоста; необязательный `cwd` меняет каталог только для этой команды. `background: true` возвращает идентификатор задачи и по умолчанию будит агента по завершении, где это возможно. Команда переднего плана, которая не уложилась в свой тайм-аут, передаётся в пул и тоже по умолчанию будит агента по завершении; `notify_on_finish: false` отключает оба пробуждения | `command`, `cwd`, `permission_rationale`, `timeout_seconds`, `background`, `notify_on_finish`, `expected_seconds` | command | agent, plan, debug |
+| `share_file` | Копирует один обычный файл, не символическую ссылку, из рабочей папки в текущую сохранённую сессию как неизменяемый артефакт для скачивания. Копия адресуется по содержимому, ограничена 25 МиБ (100 МиБ на сессию) и не попадает ни в промпты модели, ни в экспорт транскрипта. Субагентам инструмент недоступен. | `path` | always | agent, debug |
+| `worktree_create` | Делает fetch из origin, создаёт или переиспользует [worktree для ветки фичи](../features/worktrees.md) от ветки по умолчанию (для создания нужен доступный `origin`) и переносит в него сессию; `branch` в виде `<remote>/<name>` открывает локальную ветку `<name>`, которая отслеживает эту удалённую ветку | `branch` | always | agent, debug |
+| `background_list` | Выводит фоновые задачи сессии со статусом, прошедшим временем и оценкой | нет | none | agent, plan, debug |
+| `background_output` | Возвращает собранные stdout и stderr задачи | `task_id`, `tail_lines` | none | agent, plan, debug |
+| `background_wait` | Ждёт завершения задачи; ожидание ограничено значением по умолчанию и максимумом | `task_id`, `timeout_seconds` | none | agent, plan, debug |
+| `background_stop` | Завершает задачу и всё, что она запустила | `task_id` | none | agent, plan, debug |
+| `background_reap` | Находит и завершает процессы этой сессии, которые пережили запустивший их запуск | нет | always | agent, debug |
+| `preview_server` | Раздаёт каталог проекта как статический сайт на свободном порту localhost и возвращает адрес, который пользователь может открыть; сервер работает как фоновая задача, пока его не остановят ([Сервер предпросмотра](../features/preview-server.md)) | `path`, `timeout_seconds` | none | agent, debug |
+| `ssh_run_command` | Выполняет команду на удалённом хосте по SSH, используя сокет SSH-агента, а затем файлы ключей ([Конфигурация](../getting-started/configuration.md#удалённое-выполнение-по-ssh)) | `host`, `command`, `port`, `timeout_seconds`, `permission_rationale` | always | agent, debug |
 
 ## Веб
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `websearch` | Ищет сразу в нескольких поисковиках, объединяет результаты и сообщает, чем закончился запрос к каждому поисковику | `query`, `page`, `max_results`, `site` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `webfetch` | Скачивает публичную страницу и возвращает её основной текст в Markdown; частные сети и localhost отклоняются, в том числе после любого перенаправления | `url`, `timeout_seconds`, `max_chars` | none | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `http_request` | Отправляет любой HTTP- или HTTPS-запрос, как curl, и возвращает строку статуса, заголовки и тело или сохраняет тело в файл ([HTTP-запросы](../features/http-requests.md)) | `url`, `method`, `query`, `headers`, одно из `body` / `body_base64` / `body_file` / `json` / `form` / `form_data`, `output_file`, `follow_redirects`, `proxy`, `verify_tls`, `timeout_seconds`, `permission_rationale` | http | `agent`, `debug` |
+| `websearch` | Ищет сразу в нескольких поисковиках, объединяет результаты и сообщает, чем закончился запрос к каждому поисковику | `query`, `page`, `max_results`, `site` | none | agent, plan, docs, ask, debug |
+| `webfetch` | Скачивает публичную страницу и возвращает её основной текст в Markdown; частные сети и localhost отклоняются, в том числе после любого перенаправления | `url`, `timeout_seconds`, `max_chars` | none | agent, plan, docs, ask, debug |
+| `http_request` | Отправляет любой HTTP- или HTTPS-запрос, как curl, и возвращает строку статуса, заголовки и тело или сохраняет тело в файл ([HTTP-запросы](../features/http-requests.md)) | `url`, `method`, `query`, `headers`, одно из `body` / `body_base64` / `body_file` / `json` / `form` / `form_data`, `output_file`, `follow_redirects`, `proxy`, `verify_tls`, `timeout_seconds`, `permission_rationale` | http | agent, debug |
 
 
 
@@ -85,80 +85,82 @@
 
 ## Браузер
 
-При сборке с тегом `browser` и включённом `browser.enable` инструменты `foxxycode_browser_*` управляют отдельным процессом Chrome или Chromium для сессии. Они открывают страницы и вкладки, читают элементы, взаимодействуют с формами, показывают сетевые запросы и снимают скриншоты. Действия со скриншотом принимают `screenshot` и `screenshot_prompt`. Процесс завершается вместе с сессией или по вызову `foxxycode_browser_close`. Список инструментов и примеры есть в [руководстве по браузеру](../features/browser-tool.md).
+Интерактивный браузер управляет настоящим Chrome или Chromium через chromedp и возвращает скриншоты модели ([Инструмент браузера](../features/browser-tool.md)). Инструменты существуют только в сборке с тегом `browser` и регистрируются при включённом `browser.enable` (`internal/tools/browser`); каждая сессия получает собственный процесс браузера, закрываемый сессией или `foxxycode_browser_close`.
+
+Действия, которые умеют делать скриншот, принимают необязательные аргументы `screenshot` и `screenshot_prompt`. См. [Работа со скриншотами](../features/browser-tool.md#работа-со-скриншотами) для значений по умолчанию, визуальных проверок и ограничения бюджета запросов.
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `foxxycode_browser_navigate` | Открывает URL; возвращает итоговый URL, вывод консоли и скриншот | `url` | always | `agent`, `debug` |
-| `foxxycode_browser_click` | Нажимает элемент или точку viewport | `selector` или `x`, `y` | always | `agent`, `debug` |
-| `foxxycode_browser_navigate_back` | Перемещается по истории текущей вкладки | `direction` | always | `agent`, `debug` |
-| `foxxycode_browser_fill_form` | Заполняет input, textarea, select и checkbox одним действием | `fields` | always | `agent`, `debug` |
-| `foxxycode_browser_press_key` | Отправляет настоящие события клавиш, включая модификаторы | `key`, `selector` | always | `agent`, `debug` |
-| `foxxycode_browser_select_option` | Перечисляет варианты или выбирает один по значению или видимой подписи | `selector`, `value`, `label` | always | `agent`, `debug` |
-| `foxxycode_browser_drag` | Перетаскивает событиями мыши между элементами или координатами | `from_selector` или `from_x`, `from_y`; `to_selector` или `to_x`, `to_y` | always | `agent`, `debug` |
-| `foxxycode_browser_upload_file` | Прикрепляет локальные файлы к полю выбора файла | `selector`, `path` или `paths` | always | `agent`, `debug` |
-| `foxxycode_browser_wait_for` | Ждёт текст, его исчезновение, селектор или паузу | `text`, `gone_text`, `selector`, `seconds` | none | `agent`, `debug` |
-| `foxxycode_browser_handle_dialog` | Готовит одноразовый ответ до вызова диалога | `accept`, `prompt_text` | always | `agent`, `debug` |
-| `foxxycode_browser_tabs` | Перечисляет, открывает, выбирает или закрывает вкладки | `action`, `tab`, `url` | always | `agent`, `debug` |
-| `foxxycode_browser_resize` | Меняет размер viewport или сбрасывает его нулевыми размерами | `width`, `height` | always | `agent`, `debug` |
-| `foxxycode_browser_find` | Ищет подходящие строки в текстовом outline страницы | `query` | none | `agent`, `debug` |
-| `foxxycode_browser_network` | Перечисляет запросы или читает тело ответа | `what`, `filter`, `id` | none | `agent`, `debug` |
-| `foxxycode_browser_route` | Подменяет ответы, удаляет или перечисляет моки, переключает режим offline | `action`, `url_substring`, `status`, `content_type`, `body` | always | `agent`, `debug` |
-| `foxxycode_browser_storage_set` | Записывает, удаляет или очищает localStorage, sessionStorage и cookies | `scope`, `action`, `key`, `value` | always | `agent`, `debug` |
-| `foxxycode_browser_fill` | Заменяет значение input или textarea по селектору | `selector`, `text` | always | `agent`, `debug` |
-| `foxxycode_browser_hover` | Наводит мышь на элемент, показывая меню и подсказки по наведению | `selector` | always | `agent`, `debug` |
-| `foxxycode_browser_scroll` | Прокручивает элемент в видимую область или окно на смещение в пикселях | `selector`, `x`, `y` | always | `agent`, `debug` |
-| `foxxycode_browser_evaluate` | Выполняет выражение JavaScript на странице и возвращает его результат как JSON | `expression` | always | `agent`, `debug` |
-| `foxxycode_browser_screenshot` | Снимает текущую страницу | `screenshot_prompt` | none | `agent`, `debug` |
-| `foxxycode_browser_read_page` | Описывает страницу outline: строка на элемент с селектором для действия, без скриншота | `interactive_only` | none | `agent`, `debug` |
-| `foxxycode_browser_inspect` | Сообщает о хранилище и cookies, времени загрузки или памяти, не трогая страницу | `what` | none | `agent`, `debug` |
-| `foxxycode_browser_page_log` | Вывод консоли, неперехваченные исключения и неудачные сетевые ответы с прошлого отчёта | нет | none | `agent`, `debug` |
-| `foxxycode_browser_close` | Закрывает браузер сессии и освобождает процесс Chrome | нет | none | `agent`, `debug` |
+| `foxxycode_browser_navigate` | Открыть URL; возвращает конечный URL, вывод консоли и скриншот | `url` | всегда | agent, debug |
+| `foxxycode_browser_click` | Нажать элемент или точку viewport | `selector` или `x`, `y` | всегда | agent, debug |
+| `foxxycode_browser_navigate_back` | Перейти по истории текущей вкладки | `direction` | всегда | agent, debug |
+| `foxxycode_browser_fill_form` | Заполнить input, textarea, select и checkbox одним действием | `fields` | всегда | agent, debug |
+| `foxxycode_browser_press_key` | Отправить настоящие события клавиш, включая модификаторы | `key`, `selector` | всегда | agent, debug |
+| `foxxycode_browser_select_option` | Перечислить варианты или выбрать по значению/видимой подписи | `selector`, `value`, `label` | всегда | agent, debug |
+| `foxxycode_browser_drag` | Перетащить между элементами или координатами | `from_selector` или `from_x`, `from_y`; `to_selector` или `to_x`, `to_y` | всегда | agent, debug |
+| `foxxycode_browser_upload_file` | Прикрепить локальные файлы к file input | `selector`, `path` или `paths` | всегда | agent, debug |
+| `foxxycode_browser_wait_for` | Ждать текст, его исчезновение, селектор или задержку | `text`, `gone_text`, `selector`, `seconds` | нет | agent, debug |
+| `foxxycode_browser_handle_dialog` | Подготовить одноразовый ответ перед вызовом диалога | `accept`, `prompt_text` | всегда | agent, debug |
+| `foxxycode_browser_tabs` | Перечислить, открыть, выбрать или закрыть вкладки | `action`, `tab`, `url` | всегда | agent, debug |
+| `foxxycode_browser_resize` | Изменить размер viewport или сбросить его нулевыми размерами | `width`, `height` | всегда | agent, debug |
+| `foxxycode_browser_find` | Найти совпадающие строки в текстовом outline страницы | `query` | нет | agent, debug |
+| `foxxycode_browser_network` | Перечислить запросы или прочитать тело ответа | `what`, `filter`, `id` | нет | agent, debug |
+| `foxxycode_browser_route` | Подменять ответы, удалять или перечислять подмены, переключать offline | `action`, `url_substring`, `status`, `content_type`, `body` | всегда | agent, debug |
+| `foxxycode_browser_storage_set` | Установить, удалить или очистить localStorage, sessionStorage или cookies | `scope`, `action`, `key`, `value` | всегда | agent, debug |
+| `foxxycode_browser_fill` | Заменить значение input или textarea по селектору | `selector`, `text` | всегда | agent, debug |
+| `foxxycode_browser_hover` | Навести указатель на элемент, показав меню и подсказки | `selector` | всегда | agent, debug |
+| `foxxycode_browser_scroll` | Прокрутить элемент в видимую область или окно по смещениям в пикселях | `selector`, `x`, `y` | всегда | agent, debug |
+| `foxxycode_browser_evaluate` | Вычислить выражение JavaScript на странице и вернуть JSON-результат | `expression` | всегда | agent, debug |
+| `foxxycode_browser_screenshot` | Снять текущую страницу | `screenshot_prompt` | нет | agent, debug |
+| `foxxycode_browser_read_page` | Представить страницу как outline по одной строке на элемент с селектором для действия, без скриншота | `interactive_only` | нет | agent, debug |
+| `foxxycode_browser_inspect` | Сообщить хранилище и cookies, время загрузки или память, не трогая страницу | `what` | нет | agent, debug |
+| `foxxycode_browser_page_log` | Вывод консоли, непойманные исключения и неудачные ответы сети с прошлого отчёта | нет | нет | agent, debug |
+| `foxxycode_browser_close` | Закрыть браузер сессии и завершить процесс Chrome | нет | нет | agent, debug |
 
 ## Subversion
 
-Инструменты `svn_*` доступны для копии Subversion при включённом `vcs.svn` и установленном клиенте. `svn_info`, `svn_status`, `svn_diff`, `svn_log` и `svn_list` читают состояние. Команды, которые меняют копию или репозиторий, требуют разрешения на запись и работают с явно указанными путями.
+Инструменты рабочей копии SVN; регистрируются при включённом `vcs.svn` и установленном клиенте (`internal/tools/svn`). Класс записи применяется к каждой команде, меняющей рабочую копию или репозиторий, а пути всегда задаются явно, поэтому вложенный git checkout в той же папке не затрагивается.
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `svn_info` | Ветка, URL репозитория, корень рабочей копии и ревизия папки сессии | нет | none | `agent`, `plan`, `debug` |
-| `svn_status` | Состояние рабочей копии в колонках svn | `paths` | none | `agent`, `plan`, `debug` |
-| `svn_diff` | Unified diff рабочей копии или между ревизиями | `paths`, `revision` | none | `agent`, `plan`, `debug` |
-| `svn_log` | История ревизий рабочей копии, пути или URL | `target`, `limit` | none | `agent`, `plan`, `debug` |
-| `svn_list` | Записи репозитория, например каталог веток | `target` | none | `agent`, `plan`, `debug` |
-| `svn_add` | Ставит перечисленные пути в очередь на добавление (`--parents`) | `paths` | write | `agent`, `debug` |
-| `svn_update` | Обновляет рабочую копию | `revision` | write | `agent`, `debug` |
-| `svn_commit` | Коммитит перечисленные пути с сообщением | `paths`, `message` | write | `agent`, `debug` |
-| `svn_revert` | Отбрасывает локальные изменения в перечисленных путях | `paths` | write | `agent`, `debug` |
-| `svn_resolve` | Помечает конфликтные пути разрешёнными | `paths`, `accept` | write | `agent`, `debug` |
-| `svn_switch` | Переключает рабочую копию на другую ветку на месте | `branch` | write | `agent`, `debug` |
-| `svn_merge` | Сливает другую ветку в рабочую копию | `source`, `revision` | write | `agent`, `debug` |
-| `svn_checkout` | Делает checkout ветки в отдельную папку | `branch`, `destination`, `revision` | write | `agent`, `debug` |
+| `svn_info` | Ветка, URL репозитория, корень рабочей копии и ревизия папки сессии | нет | нет | agent, plan, debug |
+| `svn_status` | Состояние рабочей копии в колонках svn | `paths` | нет | agent, plan, debug |
+| `svn_diff` | Унифицированный diff рабочей копии или между ревизиями | `paths`, `revision` | нет | agent, plan, debug |
+| `svn_log` | История ревизий рабочей копии, пути или URL | `target`, `limit` | нет | agent, plan, debug |
+| `svn_list` | Записи репозитория, например каталог веток | `target` | нет | agent, plan, debug |
+| `svn_add` | Поставить перечисленные пути на добавление (`--parents`) | `paths` | запись | agent, debug |
+| `svn_update` | Обновить рабочую копию до актуального состояния; пустой `paths` рекурсивно обновляет папку сессии | `paths`, `revision` | запись | agent, debug |
+| `svn_commit` | Зафиксировать перечисленные пути с сообщением | `paths`, `message` | запись | agent, debug |
+| `svn_revert` | Отменить локальные изменения перечисленных путей | `paths` | запись | agent, debug |
+| `svn_resolve` | Отметить конфликтные пути разрешёнными | `paths`, `accept` | запись | agent, debug |
+| `svn_switch` | Переключить рабочую копию на другую ветку на месте | `branch` | запись | agent, debug |
+| `svn_merge` | Слить другую ветку в рабочую копию | `source`, `revision` | запись | agent, debug |
+| `svn_checkout` | Выгрузить ветку в отдельную папку | `branch`, `destination`, `revision` | запись | agent, debug |
 
 ## Взаимодействие, скилы и субагенты
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `question` | Задаёт пользователю один или несколько вопросов с вариантами ответа и ждёт ответов | `questions[]` из `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` | none (ход ждёт пользователя) | `agent`, `plan`, `docs`, `ask`, `debug` |
-| `load_skill` | Загружает по имени полные инструкции скила из каталога; регистрируется, только пока включён `skills.auto_discovery` ([Скилы](../features/skills.md)) | `name` | none | `agent`, `plan`, `ask`, `debug` |
-| `foxxycode_docs_search` | Ищет по собственной документации FoxxyCode, встроенной в бинарник, с помощью BM25 по разделам, на английском или на русском ([Встроенная документация](../features/built-in-docs.md#инструменты-агента)) | `query`, `limit`, `lang` | none | `agent`, `docs`, `ask`, `debug` |
-| `foxxycode_docs_read` | Читает страницу или раздел этой документации, а без страницы - её оглавление, на языке хода, если `lang` не называет другой; длинные страницы приходят частями | `page`, `offset`, `lang` | none | `agent`, `docs`, `ask`, `debug` |
-| `spawn_agent` | Передаёт самостоятельную задачу субагенту и ждёт его отчёта или запускает его как фоновую задачу. Отсоединённый дочерний агент по умолчанию будит родителя по завершении, где это возможно; `notify_on_finish: false` это отключает. `resume` продолжает завершённый запуск в его собственной дочерней сессии вместо того, чтобы начинать заново ([Субагенты](../features/subagents.md#инструмент-spawn_agent)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | у самого инструмента none; собственные вызовы дочернего агента запрашивают разрешение через родителя | `agent`, `plan`, `debug` (субагент родителя в режиме `plan` остаётся в режиме `plan`); скрыт в режимах `docs` и `ask`, на глубине `subagents.max_depth`, если собственное определение сессии не объявило белый список `spawns`, и там, где нет среды выполнения, например в запуске по расписанию |
-| `switch_model` | Меняет модель или уровень рассуждения, только когда об этом просит пользователь; по умолчанию изменение действует со следующего запроса сессии, а с `scope: turn` - только в этом ходе ([Настройки сессии](../features/session-settings.md#смена-модели-по-просьбе)) | `model`, `reasoning`, `scope` (`session` или `turn`) | none | `agent`, `docs`, `ask`, `debug`; субагенту не предлагается никогда |
+| `question` | Задаёт пользователю один или несколько вопросов с вариантами ответа и ждёт ответов | `questions[]` из `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` | none (ход ждёт пользователя) | agent, plan, docs, ask, debug |
+| `load_skill` | Загружает по имени полные инструкции скила из каталога; регистрируется, только пока включён `skills.auto_discovery` ([Скилы](../features/skills.md)) | `name` | none | agent, plan, ask, debug |
+| `foxxycode_docs_search` | Ищет по собственной документации FoxxyCode, встроенной в бинарник, с помощью BM25 по разделам, на английском или на русском ([Встроенная документация](../features/built-in-docs.md#инструменты-агента)) | `query`, `limit`, `lang` | none | agent, docs, ask, debug |
+| `foxxycode_docs_read` | Читает страницу или раздел этой документации, а без страницы - её оглавление, на языке хода, если `lang` не называет другой; длинные страницы приходят частями | `page`, `offset`, `lang` | none | agent, docs, ask, debug |
+| `spawn_agent` | Передаёт самостоятельную задачу субагенту и ждёт его отчёта или запускает его как фоновую задачу. Отсоединённый дочерний агент по умолчанию будит родителя по завершении, где это возможно; `notify_on_finish: false` это отключает. `resume` продолжает завершённый запуск в его собственной дочерней сессии вместо того, чтобы начинать заново ([Субагенты](../features/subagents.md#инструмент-spawn_agent)) | `agent`, `prompt`, `description`, `model`, `reasoning`, `background`, `expected_seconds`, `timeout_seconds`, `notify_on_finish`, `resume` | у самого инструмента none; собственные вызовы дочернего агента запрашивают разрешение через родителя | agent, plan, debug (дочерний агент родителя в режиме "План" остаётся в режиме "План"); скрыт в docs и ask, а на `subagents.max_depth` сохраняется только в уже разрешающем делегирование режиме при действующем allowlist `spawns` из встроенного или пользовательского определения, ровно на один дополнительный уровень; скрыт там, где нет runtime |
+| `switch_model` | Меняет модель или уровень рассуждения, только когда об этом просит пользователь; по умолчанию изменение действует со следующего запроса сессии, а с `scope: turn` - только в этом ходе ([Настройки сессии](../features/session-settings.md#смена-модели-по-просьбе)) | `model`, `reasoning`, `scope` (`session` или `turn`) | none | agent, docs, ask, debug; не предлагается субагенту |
 
 ## Чек-лист задач
 
-Документ плана сессии в виде чек-листа, который хранится в бандле и показывается как ACP-обновление `plan` ([Сессии](../features/sessions.md#чек-лист-задач)). Только режимы "Агент" и `debug`.
+Документ плана сессии в виде чек-листа, который хранится в бандле и показывается как ACP-обновление `plan` ([Сессии](../features/sessions.md#чек-лист-задач)). Только режимы "Агент" и "Отладка".
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `foxxycode_todo_plan_read` | Читает чек-лист, не меняя его | нет | none | `agent`, `debug` |
-| `foxxycode_todo_plan_replace` | Заменяет весь чек-лист текстом в Markdown | `markdown` | none | `agent`, `debug` |
-| `foxxycode_todo_plan_archive` | Завершает чек-лист: незавершённые пункты отмечаются выполненными, а план уходит в архив | нет | none | `agent`, `debug` |
-| `foxxycode_todo_item_add` | Добавляет один пункт в конец или после указанного индекса | `content`, `status`, `after_index` | none | `agent`, `debug` |
-| `foxxycode_todo_item_remove` | Удаляет один пункт по индексу с отсчётом от нуля | `index` | none | `agent`, `debug` |
-| `foxxycode_todo_item_update` | Меняет содержимое или статус одного пункта | `index`, `content`, `status` | none | `agent`, `debug` |
-| `foxxycode_todo_item_move` | Перемещает одну строку | `from_index`, `to_index` | none | `agent`, `debug` |
+| `foxxycode_todo_plan_read` | Читает чек-лист, не меняя его; если чек-листа нет, вместо пустого результата отвечает пометкой об этом и называет `foxxycode_todo_plan_replace` | нет | none | agent, debug |
+| `foxxycode_todo_plan_replace` | Заменяет весь чек-лист текстом в Markdown | `markdown` | none | agent, debug |
+| `foxxycode_todo_plan_archive` | Завершает чек-лист: незавершённые пункты отмечаются выполненными, а план уходит в архив | нет | none | agent, debug |
+| `foxxycode_todo_item_add` | Добавляет один пункт в конец или после указанного индекса | `content`, `status`, `after_index` | none | agent, debug |
+| `foxxycode_todo_item_remove` | Удаляет один пункт по индексу с отсчётом от нуля | `index` | none | agent, debug |
+| `foxxycode_todo_item_update` | Меняет содержимое или статус одного пункта | `index`, `content`, `status` | none | agent, debug |
+| `foxxycode_todo_item_move` | Перемещает одну строку | `from_index`, `to_index` | none | agent, debug |
 
 ## Проектные планы
 
@@ -166,16 +168,16 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `plan_write` | Записывает или заменяет документ плана | `slug`, `content` | none | `agent`, `plan`, `debug` |
-| `plan_list` | Выводит документы плана сессии | нет | none | `agent`, `plan`, `debug` |
-| `plan_read` | Читает один документ плана | `slug` | none | `agent`, `plan`, `debug` |
-| `plan_exit` | Переводит сессию из режима "План" в режим "Агент" | нет | none | `plan` (выпадает при `tools.plan_no_self_run`), `agent`, `debug` |
+| `plan_write` | Записывает или заменяет документ плана | `slug`, `content` | none | agent, plan, debug |
+| `plan_list` | Выводит документы плана сессии | нет | none | agent, plan, debug |
+| `plan_read` | Читает один документ плана | `slug` | none | agent, plan, debug |
+| `plan_exit` | Переводит сессию из режима "План" в режим "Агент" | нет | none | plan (исключается при `tools.plan_no_self_run`), agent, debug |
 
 ## Контекст
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `compact_context` | Сворачивает старую историю в сводку, чтобы сессия по-прежнему помещалась в окно контекста модели ([Сжатие контекста](../features/compaction.md#модель-может-попросить-сжатие-сама)) | `instructions`, `model` (модель суммаризации для одного этого вызова; передаётся, только если пользователь её назвал: id настроенной модели, её имя без провайдера или часть имени, которая совпадает ровно с одной моделью) | none | `agent`, `plan`, `debug`; нет в режимах `ask` (где инструменты остаются только для чтения) или `docs`; скрыт, когда `compaction.enable` равен false |
+| `compact_context` | Сворачивает старую историю в сводку, чтобы сессия по-прежнему помещалась в окно контекста модели ([Сжатие контекста](../features/compaction.md#модель-может-попросить-сжатие-сама)) | `instructions`, `model` (модель суммаризации для одного этого вызова; передаётся, только если пользователь её назвал: id настроенной модели, её имя без провайдера или часть имени, которая совпадает ровно с одной моделью) | none | agent, plan, debug; отсутствует в ask (чьи инструменты остаются read-only) и docs; скрыт, когда `compaction.enable` равен false |
 
 ## Собственная разметка сессии
 
@@ -183,7 +185,7 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |------|---------|-------------------|------------|-------|
-| `session_describe` | Читает название и теги сессии и меняет то или другое; без аргументов только сообщает их | `title`, `tags`, `add_tags`, `remove_tags` | none | в каждом режиме: пишет собственную разметку сессии и ничего, что читатель рабочей папки заметил бы как изменение |
+| `session_describe` | Читает название и теги сессии и меняет то или другое; без аргументов только сообщает их | `title`, `tags`, `add_tags`, `remove_tags` | none | каждый режим: меняет только собственную разметку сессии и ничего, что читатель рабочей папки мог бы увидеть изменившимся |
 
 ## Самонастройка
 
@@ -191,29 +193,29 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `config_get` | Читает значение со скрытыми секретами по пути через точку в стиле uci; `.` означает весь файл | `path` | none | `agent`, `plan`, `debug` |
-| `config_changes` | Выводит подготовленные команды, которые применит коммит | нет | none | `agent`, `plan`, `debug` |
-| `config_set` | Подготавливает uci-подобные команды для активного файла: `set <path>=<value>`, `add_list <path>=<value>`, `del_list <path>=<value>`, `delete <path>` | `commands[]` | none | `agent`, `debug` |
-| `config_revert` | Отбрасывает подготовленные команды, все или только относящиеся к пути | `path` | none | `agent`, `debug` |
-| `config_commit` | Проверяет пакет команд, сохраняет снимок прежнего файла и применяет изменения; перезагружает работающий процесс на лету | нет | config | `agent`, `debug` |
-| `config_rollback` | Восстанавливает снимок, записанный последним коммитом | нет | config | `agent`, `debug` |
+| `config_get` | Читает значение со скрытыми секретами по пути через точку в стиле uci; `.` означает весь файл | `path` | none | agent, plan, debug |
+| `config_changes` | Выводит подготовленные команды, которые применит коммит | нет | none | agent, plan, debug |
+| `config_set` | Подготавливает uci-подобные команды для активного файла: `set <path>=<value>`, `add_list <path>=<value>`, `del_list <path>=<value>`, `delete <path>` | `commands[]` | none | agent, debug |
+| `config_revert` | Отбрасывает подготовленные команды, все или только относящиеся к пути | `path` | none | agent, debug |
+| `config_commit` | Проверяет пакет команд, сохраняет снимок прежнего файла и применяет изменения; перезагружает работающий процесс на лету | нет | config | agent, debug |
+| `config_rollback` | Восстанавливает снимок, записанный последним коммитом | нет | config | agent, debug |
 
 ## Планировщик
 
-Эти инструменты входят в сборку с тегом `scheduler` и регистрируются, только пока планировщик включён (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` - базовое имя файла. Каждый инструмент для отдельного задания принимает `scope`, равный `user` (по умолчанию, `${FOXXYCODE_HOME}/scheduler`) или `project` (`<session cwd>/.foxxycode/scheduler`, задание, которое запускается только после одобрения оператором; ни один инструмент такое задание не одобряет). Поля задания совпадают с полями frontmatter ([Планировщик](../operate/scheduler.md#инструменты-когда-планировщик-включён)). Только режимы "Агент" и `debug`.
+Эти инструменты входят в сборку с тегом `scheduler` и регистрируются, только пока планировщик включён (`internal/tools/scheduler_hook.go`, `external/scheduler/tools/register.go`). `job_id` - базовое имя файла. Каждый инструмент для отдельного задания принимает `scope`, равный `user` (по умолчанию, `${FOXXYCODE_HOME}/scheduler`) или `project` (`<session cwd>/.foxxycode/scheduler`, задание, которое запускается только после одобрения оператором; ни один инструмент такое задание не одобряет). Поля задания совпадают с полями frontmatter ([Планировщик](../operate/scheduler.md#инструменты-когда-планировщик-включён)). Только режимы "Агент" и "Отладка".
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `foxxycode_scheduler_jobs_list` | Выводит пользовательские задания и проектные задания рабочей папки сессии и тех рабочих папок, задания которых запускает планировщик, каждое с областью и состоянием доверия | `include_body` | none | `agent`, `debug` |
-| `foxxycode_scheduler_job_get` | Загружает одно задание | `scope`, `job_id` | none | `agent`, `debug` |
-| `foxxycode_scheduler_job_runs` | Выводит запуски задания, сначала новые: задачу под сессией задания, сессию запуска с транскриптом, триггер, статус и время | `scope`, `job_id`, `limit` | none | `agent`, `debug` |
-| `foxxycode_scheduler_job_create` | Создаёт файл задания | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_replace` | Заменяет все поля задания | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_patch` | Меняет только переданные поля и при необходимости переименовывает задание | `scope`, `job_id`, `new_job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_pause`, `foxxycode_scheduler_job_resume` | Устанавливает или снимает `paused` | `scope`, `job_id` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_delete` | Удаляет задание, его сопутствующий файл `.state` и историю запусков, если ни один запуск не идёт | `scope`, `job_id` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_run` | Запускает задание сейчас как фоновую задачу агента под сессией задания; в ответе возвращает задачу и сессию запуска | `scope`, `job_id` | always | `agent`, `debug` |
-| `foxxycode_scheduler_job_cancel` | Останавливает идущий запуск задания | `scope`, `job_id` | always | `agent`, `debug` |
+| `foxxycode_scheduler_jobs_list` | Выводит пользовательские задания и проектные задания рабочей папки сессии и тех рабочих папок, задания которых запускает планировщик, каждое с областью и состоянием доверия | `include_body` | none | agent, debug |
+| `foxxycode_scheduler_job_get` | Загружает одно задание | `scope`, `job_id` | none | agent, debug |
+| `foxxycode_scheduler_job_runs` | Выводит запуски задания, сначала новые: задачу под сессией задания, сессию запуска с транскриптом, триггер, статус и время | `scope`, `job_id`, `limit` | none | agent, debug |
+| `foxxycode_scheduler_job_create` | Создаёт файл задания | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_replace` | Заменяет все поля задания | `scope`, `job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_patch` | Меняет только переданные поля и при необходимости переименовывает задание | `scope`, `job_id`, `new_job_id`, `description`, `schedule`, `paused`, `cwd`, `model`, `mode`, `agent`, `permission_mode`, `body` | always | agent, debug |
+| `foxxycode_scheduler_job_pause`, `foxxycode_scheduler_job_resume` | Устанавливает или снимает `paused` | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_delete` | Удаляет задание, его сопутствующий файл `.state` и историю запусков, если ни один запуск не идёт | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_run` | Запускает задание сейчас как фоновую задачу агента под сессией задания; в ответе возвращает задачу и сессию запуска | `scope`, `job_id` | always | agent, debug |
+| `foxxycode_scheduler_job_cancel` | Останавливает идущий запуск задания | `scope`, `job_id` | always | agent, debug |
 
 ## Субагент памяти
 
@@ -221,16 +223,16 @@
 
 | Инструмент | Назначение | Аргументы (кратко) | Разрешение | Режимы |
 |---|---|---|---|---|
-| `foxxycode_memory_search` | Ранжирует заметки в выбранных корнях по запросу | `query`, `scope` | none | субагент памяти |
-| `foxxycode_memory_list` | Выводит каталоги и заметки на один уровень ниже пути | `path` | none | субагент памяти |
-| `foxxycode_memory_read` | Читает одну заметку | `path` | none | субагент памяти |
-| `foxxycode_memory_mkdir` | Создаёт вложенные папки в области | `path` | none | субагент памяти |
-| `foxxycode_memory_save` | Записывает или перезаписывает заметку | `title`, `body`, `scope`, `relative_path` | none | субагент памяти |
-| `foxxycode_memory_delete` | Удаляет заметку или папку со всем содержимым, но никогда не корень | `path` | none | субагент памяти |
+| `foxxycode_memory_search` | Ранжирует заметки в выбранных корнях по запросу | `query`, `scope` | none | дочерний агент памяти |
+| `foxxycode_memory_list` | Выводит каталоги и заметки на один уровень ниже пути | `path` | none | дочерний агент памяти |
+| `foxxycode_memory_read` | Читает одну заметку | `path` | none | дочерний агент памяти |
+| `foxxycode_memory_mkdir` | Создаёт вложенные папки в области | `path` | none | дочерний агент памяти |
+| `foxxycode_memory_save` | Записывает или перезаписывает заметку | `title`, `body`, `scope`, `relative_path` | none | дочерний агент памяти |
+| `foxxycode_memory_delete` | Удаляет заметку или папку со всем содержимым, но никогда не корень | `path` | none | дочерний агент памяти |
 
 ## Инструменты MCP
 
-Каждый включённый инструмент каждого подключённого MCP-сервера попадает в тот же список вызываемых функций под именем `server__tool`, с собственной входной схемой сервера и описанием с префиксом `[server]` (`internal/mcp/client.go`; [MCP-серверы](../features/mcp.md#пространства-имён-инструментов)). Раз разделителем служит `__`, в имени сервера его быть не может. Определения добавляются в режимах "Агент" и "План" и никогда в режиме "Чат", где вызов с таким именем отклоняется при выполнении. Вызов, в имени которого есть `__`, идёт в обход реестра: агент направляет его серверу-владельцу и применяет к результату ограничение вывода `default`. Встроенного запроса разрешения для вызовов MCP нет. Может ли сервер запуститься, решает доверие к рабочей папке, а выключатели отдельных серверов и инструментов ограничивают то, что может делать уже запущенный сервер ([MCP-серверы](../features/mcp.md#модель-разрешений)).
+Каждый включённый инструмент каждого подключённого MCP-сервера попадает в тот же список вызываемых функций под именем `server__tool`, с собственной входной схемой сервера и описанием с префиксом `[server]` (`internal/mcp/client.go`; [MCP-серверы](../features/mcp.md#пространства-имён-инструментов)). Раз разделителем служит `__`, в имени сервера его быть не может. Определения добавляются в режимах "Агент", "План" и "Отладка" и никогда в режимах "Документация" и "Чат". Режим "Чат" также отклоняет такой вызов при выполнении; режим "Документация" только не показывает определения, без отклонения MCP-вызова при выполнении. Вызов, в имени которого есть `__`, идёт в обход реестра: агент направляет его серверу-владельцу и применяет к результату ограничение вывода `default`. Встроенного запроса разрешения для вызовов MCP нет. Может ли сервер запуститься, решает доверие к рабочей папке, а выключатели отдельных серверов и инструментов ограничивают то, что может делать уже запущенный сервер ([MCP-серверы](../features/mcp.md#модель-разрешений)).
 
 Такой вызов, как и любой встроенный, читается как действие, а не как идентификатор из реестра. Строка транскрипта и блок консоли пишут *запускаю browser_navigate на MCP-сервере playwright* (по-английски *calling `browser_navigate` on the MCP server `playwright`*), а в живой строке статуса на месте цели стоит `playwright/browser_navigate`, потому что общий глагол не может сказать, что делает вызов. Написание `mcp__server__tool`, которое используют другие агенты, читается так же. Рядом с подписью строка называет объект вызова и берёт его, как у встроенного инструмента, из аргумента `path`, `url` или `name`; если сервер называет аргументы иначе, берётся первый аргумент, который годится в подпись, то есть однострочный и не тело ([Веб-интерфейс](../surfaces/web-ui.md#карточка-вызова-инструмента-встроенный-spa-текущая-версия)).
 
@@ -240,4 +242,4 @@
 
 Набор инструментов субагента получается сужением набора родителя ([Субагенты](../features/subagents.md#как-сужаются-возможности)). `tools` и `disallowed_tools` в определении только убирают имена, а `question`, пять инструментов редактирования конфигурации и `plan_exit` исключены у любого дочернего агента, поэтому он не может ни спросить пользователя, ни переписать конфигурацию, ни выйти из режима "План". Результаты обрезаются по `tools.output_limits` до того, как попадут к модели, одинаково для встроенных инструментов и инструментов MCP.
 
-<!-- docsgen:source sha256=3afa86f5420e721e -->
+<!-- docsgen:source sha256=413be3220638735a -->

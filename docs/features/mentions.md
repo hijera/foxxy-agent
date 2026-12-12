@@ -90,9 +90,9 @@ The workspace index comes from `git ls-files` inside a git checkout (so `.gitign
 
 Typing `@` opens the list under the editor. It narrows as you type, **tab** or **enter** takes the highlighted row, **escape** closes it. A folder or a scheme row keeps the list open on what it holds; a file ends the mention with a space. A path with a space is inserted quoted; for a folder the closing quote goes in ahead of the cursor, so the text names the folder even if no file follows. When the search matched more than the list holds, the scroll line says so: `(3/50 of 1204, type to narrow)`. **tab** on a word without `@` completes it as a path.
 
-![The console mention list for "@ment": a folder and four files from across the tree, each with its kind, and the scroll line counting 221 matches](../assets/cli-tui/18-mention-list.png)
+![The console mention list for "@ment": a folder and four files from across the tree, each with its kind, and the scroll line counting 311 matches](../assets/cli-tui/18-mention-list.png)
 
-*`@ment` in this repository: the folder whose name matches first, then the files, each row naming its kind; the scroll line says the list holds 50 of 221 matches*
+*`@ment` in this repository: the folder whose name matches first, then the files, each row naming its kind; the scroll line says the list holds 50 of 311 matches*
 
 In remote mode (`foxxycode --remote`) the list comes from the server, where the session runs and where its mentions will be read, not from the folder the console was started in.
 

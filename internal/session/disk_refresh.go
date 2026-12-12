@@ -3,10 +3,12 @@ package session
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -175,16 +177,23 @@ func (s *State) staleAgainstDisk(dir string, msgs []llm.Message, rev, editRev ui
 }
 
 // readMessagesAt decodes the transcript and its rewrite identity together.
+// Callers that make destructive decisions must use readMessagesFileAt so a
+// damaged transcript cannot be mistaken for an empty one.
 func readMessagesAt(dir string) messagesFileData {
+	wrap, _ := readMessagesFileAt(dir)
+	return wrap
+}
+
+func readMessagesFileAt(dir string) (messagesFileData, error) {
 	b, err := readFileWithRetry(filepath.Join(dir, messagesFile))
 	if err != nil {
-		return messagesFileData{}
+		return messagesFileData{}, err
 	}
 	var wrap messagesFileData
-	if json.Unmarshal(b, &wrap) != nil {
-		return messagesFileData{}
+	if err := json.Unmarshal(b, &wrap); err != nil {
+		return messagesFileData{}, fmt.Errorf("messages.json: %w", err)
 	}
-	return wrap
+	return wrap, nil
 }
 
 func isNewHistoryRewrite(disk, local string) bool {
@@ -259,6 +268,9 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 		mode = ModeAgent
 	}
 	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
+	if !snap.Meta.IsSubagentRun() && !snap.Meta.SchedulerRun && config.IsPermissionMode(snap.Meta.SessionPermissionMode) {
+		st.RestorePermissionModeWithoutPersist(snap.Meta.SessionPermissionMode)
+	}
 	st.SetTitlePinnedWithoutPersist(snap.Meta.TitlePinned)
 	st.SetTagsWithoutPersist(snap.Meta.Tags)
 	st.SetArchivedWithoutPersist(snap.Meta.Archived, snap.Meta.ArchivedAt)

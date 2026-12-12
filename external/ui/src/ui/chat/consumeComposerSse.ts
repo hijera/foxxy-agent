@@ -97,11 +97,27 @@ function reasoningDurationCacheKey(text: string): string {
   return text.trim().replace(/\s+/g, " ");
 }
 
+/**
+ * Where a reader of a turn's stream got to, kept up to date frame by frame so
+ * it survives a reader that is aborted half way. Relay frames carry their
+ * sequence; a primary POST stream counts its frames instead.
+ */
+export type ComposerStreamCursor = {
+  frames: number;
+  assistantId: string;
+  /** A row after the current assistant bubble makes the next text open another. */
+  segmentDirty: boolean;
+  segmentHasText: boolean;
+  flush?: () => void;
+};
+
 export type ConsumeComposerSseParams = {
   reader: ReadableStreamDefaultReader<Uint8Array>;
   dec: TextDecoder;
   carry: { buf: string };
   assistantId: string;
+  /** Resumes in this cursor's open assistant bubble once frames were read. */
+  cursor?: ComposerStreamCursor;
   applyStreamItems: (fn: (prev: TranscriptItem[]) => TranscriptItem[]) => void;
   setTokenUsage: (u: TokenUsage | null) => void;
   setContextUsage: (u: ContextUsageUpdate) => void;
@@ -264,6 +280,7 @@ export async function consumeComposerSseReader(
     onSessionGoal,
     onTurnProgress,
     onSettingsOnly,
+    cursor,
   } = p;
 
   // Chronological transcript model: tool_call rows are appended in arrival
@@ -272,9 +289,10 @@ export async function consumeComposerSseReader(
   // delta starts a fresh bubble below that row.
   // Reasoning stays attached to the answer it belongs to instead of splitting
   // the answer's text around a late reasoning delta.
-  let currentAssistantId = assistantId;
-  let currentAssistantHasContent = false;
-  let pendingBubbleRotation = false;
+  const resuming = !!cursor && cursor.frames > 0;
+  let currentAssistantId = resuming ? cursor.assistantId : assistantId;
+  let currentAssistantHasContent = resuming ? cursor.segmentHasText : false;
+  let pendingBubbleRotation = resuming ? cursor.segmentDirty : false;
 
   /**
    * Rows that close the bubble they land after: a tool call, a wake, a
@@ -517,6 +535,18 @@ export async function consumeComposerSseReader(
    */
   let pendingWhitespace = "";
 
+  const countFrame = (id: string) => {
+    if (!cursor) return;
+    const seq = id ? Number(id) : NaN;
+    cursor.frames = Number.isInteger(seq) && seq > 0 ? seq : cursor.frames + 1;
+  };
+  const syncCursor = () => {
+    if (!cursor) return;
+    cursor.assistantId = currentAssistantId;
+    cursor.segmentDirty = pendingBubbleRotation;
+    cursor.segmentHasText = currentAssistantHasContent;
+  };
+
   /** Appends assistant text in chronological position. */
   const appendAssistantContent = (c: string) => {
     // Land any queued tool rows first so they keep their arrival position.
@@ -639,6 +669,12 @@ export async function consumeComposerSseReader(
   let lastEventId = "";
   let desynced = false;
   let streamHalted = false;
+  if (cursor) {
+    cursor.flush = () => {
+      flushToolQueue();
+      syncCursor();
+    };
+  }
   /**
    * One frame of the stream, whether it came out of a read or was left
    * in the tail buffer without its blank line - the shape a reconnect
@@ -647,7 +683,7 @@ export async function consumeComposerSseReader(
    * type it had no branch for (usage_update, token_usage, compaction,
    * llm_retry, mcp_phase, turn_progress, provider_usage, ...).
    *
-   * Upstream coddy-agent's reader keeps that second, shorter dispatch and
+   * The upstream reader keeps that second, shorter dispatch and
    * still resets a tool row's start time on every update frame. Both are
    * deliberate here: a port of this file must keep them, as the regression
    * tests in consumeComposerSseOrder.test.ts pin them.
@@ -655,6 +691,7 @@ export async function consumeComposerSseReader(
   const handleStreamFrame = async (
     ev: ReturnType<typeof parseSSEBlocks>[number],
   ): Promise<"continue" | "break"> => {
+    countFrame(ev.id);
     frameAt = typeof ev.ageMs === "number" ? Date.now() - ev.ageMs : null;
     if (ev.id) {
       lastEventId = ev.id;
@@ -1124,6 +1161,7 @@ export async function consumeComposerSseReader(
     for (const ev of events) {
       if ((await handleStreamFrame(ev)) === "break") break;
     }
+    syncCursor();
     if (streamHalted) {
       break;
     }

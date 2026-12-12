@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -71,13 +70,12 @@ func (s *Server) foxxycodeSessionCompactPost(w http.ResponseWriter, r *http.Requ
 			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 			return
 		}
-		if _, err := s.mgr.HandleSessionLoad(r.Context(), acp.SessionLoadParams{
-			SessionID: id,
-		}); err != nil {
+		loaded, err := s.mgr.LoadPersistedSession(r.Context(), id, s.sessionDefaultCWD())
+		if err != nil {
 			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 			return
 		}
-		st = s.mgr.SessionByID(id)
+		st = loaded
 		if st == nil {
 			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 			return
