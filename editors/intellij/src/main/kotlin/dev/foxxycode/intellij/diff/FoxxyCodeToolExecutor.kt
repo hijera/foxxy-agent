@@ -15,6 +15,7 @@ import dev.foxxycode.intellij.FoxxyCodeBundle
 import dev.foxxycode.intellij.process.FoxxyCodeProcessManager
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import dev.foxxycode.intellij.terminal.FoxxyCodeTerminalCommandRunner
+import dev.foxxycode.intellij.terminal.TerminalCommandTiming
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
@@ -139,14 +140,6 @@ object VfsArgs {
  */
 class FoxxyCodeToolExecutor(private val project: Project) {
     private val log = logger<FoxxyCodeToolExecutor>()
-
-    private companion object {
-        /** The agent's delegate answer window is 60 s; a longer command falls back. */
-        const val MAX_DELEGATED_COMMAND_SECONDS = 50
-
-        /** Shell startup, screen polling and the answer's own travel on top of the run. */
-        const val TERMINAL_WINDOW_SLACK_MS = 3000L
-    }
 
     private data class Outcome(val status: String, val output: String? = null, val error: String? = null)
 
@@ -377,20 +370,16 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         val command = args.get("command")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         val background = args.get("background")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
         val timeoutSeconds = args.get("timeout_seconds")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
-        if (command.isBlank() || background || timeoutSeconds > MAX_DELEGATED_COMMAND_SECONDS) {
+        if (command.isBlank() || background) {
             respond(ev, notHandled())
             return
         }
-        val waitMs = (if (timeoutSeconds > 0) timeoutSeconds else MAX_DELEGATED_COMMAND_SECONDS) * 1000L
         // The command must fit the agent's answer window along with the shell
         // startup and this answer's own travel: a terminal run that outlives the
         // window would race the agent's local fallback and run the command twice.
-        if (!ev.hook && ev.deadline > 0 &&
-            System.currentTimeMillis() + waitMs + TERMINAL_WINDOW_SLACK_MS > ev.deadline
-        ) {
-            respond(ev, notHandled())
-            return
-        }
+        val waitMs = TerminalCommandTiming.waitMs(
+            timeoutSeconds, ev.hook, ev.deadline, System.currentTimeMillis(),
+        ) ?: return respond(ev, notHandled())
         val workDir = TerminalWorkingDirectory.resolve(args, ev.cwd, project.basePath)
         ApplicationManager.getApplication().executeOnPooledThread {
             val r = try {

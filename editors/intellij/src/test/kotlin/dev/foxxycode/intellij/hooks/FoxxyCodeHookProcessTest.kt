@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,16 +27,7 @@ class FoxxyCodeHookProcessTest {
         }
         server.start()
         try {
-            val java = File(File(System.getProperty("java.home"), "bin"), if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
-            val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
-            val process = ProcessBuilder(
-                java.absolutePath,
-                "-cp",
-                classPath.absolutePath,
-                FoxxyCodeHookProcess::class.java.name,
-                "http://127.0.0.1:${server.address.port}/",
-                token,
-            ).start()
+            val process = startHook("http://127.0.0.1:${server.address.port}/", token)
             process.outputStream.use { it.write("""{"hook_event_name":"ToolExecute"}""".toByteArray(StandardCharsets.UTF_8)) }
             val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
             assertTrue("hook process did not exit", process.waitFor(10, TimeUnit.SECONDS))
@@ -46,5 +38,47 @@ class FoxxyCodeHookProcessTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `closing the IDE during a terminal hook ends transport without an answer`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.readBytes()
+            started.countDown()
+            release.await(10, TimeUnit.SECONDS)
+            exchange.sendResponseHeaders(200, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val process = startHook("http://127.0.0.1:${server.address.port}/", "secret")
+            process.outputStream.use { it.write("""{"hook_event_name":"ToolExecute","tool_name":"run_command"}""".toByteArray(StandardCharsets.UTF_8)) }
+            assertTrue("IDE never received the hook", started.await(10, TimeUnit.SECONDS))
+            server.stop(0)
+            release.countDown()
+            val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            assertTrue("hook process did not exit", process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue())
+            assertEquals("", output)
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
+    }
+
+    private fun startHook(url: String, token: String): Process {
+        val java = File(File(System.getProperty("java.home"), "bin"), if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
+        val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
+        return ProcessBuilder(
+            java.absolutePath,
+            "-cp",
+            classPath.absolutePath,
+            FoxxyCodeHookProcess::class.java.name,
+            url,
+            token,
+        ).start()
     }
 }

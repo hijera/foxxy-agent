@@ -45,8 +45,12 @@ object FoxxyCodeTerminalCommandRunner {
             log.debug("terminal widget unavailable: $t")
             return Result(handled = false)
         }
+        Thread.sleep(SHELL_STARTUP_MS)
+        return runWidget(widget, command, timeoutMs)
+    }
+
+    internal fun runWidget(widget: Component, command: String, timeoutMs: Long): Result {
         try {
-            Thread.sleep(SHELL_STARTUP_MS)
             typeInto(widget, command)
             typeInto(widget, "echo $EXIT_MARKER" + "$?")
             typeInto(widget, "echo $DONE_MARKER")
@@ -69,7 +73,7 @@ object FoxxyCodeTerminalCommandRunner {
         )
     }
 
-    /** Creates the shell tab on the EDT and types the command into it. */
+    /** Creates the shell tab on the EDT. */
     private fun createWidget(project: Project, command: String, workDir: String?): Component {
         var widget: Component? = null
         ApplicationManager.getApplication().invokeAndWait {

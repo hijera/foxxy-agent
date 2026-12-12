@@ -41,7 +41,8 @@ class FoxxyCodeSettings : PersistentStateComponent<FoxxyCodeSettings.State> {
 
         // Per-tool switches for the delegated execution (each off means the agent runs
         // that tool itself). The document-model writes above are the master switch.
-        var ideExecTerminal: Boolean = true
+        // Terminal interception is beta and opt-in.
+        var ideExecTerminal: Boolean = false
         var ideExecRead: Boolean = true
         var ideExecPlanWrite: Boolean = true
         var ideExecMkdir: Boolean = true

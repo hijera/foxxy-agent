@@ -19,6 +19,9 @@ class HookDefinitionInstallerTest {
         assertTrue(root.get("other").asBoolean)
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("PreToolUse").size())
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("ToolExecute").size())
+        val terminalHook = root.getAsJsonObject("hooks").getAsJsonArray("ToolExecute")[0].asJsonObject
+        assertEquals("write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", terminalHook.get("matcher").asString)
+        assertFalse(terminalHook.getAsJsonArray("hooks")[0].asJsonObject.has("async"))
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("FirstPrompt").size())
     }
 
