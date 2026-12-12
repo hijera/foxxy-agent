@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestOpenAttachmentFileSetsCloseOnExec(t *testing.T) {
@@ -21,7 +23,7 @@ func TestOpenAttachmentFileSetsCloseOnExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	flags, err := syscall.FcntlF(f.Fd(), syscall.F_GETFD)
+	flags, err := unix.FcntlInt(f.Fd(), unix.F_GETFD, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
