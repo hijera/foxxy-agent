@@ -1539,6 +1539,9 @@ export function App() {
   const [schedulerListError, setSchedulerListError] = useState<string | null>(
     null,
   );
+  const [schedulerActionError, setSchedulerActionError] = useState<
+    string | null
+  >(null);
   const [schedulerListLoading, setSchedulerListLoading] = useState(false);
   const [schedulerFilterDraft, setSchedulerFilterDraft] = useState("");
   const [schedulerFilterQ, setSchedulerFilterQ] = useState("");
@@ -2983,6 +2986,9 @@ export function App() {
   }, [sessionId, chatWorkspace]);
 
   const schedulerJobsSeqRef = useRef(0);
+  const schedulerJobsSuccessSeqRef = useRef(0);
+  const schedulerJobsSuccessActiveRef = useRef<number | null>(null);
+  const schedulerActionSeqRef = useRef(0);
   const schedulerForegroundSeqRef = useRef(0);
   const schedulerHttpLinkedRef = useRef(schedulerHttpLinked);
   schedulerHttpLinkedRef.current = schedulerHttpLinked;
@@ -3020,7 +3026,7 @@ export function App() {
           setSchedulerListLoading(false);
         }
         if (seq !== schedulerJobsSeqRef.current) {
-          return null;
+          return undefined;
         }
         if (!silent) {
           setSchedulerListError(t("scheduler.offline"));
@@ -3033,7 +3039,7 @@ export function App() {
         setSchedulerListLoading(false);
       }
       if (seq !== schedulerJobsSeqRef.current) {
-        return null;
+        return undefined;
       }
       if (!res.ok) {
         let msg = res.message;
@@ -3076,6 +3082,9 @@ export function App() {
         }
         return null;
       }
+      schedulerJobsSuccessSeqRef.current = seq;
+      schedulerJobsSuccessActiveRef.current =
+        res.data.scheduler?.runs_active ?? 0;
       setSchedulerListError(null);
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
@@ -3278,6 +3287,7 @@ export function App() {
   }, []);
 
   const closeSchedulerDrawer = useCallback(() => {
+    setSchedulerActionError(null);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     setTasksOpen(false);
@@ -4178,7 +4188,12 @@ export function App() {
         Math.min(100 * 2 ** attempt, 1000),
       );
     };
-    const retryFailure = (attempt: number, failures: number) => {
+    const retryFailure = (
+      attempt: number,
+      failures: number,
+      requestSeq: number,
+    ) => {
+      if (schedulerJobsSuccessSeqRef.current > requestSeq) return;
       if (failures < SCHEDULER_SETTLE_MAX_FAILURES) {
         schedule(attempt, failures + 1);
         return;
@@ -4187,7 +4202,9 @@ export function App() {
         generation === schedulerSettleGenerationRef.current &&
         isAppEnvironment()
       ) {
-        setSchedulerInfo(null);
+        setSchedulerInfo((current) =>
+          current ? { ...current, runs_active: 0 } : current,
+        );
       }
     };
     const poll = (attempt: number, failures: number) => {
@@ -4197,17 +4214,27 @@ export function App() {
         !isAppEnvironment()
       )
         return;
+      const requestSeq = schedulerJobsSeqRef.current + 1;
       void refreshSchedulerJobsRef
         .current({ silent: true })
         .then((active) => {
+          if (active === undefined) {
+            if (schedulerJobsSuccessSeqRef.current > requestSeq) {
+              if (schedulerJobsSuccessActiveRef.current === 0) return;
+              schedule(attempt, 0);
+            } else {
+              retryFailure(attempt, failures, requestSeq);
+            }
+            return;
+          }
           if (active === 0) return;
           if (active === null) {
-            retryFailure(attempt, failures);
+            retryFailure(attempt, failures, requestSeq);
             return;
           }
           schedule(attempt, 0);
         })
-        .catch(() => retryFailure(attempt, failures));
+        .catch(() => retryFailure(attempt, failures, requestSeq));
     };
     poll(0, 0);
   };
@@ -8231,9 +8258,12 @@ export function App() {
 
   const onSchedulerRunJob = useCallback(
     async (jobId: string) => {
+      const actionSeq = ++schedulerActionSeqRef.current;
+      setSchedulerActionError(null);
       const r = await schedulerRunJob(jobId);
+      if (actionSeq !== schedulerActionSeqRef.current) return;
       if (!r.ok) {
-        setSchedulerListError(r.message);
+        setSchedulerActionError(r.message);
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -8243,9 +8273,10 @@ export function App() {
 
   const onSchedulerCancelJob = useCallback(
     async (jobId: string) => {
+      setSchedulerActionError(null);
       const r = await schedulerCancelJob(jobId);
       if (!r.ok) {
-        setSchedulerListError(r.message);
+        setSchedulerActionError(r.message);
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -9501,11 +9532,13 @@ export function App() {
               scheduler={schedulerInfo}
               jobs={filteredSchedulerJobs}
               listError={schedulerListError}
+              actionError={schedulerActionError}
               loading={schedulerListLoading}
               onAddJob={() => {
                 setSchedulerCreateHash();
               }}
               onOpenJob={(jid) => {
+                setSchedulerActionError(null);
                 setSchedulerEditor({ mode: "edit", jobId: jid });
                 setSchedulerJobHash(jid);
               }}

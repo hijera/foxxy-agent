@@ -2156,7 +2156,9 @@ func (s *cliTUIState) sessionBundles() ([]string, error) {
 	var out []string
 	for _, e := range entries {
 		if e.IsDir() {
-			out = append(out, e.Name())
+			if _, err := os.Stat(filepath.Join(s.home, "sessions", e.Name(), "session.json")); err == nil {
+				out = append(out, e.Name())
+			}
 		}
 	}
 	return out, nil

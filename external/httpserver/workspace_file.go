@@ -79,6 +79,8 @@ func (s *Server) foxxycodeWorkspaceFileGet(w http.ResponseWriter, r *http.Reques
 			http.Error(w, `{"error":{"message":"path escapes the workspace"}}`, http.StatusBadRequest)
 		case errors.Is(err, session.ErrFolderAttach):
 			http.Error(w, `{"error":{"message":"path is a directory"}}`, http.StatusBadRequest)
+		case errors.Is(err, session.ErrNotRegularFile):
+			http.Error(w, `{"error":{"message":"path is not a regular file"}}`, http.StatusBadRequest)
 		case errors.Is(err, session.ErrNotDecodableText):
 			http.Error(w, `{"error":{"message":"file is not decodable text"}}`, http.StatusBadRequest)
 		case strings.Contains(err.Error(), "file too large"), strings.Contains(err.Error(), "empty path"):

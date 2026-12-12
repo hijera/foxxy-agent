@@ -1,5 +1,12 @@
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
@@ -45,9 +52,18 @@ class EventsStream {
 let runsActive = 0;
 let malformedJobs = 0;
 let jobsStatus = 0;
+let runJobStatus = 0;
+let runJobResponses: Array<{
+  status: number;
+  message: string;
+  hold?: Promise<void>;
+}> = [];
+let jobs: unknown[] = [];
 let streams: EventsStream[] = [];
 /** Answers of GET /foxxycode/scheduler/jobs a test holds back, in request order. */
 let holdJobs: Array<Promise<void>> = [];
+let holdJobAt = 0;
+let jobReadSeq = 0;
 
 const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   const path = String(input);
@@ -56,20 +72,31 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     streams.push(stream);
     return stream.response;
   }
+  if (path.endsWith("/foxxycode/scheduler/jobs/nightly/run")) {
+    const next = runJobResponses.shift();
+    if (next) {
+      if (next.hold) await next.hold;
+      return json({ error: { message: next.message } }, next.status);
+    }
+    return json({ error: { message: "already running" } }, runJobStatus || 200);
+  }
   if (path.startsWith("/foxxycode/scheduler/jobs")) {
     // The count is read when the request is answered by the server, not when
     // the test lets the answer through.
     const body = {
       scheduler: { enabled: true, runs_active: runsActive },
-      jobs: [],
+      jobs,
     };
-    const held = holdJobs.shift();
+    const malformed = malformedJobs > 0;
+    if (malformed) malformedJobs--;
+    jobReadSeq++;
+    const held =
+      holdJobAt > 0 && holdJobAt !== jobReadSeq ? undefined : holdJobs.shift();
     if (held) await held;
     if (jobsStatus !== 0) {
       return json({ error: { message: "scheduler unavailable" } }, jobsStatus);
     }
-    if (malformedJobs > 0) {
-      malformedJobs--;
+    if (malformed) {
       return new Response("not json", {
         headers: { "Content-Type": "application/json" },
       });
@@ -98,8 +125,13 @@ beforeEach(() => {
   runsActive = 0;
   malformedJobs = 0;
   jobsStatus = 0;
+  runJobStatus = 0;
+  runJobResponses = [];
+  jobs = [];
   streams = [];
   holdJobs = [];
+  holdJobAt = 0;
+  jobReadSeq = 0;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -311,6 +343,7 @@ test("a stale malformed foreground read does not leave Scheduler loading", async
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   await waitFor(() => expect(holdJobs.length).toBe(0));
+  expect(malformedJobs).toBe(0);
   await act(async () => {
     streams[0]!.frame("turn_started", { sessionId: "sess_run" });
   });
@@ -363,6 +396,190 @@ test("stream recovery refreshes a count stranded by endpoint failures", async ()
     await vi.runAllTimersAsync();
   });
   expect(count()).toHaveTextContent("2");
+});
+
+test("a superseded final settle read cannot clear a newer count", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  vi.useFakeTimers();
+  malformedJobs = 8;
+  holdJobAt = jobReads() + 9;
+  let releaseFinal: () => void = () => {};
+  holdJobs.push(
+    new Promise<void>((resolve) => {
+      releaseFinal = resolve;
+    }),
+  );
+  const before = jobReads();
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20_000);
+  });
+  expect(jobReads() - before).toBe(9);
+  expect(holdJobs.length).toBe(0);
+  runsActive = 2;
+  await act(async () => {
+    streams[0]!.frame("ready", {});
+    await Promise.resolve();
+  });
+  expect(count()).toHaveTextContent("2");
+  await act(async () => {
+    releaseFinal();
+    await Promise.resolve();
+  });
+  expect(count()).toHaveTextContent("2");
+  jobsStatus = 500;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(count()).toHaveTextContent("2");
+});
+
+test("a failed replacement read does not strand the settle count", async () => {
+  runsActive = 1;
+  mountApp();
+  await waitFor(() => expect(count()).toHaveTextContent("1"));
+  await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+  malformedJobs = 1;
+  holdJobAt = jobReads() + 1;
+  let releaseSettle: () => void = () => {};
+  holdJobs.push(
+    new Promise<void>((resolve) => {
+      releaseSettle = resolve;
+    }),
+  );
+  const before = jobReads();
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await waitFor(() => expect(holdJobs.length).toBe(0));
+  jobsStatus = 500;
+  await act(async () => {
+    streams[0]!.frame("ready", {});
+    await Promise.resolve();
+  });
+  jobsStatus = 0;
+  runsActive = 0;
+  await act(async () => {
+    releaseSettle();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+  });
+  expect(jobReads() - before).toBeGreaterThanOrEqual(3);
+  expect(count()).toBeNull();
+});
+
+test("a late action failure cannot overwrite a newer successful action", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+  ];
+  let releaseA: () => void = () => {};
+  let releaseB: () => void = () => {};
+  runJobResponses = [
+    {
+      status: 409,
+      message: "obsolete failure",
+      hold: new Promise<void>((resolve) => {
+        releaseA = resolve;
+      }),
+    },
+    {
+      status: 200,
+      message: "ok",
+      hold: new Promise<void>((resolve) => {
+        releaseB = resolve;
+      }),
+    },
+  ];
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+    releaseB();
+    await Promise.resolve();
+    releaseA();
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("scheduler-action-error")).toBeNull();
+});
+
+test("closing the Scheduler clears a previous action error", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+  ];
+  runJobStatus = 409;
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-action-error")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-drawer-close"));
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.queryByTestId("scheduler-action-error")).toBeNull();
+});
+
+test("a silent list refresh preserves a Run action error", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+  ];
+  runJobStatus = 409;
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-action-error")).toHaveTextContent(
+      "already running",
+    ),
+  );
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await waitFor(() => expect(jobReads()).toBeGreaterThan(1));
+  expect(screen.getByTestId("scheduler-action-error")).toHaveTextContent(
+    "already running",
+  );
+  jobsStatus = 503;
+  await act(async () => {
+    streams[0]!.frame("turn_ended", { sessionId: "sess_run" });
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-list-error")).toHaveTextContent(
+      "Scheduler is disabled",
+    ),
+  );
+  expect(screen.getByTestId("scheduler-action-error")).toHaveTextContent(
+    "already running",
+  );
 });
 
 test("an in-flight settling answer cannot restart polling after unmount", async () => {

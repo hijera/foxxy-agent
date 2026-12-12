@@ -24,6 +24,14 @@ type loadFlight struct {
 	err    error
 }
 
+type sessionInitialization struct {
+	done chan struct{}
+	st   *State
+	err  error
+}
+
+type sessionInitializationContextKey struct{}
+
 // How many times a caller may re-enter the flight loop before giving up. Only the
 // read-only-flight retry can loop at all, and one retry is already the pathological case.
 const maxLoadFlightAttempts = 4
@@ -50,6 +58,24 @@ func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defa
 
 	var lastErr error
 	for attempt := 0; attempt < maxLoadFlightAttempts; attempt++ {
+		if v, ok := m.initializing.Load(id); ok {
+			init := v.(*sessionInitialization)
+			if ctx.Value(sessionInitializationContextKey{}) == id {
+				return init.st, nil
+			}
+			select {
+			case <-init.done:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if init.err != nil {
+				if allowCreate {
+					lastErr = init.err
+					continue
+				}
+				return nil, init.err
+			}
+		}
 		if existing := m.getSession(id); existing != nil {
 			return existing, nil
 		}
@@ -110,36 +136,48 @@ func (m *Manager) ensureSessionSingleFlight(ctx context.Context, sessionID, defa
 // ever make it.
 func (m *Manager) loadOrCreateSession(ctx context.Context, id, defaultCWD string, allowCreate bool, origin string) (*State, error) {
 	if m.store != nil && m.store.HasPersistedSnapshot(id) {
-		// No cwd is handed to the load. A stored session belongs to the folder
-		// it was started in, and params.CWD outranks that - which is right for
-		// an editor saying which checkout a session is for, and wrong here,
-		// where the only cwd on offer is the server's own. Rebinding somebody's
-		// conversation to another folder because a listing route had to load it
-		// is not a thing a caller asked for, and it rewrites the bundle, which
-		// moves the session in a listing ordered by when it last changed. The
-		// load falls back to the manager's default by itself for a bundle that
-		// recorded none (upstream #272).
-		if _, err := m.HandleSessionLoad(ctx, acp.SessionLoadParams{
-			SessionID: id,
-		}); err != nil {
-			return nil, err
+		// A marked placeholder belongs to a creator still running. Completed
+		// snapshots need no lock file at all, including on read-only mounts.
+		if m.store.SessionInitializationInProgress(id) {
+			creationUnlock, err := m.store.lockSessionCreation(ctx, id)
+			if err != nil {
+				return nil, fmt.Errorf("session load creation lock: %w", err)
+			}
+			creationUnlock()
 		}
-		st := m.getSession(id)
-		if st == nil {
-			return nil, fmt.Errorf("session load incomplete: %s", id)
+		if !m.store.HasPersistedSnapshot(id) {
+			if !allowCreate {
+				return nil, ErrSessionSnapshotMissing
+			}
+		} else {
+			// No cwd is handed to the load. A stored session belongs to the folder
+			// it was started in, and params.CWD outranks that - which is right for
+			// an editor saying which checkout a session is for, and wrong here,
+			// where the only cwd on offer is the server's own. Rebinding somebody's
+			// conversation to another folder because a listing route had to load it
+			// is not a thing a caller asked for, and it rewrites the bundle, which
+			// moves the session in a listing ordered by when it last changed. The
+			// load falls back to the manager's default by itself for a bundle that
+			// recorded none (upstream #272).
+			if _, err := m.HandleSessionLoad(ctx, acp.SessionLoadParams{
+				SessionID: id,
+			}); err != nil {
+				return nil, err
+			}
+			st := m.getSession(id)
+			if st == nil {
+				return nil, fmt.Errorf("session load incomplete: %s", id)
+			}
+			m.HandleSessionReady(id)
+			return st, nil
 		}
-		m.HandleSessionReady(id)
-		return st, nil
 	}
 	if !allowCreate {
 		return nil, ErrSessionSnapshotMissing
 	}
-	// preferredNewSessionID is a single slot on the manager: the pin and the create that
-	// consumes it have to be one atomic step, or two sessions being created at once can
-	// swap ids. Per-id single-flight does not cover this - the ids differ by definition.
-	m.newSessionMu.Lock()
+	// Explicit arguments avoid the manager's one-shot preferred-id fields, so
+	// unrelated HTTP creations never serialize on a process-wide mutex.
 	res, err := m.newSession(ctx, acp.SessionNewParams{CWD: defaultCWD}, id, strings.TrimSpace(origin))
-	m.newSessionMu.Unlock()
 	if err != nil {
 		return nil, err
 	}

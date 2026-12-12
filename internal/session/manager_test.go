@@ -153,12 +153,59 @@ func TestSessionNewRollsBackLayoutWhenInitialSaveFails(t *testing.T) {
 	}
 }
 
+func TestSessionNewRollbackKeepsSecondCreatorOut(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	id := "sess_failed_creation_rollback"
+	a := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	b := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	a.SetInitialSaveHookForTest(func(sessionID string) {
+		close(entered)
+		<-release
+		path := filepath.Join(storeA.SessionPath(sessionID), "messages.json")
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	a.SetPreferredSessionID(id)
+	aDone := make(chan error, 1)
+	go func() {
+		_, err := a.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		aDone <- err
+	}()
+	<-entered
+	b.SetPreferredSessionID(id)
+	bDone := make(chan error, 1)
+	go func() {
+		_, err := b.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		bDone <- err
+	}()
+	close(release)
+	if err := <-aDone; err == nil {
+		t.Fatal("first creator succeeded despite the forced save failure")
+	}
+	if err := <-bDone; err != nil {
+		t.Fatalf("second creator: %v", err)
+	}
+	if _, err := storeB.ReadMeta(id); err != nil {
+		t.Fatalf("rollback removed the second creator's completed bundle: %v", err)
+	}
+}
+
 func TestSessionNewSerializesCrossManagerCreation(t *testing.T) {
 	root := t.TempDir()
-	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
 	id := "sess_cross_manager_creation"
-	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
-	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
 	winnerEntered := make(chan struct{})
 	releaseWinner := make(chan struct{})
 	winner.SetInitialSaveHookForTest(func(string) {
@@ -174,11 +221,14 @@ func TestSessionNewSerializesCrossManagerCreation(t *testing.T) {
 	<-winnerEntered
 
 	loser.SetPreferredSessionID(id)
+	loserAtAdmission := make(chan struct{})
+	loser.SetSessionCreationLockHookForTest(func(string) { close(loserAtAdmission) })
 	loserDone := make(chan error, 1)
 	go func() {
 		_, err := loser.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
 		loserDone <- err
 	}()
+	<-loserAtAdmission
 	select {
 	case err := <-loserDone:
 		t.Fatalf("the second creator finished while the first initial save was pending: %v", err)
@@ -191,8 +241,100 @@ func TestSessionNewSerializesCrossManagerCreation(t *testing.T) {
 	if err := <-loserDone; err != nil {
 		t.Fatalf("second creator after the first saved: %v", err)
 	}
-	if _, err := store.ReadMeta(id); err != nil {
+	if _, err := storeA.ReadMeta(id); err != nil {
 		t.Fatalf("the successful creator's bundle was not preserved: %v", err)
+	}
+}
+
+func TestSessionNewAcceptsAnIDAtTheComponentLimit(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	id := strings.Repeat("a", 251)
+	m.SetPreferredSessionID(id)
+	if _, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatalf("valid 251-byte session id cannot be created: %v", err)
+	}
+}
+
+func TestSessionNewCreationLockHonorsCancellation(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	id := "sess_creation_lock_cancel"
+	winner := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	loser := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	winner.SetInitialSaveHookForTest(func(string) {
+		close(entered)
+		<-release
+	})
+	winner.SetPreferredSessionID(id)
+	winnerDone := make(chan error, 1)
+	go func() {
+		_, err := winner.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		winnerDone <- err
+	}()
+	<-entered
+	loser.SetPreferredSessionID(id)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := loser.HandleSessionNew(ctx, acp.SessionNewParams{CWD: root}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting creator error = %v, want context deadline", err)
+	}
+	close(release)
+	if err := <-winnerDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionNewRejectsAnAlreadyCancelledCreationContext(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: root}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("creation error = %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(store.Root); !os.IsNotExist(err) {
+		t.Fatalf("cancelled creation left a store at %s", store.Root)
+	}
+}
+
+func TestDeferredFirstPromptsBothPersist(t *testing.T) {
+	root := t.TempDir()
+	newDeferredManager := func() *session.Manager {
+		m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+		m.SetDeferNewSessionBundle(true)
+		return m
+	}
+	a := newDeferredManager()
+	b := newDeferredManager()
+	id := "sess_deferred_twin"
+	a.SetPreferredSessionID(id)
+	if _, err := a.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	b.SetPreferredSessionID(id)
+	if _, err := b.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for _, m := range []*session.Manager{a, b} {
+		go func(m *session.Manager) {
+			_, err := m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+				SessionID: id,
+				Prompt:    []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "first"}},
+			})
+			errs <- err
+		}(m)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("deferred first prompt: %v", err)
+		}
 	}
 }
 

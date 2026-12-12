@@ -466,9 +466,7 @@ func (s *Server) foxxycodeSessionCancelGeneration(w http.ResponseWriter, r *http
 			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 			return
 		}
-		if _, err := s.mgr.HandleSessionLoad(r.Context(), acp.SessionLoadParams{
-			SessionID: id,
-		}); err != nil {
+		if _, err := s.mgr.LoadPersistedSession(r.Context(), id, s.sessionDefaultCWD()); err != nil {
 			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
 			return
 		}

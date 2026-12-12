@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cucumber/godog"
@@ -76,7 +77,9 @@ func (s *sessHistoryEmptyState) noBundleLeft() error {
 	}
 	for _, e := range entries {
 		if e.IsDir() {
-			return fmt.Errorf("a session bundle is left on disk: %s", e.Name())
+			if _, err := os.Stat(filepath.Join(s.sessRoot, e.Name(), "session.json")); err == nil {
+				return fmt.Errorf("a session bundle is left on disk: %s", e.Name())
+			}
 		}
 	}
 	return nil

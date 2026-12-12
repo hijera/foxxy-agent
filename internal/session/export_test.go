@@ -41,6 +41,16 @@ func (m *Manager) SetTreeScanHookForTest(fn func(rootID string)) {
 	m.testHooks.afterTreeScan = fn
 }
 
+// SetSessionCreationLockHookForTest runs fn immediately before creation admission.
+func (m *Manager) SetSessionCreationLockHookForTest(fn func(sessionID string)) {
+	m.testHooks.beforeSessionCreationLock = fn
+}
+
+// SetLinkedDeleteProbeHookForTest runs fn with linked-delete admission held.
+func (m *Manager) SetLinkedDeleteProbeHookForTest(fn func(sessionID string)) {
+	m.testHooks.beforeLinkedDeleteProbe = fn
+}
+
 // SetInitialSaveHookForTest runs fn after the new session's layout and startup hooks exist.
 func (m *Manager) SetInitialSaveHookForTest(fn func(sessionID string)) {
 	m.testHooks.beforeInitialSessionSave = fn

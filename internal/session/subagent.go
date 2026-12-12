@@ -1018,12 +1018,27 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 			return fmt.Errorf("stat empty session %s: %w", rootID, linkErr)
 		}
 		if linked {
-			// Removing a linked bundle unlinks only the link. Do not create or
-			// write a turn lock in the target just to establish that fact.
+			// Hold the same canonical-path admission as a turn through unlink,
+			// without creating or writing a lock in the linked target.
+			complete, releaseAlias, admissionErr := m.beginTurnAdmission(context.Background(), dir, turnAdmissionMaxWait)
+			if admissionErr != nil {
+				if errors.Is(admissionErr, ErrSessionTurnBusy) {
+					return fmt.Errorf("%w: %s: %w", ErrSessionNotEmpty, rootID, admissionErr)
+				}
+				return fmt.Errorf("lock linked session %s: %w", rootID, admissionErr)
+			}
+			emptyUnlock = func() {
+				complete()
+				releaseAlias()
+			}
+			if hook := m.testHooks.beforeLinkedDeleteProbe; hook != nil {
+				hook(rootID)
+			}
 			if TurnLockHeld(dir) {
+				emptyUnlock()
+				emptyUnlock = nil
 				return fmt.Errorf("%w: %s: linked target has an active turn", ErrSessionNotEmpty, rootID)
 			}
-			emptyUnlock = func() {}
 		} else {
 			unlock, lockErr := m.acquirePromptTurnLock(rootID, st)
 			if lockErr != nil {
@@ -1062,6 +1077,7 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 			}
 		}
 		for _, n := range nodes {
+			pool.StopAgentSession(n.ID)
 			pool.StopSession(n.ID)
 		}
 	}

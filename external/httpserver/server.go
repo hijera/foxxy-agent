@@ -1285,6 +1285,54 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	var promptBlocks []acp.ContentBlock
+	hydratedCWD := ""
+	if httpModelIsFoxxyCodeProfile(model) {
+		if dir := strings.TrimSpace(st.GetPersistedSessionDir()); dir != "" {
+			if _, err := os.Stat(filepath.Join(dir, "session.json")); err != nil {
+				if os.IsNotExist(err) {
+					writeErrorReply(w, session.ErrSessionGone)
+				} else {
+					http.Error(w, `{"error":{"message":"session bundle unavailable"}}`, http.StatusInternalServerError)
+				}
+				return
+			}
+		}
+		// Filesystem hydration belongs outside turn admission: a slow attachment
+		// must not make every other composer send report session_busy.
+		cwdAbs, err := filepath.Abs(st.GetCWD())
+		if err != nil {
+			s.log.Error("responses prompt cwd", "error", err)
+			http.Error(w, `{"error":{"message":"session cwd unavailable"}}`, http.StatusInternalServerError)
+			return
+		}
+		hydratedCWD = cwdAbs
+		promptBlocks, err = session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
+		if err != nil {
+			code := http.StatusBadRequest
+			if !errors.Is(err, session.ErrPathTraversal) &&
+				!errors.Is(err, session.ErrFolderAttach) &&
+				!errors.Is(err, session.ErrNotRegularFile) &&
+				!errors.Is(err, session.ErrNotDecodableText) &&
+				!os.IsNotExist(err) &&
+				!strings.Contains(err.Error(), "file too large") &&
+				!strings.Contains(err.Error(), "UTF-8") &&
+				!strings.Contains(err.Error(), "invalid attachment") {
+				code = http.StatusInternalServerError
+			}
+			if code == http.StatusInternalServerError {
+				s.log.Error("responses prompt attachments", "error", err)
+			}
+			if body.Stream {
+				writeSSEHeaders(w)
+				_, _ = io.WriteString(w, fmt.Sprintf("data: {\"error\":{\"message\":%q}}\n\n", err.Error()))
+			} else {
+				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), code)
+			}
+			return
+		}
+	}
+
 	if httpModelIsFoxxyCodeProfile(model) {
 		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
 		if lockErr != nil {
@@ -1301,6 +1349,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		defer unlock()
+		if !session.SameWorkspacePath(hydratedCWD, st.GetCWD()) {
+			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
+			return
+		}
 		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
@@ -1335,36 +1387,6 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
-		cwdAbs, err := filepath.Abs(st.GetCWD())
-		if err != nil {
-			s.log.Error("responses prompt cwd", "error", err)
-			http.Error(w, `{"error":{"message":"session cwd unavailable"}}`, http.StatusInternalServerError)
-			return
-		}
-		promptBlocks, err := session.BuildHydratedComposerPrompt(cwdAbs, strings.TrimSpace(body.Input), body.Attachments)
-		if err != nil {
-			code := http.StatusBadRequest
-			if !errors.Is(err, session.ErrPathTraversal) &&
-				!errors.Is(err, session.ErrFolderAttach) &&
-				!errors.Is(err, session.ErrNotDecodableText) &&
-				!os.IsNotExist(err) &&
-				!strings.Contains(err.Error(), "file too large") &&
-				!strings.Contains(err.Error(), "UTF-8") &&
-				!strings.Contains(err.Error(), "invalid attachment") {
-				code = http.StatusInternalServerError
-			}
-			if code == http.StatusInternalServerError {
-				s.log.Error("responses prompt attachments", "error", err)
-			}
-			if body.Stream {
-				writeSSEHeaders(w)
-				_, _ = io.WriteString(w, fmt.Sprintf("data: {\"error\":{\"message\":%q}}\n\n", err.Error()))
-			} else {
-				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), code)
-			}
-			return
-		}
-
 		// See the same block in handleChatCompletions: the relay is opened for every profile
 		// turn after locked admission and any profile settings change.
 		var bridge *Sender

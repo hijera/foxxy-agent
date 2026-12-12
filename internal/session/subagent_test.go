@@ -702,6 +702,32 @@ func TestDeleteEmptySessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) 
 	}
 }
 
+func TestDeleteSessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) {
+	m, _, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	pool := bgtask.NewWithRunner(bgtask.Config{}, nopRunner{})
+	handle := newHoldHandle()
+	childID := newTestSessionID(t)
+	if _, err := pool.Launch(bgtask.Spec{
+		SessionID: parent.ID,
+		Kind:      bgtask.KindAgent,
+		Agent:     &bgtask.AgentInfo{Name: "reviewer", SessionID: childID},
+	}, func(string, io.Writer) (bgtask.Handle, error) {
+		return handle, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.StopSession(parent.ID)
+	if err := m.DeleteSessionTree(childID, pool); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handle.done:
+	default:
+		t.Fatal("unconditional delete before CreateSubagentSession left the parent-owned task running")
+	}
+}
+
 func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
 	m, store, root := newSubagentTestManager(t)
 	id := newTestSessionID(t)
@@ -724,7 +750,29 @@ func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
 	} else if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if err := m.DeleteEmptySessionTree(id, nil); err != nil {
+	otherStore := &session.FileStore{Root: store.Root}
+	other := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, otherStore)
+	st, err := other.EnsureHTTPSession(context.Background(), id, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeEntered := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	m.SetLinkedDeleteProbeHookForTest(func(string) {
+		close(probeEntered)
+		<-releaseProbe
+	})
+	deleteDone := make(chan error, 1)
+	go func() { deleteDone <- m.DeleteEmptySessionTree(id, nil) }()
+	<-probeEntered
+	if unlock, err := other.AcquireComposerTurnLockWaiting(context.Background(), id, st, 0); err == nil {
+		unlock()
+		t.Fatal("a turn acquired the linked target while conditional delete owned admission")
+	} else if !errors.Is(err, session.ErrSessionTurnBusy) {
+		t.Fatalf("turn admission error = %v, want busy", err)
+	}
+	close(releaseProbe)
+	if err := <-deleteDone; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {

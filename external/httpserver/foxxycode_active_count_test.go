@@ -48,15 +48,21 @@ func TestFoxxyCodeSessionsListCountsActiveSubagentTurns(t *testing.T) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		_, _ = mgr.HandleSessionPrompt(ctx, acp.SessionPromptParams{SessionID: parent.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}})
+		if _, err := mgr.HandleSessionPrompt(ctx, acp.SessionPromptParams{SessionID: parent.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}}); err != nil {
+			t.Errorf("parent prompt: %v", err)
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = mgr.HandleSessionPrompt(ctx, acp.SessionPromptParams{SessionID: other.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}})
+		if _, err := mgr.HandleSessionPrompt(ctx, acp.SessionPromptParams{SessionID: other.SessionID, Prompt: []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}}); err != nil {
+			t.Errorf("other prompt: %v", err)
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = mgr.RunSubagentTurn(ctx, childID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}, noopSender{})
+		if _, err := mgr.RunSubagentTurn(ctx, childID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "hold"}}, noopSender{}); err != nil {
+			t.Errorf("child prompt: %v", err)
+		}
 	}()
 	for n := 0; n < 3; n++ {
 		select {

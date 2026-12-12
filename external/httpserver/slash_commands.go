@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 )
@@ -97,18 +96,9 @@ func (s *Server) resolveSessionCWD(w http.ResponseWriter, r *http.Request) (stri
 		http.Error(w, `{"error":{"message":"invalid X-FoxxyCode-Session-ID"}}`, http.StatusBadRequest)
 		return "", false
 	}
-	st := s.mgr.SessionByID(sid)
-	if st == nil {
-		fs := s.mgr.FileStore()
-		if fs != nil && fs.HasPersistedSnapshot(sid) {
-			if _, err := s.mgr.HandleSessionLoad(r.Context(), acp.SessionLoadParams{
-				SessionID: sid,
-			}); err != nil {
-				http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
-				return "", false
-			}
-			st = s.mgr.SessionByID(sid)
-		}
+	st, err := s.mgr.LoadPersistedSession(r.Context(), sid, s.sessionDefaultCWD())
+	if err != nil {
+		st = nil
 	}
 	if st == nil {
 		http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -139,6 +140,151 @@ func TestEnsureSurvivesACancelledLeader(t *testing.T) {
 	}
 	if st := m.SessionByID(id); st == nil {
 		t.Fatal("expected the session to be live after the cancelled leader finished")
+	}
+}
+
+func TestHTTPCreationWaitsForInitialSave(t *testing.T) {
+	root := t.TempDir()
+	storeA := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	storeB := &session.FileStore{Root: storeA.Root}
+	a := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeA)
+	b := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, storeB)
+	id := "sess_http_creation_in_flight"
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	a.SetInitialSaveHookForTest(func(string) {
+		close(entered)
+		<-release
+	})
+	a.SetPreferredSessionID(id)
+	aDone := make(chan error, 1)
+	go func() {
+		_, err := a.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		aDone <- err
+	}()
+	<-entered
+
+	bDone := make(chan error, 1)
+	go func() {
+		_, err := b.EnsureHTTPSession(context.Background(), id, root)
+		bDone <- err
+	}()
+	select {
+	case err := <-bDone:
+		t.Fatalf("HTTP load returned before the initial save: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-aDone; err != nil {
+		t.Fatalf("first creator: %v", err)
+	}
+	select {
+	case err := <-bDone:
+		if err != nil {
+			t.Fatalf("second HTTP manager: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second HTTP manager did not finish")
+	}
+}
+
+func TestHTTPWaitsForLiveSessionInitialization(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	id := "sess_live_initialization"
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	m.SetInitialSaveHookForTest(func(string) {
+		close(entered)
+		<-release
+	})
+	m.SetPreferredSessionID(id)
+	created := make(chan error, 1)
+	go func() {
+		_, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		created <- err
+	}()
+	<-entered
+	loaded := make(chan error, 1)
+	go func() {
+		_, err := m.EnsureHTTPSession(context.Background(), id, root)
+		loaded <- err
+	}()
+	select {
+	case err := <-loaded:
+		t.Fatalf("live fast path returned during initial save: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-loaded:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("live fast path did not resume after initial save")
+	}
+}
+
+func TestACPLoadWaitsForInitialSave(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, store)
+	id := "sess_acp_load_initializing"
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	m.SetInitialSaveHookForTest(func(string) {
+		close(entered)
+		<-release
+	})
+	m.SetPreferredSessionID(id)
+	created := make(chan error, 1)
+	go func() {
+		_, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+		created <- err
+	}()
+	<-entered
+	loaded := make(chan error, 1)
+	go func() {
+		_, err := m.HandleSessionLoad(context.Background(), acp.SessionLoadParams{SessionID: id})
+		loaded <- err
+	}()
+	select {
+	case err := <-loaded:
+		t.Fatalf("ACP load returned during initial save: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-loaded:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ACP load did not resume after initial save")
+	}
+}
+
+func TestCompletedSnapshotLoadsWithoutCreationLockAccess(t *testing.T) {
+	m, _, cwd := managerWithStore(t)
+	id := persistSession(t, m, cwd)
+	store := m.FileStore()
+	lockPath := filepath.Join(store.Root, ".foxxycode-creation.lock")
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lockPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.LoadPersistedSession(context.Background(), id, cwd); err != nil {
+		t.Fatalf("completed snapshot required creation-lock access: %v", err)
 	}
 }
 

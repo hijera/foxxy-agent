@@ -326,7 +326,7 @@ func TestMCPSwitchWaitsForTheTurnInFlight(t *testing.T) {
 	if configuredClient(st, "alpha") != nil {
 		t.Fatal("a disabled server connected at session start")
 	}
-	unlock, err := mgr.acquireTurnLockWithReloadDrain(st.GetID(), st)
+	unlock, err := mgr.acquireTurnLockWithReloadDrain(context.Background(), st.GetID(), st, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +565,7 @@ func TestMCPSwitchedOffDuringATurnClosesWhenTheTurnEnds(t *testing.T) {
 	if configuredClient(st, "alpha") == nil {
 		t.Fatal("alpha did not connect at session start")
 	}
-	unlock, err := mgr.acquireTurnLockWithReloadDrain(st.GetID(), st)
+	unlock, err := mgr.acquireTurnLockWithReloadDrain(context.Background(), st.GetID(), st, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

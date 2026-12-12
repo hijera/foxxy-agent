@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,8 @@ const (
 	uiLogFile               = "ui_log.json"
 	permissionGrantsFile    = "permission_grants.json"
 	sessionWriteLockFile    = ".foxxycode-session.lock"
-	sessionCreationLocksDir = ".creation-locks"
+	sessionCreationLockFile = ".foxxycode-creation.lock"
+	sessionInitializingFile = ".foxxycode-initializing"
 	todosDirName            = "todos"
 	todosArchiveName        = "archive"
 	activeTodoFile          = "active.md"
@@ -50,6 +52,9 @@ type FileStore struct {
 
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
+
+	creationLocksMu sync.Mutex
+	creationLocks   map[string]chan struct{}
 
 	msgCacheMu sync.Mutex
 	msgCache   map[string]*persistedMessages
@@ -218,27 +223,103 @@ func (f *FileStore) lockSessionBundle(dir string) (func(), error) {
 	}, nil
 }
 
-// lockSessionCreation admits one initial layout/save for an id across every
-// process sharing the store. Its lock lives outside the sessions root so a
-// rollback or whole-history delete leaves no bundle-shaped residue behind.
-func (f *FileStore) lockSessionCreation(sessionID string) (func(), error) {
-	root := filepath.Clean(f.Root)
-	dir := filepath.Join(filepath.Dir(root), "."+filepath.Base(root)+sessionCreationLocksDir)
+const sessionCreationLockTimeout = 30 * time.Second
+
+// lockSessionCreation admits one initial layout/save across every process
+// sharing the store. One lock outside every bundle makes rollback atomic and
+// leaves no per-id lock files behind.
+func (f *FileStore) lockSessionCreation(ctx context.Context, sessionID string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, sessionCreationLockTimeout)
+		defer cancel()
+	}
+	if err := os.MkdirAll(f.Root, 0o755); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(f.Root, sessionCreationLockFile)
+	f.creationLocksMu.Lock()
+	if f.creationLocks == nil {
+		f.creationLocks = make(map[string]chan struct{})
+	}
+	local := f.creationLocks[path]
+	if local == nil {
+		local = make(chan struct{}, 1)
+		f.creationLocks[path] = local
+	}
+	f.creationLocksMu.Unlock()
+	select {
+	case local <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	releaseLocal := func() { <-local }
+	if !platform.FileLockingAvailable {
+		if err := ctx.Err(); err != nil {
+			releaseLocal()
+			return nil, err
+		}
+		return releaseLocal, nil
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			releaseLocal()
+			return nil, err
+		}
+		unlockFile, acquired, err := platform.TryLockFile(path)
+		if err != nil {
+			releaseLocal()
+			return nil, err
+		}
+		if acquired {
+			if err := ctx.Err(); err != nil {
+				unlockFile()
+				releaseLocal()
+				return nil, err
+			}
+			return func() {
+				unlockFile()
+				releaseLocal()
+			}, nil
+		}
+		timer := time.NewTimer(turnLockRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			releaseLocal()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// SessionInitializationInProgress reports whether the bundle has a first-save
+// marker. Completed snapshots never take or create a creation lock to be read.
+func (f *FileStore) SessionInitializationInProgress(sessionID string) bool {
+	if f == nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(f.sessionPath(sessionID, true), sessionInitializingFile))
+	return err == nil
+}
+
+func (f *FileStore) markSessionInitializing(sessionID string) error {
+	dir := f.sessionPath(sessionID, true)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+		return err
 	}
-	path := filepath.Join(dir, sessionID+".lock")
-	mu := f.pathMutex(path)
-	mu.Lock()
-	unlockFile, err := platform.LockFile(path)
-	if err != nil {
-		mu.Unlock()
-		return nil, err
+	return os.WriteFile(filepath.Join(dir, sessionInitializingFile), []byte("initializing\n"), 0o600)
+}
+
+func (f *FileStore) clearSessionInitializing(sessionID string) error {
+	err := os.Remove(filepath.Join(f.sessionPath(sessionID, true), sessionInitializingFile))
+	if os.IsNotExist(err) {
+		return nil
 	}
-	return func() {
-		unlockFile()
-		mu.Unlock()
-	}, nil
+	return err
 }
 
 // SessionPath returns the directory for a session id: Root/<id> for a session

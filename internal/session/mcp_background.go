@@ -152,7 +152,7 @@ func (m *Manager) ActivateDeferredMCP(ctx context.Context, sessionID string) err
 		m.drainPendingMCPReload(sessionID, state)
 		return nil
 	}
-	unlock, err := m.acquireTurnLockWithReloadDrain(sessionID, state)
+	unlock, err := m.acquireTurnLockWithReloadDrain(ctx, sessionID, state, 0)
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func (m *Manager) RecoverSessionWorkspace(ctx context.Context, sessionID string)
 	if _, ok := RecoverManagedWorktreeCWD(state.GetCWD()); !ok {
 		return nil
 	}
-	unlock, err := m.acquireTurnLockWithReloadDrain(sessionID, state)
+	unlock, err := m.acquireTurnLockWithReloadDrain(ctx, sessionID, state, 0)
 	if err != nil {
 		return err
 	}

@@ -190,6 +190,7 @@ export function SchedulerJobsDrawer(props: {
   scheduler: SchedulerInfo | null;
   jobs: SchedulerJob[];
   listError: string | null;
+  actionError?: string | null;
   loading: boolean;
   onAddJob: () => void;
   onOpenJob: (jobId: string) => void;
@@ -255,6 +256,11 @@ export function SchedulerJobsDrawer(props: {
       </div>
 
       <div className="session-list scheduler-job-list">
+        {props.actionError ? (
+          <div className="sessions-empty" data-testid="scheduler-action-error">
+            {props.actionError}
+          </div>
+        ) : null}
         {props.listError ? (
           <div className="sessions-empty" data-testid="scheduler-list-error">
             {props.listError}
