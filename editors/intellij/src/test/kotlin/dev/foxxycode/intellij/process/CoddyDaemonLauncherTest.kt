@@ -26,6 +26,21 @@ class CoddyDaemonLauncherTest {
     }
 
     @Test
+    fun `a daemon without the frontend extension is restarted with it`() {
+        val commands = mutableListOf<List<String>>()
+        val launcher = launcher(
+            extensionInstalled = { false },
+            ready = { true },
+            runCommand = { commands += it; "restarted" },
+        )
+        assertEquals("http://127.0.0.1:16001/", launcher.attachOrStart("127.0.0.1", 16001) {})
+        assertEquals(2, commands.size)
+        assertEquals(listOf(File("coddy").absolutePath, "serve", "stop", "--home", File("home").absolutePath), commands[0])
+        assertTrue(commands[1].contains("-d"))
+        assertTrue(commands[1].contains("--add-extension"))
+    }
+
+    @Test
     fun `first window starts a daemon with the shared port and frontend extension`() {
         var command = listOf<String>()
         var daemonReady = false
@@ -120,6 +135,7 @@ class CoddyDaemonLauncherTest {
     private fun launcher(
         ready: (String) -> Boolean,
         runCommand: (List<String>) -> String,
+        extensionInstalled: (File) -> Boolean = { true },
         portAvailable: (Int, String) -> Boolean = { _, _ -> true },
         now: () -> Long = System::currentTimeMillis,
         sleep: (Long) -> Unit = {},
@@ -130,6 +146,7 @@ class CoddyDaemonLauncherTest {
         extraArgs = listOf("--log-level", "debug"),
         frontendExtension = File("extension.zip"),
         proxyEnvironment = emptyMap(),
+        extensionInstalled = extensionInstalled,
         portAvailable = portAvailable,
         ready = ready,
         runCommand = runCommand,

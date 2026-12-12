@@ -1,6 +1,9 @@
 package dev.foxxycode.intellij.process
 
+import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackendKindTest {
@@ -15,6 +18,13 @@ class BackendKindTest {
     fun `foxxycode remains the default and a prose mention is not detection`() {
         assertEquals(BackendKind.FOXXYCODE, BackendKind.detect("Usage:\n  foxxycode http [flags]\n"))
         assertEquals(BackendKind.FOXXYCODE, BackendKind.detect("Compatible with coddy-agent\n"))
+    }
+
+    @Test
+    fun `coddy help accepts both spellings of the extension flag`() {
+        assertTrue(FoxxyCodeBinaryResolver.supportsFrontendExtensionsHelp("-add-extension ZIP"))
+        assertTrue(FoxxyCodeBinaryResolver.supportsFrontendExtensionsHelp("--add-extension ZIP"))
+        assertFalse(FoxxyCodeBinaryResolver.supportsFrontendExtensionsHelp("Usage of serve"))
     }
 
     @Test

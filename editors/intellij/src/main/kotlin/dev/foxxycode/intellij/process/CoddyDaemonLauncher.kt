@@ -1,5 +1,7 @@
 package dev.foxxycode.intellij.process
 
+import com.intellij.openapi.util.SystemInfo
+import com.google.gson.JsonParser
 import dev.foxxycode.intellij.FoxxyCodeBundle
 import java.io.File
 import java.net.HttpURLConnection
@@ -10,6 +12,15 @@ internal const val DEFAULT_CODDY_DAEMON_PORT = 12345
 
 internal fun coddyDaemonPort(fixedPort: Int): Int =
     if (fixedPort in 1..65535) fixedPort else DEFAULT_CODDY_DAEMON_PORT
+
+internal fun coddyFrontendExtensionInstalled(home: File): Boolean {
+    return try {
+        val record = File(home, "extensions/foxxycode-intellij.json")
+        JsonParser.parseString(record.readText()).asJsonObject.get("enabled")?.asBoolean == true
+    } catch (_: Exception) {
+        false
+    }
+}
 
 internal fun coddyDaemonReady(baseUrl: String): Boolean {
     return try {
@@ -33,6 +44,7 @@ internal class CoddyDaemonLauncher(
     private val frontendExtension: File?,
     private val proxyEnvironment: Map<String, String>,
     private val portAvailable: (Int, String) -> Boolean = PortUtil::isAvailable,
+    private val extensionInstalled: (File) -> Boolean = ::coddyFrontendExtensionInstalled,
     private val ready: (String) -> Boolean = ::coddyDaemonReady,
     private val runCommand: (List<String>) -> String = { args ->
         runCoddyDaemonProcess(args, workspace, proxyEnvironment)
@@ -42,7 +54,12 @@ internal class CoddyDaemonLauncher(
 ) {
     fun attachOrStart(host: String, fixedPort: Int, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
-        if (ready(url)) return url
+        if (ready(url)) {
+            if (frontendExtension == null || extensionInstalled(home)) return url
+            runCommand(stopCommand())
+            val output = runCommand(launchCommand(host, fixedPort))
+            return awaitReady(url, output, checkCancelled)
+        }
         val port = coddyDaemonPort(fixedPort)
         if (!portAvailable(port, host)) {
             if (waitUntilReady(url, now() + 3_000, checkCancelled)) return url
@@ -58,6 +75,9 @@ internal class CoddyDaemonLauncher(
         val output = runCommand(command)
         return awaitReady(url, output, checkCancelled)
     }
+
+    private fun stopCommand(): List<String> =
+        listOf(binary.absolutePath, "serve", "stop", "--home", home.absolutePath)
 
     private fun launchCommand(host: String, fixedPort: Int): List<String> {
         val port = coddyDaemonPort(fixedPort)
@@ -92,11 +112,15 @@ internal class CoddyDaemonLauncher(
 }
 
 private fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyEnvironment: Map<String, String>): String {
-    val builder = ProcessBuilder(args)
-    builder.directory(File(workspace ?: System.getProperty("user.home")))
-    builder.environment().putAll(proxyEnvironment)
-    builder.redirectErrorStream(true)
-    val process = builder.start()
+    val process = if (SystemInfo.isWindows) {
+        WindowsHiddenProcess.start(args, workspace, proxyEnvironment)
+    } else {
+        val builder = ProcessBuilder(args)
+        builder.directory(File(workspace ?: System.getProperty("user.home")))
+        builder.environment().putAll(proxyEnvironment)
+        builder.redirectErrorStream(true)
+        builder.start()
+    }
     if (!process.waitFor(30, TimeUnit.SECONDS)) {
         process.destroyForcibly()
         throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", "command timeout"))

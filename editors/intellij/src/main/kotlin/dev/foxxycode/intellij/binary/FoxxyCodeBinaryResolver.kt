@@ -124,7 +124,9 @@ object FoxxyCodeBinaryResolver {
     /** Coddy 1.4.60 added startup packages for embeddings such as this plugin. */
     @RequiresBackgroundThread
     fun supportsFrontendExtensions(binary: File): Boolean =
-        runCapture(binary, listOf("serve", "--help"))?.contains("--add-extension") == true
+        runCapture(binary, listOf("serve", "--help"))?.let(::supportsFrontendExtensionsHelp) == true
+
+    fun supportsFrontendExtensionsHelp(help: String): Boolean = help.contains("-add-extension")
 
     /**
      * Confirms the binary runs and is a full-feature build that supports `foxxycode http`.
