@@ -12,11 +12,13 @@ The `foxxycode` binary is **built from source and bundled with the plugin** — 
 source is the **repo root** (this plugin lives at `editors/intellij/`); there is no nested copy.
 
 **Coddy alternative.** Select a full **Coddy 1.4.60+** executable under **Settings | Tools |
-FoxxyCode | Binary path**. The plugin starts `coddy serve`, executes file operations through its
-synchronous `ToolExecute` hook and supplies open-buffer context through `FirstPrompt`. It also
-bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF polyfills and legacy CSS,
-and installs it through `serve --add-extension`. Older Coddy builds without that flag still run,
-but do not receive the compatibility frontend.
+FoxxyCode | Binary path**. The first window starts `coddy serve -d` on the configured port (12345
+when the port setting is 0); later windows attach to that daemon and closing a window leaves it
+running. The plugin reports a port already occupied by a non-Coddy listener. It executes file
+operations through Coddy's synchronous `ToolExecute` hook and supplies open-buffer context through
+`FirstPrompt`. It also bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF
+polyfills and legacy CSS, and installs it through `serve --add-extension`. Older Coddy builds
+without that flag still run, but do not receive the compatibility frontend.
 
 In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
 

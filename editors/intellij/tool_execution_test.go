@@ -16,9 +16,9 @@ func TestCoddyFrontendCompatibilityPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var manifest struct {
-		API  int    `json:"api"`
-		ID   string `json:"id"`
-		UI   struct {
+		API int    `json:"api"`
+		ID  string `json:"id"`
+		UI  struct {
 			Entry        string   `json:"entry"`
 			CompatStyles []string `json:"compat_styles"`
 		} `json:"ui"`
@@ -42,7 +42,11 @@ func TestCoddyFrontendCompatibilityPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(process), "--add-extension") || !strings.Contains(string(process), "supportsFrontendExtensions") {
+	launcher, err := os.ReadFile("src/main/kotlin/dev/foxxycode/intellij/process/CoddyDaemonLauncher.kt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(launcher), "--add-extension") || !strings.Contains(string(process), "supportsFrontendExtensions") {
 		t.Fatal("Coddy serve must receive the compatibility package only when it supports frontend extensions")
 	}
 	gradle, err := os.ReadFile("build.gradle.kts")
