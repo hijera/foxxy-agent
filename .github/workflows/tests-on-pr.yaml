@@ -1,12 +1,16 @@
-# Run the full test matrix (one job per tag combination), the Telegram stand
-# against tgfake, the race detector and golangci-lint on pull requests.
+# Drafts run affected packages and fast checks; ready pull requests run the full
+# matrix, Telegram stand, race detector and golangci-lint. New pushes cancel stale runs.
 
 name: Tests on PR
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # The jobs only read the repository and upload artifacts, which needs no token scope.
 permissions:
@@ -25,10 +29,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sets: ${{ steps.sets.outputs.sets }}
+      packages: ${{ steps.packages.outputs.packages }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -43,6 +50,29 @@ jobs:
       - name: Read the tag combinations
         id: sets
         run: echo "sets=$(make -s print-test-tag-sets)" >> "$GITHUB_OUTPUT"
+
+      - name: Select affected Go packages for a draft
+        id: packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          if os.environ.get("IS_DRAFT") != "true":
+              packages = ["./..."]
+          else:
+              files = subprocess.check_output(
+                  ["git", "diff", "--name-only", os.environ["BASE_SHA"] + "...HEAD", "--", "*.go"],
+                  text=True,
+              ).splitlines()
+              packages = sorted({"./" + str(Path(path).parent).replace("\\", "/") for path in files})
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("packages=" + " ".join(packages) + "\n")
+          PY
 
   # The SPA has its own suite and its own type-check, and no `go test` reaches
   # either. It runs once, beside the matrix rather than ahead of it: a type error
@@ -156,18 +186,24 @@ jobs:
         run: bash scripts/ci-check-chrome.sh
 
       - name: Run tests
-        run: go test -tags=${{ matrix.tags }} ./...
+        if: needs.plan.outputs.packages != ''
+        run: |
+          if [[ "${{ github.event.pull_request.draft }}" == "true" ]]; then
+            go test -tags=${{ matrix.tags }} ${{ needs.plan.outputs.packages }}
+          else
+            go test -tags=${{ matrix.tags }} ./...
+          fi
 
       # The console suite drives the app over a fake terminal. In the one
       # combination that is the console alone, this opens the real binary on a
       # real pty and checks the first frame, the keyboard and the exit, so the
       # tty path is proven on Linux too (test-macos does the same on macOS).
       - name: Build the console
-        if: matrix.tags == 'cli'
+        if: matrix.tags == 'cli' && !github.event.pull_request.draft
         run: make build TAGS=cli
 
       - name: Drive the console through a real pty
-        if: matrix.tags == 'cli'
+        if: matrix.tags == 'cli' && !github.event.pull_request.draft
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r examples/cli/requirements.txt
@@ -181,14 +217,14 @@ jobs:
       # console draws first, connects them in the background, and a turn
       # calls the tool of each.
       - name: Drive the console's MCP servers of every kind through a real pty
-        if: matrix.tags == 'cli'
+        if: matrix.tags == 'cli' && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" .venv/bin/python examples/cli/cli_e2e_mcp_servers.py
 
       # One-shot input through a real shell: pipes, redirects, a 200 KiB prompt
       # file, a while-read loop and a terminal, against a scripted model the
       # script serves itself (no key, no network).
       - name: Feed one-shot prompts from files and stdin
-        if: matrix.tags == 'cli'
+        if: matrix.tags == 'cli' && !github.event.pull_request.draft
         run: |
           FOXXYCODE_BIN="$PWD/build/foxxycode" .venv/bin/python examples/cli/cli_e2e_print_input.py
 
@@ -196,7 +232,7 @@ jobs:
       # scripted model the script serves: the first-use question, steer and
       # after-turn messages, /queue drop, the deferred prompt after the answer.
       - name: Drive the console's message queue through a real pty
-        if: matrix.tags == 'cli'
+        if: matrix.tags == 'cli' && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" .venv/bin/python examples/cli/cli_e2e_queue.py
 
       # A long conversation in the web UI (issue #338): the real binary with a
@@ -211,26 +247,26 @@ jobs:
       # matches by contents rather than by the exact spelling of the set, so
       # a change to FULL_TAGS in the Makefile cannot leave these steps dead.
       - name: Build the web UI and the swarm relay
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: make build TAGS="http ui swarm"
 
       # The browser below is a download of a few hundred MB, so it is cached
       # per resolved Playwright version (the package is not in the lockfile):
       # `playwright install` is a no-op while the cache holds.
       - name: Resolve the Playwright version
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         id: playwright
         run: echo "version=$(npm view playwright version)" >> "$GITHUB_OUTPUT"
 
       - name: Cache the Playwright browsers
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.playwright.outputs.version }}
 
       - name: Drive a long transcript in a browser
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: |
           npm --prefix external/ui i --no-save playwright@${{ steps.playwright.outputs.version }}
           (cd external/ui && npx playwright install --with-deps chromium)
@@ -241,7 +277,7 @@ jobs:
       # switched and a message taken back through the relay's mount, the
       # deferred prompt answered above its answer, and a Stop that keeps it.
       - name: Drive the message queue through a swarm relay
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:queue
 
       # The views of a chat through the same kind of stand, the node asking for
@@ -251,7 +287,7 @@ jobs:
       # grid in English and in Russian, and a sound playing through the relay
       # from its signed address alone.
       - name: Drive the views of a chat through a swarm relay
-        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
+        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm' && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:files
 
       # The composer's height, its expanded state, the Quote button and where a
@@ -259,7 +295,7 @@ jobs:
       # raises: two seeded sessions, a desktop with a mouse and phones held
       # both ways.
       - name: Drive the composer height and the quote button in a browser
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:long-prompts
 
       # The unsaved-changes state of Settings (issue #485): the highlighted
@@ -267,7 +303,7 @@ jobs:
       # from a 320px phone held both ways to a 1280px desktop, in English and
       # Russian, through the same kind of stand.
       - name: Drive the settings save state in a browser
-        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm')
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-unsaved
 
   # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),
@@ -282,6 +318,7 @@ jobs:
   # fails when they drift. Guide: docs/contributing/tgfake.md.
   telegram-stand:
     name: Telegram stand (tgfake)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -328,6 +365,7 @@ jobs:
   # platform still satisfies.
   cross-build-windows:
     name: Windows cross-build
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -360,6 +398,7 @@ jobs:
   # release.
   cross-build-android:
     name: Android cross-build
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -428,6 +467,7 @@ jobs:
   # to hold on Windows.
   test-windows:
     name: Test suite (Windows)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: windows-latest
 
     steps:
@@ -508,6 +548,7 @@ jobs:
   # make test-race.
   race:
     name: Race detector
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -547,6 +588,7 @@ jobs:
   # and the restored terminal.
   test-macos:
     name: Test suite (macOS)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: macos-latest
 
     steps:
@@ -584,6 +626,7 @@ jobs:
   # the job short.
   packages:
     name: Distribution packages
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
@@ -664,7 +707,7 @@ jobs:
   # a Dockerfile that stopped building at all. The build stages run natively and
   # cross-compile, so the runner needs no emulation for the arm64 variant.
   #
-  # It runs on every pull request rather than behind a path filter, because the
+  # It runs on every non-draft pull request rather than behind a path filter, because the
   # image can stop building from a change outside the Dockerfile - a new module
   # in go.mod, an import in the SPA that external/ui/package.json does not carry,
   # a picture the docs embed. The layers are cached instead
@@ -672,6 +715,7 @@ jobs:
   # request that touches none of them rebuilds from cache.
   image:
     name: Docker image
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # A cold cache makes this a full build of the image for two platforms,
     # which is minutes; a warm one rebuilds nothing. The bound stands against
@@ -722,6 +766,7 @@ jobs:
   # type check runs in make lint.
   lint:
     name: Lint
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:

@@ -326,11 +326,11 @@ selective_ports: []
         self.write("source.txt", "upstream\n")
         self.commit("upstream change")
         mid = self.git("rev-parse", "HEAD").strip()
-        self.git("tag", "v-mid")
+        self.git("tag", "upstream/v-mid")
         self.write("more.txt", "more\n")
         self.commit("more")
         target = self.git("rev-parse", "HEAD").strip()
-        self.git("tag", "v-target")
+        self.git("tag", "upstream/v-target")
         self.state_and_ledger(target)
         self.commit("fork base")
         self.run_script("prepare", "--wave", "mid", "--from", self.base, "--to", mid,

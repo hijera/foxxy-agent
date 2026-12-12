@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-from upstream_ledger import OPEN_STATUSES, PortError, ledger_from_text, load_ledger
+from upstream_ledger import OPEN_STATUSES, PortError, SHA, ledger_from_text, load_ledger
 from upstream_ledger import STATUSES
 from upstream_state import DEFAULT_STATE, load_state, public_state, state_from_text
 from upstream_actions import prepare, record, record_batch
@@ -23,7 +24,7 @@ from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
-from upstream_wave import build_waves, numstat_paths, wave_markdown
+from upstream_wave import build_waves, commit_log, numstat_paths, wave_markdown
 from upstream_wave_verify import build_wave_verification, wave_verification_markdown
 
 
@@ -40,6 +41,12 @@ def git(repo: Path, *args: str, env: dict | None = None) -> str:
 
 
 def resolve(repo: Path, ref: str) -> str:
+    if not ref.startswith("refs/"):
+        try:
+            return git(repo, "rev-parse", "--verify", "--end-of-options",
+                       f"refs/tags/upstream/{ref}^{{commit}}").strip()
+        except PortError:
+            pass
     try:
         return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
     except PortError as exc:
@@ -55,11 +62,12 @@ def resolve_pinned_upstream(repo: Path, state: dict, ref: str, what: str) -> str
     except PortError as exc:
         raise PortError(
             f"Cannot resolve state {what} {ref[:12]}: the pinned upstream commit is not"
-            f" in this repository. Fetch {state['upstream']} with its tags first, for"
-            f" example: git remote add upstream {state['upstream']}; git fetch upstream --tags"
+            f" in this repository. Run python scripts/upstream.py fetch to retrieve"
+            f" {state['upstream']} with its tags in the upstream namespace"
         ) from exc
 
 
+@lru_cache(maxsize=8192)
 def blob(repo: Path, rev: str, path: str) -> str:
     # Paths come from Git or the fixed registry path, never from a shell expression.
     result = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
@@ -161,7 +169,15 @@ def local_bytes(repo: Path, path: str) -> bytes | None:
     return file.read_bytes()
 
 
+@lru_cache(maxsize=2048)
+def committed_changes(repo: Path, base: str, target: str) -> list[dict]:
+    return parse_changes(git(repo, "diff", "--no-ext-diff", "--no-textconv", "--name-status",
+                             "-z", "-M", base, target, "--"))
+
+
 def changes(repo: Path, *args: str) -> list[dict]:
+    if len(args) == 2 and all(SHA.fullmatch(value) for value in args):
+        return [dict(item) for item in committed_changes(repo, *args)]
     return parse_changes(git(repo, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", *args, "--"))
 
 
@@ -281,8 +297,8 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
         except PortError as exc:
             raise PortError("--from must be an ancestor of --to; choose an explicit upstream range.") from exc
         files = set()
-        for sha in git(repo, "rev-list", "--reverse", "--topo-order", f"{base}..{target}").splitlines():
-            parents = git(repo, "rev-list", "--parents", "-n", "1", sha).split()[1:]
+        for item in commit_log(repo, base, target, git):
+            sha, parents = item["sha"], item["parents"]
             if parents:
                 delta = changes(repo, parents[0], sha)
             else:
@@ -290,7 +306,7 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
                 delta = parse_changes(git(repo, "diff-tree", "--root", "--no-commit-id",
                                           "--name-status", "-r", "-z", sha, "--"))
             files.update(paths_in(delta))
-            commits.append({"sha": sha, "subject": git(repo, "show", "-s", "--format=%s", sha).strip(),
+            commits.append({"sha": sha, "subject": item["subject"],
                             "merge": len(parents) > 1, "changes": delta})
         warning = "Ledger status is recorded evidence, not automatic verification. Unreviewed does not necessarily mean unported."
     else:
@@ -328,6 +344,32 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
             "divergences": divergences,
             "obligations": obligations(review_files), "warnings": warnings,
             "tests_executed": False}
+
+
+def canonical_repository(url: str) -> str:
+    value = url.strip().rstrip("/")
+    return value[:-4] if value.endswith(".git") else value
+
+
+def fetch_upstream(repo: Path, args) -> dict:
+    state = state_for(repo, args, required=True)
+    configured = state["upstream"]
+    try:
+        remote = git(repo, "remote", "get-url", "upstream").strip()
+    except PortError:
+        git(repo, "remote", "add", "upstream", configured)
+        remote = configured
+    if canonical_repository(remote) != canonical_repository(configured):
+        raise PortError(f"Remote upstream {remote!r} does not match state upstream {configured!r};"
+                        " refusing to replace it")
+    git(repo, "fetch", "--prune", "--no-tags", "upstream",
+        "+refs/heads/main:refs/remotes/upstream/main",
+        "+refs/tags/*:refs/tags/upstream/*")
+    main = resolve(repo, "upstream/main")
+    tags = git(repo, "for-each-ref", "refs/tags/upstream", "--format=%(refname)").splitlines()
+    return {"schema_version": 1, "command": "fetch", "upstream": configured,
+            "upstream_main": main, "tags": len(tags), "tests_executed": False,
+            "warnings": ["Upstream tags are stored under refs/tags/upstream/*; fork tags are left unchanged."]}
 
 
 def state_report(repo: Path, args) -> dict:
@@ -384,6 +426,11 @@ def state_markdown(report: dict) -> str:
 
 
 def markdown(report: dict) -> str:
+    if report["command"] == "fetch":
+        lines = ["# Upstream fetch", "", f"Upstream: {report['upstream']}",
+                 f"Main: `{report['upstream_main']}`", f"Namespaced tags: `{report['tags']}`", ""]
+        lines.extend("- " + warning for warning in report["warnings"])
+        return "\n".join(lines) + "\n"
     if report["command"] == "state":
         return state_markdown(report)
     if report["command"] in {"status", "resume", "close-wave"}:
@@ -448,6 +495,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
+    fetch = commands.add_parser("fetch", help="Fetch upstream main and tags into the collision-free upstream namespace")
+    fetch.add_argument("--state", type=Path, help="State path (default: upstream-state.yaml)")
     scan = commands.add_parser("scan", help="Inventory an explicit upstream range without fetching or applying it")
     scan.add_argument("--from", dest="from_ref", required=True)
     scan.add_argument("--to", default="upstream/main")
@@ -499,7 +548,8 @@ def main() -> int:
     wave.add_argument("--fork-base", help="Read the fork registry and default ledger from this committed ref")
     wave.add_argument("--max-commits", type=int, default=60, help="Cut at a release tag once a wave reaches this many commits")
     wave.add_argument("--max-tags", type=int, default=5, help="Cut at a release tag once a wave covers this many tags")
-    wave.add_argument("--max-files", type=int, help="Cut at a release tag once the net changed-file budget is exceeded")
+    wave.add_argument("--max-files", type=int, help="Cut at a release tag once the net changed-file budget is reached")
+    wave.add_argument("--max-changed-lines", type=int, help="Cut at a release tag once the net changed-line budget is reached")
     wave.add_argument("--max-conflict-blocks", type=int, help="Measure and budget textual conflict blocks")
     wave.add_argument("--max-divergences", type=int, help="Cut at a release tag once this many divergence IDs are contacted")
     wave.add_argument("--policy", type=Path, help="Path policy used for review-cost classification")
@@ -521,7 +571,7 @@ def main() -> int:
     check = commands.add_parser("check", help="Plan review and checks for changes since a fork base; does not run tests")
     check.add_argument("--base", required=True)
     ledger_check = commands.add_parser("ledger-check", help="Validate ledger structure without fetching or verifying commits")
-    for command in (scan, check, ledger_check, preview, apply_command, overlap, equivalence, wave, rebrand, verify,
+    for command in (fetch, scan, check, ledger_check, preview, apply_command, overlap, equivalence, wave, rebrand, verify,
                     verify_wave, state_command, status_command, resume, close):
         command.add_argument("--format", choices=("markdown", "json"), default="markdown")
         command.add_argument("--output", type=Path, help="Create a UTF-8 report; refuse to overwrite an existing file")
@@ -556,7 +606,9 @@ def main() -> int:
         if getattr(args, "output", None):
             output = args.output if args.command == "verify-wave" else args.output.absolute()
             args.output = bundle_path(repo, output, git, "Report")
-        if args.command == "state":
+        if args.command == "fetch":
+            report = fetch_upstream(repo, args)
+        elif args.command == "state":
             report = state_report(repo, args)
         elif args.command == "status":
             report = state_report(repo, args)
@@ -610,14 +662,16 @@ def main() -> int:
             ledger = ledger_for(repo, args, ledger_fork)
             recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
             cost_based = any(value is not None for value in
-                             (args.max_files, args.max_conflict_blocks, args.max_divergences))
+                             (args.max_files, args.max_conflict_blocks, args.max_divergences,
+                              args.max_changed_lines))
             cost_fork = ledger_fork or (resolve(repo, "HEAD") if cost_based else None)
             path_policy = policy_for(repo, args)
             cost_for = make_wave_cost(repo, cost_fork, path_policy,
                                       args.max_conflict_blocks is not None) if cost_based else None
             report = build_waves(repo, base, target, args.max_commits, args.max_tags, git, changes,
                                  paths_in, risks, recorded, cost_fork,
-                                 args.max_files, args.max_conflict_blocks, args.max_divergences, cost_for)
+                                 args.max_files, args.max_conflict_blocks, args.max_divergences,
+                                 args.max_changed_lines, cost_for)
             report["policy"] = path_policy["path"]
         elif args.command == "rebrand-check":
             report, status = rebrand_check(repo, args)

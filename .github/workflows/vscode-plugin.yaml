@@ -3,7 +3,7 @@
 # VSIX packages built via the matrix.
 #
 # Triggers:
-#   - pull_request touching the extension or the Go/UI sources it bundles -> build + upload artifact
+#   - pull_request touching the extension or the Go/UI sources it bundles -> unit tests; ready PRs also build + upload artifact(s)
 #   - workflow_dispatch (mode: universal | platform-specific | both) -> build + upload artifact(s)
 #   - workflow_call from "Tag release on merge" (tag, mode) -> build + attach VSIX to the Release
 #   - push SemVer tag -> build + attach VSIX to the Release
@@ -12,7 +12,7 @@ name: VS Code extension
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "editors/vscode/**"
       - "features/vscode_backend_restart.feature"
@@ -48,6 +48,10 @@ on:
   push:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -128,6 +132,7 @@ jobs:
   universal:
     name: Universal VSIX (all platforms)
     needs: resolve-version
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,7 +175,9 @@ jobs:
   platform-specific:
     name: Platform-specific VSIX (${{ matrix.target }})
     needs: resolve-version
-    if: needs.resolve-version.outputs.mode == 'platform-specific' || needs.resolve-version.outputs.mode == 'both'
+    if: >-
+      (needs.resolve-version.outputs.mode == 'platform-specific' || needs.resolve-version.outputs.mode == 'both') &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

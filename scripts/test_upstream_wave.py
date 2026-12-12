@@ -3,7 +3,7 @@
 import json
 
 from test_upstream import GitRepoCase
-from upstream_wave import numstat_paths
+from upstream_wave import numstat_paths, plan_cost_cuts
 
 
 class WaveTests(GitRepoCase):
@@ -169,6 +169,38 @@ rules:
         self.assertEqual(wave["cost"]["changed_lines"], 2)
         self.assertTrue(wave["over_budget"])
         self.assertTrue(any("cannot be split" in warning for warning in report["warnings"]))
+
+    def test_wave_budgets_changed_lines_instead_of_guard_contact_count(self):
+        for number in range(1, 4):
+            self.write(f"file{number}.txt", "first\nsecond\nthird\n")
+            self.commit(f"change {number}")
+            self.git("tag", f"v{number}")
+        report = json.loads(self.wave("--max-tags", "100", "--max-changed-lines", "3").stdout)
+        self.assertEqual([item["commits"] for item in report["waves"]], [1, 1, 1])
+        self.assertEqual([item["cost"]["changed_lines"] for item in report["waves"]], [3, 3, 3])
+        self.assertEqual(report["budgets"]["changed_lines"], 3)
+
+    def test_wave_cost_is_measured_only_at_release_candidates(self):
+        ordered = [{"sha": "one", "parents": []}, {"sha": "two", "parents": []},
+                   {"sha": "three", "parents": []}]
+        calls = []
+
+        def cost(base, target):
+            calls.append((base, target))
+            return {"review_files": 1, "changed_lines": 1, "conflict_blocks": None, "divergences": []}
+
+        plan_cost_cuts(ordered, {"three": ["v3"]}, {"one", "two", "three"}, "base",
+                       60, 5, None, None, None, 1, cost)
+        self.assertEqual(calls, [("base", "three")])
+
+    def test_wave_reads_namespaced_upstream_tags_before_fork_tags(self):
+        shas = self.tagged(2, tag=False)
+        self.git("tag", "v1", self.base)
+        self.git("tag", "upstream/v1", shas[0])
+        self.git("tag", "upstream/v2", shas[1])
+        report = json.loads(self.wave("--max-tags", "1").stdout)
+        self.assertEqual([item["to"] for item in report["waves"]], shas)
+        self.assertEqual([item["tags"] for item in report["waves"]], [["v1"], ["v2"]])
 
     def test_wave_measures_conflicts_against_the_selected_fork_ref(self):
         self.write("internal/agent/old name.go", "upstream\n")

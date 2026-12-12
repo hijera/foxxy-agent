@@ -21,7 +21,7 @@ merge only after #183.
 python scripts/upstream.py state
 python scripts/upstream.py status
 python scripts/upstream.py wave --from <checkpoint> --to c63f30db86be9fbd929469fb01711ab08d9f1694 \
-  --fork-base HEAD --max-files 150 --max-divergences 4
+  --fork-base HEAD --max-files 150 --max-changed-lines 12000
 ```
 
 Use `upstream-policy.yaml` for guarded application, `equivalence` for upstream-first
@@ -66,11 +66,11 @@ Fetch upstream and pin the target SHA. Copy the SHA from the **Upstream checkpoi
 row in the current-state table into `base` before running the commands below.
 
 ```bash
-git fetch upstream --prune
+python scripts/upstream.py fetch
 base='<SHA from the Upstream checkpoint row>'
 target=$(git rev-parse upstream/main)
 python scripts/upstream.py scan --from "$base" --to "$target"
-python scripts/upstream.py wave --from "$base" --to "$target"
+python scripts/upstream.py wave --from "$base" --to "$target" --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py overlap --from "$base" --to "$target" --fork-base HEAD
 ```
 

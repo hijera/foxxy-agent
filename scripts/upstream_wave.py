@@ -3,6 +3,7 @@
 import re
 
 from upstream_ledger import OPEN_STATUSES
+from upstream_tags import tags_in
 
 PULL_REQUEST = re.compile(r"Merge pull request #(\d+)")
 SQUASH_PULL_REQUEST = re.compile(r"\(#(\d+)\)\s*$")
@@ -42,16 +43,12 @@ def numstat_paths(field: str, known: set[str] | None = None) -> list[str]:
     return split
 
 
-def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {}
-    output = git(repo, "for-each-ref", "refs/tags",
-                 "--format=%(refname:short)\t%(objecttype)\t%(objectname)\t%(*objectname)")
-    for line in output.splitlines():
-        name, kind, oid, peeled = line.split("\t")
-        commit = peeled or oid
-        if commit in shas:
-            found.setdefault(commit, []).append(name)
-    return found
+def commit_log(repo, base: str, target: str, git) -> list[dict]:
+    packed = [field.lstrip("\n") for field in git(
+        repo, "log", "--reverse", "--topo-order", "--format=%H%x00%s%x00%P%x00",
+        f"{base}..{target}").split("\0")]
+    return [{"sha": packed[i], "subject": packed[i + 1], "parents": packed[i + 2].split()}
+            for i in range(0, len(packed) - 2, 3) if packed[i]]
 
 
 def plan_cuts(ordered: list[str], boundaries: set[str], max_commits: int, max_tags: int,
@@ -73,7 +70,8 @@ def plan_cuts(ordered: list[str], boundaries: set[str], max_commits: int, max_ta
 
 def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints: set[str],
                    base: str, max_commits: int, max_tags: int, max_files: int | None,
-                   max_conflict_blocks: int | None, max_divergences: int | None, cost_for):
+                   max_conflict_blocks: int | None, max_divergences: int | None,
+                   max_changed_lines: int | None, cost_for):
     cuts, costs, start, boundary_count, orphan_cut = [], {}, 0, 0, False
     wave_from = base
     budget_hit = False
@@ -85,7 +83,7 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
         cut = sha in checkpoints and sha in tags and (span >= max_commits or boundary_count >= max_tags)
         if not cut and sha in checkpoints and span > max_commits * 2:
             cut, orphan_cut = True, True
-        if sha in checkpoints:
+        if sha in checkpoints and sha in tags:
             cost = cost_for(wave_from, sha)
             costs[(wave_from, sha)] = cost
             # Reaching a budget (`>=` here) holds the cut for the next
@@ -97,7 +95,8 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
             budget_hit = budget_hit or (
                 max_files is not None and cost["review_files"] >= max_files or
                 max_conflict_blocks is not None and cost["conflict_blocks"] >= max_conflict_blocks or
-                max_divergences is not None and len(cost["divergences"]) >= max_divergences)
+                max_divergences is not None and len(cost["divergences"]) >= max_divergences or
+                max_changed_lines is not None and cost["changed_lines"] >= max_changed_lines)
             if budget_hit and sha in checkpoints and sha in tags:
                 cut = True
         if cut or index == len(ordered) - 1:
@@ -138,26 +137,21 @@ def checkpoint_order(commits: list[dict], base: str, target: str) -> tuple[list[
 def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, git, changes,
                 paths_in, risks, recorded: dict, fork_ref: str | None = None,
                 max_files: int | None = None, max_conflict_blocks: int | None = None,
-                max_divergences: int | None = None, cost_for=None) -> dict:
-    budgets = (max_files, max_conflict_blocks, max_divergences)
+                max_divergences: int | None = None, max_changed_lines: int | None = None,
+                cost_for=None) -> dict:
+    budgets = (max_files, max_conflict_blocks, max_divergences, max_changed_lines)
     if max_commits < 1 or max_tags < 1 or any(value is not None and value < 1 for value in budgets):
         raise ValueError("All wave budgets must be positive")
     if any(value is not None for value in budgets) and cost_for is None:
         raise ValueError("Cost-based waves need a cost calculator")
-    # Git separates commits with a newline on top of the format's own NULs.
-    packed = [field.lstrip("\n") for field in git(
-        repo, "log", "--reverse", "--topo-order", "--format=%H%x00%s%x00%P%x00",
-        f"{base}..{target}").split("\0")]
-    ordered = [{"sha": packed[i], "subject": packed[i + 1], "parents": packed[i + 2].split()}
-               for i in range(0, len(packed) - 2, 3) if packed[i]]
-    ordered, checkpoints = checkpoint_order(ordered, base, target)
+    ordered, checkpoints = checkpoint_order(commit_log(repo, base, target, git), base, target)
     shas = {item["sha"] for item in ordered}
     tags = tags_in(repo, git, shas)
     cost_based = any(value is not None for value in budgets)
     if cost_based:
         cuts, costs, orphan_cut = plan_cost_cuts(
             ordered, tags, checkpoints, base, max_commits, max_tags, max_files,
-            max_conflict_blocks, max_divergences, cost_for)
+            max_conflict_blocks, max_divergences, max_changed_lines, cost_for)
     else:
         cuts, orphan_cut = plan_cuts([item["sha"] for item in ordered], set(tags), max_commits, max_tags, checkpoints)
         costs = {}
@@ -208,7 +202,8 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
         over_budget = bool(cost and (
             max_files is not None and cost["review_files"] > max_files or
             max_conflict_blocks is not None and cost["conflict_blocks"] > max_conflict_blocks or
-            max_divergences is not None and len(cost["divergences"]) > max_divergences))
+            max_divergences is not None and len(cost["divergences"]) > max_divergences or
+            max_changed_lines is not None and cost["changed_lines"] > max_changed_lines))
         waves.append({
             "index": len(waves) + 1, "from": wave_from, "to": wave_to,
             "tags": sorted({name for item in window for name in tags.get(item["sha"], [])}),
@@ -228,7 +223,7 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
     return {"schema_version": 1, "command": "wave", "base": base, "target": target,
             "max_commits": max_commits, "max_tags": max_tags,
             "budgets": {"files": max_files, "conflict_blocks": max_conflict_blocks,
-                        "divergences": max_divergences},
+                        "divergences": max_divergences, "changed_lines": max_changed_lines},
             "waves": waves,
             "totals": {"waves": len(waves), "commits": len(ordered),
                        "files": len({path for item in changes(repo, base, target)

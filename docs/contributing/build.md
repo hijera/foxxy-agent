@@ -263,11 +263,17 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
+A draft pull request runs the affected Go packages in each tag combination plus the SPA,
+website, formatting, documentation, VS Code extension unit and upstream-helper checks. Its expensive
+integration, platform, race, packaging, Docker, lint and plugin-build jobs wait until the
+pull request leaves draft; the `ready_for_review` event starts that full gate automatically.
+Every PR workflow cancels its older run for the same pull request when a new commit arrives.
+
 The **Docker image** job builds the `linux/amd64` and `linux/arm64` release variants.
 It checks each variant's binary with **`make check-image`**. See
 [Checking the platforms of the image](../getting-started/docker.md#checking-the-platforms-of-the-image).
 
-**`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
+**`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on non-draft pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
 
 The Linux CI jobs with the **`browser`** tag, including the race detector, verify
 that the runner's packaged Google Chrome starts with its sandbox. They then
@@ -441,6 +447,7 @@ changes from coddy-agent before a manual port into FoxxyCode. It needs Python
 root; use `--repo <checkout>` before the subcommand to inspect another checkout.
 
 ```bash
+python scripts/upstream.py fetch
 python scripts/upstream.py state
 python scripts/upstream.py status
 python scripts/upstream.py scan --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
@@ -458,13 +465,16 @@ python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.js
 python scripts/upstream.py ledger-check
 ```
 
-Fetch upstream explicitly before scanning a remote ref. `state`, `status`, `scan`,
-`wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`, `resume` and
-`ledger-check` are read-only apart from an optional output report. `preview` can also
-write an explicitly requested artifact bundle, `apply` writes the working tree,
+Run `fetch` explicitly before scanning a remote ref. It adds a missing `upstream`
+from the state URL, refuses to replace a different remote, fetches `main`, and stores
+upstream tags under `refs/tags/upstream/*`. The namespaced tag wins when a fork tag has
+the same name; unnamespaced tags remain supported for existing checkouts. `state`,
+`status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`,
+`resume` and `ledger-check` are read-only apart from an optional output report. `preview`
+can also write an explicitly requested artifact bundle, `apply` writes the working tree,
 `verify --run` and `verify-wave --run` execute their plans, and `close-wave` writes its
 ledger/state after verification. `close-wave --draft` writes only a new JSON draft.
-The helper never fetches, stages, commits or pushes. `scan`
+Only `fetch` contacts the remote; the helper never stages, commits or pushes. `scan`
 requires an explicit ancestor range and records full commit IDs. Its candidate
 list includes merge commits (first-parent diffs), so related entries can overlap.
 It retains paths touched by intermediate commits even if a later commit reverts
@@ -558,9 +568,8 @@ commit belongs to the selected fork history. `status` additionally reads the led
 lists unreviewed/open commits in the target range and reports open backlog outside it.
 Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
 commands are read-only and execute no tests. When a pinned upstream commit is not in the
-checkout, the error names the upstream the state pins and the fetch that brings it in
-(`git remote add upstream <url>; git fetch upstream --tags`), rather than leaving a bare
-`Cannot resolve` to decode.
+checkout, the error names the upstream the state pins and `python scripts/upstream.py fetch`,
+rather than leaving a bare `Cannot resolve` to decode.
 
 `status --worktree <fork-worktree>` adds the wave section built from the worktree's
 recorded manifest. `--manifest <path>` replaces that file with a manifest of the
@@ -653,7 +662,7 @@ or prove that a fork policy survived.
 
 ```bash
 python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-commits 60 --max-tags 5
-python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-files 150 --max-divergences 4
+python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-conflict-blocks 100
 ```
 
@@ -673,17 +682,21 @@ reviewed yet. `pull_requests` groups `Merge pull request #N` commits with their
 constituent commits and recognizes a squash commit ending in `(#N)` as one PR. This
 makes the overlap between a merge and its branch explicit: do not port both.
 
-`--max-files`, `--max-conflict-blocks` and `--max-divergences` add cost-based cuts at
-safe release checkpoints. File and line costs use the net range and exclude paths that
-`upstream-policy.yaml` marks `cost: false`, plus recognized media. Conflict blocks are
-measured by the same normalized three-way merge as `preview`, so requesting that budget
-is more expensive and requires a committed fork base. A single oversized PR is not split
-artificially: it receives `over_budget: true` and a warning. The two readings of a budget
-differ on purpose: a cut is taken once a wave *reaches* the budget (so a wave cut that way
-sits at the budget and stays closable), while `over_budget` flags only a wave that actually
-*exceeds* it, which can only be one that has no other safe checkpoint to split at. Without these options the
-planner retains its commit/tag behavior and does not run merge previews. The plan is a
-scheduling aid only; it does not fetch, apply, record or verify anything.
+`--max-files`, `--max-changed-lines`, `--max-conflict-blocks` and `--max-divergences`
+add cost-based cuts at safe release checkpoints. File and line costs use the net range and
+exclude paths that `upstream-policy.yaml` marks `cost: false`, plus recognized media. The
+standing recommendation is 150 files and 12,000 changed lines. Use `--max-divergences`
+only for a deliberately small guard-review budget: shared files can contact many registered
+behaviors in one small release, so it is not a useful default. Conflict blocks are measured
+by the same normalized three-way merge as `preview`, so requesting that budget is more
+expensive and requires a committed fork base. Other costs are measured only at release-tag
+candidates, and committed diffs and blobs are cached within a run. A single oversized PR is
+not split artificially: it receives `over_budget: true` and a warning. The two readings of
+a budget differ on purpose: a cut is taken once a wave *reaches* the budget (so a wave cut
+that way sits at the budget and stays closable), while `over_budget` flags only a wave that
+actually *exceeds* it, which can only be one that has no other safe checkpoint to split at.
+Without these options the planner retains its commit/tag behavior and does not run merge
+previews. The plan is a scheduling aid only; it does not fetch, apply, record or verify anything.
 
 ### Compare against the fork
 

@@ -174,7 +174,7 @@ jobs:
       # Docker labels a variant with the platform it was asked for, whatever the
       # binary inside is, so the binaries are read before anything is pushed
       # (issue #482: the arm64 variant carried an x86-64 binary). Same script as
-      # the "Docker image" job of every pull request; the push below takes these
+      # the "Docker image" job of every ready pull request; the push below takes these
       # builds from the builder's cache.
       - name: Check the binary of every platform
         if: steps.meta.outputs.push == 'true'
