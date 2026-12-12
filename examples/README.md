@@ -36,6 +36,9 @@ Paired HTTP and ACP scripts share the same stem after the prefix:
 |------|------|
 | **`config.demo.yaml`** | Shared YAML for demos (models, scheduler, skills dirs, logger placeholder **`__E2E_LOG_PATH__`** where scripts rewrite it). |
 | **`build_foxxycode.sh`** | **`make build TAGS="http scheduler memory gateway"`** then **`./build/foxxycode -v`**. |
+
+| **`config.demo.yaml`** | Shared YAML for demos (models, scheduler, skills dirs, logger placeholder **`__E2E_LOG_PATH__`** where scripts rewrite it). It names no permission mode, which is not configuration: a script that renders it into a temporary home writes **`{"permissionMode": "bypass"}`** into **`<home>/permission-mode.json`** before FoxxyCode starts. |
+| **`build_foxxycode.sh`** | **`make build TAGS="http scheduler memory cli gateway"`** then **`./build/foxxycode -v`**. |
 | **`httpserver/`** | HTTP Python harnesses, **`test_httpserver.sh`**, **`docker.sh`**. |
 | **`acp/`** | ACP Python harnesses and **`test_acp.sh`**. |
 | **`cli/`** | Console TUI harnesses and **`test_cli.sh`** (pty-driven, Linux-only). |
@@ -88,6 +91,9 @@ Environment overrides: **`FOXXYCODE_BIN`**, **`FOXXYCODE_CONFIG`**, **`SESSION_R
 The offline `examples/cli/cli_e2e_print_input.py` checks one-shot input against its own scripted model: piped prompts, large prompt files, attached stdin, loops protected by `--no-stdin`, refused input, and a bare `-p` on a pty.
 
 `examples/httpserver/http_e2e_preview_server.py` exercises preview startup, the returned URL and background-task lifetime against a running HTTP server.
+
+
+The scripts that run **`foxxycode acp`** with the operator's own home (no **`--home`**, no **`FOXXYCODE_HOME`**: **`acp_smoke_gateway`**, **`acp_e2e_models`**, **`acp_e2e_web`**, **`acp_e2e_todo`**, **`acp_e2e_mentions`**, **`acp_e2e_config`**, **`acp_e2e_background`**, **`acp_e2e_toolcalls_persist`**, **`acp_e2e_compact`**, **`acp_e2e_plan_files`**, **`acp_e2e_ask_mode`**) leave its **`permission-mode.json`** alone, so their sessions start in the mode the operator chose last (**`ask`** without the file) and the scripts allow every **`session/request_permission`** themselves. The others make a temporary home and start it in **`bypass`**, except **`acp_e2e_background_wake`**, whose stand starts it in **`ask`**.
 
 ## Single demos
 

@@ -49,8 +49,14 @@ import {
   type TranscriptWindow,
 } from "./chat/transcriptWindow";
 import { sessionMessageFiles } from "./chat/sessionMessageFiles";
-import { isAbortError, remoteHttpErrorMessage, remoteSendErrorMessage, errorDetail } from "./env/remoteErrors";
+import {
+  isAbortError,
+  remoteHttpErrorMessage,
+  remoteSendErrorMessage,
+  errorDetail,
+} from "./env/remoteErrors";
 import { subscribeSharedServerEvents } from "./chat/sharedServerEvents";
+import { readOpening, type OpeningRead } from "./chat/openingRead";
 import {
   isNewerSettings,
   parseSessionSettings,
@@ -63,7 +69,6 @@ import {
   type TurnOverride,
 } from "./chat/sessionSettings";
 import {
-  GOAL_RESUME_PROMPT,
   isNewerGoal,
   parseSessionGoalUpdate,
   type SessionGoal,
@@ -76,6 +81,7 @@ import type { QueuedMessageEvent } from "./chat/serverEvents";
 import { QueueDeliveryOrder } from "./chat/messageQueueState";
 import {
   consumeComposerSseReader,
+  type ComposerStreamCursor,
   type ContextUsageUpdate,
 } from "./chat/consumeComposerSse";
 import {
@@ -120,6 +126,7 @@ import {
   shouldApplySessionSelection,
 } from "./chat/sessionSelectionApply";
 import {
+  dropSettledPermissionPrompts,
   mergePermissionPromptsIntoTranscript,
   permissionPendingSessionIdsFromStorage,
   resolvedPermissionToolCallIds,
@@ -294,6 +301,10 @@ import {
 } from "./sessions/lastProjectSession";
 import { hostBeforeSend, isEditorEmbed } from "./embedShell";
 import { scheduleSessionTitleRefresh } from "./sessionTitleSuggest";
+import {
+  startSuggestSessionTitle,
+  type TitleSuggestHandle,
+} from "./sessionTitleSuggest";
 import { extractAtFileAttachments } from "./skills/draftAt";
 import {
   extractSessionAssetsXml,
@@ -365,7 +376,10 @@ import {
   listBackgroundTasks,
   stopBackgroundTask,
 } from "./tasks/api";
-import { awaitingPermissionCount, tasksPollIntervalMs } from "./tasks/taskStatus";
+import {
+  awaitingPermissionCount,
+  tasksPollIntervalMs,
+} from "./tasks/taskStatus";
 import type { BackgroundTask } from "./tasks/types";
 import type { SchedulerInfo, SchedulerJob } from "./scheduler/types";
 import { parseSchedulerJobRef, schedulerJobRef } from "./scheduler/types";
@@ -377,6 +391,9 @@ import type { ExportFormat } from "./chat/SessionExportMenu";
 import { noteSettingsConfigReloaded } from "./settings/settingsConfigStore";
 import { MCP_SECTION_ID } from "./settings/settingsSections";
 import { wideRailMinWidthMediaQuery } from "./shellBreakpoint";
+import { AttentionTracker } from "./pwa/attentionTracker";
+import { onNotificationOpen } from "./pwa/notifications";
+import type { SubagentPermissionEvent } from "./chat/serverEvents";
 
 const HDR = "X-FoxxyCode-Session-ID";
 
@@ -409,6 +426,7 @@ async function markFoxxyCodeSessionActivityRead(id: string): Promise<void> {
 
 /** Poll job list while scheduler UI is open (running, next_run_utc, paused). */
 const SCHEDULER_JOBS_POLL_MS = 12_000;
+const SCHEDULER_SETTLE_MAX_FAILURES = 8;
 
 type SchedulerEditorState =
   | null
@@ -562,6 +580,16 @@ export function App() {
   const [sessionLoading, setSessionLoading] = useState(
     () => initialRoute.branch === "session",
   );
+  // Whether the session on screen still waits, as the retries of its opening
+  // read ask it after a pause: the state their render held is long gone.
+  const sessionLoadingRef = useRef(sessionLoading);
+  sessionLoadingRef.current = sessionLoading;
+  /**
+   * The status of a session's last transcript read that failed, 0 when it got
+   * no answer: for the read that opens the session, a 404 says the server has
+   * no such session and anything else is read again.
+   */
+  const failedReadStatusRef = useRef(new Map<string, number>());
   const [sessionFadingOut, setSessionFadingOut] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const fadeOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -630,12 +658,14 @@ export function App() {
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const setPendingWorkspace = useCallback(
-    (next: {
-      path?: string;
-      branch?: string;
-      worktree?: boolean;
-      vcs?: "git" | "svn";
-    } | null) => {
+    (
+      next: {
+        path?: string;
+        branch?: string;
+        worktree?: boolean;
+        vcs?: "git" | "svn";
+      } | null,
+    ) => {
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
     },
@@ -646,6 +676,10 @@ export function App() {
   // the folder picked after it.
   const workspaceCtxGenRef = useRef(0);
   const [workspaceError, setWorkspaceError] = useState("");
+  // Counts the folder and branch picks. The branch list stays pickable while
+  // its fetch runs, and a pick made meanwhile is newer than the context the
+  // fetch read (refreshWorkspaceBranches).
+  const workspacePickRef = useRef(0);
   const chatWorkspace = chatWorkspacePath(
     sessionId,
     pendingWorkspacePath,
@@ -853,8 +887,29 @@ export function App() {
     new Map<string, { superseded: boolean }>(),
   );
   const stoppedTurnBySidRef = useRef(new Map<string, number>());
-  /** Last composer relay frame id seen per session, so a re-attach can resume from it. */
-  const relayLastEventIdBySidRef = useRef<Map<string, string>>(new Map());
+  /** Last composer relay frame id seen per session, so a re-attach can resume from it,
+   *  with the activity generation of the turn it belongs to: every turn's relay numbers
+   *  its frames from 1, so a cursor kept from an earlier turn would skip the opening
+   *  frames of the next one. */
+  const relayLastEventIdBySidRef = useRef(
+    new Map<string, { id: string; generation: number }>(),
+  );
+  /** Where this tab's reader of each session's running turn (its POST or a
+   *  relay) got to, kept up to date while it reads. */
+  const streamCursorBySidRef = useRef(new Map<string, ComposerStreamCursor>());
+  /** The cursor and local rows of a reader a Stop released, for the turn it was
+   *  reading (by activity generation): when the Stop does not take that turn,
+   *  the relay picks it up after the last frame shown instead of from its start. */
+  const releasedCursorBySidRef = useRef(
+    new Map<
+      string,
+      {
+        generation: number;
+        cursor: ComposerStreamCursor;
+        items: TranscriptItem[];
+      }
+    >(),
+  );
   const streamingAssistantBySidRef = useRef<Map<string, string>>(new Map());
   /** Session ids with an active client-side composer POST or GET relay. */
   const activeComposerSidRef = useRef<Set<string>>(new Set());
@@ -898,15 +953,29 @@ export function App() {
   );
   /** True while GET /foxxycode/events is connected; gates the fallback sessions poll. */
   const [serverEventsConnected, setServerEventsConnected] = useState(false);
+  /** The titles a notification names a chat by, refreshed on every render. */
+  const noticeTitleRef = useRef<(sid: string) => string>(() => "");
+  /** What this tab tells the system about while it is in the background (issue #508). */
+  const attentionRef = useRef<AttentionTracker | null>(null);
+  if (attentionRef.current === null) {
+    attentionRef.current = new AttentionTracker({
+      viewedSessionId: () => viewedSessionIdRef.current,
+      sessionTitle: (sid) => noticeTitleRef.current(sid),
+    });
+  }
+  const attention = attentionRef.current;
   const serverEventHandlersRef = useRef<{
     turnStarted: (sid: string) => void;
-    turnEnded: (sid: string) => void;
+    turnEnded: (sid: string, at: string) => void;
     providerUsage: (usage: ProviderUsage) => void;
     configReloaded: () => void;
     messageQueue: (sid: string, queue: QueuedMessageEvent) => void;
     sessionSettings: (event: SessionSettingsEvent) => void;
     sessionGoal: (update: SessionGoalUpdate) => void;
-    subagentPermission: (parentSid: string) => void;
+    subagentPermission: (
+      parentSid: string,
+      prompt: SubagentPermissionEvent,
+    ) => void;
     questionPending: (sid: string) => void;
     sessionRewound: (sid: string) => void;
     ready: () => void;
@@ -1178,36 +1247,33 @@ export function App() {
   }
 
   /** Reads the queue as it stands, for a tab that attaches to a turn already running. */
-  const refreshQueue = useCallback(
-    async (sid: string) => {
-      const key = sid.trim();
-      if (!key) return;
-      // A snapshot read over REST can cross a newer frame on a stream; the fence
-      // taken before the request is what lets the delivery order refuse it.
-      const fence = queueOrderRef.current.capture(key);
-      try {
-        const res = await fetch(
-          `/foxxycode/sessions/${encodeURIComponent(key)}/queue`,
-          { headers: { [HDR]: key } },
-        );
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => null)) as {
-          messages?: QueuedMessage[];
-          version?: number;
-        } | null;
-        const messages = data?.messages;
-        if (
-          Array.isArray(messages) &&
-          queueOrderRef.current.acceptSnapshot(key, data?.version ?? 0, fence)
-        ) {
-          setQueueBySid((prev) => ({ ...prev, [key]: messages }));
-        }
-      } catch {
-        // The next message_queue frame brings the list.
+  const refreshQueue = useCallback(async (sid: string) => {
+    const key = sid.trim();
+    if (!key) return;
+    // A snapshot read over REST can cross a newer frame on a stream; the fence
+    // taken before the request is what lets the delivery order refuse it.
+    const fence = queueOrderRef.current.capture(key);
+    try {
+      const res = await fetch(
+        `/foxxycode/sessions/${encodeURIComponent(key)}/queue`,
+        { headers: { [HDR]: key } },
+      );
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        messages?: QueuedMessage[];
+        version?: number;
+      } | null;
+      const messages = data?.messages;
+      if (
+        Array.isArray(messages) &&
+        queueOrderRef.current.acceptSnapshot(key, data?.version ?? 0, fence)
+      ) {
+        setQueueBySid((prev) => ({ ...prev, [key]: messages }));
       }
-    },
-    [],
-  );
+    } catch {
+      // The next message_queue frame brings the list.
+    }
+  }, []);
 
   async function attachViewedComposer(sid: string) {
     const canAttach = () =>
@@ -1473,6 +1539,9 @@ export function App() {
   const [schedulerListError, setSchedulerListError] = useState<string | null>(
     null,
   );
+  const [schedulerActionError, setSchedulerActionError] = useState<
+    string | null
+  >(null);
   const [schedulerListLoading, setSchedulerListLoading] = useState(false);
   const [schedulerFilterDraft, setSchedulerFilterDraft] = useState("");
   const [schedulerFilterQ, setSchedulerFilterQ] = useState("");
@@ -1507,7 +1576,10 @@ export function App() {
   const [changesViewerOpen, setChangesViewerOpen] = useState(
     initialRoute.branch === "session" && initialRoute.editsOpen === true,
   );
-  const [editFile, setEditFile] = useState<{ sessionId: string; path: string } | null>(null);
+  const [editFile, setEditFile] = useState<{
+    sessionId: string;
+    path: string;
+  } | null>(null);
   // A card the shell asks the Tasks panel to open from a task-targeted link. Which
   // cards are open otherwise is the panel's own business and is not part of the address.
   //
@@ -1646,8 +1718,8 @@ export function App() {
   const [railLabelsWide, setRailLabelsWide] = useState(false);
   const [mode, setMode] = useState<string>("agent");
   /**
-   * The viewed session's permission mode and the one a restart would give it
-   * back, the settings changed for the next turns, and the version of the
+   * The viewed session's permission mode and the configuration's one, which
+   * it follows until it is switched, the settings changed for the next turns, and the version of the
    * snapshot they came from (chat/sessionSettings.ts). The server is the
    * source of truth: every surface's change arrives as a versioned snapshot.
    */
@@ -1655,10 +1727,11 @@ export function App() {
   const [configuredPermissionMode, setConfiguredPermissionMode] =
     useState("ask");
   /**
-   * The permission mode the server says a new session starts under (GET
-   * /foxxycode/info, read again after every configuration reload and every
-   * reconnect of the events stream): the start screen has no session and so
-   * no snapshot, and this is the mode its first turn runs under unless the
+   * The permission mode the server says a new session starts under, the one
+   * chosen last on any surface (GET /foxxycode/info, read again after every
+   * configuration reload and every reconnect of the events stream, and moved
+   * by every newer settings snapshot): the start screen has no session and so
+   * no snapshot of its own, and this is the mode its first turn runs under unless the
    * operator picks another. Null while unknown - before the answer, while a
    * reload is read again, from a server that does not say - and a pick is then
    * always sent. The ref is what a send compares with, the state what renders.
@@ -1667,6 +1740,12 @@ export function App() {
     string | null
   >(null);
   const serverPermissionModeRef = useRef<string | null>(null);
+  /**
+   * The version of the newest settings snapshot that named the mode a new
+   * session starts in. Every snapshot names it, whichever session it is
+   * about, since that mode is the one chosen last on any surface (#512).
+   */
+  const startModeVersionRef = useRef(0);
   const serverPermissionReadRef = useRef(0);
   /** The read of the mode in flight, which a first send waits for. */
   const serverPermissionReadingRef = useRef<Promise<void> | null>(null);
@@ -1738,8 +1817,8 @@ export function App() {
     serverPermissionReadingRef.current = reading;
     return reading;
   });
-  // configEpoch bumps after every configuration swap, which can move
-  // tools.permission_mode as well as the models.
+  // configEpoch bumps after every configuration swap and every reconnect, after
+  // which the server says again which mode a new session starts in.
   useEffect(() => {
     void readServerPermissionMode();
   }, [configEpoch, readServerPermissionMode]);
@@ -1753,14 +1832,16 @@ export function App() {
     pendingPermissionMode || shownConfiguredPermissionMode;
   const [llmModelIds, setLlmModelIds] = useState<string[]>([]);
   const [llmModel, setLlmModel] = useState("");
-  const applyContextUsage = useStableHandler((sid: string, u: ContextUsageUpdate) => {
-    setContextBreakdown((prev) => withContextUsedTokens(prev, u.used));
-    setSessionContextWindows((prev) => ({
-      ...prev,
-      [sid]: { model: llmModel, epoch: configEpoch, size: u.size },
-    }));
-    debouncedRefreshSessionStats(sid);
-  });
+  const applyContextUsage = useStableHandler(
+    (sid: string, u: ContextUsageUpdate) => {
+      setContextBreakdown((prev) => withContextUsedTokens(prev, u.used));
+      setSessionContextWindows((prev) => ({
+        ...prev,
+        [sid]: { model: llmModel, epoch: configEpoch, size: u.size },
+      }));
+      debouncedRefreshSessionStats(sid);
+    },
+  );
   // Provider account usage for the composer's usage section and banner: read
   // over REST at session open, model change and after each viewed turn, pushed
   // by the events stream in between (chat/useProviderUsage.ts).
@@ -1852,6 +1933,21 @@ export function App() {
     sessionId: string;
     title: string;
   } | null>(null);
+  // Sessions whose name a describe call is still working out: their header
+  // and their History row show a placeholder instead of the first message
+  // (issue #435). Kept per session, so a chat left while it is being named
+  // keeps its placeholder in History until its own describe settles.
+  const [namingSessionIds, setNamingSessionIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  // Why the last first send of a new chat was not sent, shown on the start
+  // screen it returned to (issue #357); cleared by the next send.
+  const [startNotice, setStartNotice] = useState("");
+  // What the start screen gets back when a first send returns to it: set just
+  // before the route leaves the chat, taken by the effect that sees it go.
+  const startScreenRestoreRef = useRef<{ text: string; files: File[] } | null>(
+    null,
+  );
   const heroAccentVerb = useMemo(
     () => pickHeroAccentVerb(sessionId, heroHomeGeneration),
     [sessionId, heroHomeGeneration],
@@ -1875,6 +1971,7 @@ export function App() {
       }
       // Fence an older activity read that still carries the previous question.
       turnActivity.observe(key, true);
+      attention.question(p);
       setQuestionPendingSids((prev) => {
         if (prev.has(key)) return prev;
         const next = new Set(prev);
@@ -1887,7 +1984,15 @@ export function App() {
       });
       applyStreamItemsForSession(key, (prev) => {
         const ridInner = p.requestId;
-        if (prev.some((x) => x.type === "question_prompt" && !x.resolved && x.payload.requestId === ridInner)) return prev;
+        if (
+          prev.some(
+            (x) =>
+              x.type === "question_prompt" &&
+              !x.resolved &&
+              x.payload.requestId === ridInner,
+          )
+        )
+          return prev;
         const withoutStalePending = prev.filter(
           (x) => !(x.type === "question_prompt" && !x.resolved),
         );
@@ -1929,6 +2034,7 @@ export function App() {
       // A relay rejoin replays the turn's SSE from the start, so this event can
       // arrive again for a prompt the user already answered — don't re-show it.
       if (resolvedPermissionToolCallIds(key).has(tcid)) return;
+      attention.permission(p);
       setPermissionPendingSids((prev) => {
         const next = new Set(prev);
         next.add(key);
@@ -2019,8 +2125,7 @@ export function App() {
           );
           const existing = at >= 0 ? prev[at] : undefined;
           const row: TranscriptItem = {
-            id:
-              existing?.type === "plan_document" ? existing.id : newId("pd"),
+            id: existing?.type === "plan_document" ? existing.id : newId("pd"),
             type: "plan_document",
             slug: s,
             name: String(doc.name ?? ""),
@@ -2188,6 +2293,12 @@ export function App() {
     }
     return t("chat.newChat");
   }, [sessionId, sessions, describePreview, locale, subagentTranscript]);
+
+  noticeTitleRef.current = (sid: string) => {
+    const key = sid.trim();
+    if (key && key === sessionId.trim()) return currentTitle;
+    return (sessions.find((s) => s.id === key)?.title || "").trim();
+  };
 
   const currentSessionCwd = useMemo(() => {
     const sid = sessionId.trim();
@@ -2424,7 +2535,11 @@ export function App() {
       const picked = pendingWorkspaceRef.current;
       setWorkspaceCtx(
         picked?.branch
-          ? { ...ctx, branch: picked.branch, is_worktree: Boolean(picked.worktree) }
+          ? {
+              ...ctx,
+              branch: picked.branch,
+              is_worktree: Boolean(picked.worktree),
+            }
           : ctx,
       );
     } catch {
@@ -2436,7 +2551,8 @@ export function App() {
    * Fetches the remotes of the folder the branch list is about - the session's,
    * or before a session exists the folder the new chat picked - and takes the
    * context the server read after the fetch, so a branch pushed since the last
-   * fetch is listed. A branch picked on the start screen stays the choice. The
+   * fetch is listed. A branch picked on the start screen stays the choice, and
+   * a folder or a branch picked while the fetch runs drops its answer. The
    * outcome goes back to the list, which warns when the refresh failed: the
    * context it shows then is the one from before.
    */
@@ -2452,6 +2568,7 @@ export function App() {
       const sid = sessionId.trim();
       const path = sid ? "" : (pendingWorkspaceRef.current?.path ?? "");
       const gen = ++workspaceCtxGenRef.current;
+      const pick = workspacePickRef.current;
       try {
         const res = await fetch(
           "/foxxycode/workspace/fetch" +
@@ -2470,6 +2587,12 @@ export function App() {
           viewedSessionRef.current.trim() === sid &&
           (sid || (pendingWorkspaceRef.current?.path ?? "") === path);
         if (!stillHere) {
+          return null;
+        }
+        // A folder or a branch picked while the fetch ran is the newer choice:
+        // the context the fetch read may be from before it, and the list it
+        // was for has closed. The next opening fetches again.
+        if (pick !== workspacePickRef.current) {
           return null;
         }
         // A read of the same folder that started while the fetch ran (the
@@ -2596,6 +2719,7 @@ export function App() {
     },
     remoteRef?: string,
   ) {
+    workspacePickRef.current += 1;
     const sid = sessionId.trim();
     setWorkspaceError("");
     if (!sid) {
@@ -2616,7 +2740,8 @@ export function App() {
         const gen = ++workspaceCtxGenRef.current;
         try {
           const res = await fetch(
-            "/foxxycode/workspace/context?path=" + encodeURIComponent(payload.path),
+            "/foxxycode/workspace/context?path=" +
+              encodeURIComponent(payload.path),
           );
           if (res.ok) {
             const ctx = (await res.json()) as WorkspaceContext;
@@ -2689,38 +2814,101 @@ export function App() {
   }
 
   // Applies pre-session workspace choices to the freshly created session id
-  // right before the first send.
-  async function applyPendingWorkspace(sid: string) {
+  // right before the first send. Answers why it could not, or null: a send
+  // whose folder or branch did not take is not sent into another workspace
+  // (issue #357). The pick is cleared once the session holds it, so the folder
+  // the chat is scoped to never falls back to a stale preview in between, and
+  // kept when it did not take, for the start screen the send returns to.
+  async function applyPendingWorkspace(sid: string): Promise<string | null> {
     const pending = pendingWorkspaceRef.current;
     if (!pending || (!pending.path && !pending.branch)) {
       setPendingWorkspace(null);
-      return;
+      return null;
     }
-    const endpoint = `/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`;
-    const post = async (payload: object): Promise<WorkspaceContext> => {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", [HDR]: sid },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw await workspaceRequestError(res);
-      return (await res.json()) as WorkspaceContext;
-    };
-    let ctx = pending.path ? await post({ path: pending.path }) : null;
-    if (pending.branch) {
-      ctx = await post({
-        branch: pending.branchRef ?? pending.branch,
-        worktree: Boolean(pending.worktree),
-        vcs: pending.vcs ?? "git",
-      });
-    }
-    // A folder change alone must not replace the preview if the branch
-    // checkout fails. Keep the picked branch visible until the user changes it.
-    if (ctx) {
+    const base = { "Content-Type": "application/json", [HDR]: sid };
+    const keepFailedPickVisible = (reason: string): string => {
       workspaceCtxGenRef.current += 1;
-      setWorkspaceCtx(ctx);
+      setWorkspaceCtx((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(pending.branch
+                ? {
+                    branch: pending.branch,
+                    is_worktree: Boolean(pending.worktree),
+                  }
+                : {}),
+              ...(pending.vcs === "svn" && pending.branch
+                ? {
+                    svn: {
+                      ...(prev.svn ?? { available: true }),
+                      branch: pending.branch,
+                    },
+                  }
+                : {}),
+            }
+          : prev,
+      );
+      return reason;
+    };
+    try {
+      // The answer is the new session's workspace context: taking it here
+      // keeps the chips and everything scoped by chatWorkspace on the picked
+      // folder from the moment the pending pick is cleared, instead of on a
+      // preview that may not have answered yet.
+      const applied = async (res: Response): Promise<string | null> => {
+        if (!res.ok) {
+          const reason = await res
+            .json()
+            .then((b: { error?: { message?: unknown } }) =>
+              typeof b?.error?.message === "string" ? b.error.message : "",
+            )
+            .catch(() => "");
+          // The server's own reason says what to fix (a folder that is gone,
+          // a branch checked out elsewhere); a refused token keeps the hint
+          // that names the environment's token.
+          return reason && res.status !== 401 && res.status !== 403
+            ? reason
+            : remoteHttpErrorMessage(res.status, getEnv(), reason);
+        }
+        const gen = ++workspaceCtxGenRef.current;
+        const ctx = (await res.json()) as WorkspaceContext;
+        if (gen === workspaceCtxGenRef.current) {
+          setWorkspaceCtx(ctx);
+        }
+        return null;
+      };
+      if (pending.path) {
+        const failed = await applied(
+          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
+            method: "POST",
+            headers: base,
+            body: JSON.stringify({ path: pending.path }),
+          }),
+        );
+        if (failed) return keepFailedPickVisible(failed);
+      }
+      if (pending.branch) {
+        const failed = await applied(
+          await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}/workspace`, {
+            method: "POST",
+            headers: base,
+            body: JSON.stringify({
+              branch: pending.branchRef ?? pending.branch,
+              worktree: Boolean(pending.worktree),
+              vcs: pending.vcs ?? "git",
+            }),
+          }),
+        );
+        if (failed) return keepFailedPickVisible(failed);
+      }
+      setPendingWorkspace(null);
+      return null;
+    } catch (err) {
+      return keepFailedPickVisible(
+        errorDetail(err) || t("app.workspacePrepareFailedUnknown"),
+      );
     }
-    setPendingWorkspace(null);
   }
 
   const refreshBackgroundTasks = useCallback(
@@ -2792,22 +2980,66 @@ export function App() {
   // Requests about one project job carry the chat's session, so a job of the
   // chat's workspace opens and is approved before the scheduler scans it.
   useEffect(() => {
-    setSchedulerSessionHeaders(workspaceScope(sessionId, chatWorkspace).headers);
+    setSchedulerSessionHeaders(
+      workspaceScope(sessionId, chatWorkspace).headers,
+    );
   }, [sessionId, chatWorkspace]);
 
+  const schedulerJobsSeqRef = useRef(0);
+  const schedulerJobsSuccessSeqRef = useRef(0);
+  const schedulerJobsSuccessActiveRef = useRef<number | null>(null);
+  const schedulerActionSeqRef = useRef(0);
+  const schedulerForegroundSeqRef = useRef(0);
+  const schedulerHttpLinkedRef = useRef(schedulerHttpLinked);
+  schedulerHttpLinkedRef.current = schedulerHttpLinked;
+  const schedulerSettleTimerRef = useRef<number | null>(null);
+  const schedulerSettleGenerationRef = useRef(0);
+  useEffect(
+    () => () => {
+      schedulerSettleGenerationRef.current += 1;
+      if (schedulerSettleTimerRef.current !== null) {
+        window.clearTimeout(schedulerSettleTimerRef.current);
+        schedulerSettleTimerRef.current = null;
+      }
+    },
+    [],
+  );
   const refreshSchedulerJobs = useCallback(
     async (opts?: { silent?: boolean }) => {
       const silent = !!opts?.silent;
+      // Reads overlap (a run's start and end are a moment apart): only the
+      // latest one sets the list and the rail count.
+      const seq = ++schedulerJobsSeqRef.current;
       if (!silent) {
+        schedulerForegroundSeqRef.current = seq;
         setSchedulerListLoading(true);
         setSchedulerListError(null);
       }
-      const res = await schedulerListJobs(
-        false,
-        workspaceScope(sessionId, chatWorkspace),
-      );
-      if (!silent) {
+      let res: Awaited<ReturnType<typeof schedulerListJobs>>;
+      try {
+        res = await schedulerListJobs(
+          false,
+          workspaceScope(sessionId, chatWorkspace),
+        );
+      } catch {
+        if (!silent && schedulerForegroundSeqRef.current === seq) {
+          setSchedulerListLoading(false);
+        }
+        if (seq !== schedulerJobsSeqRef.current) {
+          return undefined;
+        }
+        if (!silent) {
+          setSchedulerListError(t("scheduler.offline"));
+          setSchedulerJobs([]);
+          setSchedulerInfo(null);
+        }
+        return null;
+      }
+      if (!silent && schedulerForegroundSeqRef.current === seq) {
         setSchedulerListLoading(false);
+      }
+      if (seq !== schedulerJobsSeqRef.current) {
+        return undefined;
       }
       if (!res.ok) {
         let msg = res.message;
@@ -2834,26 +3066,29 @@ export function App() {
           setSchedulerListError(msg);
           setSchedulerJobs([]);
           setSchedulerInfo(null);
-          return;
+          return null;
         }
         if (res.status === 503) {
           msg = t("scheduler.disabled");
-          if (!silent) {
-            setSchedulerListError(msg);
-            setSchedulerJobs([]);
-            setSchedulerInfo(null);
-          }
-          return;
+          setSchedulerJobs([]);
+          setSchedulerInfo(null);
+          setSchedulerListError(msg);
+          return 0;
         }
         if (!silent) {
           setSchedulerListError(msg);
           setSchedulerJobs([]);
           setSchedulerInfo(null);
         }
-        return;
+        return null;
       }
+      schedulerJobsSuccessSeqRef.current = seq;
+      schedulerJobsSuccessActiveRef.current =
+        res.data.scheduler?.runs_active ?? 0;
+      setSchedulerListError(null);
       setSchedulerInfo(res.data.scheduler);
       setSchedulerJobs(res.data.jobs || []);
+      return res.data.scheduler?.runs_active ?? 0;
     },
     [sessionId, chatWorkspace, t, isAppEnvironment],
   );
@@ -2912,7 +3147,9 @@ export function App() {
       setTasksOpen(
         (wasOpen) =>
           p.tasksOpen ||
-          ((p.filesOpen === true || p.editsOpen === true || !isStackedShell()) &&
+          ((p.filesOpen === true ||
+            p.editsOpen === true ||
+            !isStackedShell()) &&
             wasOpen),
       );
       if (p.filesOpen) {
@@ -3050,6 +3287,7 @@ export function App() {
   }, []);
 
   const closeSchedulerDrawer = useCallback(() => {
+    setSchedulerActionError(null);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     setTasksOpen(false);
@@ -3242,7 +3480,10 @@ export function App() {
     const scope = workspaceScope(sid, chatWorkspace);
     void (async () => {
       const res = await fetchJSON<{ items?: Array<{ name: string }> }>(
-        withWorkspaceQuery("/foxxycode/slash-commands?page=1&page_size=200", scope),
+        withWorkspaceQuery(
+          "/foxxycode/slash-commands?page=1&page_size=200",
+          scope,
+        ),
         { headers: scope.headers },
       );
       if (gen !== knownSkillsGenRef.current) {
@@ -3274,11 +3515,19 @@ export function App() {
     }
     // Keep the fast cadence while a detached subagent awaits permission, even
     // when the server stops counting it as running.
-    const id = window.setInterval(() => {
-      void refreshBackgroundTasks({ silent: true });
-    }, tasksPollIntervalMs(backgroundRunning + backgroundAwaiting));
+    const id = window.setInterval(
+      () => {
+        void refreshBackgroundTasks({ silent: true });
+      },
+      tasksPollIntervalMs(backgroundRunning + backgroundAwaiting),
+    );
     return () => window.clearInterval(id);
-  }, [sessionId, backgroundRunning, backgroundAwaiting, refreshBackgroundTasks]);
+  }, [
+    sessionId,
+    backgroundRunning,
+    backgroundAwaiting,
+    refreshBackgroundTasks,
+  ]);
 
   // Elapsed labels must advance between polls, so the clock ticks on its own
   // while something is actually running.
@@ -3296,6 +3545,16 @@ export function App() {
     }
     void refreshSchedulerJobs();
   }, [schedulerOpen, schedulerHttpLinked, refreshSchedulerJobs]);
+
+  // The rail counts the scheduler's running jobs from the start, not from the
+  // first time the Scheduler is opened; the turn events keep the count.
+  const refreshSchedulerJobsRef = useRef(refreshSchedulerJobs);
+  refreshSchedulerJobsRef.current = refreshSchedulerJobs;
+  useEffect(() => {
+    if (schedulerHttpLinked === true) {
+      void refreshSchedulerJobsRef.current({ silent: true });
+    }
+  }, [schedulerHttpLinked]);
 
   useEffect(() => {
     if (!schedulerOpen || schedulerHttpLinked !== true) {
@@ -3775,6 +4034,8 @@ export function App() {
       pruneArchiveLists,
     ],
   );
+  const loadSessionsListRef = useRef(loadSessionsList);
+  loadSessionsListRef.current = loadSessionsList;
 
   useEffect(() => {
     void (async () => {
@@ -3797,7 +4058,8 @@ export function App() {
         const { setStatusLineEnabled, readStatusLineFromConfigDoc } =
           await import("./chat/statusLineConfig");
         setStatusLineEnabled(readStatusLineFromConfigDoc(res.data));
-        const { applyUiEffectsFromConfigDoc } = await import("./theme/uiEffects");
+        const { applyUiEffectsFromConfigDoc } =
+          await import("./theme/uiEffects");
         applyUiEffectsFromConfigDoc(res.data);
         const agent = res.data.agent as { queue_mode?: QueueMode } | undefined;
         const preferred = agent?.queue_mode;
@@ -3859,10 +4121,9 @@ export function App() {
       if (prev.length === 0) {
         return prev;
       }
-      const merged = mergePermissionPromptsIntoTranscript(
-        prev,
+      const merged = dropSettledPermissionPrompts(
+        mergePermissionPromptsIntoTranscript(prev, sid, toolsPermissionPolicy),
         sid,
-        toolsPermissionPolicy,
       );
       const hadPending = prev.some(
         (x) => x.type === "permission_prompt" && !x.resolved,
@@ -3902,6 +4163,83 @@ export function App() {
     serverEventsConnected,
   ]);
 
+  // The Scheduler's rail count is the scheduler's runs_active, read with the
+  // job list. A run is a turn like any other, so every turn edge reads it
+  // again, whether or not the Scheduler is open.
+  const settleSchedulerTurn = () => {
+    const generation = ++schedulerSettleGenerationRef.current;
+    if (schedulerSettleTimerRef.current !== null) {
+      window.clearTimeout(schedulerSettleTimerRef.current);
+      schedulerSettleTimerRef.current = null;
+    }
+    if (schedulerHttpLinked !== true) return;
+    const schedule = (attempt: number, failures: number) => {
+      if (
+        generation !== schedulerSettleGenerationRef.current ||
+        schedulerHttpLinkedRef.current !== true ||
+        !isAppEnvironment()
+      )
+        return;
+      schedulerSettleTimerRef.current = window.setTimeout(
+        () => {
+          schedulerSettleTimerRef.current = null;
+          poll(attempt + 1, failures);
+        },
+        Math.min(100 * 2 ** attempt, 1000),
+      );
+    };
+    const retryFailure = (
+      attempt: number,
+      failures: number,
+      requestSeq: number,
+    ) => {
+      if (schedulerJobsSuccessSeqRef.current > requestSeq) return;
+      if (failures < SCHEDULER_SETTLE_MAX_FAILURES) {
+        schedule(attempt, failures + 1);
+        return;
+      }
+      if (
+        generation === schedulerSettleGenerationRef.current &&
+        isAppEnvironment()
+      ) {
+        setSchedulerInfo((current) =>
+          current ? { ...current, runs_active: 0 } : current,
+        );
+      }
+    };
+    const poll = (attempt: number, failures: number) => {
+      if (
+        generation !== schedulerSettleGenerationRef.current ||
+        schedulerHttpLinkedRef.current !== true ||
+        !isAppEnvironment()
+      )
+        return;
+      const requestSeq = schedulerJobsSeqRef.current + 1;
+      void refreshSchedulerJobsRef
+        .current({ silent: true })
+        .then((active) => {
+          if (active === undefined) {
+            if (schedulerJobsSuccessSeqRef.current > requestSeq) {
+              if (schedulerJobsSuccessActiveRef.current === 0) return;
+              schedule(attempt, 0);
+            } else {
+              retryFailure(attempt, failures, requestSeq);
+            }
+            return;
+          }
+          if (active === 0) return;
+          if (active === null) {
+            retryFailure(attempt, failures, requestSeq);
+            return;
+          }
+          schedule(attempt, 0);
+        })
+        .catch(() => retryFailure(attempt, failures, requestSeq));
+    };
+    poll(0, 0);
+  };
+  const noteSchedulerTurn = () => settleSchedulerTurn();
+
   // Handlers are read through a ref so the subscription below can mount once: it must
   // survive re-renders, and the callbacks it needs are redefined on every one of them.
   serverEventHandlersRef.current = {
@@ -3912,7 +4250,9 @@ export function App() {
     sessionGoal: (update: SessionGoalUpdate) => applySessionGoal(update),
     turnStarted: (sid: string) => {
       void loadSessionsList(true);
+      noteSchedulerTurn();
       const key = sid.trim();
+      attention.turnStarted(key);
       if (
         key !== viewedSessionIdRef.current.trim() &&
         turnActivity.get(key) === undefined
@@ -3929,10 +4269,12 @@ export function App() {
       noteViewedTurnActive(key, true);
       void attachViewedComposer(key);
     },
-    turnEnded: (sid: string) => {
+    turnEnded: (sid: string, at: string) => {
       void loadSessionsList(true);
+      settleSchedulerTurn();
       const key = sid.trim();
       if (!key) return;
+      attention.turnEnded(key, at);
       if (
         key !== viewedSessionIdRef.current.trim() &&
         turnActivity.get(key) === undefined
@@ -3949,6 +4291,9 @@ export function App() {
       setConfigEpoch((e) => e + 1);
       noteSettingsConfigReloaded();
       void refreshConfiguredRemotes();
+      if (schedulerHttpLinkedRef.current === true) {
+        void refreshSchedulerJobsRef.current({ silent: true });
+      }
     },
     // A session is shared: this is what someone else queued, in another
     // browser or from a console attached over --remote.
@@ -3956,7 +4301,11 @@ export function App() {
       applyQueue(sid, queue.messages, queue.version),
     // A background subagent of the chat on screen started or stopped waiting
     // for an answer; its prompt lives on the task row the chat renders.
-    subagentPermission: (parentSid: string) => {
+    subagentPermission: (
+      parentSid: string,
+      prompt: SubagentPermissionEvent,
+    ) => {
+      attention.subagentPermission(parentSid, prompt);
       if (parentSid.trim() === viewedSessionIdRef.current.trim()) {
         void refreshBackgroundTasks({ silent: true });
       }
@@ -3988,7 +4337,11 @@ export function App() {
       void loadMessages(key, { freshLoad: true });
     },
     ready: () => {
+      startModeVersionRef.current = 0;
       void loadSessionsList(true);
+      if (schedulerHttpLinkedRef.current === true) {
+        void refreshSchedulerJobsRef.current({ silent: true });
+      }
       // A config_reloaded may have been missed while the stream was down: the
       // Settings copy is read again if the drawer ever held one, and so is the
       // permission mode a new chat starts under.
@@ -4000,6 +4353,7 @@ export function App() {
       for (const request of stopPendingBySidRef.current.values())
         request.superseded = true;
       turnActivity.ready();
+      attention.setLive(true);
     },
   };
 
@@ -4017,10 +4371,10 @@ export function App() {
           notifyLocalApiUnauthorized();
       },
       onTurnStarted: (sid) => serverEventHandlersRef.current.turnStarted(sid),
-      onTurnEnded: (sid) => {
+      onTurnEnded: (sid, at) => {
         // Whatever surface ran it, the turn may have edited the folder.
         emitChangesSettled(sid);
-        serverEventHandlersRef.current.turnEnded(sid);
+        serverEventHandlersRef.current.turnEnded(sid, at);
       },
       onProviderUsage: (_sid, usage) =>
         serverEventHandlersRef.current.providerUsage(usage),
@@ -4032,13 +4386,17 @@ export function App() {
         serverEventHandlersRef.current.sessionSettings(event),
       onSessionGoal: (update) =>
         serverEventHandlersRef.current.sessionGoal(update),
-      onSubagentPermission: (parentSid) =>
-        serverEventHandlersRef.current.subagentPermission(parentSid),
+      onSubagentPermission: (parentSid, prompt) =>
+        serverEventHandlersRef.current.subagentPermission(parentSid, prompt),
       onQuestionPending: (sid) =>
         serverEventHandlersRef.current.questionPending(sid),
       onSessionRewound: (sid) =>
         serverEventHandlersRef.current.sessionRewound(sid),
-      onConnectedChange: setServerEventsConnected,
+      onConnectedChange: (connected) => {
+        // Until `ready` the stream replays what was already there.
+        if (!connected) attentionRef.current?.setLive(false);
+        setServerEventsConnected(connected);
+      },
       onReady: () => serverEventHandlersRef.current.ready(),
       signal: ctl.signal,
     });
@@ -4076,7 +4434,21 @@ export function App() {
     rebase?: boolean;
   };
 
-  /** Apply the settings carried by any messages read of the viewed session. */
+  /**
+   * Reads a session's transcript into its live window. A session opens on
+   * its newest page (and so does a fresh load: a rewind, a switch); every
+   * later read re-reads the live window it holds, from the same message, so
+   * the server list and the local one start together and the positional
+   * merges line up. Older pages never take part: they sit above the live
+   * window in `olderTranscript` (issue #338).
+   */
+  /**
+   * Mirrors what a messages read says about the settings of the session on
+   * screen: the whole snapshot - the model, the level, the mode, the
+   * permission mode, the overrides for the next turns, and the version the
+   * next send names. The transcript read and the settings-only read of a
+   * running chat both come here.
+   */
   function mirrorSettingsRead(
     sid: string,
     data: {
@@ -4088,11 +4460,25 @@ export function App() {
     },
   ) {
     const snap = parseSessionSettings(data.settings);
+    // Stash the session's own selection; an effect applies it once the
+    // backends list is loaded (the two fetches race on reload). It is the
+    // snapshot's: the top-level model and selectedReasoning name what a
+    // running turn holds, and a turn override taken for the session's
+    // model would become it with the next message. A read whose snapshot
+    // is older than the one this tab already applied - the events stream
+    // got ahead of a slow read - says nothing new and moves nothing back.
+    // The same version still stashes a model the backends list did not hold
+    // when the events stream applied that snapshot first, and dropped it.
     const held =
       settingsVersionRef.current.sid === sid
         ? settingsVersionRef.current.version
         : 0;
-    if (!snap || isNewerSettings(held, sid, snap)) {
+    const modelDropped =
+      !!snap &&
+      snap.sessionId === sid &&
+      snap.version === held &&
+      !llmModelIds.includes(snap.model);
+    if (!snap || isNewerSettings(held, sid, snap) || modelDropped) {
       setOpenSessionSelection({
         sid,
         model: snap
@@ -4111,47 +4497,62 @@ export function App() {
   }
 
   /**
-   * Read settings alone when a running session's transcript comes from its
-   * shadow. A session has no settings route of its own, so this is the
-   * transcript read narrowed to one message: only `settings` (and the bare
-   * selection fields a session saved before snapshots existed) is used, and
-   * the page the answer carries is dropped.
-   *
-   * Detached from the open path on purpose: a read that hangs must not hold
-   * the spinner, the stats and the stream rejoin, and it settles nothing when
-   * it lands after the viewer moved on or when this open was superseded.
+   * Reads the settings of the session on screen alone, for the visit that
+   * keeps its rows from the shadow of a turn this tab runs and so reads no
+   * transcript.
    */
-  async function readViewedSettings(sid: string, signal?: AbortSignal) {
-    const key = sid.trim();
+  async function readViewedSettings(
+    sid: string,
+    signal?: AbortSignal,
+  ): Promise<OpeningRead> {
     try {
       const res = await fetchJSON<{
         settings?: unknown;
         model?: string;
         selectedModelId?: string;
         selectedReasoning?: string;
-        mode?: string;
-      }>(`/foxxycode/sessions/${encodeURIComponent(key)}/messages?limit=1`, {
-        headers: key === sessionId ? headers : { [HDR]: key },
+      }>(`/foxxycode/sessions/${encodeURIComponent(sid)}/messages?limit=1`, {
+        headers: sid === sessionId ? headers : { [HDR]: sid },
         signal: signal ?? null,
       });
-      if (viewedSessionIdRef.current.trim() !== key || !res.ok || !res.data) {
-        return;
-      }
-      mirrorSettingsRead(key, res.data);
-    } catch (err) {
-      // A later transcript read or settings event can still settle the selectors.
-      console.debug("readViewedSettings: failed to read settings for %s", key, err);
+      if (viewedSessionIdRef.current.trim() !== sid) return "superseded";
+      if (res.status === 404) return "missing";
+      if (!res.ok || !res.data) return "failed";
+      mirrorSettingsRead(sid, res.data);
+      return "read";
+    } catch {
+      return "failed";
     }
   }
 
   /**
-   * Reads a session's transcript into its live window. A session opens on
-   * its newest page (and so does a fresh load: a rewind, a switch); every
-   * later read re-reads the live window it holds, from the same message, so
-   * the server list and the local one start together and the positional
-   * merges line up. Older pages never take part: they sit above the live
-   * window in `olderTranscript` (issue #338).
+   * The server has no session under the id on screen: there is nothing to
+   * wait for, and the first message creates it with what the selectors show.
+   * They must not show another session's settings, so a snapshot of another
+   * session gives way to a new chat's; the start screen's picks for a chat
+   * this tab is creating (no snapshot held yet) stay.
    */
+  function settleUnknownSession(sid: string) {
+    if (viewedSessionIdRef.current.trim() !== sid) return;
+    const held = settingsVersionRef.current.sid;
+    const selectionHeld = openSessionSelection?.sid.trim() ?? "";
+    if (
+      (held !== "" && held !== sid) ||
+      (selectionHeld !== "" && selectionHeld !== sid)
+    ) {
+      resetNewChatSettings();
+    }
+    setSessionLoading(false);
+    if (
+      activeComposerSidRef.current.has(sid) ||
+      postAbortBySidRef.current.has(sid)
+    ) {
+      return;
+    }
+    setItems([]);
+    streamShadowBySidRef.current.delete(sid);
+  }
+
   async function loadMessages(
     idOverride?: string,
     opts?: LoadMessagesOpts,
@@ -4213,7 +4614,8 @@ export function App() {
     // new POST or relay took the session over while this read was in flight; the
     // transcript epoch below (fork) asks whether the snapshot may be painted.
     const streamGeneration = streamGenerationBySidRef.current.get(sid);
-    const sameStream = () => streamGenerationBySidRef.current.get(sid) === streamGeneration;
+    const sameStream = () =>
+      streamGenerationBySidRef.current.get(sid) === streamGeneration;
     const requestEpoch =
       opts?.expectedEpoch !== undefined
         ? opts.expectedEpoch
@@ -4275,6 +4677,7 @@ export function App() {
     const viewingNow = viewedSessionIdRef.current.trim();
     if (!sameStream()) return null;
     if (!res.ok || !res.data) {
+      failedReadStatusRef.current.set(sid, res.status);
       if (!opts?.preserveOnError) {
         if (viewingNow === sid && canApplySnapshot()) {
           setItems([]);
@@ -4299,7 +4702,8 @@ export function App() {
             serverMode,
             currentMode: modeRef.current,
             knownModes: PROFILE_MODES,
-            editSeqAtTurnStart: opts.modeEditSeqAtTurnStart ?? modeEditSeqRef.current,
+            editSeqAtTurnStart:
+              opts.modeEditSeqAtTurnStart ?? modeEditSeqRef.current,
             editSeqNow: modeEditSeqRef.current,
           })
         ) {
@@ -4329,7 +4733,8 @@ export function App() {
       // Every read says whether the last rewind can still be taken back.
       const undoIdx = res.data.rewindUndo?.userMessageIndex;
       const snapshotId = res.data.rewindUndo?.snapshotId;
-      const offered = typeof undoIdx === "number" && undoIdx >= 0 && !!snapshotId;
+      const offered =
+        typeof undoIdx === "number" && undoIdx >= 0 && !!snapshotId;
       setRewindUndo(offered ? { sid, userMsgIdx: undoIdx, snapshotId } : null);
       // A banner put away belongs to that undo only: once it is gone, the
       // next edit of the same prompt announces itself again.
@@ -4412,15 +4817,16 @@ export function App() {
     merged = mergeStoredQuestionPromptsIntoTranscript(merged, sid);
     merged = patchQuestionToolArgsFromPromptRecords(merged, sid);
     merged = pinPlanDocumentsToTurnEnd(merged);
-    const appliedRaw = localAligned && !opts?.freshLoad
-      ? (keepLocalTranscriptIfServerEmpty({
-          serverNext: merged,
-          sid,
-          viewingSid: viewingNow,
-          prevShadow,
-          prevItems: itemsRef.current,
-        }) ?? merged)
-      : merged;
+    const appliedRaw =
+      localAligned && !opts?.freshLoad
+        ? (keepLocalTranscriptIfServerEmpty({
+            serverNext: merged,
+            sid,
+            viewingSid: viewingNow,
+            prevShadow,
+            prevItems: itemsRef.current,
+          }) ?? merged)
+        : merged;
     const withStableIds = preserveTranscriptItemIds(
       appliedRaw,
       localAligned
@@ -4440,25 +4846,25 @@ export function App() {
       (x) => x.type === "permission_prompt" && !x.resolved,
     );
     if (canApplySnapshot()) {
-    setPermissionPendingSids((prev) => {
-      const next = new Set(prev);
-      if (hasPendingPermission) {
-        next.add(sid);
-      } else {
-        next.delete(sid);
-      }
-      return next;
-    });
-    const hasPendingQuestion = hasUnresolvedQuestionPrompt(applied);
-    setQuestionPendingSids((prev) => {
-      const next = new Set(prev);
-      if (hasPendingQuestion) {
-        next.add(sid);
-      } else {
-        next.delete(sid);
-      }
-      return next;
-    });
+      setPermissionPendingSids((prev) => {
+        const next = new Set(prev);
+        if (hasPendingPermission) {
+          next.add(sid);
+        } else {
+          next.delete(sid);
+        }
+        return next;
+      });
+      const hasPendingQuestion = hasUnresolvedQuestionPrompt(applied);
+      setQuestionPendingSids((prev) => {
+        const next = new Set(prev);
+        if (hasPendingQuestion) {
+          next.add(sid);
+        } else {
+          next.delete(sid);
+        }
+        return next;
+      });
     }
     const noteSnapshotRev = (items: readonly TranscriptItem[]) => {
       if (serverOnly && typeof snapshotRev === "number") {
@@ -4480,11 +4886,15 @@ export function App() {
     if (!canApplySnapshot()) {
       return finalItems;
     }
-    // Frames may have arrived while the messages request was in flight.
+    // Frames may have arrived while the messages request was in flight. They
+    // bring back no prompt the read has shown settled.
     finalItems = localAligned
-      ? mergeTranscriptPreferLocalSuffix(
-          applied,
-          streamShadowBySidRef.current.get(sid),
+      ? dropSettledPermissionPrompts(
+          mergeTranscriptPreferLocalSuffix(
+            applied,
+            streamShadowBySidRef.current.get(sid),
+          ),
+          sid,
         )
       : applied;
     if (finalItems === applied) noteSnapshotRev(finalItems);
@@ -4744,6 +5154,58 @@ export function App() {
     setDraft(draft);
   }
 
+  /**
+   * Puts the composer's selectors back to a new chat's: Agent mode, the default
+   * model and level, the configured permission mode. goHome does it, and so
+   * does every other way to the start screen (the Back button to "#/", a draft
+   * in History) and a session the server does not have: the first message
+   * creates the session with whatever the selectors show.
+   */
+  function resetNewChatSettings() {
+    // Drop any stashed session selection so its restore effect cannot reapply
+    // the old session's model over the new chat default. Clearing the applied
+    // marker lets the same session restore again when it is reopened later.
+    setOpenSessionSelection(null);
+    appliedSelectionSidRef.current = "";
+    userTouchedSelectionSidRef.current = "";
+    // A new chat starts in agent; the mode used to survive New chat while the
+    // model was reset, so a plan session leaked its profile into the next one.
+    setMode("agent");
+    setSessionReasoningChoices({ sid: "", model: "", choices: [] });
+    // A new chat sends its level with the first message: that is its own.
+    reasoningImpliedRef.current = false;
+    // A new chat runs under the configured permission mode until it is changed.
+    settingsVersionRef.current = { sid: "", version: 0 };
+    // The mode is one more of the session's settings: the chat left may have
+    // been in Plan or Ask, and a new one is created in the mode shown.
+    setMode("agent");
+    // The start screen's chip names the configured mode again (or a mode
+    // picked there): it is derived, so nothing of the session left is shown.
+    setPendingPermissionMode("");
+    setSettingsOverrides([]);
+    goalVersionRef.current = { sid: "", version: 0 };
+    setViewedGoal({ sid: "", goal: null });
+    if (llmModelIds.length > 0) {
+      const model = pickDefaultLlmModelForNewChat({
+        backends: llmModelIds,
+        cookie: readLlmModelCookie(),
+      });
+      setLlmModel(model);
+      // A new chat starts from this surface's defaults, never from the level
+      // the session it left behind ran at (#362): the cookie, then the model's
+      // default. A model whose row has not arrived is left to the clamp effect.
+      const row = modelInfos.find((m) => m.id === model);
+      if (row) {
+        setLlmReasoning(
+          pickReasoningLevel({
+            levels: row.reasoningLevels ?? [],
+            cookie: readReasoningCookie(),
+            modelDefault: row.reasoningDefault ?? null,
+          }),
+        );
+      }
+    }
+  }
   function goHome() {
     // The chat left hands nothing of its workspace to the next one: the start
     // screen opens on the folder last picked in this browser (the effect on
@@ -4768,48 +5230,7 @@ export function App() {
     setDescribePreview(null);
     reasoningDurationMsByContentRef.current = new Map();
     evictStaleSessionCaches("");
-    // Drop any stashed session selection so its restore effect cannot reapply
-    // the old session's model over the new chat default. Clearing the applied
-    // marker lets the same session restore again when it is reopened later.
-    setOpenSessionSelection(null);
-    appliedSelectionSidRef.current = "";
-    userTouchedSelectionSidRef.current = "";
-    // A new chat starts in agent; the mode used to survive New chat while the
-    // model was reset, so a plan session leaked its profile into the next one.
-    setMode("agent");
-    setSessionReasoningChoices({ sid: "", model: "", choices: [] });
-    // A new chat sends its level with the first message: that is its own.
-    reasoningImpliedRef.current = false;
-    // A new chat runs under the configured permission mode until it is changed.
-    settingsVersionRef.current = { sid: "", version: 0 };
-    // Nor does it hold the goal of the chat just left: the next snapshot of
-    // that session is read afresh, whatever version a restarted server gives.
-    goalVersionRef.current = { sid: "", version: 0 };
-    setViewedGoal({ sid: "", goal: null });
-    // The start screen's chip names the configured mode again (or a mode
-    // picked there): it is derived, so nothing of the session left is shown.
-    setPendingPermissionMode("");
-    setSettingsOverrides([]);
-    if (llmModelIds.length > 0) {
-      const model = pickDefaultLlmModelForNewChat({
-        backends: llmModelIds,
-        cookie: readLlmModelCookie(),
-      });
-      setLlmModel(model);
-      // A new chat starts from this surface's defaults, never from the level
-      // the session it left behind ran at (#362): the cookie, then the model's
-      // default. A model whose row has not arrived is left to the clamp effect.
-      const row = modelInfos.find((m) => m.id === model);
-      if (row) {
-        setLlmReasoning(
-          pickReasoningLevel({
-            levels: row.reasoningLevels ?? [],
-            cookie: readReasoningCookie(),
-            modelDefault: row.reasoningDefault ?? null,
-          }),
-        );
-      }
-    }
+    resetNewChatSettings();
   }
 
   async function deleteSession(id: string) {
@@ -4980,7 +5401,9 @@ export function App() {
         body: JSON.stringify({ pinned }),
       });
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
         return;
       }
       // The row does not move here: a pin changes the order, and the order is
@@ -5011,7 +5434,9 @@ export function App() {
         body: JSON.stringify({ ids }),
       });
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
       }
     } catch {
       setSessionsError(t("sessions.backendUnavailable", { status: 0 }));
@@ -5032,13 +5457,18 @@ export function App() {
     setUnarchiving(true);
     archivingRef.current.add(sid);
     try {
-      const res = await fetch(`/foxxycode/sessions/${encodeURIComponent(sid)}`, {
-        method: "PATCH",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: false }),
-      });
+      const res = await fetch(
+        `/foxxycode/sessions/${encodeURIComponent(sid)}`,
+        {
+          method: "PATCH",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ archived: false }),
+        },
+      );
       if (!res.ok) {
-        setSessionsError(t("sessions.backendUnavailable", { status: res.status }));
+        setSessionsError(
+          t("sessions.backendUnavailable", { status: res.status }),
+        );
         return;
       }
       // Same ordering as archiveSession: the write is recorded before the
@@ -5242,7 +5672,9 @@ export function App() {
       }
       // The history changed under this client the way a rewind changes it.
       setRewindUndo((current) =>
-        current?.sid === sid && current.snapshotId === snapshotId ? null : current,
+        current?.sid === sid && current.snapshotId === snapshotId
+          ? null
+          : current,
       );
       streamShadowBySidRef.current.delete(sid);
       clearPermissionPromptRecords(sid);
@@ -5258,6 +5690,7 @@ export function App() {
   }
 
   useEffect(() => {
+    if (sessionId) setStartNotice("");
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
     setEditingFiles([]);
@@ -5280,10 +5713,18 @@ export function App() {
     setSubagentTranscript(null);
     setViewedArchived(false);
     if (!sessionId) {
+      // A first send whose workspace did not take comes back to the start
+      // screen as it was sent from: its text, its files, its picks.
+      const back = startScreenRestoreRef.current;
+      startScreenRestoreRef.current = null;
       setItems([]);
-      setDraft("");
+      setDraft(back ? back.text : "");
+      if (back && back.files.length > 0) setComposerFiles(back.files);
       setSessionLoading(false);
       void loadSessionsList(true);
+      // The Back button to "#/" or a draft in History leaves the chat without
+      // going through goHome.
+      if (!back) resetNewChatSettings();
       return;
     }
     setDraft("");
@@ -5292,106 +5733,124 @@ export function App() {
     tokenBaselineRef.current = { input: 0, output: 0, total: 0 };
     const lifecycle = new AbortController();
     void (async () => {
-      // The transcript must not queue behind History: the list is a whole-store scan
-      // and one more round trip, and blocking on it is what leaves the panel on a
-      // spinner after a reload. Start it here, read it only where it is needed.
+      // History and stats do not hold the transcript's opening read.
       const listPromise = loadSessionsList(true);
-      const statsPromise = fetchJSON<{
-        stats?: SessionStats | null;
-        contextWindow?: SessionContextWindow | null;
-      }>(`/foxxycode/sessions/${encodeURIComponent(sessionId)}/stats`, {
-        headers,
-      });
-
-      const shadowSnap = streamShadowBySidRef.current.get(sessionId);
-      let loaded: TranscriptItem[] | null = null;
-      if (
-        activeComposerSidRef.current.has(sessionId) &&
-        shadowSnap &&
-        shadowSnap.length > 0
-      ) {
-        // pickSession scheduled a fade that clears the rows in 110ms, and this
-        // branch is synchronous - so without cancelling it the transcript just
-        // restored from the stream's shadow is wiped a moment later, and the
-        // chat sits empty until the stream next paints. While a foreground
-        // spawn_agent waits on its child that is minutes, which is exactly what
-        // it looked like: an empty window with a Stop button in it. The
-        // loadMessages path below already cancels the same timer before it
-        // paints.
-        if (fadeOutTimerRef.current !== null) {
-          clearTimeout(fadeOutTimerRef.current);
-          fadeOutTimerRef.current = null;
-        }
-        setSessionFadingOut(false);
-        setItems([...shadowSnap]);
-        // No transcript read happens on this path, but the selectors still
-        // belong to the session being opened rather than the one just left.
-        // Detached: a settings read that hangs must not hold the rest of the
-        // open (the spinner, the stats and the stream rejoin) hostage. It
-        // re-checks the viewed session after its await, and the lifecycle
-        // signal cancels it when this open is superseded.
-        void readViewedSettings(sessionId, lifecycle.signal);
-      } else {
-        // freshLoad when no shadow: prevents stale itemsRef from a previous session
-        // bleeding into this session (e.g. React StrictMode double-invoke of effects).
-        const noShadow = !shadowSnap || shadowSnap.length === 0;
-        loaded = await loadMessages(undefined, {
-          freshLoad: noShadow,
-          preserveOnError: true,
+      const statsPromise = (async () => {
+        const statsRes = await fetchJSON<{
+          stats?: SessionStats | null;
+          contextWindow?: SessionContextWindow | null;
+        }>(`/foxxycode/sessions/${encodeURIComponent(sessionId)}/stats`, {
+          headers,
         });
-        if (lifecycle.signal.aborted) {
-          return;
+        if (lifecycle.signal.aborted) return;
+        if (statsRes.ok) {
+          recordSessionContextWindow(sessionId, statsRes.data?.contextWindow);
         }
-        const shAfter = streamShadowBySidRef.current.get(sessionId);
-        if (activeComposerSidRef.current.has(sessionId) && shAfter?.length) {
-          setItems([...shAfter]);
-        } else if (
-          !loaded &&
-          !shAfter?.length &&
-          !activeComposerSidRef.current.has(sessionId)
+        if (statsRes.ok && statsRes.data?.stats) {
+          applySessionStatsPayload(
+            statsRes.data.stats,
+            viewedSessionIdRef.current.trim() === sessionId,
+            sessionId,
+          );
+        }
+      })();
+      void statsPromise;
+      if (lifecycle.signal.aborted) {
+        return;
+      }
+      // A session spawned by another one is hidden from History, and History
+      // holds one page, so an id it does not carry is still fetched: the
+      // messages endpoint serves it (a child marked read-only), and only its
+      // 404 says the session is not there.
+      // A block, so `sess` stays out of the way of the rest of the effect.
+      {
+        const shadowSnap = streamShadowBySidRef.current.get(sessionId);
+        if (
+          activeComposerSidRef.current.has(sessionId) &&
+          shadowSnap &&
+          shadowSnap.length > 0
         ) {
-          // Nothing on disk for this id yet (a draft chat, or a read that failed):
-          // show it empty rather than the previous session's transcript.
-          setItems([]);
-        }
-      }
-      // The chat is resolved either way. A failed or empty read must never leave the
-      // panel on a skeleton - that reads as "loading forever" to the user.
-      setSessionLoading(false);
-
-      const statsRes = await statsPromise;
-      if (lifecycle.signal.aborted) {
-        return;
-      }
-      if (statsRes.ok) {
-        recordSessionContextWindow(sessionId, statsRes.data?.contextWindow);
-      }
-      if (statsRes.ok && statsRes.data?.stats) {
-        applySessionStatsPayload(
-          statsRes.data.stats,
-          viewedSessionIdRef.current.trim() === sessionId,
-          sessionId,
-        );
-      }
-
-      const list = await listPromise;
-      if (lifecycle.signal.aborted) {
-        return;
-      }
-      if (!activeComposerSidRef.current.has(sessionId)) {
-        const sess = list?.find((s) => s.id === sessionId);
-        if (loaded && sess?.turnActive) {
-          void rejoinComposerLiveStream(sessionId, loaded);
+          if (fadeOutTimerRef.current !== null) {
+            clearTimeout(fadeOutTimerRef.current);
+            fadeOutTimerRef.current = null;
+          }
+          setSessionFadingOut(false);
+          setItems([...shadowSnap]);
+          // The rows come from the shadow of a turn this tab runs here, so no
+          // transcript is read and the selectors would keep naming the session
+          // visited before: its settings are read alone, and Send waits for
+          // them. A snapshot of the session that comes another way (the
+          // events stream) ends the wait too, and so does the read the turn
+          // ends with.
+          const held = () => settingsVersionRef.current.sid === sessionId;
+          const outcome = await readOpening(
+            () => readViewedSettings(sessionId),
+            () => sessionLoadingRef.current && !held(),
+            lifecycle.signal,
+          );
+          if (
+            lifecycle.signal.aborted ||
+            viewedSessionIdRef.current.trim() !== sessionId
+          ) {
+            return;
+          }
+          if (outcome === "missing") settleUnknownSession(sessionId);
+          else if (outcome === "read" || held()) setSessionLoading(false);
         } else {
-          // The list row is only the fast path: one page deep (limit 30,
-          // project-scoped) and a moment stale, so a chat missing from it may still
-          // be working. Ask the session itself before deciding it is idle.
-          void reconnectLiveStreamIfActive(sessionId);
+          // freshLoad when no shadow: prevents stale itemsRef from a previous session
+          // bleeding into this session (e.g. React StrictMode double-invoke of effects).
+          const noShadow = !shadowSnap || shadowSnap.length === 0;
+          const read: { items: TranscriptItem[] | null } = { items: null };
+          const outcome = await readOpening(
+            async () => {
+              failedReadStatusRef.current.delete(sessionId);
+              try {
+                read.items = await loadMessages(undefined, {
+                  freshLoad: noShadow,
+                  preserveOnError: true,
+                });
+              } catch {
+                failedReadStatusRef.current.set(sessionId, 0);
+              }
+              if (read.items) return "read";
+              const status = failedReadStatusRef.current.get(sessionId);
+              if (status === undefined) return "superseded";
+              return status === 404 ? "missing" : "failed";
+            },
+            () => sessionLoadingRef.current,
+            lifecycle.signal,
+          );
+          if (lifecycle.signal.aborted) {
+            return;
+          }
+          // An id the server does not serve: nothing to keep a skeleton up
+          // for, so it lands on the empty state like any unknown id, and its
+          // first message creates it. A read that fails keeps the skeleton
+          // and runs again: the session may well be there.
+          if (outcome === "missing") settleUnknownSession(sessionId);
+          else if (outcome === "read") setSessionLoading(false);
+          const loaded = read.items;
+          // The rows of a turn this tab runs in it are shown; they say nothing
+          // of the settings, which the read above has settled by now.
+          if (
+            activeComposerSidRef.current.has(sessionId) &&
+            viewedSessionIdRef.current.trim() === sessionId
+          ) {
+            const sh = streamShadowBySidRef.current.get(sessionId);
+            if (sh && sh.length > 0) {
+              setItems([...sh]);
+            }
+          }
+          if (loaded && turnActivity.get(sessionId) === true) {
+            void attachViewedComposer(sessionId);
+          }
         }
       }
+      await listPromise;
     })();
     return () => {
       lifecycle.abort();
+      failedReadStatusRef.current.delete(sessionId);
     };
     // Intentionally sessionId only for loadMessages coalescing; rejoin runs detached.
   }, [sessionId]);
@@ -5493,10 +5952,12 @@ export function App() {
     }
     let active = false;
     try {
-      const act = await fetchJSON<{ turnActive?: boolean; messageSeq?: number }>(
-        `/foxxycode/sessions/${encodeURIComponent(key)}/activity`,
-        { headers: { [HDR]: key } },
-      );
+      const act = await fetchJSON<{
+        turnActive?: boolean;
+        messageSeq?: number;
+      }>(`/foxxycode/sessions/${encodeURIComponent(key)}/activity`, {
+        headers: { [HDR]: key },
+      });
       if (!act.ok) {
         // The server answered something other than a probe result; treat it as
         // a failed probe so a server that has stopped answering is given up on.
@@ -5565,10 +6026,13 @@ export function App() {
     const attempts = liveReconnectAttemptsRef.current.get(key) ?? 0;
     liveReconnectAttemptsRef.current.set(key, attempts + 1);
     markReconnecting(key);
-    window.setTimeout(() => {
-      // Go through the ref so the delayed call uses the current render's closure.
-      reconnectLiveStreamRef.current(key, { reconcileIfDone: true });
-    }, delayMs ?? liveReconnectDelayMs(attempts));
+    window.setTimeout(
+      () => {
+        // Go through the ref so the delayed call uses the current render's closure.
+        reconnectLiveStreamRef.current(key, { reconcileIfDone: true });
+      },
+      delayMs ?? liveReconnectDelayMs(attempts),
+    );
   }
 
   /**
@@ -5628,7 +6092,8 @@ export function App() {
    */
   function startDiskFallbackPoll(rawSid: string): void {
     const key = rawSid.trim();
-    if (!appMountedRef.current || !key || diskFallbackTimerRef.current.has(key)) return;
+    if (!appMountedRef.current || !key || diskFallbackTimerRef.current.has(key))
+      return;
     let firstTick = true;
     let quietTicks = 0;
 
@@ -5644,10 +6109,12 @@ export function App() {
       let active = false;
       let messageSeq: number | undefined;
       try {
-        const act = await fetchJSON<{ turnActive?: boolean; messageSeq?: number }>(
-          `/foxxycode/sessions/${encodeURIComponent(key)}/activity`,
-          { headers: { [HDR]: key } },
-        );
+        const act = await fetchJSON<{
+          turnActive?: boolean;
+          messageSeq?: number;
+        }>(`/foxxycode/sessions/${encodeURIComponent(key)}/activity`, {
+          headers: { [HDR]: key },
+        });
         if (!act.ok) {
           noteActivityFailure(key);
           return;
@@ -5655,7 +6122,9 @@ export function App() {
         activityFailuresRef.current.delete(key);
         active = !!act.data?.turnActive;
         messageSeq =
-          typeof act.data?.messageSeq === "number" ? act.data.messageSeq : undefined;
+          typeof act.data?.messageSeq === "number"
+            ? act.data.messageSeq
+            : undefined;
         noteViewedTurnActive(key, active);
       } catch {
         noteActivityFailure(key);
@@ -5716,8 +6185,6 @@ export function App() {
     void reconnectLiveStreamIfActive(sid, opts);
   };
   scheduleLiveStreamReconnectRef.current = scheduleLiveStreamReconnect;
-
-
 
   // On return to foreground (alt-tab back, tool window shown), re-attach to any
   // in-flight turn whose live stream was cut while the webview was backgrounded.
@@ -5784,6 +6251,15 @@ export function App() {
     };
   }, [sessionId, generating]);
 
+  /** The frame cursor kept for the turn now running in `sid`, if it is that turn's. */
+  function relayCursorFor(sid: string): string {
+    const kept = relayLastEventIdBySidRef.current.get(sid);
+    if (!kept) return "";
+    if (kept.generation === turnActivity.generation(sid)) return kept.id;
+    relayLastEventIdBySidRef.current.delete(sid);
+    return "";
+  }
+
   async function rejoinComposerLiveStream(
     sid: string,
     baseline: TranscriptItem[],
@@ -5793,7 +6269,11 @@ export function App() {
     // One reader per session: a POST or a relay that already owns the stream is
     // not replaced. Every caller checks first; this is the backstop for the race
     // between the activity reconciler and the fork's own re-attach paths.
-    if (postAbortBySidRef.current.has(key) || relayAbortBySidRef.current.has(key)) return;
+    if (
+      postAbortBySidRef.current.has(key) ||
+      relayAbortBySidRef.current.has(key)
+    )
+      return;
 
     bumpTranscriptEpoch(key);
     const fetchCtl = new AbortController();
@@ -5819,10 +6299,59 @@ export function App() {
       markConnected(key);
     };
     const assistantId = newId("a");
-    streamingAssistantBySidRef.current.set(key, assistantId);
-    streamShadowBySidRef.current.set(key, [...baseline]);
+    // A reader of this turn that a Stop released: resume after its last frame,
+    // writing on in its segment, rather than replaying the turn on top of it.
+    const released = releasedCursorBySidRef.current.get(key);
+    releasedCursorBySidRef.current.delete(key);
+    const resume =
+      released &&
+      released.generation === turnActivity.generation(key) &&
+      released.cursor.frames > 0
+        ? released.cursor
+        : undefined;
+    const cursor: ComposerStreamCursor = resume
+      ? { ...resume }
+      : {
+          frames: 0,
+          assistantId,
+          segmentDirty: false,
+          segmentHasText: false,
+        };
+    streamCursorBySidRef.current.set(key, cursor);
+    streamingAssistantBySidRef.current.set(key, cursor.assistantId);
+    // A failed Stop may have added a local error after the transcript read
+    // began. Rejoining keeps that local suffix instead of erasing it.
+    const local = [
+      ...new Map(
+        [
+          ...(streamShadowBySidRef.current.get(key) ?? []),
+          ...(viewedSessionIdRef.current.trim() === key
+            ? itemsRef.current
+            : []),
+          ...(released?.items ?? []),
+        ].map((row) => [row.id, row]),
+      ).values(),
+    ];
+    const restored = dropSettledPermissionPrompts(
+      [
+        ...baseline,
+        ...local.filter((row) => !baseline.some((held) => held.id === row.id)),
+      ],
+      key,
+    );
+    streamShadowBySidRef.current.set(key, restored);
     if (viewedSessionIdRef.current.trim() === key) {
-      setItems([...baseline]);
+      setItems(restored);
+    }
+    if (resume && !resume.segmentDirty) {
+      // The released reader closed the row it was writing; it is open again.
+      applyStreamItemsForSession(key, (prev) =>
+        prev.map((it) =>
+          it.type === "assistant_message" && it.id === resume.assistantId
+            ? { ...it, streaming: true }
+            : it,
+        ),
+      );
     }
 
     // Three ways to attach, and only one of them replays the turn from its start:
@@ -5837,7 +6366,7 @@ export function App() {
     // again. The gate trims on the FIRST relay byte, not up front: when no relay
     // answers (turn already over, backend restarted) the transcript must stay as
     // the user left it instead of being emptied by a replay that never arrives.
-    const resumeFrom = relayLastEventIdBySidRef.current.get(key) ?? "";
+    const resumeFrom = resume ? String(resume.frames) : relayCursorFor(key);
     const sinceRev = resumeFrom
       ? undefined
       : snapshotRevByTranscript.current.get(baseline);
@@ -5930,6 +6459,7 @@ export function App() {
         dec,
         carry,
         assistantId,
+        cursor,
         applyStreamItems,
         setTokenUsage: branchTokenUsage,
         setContextUsage: branchContextUsage,
@@ -5945,8 +6475,7 @@ export function App() {
         onMcpConnecting: (connecting: boolean) =>
           setMcpConnecting(key, connecting),
         onLlmRetrying: (retrying: boolean) => setLlmRetrying(key, retrying),
-        onDesignPlan: (slug: string) =>
-          handleComposerSseDesignPlan(key, slug),
+        onDesignPlan: (slug: string) => handleComposerSseDesignPlan(key, slug),
         onModeChanged: (m: string) => onServerModeChanged(key, m),
         onMessageQueue: (q) => {
           if (ownsRelay() && !fetchCtl.signal.aborted) {
@@ -6008,7 +6537,10 @@ export function App() {
       };
 
       if (lastEventId) {
-        relayLastEventIdBySidRef.current.set(key, lastEventId);
+        relayLastEventIdBySidRef.current.set(key, {
+          id: lastEventId,
+          generation: turnActivity.generation(key),
+        });
       }
       // The relay had already dropped frames this tab never saw, so the transcript on
       // screen has a hole in it. The persisted messages are the source of truth.
@@ -6033,6 +6565,7 @@ export function App() {
         flushToolQueue();
         finishThinking();
         const errText = streamErrorMessage;
+        attention.noteStreamError(key, errText);
         applyStreamItems((prev) => {
           const withoutEmptyAssistant = retireRelayedPermissionPrompts(
             prev,
@@ -6085,7 +6618,8 @@ export function App() {
 
       void loadSessionsList(true);
       let ok = transcriptHasFilledAssistant(
-        streamShadowBySidRef.current.get(key) ?? [], finalAssistantId,
+        streamShadowBySidRef.current.get(key) ?? [],
+        finalAssistantId,
       );
       if (!ok) ok = await syncAssistantFromServer();
       for (let i = 0; i < 10 && !ok; i++) {
@@ -6105,6 +6639,8 @@ export function App() {
     } catch {
       // AbortError when relay superseded or fetch aborted
     } finally {
+      if (streamCursorBySidRef.current.get(key) === cursor)
+        streamCursorBySidRef.current.delete(key);
       if (!ownsRelay()) return;
       relayAbortBySidRef.current.delete(key);
       streamingAssistantBySidRef.current.delete(key);
@@ -6148,6 +6684,7 @@ export function App() {
        * refused as busy) - and never for a retry, whose text was not typed.
        */
       restoreOnRefusal?: boolean;
+      onAccepted?: () => void;
     },
   ) {
     // One key per intentional submission; reconnects attach to the existing stream.
@@ -6160,7 +6697,9 @@ export function App() {
     // turn, so the post-turn reconcile must not overwrite it with the mode the
     // session is in now.
     const modeEditSeqAtTurnStart = modeEditSeqRef.current;
+    let postCursor: ComposerStreamCursor | undefined;
     const isNewChatFirstSend = !sessionId.trim();
+    setStartNotice("");
     let releaseSessionId: ((id: string) => void) | undefined;
     const sessionIdWhenKnown = isNewChatFirstSend
       ? new Promise<string>((resolve) => {
@@ -6183,6 +6722,19 @@ export function App() {
     // never admitted the bubble goes away without the transcript merge that
     // would have revoked them, so giveBack returns them here.
     let optimisticBlobUrls: string[] = [];
+    const restoreToComposer = () => {
+      setDraft((current) =>
+        !current.trim() || current.trim() === text.trim()
+          ? text
+          : `${text}\n\n${current}`,
+      );
+      const files = opts?.files ?? [];
+      if (files.length > 0)
+        setComposerFiles((prev) => [
+          ...files,
+          ...prev.filter((f) => !files.includes(f)),
+        ]);
+    };
     const giveBack = () => {
       const key = restoreKey || sessionId.trim();
       if (userItemId)
@@ -6196,18 +6748,17 @@ export function App() {
         (key && viewedSessionIdRef.current.trim() !== key)
       )
         return;
-      setDraft((current) =>
-        !current.trim() || current.trim() === text.trim()
-          ? text
-          : `${text}\n\n${current}`,
-      );
-      const files = opts.files ?? [];
-      if (files.length > 0)
-        setComposerFiles((prev) => [
-          ...files,
-          ...prev.filter((f) => !files.includes(f)),
-        ]);
+      restoreToComposer();
     };
+    // The opened session's settings are still being read, so the selectors
+    // name another session's, and what a prompt takes from them (the mode as
+    // the top-level `model`, metadata.model, metadata.reasoning) would be
+    // applied to this session and kept. The composer holds Send back; this is
+    // the one door every other sender passes.
+    if (sessionLoading) {
+      giveBack();
+      return;
+    }
     const ownsPost = () =>
       postAbortBySidRef.current.get(postSessionKey) === abortCtl;
 
@@ -6216,18 +6767,10 @@ export function App() {
       if (!sid) {
         sid = randomSessionId();
         setWorkspaceError("");
-        try {
-          await applyPendingWorkspace(sid);
-        } catch (err) {
-          if (!viewedSessionIdRef.current.trim()) {
-            setWorkspaceError(
-              errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
-            );
-            giveBack();
-          }
-          completedNormally = true;
-          return;
-        }
+        // The chat opens on its first message at once (issue #357): what the
+        // first send still has to settle - the mode the server starts it
+        // under, the folder and the branch picked on the start screen - is
+        // settled below, with the message already on screen.
         // The start screen's pick now belongs to the session this send
         // creates, and the chip keeps naming what the start screen showed
         // until that session's own snapshot arrives. With no pick and no word
@@ -6262,6 +6805,7 @@ export function App() {
         openSessionFromRoute(sid);
       }
       sidEffective = sid;
+      let latestPreviewSid = sid;
       postSessionKey = sid.trim();
       // Fresh send supersedes any prior user-stop / reconnect budget for this session.
       userStoppedSidRef.current.delete(postSessionKey);
@@ -6271,6 +6815,7 @@ export function App() {
       // Own the transcript before any asynchronous attachment preparation so
       // a concurrent GET /messages cannot erase the optimistic user row.
       addActiveComposer(postSessionKey);
+      attention.noteSent(postSessionKey);
       restoreKey = postSessionKey;
       postAbortBySidRef.current.set(postSessionKey, abortCtl);
       pendingPostBySidRef.current.set(postSessionKey, abortCtl);
@@ -6307,14 +6852,62 @@ export function App() {
         }
       };
 
-      if (isNewChatFirstSend && sessionIdWhenKnown) {
-        // The backend hidden "title" agent generates and persists an LLM session title after the
-        // first exchange (for all clients). Refresh the list a few times so it surfaces in the UI
-        // once it lands. The frontend no longer generates or pins a title itself.
-        scheduleSessionTitleRefresh({
+      // A first send of attachments alone has no text to name the chat by.
+      let naming: TitleSuggestHandle | null = null;
+      if (isNewChatFirstSend && sessionIdWhenKnown && text.trim()) {
+        const namingFolder = chatWorkspace;
+        setNamingSessionIds((prev) => new Set(prev).add(sid));
+        // The chat is in History from its first send, under a placeholder
+        // for the name describe is working out.
+        setSessions((prev) =>
+          prev.some((s) => s.id === sid)
+            ? prev
+            : [
+                {
+                  id: sid,
+                  title: "",
+                  ...(namingFolder ? { cwd: namingFolder } : {}),
+                },
+                ...prev,
+              ],
+        );
+        naming = startSuggestSessionTitle({
+          userText: text,
+          // The folder this chat was started in, as the send saw it: the
+          // server describes the slash commands of that workspace.
+          scope: workspaceScope(sid, namingFolder),
           sessionIdPromise: sessionIdWhenKnown,
-          refresh: () => {
-            void loadSessionsList(true);
+          getPreviewSessionId: () => latestPreviewSid,
+          onShortReady: (cid, ttl, tags) => {
+            setDescribePreview({ sessionId: cid, title: ttl });
+            const named = (s: SessionRow): SessionRow =>
+              tags.length > 0
+                ? { ...s, title: ttl, tags }
+                : { ...s, title: ttl };
+            setSessions((prev) => {
+              const i = prev.findIndex((s) => s.id === cid);
+              if (i >= 0) {
+                return prev.map((s) => (s.id === cid ? named(s) : s));
+              }
+              return [named({ id: cid }), ...prev];
+            });
+          },
+          onDescribeSettled: () => {
+            const done = [sid, latestPreviewSid];
+            setNamingSessionIds((prev) => {
+              if (!done.some((id) => prev.has(id))) return prev;
+              const next = new Set(prev);
+              for (const id of done) next.delete(id);
+              return next;
+            });
+          },
+          onApplied: (id, appliedTitle) => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === id ? { ...s, title: appliedTitle } : s,
+              ),
+            );
+            setDescribePreview((p) => (p?.sessionId === id ? null : p));
           },
         });
       }
@@ -6326,7 +6919,10 @@ export function App() {
           : [];
       optimisticBlobUrls = optimisticFiles
         .map((f) => f.previewUrl)
-        .filter((url): url is string => typeof url === "string" && url.startsWith("blob:"));
+        .filter(
+          (url): url is string =>
+            typeof url === "string" && url.startsWith("blob:"),
+        );
       const userItem: TranscriptItem = {
         id: newId("u"),
         type: "user_message",
@@ -6360,6 +6956,82 @@ export function App() {
         setTokenUsage(null);
       }
 
+      if (isNewChatFirstSend) {
+        // The start screen's pick now belongs to the session this send
+        // creates, and the chip keeps naming what the start screen showed
+        // until that session's own snapshot arrives. With no pick and no word
+        // from the server on its configured mode, what the chip shows is sent
+        // as the pick: the first turn runs under the mode the operator saw,
+        // never under one the page could not name.
+        // A read of the mode in flight (a reload, a reconnect) is waited for,
+        // briefly: the chip may still show the mode it is replacing, and a
+        // first turn pinned to that one would outlive the change.
+        const reading = serverPermissionReadingRef.current;
+        if (reading) {
+          await Promise.race([
+            reading,
+            new Promise((resolve) => setTimeout(resolve, 1500)),
+          ]);
+        }
+        setPendingPermissionMode(
+          pendingPermissionModeRef.current.mode ||
+            (serverPermissionModeRef.current === null
+              ? startPermissionMode
+              : ""),
+          sid,
+        );
+        setPermissionMode(startPermissionMode);
+        // The folder and the branch picked on the start screen: a send whose
+        // workspace did not take is not sent into another one (below).
+        const workspaceFailed = await applyPendingWorkspace(sid);
+        if (workspaceFailed) {
+          // A retry from a chat created without its workspace would go into
+          // another one: the start screen comes back with the picks still
+          // made and the text in the composer, and says why nothing was sent.
+          giveBack();
+          // The folder may already have created an empty bundle before the
+          // branch failed; do not leave it hidden in History.
+          void fetch(
+            `/foxxycode/sessions/${encodeURIComponent(sid)}?if_empty=true`,
+            {
+              method: "DELETE",
+              headers: { [HDR]: sid },
+            },
+          )
+            .then((res) => res.ok || res.status === 404)
+            .catch(() => false)
+            .then((removed) => {
+              if (removed) {
+                setSessions((prev) => prev.filter((row) => row.id !== sid));
+                setDescribePreview((p) => (p?.sessionId === sid ? null : p));
+              }
+              void loadSessionsListRef.current(true);
+            });
+          naming?.cancel();
+          migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
+          setStartNotice(
+            t("app.workspacePrepareFailed", { reason: workspaceFailed }),
+          );
+          // The text goes back to the start screen wherever the operator is
+          // now: at once when they are on it, when they next open it when
+          // they went on to another chat.
+          const viewing = viewedSessionIdRef.current.trim();
+          if (opts?.restoreOnRefusal) {
+            if (!viewing) {
+              restoreToComposer();
+            } else {
+              startScreenRestoreRef.current = {
+                text,
+                files: opts.files ?? [],
+              };
+            }
+          }
+          if (viewing === sid) clearSessionRoute();
+          completedNormally = true;
+          return;
+        }
+      }
+
       const reqBody: Record<string, unknown> = {
         model: opts?.modeOverride || mode || "agent",
         input: text,
@@ -6377,21 +7049,23 @@ export function App() {
           (a) =>
             a.startLine != null &&
             a.endLine != null &&
-            pasteLiteralsRef.current.has(`${a.path}:${a.startLine}-${a.endLine}`),
+            pasteLiteralsRef.current.has(
+              `${a.path}:${a.startLine}-${a.endLine}`,
+            ),
         );
         if (literalAtts.length > 0) {
           reqBody.attachments = literalAtts.map((a) => {
-          const literal = pasteLiteralsRef.current.get(
-            `${a.path}:${a.startLine}-${a.endLine}`,
-          );
-          return {
-            path: a.path,
-            source: {
-              ...(literal != null ? { literal } : {}),
-              startLine: a.startLine,
-              endLine: a.endLine,
-            },
-          };
+            const literal = pasteLiteralsRef.current.get(
+              `${a.path}:${a.startLine}-${a.endLine}`,
+            );
+            return {
+              path: a.path,
+              source: {
+                ...(literal != null ? { literal } : {}),
+                startLine: a.startLine,
+                endLine: a.endLine,
+              },
+            };
           });
         }
         const wk = sid.trim() || WORKSPACE_AT_RECENTS_NO_SESSION_KEY;
@@ -6475,6 +7149,9 @@ export function App() {
       // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
       // (external/httpserver/webui_prompt.go).
       const meta: Record<string, string> = { surface: "webui" };
+      // The turn's @foxxycode: mentions and the agent's documentation tools
+      // follow the interface's language (webui_prompt.go, langFromHTTP).
+      meta.lang = locale;
       if (yamlSel) meta.model = yamlSel;
       if (sendReasoning) meta.reasoning = reasoningSel;
       if (runSlug) meta.runPlanSlug = runSlug;
@@ -6504,6 +7181,7 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
+      if (res.ok) opts?.onAccepted?.();
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");
@@ -6565,8 +7243,11 @@ export function App() {
         completedNormally = true;
         if (busy.busy) {
           // Only into the chat the text was written in, and never over what the
-          // reader typed since: the refusal can land after a session switch.
-          if (viewedSessionIdRef.current.trim() === postSessionKey) {
+          // reader typed since. Machine-generated commands stay out on refusal.
+          if (
+            opts?.restoreOnRefusal &&
+            viewedSessionIdRef.current.trim() === postSessionKey
+          ) {
             setDraft((current) => current || text);
           }
           if (busySid && viewedSessionIdRef.current.trim() !== busySid) {
@@ -6587,6 +7268,7 @@ export function App() {
         migrateWorkspaceAtRecents(sid, sidHdr);
         sidEffective = sidHdr;
         postSessionKey = sidHdr.trim();
+        attention.noteSent(postSessionKey);
         streamKey = postSessionKey;
         bumpTranscriptEpoch(postSessionKey);
         restoreKey = postSessionKey;
@@ -6613,12 +7295,19 @@ export function App() {
         setDescribePreview((p) =>
           p?.sessionId === sid ? { ...p, sessionId: sidHdr } : p,
         );
+        setNamingSessionIds((prev) => {
+          if (!prev.has(sid)) return prev;
+          const next = new Set(prev);
+          next.delete(sid);
+          return next.add(sidHdr);
+        });
         setSessions((prev) =>
           prev.map((s) => (s.id === sid ? { ...s, id: sidHdr } : s)),
         );
         removeActiveComposer(oldKey);
         addActiveComposer(postSessionKey);
       }
+      latestPreviewSid = sidEffective;
       releaseSessionId?.(sidEffective);
 
       if (!res.ok || !res.body) {
@@ -6656,6 +7345,14 @@ export function App() {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       const carry = { buf: "" };
+      const cursor: ComposerStreamCursor = {
+        frames: 0,
+        assistantId,
+        segmentDirty: false,
+        segmentHasText: false,
+      };
+      postCursor = cursor;
+      streamCursorBySidRef.current.set(streamKey, cursor);
 
       const {
         streamErrorMessage,
@@ -6669,6 +7366,7 @@ export function App() {
         dec,
         carry,
         assistantId,
+        cursor,
         applyStreamItems,
         setTokenUsage: branchTokenUsage,
         setContextUsage: branchContextUsage,
@@ -6774,6 +7472,7 @@ export function App() {
         flushToolQueue();
         finishThinking();
         const errText = streamErrorMessage;
+        attention.noteStreamError(postSessionKey, errText);
         applyStreamItems((prev) => {
           const withoutEmptyAssistant = prev.filter(
             (it) =>
@@ -6833,7 +7532,9 @@ export function App() {
         } else {
           mergedForSyncProbe = sh ?? [];
         }
-        if (transcriptHasFilledAssistant(mergedForSyncProbe, finalAssistantId)) {
+        if (
+          transcriptHasFilledAssistant(mergedForSyncProbe, finalAssistantId)
+        ) {
           break;
         }
         await new Promise((r) => setTimeout(r, 16));
@@ -6907,6 +7608,8 @@ export function App() {
       if (pendingPostBySidRef.current.get(postSessionKey) === abortCtl) {
         pendingPostBySidRef.current.delete(postSessionKey);
       }
+      for (const [k, c] of streamCursorBySidRef.current)
+        if (c === postCursor) streamCursorBySidRef.current.delete(k);
       if (!ownsPost()) return;
       postAbortBySidRef.current.delete(postSessionKey);
       if (!completedNormally) {
@@ -7006,7 +7709,19 @@ export function App() {
       // tabs, and a few open tabs of FoxxyCode hold every one of them with event and
       // turn streams: the cancel request then waits for a connection that only
       // this abort frees. The turn does not depend on the stream, and a failed
-      // Stop rejoins it through the relay.
+      // Stop rejoins it through the relay, after the last frame this one read.
+      const cursor = streamCursorBySidRef.current.get(sid);
+      if ((post || relay) && cursor) {
+        cursor.flush?.();
+        const { flush: _flush, ...at } = cursor;
+        releasedCursorBySidRef.current.set(sid, {
+          generation,
+          cursor: at,
+          items: [
+            ...(streamShadowBySidRef.current.get(sid) ?? itemsRef.current),
+          ],
+        });
+      }
       post?.abort();
       relay?.abort();
       const res = await cancelled;
@@ -7018,6 +7733,7 @@ export function App() {
         turnActivity.generation(sid) === generation &&
         streamGenerationBySidRef.current.get(sid) === streamGeneration;
       if (fenced) {
+        releasedCursorBySidRef.current.delete(sid);
         const stoppedIds = new Set(
           stoppedPermissions.map((it) => it.payload.toolCall.toolCallId),
         );
@@ -7061,16 +7777,24 @@ export function App() {
       // that never reached the server must re-attach like any other. Caught
       // here, so nothing escapes to paint the IDE panel's error overlay.
       userStoppedSidRef.current.delete(sid);
+      const notice = {
+        id: errorId,
+        type: "system_notice" as const,
+        level: "error" as const,
+        message: t("app.stopFailed"),
+        createdAtUtc: new Date().toISOString(),
+      };
       applyStreamItemsForSession(sid, (prev) => [
         ...prev.filter((it) => it.id !== errorId),
-        {
-          id: errorId,
-          type: "system_notice",
-          level: "error",
-          message: t("app.stopFailed"),
-          createdAtUtc: new Date().toISOString(),
-        },
+        notice,
       ]);
+      const released = releasedCursorBySidRef.current.get(sid);
+      if (released) {
+        released.items = [
+          ...released.items.filter((it) => it.id !== errorId),
+          notice,
+        ];
+      }
     } finally {
       window.clearTimeout(timer);
       if (stopPendingBySidRef.current.get(sid) === request) {
@@ -7209,6 +7933,17 @@ export function App() {
    * record of an existing session.
    */
   const applySessionSettings = useStableHandler((snap: SessionSettings) => {
+    // A session switched anywhere is the mode new sessions start in from now
+    // on: the start screen's chip follows the newest snapshot, whichever
+    // session it is about. A pick made there is left alone.
+    const startsIn = permissionModeOfInfo({
+      permissionMode: snap.configuredPermissionMode,
+    });
+    if (startsIn && snap.version > startModeVersionRef.current) {
+      startModeVersionRef.current = snap.version;
+      serverPermissionModeRef.current = startsIn;
+      setServerPermissionMode(startsIn);
+    }
     const viewed = viewedSessionIdRef.current.trim();
     const held =
       settingsVersionRef.current.sid === snap.sessionId
@@ -7425,7 +8160,8 @@ export function App() {
         sid,
         "selection",
         { selectedReasoning: lv },
-        () => applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
+        () =>
+          applySelectionRow(sid, { model: llmModel, reasoning: lv, choices }),
         (row) => applySelectionRow(sid, { ...row, choices: row.choices ?? [] }),
       );
     },
@@ -7526,9 +8262,12 @@ export function App() {
 
   const onSchedulerRunJob = useCallback(
     async (jobId: string) => {
+      const actionSeq = ++schedulerActionSeqRef.current;
+      setSchedulerActionError(null);
       const r = await schedulerRunJob(jobId);
+      if (actionSeq !== schedulerActionSeqRef.current) return;
       if (!r.ok) {
-        setSchedulerListError(r.message);
+        setSchedulerActionError(r.message);
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -7538,9 +8277,10 @@ export function App() {
 
   const onSchedulerCancelJob = useCallback(
     async (jobId: string) => {
+      setSchedulerActionError(null);
       const r = await schedulerCancelJob(jobId);
       if (!r.ok) {
-        setSchedulerListError(r.message);
+        setSchedulerActionError(r.message);
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -7565,19 +8305,6 @@ export function App() {
     setSchedulerJobHash(schedulerRunsJobId);
     setSchedulerRunsFocus(null);
   }, [schedulerRunsJobId]);
-
-  const stopSchedulerRun = useCallback(
-    async (taskId: string) => {
-      const sid = schedulerRunsSessionId;
-      if (!sid) {
-        return;
-      }
-      await stopBackgroundTask(sid, taskId);
-      await refreshSchedulerRuns({ silent: true });
-      void refreshSchedulerJobs({ silent: true });
-    },
-    [schedulerRunsSessionId, refreshSchedulerRuns, refreshSchedulerJobs],
-  );
 
   const clearSchedulerRuns = useCallback(async () => {
     if (!schedulerRunsJobId) {
@@ -7625,22 +8352,25 @@ export function App() {
   }, [sessionId]);
 
   /** Opens the review window, or the file drawer when the card names a path. */
-  const openEditsWindow = useCallback((path?: string) => {
-    const sid = sessionId.trim();
-    if (!sid) {
-      return;
-    }
-    setSessionsOpen(false);
-    setSchedulerOpen(false);
-    setSchedulerEditor(null);
-    setSettingsRoute(false);
-    setDocsRoute(null);
-    setSwarmRoute(false);
-    setFilesOpen(false);
-    setEditFile(path ? { sessionId: sid, path } : null);
-    setChangesViewerOpen(true);
-    setSessionChangesHash(sid);
-  }, [sessionId]);
+  const openEditsWindow = useCallback(
+    (path?: string) => {
+      const sid = sessionId.trim();
+      if (!sid) {
+        return;
+      }
+      setSessionsOpen(false);
+      setSchedulerOpen(false);
+      setSchedulerEditor(null);
+      setSettingsRoute(false);
+      setDocsRoute(null);
+      setSwarmRoute(false);
+      setFilesOpen(false);
+      setEditFile(path ? { sessionId: sid, path } : null);
+      setChangesViewerOpen(true);
+      setSessionChangesHash(sid);
+    },
+    [sessionId],
+  );
 
   /** Puts the edits window away; the address goes back to the chat, or to the
    *  tasks when the dock under it shows them on the stacked shell. */
@@ -7751,6 +8481,14 @@ export function App() {
       pickSession(id);
     }
   };
+
+  // A click on one of this environment's notifications opens its chat here.
+  const openSessionInPlaceRef = useRef(openSessionInPlace);
+  openSessionInPlaceRef.current = openSessionInPlace;
+  useEffect(
+    () => onNotificationOpen((sid) => openSessionInPlaceRef.current(sid)),
+    [],
+  );
 
   useEffect(() => {
     const env = getEnv();
@@ -7963,8 +8701,10 @@ export function App() {
   }, []);
 
   /** Opens the reader over whatever is on screen, remembering it for the close. */
+  const docsCommandSeqRef = useRef(0);
   const openDocsAt = useCallback(
     (slug: string | null, anchor: string | null) => {
+      docsCommandSeqRef.current++;
       if (parseAppHash().branch !== "docs") {
         docsReturnHashRef.current = window.location.hash;
       }
@@ -7987,6 +8727,9 @@ export function App() {
     query: string;
     nonce: number;
   } | null>(null);
+  useEffect(() => {
+    docsCommandSeqRef.current++;
+  }, [locale]);
 
   /**
    * `/docs [page or words]` in the composer, as in the console: the command
@@ -8001,8 +8744,19 @@ export function App() {
         openDocsFromNav();
         return;
       }
-      void fetchDocsPage(arg).then((res) => {
-        if (res.ok && docsCommandOpensPage(arg, res.data.title)) {
+      const requestHash = window.location.hash;
+      const seq = ++docsCommandSeqRef.current;
+      void fetchDocsPage(arg, locale).then((res) => {
+        if (
+          seq !== docsCommandSeqRef.current ||
+          window.location.hash !== requestHash
+        ) {
+          return;
+        }
+        if (
+          res.ok &&
+          docsCommandOpensPage(arg, res.data.title, res.data.source_title)
+        ) {
           setDocsSearchSeed(null);
           openDocsAt(res.data.slug, res.data.anchor || null);
           return;
@@ -8011,7 +8765,7 @@ export function App() {
         openDocsFromNav();
       });
     },
-    [openDocsAt, openDocsFromNav],
+    [openDocsAt, openDocsFromNav, locale],
   );
 
   /** Following a link of the reader adds a history entry, so Back returns to
@@ -8144,7 +8898,8 @@ export function App() {
   // shell's backdrop covers the chat under.
   const editsPresentation = useEditsPresentation();
   const useCard = editsPresentation === "card";
-  const reviewPath = useCard && editFile?.sessionId === sessionId ? editFile.path : "";
+  const reviewPath =
+    useCard && editFile?.sessionId === sessionId ? editFile.path : "";
   const chatWindowOpen = (filesOpen || changesViewerOpen) && !!sessionId.trim();
   const shellBackdropOpen =
     chatWindowOpen ||
@@ -8188,7 +8943,7 @@ export function App() {
     const activeConfiguredRemote = onRemote
       ? configuredRemoteFor(activeEnv.baseUrl, configuredRemotes)
       : undefined;
-    // The first three rows filter whichever server is active. Configured
+    // The origin rows filter whichever server is active. Configured
     // remote rows below switch the server the whole app reads instead.
     const narrowTo = (origin: SessionOriginFilter) => () => {
       setSessionsOrigin(origin);
@@ -8216,6 +8971,13 @@ export function App() {
         active: sessionsOrigin === "gateway",
         onPick: narrowTo("gateway"),
       },
+      {
+        kind: "origin",
+        key: "print",
+        label: t("sessions.filter.env.print"),
+        active: sessionsOrigin === "print",
+        onPick: narrowTo("print"),
+      },
     ];
     for (const remote of configuredRemotes) {
       rows.push({
@@ -8232,6 +8994,7 @@ export function App() {
 
   const sessionPanelShared = {
     sessionId: sidebarActiveId,
+    namingSessionIds,
     permissionPendingSessionIds: permissionPendingSids,
     questionPendingSessionIds: questionPendingSids,
     sessions: sessionsForSidebar,
@@ -8388,101 +9151,129 @@ export function App() {
     })();
   });
 
-  const handleQueueMessage = useStableHandler((text: string, mode: QueueMode, files: File[] = []) => {
-    const sid = sessionId.trim();
-    const generation = turnActivity.generation(sid);
-    const queueEpoch = queueOrderRef.current.capture(sid).epoch;
-    const body = text.trim();
-    if (!sid || (!body && files.length === 0)) return;
-    setDraft("");
-    void (async () => {
-      type QueueAnswer = {
-        messages?: QueuedMessage[];
-        version?: number;
-        /** Attachments the server could not carry to a model that reads no images. */
-        images_dropped?: number;
-        error?: { code?: string; message?: string };
-      };
-      let payload: QueueAnswer | null = null;
-      let status = 0;
-      try {
-        const inlineFiles = await Promise.all(files.map((file) => new Promise<{ name: string; data_url: string }>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve({ name: file.name, data_url: reader.result as string });
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(normalizeClipboardImageFile(file));
-        })));
-        const res = await fetch(
-          `/foxxycode/sessions/${encodeURIComponent(sid)}/queue`,
-          {
-            method: "POST",
-            headers: { [HDR]: sid, "Content-Type": "application/json" },
-            body: JSON.stringify({ text: body, mode, inline_files: inlineFiles }),
-          },
-        );
-        status = res.status;
-        payload = (await res.json().catch(() => null)) as QueueAnswer | null;
-      } catch {
-        // Network failure: treated as a refusal below.
-      }
-      if (
-        (status === 201 || status === 200) &&
-        Array.isArray(payload?.messages)
-      ) {
-        applyQueue(sid, payload.messages, payload.version ?? 0, queueEpoch);
-        // An attachment the server could not send to a model that reads no
-        // images is gone from the queued row: say so rather than let the
-        // paperclip disappear with it.
-        const dropped = Number(payload?.images_dropped ?? 0);
-        if (dropped > 0 && viewedSessionIdRef.current.trim() === sid) {
-          applyStreamItemsForSession(sid, (prev) => [
-            ...prev,
+  /**
+   * streamResponses as the latest render has it, for a send that resumes
+   * after an await (the queue's fallback): the one its own render held would
+   * read the loading, the mode, the model and the level of that moment, not
+   * of the moment it sends.
+   */
+  const sendLatest = useStableHandler(
+    (text: string, opts?: Parameters<typeof streamResponses>[1]) =>
+      streamResponses(text, opts),
+  );
+  const handleQueueMessage = useStableHandler(
+    (text: string, mode: QueueMode, files: File[] = []) => {
+      const sid = sessionId.trim();
+      const generation = turnActivity.generation(sid);
+      const queueEpoch = queueOrderRef.current.capture(sid).epoch;
+      const body = text.trim();
+      if (!sid || (!body && files.length === 0)) return;
+      setDraft("");
+      void (async () => {
+        type QueueAnswer = {
+          messages?: QueuedMessage[];
+          version?: number;
+          /** Attachments the server could not carry to a model that reads no images. */
+          images_dropped?: number;
+          error?: { code?: string; message?: string };
+        };
+        let payload: QueueAnswer | null = null;
+        let status = 0;
+        try {
+          const inlineFiles = await Promise.all(
+            files.map(
+              (file) =>
+                new Promise<{ name: string; data_url: string }>(
+                  (resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () =>
+                      resolve({
+                        name: file.name,
+                        data_url: reader.result as string,
+                      });
+                    reader.onerror = () => reject(reader.error);
+                    reader.readAsDataURL(normalizeClipboardImageFile(file));
+                  },
+                ),
+            ),
+          );
+          const res = await fetch(
+            `/foxxycode/sessions/${encodeURIComponent(sid)}/queue`,
             {
-              id: newId("s"),
-              type: "system_notice",
-              level: "info" as const,
-              message: tp("composer.queueImagesDropped", dropped),
-              createdAtUtc: new Date().toISOString(),
+              method: "POST",
+              headers: { [HDR]: sid, "Content-Type": "application/json" },
+              body: JSON.stringify({
+                text: body,
+                mode,
+                inline_files: inlineFiles,
+                lang: locale,
+              }),
             },
-          ]);
+          );
+          status = res.status;
+          payload = (await res.json().catch(() => null)) as QueueAnswer | null;
+        } catch {
+          // Network failure: treated as a refusal below.
         }
-        return;
-      }
-      if (
-        payload?.error?.code === "no_active_turn" &&
-        queueOrderRef.current.capture(sid).epoch === queueEpoch &&
-        turnActivity.generation(sid) === generation &&
-        viewedSessionIdRef.current.trim() === sid
-      ) {
-        // The turn ended between the keystroke and the request. Send it as an
-        // ordinary prompt; if the admission has not been released yet and that
-        // is refused too, the text comes back to the composer rather than
-        // being lost between the two answers.
-        void streamResponses(body, { files, restoreOnRefusal: true });
-        return;
-      }
-      if (viewedSessionIdRef.current.trim() === sid) {
-        setDraft((current) => current || body);
-        setComposerFiles((current) => [...files, ...current]);
-      }
-      const code = payload?.error?.code;
-      applyStreamItemsForSession(sid, (prev) => [
-        ...prev,
-        {
-          id: newId("s"),
-          type: "system_notice",
-          level: "error" as const,
-          message:
-            code === "queue_full"
-              ? t("composer.queueFull")
-              : code === "session_busy"
-                ? t("composer.queueBusyElsewhere")
-                : t("composer.queueFailed"),
-          createdAtUtc: new Date().toISOString(),
-        },
-      ]);
-    })();
-  });
+        if (
+          (status === 201 || status === 200) &&
+          Array.isArray(payload?.messages)
+        ) {
+          applyQueue(sid, payload.messages, payload.version ?? 0, queueEpoch);
+          // An attachment the server could not send to a model that reads no
+          // images is gone from the queued row: say so rather than let the
+          // paperclip disappear with it.
+          const dropped = Number(payload?.images_dropped ?? 0);
+          if (dropped > 0 && viewedSessionIdRef.current.trim() === sid) {
+            applyStreamItemsForSession(sid, (prev) => [
+              ...prev,
+              {
+                id: newId("s"),
+                type: "system_notice",
+                level: "info" as const,
+                message: tp("composer.queueImagesDropped", dropped),
+                createdAtUtc: new Date().toISOString(),
+              },
+            ]);
+          }
+          return;
+        }
+        if (
+          payload?.error?.code === "no_active_turn" &&
+          queueOrderRef.current.capture(sid).epoch === queueEpoch &&
+          turnActivity.generation(sid) === generation &&
+          viewedSessionIdRef.current.trim() === sid
+        ) {
+          // The turn ended between the keystroke and the request. Send it as an
+          // ordinary prompt; if the admission has not been released yet and that
+          // is refused too, the text comes back to the composer rather than
+          // being lost between the two answers.
+          void sendLatest(body, { files, restoreOnRefusal: true });
+          return;
+        }
+        if (viewedSessionIdRef.current.trim() === sid) {
+          setDraft((current) => current || body);
+          setComposerFiles((current) => [...files, ...current]);
+        }
+        const code = payload?.error?.code;
+        applyStreamItemsForSession(sid, (prev) => [
+          ...prev,
+          {
+            id: newId("s"),
+            type: "system_notice",
+            level: "error" as const,
+            message:
+              code === "queue_full"
+                ? t("composer.queueFull")
+                : code === "session_busy"
+                  ? t("composer.queueBusyElsewhere")
+                  : t("composer.queueFailed"),
+            createdAtUtc: new Date().toISOString(),
+          },
+        ]);
+      })();
+    },
+  );
 
   /**
    * Take one queued follow-up back. The list is updated at once so the card
@@ -8550,33 +9341,35 @@ export function App() {
    * its answer. The answer carries the whole queue; a message the agent read a
    * moment ago answers 404 and the next `message_queue` frame settles the list.
    */
-  const handleSetQueuedMode = useStableHandler((id: string, mode: QueueMode) => {
-    const sid = sessionId.trim();
-    const messageID = id.trim();
-    if (!sid || !messageID) return;
-    const queueEpoch = queueOrderRef.current.capture(sid).epoch;
-    void (async () => {
-      try {
-        const res = await fetch(
-          `/foxxycode/sessions/${encodeURIComponent(sid)}/queue/${encodeURIComponent(messageID)}`,
-          {
-            method: "PATCH",
-            headers: { [HDR]: sid, "Content-Type": "application/json" },
-            body: JSON.stringify({ mode }),
-          },
-        );
-        const data = (await res.json().catch(() => null)) as {
-          messages?: QueuedMessage[];
-          version?: number;
-        } | null;
-        if (res.ok && Array.isArray(data?.messages)) {
-          applyQueue(sid, data.messages, data.version ?? 0, queueEpoch);
+  const handleSetQueuedMode = useStableHandler(
+    (id: string, mode: QueueMode) => {
+      const sid = sessionId.trim();
+      const messageID = id.trim();
+      if (!sid || !messageID) return;
+      const queueEpoch = queueOrderRef.current.capture(sid).epoch;
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/foxxycode/sessions/${encodeURIComponent(sid)}/queue/${encodeURIComponent(messageID)}`,
+            {
+              method: "PATCH",
+              headers: { [HDR]: sid, "Content-Type": "application/json" },
+              body: JSON.stringify({ mode }),
+            },
+          );
+          const data = (await res.json().catch(() => null)) as {
+            messages?: QueuedMessage[];
+            version?: number;
+          } | null;
+          if (res.ok && Array.isArray(data?.messages)) {
+            applyQueue(sid, data.messages, data.version ?? 0, queueEpoch);
+          }
+        } catch {
+          // The next message_queue frame corrects the list.
         }
-      } catch {
-        // The next message_queue frame corrects the list.
-      }
-    })();
-  });
+      })();
+    },
+  );
   /**
    * The goal popover's prompts (`/goal resume`, `/goal <objective>`) go the
    * way a typed message goes - a turn of this chat, its optimistic row, the
@@ -8595,7 +9388,7 @@ export function App() {
       return;
     }
     void streamResponses(text, {
-      restoreOnRefusal: text.trim() !== GOAL_RESUME_PROMPT,
+      restoreOnRefusal: text.trim() !== "/goal resume",
     });
   });
   const goalActions = useMemo<GoalActions>(
@@ -8651,6 +9444,7 @@ export function App() {
     >
       <EnvHealthBanner />
       <NavRail
+        localHost={localHost}
         // A relay has no chat to start: its home is the map, and the brand
         // leads there as it leads an agent's page to a new chat.
         onNewChat={() =>
@@ -8742,11 +9536,13 @@ export function App() {
               scheduler={schedulerInfo}
               jobs={filteredSchedulerJobs}
               listError={schedulerListError}
+              actionError={schedulerActionError}
               loading={schedulerListLoading}
               onAddJob={() => {
                 setSchedulerCreateHash();
               }}
               onOpenJob={(jid) => {
+                setSchedulerActionError(null);
                 setSchedulerEditor({ mode: "edit", jobId: jid });
                 setSchedulerJobHash(jid);
               }}
@@ -8778,7 +9574,6 @@ export function App() {
                 loading={schedulerRunsLoading}
                 nowMs={backgroundNowMs}
                 onClose={closeSchedulerRuns}
-                onStopTask={stopSchedulerRun}
                 onClearFinished={() => {
                   void clearSchedulerRuns();
                 }}
@@ -8886,29 +9681,29 @@ export function App() {
           </div>
         ) : null}
         {dockOpen ? (
-            <BackgroundTasksPanel
-              open
-              focus={
-                tasksFocus && tasksFocus.sid === sessionId.trim()
-                  ? tasksFocus
-                  : null
-              }
-              onFocusHonoured={spendTasksFocus}
-              tasks={backgroundTasks}
-              loadOutput={loadBackgroundTaskOutput}
-              listError={backgroundListError}
-              loading={backgroundListLoading}
-              nowMs={backgroundNowMs}
-              onClose={closeTasksDrawer}
-              onStopTask={stopBackgroundTaskById}
-              onClearFinished={() => {
-                void clearFinishedTasks();
-              }}
-              onOpenSession={openSessionInPlace}
-              onRefresh={() => {
-                void refreshBackgroundTasks({ silent: true });
-              }}
-            />
+          <BackgroundTasksPanel
+            open
+            focus={
+              tasksFocus && tasksFocus.sid === sessionId.trim()
+                ? tasksFocus
+                : null
+            }
+            onFocusHonoured={spendTasksFocus}
+            tasks={backgroundTasks}
+            loadOutput={loadBackgroundTaskOutput}
+            listError={backgroundListError}
+            loading={backgroundListLoading}
+            nowMs={backgroundNowMs}
+            onClose={closeTasksDrawer}
+            onStopTask={stopBackgroundTaskById}
+            onClearFinished={() => {
+              void clearFinishedTasks();
+            }}
+            onOpenSession={openSessionInPlace}
+            onRefresh={() => {
+              void refreshBackgroundTasks({ silent: true });
+            }}
+          />
         ) : null}
 
         {/* After the dock, so on the stacked shell, where both are sheets over
@@ -8941,6 +9736,8 @@ export function App() {
         {atSwarmRoot ? null : (
           <ChatScreen
             title={currentTitle}
+            titlePending={namingSessionIds.has(sessionId.trim())}
+            {...(startNotice ? { startNotice } : {})}
             sessionId={sessionId}
             onOpenEdits={openEditsWindow}
             onOpenEditFile={openEditsWindow}
@@ -8970,7 +9767,9 @@ export function App() {
             worktreePref={worktreePref}
             svnFolderPref={svnFolderPref}
             workspaceLocked={items.length > 0}
-            onWorkspacePickFolder={(p: string) => void switchWorkspace({ path: p })}
+            onWorkspacePickFolder={(p: string) =>
+              void switchWorkspace({ path: p })
+            }
             onWorkspacePickBranch={(branch, worktree, remoteRef) =>
               void switchWorkspace({ branch, worktree }, remoteRef)
             }
@@ -9111,7 +9910,10 @@ export function App() {
                       runPlanSlug: slug,
                     });
                   },
-                  onPlanDocumentDiscard: async (itemId: string, slug: string) => {
+                  onPlanDocumentDiscard: async (
+                    itemId: string,
+                    slug: string,
+                  ) => {
                     const sid = sessionId.trim();
                     if (!sid) return;
                     try {
@@ -9147,10 +9949,14 @@ export function App() {
             {...(!subagentTranscript && rewindUndo?.sid === sessionId.trim()
               ? {
                   rewindUndoUserMsgIdx: rewindUndo.userMsgIdx,
-                  rewindUndoBanner: rewindUndoDismissed !== rewindUndo.snapshotId,
-                  rewindUndoBusy: rewindUndoBusy || rewindSending.has(rewindUndo.sid),
-                  onUndoEdit: () => void handleUndoEdit(rewindUndo.sid, rewindUndo.snapshotId),
-                  onDismissRewindUndo: () => setRewindUndoDismissed(rewindUndo.snapshotId),
+                  rewindUndoBanner:
+                    rewindUndoDismissed !== rewindUndo.snapshotId,
+                  rewindUndoBusy:
+                    rewindUndoBusy || rewindSending.has(rewindUndo.sid),
+                  onUndoEdit: () =>
+                    void handleUndoEdit(rewindUndo.sid, rewindUndo.snapshotId),
+                  onDismissRewindUndo: () =>
+                    setRewindUndoDismissed(rewindUndo.snapshotId),
                 }
               : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
@@ -9256,9 +10062,6 @@ export function App() {
             })();
           }}
           onRunPlan={(n) => {
-            setDesktopNotifications((prev) =>
-              prev.filter((x) => x.id !== n.id),
-            );
             const sid = n.sessionId.trim();
             if (
               !sid ||
@@ -9270,6 +10073,10 @@ export function App() {
             void streamResponses(t("chat.runPlanMessage"), {
               modeOverride: "agent",
               runPlanSlug: n.slug,
+              onAccepted: () =>
+                setDesktopNotifications((prev) =>
+                  prev.filter((x) => x.id !== n.id),
+                ),
             });
           }}
         />

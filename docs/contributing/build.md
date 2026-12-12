@@ -10,7 +10,7 @@ This page is the detailed reference for local builds. For a short version, see [
 
 Optional:
 
-- **`golangci-lint` v2.x** (built with Go **1.26** or newer) - for **`make lint`**, which runs an untagged pass plus one per optional build tag (**`cli`**, **`browser`**, **`gateway`**, **`swarm`**, **`http,scheduler,memory,gateway,swarm`**); **`make lint-ui`** adds the embedded-SPA pass and **`make lint-windows`** the Windows one. CI installs the pinned version with **`go install`** and calls the same targets, so local and CI coverage cannot drift.
+- **`golangci-lint` v2.x** (built with Go **1.26** or newer) - for **`make lint`**, which runs untagged, all non-UI full tags and full-tag passes, then **`ui-typecheck`**; **`make lint-ui`** runs the full embedded-SPA pass and **`make lint-windows`** repeats the three passes for Windows, adding **`desktop`**. CI installs the pinned version with **`go install`** and calls the same targets, so local and CI coverage cannot drift.
 - **Python 3.8+** - only for the interactive build wizard ([`scripts/build.py`](../../scripts/build.py)); stdlib only, no `pip` packages.
 
 ## Interactive build wizard
@@ -62,7 +62,7 @@ python scripts/build.py --target all --preset full
 | IntelliJ | **`editors/intellij/build/distributions/*.zip`** |
 | VS Code | **`editors/vscode/*.vsix`** (one per **`--vscode-target`**) |
 
-**Tag presets:** **`lean`** (no tags), **`full`** (`http ui scheduler memory cli browser gateway` - the
+**Tag presets:** **`lean`** (no tags), **`full`** (`http ui scheduler memory cli browser gateway swarm` - the
 set the release CLI archives ship, matching the **`Makefile`**'s **`FULL_TAGS`**), **`gateway`**
 (like full, but only the Telegram adapter via **`gateway.telegram`**), **`desktop`** (swaps in **`desktop`**). Custom tags: **`--tags http,scheduler`** (comma-separated; **`ui`**
 requires **`http`**).
@@ -75,7 +75,7 @@ Build with **`memory`** to link long-term memory (`external/memory`). Enable beh
 The **HTTP gateway**, **embedded SPA**, **scheduler**, and **memory** are controlled by Go build tags. For a single binary that matches the default **Docker** image and includes every optional feature:
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway"
+make build TAGS="http ui scheduler memory cli browser gateway swarm"
 ```
 
 Output: **`build/foxxycode`**.
@@ -85,7 +85,7 @@ Equivalent **`go build`** (after `ui-build` when you use **`ui`**, or use **`mak
 ```bash
 make ui-build   # only when using -tags=...,ui,... with http; Makefile runs this for you on `make build`
 VERSION="$(make -s print-version)"
-go build -tags=http,ui,scheduler,memory,cli,browser,gateway \
+go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm \
   -ldflags "-X github.com/hijera/foxxycode-agent/internal/version.Version=${VERSION}" \
   -o build/foxxycode \
   ./cmd/foxxycode/
@@ -296,7 +296,16 @@ python scripts/build.py --target cli --preset desktop
 
 **Licensing note:** desktop builds link [`github.com/jchv/go-webview2`](https://github.com/jchv/go-webview2) (license **`Other/NOASSERTION`** in **`go.mod`**). Review before redistribution.
 
-**Manual smoke:** delete **`%USERPROFILE%\.foxxycode\config.yaml`**, run **`build\foxxycode-desktop.exe`**, complete onboarding, restart and confirm the modal stays closed.
+**Manual smoke:** use a fresh temporary home for both launches, leaving the real configuration and sessions untouched:
+
+```powershell
+$smokeHome = Join-Path $env:TEMP ("foxxycode-desktop-smoke-" + [guid]::NewGuid().ToString("N"))
+$env:FOXXYCODE_HOME = $smokeHome
+& build\foxxycode-desktop.exe
+# Complete onboarding, close the app, then run it once more in this same shell.
+& build\foxxycode-desktop.exe
+# The onboarding modal stays closed. Remove only $smokeHome afterwards.
+```
 
 ## Distribution packages
 
@@ -1006,13 +1015,16 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`**, **`foxxycode_X.Y.Z_linux_arm64.deb`** and the corresponding **`.rpm`** files | Linux packages for x86_64 and arm64 |
 | **`foxxycode_X.Y.Z_android_arm64.tar.gz`**, **`foxxycode_X.Y.Z_android_amd64.tar.gz`** | Android arm64 and x86_64, under Termux (see [above](#android-termux)) |
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
-| **`SHA256SUMS`** | Checksums for the archives above |
+| **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
 
-Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**. Manual run after a tag exists:
+Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 
 ```bash
 gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z

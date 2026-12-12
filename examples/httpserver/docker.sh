@@ -29,10 +29,16 @@ cleanup() {
 trap cleanup EXIT
 
 FOXXYCODE_CWD="${FOXXYCODE_CWD:-$TMP_DIR/workspace}"
+FOXXYCODE_HOME_GIVEN="${FOXXYCODE_HOME:+1}"
 FOXXYCODE_HOME="${FOXXYCODE_HOME:-$TMP_DIR/foxxycode_home}"
 FOXXYCODE_CONFIG="${FOXXYCODE_CONFIG:-$TMP_DIR/config.yaml}"
 
 mkdir -p "$FOXXYCODE_CWD" "$FOXXYCODE_HOME"
+# The permission mode is not configuration: new sessions start in the one in <home>/permission-mode.json.
+# Only the temporary home made here is seeded; a home passed in keeps its own choice.
+if [[ -z "$FOXXYCODE_HOME_GIVEN" ]]; then
+  printf '{"permissionMode": "bypass"}\n' >"$FOXXYCODE_HOME/permission-mode.json"
+fi
 
 python3 - "$ROOT/examples/config.demo.yaml" "$FOXXYCODE_CONFIG" "$PORT" <<'PY'
 from __future__ import annotations

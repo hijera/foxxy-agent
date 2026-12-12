@@ -1,5 +1,5 @@
 # On merged PR into main: bump patch SemVer tag on merge commit (if untagged), then build Docker image and release binaries.
-# Direct pushes to main (for example GitHub web IDE) do not trigger this workflow.
+# A push to main starts the workflow; only the recorded merge commit of a PR starts a release.
 # Manual SemVer tag pushes still build via docker-build-push.yaml and release-binaries.yaml (push: tags).
 # Child workflows are invoked via workflow_call (GITHUB_TOKEN tag pushes do not fire push: tags workflows).
 # The release description is written last, by release-notes.yaml, once every job that attaches
@@ -13,14 +13,9 @@
 
 name: Tag release on merge
 
-# Uses pull_request_target (not pull_request) so the tag push gets a read-write
-# GITHUB_TOKEN even for fork-originated PRs; plain pull_request forces a read-only
-# token on forks and the "git push origin <tag>" step fails with 403. Safe here:
-# the workflow file is always taken from the base branch (main), and steps only run
-# git tag/push against the already-merged commit, never untrusted PR head scripts.
+# The workflow runs from main after GitHub has accepted the merge.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches:
       - main
   workflow_dispatch:
@@ -39,9 +34,44 @@ defaults:
     shell: bash
 
 jobs:
+  eligible:
+    name: Identify a merged pull request
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - name: Confirm the push is a PR merge
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Give GitHub time to record the association if the push arrived first.
+          for delay in 1 2 4 0; do
+            merged_shas="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq '.[] | select(.merged_at != null and .base.ref == "main") | .merge_commit_sha')"
+            if grep -Fxq -- "$GITHUB_SHA" <<< "$merged_shas"; then
+              echo "release=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep "$delay"
+          done
+          echo "No merged PR points to this commit. Skipping release."
+          echo "release=false" >> "$GITHUB_OUTPUT"
+
   release:
     name: Prepare release tag
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    needs: eligible
+    if: needs.eligible.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -54,12 +84,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.merge_commit_sha || github.ref }}
-          # actions/checkout refuses fork-PR checkouts under pull_request_target by
-          # default (pwn-request guard). Safe to opt in here (see workflow header):
-          # the job runs only on merged==true and never executes the checked-out
-          # tree, it only runs git tag/push against the already-merged commit.
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.sha }}
 
       - name: Fetch all tags
         run: git fetch --tags origin

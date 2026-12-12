@@ -25,6 +25,15 @@ func TestSlugMatchesGitHubAnchors(t *testing.T) {
 	}
 }
 
+func TestAnchorsInMarkdownAvoidsGeneratedSuffixCollision(t *testing.T) {
+	got := anchorsInMarkdown("## Setup\n\n## Setup\n\n## Setup-1\n")
+	for _, want := range []string{"setup", "setup-1", "setup-1-1"} {
+		if !got[want] {
+			t.Errorf("missing anchor %q in %v", want, got)
+		}
+	}
+}
+
 func TestSpliceReplacesOnlyTheBlock(t *testing.T) {
 	doc := "intro\n<!-- docsgen:nav:start -->\nold\n<!-- docsgen:nav:end -->\noutro\n"
 	got, err := Splice(doc, MarkerNav, "new body")
@@ -81,7 +90,7 @@ func TestCodeFencesAndAssetSizesWithCRLF(t *testing.T) {
 			if problems := CheckLinks(root, []string{"docs/page.md"}); len(problems) != 0 {
 				t.Fatalf("fenced example treated as a link: %v", problems)
 			}
-			if headingAnchors(filepath.Join(root, "docs/page.md"))["fake"] {
+			if anchorsInMarkdown(body)["fake"] {
 				t.Fatal("fenced heading became a page anchor")
 			}
 			svg := "<svg>\n</svg>\n"
@@ -369,6 +378,9 @@ func TestRenderHubAndLLMSIndex(t *testing.T) {
 		t.Fatalf("hub:\n%s", hub)
 	}
 	idx := RenderLLMSIndex(nav, "# FoxxyCode documentation\n\nOne binary.\n\n<!-- docsgen:nav:start -->\n", "https://raw.example/main/")
+	if !strings.Contains(idx, "- [Russian documentation](https://hijera.github.io/foxxy-agent/ru/llms.txt)") {
+		t.Fatalf("llms index does not name the Russian one:\n%s", idx)
+	}
 	if !strings.Contains(idx, "> One binary.") || !strings.Contains(idx, "(https://raw.example/main/docs/getting-started/install.md): How.") || !strings.Contains(idx, "(https://raw.example/main/CONTRIBUTING.md): Why.") {
 		t.Fatalf("llms index:\n%s", idx)
 	}
@@ -402,5 +414,39 @@ func TestLLMSFilesAreRenderedButNotKeptInTheRepository(t *testing.T) {
 		if p.File == LLMSFile || p.File == LLMSFullFile {
 			t.Fatalf("a published-only file was reported as stale: %v", p)
 		}
+	}
+}
+
+func TestAnchorsInMarkdownKeepHTMLSeparateFromHeadingNumbering(t *testing.T) {
+	got := anchorsInMarkdown("<a id=\"setup\"></a>\n\n## Setup\n\n## Setup\n")
+	if !got["setup"] || !got["setup-1"] || got["setup-2"] {
+		t.Fatalf("anchors = %v, want setup and setup-1 only", got)
+	}
+}
+
+func TestCheckLinksChecksAngleDestinationWithoutSpaces(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) { return "[page](<missing.md>)", nil }
+	if problems := checkLinks([]string{page}, read, func(string) bool { return false }); len(problems) != 1 {
+		t.Fatalf("problems = %v, want a broken angle-bracket destination", problems)
+	}
+}
+
+func TestCheckLinksChecksAngleReferenceDefinition(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) { return "[guide][g]\n\n[g]: <missing.md>\n", nil }
+	problems := checkLinks([]string{page}, read, func(string) bool { return false })
+	if len(problems) != 1 || !strings.Contains(problems[0].Message, "missing.md") {
+		t.Fatalf("angle reference destination escaped checking: %v", problems)
+	}
+}
+
+func TestCheckLinksHonorsLongerFence(t *testing.T) {
+	page := "docs/page.md"
+	read := func(string) (string, error) {
+		return "# Real\n\n````md\n```\n## Fake\n[bad](missing.md)\n```\n````\n\n[real](#real)\n", nil
+	}
+	if problems := checkLinks([]string{page}, read, func(string) bool { return false }); len(problems) != 0 {
+		t.Fatalf("a short fence marker exposed an example: %v", problems)
 	}
 }

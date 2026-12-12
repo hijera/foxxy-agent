@@ -18,6 +18,7 @@ import {
 import { setSendMode, DEFAULT_SEND_MODE } from "../i18n/sendModeConfig";
 import { emitFileMentions } from "../skills/fileMentionBus";
 import { installFoxxyCodeUiApi } from "../theme/foxxycodeUiApi";
+import { setLocale } from "../i18n/i18n";
 import {
   recordWorkspaceAtRecent,
   WORKSPACE_AT_RECENTS_NO_SESSION_KEY,
@@ -2392,6 +2393,29 @@ test("the @ picker asks the server's search and names each candidate's kind", as
   vi.unstubAllGlobals();
 });
 
+test("asks the @ picker in the language of the interface", async () => {
+  stubShell(true);
+  const urls = stubMentionsFetch({
+    app: {
+      items: [{ kind: "file", insert: "@app.go", label: "app.go" }],
+    },
+  });
+  setLocale("ru");
+  try {
+    render(<MentionHarness onChange={() => {}} />);
+    // The only textbox; under ru its accessible name is not "Message".
+    typeDraft(screen.getByRole("textbox"), "@app");
+    await waitFor(() => {
+      expect(screen.getByTestId("mention-row-file-app_go")).toBeTruthy();
+    });
+    const first = urls.find((u) => u.startsWith("/foxxycode/mentions?"));
+    expect(first).toContain("lang=ru");
+  } finally {
+    setLocale("en");
+    vi.unstubAllGlobals();
+  }
+});
+
 test("arrow keys pick the row that enter inserts, with a space after it", async () => {
   stubShell(true);
   stubMentionsFetch({
@@ -2524,6 +2548,7 @@ test("the composer chips only the mentions the server says a send would attach",
   });
   expect(JSON.parse(checks[checks.length - 1] ?? "{}")).toEqual({
     text: "npm install @google/genai and read @README.md please",
+    lang: "en",
   });
   vi.unstubAllGlobals();
 });

@@ -26,8 +26,9 @@ skills:
     # skill in that session's catalog (hijera/foxxy-agent#146).
     - "${CWD}/.foxxycode/skills"
 
-tools:
-  permission_mode: bypass
+# The permission mode is not configured in config.yaml: new sessions start in
+# the one kept in <home>/permission-mode.json. The harnesses that render this
+# file into a temporary home write bypass there.
 
 memory:
   enable: true

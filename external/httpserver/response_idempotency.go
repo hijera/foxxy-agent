@@ -38,9 +38,52 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+	origin, ok := session.ParseRequestedOrigin(r.Header.Get(session.OriginHeader))
+	if !ok {
+		http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, errInvalidOriginHeader.Error()), http.StatusBadRequest)
+		return
+	}
 	sid := strings.TrimSpace(r.Header.Get("X-FoxxyCode-Session-ID"))
-	fingerprint := session.ObservationHash(r.URL.Path, sid, string(body))
-	receipt, claimed, err := fs.ClaimResponseRequest(key, fingerprint, sid)
+	legacyFingerprint := session.ObservationHash(r.URL.Path, sid, string(body))
+	fingerprint := legacyFingerprint
+	if origin != "" {
+		fingerprint = session.ObservationHash(r.URL.Path, sid, string(body), origin)
+	}
+	claimKey := key
+	if origin != "" {
+		claimKey += "\x00" + origin
+	}
+	var receipt *session.ResponseReceipt
+	claimed := false
+	if origin == session.PrintOrigin {
+		receipt, err = fs.LookupResponseRequest(claimKey, fingerprint)
+		if err == nil && receipt == nil {
+			var legacy *session.ResponseReceipt
+			legacy, err = fs.LookupResponseRequest(key, "")
+			if err == nil && legacy != nil {
+				meta, metaErr := fs.ReadMeta(legacy.SessionID)
+				switch {
+				case metaErr == nil && session.IsPrintOrigin(meta.Origin):
+					if legacy.Fingerprint != "" && legacy.Fingerprint != legacyFingerprint {
+						err = session.ErrResponseRequestConflict
+					} else {
+						receipt = legacy
+					}
+				case metaErr == nil:
+				default:
+					err = session.ErrResponseRequestConflict
+				}
+			}
+		}
+		if err != nil && !errors.Is(err, session.ErrResponseRequestConflict) {
+			s.log.Error("print response request lookup", "error", err)
+			http.Error(w, `{"error":{"message":"request receipt unavailable; retry the same key"}}`, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if receipt == nil && err == nil {
+		receipt, claimed, err = fs.ClaimResponseRequest(claimKey, fingerprint, sid)
+	}
 	if err != nil {
 		if errors.Is(err, session.ErrResponseRequestConflict) {
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusConflict)
@@ -67,7 +110,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status := "interrupted"
-		if _, ok := s.responseRequests.Load(key); ok {
+		if _, ok := s.responseRequests.Load(claimKey); ok {
 			status = "in_progress"
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -75,8 +118,8 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"id": receipt.SessionID, "object": "response", "status": status})
 		return
 	}
-	s.responseRequests.Store(key, true)
-	defer s.responseRequests.Delete(key)
+	s.responseRequests.Store(claimKey, true)
+	defer s.responseRequests.Delete(claimKey)
 	file, err := receipt.CreateBody()
 	if err != nil {
 		http.Error(w, `{"error":{"message":"cannot persist response"}}`, http.StatusServiceUnavailable)

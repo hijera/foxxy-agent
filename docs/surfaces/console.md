@@ -55,6 +55,12 @@ session: sess_1a2b3c4d
 continue: foxxycode cli --session-id sess_1a2b3c4d  (or: foxxycode -c)
 ```
 
+A session is written to disk with its first prompt. A console started and
+closed without one - or left with `/new` before anything was sent - leaves no
+folder in the sessions root and no row in History, and prints no hint: there
+is nothing to continue. The settings changed before that first prompt (the
+model, the mode, the permission mode) are kept in memory and written with it.
+
 
 ## Live file drafts
 
@@ -146,8 +152,8 @@ Top to bottom:
   step that runs something other than the model, a counter of its own (`2m 05s ·
   1.2k tokens · Running a command · 45s`, `Running a subagent · 40s` while a
   `spawn_agent` call is in flight); thinking, responding and waiting are covered
-  by the turn clock. The line carries the phase and **nothing the step acts on**
-  - no command, no path, no url: what a call acts on is named once, by the tool
+  by the turn clock. The line carries the phase and **nothing the step acts on** -
+  no command, no path, no url: what a call acts on is named once, by the tool
   box above the line, so every phrase is complete on its own (`Running a
   command`, never `Running` waiting for a command to follow it). A plain wait
   escalates with time:
@@ -277,8 +283,8 @@ does not rewrite the memory, and `foxxycode -p` always follows the configuration
 
 *After `/permissions bypass` and `/model stub/foxxycode-mini --once /reasoning high --count=3`: `bypass` in the footer, the turn overrides under the model, nothing in the transcript.*
 
-Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl]
-[path]` writes the transcript into the workspace (`docs/features/session-export.md`);
+Enter on a slash suggestion applies and submits in one stroke. `/export [md|html|json|jsonl|pdf|docx]
+[path] [--no-tools] [--no-thinking]` writes the transcript into the workspace (`docs/features/session-export.md`);
 under `--remote` the file lands on the server.
 
 The `/usage` heading identifies the provider brand and, for a named profile, its row (for example `Codex · codex-work`).
@@ -375,7 +381,12 @@ typing searches the sections, **enter** opens one at its section, **tab** moves
 between sections, **n** and **p** turn the pages, **escape** goes back.
 `/docs [words or page]` opens the same screen where the terminal keeps F1 for
 itself (GNOME Terminal does), on a search or straight on a page:
-`/docs features/mentions#completion`.
+`/docs features/mentions#completion`. The terminal's language - `FOXXYCODE_LANG`
+or the locale (`LC_ALL`, `LC_MESSAGES`, `LANG`) - selects the F1 help and
+`foxxycode docs`. The console's turns carry it as their documentation language
+when it is one the documentation is written in, and the same language is what
+the turn attaches and the agent reads; a turn whose terminal names another
+language falls back to the language of the prompt.
 
 ![The console help on F1: the sections a search found](../assets/cli-tui/19-docs-search.png)
 
@@ -472,9 +483,12 @@ offers the same tools; under `--remote` the server owns the reload.
 | up / down | history at the first/last line; cursor movement otherwise |
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/mode/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/mode/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 The question modal spends every row on its option label and prints the
 description of the highlighted option under the list, word-wrapped over the
@@ -529,9 +543,12 @@ The block belongs to the running console only. Reopening the session with
 `!!` command is written to disk.
 
 Modals replace the editor while open: permission requests (the option list
-comes from the agent's `permission.Options`), the question tool (single or
-multi-select via space, custom free-text answers), model/reasoning/permission/theme/session
-selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator).
+comes from the agent's `permission.Options`), the question tool (Enter confirms
+the highlighted option in a single-choice prompt; Space toggles each option in
+a multiple-choice prompt; custom free-text answers), model/reasoning/permission/theme/session
+selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
+the window: it goes back in documentation, closes an opened task before `/tasks`,
+and rejects the call in a permission prompt.
 
 A background subagent keeps working after the turn that spawned it has ended,
 and when it needs a permission it asks through the same modal, titled
@@ -565,15 +582,20 @@ Both exit 1 when something is wrong. See
 `--config --home --cwd --sessions-dir` mirror the other subcommands.
 `--session-id <id>` reopens (or creates) that session and replays its
 transcript. `-c/--continue` reopens the most recent session recorded for this
-folder (errors when none exists; mutually exclusive with `--session-id` and
+folder, leaving out the runs of one-shot print mode, which only `-c -p`
+continues (errors when none exists; mutually exclusive with `--session-id` and
 `--resume`). `--resume` opens the session picker first and creates nothing
-until you choose (mutually exclusive with `--session-id`; `--model`,
+until you choose, print runs left out of it too (mutually exclusive with
+`--session-id`; `--model`,
 `--mode`, and `--permission-mode` apply to whichever session the picker
-selects). `--model`, `--mode agent|plan`, and
+selects). `--model`, `--mode agent|plan|docs|ask|debug`, and
 `--permission-mode ask|accept_edits|bypass` apply through the validated
 manager config-option API before the UI starts, in every launch mode
-(interactive, `--continue`, `--resume`, and `--prompt`); the permission mode
-is never written to the session, so it lasts as long as the process. `--theme
+(interactive, `--continue`, `--resume`, and `--prompt`), and they are written
+to the session like a switch made in it, the permission mode included, so the
+session keeps them when it is opened again, after a restart too; the permission
+mode stays with that session and does not become the mode new sessions start
+in, since a run from the command line is a task of its own. `--theme
 dark|light|auto` (auto falls back COLORFGBG → dark). `--plain` disables
 terminal queries, modifyOtherKeys, titles, and OSC 8 for deterministic
 automation. Logging is forced away from the terminal into
@@ -584,13 +606,35 @@ automation. Logging is forced away from the terminal into
 `foxxycode -p "..."` (or `foxxycode cli --prompt "..."`) runs a single agent turn
 without a terminal: assistant text streams to stdout, diagnostics go to
 stderr, and the process exits non-zero on errors or a cancelled turn. No tty
-is required, so it fits scripts and cron. The turn persists as a normal
-session, and `-c -p "..."` continues it — tokens, files, and tool state
-carry over exactly like the interactive console. Permission requests resolve
-non-interactively: `bypass` allows, anything else rejects the call with a
-note on stderr. The question tool returns empty answers. `--model`, `--mode`,
-`--permission-mode`, `--session-id`, and `--continue` all combine with
-`--prompt`; `--resume` does not (it needs the interactive picker).
+is required, so it fits scripts and cron. The turn persists as a session
+marked as a print run (`origin: print` in `session.json`), and `-c -p "..."`
+continues it - tokens, files, and tool state carry over exactly like the
+interactive console. The lists a person picks a conversation from leave print
+runs out: the web UI's History until its **CLI runs** filter is chosen,
+`/resume`, the interactive `foxxycode -c` and an editor's `session/list`
+([Sessions](../features/sessions.md#tags-and-the-archive)). `foxxycode sessions
+list` still lists them, so a run that timed out is found by its folder and
+continued with `--session-id <id> -p "..."`. A session the run reopens (`-c`,
+an existing `--session-id`) keeps the origin it had. When no marked print run exists,
+the legacy fallback considers only unmarked sessions and excludes sessions marked
+as gateway conversations. It cannot identify an older gateway or adopted session
+that has no origin mark; use `--session-id <id>` for an exact run. Exactly one
+unmarked candidate may be continued, while several are ambiguous and require
+`--session-id <id>` rather than risking an interactive conversation. Permission requests
+resolve non-interactively: `bypass` allows, anything else rejects the call
+with a note on stderr. The question tool returns empty answers. `--model`,
+`--mode`, `--permission-mode`, `--session-id`, and `--continue` all combine
+with `--prompt`; `--resume` does not (it needs the interactive picker).
+
+`--ephemeral` deletes the run's session when the run ends, however it ends:
+a failed setting, a failed turn and a cancelled one included. The session
+exists while the run does, so subagents, background commands and tool
+records work as in any run, and the deletion stops whatever the run left
+running. A crash can leave the session behind, hidden like every print run.
+A deletion that fails is a warning on stderr and leaves the exit status to
+the turn. Under `--remote` the server deletes it. The flag is refused without
+a one-shot prompt, and with `-c` or `--session-id`, whose sessions are not
+the run's own to remove.
 
 ### Prompt from a file or stdin
 

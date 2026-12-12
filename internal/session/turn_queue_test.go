@@ -23,6 +23,25 @@ func TestEnqueueRefusesWithoutATurn(t *testing.T) {
 	}
 }
 
+func TestEnqueueNormalizesDocumentationLanguage(t *testing.T) {
+	st := &State{ID: "sess_queue_lang"}
+	st.OpenMessageQueue()
+	msg, err := st.enqueueMessage("next", QueueModeAfterTurn, nil, "ru-RU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Lang != "ru" {
+		t.Fatalf("lang = %q, want ru", msg.Lang)
+	}
+	msg, err = st.enqueueMessage("next", QueueModeAfterTurn, nil, "de_DE.UTF-8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Lang != "" {
+		t.Fatalf("unsupported lang = %q, want empty for prompt inference", msg.Lang)
+	}
+}
+
 func TestEnqueueTrimsAndRefusesEmpty(t *testing.T) {
 	st := &State{ID: "sess_queue_empty"}
 	st.OpenMessageQueue()
@@ -597,5 +616,28 @@ func TestQueueVersionDoesNotRestartWithTheState(t *testing.T) {
 	rebuilt.OpenMessageQueue()
 	if _, v := rebuilt.QueueSnapshot(); v <= highWater {
 		t.Fatalf("the rebuilt session published version %d, at or below the %d a client already applied", v, highWater)
+	}
+}
+
+func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
+	failed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: timeout", InlineFailed: true}}
+	succeeded := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "page body"}}
+	claimed := map[string]int{}
+	out := claimQueuedAttachment(nil, claimed, "url|https://example.com", failed)
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", succeeded)
+	if len(out) != 1 || out[0].Resource.Text != "page body" {
+		t.Fatalf("attachments = %+v, want only the successful fetch", out)
+	}
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
+	if len(out) != 1 || out[0].Resource.Text != "page body" {
+		t.Fatalf("a later failure replaced the successful fetch: %+v", out)
+	}
+
+	prefixed := acp.ContentBlock{Resource: &acp.Resource{URI: "https://example.com", Text: "Not inlined: this is the file's first line"}}
+	claimed = map[string]int{}
+	out = claimQueuedAttachment(nil, claimed, "url|https://example.com", prefixed)
+	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
+	if len(out) != 1 || out[0].Resource.Text != prefixed.Resource.Text {
+		t.Fatalf("successful text with the old marker prefix was replaced: %+v", out)
 	}
 }

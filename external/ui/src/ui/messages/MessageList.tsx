@@ -18,7 +18,11 @@ import {
   snapshotMcpConnecting,
   subscribeMcpConnecting,
 } from "../chat/mcpConnectingState";
-import { deriveLiveStatus, truncateStatusTarget } from "../chat/liveStatus";
+import {
+  deriveLiveStatus,
+  truncateStatusTarget,
+  withPreparingPhase,
+} from "../chat/liveStatus";
 import {
   getStatusLineEnabled,
   onStatusLineChange,
@@ -42,6 +46,7 @@ import type { TurnProgress } from "../chat/turnProgress";
 import { TypingDotsMessage } from "./TypingDotsMessage";
 import { UserMessage } from "./UserMessage";
 import { opensTurn } from "../chat/backgroundWake";
+import { markdownFencePrefixes } from "../markdown/fenceContinuation";
 import {
   artifactMarkerIds,
   artifactMarkersForAssistant,
@@ -134,6 +139,10 @@ export function MessageList(props: {
     () => permissionPendingToolCallIds(props.items),
     [props.items],
   );
+  const fencePrefixes = useMemo(
+    () => markdownFencePrefixes(props.items),
+    [props.items],
+  );
   const toolCallsById = useMemo(() => {
     const byId = new Map<
       string,
@@ -182,12 +191,15 @@ export function MessageList(props: {
   const liveStatus = useMemo(
     () =>
       props.generating === true && statusLineOn
-        ? deriveLiveStatus(props.items, {
-            pathRoots: props.pathRoots || [],
-            reconnecting,
-            mcpConnecting,
-            llmRetrying,
-          })
+        ? withPreparingPhase(
+            deriveLiveStatus(props.items, {
+              pathRoots: props.pathRoots || [],
+              reconnecting,
+              mcpConnecting,
+              llmRetrying,
+            }),
+            props.turnProgress,
+          )
         : null,
     [
       props.generating,
@@ -197,6 +209,7 @@ export function MessageList(props: {
       reconnecting,
       mcpConnecting,
       llmRetrying,
+      props.turnProgress,
     ],
   );
 
@@ -315,6 +328,9 @@ export function MessageList(props: {
               rowId={it.id}
               status={it.status}
               content={it.content}
+              {...(fencePrefixes.has(it.id)
+                ? { markdownPrefix: fencePrefixes.get(it.id)! }
+                : {})}
               {...(typeof it.durationMs === "number"
                 ? { durationMs: it.durationMs }
                 : {})}
@@ -359,6 +375,9 @@ export function MessageList(props: {
               key={it.id}
               rowId={it.id}
               content={it.content}
+              {...(fencePrefixes.has(it.id)
+                ? { markdownPrefix: fencePrefixes.get(it.id)! }
+                : {})}
               {...(rowArtifacts ? { artifacts: rowArtifacts } : {})}
               {...(props.onMentionArtifact
                 ? { onMentionArtifact: props.onMentionArtifact }

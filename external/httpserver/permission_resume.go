@@ -63,12 +63,11 @@ func (s *Server) persistedSessionState(ctx context.Context, sessionID string) *s
 	if fs == nil || !fs.HasPersistedSnapshot(sessionID) {
 		return nil
 	}
-	if _, err := s.mgr.HandleSessionLoad(ctx, acp.SessionLoadParams{
-		SessionID: sessionID,
-	}); err != nil {
+	st, err := s.mgr.LoadPersistedSession(ctx, sessionID, s.sessionDefaultCWD())
+	if err != nil {
 		return nil
 	}
-	return s.mgr.SessionByID(sessionID)
+	return st
 }
 
 // waitPermissionResumeDrained blocks until in-flight persisted permission resume goroutines finish.

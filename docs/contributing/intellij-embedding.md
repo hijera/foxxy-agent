@@ -147,8 +147,10 @@ updates `data-theme`, `color-scheme`, the cookie, and every subscribed React
 component re-renders.
 
 `setLocale` updates `<html lang>`, the `foxxycode_ui_lang` cookie, and re-renders
-every component that uses the i18n provider (same path as changing language in
-Settings | Tools | FoxxyCode in the plugin).
+every component that uses the i18n provider (the same live-update path as changing
+language in the SPA **Settings → Appearance**). The Appearance picker additionally saves
+`ui.locale` to backend configuration; a later startup can reapply a configured locale
+after a cookie-only `setLocale` change.
 
 ## UI language (`?lang=` and `setLocale`)
 
@@ -228,7 +230,7 @@ project.messageBus.connect(disposable).subscribe(
     },
 )
 
-// SPA → plugin: adopt locale changes made in the SPA Settings → General picker.
+// SPA → plugin: adopt locale changes made in the SPA Settings → Appearance picker.
 val localeQuery = JBCefJSQuery.create(browser as JBCefBrowserBase)
 localeQuery.addHandler { locale -> adoptLocale(locale); null }
 // After each page load, subscribe once:

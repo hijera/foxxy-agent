@@ -35,10 +35,11 @@ const (
 // (rules_activation.go). A volatile template under prompts.dir prints the clock
 // and the checklist into the system message itself and is re-rendered per
 // step; its trailing block still carries the other applicable sections,
-// including one-time FirstPrompt enrichment.
+// including the Git workspace, memory report, running background tasks and
+// one-time FirstPrompt enrichment.
 func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
 	if frozen != nil && frozen.Volatile {
-		// No template prints these two, so a volatile one gets them here too.
+		// The volatile template already prints these two in the system message.
 		var sections []string
 		for _, section := range []string{a.gitWorkspaceSection(), a.memoryTurnContextSection(), a.backgroundTasksSection()} {
 			if section != "" {

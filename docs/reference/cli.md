@@ -17,7 +17,9 @@ Usage:
   foxxycode -c | --continue (console: continue the latest session here)
   foxxycode -p | --prompt "..." (console: one-shot prompt, print the answer;
         -p - reads the prompt from stdin, and so does a bare -p when stdin is not a terminal;
-        data piped under a typed prompt is attached to it, --no-stdin leaves it out)
+        data piped under a typed prompt is attached to it, --no-stdin leaves it out;
+        the run is stored as a print run the pickers leave out, -c -p continues it,
+        --ephemeral deletes it when the run ends)
   foxxycode -i | --prompt-file FILE (console: one-shot prompt read from FILE, - for stdin)
   foxxycode -h | --help
   foxxycode -v | --version
@@ -35,8 +37,22 @@ Usage:
   foxxycode http [flags] (alias of serve with HTTP enabled by default)
   foxxycode desktop [flags] (Windows desktop app with embedded UI)
   foxxycode gateway [flags] (messenger gateway: Telegram etc.)
-  foxxycode sessions list [flags]
-  foxxycode sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  foxxycode serve [flags] (run every subsystem enabled in config.yaml:
+        the OpenAI-compatible HTTP API and web UI, the messenger gateway,
+        the swarm relay, the cron scheduler)
+  foxxycode serve -d | --daemon (the same, in the background under a dispatcher
+        that starts it again if it dies)
+  foxxycode serve install (Linux: run foxxycode serve as a systemd user service in
+        ~/FoxxyCode - installs the unit when the package did not, enables and
+        starts it)
+  foxxycode serve uninstall (stop and disable that service and remove the unit
+        that install wrote; ~/.foxxycode and ~/FoxxyCode are kept)
+  foxxycode serve status | stop | restart [--home DIR]
+  foxxycode serve set-password [--user NAME] [--config PATH] [--home DIR] (write the web
+        UI sign-in account into config.yaml; the password is read from the
+        terminal, or from stdin when it is a pipe)
+  foxxycode sessions list [--cwd DIR] [--origin local|gateway|print] [--sessions-dir DIR]
+  foxxycode sessions export <id> [--format md|html|json|jsonl|pdf|docx] [--out PATH] [--no-tools] [--no-thinking]
   foxxycode skills list
   foxxycode skills enable <name>
   foxxycode skills disable <name>
@@ -67,9 +83,10 @@ Usage:
   foxxycode mcp list [--cwd DIR]
   foxxycode mcp trust <name> [--cwd DIR] (approve a project-local MCP server)
   foxxycode mcp untrust <name> [--cwd DIR]
-  foxxycode docs [list] | search <words> [--limit N] | show <page>[#section] (the
+  foxxycode docs [list] [--lang en|ru] | search <words> [--limit N] [--lang en|ru] | show <page>[#section] [--lang en|ru] (the
         documentation built into this binary; F1 in the console, Docs in the
-        web UI)
+        web UI; without --lang it speaks the terminal's language: FOXXYCODE_LANG,
+        then LC_ALL, LC_MESSAGES, LANG)
   foxxycode update [flags]
 ```
 
@@ -81,11 +98,13 @@ Usage of cli (interactive console, also the default for bare foxxycode on a term
   -config string
         path to config.yaml (FOXXYCODE_CONFIG, else <home>/config.yaml)
   -continue
-        continue the most recent session in this folder
+        continue the most recent session in this folder (with a one-shot prompt, continue the latest print run; legacy fallback requires exactly one unmarked session, else use --session-id)
   -cwd string
         session working directory (FOXXYCODE_CWD, default process cwd)
   -dry-run
         check config.yaml and probe what it points at - paths, model servers and their credentials, listen addresses, MCP commands, the Telegram and Pachca tokens - then exit without starting anything; prints only problems and a status line (add --test-config for the full report); exit status 1 when a probe fails
+  -ephemeral
+        one-shot runs only: delete the run's session when the run ends, however it ends (it is stored while it runs; a crash can leave it behind, hidden like every one-shot run)
   -home string
         agent state directory (FOXXYCODE_HOME, default ~/.foxxycode)
   -i file
@@ -336,6 +355,8 @@ Usage of serve status:
 Usage of sessions list:
   -cwd string
         only list sessions saved with this cwd (absolute)
+  -origin string
+        only list the sessions of one surface: local, gateway or print (one-shot runs); empty lists every one, print runs included
   -sessions-dir string
         sessions root (empty uses config sessions.dir or ~/.foxxycode/sessions)
 ```
@@ -343,9 +364,9 @@ Usage of sessions list:
 ### foxxycode sessions export
 
 ```text
-usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+usage: foxxycode sessions export <session-id> [--format md|html|json|jsonl|pdf|docx] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-        export format: md, html, json, jsonl (default: from the --out extension, else md)
+        export format: md, html, json, jsonl, pdf, docx (default: from a file --out extension; md when --out is omitted or names a directory)
   -no-thinking
         leave out the model's reasoning
   -no-tools

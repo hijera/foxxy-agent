@@ -415,6 +415,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 		}
 	}
 
+	lang := session.DocumentationLangForText("", text)
 	tctx, cancel := context.WithTimeout(ctx, turnTimeout)
 	defer cancel()
 	// A reply asks about the message it answers: the session receives that
@@ -452,6 +453,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 		SkipUsagePublish:    true,
 		SurfaceSystemPrompt: surfaceSystemPrompt(),
 		Restriction:         restriction,
+		Lang:                lang,
 	})
 	sender.Flush()
 
@@ -509,9 +511,9 @@ func (b *Bot) helpText() string {
 	sb.WriteString("/help - this message\n\n")
 	sb.WriteString("Reply to a message to ask about it.\n")
 	if b.nickname != "" {
-		sb.WriteString("In a group chat mention me (@" + b.nickname + ") or reply to my message; commands there need the mention too.")
+		sb.WriteString("In a group chat mention me (@" + b.nickname + ") or reply to my message; commands there need the mention or a direct reply too.")
 	} else {
-		sb.WriteString("In a group chat mention me or reply to my message; commands there need the mention too.")
+		sb.WriteString("In a group chat mention me or reply to my message; commands there need the mention or a direct reply too.")
 	}
 	return sb.String()
 }

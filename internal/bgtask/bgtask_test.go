@@ -1990,3 +1990,39 @@ func TestServerTaskWithATimeoutEndsAsTimedOut(t *testing.T) {
 		t.Fatalf("status = %q, want timed_out", final.Status)
 	}
 }
+
+func TestSurvivorTerminationFailureStaysOrphaned(t *testing.T) {
+	sessionDir := t.TempDir()
+	p := NewWithRunner(Config{}, &stubRunner{})
+	p.SetSessionDir("s1", sessionDir)
+	pid, startedAt := startDetachedHelper(t)
+	defer func() { _ = platform.TerminateProcessGroupByPID(pid, startedAt, defaultStopGrace) }()
+
+	dir := filepath.Join(sessionDir, backgroundDirName, "bg_left")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := marshalPersistedSnapshot(Snapshot{
+		ID: "bg_left", SessionID: "s1", Kind: KindCommand, Label: "sleep 600",
+		Status: StatusRunning, StartedAt: startedAt, PID: pid, ProcessStartedAt: startedAt,
+	})
+	if err := os.WriteFile(filepath.Join(dir, metaFileName), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	original := terminateProcessGroupByPID
+	terminateProcessGroupByPID = func(int, time.Time, time.Duration) error { return errors.New("termination refused") }
+	defer func() { terminateProcessGroupByPID = original }()
+
+	got, err := p.Stop("s1", "bg_left")
+	if err == nil || got.Status != StatusOrphaned {
+		t.Fatalf("Stop() = %+v, %v; want an orphaned failure", got, err)
+	}
+	reaped := p.ReapSurvivors("s1")
+	if len(reaped) != 1 || reaped[0].Status != StatusOrphaned || reaped[0].Error == "" {
+		t.Fatalf("ReapSurvivors() = %+v, want an orphaned failure", reaped)
+	}
+	if survivors := p.Survivors("s1"); len(survivors) != 1 {
+		t.Fatalf("failed survivor disappeared from later scans: %+v", survivors)
+	}
+}

@@ -469,6 +469,11 @@ func (b *Bot) processMessage(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 	if text == "" && quoted == "" {
 		return
 	}
+	locale := ""
+	if msg.From != nil {
+		locale = msg.From.LanguageCode
+	}
+	lang := session.DocumentationLangForText(locale, text)
 	if !isSettingsCommand(msg) && !isCommand(msg, "goal") {
 		text = replyquote.Prompt(author, quoted, text)
 	}
@@ -556,6 +561,7 @@ func (b *Bot) processMessage(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 		SkipUsagePublish:    true,
 		SurfaceSystemPrompt: surfaceSystemPrompt(rich),
 		Restriction:         restriction,
+		Lang:                lang,
 	})
 	sender.Flush()
 

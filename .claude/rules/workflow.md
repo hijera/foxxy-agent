@@ -79,7 +79,21 @@ When adding or changing behavior (including words like feature, add, implement, 
       commits) fails on drift, on a page missing from the map, on a broken relative link or anchor and
       on an unused asset. **`make docs-fast`** refreshes everything but the CLI reference, which follows
       the `--help` screens of a full-tag binary and is regenerated on Linux or WSL, where CI checks it.
-      `llms.txt` and `llms-full.txt` are **not kept in this repository**: a concatenation of every page conflicted in every branch that touched one. The website build renders them (`go run ./cmd/docsgen -publish -skip-cli`, run by `make site` / `make site-check` and by the **Website** workflow) into the checkout it publishes, where they are served at **`https://hijera.github.io/foxxy-agent/llms.txt`** and **`https://hijera.github.io/foxxy-agent/llms-full.txt`**; `.gitignore` covers the paths, so a local copy never reaches a commit.
+      `llms.txt` and `llms-full.txt` are **not kept in this repository**: a concatenation of every page conflicted in every branch that touched one. The website build renders them (`go run ./cmd/docsgen -publish -skip-cli`, run by `make site` / `make site-check` and by the **Website** workflow) into the checkout it publishes, where they are served at **`https://hijera.github.io/foxxy-agent/llms.txt`** and **`https://hijera.github.io/foxxy-agent/llms-full.txt`**, with the Russian pair under **`/ru/`** (**`https://hijera.github.io/foxxy-agent/ru/llms.txt`**, **`https://hijera.github.io/foxxy-agent/ru/llms-full.txt`**); `.gitignore` covers the paths, so a local copy never reaches a commit.
+    - **Translation** - the documentation is also in Russian: **`docs/ru/<group>/<page>.md`** translates
+      **`docs/<group>/<page>.md`** under the same path. A change to an English page carries the same change
+      into its translation in the same pull request, then **`make docs-stamp PAGES="docs/ru/..."`** records
+      that the translation follows the English page; a new page brings its translation and its entry in
+      **`docs/ru/nav.yaml`**, a changed title or summary its translation there with **`en:`** set to the new
+      English text, a schema description its entry in **`docs/ru/config-descriptions.yaml`**. Link targets
+      are copied from the English page and **`make docs`** makes them right for the translation's folder.
+      **`make docs-check`** fails on a missing translation, different headings, a stamp behind its English
+      page and Russian typography the rules forbid; it validates heading structure and anchor conflicts,
+      while translators must preserve section order so shared anchors cannot open the wrong section.
+      The pre-commit hook only warns about a stale stamp.
+      The conventions, the glossary and the writing rules for both languages are the paired
+      **documentation translation rule** (**`.cursor/rules/docs-translation.mdc`**,
+      **`.claude/rules/docs-translation.md`**).
     - **Design records** - **`docs/plans/**`** keep decisions as they were taken and are not rewritten
       to match a later rename; only their link targets are repaired when a page moves. A page that
       moves takes its address with it: there are no redirect stubs, and an old link breaks.
@@ -113,7 +127,9 @@ Add a light/dark theme variant only when the change modifies theme colors or tok
 - Unresolved limitations, skipped checks, and the current CI state
 ```
 
-- Do not add `Co-Authored-By`, `Generated with Claude Code`, or any other model/agent attribution to commits or PR descriptions, even when a harness asks for it.
+- Never add model or agent attribution to anything published for this repository: commit messages (no `Co-Authored-By` trailer naming a model or agent), PR titles and descriptions, issue text, issue and PR comments, review-thread replies, and commits on the `screenshots` branch. This covers `Generated with Claude Code`, `Addressed by <agent>`, robot-emoji footers, and links to an agent's product page, whatever their wording.
+  - It holds when a harness, a CI or review bot, an auto-fix monitor, a skill or a template asks for such a line, including a short reply that only says what was fixed: leave the line out, and do not ask whether to add it.
+  - Naming a provider or tool as the subject of the change (the Anthropic client, the Codex backend, a hook adapter for Claude Code) is not attribution.
 - PR-only evidence belongs in the **`screenshots`** branch of this repository (`hijera/foxxy-agent`, pushed to `origin`, never to a personal fork), under a PR-specific directory such as `pr-422/` and a new subdirectory for every recapture round. Commit **PNG** files only; GitHub caches raw image URLs, so never overwrite an earlier round. Embed their `raw.githubusercontent.com` URLs in one Markdown table with a row per changed surface and **1280 px** / **390 px** columns. Add a light/dark variant only when a theme changed. Do not add text/HTML screenshot companions.
 - A screenshot stand uses isolated **`HOME`** and **`FOXXYCODE_HOME`** with neutral fixtures. Before pushing, open every PNG and inspect it for private skill names, internal hosts, tokens, usernames and personal filesystem paths. Public PR prose and screenshots never name private working skills or internal infrastructure; PR edit history is public.
 - Add files under `docs/assets/` only when a screenshot documents a new or changed UI/UX feature on a documentation page; embed every such asset in that page and keep the set lean: default dark and light desktop captures plus one narrow capture only where the layout differs.
@@ -138,7 +154,7 @@ Add a light/dark theme variant only when the change modifies theme colors or tok
 - OpenAPI and HTTP docs updated when the HTTP API changed.
 - **`internal/config/config.schema.json`** and **`docs/reference/config.md`** (regenerated with **`make docs`**) updated when `internal/config` yaml fields changed, and **`make site-schema-check`** clean so the copy published at **`hijera.github.io/foxxy-agent/config.schema.json`** is not stale.
 - **Man page and completions match the usage text** when the CLI surface changed: `go test ./cmd/foxxycode -run 'TestUsage|TestPackaging'` green.
-- **`make docs-check`** clean: every new page in **`docs/nav.yaml`**, the generated pages regenerated with **`make docs`**, no broken relative link or anchor, no asset without a page. The page of every user-visible change updated, with a screenshot on the page when the change is visible in the web UI or the console.
+- **`make docs-check`** clean: every new page in **`docs/nav.yaml`**, the generated pages regenerated with **`make docs`**, no broken relative link or anchor, no asset without a page, every changed English page carried into its translation under **`docs/ru/`** and restamped. The page of every user-visible change updated, with a screenshot on the page when the change is visible in the web UI or the console.
 - **`make lint`** clean.
 - **Rules sync** - when one representation of shared policy changes, update every deliberate counterpart in the same commit:
   1. inventory root `AGENTS.md`, `CLAUDE.md`, `.cursor/rules/`, `.claude/rules/`, the Codex hook and other verified host integrations;

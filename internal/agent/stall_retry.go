@@ -323,6 +323,7 @@ func trimToResumeBoundary(s string) string {
 func (a *Agent) persistStalledMessage(
 	response *llm.Response,
 	reasoningBuf *strings.Builder,
+	segments *segmentLedger,
 	reasonClockStart, reasonClockEnd time.Time,
 ) bool {
 	content := ""
@@ -354,6 +355,7 @@ func (a *Agent) persistStalledMessage(
 		Reasoning:           reasonStore,
 		ReasoningSignature:  reasonSig,
 		ReasoningDurationMs: reasoningMs,
+		Segments:            segmentsFromLedger(segments, reasonStore, content),
 		Model:               a.state.EffectiveModelID(a.cfg),
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 	})

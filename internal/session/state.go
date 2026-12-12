@@ -276,6 +276,9 @@ type State struct {
 	// turnRestriction is what the surface running the current turn took away
 	// from it; turn-scoped and never persisted.
 	turnRestriction *TurnRestriction
+	// turnLang is the language of the surface running the current turn (the
+	// web UI's locale, the terminal's); turn-scoped and never persisted.
+	turnLang string
 	// turnWake is the background wake the current turn was started for, until
 	// the agent takes it to mark the turn's first message; turn-scoped.
 	turnWake *llm.BackgroundWake
@@ -294,9 +297,11 @@ type State struct {
 	// job of the same id from finding each other's session.
 	SchedulerJobWorkspace string
 
-	// PermissionMode is the session-level override for tools.permission_mode.
-	// Empty means use the config default. Values: "ask", "accept_edits", "bypass".
-	// It lives in process memory only: a restart returns to the configuration.
+	// PermissionMode is the session's permission mode: the default of new
+	// sessions when it was created (Manager.DefaultPermissionMode), then
+	// whatever it was switched to; kept in its session.json (#512).
+	// Empty means use the default of new sessions. Values: "ask", "accept_edits", "bypass".
+	// The mode is restored from session.json on load and after another process changes it.
 	PermissionMode string
 
 	// turn holds the settings that belong to turns rather than to the session
@@ -320,6 +325,9 @@ type State struct {
 	// resumed run takes its live entry over: from then on the copy's persist
 	// hook writes nothing, since the run's state owns the bundle.
 	superseded atomic.Bool
+	// bundleDeferred says the session's bundle waits for its first prompt
+	// (Manager.SetDeferNewSessionBundle): SessionDir is empty until then.
+	bundleDeferred atomic.Bool
 
 	// PermissionCommandGrants are session-scoped shell commands approved via "allow always" (same matching rules as tools.command_allowlist).
 	PermissionCommandGrants []string
@@ -453,6 +461,12 @@ func (s *State) setSessionDir(dir string) {
 	s.mu.Lock()
 	s.SessionDir = dir
 	s.mu.Unlock()
+}
+
+// BundleDeferred reports whether the session's bundle still waits for its
+// first prompt (Manager.SetDeferNewSessionBundle): nothing of it is on disk.
+func (s *State) BundleDeferred() bool {
+	return s.bundleDeferred.Load()
 }
 
 // GetPersistedSessionDir returns the filesystem bundle dir if persistence is enabled.
@@ -1013,6 +1027,22 @@ func (s *State) SetPermissionMode(mode string) {
 	s.touchPersist()
 }
 
+// RestorePermissionModeWithoutPersist puts back the permission mode a
+// session.json recorded for the session, ignoring a value that is not a
+// permission mode, so a damaged file falls back to the default of new
+// sessions.
+func (s *State) RestorePermissionModeWithoutPersist(mode string) {
+	switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+	case config.PermModeAsk, config.PermModeAcceptEdits, config.PermModeBypass:
+	default:
+		mode = ""
+	}
+	s.mu.Lock()
+	s.PermissionMode = mode
+	s.mu.Unlock()
+	s.bumpSettingsRevision()
+}
+
 // GetPermissionMode returns the session-level permission mode override (empty = use config default).
 func (s *State) GetPermissionMode() string {
 	s.mu.RLock()
@@ -1141,6 +1171,30 @@ func ResolveModelID(cfg *config.Config, selected string) string {
 		return normalizeModelID(cfg, sel)
 	}
 	return normalizeModelID(cfg, strings.TrimSpace(cfg.Agent.Model))
+}
+
+// ResolveReasoningLevel is the reasoning level a session running modelID at the
+// selected level calls its model with: the selection when the model offers it,
+// the model's default level otherwise, "" when the model offers none. Like
+// ResolveModelID it is for a caller that names a run's level before the run's
+// session exists (the row of a subagent or a scheduled run), so the row says
+// what EffectiveReasoning then picks.
+func ResolveReasoningLevel(cfg *config.Config, modelID, selected string) string {
+	if cfg == nil {
+		return ""
+	}
+	ent := cfg.FindModelEntry(ResolveModelID(cfg, modelID))
+	if ent == nil {
+		return ""
+	}
+	choices := cfg.ReasoningChoicesFor(ent)
+	if len(choices) == 0 {
+		return ""
+	}
+	if sel := strings.TrimSpace(selected); containsLevel(choices, sel) {
+		return sel
+	}
+	return cfg.DefaultReasoningLevelFor(ent)
 }
 
 func normalizeModelID(cfg *config.Config, id string) string {
@@ -1651,6 +1705,24 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Unlock()
 }
 
+// SetTurnLang records the language of the surface running the current turn:
+// the documentation the turn's @foxxycode: mentions attach and the agent's
+// documentation tools read is in that language. Turn-scoped like
+// SetSurfaceSystemPrompt; "" clears it.
+func (s *State) SetTurnLang(lang string) {
+	s.mu.Lock()
+	s.turnLang = strings.TrimSpace(lang)
+	s.mu.Unlock()
+}
+
+// GetTurnLang returns the current turn's language, "" when its surface named
+// none.
+func (s *State) GetTurnLang() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.turnLang
+}
+
 // SetTurnRestriction records what the surface running the current turn takes
 // away from it; nil clears it.
 func (s *State) SetTurnRestriction(r *TurnRestriction) {
@@ -1935,7 +2007,7 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 }
 
 // RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
-// The permission-mode override lasts only as long as this process.
+// The permission mode is restored separately by RestorePermissionModeWithoutPersist.
 func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode

@@ -199,7 +199,7 @@ A sync installs whatever version a source publishes at that moment, so `plugin m
 
 Because synced skills live in a normal skills directory, `enable` / `disable` work on them like on any other skill; `remove` deletes the copy, and the next sync installs it again unless the source is also removed from its declaring `marketplaces.json`.
 
-Private repositories rely on your ambient `git` credentials. http(s) clone URLs - including the ones a marketplace manifest points at - and API URLs pass the same SSRF guard as the `webfetch` tool, so a manifest cannot make the server clone from loopback or private addresses. A clone URL a marketplace manifest names must be `https://`; a `file://` clone is admitted only when the marketplace itself is a local `file://` source, and `git://`, `ssh://`, `git@host:path` and bare paths are refused for a manifest plugin. `file://` and `git@host:path` sources you add to your `marketplaces.json` are the operator's own choice and are cloned as written.
+Private repositories rely on your ambient `git` credentials. Initial http(s) clone URLs - including the ones a marketplace manifest points at - and API URLs pass the same SSRF guard as the `webfetch` tool, so a manifest cannot directly name a loopback or private initial clone address. Redirects that Git itself follows are outside that HTTP client. A clone URL a marketplace manifest names must be `https://`; a `file://` clone is admitted only when the marketplace itself is a local `file://` source, and `git://`, `ssh://`, `git@host:path` and bare paths are refused for a manifest plugin. `file://` and `git@host:path` sources you add to your `marketplaces.json` are the operator's own choice and are cloned as written.
 
 ---
 
@@ -350,9 +350,11 @@ foxxycode plugin install yandex-wordstat@neuraldeep
   error that says what to run.
   When an entry supplies `skills` (a path or a list of paths relative to its source root), only
   those skill folders are installed. This supports catalogues such as `anthropics/skills`,
-  where several plugins share `source: "./"` and select different skills. An invalid or empty
-  explicit list fails the install instead of falling back to the whole repository. Paths that
-  leave the source root, including symlinks to outside folders, are excluded.
+  where several plugins share `source: "./"` and select different skills. An omitted field, `null`,
+  an empty or whitespace-only string means no selection and discovers the whole repository; an
+  explicit empty list `[]`, a malformed value, or a selection with no usable path fails the install
+  instead of falling back. Unusable paths are skipped while another valid selected folder still
+  installs. Paths that leave the source root, including symlinks to outside folders, are excluded.
 - **`marketplace update <marketplace>`** reads the marketplace again and reinstalls the plugins
   installed from it; the ones never installed stay so. It works per plugin: a skill removed with
   `plugin remove` comes back while another skill of the same plugin is still installed. Without a name it does that for every
@@ -439,7 +441,7 @@ again and records the new version.
 
 Provenance is tracked in `${FOXXYCODE_HOME}/skills/.remote.json`. Because synced skills live in a normal skills directory, `enable`/`disable` work on them like any other skill; `remove` deletes the copy (re-running `sync` re-installs it unless you also remove the source from its `marketplaces.json`).
 
-Private repositories use the credentials their selected Git backend can access. Git-less environments support HTTPS and `file://` sources through go-git. An explicitly configured SSH marketplace needs an authentication mechanism the Git backend can use. For external plugins listed in a marketplace manifest, use HTTPS. A local `file://` marketplace can also list external plugins with `file://` URLs. HTTPS plugin URLs pass the same SSRF guard as API URLs and plugin archives.
+Private repositories use the credentials their selected Git backend can access. Git-less environments support HTTPS and `file://` sources through go-git. An explicitly configured SSH marketplace needs an authentication mechanism the Git backend can use. For external plugins listed in a marketplace manifest, use HTTPS. A local `file://` marketplace can also list external plugins with `file://` URLs. HTTPS plugin URLs pass the same SSRF guard as API URLs and plugin archives before Git starts; redirects that Git follows are outside that HTTP client.
 
 ### Plugins published as zip archives
 
@@ -657,7 +659,7 @@ ACP clients receive `available_commands_update` after `session/new` and `session
 ## References
 
 - Implementation: `internal/skills/`, wiring in `internal/session/`, `internal/agent/system_prompt.go`, `internal/agent/react.go`
-- Config reference: [config.md](../getting-started/configuration.md) → `skills`
+- Config reference: [config.md](../reference/config.md#skills) → `skills`
 - Rules (separate mechanism): [rules.md](rules.md)
 - Settings UI: Settings → Skills (`foxxycode http` or `foxxycode serve`, and the IntelliJ and VS Code panels)
 - HTTP routes: [http-api.md](../reference/http-api.md) → `/foxxycode/skills*`, `/foxxycode/commands`

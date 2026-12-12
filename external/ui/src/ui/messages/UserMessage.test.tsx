@@ -128,7 +128,10 @@ test("an absolute Windows path mention still opens Files", async () => {
   await fireEvent.click(
     screen.getByRole("button", { name: "@C:/work/app/main.go" }),
   );
-  expect(open).toHaveBeenCalledWith({ path: "C:/work/app/main.go", line: undefined });
+  expect(open).toHaveBeenCalledWith({
+    path: "C:/work/app/main.go",
+    line: undefined,
+  });
   unsubscribe();
 });
 
@@ -267,7 +270,9 @@ test("an @foxxycode: mention in the sent message opens the documentation reader"
       knownSkillNames={new Set(["demo"])}
     />,
   );
-  const links = Array.from(document.querySelectorAll("a.foxxycode-doc-mention"));
+  const links = Array.from(
+    document.querySelectorAll("a.foxxycode-doc-mention"),
+  );
   expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
     ["@foxxycode:operate/swarm", "#/docs/operate/swarm"],
     [
@@ -382,12 +387,16 @@ test("in a remote environment the picture comes through it, from an object URL",
 
 test("the message being edited is marked on its bubble", () => {
   const { container } = render(<UserMessage content="hello" editing />);
-  expect(container.querySelector(".msg-user-stack")).toHaveClass("msg-user-stack--editing");
+  expect(container.querySelector(".msg-user-stack")).toHaveClass(
+    "msg-user-stack--editing",
+  );
 });
 
 test("a bubble that is not being edited carries no mark", () => {
   const { container } = render(<UserMessage content="hello" />);
-  expect(container.querySelector(".msg-user-stack")).not.toHaveClass("msg-user-stack--editing");
+  expect(container.querySelector(".msg-user-stack")).not.toHaveClass(
+    "msg-user-stack--editing",
+  );
   expect(screen.queryByTestId("user-message-undo-edit")).toBeNull();
 });
 
@@ -416,7 +425,9 @@ test("a sent prompt shows its quotes as quotes", () => {
   const body = screen.getByTestId("user-message-body");
   expect(body).toHaveTextContent("Why is that?");
   // The text between the quotes keeps its skill chips.
-  expect(screen.getByTestId("foxxycode-skill-span")).toHaveTextContent("/review");
+  expect(screen.getByTestId("foxxycode-skill-span")).toHaveTextContent(
+    "/review",
+  );
   expect(body.textContent).not.toContain("> ");
   // Copy still hands back the prompt as it was sent, quote markers included.
   const writeText = vi.fn().mockResolvedValue(undefined);
@@ -427,4 +438,17 @@ test("a sent prompt shows its quotes as quotes", () => {
   });
   screen.getByTestId("user-message-copy").click();
   expect(writeText).toHaveBeenCalledWith(content);
+});
+
+test("an encoded @foxxycode: mention keeps its page and section separate", () => {
+  render(
+    <UserMessage
+      content="@foxxycode:features%2Fmentions%23completion"
+      knownSkillNames={new Set()}
+    />,
+  );
+  const link = document.querySelector("a.foxxycode-doc-mention");
+  expect(link?.getAttribute("href")).toBe(
+    "#/docs/features/mentions#completion",
+  );
 });

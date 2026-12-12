@@ -219,8 +219,7 @@ func processStartedAt(handle windows.Handle) (time.Time, error) {
 // leader is then terminated directly, through the pid the held handle has
 // pinned. Killing taskkill instead would abandon the tree to save a short-lived
 // helper and leave the leader running behind a nil error, which is worse than
-// either failure alone: background_reap reports a survivor as reaped and stops
-// looking at it.
+// either failure alone: a failed survivor stays orphaned for a later attempt.
 //
 // Liveness is deliberately not required: a leader that has already exited can
 // still have running children, and those are exactly what reaping is for.

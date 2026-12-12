@@ -111,7 +111,7 @@ In the outer relay's web UI the map draws the inner relay as a box with `node-c`
 
 ## 4. A ring
 
-A node, or a relay, may join two parents. Add a second entry to `swarm.join` and it registers into both; the outer relay then knows two ways to it. That is a ring, and it is allowed: routes come from a breadth-first walk, so the shortest one is reported and the others appear as `alternates` on the node's topology entry, which is where a client fails over when the short hop dies. A request carries the ids of the relays it passed through, so a walk around a ring terminates instead of spinning.
+A node, or a relay, may join two parents. Add a second entry to `swarm.join` and it registers into both; the outer relay then knows two ways to it. That is a ring, and it is allowed: routes come from a breadth-first walk, so the shortest one is reported and the others appear as `alternates` on the node's topology entry. These are additional incoming routes to that node; descendants do not inherit an ancestor's alternates. They are published possible routes, not an automatic failover: the client chooses another mount URL itself when the short hop dies. A request carries the ids of the relays it passed through, so a walk around a ring terminates instead of spinning.
 
 ## What tends to go wrong
 

@@ -5,10 +5,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -151,7 +153,10 @@ func (a *App) submitQueueChoice(text string, alternate bool) {
 			a.pendingQueueImages = images
 		}
 		a.pendingQueueText, a.pendingQueueAlternate = text, alternate
-		a.appendStatus(roleDim, "Choose the default queue mode once: 1 Steer next step · 2 After this turn (Esc restores draft)")
+		if a.queueChoiceLine == nil {
+			a.queueChoiceLine = newStatusLine(a.theme, roleDim, "Choose the default queue mode once: 1 Steer next step · 2 After this turn (Esc restores draft)")
+			a.chat.AddChild(a.queueChoiceLine)
+		}
 		return
 	}
 	if alternate {
@@ -164,6 +169,22 @@ func (a *App) submitQueueChoice(text string, alternate bool) {
 // answer takes the message held in pendingQueueText and pendingQueueImages.
 func (a *App) queueChoicePending() bool {
 	return a.pendingQueueText != "" || len(a.pendingQueueImages) > 0
+}
+
+// dismissQueueChoice takes the queue-mode question off the transcript once it
+// is answered or dismissed. It was an ordinary status row that nothing removed:
+// a turn this console runs pushes it up with its own output, while under
+// --remote, watching another client's turn, it stayed on screen as if still
+// waiting for an answer.
+func (a *App) dismissQueueChoice() {
+	if a.queueChoiceLine == nil {
+		return
+	}
+	a.chat.RemoveChild(a.queueChoiceLine)
+	a.queueChoiceLine = nil
+	if a.screen != nil {
+		a.screen.RequestRender()
+	}
 }
 
 func (a *App) enqueuePromptWithMode(text string, mode session.QueueMode, savePreference bool) {
@@ -249,7 +270,11 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		var queued bool
 		var message session.QueuedMessage
 		var err error
-		if withMode, ok := mgr.(interface {
+		if withLocale, ok := mgr.(interface {
+			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
+		}); ok {
+			message, queued, _, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
 			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)

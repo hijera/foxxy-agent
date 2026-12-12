@@ -26,6 +26,7 @@ type ConfigJSON struct {
 	Memory       MemoryJSON       `json:"memory,omitempty"`
 	Compaction   CompactionJSON   `json:"compaction,omitempty"`
 	Title        TitleJSON        `json:"title,omitempty"`
+	Decisions    DecisionsJSON    `json:"decisions,omitempty"`
 	HTTPServer   HTTPServerJSON   `json:"httpserver,omitempty"`
 	Swarm        SwarmJSON        `json:"swarm,omitempty"`
 	Scheduler    SchedulerJSON    `json:"scheduler,omitempty"`
@@ -241,7 +242,6 @@ type MCPJSON struct {
 
 // ToolsJSON mirrors Tools for JSON APIs.
 type ToolsJSON struct {
-	PermissionMode           string   `json:"permission_mode,omitempty"`
 	CommandAllowlist         []string `json:"command_allowlist,omitempty"`
 	PermissionTimeoutSeconds int      `json:"permission_timeout_seconds,omitempty"`
 	PlanNoSelfRun            *bool    `json:"plan_no_self_run,omitempty"`
@@ -404,6 +404,13 @@ type TitleJSON struct {
 	Enabled   *bool  `json:"enable,omitempty"`
 	Model     string `json:"model,omitempty"`
 	MaxTokens int    `json:"max_tokens,omitempty"`
+}
+
+// DecisionsJSON mirrors DecisionsConfig.
+type DecisionsJSON struct {
+	Enabled   bool    `json:"enable,omitempty"`
+	Model     string  `json:"model,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
 }
 
 // HTTPServerJSON mirrors HTTPServerConfig. AuthToken is write-only: ConfigToJSONDTO never
@@ -617,7 +624,6 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 	}
 	out.MCP = MCPJSON{ProjectTrust: c.MCP.ResolvedProjectTrust(), IdleTimeoutSeconds: cloneIntPtr(c.MCP.IdleTimeoutSeconds)}
 	out.Tools = ToolsJSON{
-		PermissionMode:           c.Tools.ResolvedPermMode(),
 		CommandAllowlist:         append([]string(nil), c.Tools.CommandAllowlist...),
 		PermissionTimeoutSeconds: c.Tools.PermissionTimeoutSeconds,
 		PlanNoSelfRun:            c.Tools.PlanNoSelfRun,
@@ -693,6 +699,7 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		MaxSuffixBytes: c.Autocomplete.MaxSuffixBytes,
 		RelatedFiles:   c.Autocomplete.RelatedFiles,
 	}
+	out.Decisions = DecisionsJSON{Enabled: c.Decisions.Enabled, Model: c.Decisions.Model, Threshold: c.Decisions.Threshold}
 	out.HTTPServer = HTTPServerJSON{
 		Enabled:           cloneBoolPtr(c.HTTPServer.Enabled),
 		Host:              c.HTTPServer.Host,
@@ -925,7 +932,6 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	}
 	cfg.MCP = MCP{ProjectTrust: j.MCP.ProjectTrust, IdleTimeoutSeconds: cloneIntPtr(j.MCP.IdleTimeoutSeconds)}
 	cfg.Tools = Tools{
-		PermissionMode:           j.Tools.PermissionMode,
 		CommandAllowlist:         append([]string(nil), j.Tools.CommandAllowlist...),
 		PermissionTimeoutSeconds: j.Tools.PermissionTimeoutSeconds,
 		PlanNoSelfRun:            j.Tools.PlanNoSelfRun,
@@ -1003,6 +1009,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		MaxSuffixBytes: j.Autocomplete.MaxSuffixBytes,
 		RelatedFiles:   j.Autocomplete.RelatedFiles,
 	}
+	cfg.Decisions = DecisionsConfig{Enabled: j.Decisions.Enabled, Model: j.Decisions.Model, Threshold: j.Decisions.Threshold}
 	cfg.HTTPServer = HTTPServerConfig{
 		Enabled:   cloneBoolPtr(j.HTTPServer.Enabled),
 		Host:      j.HTTPServer.Host,

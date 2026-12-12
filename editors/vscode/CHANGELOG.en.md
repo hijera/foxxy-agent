@@ -8,7 +8,27 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-03
+## Unreleased — 2026-12-12
+
+**Files and notifications.** The Files window colours source code, renders images, SVG, PDFs and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. An optional decisions check screens unsafe shell commands before asking for permission.
+
+**Answer recovery.** A failed Stop keeps the partial answer and resumes the live turn. A new chat shows its first message immediately, with its title and tags added when ready.
+
+**First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too. Repeating a conditional delete for an absent session stops its background tasks without an error, and a refused delete no longer hides its History row. The scheduler's active-run count keeps refreshing slowly until the run actually settles, including after a malformed server response, while a disabled or permanently unreachable scheduler stops retrying. A recovered scheduler read clears stale errors and counts, and a disabled scheduler keeps its explanatory drawer available. Session cleanup preserves linked directories, rolls back a failed first save, and stops a child's parent-owned task. Concurrent creation admits only completed bundles, maximum-length session ids work without per-session lock residue, and non-regular prompt attachments are rejected before turn admission. Scheduler recovery preserves newer counts, job metadata, and Run or Cancel action errors. A workspace change during attachment hydration is rejected instead of mixing files and tools from different folders.
+
+## 0.3.67 — 2026-12-10
+
+**Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.
+
+**Russian help fixes.** Section links open the correct heading in the Russian documentation, and short Russian queries match words using the written query. The reader loads the selected result in the current language, never opens a superseded result from a previous query, lets you retry a failed load, and refreshes the active outline section immediately.
+
+**The help in Russian, on every surface.** FoxxyCode's built-in documentation now has a Russian translation: the web UI, the console, `/docs` and the agent's tools read it. A link someone sent opens the matching section of the Russian help, `/docs` also accepts exact English titles in the Russian interface, and mention highlighting follows the interface language.
+
+**The documentation reader's header lines up with the page.** The search box and the close button sit the same distance from the edge as the page text; the scrollbar no longer pushes them farther in on its side.
+
+## 0.3.66 — 2026-12-04
+
+**Fenced code blocks stay intact across reasoning channels.** When a model switches between reasoning and answer text inside a code fence, both parts stay code in the web UI and the editor panel — in both directions, including late reasoning that lands above its answer and continues the fence below. The fence survives tool calls, reconnects and a page reload.
 
 **Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown; unsaved buffers, non-UTF-8 files, subagents and other workspaces are not intercepted. `foxxycode.ideToolExecution` controls the behavior.
 

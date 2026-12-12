@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mention"
 )
 
@@ -23,6 +24,7 @@ type MentionCheck struct {
 	SessionID string
 	CWD       string
 	Text      string
+	Lang      string
 }
 
 // CheckedMention is one "@" token of a checked draft, in document order.
@@ -62,7 +64,8 @@ func (m *Manager) CheckMentions(ctx context.Context, req MentionCheck) []Checked
 	if abs, err := filepath.Abs(cwd); err == nil {
 		cwd = abs
 	}
-	r := &mentionResolver{ctx: ctx, cwd: cwd, home: mention.HomeDir(), dry: true, seen: map[string]bool{}}
+	lang, _ := docs.KnownLang(req.Lang)
+	r := &mentionResolver{ctx: ctx, cwd: cwd, home: mention.HomeDir(), dry: true, seen: map[string]bool{}, lang: lang}
 	switch {
 	case st != nil:
 		r.sessionID = st.GetID()
@@ -86,9 +89,12 @@ func (m *Manager) CheckMentions(ctx context.Context, req MentionCheck) []Checked
 		r.live = m.getSession
 	}
 	out := make([]CheckedMention, 0, len(toks))
+	// The draft's language is read once for the whole check, not once per
+	// documentation mention in it (docLang parses the text).
+	blockLang := r.docLang(text)
 	for _, tok := range toks {
 		c := CheckedMention{Token: text[tok.Start:tok.End]}
-		if res, reading, ok := r.resolveToken(text, tok); ok && res != nil {
+		if res, reading, ok := r.resolveToken(text, tok, blockLang); ok && res != nil {
 			end := tok.End
 			if reading >= 0 && reading < len(tok.Readings) {
 				end = tok.Readings[reading].End

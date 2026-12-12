@@ -316,3 +316,24 @@ func TestPermissionTapFromANonAdminInASharedGroupIsIgnored(t *testing.T) {
 		t.Fatal("the admin's tap did not answer the request")
 	}
 }
+
+// A turn carries the language of the person who wrote the message, from the
+// locale their Telegram client reports; the documentation the turn reads
+// follows it.
+func TestTurnCarriesTheSendersLanguage(t *testing.T) {
+	f := newFakeAPI(t, tgfake.Options{BotUsername: "foxxycode_bot"})
+	runner := newScriptedRunner()
+	b := New(&config.TelegramGatewayConfig{DefaultAccess: config.AccessAll, DefaultIsolation: config.IsolationIndividual, Admins: []int64{9}},
+		runner, t.TempDir(), slog.New(slog.DiscardHandler), "", nil)
+	b.botName = "foxxycode_bot"
+	for _, lang := range []string{"ru-RU", "de", ""} {
+		msg := f.userMessage(9, 9, "hello")
+		msg.From.LanguageCode = lang
+		msg.ReplyToMessage = &tgbotapi.Message{Text: "Русская цитата", From: &tgbotapi.User{FirstName: "Собеседник"}}
+		key := sessionstore.SessionKey(adapterName, 9, 9, config.IsolationIndividual, false)
+		b.processMessage(context.Background(), f.api, msg, key)
+	}
+	if got := strings.Join(runner.langs, ","); got != "ru,en,en" {
+		t.Fatalf("turn languages %q, want [ru en en]", runner.langs)
+	}
+}

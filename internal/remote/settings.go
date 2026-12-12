@@ -102,6 +102,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	}
 	if ch.PermissionMode != nil {
 		body["permissionMode"] = *ch.PermissionMode
+		body["sessionOnly"] = ch.SessionOnly
 	}
 	if ch.Turns > 0 {
 		body["turns"] = ch.Turns
@@ -153,13 +154,17 @@ func (h *Handler) EnqueueFollowUp(_ context.Context, sessionID, text, _ string) 
 	return h.EnqueueFollowUpWithMode(context.Background(), sessionID, text, "", session.QueueModeSteer, nil)
 }
 
-func (h *Handler) EnqueueFollowUpWithMode(_ context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef) (session.QueuedMessage, bool, string, error) {
+func (h *Handler) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, source string, mode session.QueueMode, parts []acp.ImagePartRef) (session.QueuedMessage, bool, string, error) {
+	return h.EnqueueFollowUpWithLocale(ctx, sessionID, text, source, mode, parts, "")
+}
+
+func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef, lang string) (session.QueuedMessage, bool, string, error) {
 	fence := h.queueRequestFence(sessionID)
 	var out struct {
 		queueResponse
 		Notice string `json:"notice"`
 	}
-	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts}, &out); err != nil {
+	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts, "lang": lang}, &out); err != nil {
 		return session.QueuedMessage{}, false, "", translateQueueError(err)
 	}
 	h.publishQueue(sessionID, out.queueResponse, fence)
