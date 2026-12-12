@@ -18,7 +18,12 @@ func TestOpenAttachmentFileSetsCloseOnExec(t *testing.T) {
 	if err := os.WriteFile(path, []byte("note"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := openAttachmentFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := openAttachmentFile(root, filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +42,12 @@ func TestOpenAttachmentFileRejectsFIFONonBlocking(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := openAttachmentFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := openAttachmentFile(root, filepath.Base(path))
 	if f != nil {
 		_ = f.Close()
 		t.Fatal("a FIFO was opened as an attachment")

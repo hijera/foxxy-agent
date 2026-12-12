@@ -58,6 +58,11 @@ let runJobResponses: Array<{
   message: string;
   hold?: Promise<void>;
 }> = [];
+let cancelJobResponses: Array<{
+  status: number;
+  message: string;
+  hold?: Promise<void>;
+}> = [];
 let jobs: unknown[] = [];
 let streams: EventsStream[] = [];
 /** Answers of GET /foxxycode/scheduler/jobs a test holds back, in request order. */
@@ -79,6 +84,13 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       return json({ error: { message: next.message } }, next.status);
     }
     return json({ error: { message: "already running" } }, runJobStatus || 200);
+  }
+  if (path.endsWith("/foxxycode/scheduler/jobs/other/cancel")) {
+    const next = cancelJobResponses.shift();
+    if (next) {
+      if (next.hold) await next.hold;
+      return json({ error: { message: next.message } }, next.status);
+    }
   }
   if (path.startsWith("/foxxycode/scheduler/jobs")) {
     // The count is read when the request is answered by the server, not when
@@ -127,6 +139,7 @@ beforeEach(() => {
   jobsStatus = 0;
   runJobStatus = 0;
   runJobResponses = [];
+  cancelJobResponses = [];
   jobs = [];
   streams = [];
   holdJobs = [];
@@ -602,4 +615,126 @@ test("an in-flight settling answer cannot restart polling after unmount", async 
   await act(async () => release());
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(jobReads()).toBe(before);
+});
+
+
+test("a newer Cancel invalidates a pending Run failure", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+    { job_id: "other", trust: "trusted", paused: false, running: true },
+  ];
+  let releaseRun: () => void = () => {};
+  let releaseCancel: () => void = () => {};
+  runJobResponses = [
+    {
+      status: 409,
+      message: "stale run failure",
+      hold: new Promise<void>((resolve) => {
+        releaseRun = resolve;
+      }),
+    },
+  ];
+  cancelJobResponses = [
+    {
+      status: 200,
+      message: "ok",
+      hold: new Promise<void>((resolve) => {
+        releaseCancel = resolve;
+      }),
+    },
+  ];
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+    fireEvent.click(screen.getByTestId("scheduler-stop-other"));
+    releaseCancel();
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseRun();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(screen.queryByTestId("scheduler-action-error")).toBeNull();
+});
+
+test("closing invalidates a pending action error", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+  ];
+  let releaseRun: () => void = () => {};
+  runJobResponses = [
+    {
+      status: 409,
+      message: "late failure",
+      hold: new Promise<void>((resolve) => {
+        releaseRun = resolve;
+      }),
+    },
+  ];
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+    fireEvent.click(screen.getByTestId("scheduler-drawer-close"));
+    releaseRun();
+    await Promise.resolve();
+    await Promise.resolve();
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(screen.queryByTestId("scheduler-action-error")).toBeNull();
+});
+
+test("every successful Run refreshes the jobs", async () => {
+  jobs = [
+    { job_id: "nightly", trust: "trusted", paused: false, running: false },
+  ];
+  let releaseRun: () => void = () => {};
+  runJobResponses = [
+    {
+      status: 200,
+      message: "ok",
+      hold: new Promise<void>((resolve) => {
+        releaseRun = resolve;
+      }),
+    },
+    { status: 409, message: "newer failure" },
+  ];
+  mountApp();
+  await act(async () => {
+    window.location.hash = "#/scheduler";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-run-nightly")).toBeTruthy(),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+    fireEvent.click(screen.getByTestId("scheduler-run-nightly"));
+  });
+  await waitFor(() =>
+    expect(screen.getByTestId("scheduler-action-error")).toHaveTextContent(
+      "newer failure",
+    ),
+  );
+  const before = jobReads();
+  await act(async () => {
+    releaseRun();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(jobReads()).toBeGreaterThan(before));
 });

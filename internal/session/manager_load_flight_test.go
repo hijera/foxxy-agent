@@ -276,14 +276,18 @@ func TestCompletedSnapshotLoadsWithoutCreationLockAccess(t *testing.T) {
 	m, _, cwd := managerWithStore(t)
 	id := persistSession(t, m, cwd)
 	store := m.FileStore()
-	lockPath := filepath.Join(store.Root, ".foxxycode-creation.lock")
-	if err := os.Remove(lockPath); err != nil {
+	locks, err := filepath.Glob(filepath.Join(store.Root, ".foxxycode-creation-*.lock"))
+	if err != nil || len(locks) != 1 {
+		t.Fatalf("creation locks = %v, err = %v", locks, err)
+	}
+	if err := os.Remove(locks[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(lockPath, 0o755); err != nil {
+	if err := os.Mkdir(locks[0], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.LoadPersistedSession(context.Background(), id, cwd); err != nil {
+	cold := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), cwd, store)
+	if _, err := cold.LoadPersistedSession(context.Background(), id, cwd); err != nil {
 		t.Fatalf("completed snapshot required creation-lock access: %v", err)
 	}
 }

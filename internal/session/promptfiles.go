@@ -155,11 +155,20 @@ func ReadWorkspaceUTF8(cwdAbs, relPath string) (content string, mime string, err
 	if normRel == "" {
 		return "", "", fmt.Errorf("empty path")
 	}
-	abs, err := AbsPathUnderWorkspaceRoot(cwdAbs, normRel)
+	root, err := os.OpenRoot(cwdAbs)
 	if err != nil {
 		return "", "", err
 	}
-	st, err := os.Stat(abs)
+	defer func() { _ = root.Close() }()
+	f, err := openAttachmentFile(root, normRel)
+	if err != nil {
+		if strings.Contains(err.Error(), "escapes from parent") {
+			return "", "", fmt.Errorf("%w: %s", ErrPathTraversal, normRel)
+		}
+		return "", "", err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
 	if err != nil {
 		return "", "", err
 	}
@@ -172,11 +181,6 @@ func ReadWorkspaceUTF8(cwdAbs, relPath string) (content string, mime string, err
 	if st.Size() > MaxPromptAttachmentBytes {
 		return "", "", fmt.Errorf("file too large (max %d bytes)", MaxPromptAttachmentBytes)
 	}
-	f, err := openAttachmentFile(abs)
-	if err != nil {
-		return "", "", err
-	}
-	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, MaxPromptAttachmentBytes+1))
 	if err != nil {
 		return "", "", err

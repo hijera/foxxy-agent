@@ -4,8 +4,8 @@ package session
 
 import "os"
 
-func openAttachmentFile(path string) (*os.File, error) {
-	f, err := os.Open(path)
+func openAttachmentFile(root *os.Root, path string) (*os.File, error) {
+	f, err := root.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -13,6 +13,10 @@ func openAttachmentFile(path string) (*os.File, error) {
 	if err != nil {
 		_ = f.Close()
 		return nil, err
+	}
+	if info.IsDir() {
+		_ = f.Close()
+		return nil, ErrFolderAttach
 	}
 	if !info.Mode().IsRegular() {
 		_ = f.Close()

@@ -331,6 +331,12 @@ func (m *Manager) refreshFromDiskIfChanged(st *State) {
 	} else {
 		restorePersistedNonMessageFields(st, snap)
 	}
+	cwd := snap.Meta.CWD
+	if recovered, ok := RecoverManagedWorktreeCWD(cwd); ok {
+		st.RestoreRecoveredCWD(recovered, cwd)
+	} else {
+		st.RestoreCWDWithoutPersist(cwd)
+	}
 	st.RestoreActivityFromSnapshot(snap.Meta.ActivitySeq, snap.Meta.ReadActivitySeq, snap.Meta.LastErrorSeq)
 	st.stampCurrentDisk(file, metaFile)
 	restoreContextBreakdown(st)

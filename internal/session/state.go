@@ -446,6 +446,15 @@ func (s *State) RestoreRecoveredCWD(effective, persisted string) {
 	s.mu.Unlock()
 }
 
+// RestoreCWDWithoutPersist adopts the workspace read from another process's
+// metadata without scheduling a redundant write of the same snapshot.
+func (s *State) RestoreCWDWithoutPersist(dir string) {
+	s.mu.Lock()
+	s.CWD = dir
+	s.persistedCWD = ""
+	s.mu.Unlock()
+}
+
 // SetCWD updates the session working directory (persisted in session.json).
 func (s *State) SetCWD(dir string) {
 	s.mu.Lock()

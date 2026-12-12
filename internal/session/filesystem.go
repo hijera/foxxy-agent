@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,21 +26,21 @@ import (
 const MessagesFileName = "messages.json"
 
 const (
-	sessionMetaFile         = "session.json"
-	messagesFile            = MessagesFileName
-	uiLogFile               = "ui_log.json"
-	permissionGrantsFile    = "permission_grants.json"
-	sessionWriteLockFile    = ".foxxycode-session.lock"
-	sessionCreationLockFile = ".foxxycode-creation.lock"
-	sessionInitializingFile = ".foxxycode-initializing"
-	todosDirName            = "todos"
-	todosArchiveName        = "archive"
-	activeTodoFile          = "active.md"
-	toolCallsDirName        = "tool_calls"
-	sessionFileLayout       = 1
-	messagesLayout          = 1
-	uiLogLayout             = 1
-	permissionGrantsVer     = 1
+	sessionMetaFile           = "session.json"
+	messagesFile              = MessagesFileName
+	uiLogFile                 = "ui_log.json"
+	permissionGrantsFile      = "permission_grants.json"
+	sessionWriteLockFile      = ".foxxycode-session.lock"
+	sessionCreationLockPrefix = ".foxxycode-creation-"
+	sessionInitializingFile   = ".foxxycode-initializing"
+	todosDirName              = "todos"
+	todosArchiveName          = "archive"
+	activeTodoFile            = "active.md"
+	toolCallsDirName          = "tool_calls"
+	sessionFileLayout         = 1
+	messagesLayout            = 1
+	uiLogLayout               = 1
+	permissionGrantsVer       = 1
 )
 
 // FileStore persists session state under Root/<sessionId>/. A session spawned
@@ -225,9 +226,9 @@ func (f *FileStore) lockSessionBundle(dir string) (func(), error) {
 
 const sessionCreationLockTimeout = 30 * time.Second
 
-// lockSessionCreation admits one initial layout/save across every process
-// sharing the store. One lock outside every bundle makes rollback atomic and
-// leaves no per-id lock files behind.
+// lockSessionCreation admits one initial layout/save of sessionID across every
+// process sharing the store. The fixed-length per-id lock lives outside the
+// bundle, so rollback cannot remove a lock another creator is waiting on.
 func (f *FileStore) lockSessionCreation(ctx context.Context, sessionID string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -240,7 +241,8 @@ func (f *FileStore) lockSessionCreation(ctx context.Context, sessionID string) (
 	if err := os.MkdirAll(f.Root, 0o755); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(f.Root, sessionCreationLockFile)
+	digest := sha256.Sum256([]byte(sessionID))
+	path := filepath.Join(f.Root, fmt.Sprintf("%s%x.lock", sessionCreationLockPrefix, digest))
 	f.creationLocksMu.Lock()
 	if f.creationLocks == nil {
 		f.creationLocks = make(map[string]chan struct{})
@@ -320,6 +322,21 @@ func (f *FileStore) clearSessionInitializing(sessionID string) error {
 		return nil
 	}
 	return err
+}
+
+// recoverCompletedInitialization clears a marker left by a process that died
+// after its initial save. EnsureLayout's placeholder has no workspace, while a
+// successfully saved new session always does; an incomplete marker is refused
+// rather than mistaken for a finished session or overwritten by another create.
+// The caller holds creation admission.
+func (f *FileStore) recoverCompletedInitialization(sessionID string, snap *LoadedSnapshot) error {
+	if snap == nil || strings.TrimSpace(snap.Meta.CWD) == "" {
+		return fmt.Errorf("session initialization incomplete: %s", sessionID)
+	}
+	if err := f.clearSessionInitializing(sessionID); err != nil {
+		return fmt.Errorf("clear stale initialization marker: %w", err)
+	}
+	return nil
 }
 
 // SessionPath returns the directory for a session id: Root/<id> for a session

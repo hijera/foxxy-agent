@@ -74,7 +74,8 @@ type Manager struct {
 	// (mention_search.go).
 	mentionSessions mentionSessionCache
 
-	// preferredNewSessionID, when non-empty before session/new is handled, selects the id for the next new session (--session-id).
+	// newSessionMu guards the one-shot fields consumed by HandleSessionNew.
+	newSessionMu          sync.Mutex
 	preferredNewSessionID string
 
 	// loadFlights deduplicates concurrent loads of the same session id (manager_load_flight.go).
@@ -642,7 +643,9 @@ func (m *Manager) loadSkills(cwd string, cfg *config.Config) ([]*skills.Skill, e
 
 // SetPreferredSessionID pins the identifier used for the next session/new invocation (typically from --session-id).
 func (m *Manager) SetPreferredSessionID(id string) {
+	m.newSessionMu.Lock()
 	m.preferredNewSessionID = strings.TrimSpace(id)
+	m.newSessionMu.Unlock()
 }
 
 // SetNextSessionOrigin sets the origin the next session/new records when it
@@ -651,7 +654,9 @@ func (m *Manager) SetPreferredSessionID(id string) {
 // session spends it without applying it - continuing somebody's chat from a
 // script does not relabel it.
 func (m *Manager) SetNextSessionOrigin(origin string) {
+	m.newSessionMu.Lock()
 	m.nextSessionOrigin = strings.TrimSpace(origin)
+	m.newSessionMu.Unlock()
 }
 
 // SetServer injects the update sender (used when server and manager are constructed together).
@@ -731,13 +736,12 @@ func (m *Manager) HandleInitialize(_ context.Context, params acp.InitializeParam
 }
 
 func (m *Manager) HandleSessionNew(ctx context.Context, params acp.SessionNewParams) (*acp.SessionNewResult, error) {
-	preferredConsumed := ""
-	if strings.TrimSpace(m.preferredNewSessionID) != "" {
-		preferredConsumed = strings.TrimSpace(m.preferredNewSessionID)
-		m.preferredNewSessionID = ""
-	}
+	m.newSessionMu.Lock()
+	preferredConsumed := m.preferredNewSessionID
 	origin := m.nextSessionOrigin
+	m.preferredNewSessionID = ""
 	m.nextSessionOrigin = ""
+	m.newSessionMu.Unlock()
 	return m.newSession(ctx, params, preferredConsumed, origin)
 }
 
@@ -773,11 +777,18 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 		if m.store == nil || preferredConsumed == "" {
 			return false, nil, nil
 		}
-		if m.store.SessionInitializationInProgress(id) {
+		snap, readErr := m.store.readSnapshotAt(m.store.sessionPath(id, true), id)
+		initializing := m.store.SessionInitializationInProgress(id)
+		if readErr != nil {
+			if initializing {
+				return false, nil, fmt.Errorf("session/new: session initialization incomplete: %s", id)
+			}
 			return false, nil, nil
 		}
-		if _, err := m.store.readSnapshotAt(m.store.sessionPath(id, true), id); err != nil {
-			return false, nil, nil
+		if initializing {
+			if err := m.store.recoverCompletedInitialization(id, snap); err != nil {
+				return false, nil, fmt.Errorf("session/new: %w", err)
+			}
 		}
 		// The replay is parked, not written: the client learns this id from
 		// the response it has not received yet. Over HTTP the same branch is
@@ -827,8 +838,6 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	initialSaveSucceeded := false
 	var creationUnlock func()
 	if m.store != nil && !deferBundle {
-		_, statErr := os.Stat(m.store.SessionPath(id))
-		createdBundle = os.IsNotExist(statErr) || m.store.SessionInitializationInProgress(id)
 		if hook := m.testHooks.beforeSessionCreationLock; hook != nil {
 			hook(id)
 		}
@@ -843,13 +852,15 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 		}()
 		// Another process may have finished the same explicit id while this call
 		// waited for admission. Reopen its completed bundle instead of saving a
-		// second fresh state over it.
+		// second fresh state over it. Marker and snapshot recovery share this lock.
 		if ok, result, reopenErr := reopenPersisted(); ok || reopenErr != nil {
 			creationUnlock()
 			creationUnlock = nil
 			return result, reopenErr
 		}
 		sessionDir = m.store.SessionPath(id)
+		_, statErr := os.Lstat(sessionDir)
+		createdBundle = os.IsNotExist(statErr)
 		if createdBundle {
 			defer func() {
 				if !initialSaveSucceeded {
@@ -913,11 +924,11 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 			state.CloseAll()
 			return nil, fmt.Errorf("session/new: initial save: %w", err)
 		}
+		initialSaveSucceeded = true
 		if err := m.store.clearSessionInitializing(id); err != nil {
 			state.CloseAll()
 			return nil, fmt.Errorf("session/new: clear initialization marker: %w", err)
 		}
-		initialSaveSucceeded = true
 		// Other callers see the session only once its real metadata and
 		// transcript are durable. Startup hooks use the initialization context.
 		publish()
@@ -1194,6 +1205,15 @@ func (m *Manager) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 			return nil, fmt.Errorf("session/load creation lock: %w", err)
 		}
 		defer unlock()
+		if m.store.SessionInitializationInProgress(params.SessionID) {
+			snap, readErr := m.store.readSnapshotAt(m.store.sessionPath(params.SessionID, true), params.SessionID)
+			if readErr != nil {
+				return nil, fmt.Errorf("session/load initialization incomplete: %w", readErr)
+			}
+			if err := m.store.recoverCompletedInitialization(params.SessionID, snap); err != nil {
+				return nil, fmt.Errorf("session/load: %w", err)
+			}
+		}
 	}
 	return m.loadSessionFromDisk(ctx, params, false)
 }
@@ -1501,7 +1521,7 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 
 // AcquireComposerTurnLock acquires the exclusive per-session turn lock used by agent turns.
 func (m *Manager) AcquireComposerTurnLock(sessionID string, st *State) (unlock func(), err error) {
-	return m.acquireTurnLockWithReloadDrain(context.Background(), sessionID, st, turnAdmissionMaxWait)
+	return m.acquireTurnLockWithReloadDrain(context.Background(), sessionID, st, 0)
 }
 
 // WriteCrossProcessCancelRequest writes the on-disk cancel signal for a persisted session bundle.
@@ -1656,53 +1676,72 @@ func (m *Manager) SetDeferNewSessionBundle(on bool) {
 }
 
 // writeDeferredBundle lays out and saves the bundle of a session whose bundle
-// waited for its first prompt; it does nothing for any other session.
-func (m *Manager) writeDeferredBundle(ctx context.Context, state *State) error {
+// waited for its first prompt. If another manager won that save, the live
+// placeholder is replaced by the persisted state so this prompt extends the
+// winning transcript and takes the same cross-process turn lock.
+func (m *Manager) writeDeferredBundle(ctx context.Context, state *State) (*State, error) {
 	if m.store == nil || !state.bundleDeferred.Load() {
-		return nil
+		return state, nil
 	}
 	id := state.GetID()
 	unlock, err := m.store.lockSessionCreation(ctx, id)
 	if err != nil {
-		return fmt.Errorf("session creation lock: %w", err)
+		return state, fmt.Errorf("session creation lock: %w", err)
 	}
 	defer unlock()
 	if !state.bundleDeferred.Load() {
-		return nil
+		return state, nil
 	}
-	if m.store.HasPersistedSnapshot(id) && !m.store.SessionInitializationInProgress(id) {
-		state.bundleDeferred.Store(false)
-		return nil
+	if m.store.HasPersistedSnapshot(id) || m.store.SessionInitializationInProgress(id) {
+		snap, readErr := m.store.readSnapshotAt(m.store.sessionPath(id, true), id)
+		if readErr != nil {
+			return state, fmt.Errorf("session initialization incomplete: %w", readErr)
+		}
+		if m.store.SessionInitializationInProgress(id) {
+			if err := m.store.recoverCompletedInitialization(id, snap); err != nil {
+				return state, err
+			}
+		}
+		m.ForgetLiveSession(id)
+		if _, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{SessionID: id}, false); err != nil {
+			return state, fmt.Errorf("adopt persisted session: %w", err)
+		}
+		loaded := m.getSession(id)
+		if loaded == nil {
+			return state, fmt.Errorf("adopt persisted session: loaded state is missing")
+		}
+		return loaded, nil
 	}
 	dir := m.store.SessionPath(id)
-	completed := false
+	_, statErr := os.Lstat(dir)
+	createdBundle := os.IsNotExist(statErr)
+	initialSaveSucceeded := false
 	defer func() {
-		if !completed {
+		if createdBundle && !initialSaveSucceeded {
 			_ = os.RemoveAll(dir)
 			m.store.ForgetChildDir(id)
 		}
 	}()
 	if err := m.store.markSessionInitializing(id); err != nil {
-		return fmt.Errorf("session initialization marker: %w", err)
+		return state, fmt.Errorf("session initialization marker: %w", err)
 	}
 	dir, err = m.store.EnsureLayout(id)
 	if err != nil {
-		return fmt.Errorf("session layout: %w", err)
+		return state, fmt.Errorf("session layout: %w", err)
 	}
 	state.setSessionDir(dir)
 	if err := m.store.Save(state); err != nil {
 		state.setSessionDir("")
-		return fmt.Errorf("session save: %w", err)
+		return state, fmt.Errorf("session save: %w", err)
 	}
+	initialSaveSucceeded = true
 	if err := m.store.clearSessionInitializing(id); err != nil {
-		state.setSessionDir("")
-		return fmt.Errorf("session clear initialization marker: %w", err)
+		return state, fmt.Errorf("session clear initialization marker: %w", err)
 	}
-	completed = true
 	// Only a written bundle ends the wait: a failed save is tried again by
 	// the next prompt.
 	state.bundleDeferred.Store(false)
-	return nil
+	return state, nil
 }
 
 // announceTurnPreparing sends the first turn_progress of a turn admitted at
@@ -1851,7 +1890,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	// The first prompt that is more than settings commands writes a deferred
 	// bundle, before the turn takes its lock in the bundle's folder.
-	if err := m.writeDeferredBundle(ctx, state); err != nil {
+	state, err := m.writeDeferredBundle(ctx, state)
+	if err != nil {
 		return nil, err
 	}
 

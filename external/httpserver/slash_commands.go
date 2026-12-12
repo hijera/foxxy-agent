@@ -4,6 +4,7 @@ package httpserver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -98,10 +99,12 @@ func (s *Server) resolveSessionCWD(w http.ResponseWriter, r *http.Request) (stri
 	}
 	st, err := s.mgr.LoadPersistedSession(r.Context(), sid, s.sessionDefaultCWD())
 	if err != nil {
-		st = nil
-	}
-	if st == nil {
-		http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+		if errors.Is(err, session.ErrSessionSnapshotMissing) {
+			http.Error(w, `{"error":{"message":"session not found"}}`, http.StatusNotFound)
+		} else {
+			s.log.Error("session listing load", "session", sid, "error", err)
+			http.Error(w, `{"error":{"message":"session load unavailable"}}`, http.StatusInternalServerError)
+		}
 		return "", false
 	}
 	ap, err := filepath.Abs(st.GetCWD())

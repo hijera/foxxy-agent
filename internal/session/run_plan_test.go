@@ -155,8 +155,8 @@ func TestRunPlanReadFailurePersistsActivityError(t *testing.T) {
 	if _, err := mgr.RunPlan(canceled, res.SessionID, "missing-plan", nil); err == nil {
 		t.Fatal("canceled RunPlan unexpectedly succeeded for a missing plan")
 	}
-	if state.GetActivitySeq() != 2 || state.GetLastErrorSeq() != 1 {
-		t.Fatalf("canceled pre-run counters = activity=%d lastError=%d, want 2 and 1", state.GetActivitySeq(), state.GetLastErrorSeq())
+	if state.GetActivitySeq() != 1 || state.GetLastErrorSeq() != 1 {
+		t.Fatalf("canceled admission changed counters = activity=%d lastError=%d, want 1 and 1", state.GetActivitySeq(), state.GetLastErrorSeq())
 	}
 }
 

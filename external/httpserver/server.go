@@ -916,6 +916,11 @@ const sessionBusyMessage = "session busy: another agent turn is in progress"
 // queueing behind a turn that is genuinely still working.
 const composerTurnLockWait = 3 * time.Second
 
+func errorMessageJSON(message string) string {
+	payload, _ := json.Marshal(map[string]interface{}{"error": map[string]string{"message": message}})
+	return string(payload)
+}
+
 // writeSessionBusy answers a 409 with a machine-readable body so clients can react to a
 // live turn (re-attach to it) instead of only surfacing the message text. sessionID may be
 // empty when the handler does not know it.
@@ -1325,9 +1330,9 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			}
 			if body.Stream {
 				writeSSEHeaders(w)
-				_, _ = io.WriteString(w, fmt.Sprintf("data: {\"error\":{\"message\":%q}}\n\n", err.Error()))
+				_, _ = io.WriteString(w, "data: "+errorMessageJSON(err.Error())+"\n\n")
 			} else {
-				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), code)
+				http.Error(w, errorMessageJSON(err.Error()), code)
 			}
 			return
 		}

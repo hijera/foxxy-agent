@@ -731,7 +731,8 @@ func TestDeleteSessionTreeStopsParentTaskBeforeChildCreation(t *testing.T) {
 func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
 	m, store, root := newSubagentTestManager(t)
 	id := newTestSessionID(t)
-	target := filepath.Join(root, "linked-target")
+	targetStore := &session.FileStore{Root: filepath.Join(root, "target-store")}
+	target := filepath.Join(targetStore.Root, id)
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -750,8 +751,7 @@ func TestDeleteEmptySessionTreeDoesNotWriteThroughBundleLink(t *testing.T) {
 	} else if err := os.Symlink(target, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	otherStore := &session.FileStore{Root: store.Root}
-	other := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, otherStore)
+	other := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, targetStore)
 	st, err := other.EnsureHTTPSession(context.Background(), id, root)
 	if err != nil {
 		t.Fatal(err)

@@ -3252,8 +3252,14 @@ export function App() {
     setSessionsOpen(!!p.historyOpen);
   }, [schedulerHttpLinked]);
 
+  const dismissSchedulerActionError = useCallback(() => {
+    schedulerActionSeqRef.current += 1;
+    setSchedulerActionError(null);
+  }, []);
+
   const openSessionFromRoute = useCallback(
     (id: string, opts?: { historySidebar?: boolean; tasksOpen?: boolean }) => {
+      dismissSchedulerActionError();
       setActiveDraftId("");
       setSchedulerOpen(false);
       setSchedulerEditor(null);
@@ -3273,10 +3279,11 @@ export function App() {
       setSessionId(id);
       void markFoxxyCodeSessionActivityRead(id);
     },
-    [],
+    [dismissSchedulerActionError],
   );
 
   const clearSessionRoute = useCallback(() => {
+    dismissSchedulerActionError();
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     setTasksOpen(false);
@@ -3284,10 +3291,10 @@ export function App() {
     setSessionHashInLocation("");
     setSessionId("");
     setActiveDraftId("");
-  }, []);
+  }, [dismissSchedulerActionError]);
 
   const closeSchedulerDrawer = useCallback(() => {
-    setSchedulerActionError(null);
+    dismissSchedulerActionError();
     setSchedulerOpen(false);
     setSchedulerEditor(null);
     setTasksOpen(false);
@@ -3305,7 +3312,7 @@ export function App() {
         `${window.location.pathname}${window.location.search}`,
       );
     }
-  }, [sessionId, sessionsOpen]);
+  }, [sessionId, sessionsOpen, dismissSchedulerActionError]);
 
   // An open job, or its runs, back onto the list: the editor's close control,
   // and the step Escape takes before it closes the drawer.
@@ -3315,6 +3322,7 @@ export function App() {
   }, []);
 
   const closeAllShellDrawers = useCallback(() => {
+    dismissSchedulerActionError();
     setSessionsOpen(false);
     setFilesOpen(false);
     setChangesViewerOpen(false);
@@ -3351,7 +3359,7 @@ export function App() {
         `${window.location.pathname}${window.location.search}`,
       );
     }
-  }, [sessionId, clearSessionRoute]);
+  }, [sessionId, clearSessionRoute, dismissSchedulerActionError]);
 
   const prevSessionsOpenRef = useRef(false);
   useEffect(() => {
@@ -4223,7 +4231,7 @@ export function App() {
               if (schedulerJobsSuccessActiveRef.current === 0) return;
               schedule(attempt, 0);
             } else {
-              retryFailure(attempt, failures, requestSeq);
+              schedule(attempt, failures);
             }
             return;
           }
@@ -8261,9 +8269,10 @@ export function App() {
       const actionSeq = ++schedulerActionSeqRef.current;
       setSchedulerActionError(null);
       const r = await schedulerRunJob(jobId);
-      if (actionSeq !== schedulerActionSeqRef.current) return;
       if (!r.ok) {
-        setSchedulerActionError(r.message);
+        if (actionSeq === schedulerActionSeqRef.current) {
+          setSchedulerActionError(r.message);
+        }
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -8273,10 +8282,13 @@ export function App() {
 
   const onSchedulerCancelJob = useCallback(
     async (jobId: string) => {
+      const actionSeq = ++schedulerActionSeqRef.current;
       setSchedulerActionError(null);
       const r = await schedulerCancelJob(jobId);
       if (!r.ok) {
-        setSchedulerActionError(r.message);
+        if (actionSeq === schedulerActionSeqRef.current) {
+          setSchedulerActionError(r.message);
+        }
         return;
       }
       void refreshSchedulerJobs({ silent: true });
@@ -8289,9 +8301,10 @@ export function App() {
     if (!jid) {
       return;
     }
+    dismissSchedulerActionError();
     setSchedulerEditor({ mode: "runs", jobId: jid, taskId: null });
     setSchedulerJobRunsHash(jid);
-  }, []);
+  }, [dismissSchedulerActionError]);
 
   const closeSchedulerRuns = useCallback(() => {
     if (!schedulerRunsJobId) {
@@ -9535,10 +9548,11 @@ export function App() {
               actionError={schedulerActionError}
               loading={schedulerListLoading}
               onAddJob={() => {
+                dismissSchedulerActionError();
                 setSchedulerCreateHash();
               }}
               onOpenJob={(jid) => {
-                setSchedulerActionError(null);
+                dismissSchedulerActionError();
                 setSchedulerEditor({ mode: "edit", jobId: jid });
                 setSchedulerJobHash(jid);
               }}

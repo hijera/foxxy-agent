@@ -934,3 +934,17 @@ func TestConfinedTurnRuleMentionsStayInsideTheWorkspace(t *testing.T) {
 		t.Fatalf("rule attachments of a confined turn: %q", got)
 	}
 }
+
+func TestReadWorkspaceUTF8RefusesSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "escape.txt")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	if _, _, err := session.ReadWorkspaceUTF8(root, "escape.txt"); !errors.Is(err, session.ErrPathTraversal) {
+		t.Fatalf("symlink escape error = %v, want ErrPathTraversal", err)
+	}
+}

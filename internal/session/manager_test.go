@@ -305,8 +305,16 @@ func TestSessionNewRejectsAnAlreadyCancelledCreationContext(t *testing.T) {
 
 func TestDeferredFirstPromptsBothPersist(t *testing.T) {
 	root := t.TempDir()
+	recordPrompt := func(_ context.Context, st *session.State, blocks []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		for _, block := range blocks {
+			if block.Type == acp.ContentTypeText {
+				st.AddMessage(llm.Message{Role: llm.RoleUser, Content: block.Text})
+			}
+		}
+		return string(acp.StopReasonEndTurn), nil
+	}
 	newDeferredManager := func() *session.Manager {
-		m := session.NewManager(testConfig(), noopSender{}, noopRunner, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+		m := session.NewManager(testConfig(), noopSender{}, recordPrompt, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
 		m.SetDeferNewSessionBundle(true)
 		return m
 	}
@@ -321,19 +329,36 @@ func TestDeferredFirstPromptsBothPersist(t *testing.T) {
 	if _, err := b.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root}); err != nil {
 		t.Fatal(err)
 	}
-	errs := make(chan error, 2)
-	for _, m := range []*session.Manager{a, b} {
-		go func(m *session.Manager) {
-			_, err := m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
-				SessionID: id,
-				Prompt:    []acp.ContentBlock{{Type: acp.ContentTypeText, Text: "first"}},
-			})
-			errs <- err
-		}(m)
-	}
-	for range 2 {
-		if err := <-errs; err != nil {
+	for _, prompt := range []struct {
+		m    *session.Manager
+		text string
+	}{{a, "from A"}, {b, "from B"}} {
+		_, err := prompt.m.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{
+			SessionID: id,
+			Prompt:    []acp.ContentBlock{{Type: acp.ContentTypeText, Text: prompt.text}},
+		})
+		if err != nil {
 			t.Fatalf("deferred first prompt: %v", err)
+		}
+	}
+	for _, m := range []*session.Manager{a, b} {
+		if dir := m.SessionByID(id).GetPersistedSessionDir(); dir == "" {
+			t.Fatal("a deferred creator did not adopt the persisted bundle")
+		}
+	}
+	snap, err := (&session.FileStore{Root: filepath.Join(root, "sessions")}).ReadSnapshot(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"from A", "from B"} {
+		found := false
+		for _, msg := range snap.Messages {
+			if strings.Contains(msg.Content, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("persisted transcript is missing %q", want)
 		}
 	}
 }
