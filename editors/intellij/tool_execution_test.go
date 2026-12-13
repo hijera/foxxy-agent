@@ -42,6 +42,18 @@ func TestCoddyFrontendCompatibilityPackage(t *testing.T) {
 	if strings.Contains(string(mainJS), "./color_mix.js") {
 		t.Fatal("Coddy's extension loader requires a self-contained main.js")
 	}
+	if !strings.Contains(string(mainJS), "restrictCoddyWorkspaceProjects") {
+		t.Fatal("the compatibility module must keep only the current project")
+	}
+	compatCSS, err := os.ReadFile("src/main/resources/coddy-ui-compat/compat.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{".appearance-swatch-preview", "width: 100%", "align-self: stretch", "composer-workspace-chip"} {
+		if !strings.Contains(string(compatCSS), needle) {
+			t.Errorf("legacy CSS misses %s", needle)
+		}
+	}
 	process, err := os.ReadFile("src/main/kotlin/dev/foxxycode/intellij/process/FoxxyCodeProcessManager.kt")
 	if err != nil {
 		t.Fatal(err)

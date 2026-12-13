@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
+import { restrictCoddyWorkspaceProjects, transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
 
 test("keeps a stylesheet without color-mix unchanged", () => {
   const css = ":root{--text:#fff}.card{color:var(--text)}";
@@ -37,4 +37,35 @@ test("resolves a variable whose value is another mix", () => {
 test("leaves an unknown future syntax in place", () => {
   const css = ".card{color:color-mix(in oklch,red,blue)}";
   assert.equal(transformCoddyColorMix(css), css);
+});
+
+test("keeps only the current project and disables folder picking", () => {
+  const removed = [];
+  const row = (name) => ({
+    dataset: { testid: `workspace-recent-row-${name}` },
+    remove() { removed.push(name); },
+  });
+  const current = row("current-project");
+  const other = row("other-project");
+  const openFolder = { remove: () => removed.push("open-folder") };
+  const modal = { remove: () => removed.push("modal") };
+  const chip = {
+    style: {},
+    disabled: undefined,
+    setAttribute(name, value) { this[name] = value; },
+    querySelector: () => ({ textContent: "current-project" }),
+  };
+  const root = {
+    querySelector(selector) {
+      if (selector === '[data-testid="composer-workspace-chip"]') return chip;
+      if (selector === '[data-testid="workspace-open-folder"]') return openFolder;
+      if (selector === ".workspace-modal") return modal;
+      throw new Error(selector);
+    },
+    querySelectorAll: () => [current, other],
+  };
+  restrictCoddyWorkspaceProjects(root);
+  assert.equal(chip.style.pointerEvents, "none");
+  assert.equal(chip["aria-disabled"], "true");
+  assert.deepEqual(removed, ["other-project", "open-folder", "modal"]);
 });

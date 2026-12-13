@@ -41,8 +41,9 @@
 let legacyStylesStarted = false;
 
 export function activate() {
-  if (legacyStylesStarted || typeof document === "undefined") return;
-  if (document.documentElement.dataset.coddyEngine !== "legacy") return;
+  if (typeof document === "undefined") return;
+  installCoddyWorkspaceRestrictions();
+  if (legacyStylesStarted || document.documentElement.dataset.coddyEngine !== "legacy") return;
   const link = document.querySelector('link[rel="stylesheet"][href$="/styles.css"]');
   if (!link) return;
   legacyStylesStarted = true;
@@ -322,4 +323,24 @@ export function transformCoddyColorMix(css) {
     }
   }
   return transformed + extra;
+}
+
+export function restrictCoddyWorkspaceProjects(root = document) {
+  const chip = root.querySelector('[data-testid="composer-workspace-chip"]');
+  if (!chip) return;
+  chip.style.pointerEvents = "none";
+  chip.setAttribute("aria-disabled", "true");
+  const currentName = chip.querySelector(".workspace-bar-text")?.textContent?.trim();
+  if (!currentName) return;
+  root.querySelectorAll('[data-testid^="workspace-recent-row-"]').forEach((row) => {
+    if (row.dataset.testid !== `workspace-recent-row-${currentName}`) row.remove();
+  });
+  root.querySelector('[data-testid="workspace-open-folder"]')?.remove();
+  root.querySelector(".workspace-modal")?.remove();
+}
+
+function installCoddyWorkspaceRestrictions() {
+  const apply = () => restrictCoddyWorkspaceProjects(document);
+  apply();
+  new MutationObserver(apply).observe(document.body, { childList: true, subtree: true });
 }
