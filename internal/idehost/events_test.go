@@ -76,6 +76,29 @@ func TestDispatchToolSkipsUnavailableClients(t *testing.T) {
 	}
 }
 
+func TestDispatchToolStaysInsideSubscriberWorkspace(t *testing.T) {
+	h := NewHub()
+	root := t.TempDir()
+	other := t.TempDir()
+	matching := h.SubscribeHandled([]string{"write"}, root)
+	foreign := h.SubscribeHandled([]string{"*"}, other)
+	defer h.Unsubscribe(matching)
+	defer h.Unsubscribe(foreign)
+
+	ev := Event{Type: "tool_execute", ToolName: "write", Cwd: other, Nonce: "secret"}
+	if !h.DispatchTool(ev) {
+		t.Fatal("matching workspace did not receive the call")
+	}
+	if got := <-foreign; got.Nonce != "secret" {
+		t.Fatalf("foreign subscriber got %+v", got)
+	}
+	select {
+	case got := <-matching:
+		t.Fatalf("call leaked into another workspace: %+v", got)
+	default:
+	}
+}
+
 func TestEditNotificationsStillBroadcast(t *testing.T) {
 	h := NewHub()
 	watcher := h.Subscribe()

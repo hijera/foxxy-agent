@@ -55,7 +55,7 @@ object HookEditTransform {
                 throw IllegalArgumentException("patch line ${quote(line)} outside a hunk")
             }
             val hunk = parseHunk(line)
-            val hunkStart = if (hunk.oldStart <= 0) 0 else hunk.oldStart - 1
+            val hunkStart = if (hunk.oldCount == 0) hunk.oldStart else if (hunk.oldStart <= 0) 0 else hunk.oldStart - 1
             if (hunkStart < sourceIndex) throw IllegalArgumentException("patch hunk overlaps a previous hunk")
             if (hunkStart > lines.size) throw IllegalArgumentException("patch hunk starts out of range")
             result.addAll(lines.subList(sourceIndex, hunkStart))
@@ -66,25 +66,27 @@ object HookEditTransform {
             var newSeen = 0
             while (i < diffLines.size && !diffLines[i].startsWith("@@")) {
                 val hunkLine = diffLines[i]
-                if (hunkLine.isEmpty() || hunkLine.startsWith("\\")) {
+                if (hunkLine.startsWith("\\") ||
+                    (hunkLine.isEmpty() && oldSeen == hunk.oldCount && newSeen == hunk.newCount)
+                ) {
                     i++
                     continue
                 }
-                val text = hunkLine.substring(1)
-                when (hunkLine[0]) {
-                    ' ' -> {
+                val text = if (hunkLine.isEmpty()) "" else hunkLine.substring(1)
+                when {
+                    hunkLine.isEmpty() || hunkLine[0] == ' ' -> {
                         verifySource(lines, sourceIndex, text, "context")
                         result.add(text)
                         sourceIndex++
                         oldSeen++
                         newSeen++
                     }
-                    '-' -> {
+                    hunkLine[0] == '-' -> {
                         verifySource(lines, sourceIndex, text, "delete")
                         sourceIndex++
                         oldSeen++
                     }
-                    '+' -> {
+                    hunkLine[0] == '+' -> {
                         result.add(text)
                         newSeen++
                     }
@@ -169,7 +171,9 @@ object HookEditTransform {
                 lineIndex = found + 1
             }
             if (chunk.oldLines.isEmpty()) {
-                val insertAt = if (lines.isNotEmpty() && lines.last().isEmpty()) lines.size - 1 else lines.size
+                val insertAt = if (chunk.context.isNotEmpty()) lineIndex
+                else if (lines.isNotEmpty() && lines.last().isEmpty()) lines.size - 1
+                else lines.size
                 replacements.add(Replacement(insertAt, 0, chunk.newLines.toList()))
                 continue
             }

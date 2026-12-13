@@ -48,8 +48,10 @@ internal object WindowsHiddenProcess {
     }
 
     private fun environmentBlock(overrides: Map<String, String>): Pointer {
-        val values = System.getenv() + overrides
-        val text = values.entries.sortedBy { it.key.uppercase() }
+        val values = java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+        values.putAll(System.getenv())
+        values.putAll(overrides)
+        val text = values.entries
             .joinToString("") { "${it.key}=${it.value}\u0000" } + "\u0000"
         val memory = Memory((text.length + 1).toLong() * 2)
         text.indices.forEach { memory.setShort(it.toLong() * 2, text[it].code.toShort()) }
@@ -72,19 +74,30 @@ internal object WindowsHiddenProcess {
     private fun watchDescendantConsoles(initialPid: Int) {
         if (!watchedPids.add(initialPid)) return
         Thread({
-            val known = mutableSetOf(initialPid)
-            var lastAliveAt = System.currentTimeMillis()
+            val initialStart = ProcessHandle.of(initialPid.toLong()).flatMap { it.info().startInstant() }.orElse(null)
+            if (initialStart == null) {
+                watchedPids.remove(initialPid)
+                return@Thread
+            }
+            val known = mutableMapOf(initialPid to initialStart)
+            val deadline = System.currentTimeMillis() + 10_000
             try {
-                while (System.currentTimeMillis() - lastAliveAt < 5_000) {
-                    var anyAlive = false
-                    ProcessHandle.allProcesses().forEach { process ->
-                        val parent = process.parent().map { it.pid().toInt() }.orElse(-1)
-                        if (parent in known) known += process.pid().toInt()
-                        if (process.pid().toInt() in known && process.isAlive) anyAlive = true
+                while (System.currentTimeMillis() < deadline && known.isNotEmpty()) {
+                    val processes = ProcessHandle.allProcesses().collect(java.util.stream.Collectors.toList())
+                    val byPid = processes.filter { it.info().startInstant().isPresent }.associateBy { it.pid().toInt() }
+                    known.entries.removeIf { (pid, started) ->
+                        val process = byPid[pid]
+                        process == null || !process.isAlive || process.info().startInstant().get() != started
                     }
-                    if (anyAlive) lastAliveAt = System.currentTimeMillis()
-                    hideConsolesOf(known)
-                    Thread.sleep(50)
+                    processes.forEach { process ->
+                        val parent = process.parent().map { it.pid().toInt() }.orElse(-1)
+                        if (parent in known && process.isAlive) {
+                            val started = process.info().startInstant().orElse(null)
+                            if (started != null) known[process.pid().toInt()] = started
+                        }
+                    }
+                    hideConsolesOf(known.keys)
+                    Thread.sleep(100)
                 }
             } finally {
                 watchedPids.remove(initialPid)

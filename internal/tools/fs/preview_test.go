@@ -116,3 +116,17 @@ func TestEditPreviewMatchesPlanWrite(t *testing.T) {
 		t.Fatal("plan_write preview must decline without a session directory")
 	}
 }
+
+func TestEditPreviewRejectsBlankPlanAndExistingFileReadErrors(t *testing.T) {
+	if _, _, _, ok, err := EditPreview("plan_write", `{"slug":"my-plan","content":"  \n"}`, "", t.TempDir()); !ok || err == nil {
+		t.Fatalf("blank plan preview: ok=%v err=%v, want a validation error", ok, err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, ok, err := EditPreview("write", `{"path":"file","content":"x"}`, dir, ""); !ok || err == nil {
+		t.Fatalf("unreadable existing path preview: ok=%v err=%v, want the read error", ok, err)
+	}
+}

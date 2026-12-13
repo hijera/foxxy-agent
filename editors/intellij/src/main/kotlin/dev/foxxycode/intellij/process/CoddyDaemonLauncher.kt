@@ -22,9 +22,13 @@ internal fun coddyDaemonReady(baseUrl: String): Boolean {
         conn.connectTimeout = 1500
         conn.readTimeout = 1500
         conn.requestMethod = "GET"
+        conn.instanceFollowRedirects = false
         val code = conn.responseCode
+        val body = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
         conn.disconnect()
-        code in 200..299 || code == 401 || code == 403
+        if (code !in 200..299 || body.isBlank()) return false
+        val config = JsonParser.parseString(body).asJsonObject
+        config.has("agent") || config.has("httpserver") || config.has("models")
     } catch (_: Exception) {
         false
     }
@@ -44,7 +48,24 @@ private fun readCoddyExtensionPackage(file: File): CoddyExtensionPackage {
     return CoddyExtensionPackage(json.get("version")?.asString ?: error("extension version is missing"), digest, bytes)
 }
 
+private val coddyExtensionLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
 internal fun syncCoddyFrontendExtension(baseUrl: String, packageFile: File) {
+    val key = baseUrl.trimEnd('/')
+    val mutex = coddyExtensionLocks.computeIfAbsent(key) { Any() }
+    synchronized(mutex) {
+        val lockPath = File(System.getProperty("java.io.tmpdir"), "foxxycode-extension-${Integer.toHexString(key.hashCode())}.lock")
+        java.io.RandomAccessFile(lockPath, "rw").use { lockFile ->
+            lockFile.channel.use { channel ->
+                channel.lock().use {
+                    syncCoddyFrontendExtensionLocked(key, packageFile)
+                }
+            }
+        }
+    }
+}
+
+private fun syncCoddyFrontendExtensionLocked(baseUrl: String, packageFile: File) {
     try {
         val pkg = readCoddyExtensionPackage(packageFile)
         val url = baseUrl.trimEnd('/')
@@ -60,9 +81,9 @@ internal fun syncCoddyFrontendExtension(baseUrl: String, packageFile: File) {
         val currentVersion = current?.get("version")?.asString.orEmpty()
         val enabled = current?.get("enabled")?.asBoolean == true
         if (currentSha == pkg.sha256 && currentVersion == pkg.version && enabled) return
-        if (current != null && (currentSha != pkg.sha256 || currentVersion != pkg.version)) {
-            coddyExtensionRequest(url, "/coddy/extensions/foxxycode-intellij", "DELETE")
-        }
+        // Upload before enabling and never delete the working package first. If
+        // the host refuses replacement, the old package remains available and
+        // the panel continues with the compatibility code it already had.
         if (currentSha != pkg.sha256 || currentVersion != pkg.version) {
             coddyExtensionRequest(url, "/coddy/extensions", "POST", pkg.bytes, "application/zip")
         }
@@ -148,7 +169,13 @@ internal class CoddyDaemonLauncher(
 
     private fun syncExtension(baseUrl: String) {
         if (SystemInfo.isWindows) WindowsHiddenProcess.watchRunningConsoles(home)
-        frontendExtension?.let { syncExtension(baseUrl, it) }
+        frontendExtension?.let {
+            try {
+                syncExtension(baseUrl, it)
+            } catch (e: Exception) {
+                com.intellij.openapi.diagnostic.Logger.getInstance("FoxxyCode").warn("Coddy frontend compatibility sync failed; using the installed package", e)
+            }
+        }
     }
 
     private fun launchCommand(host: String, fixedPort: Int): List<String> {
@@ -184,8 +211,15 @@ internal class CoddyDaemonLauncher(
 }
 
 private fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyEnvironment: Map<String, String>): String {
+    val outputFile = if (SystemInfo.isWindows) {
+        java.nio.file.Files.createTempFile("foxxycode-coddy-launch-", ".log").toFile()
+    } else {
+        null
+    }
     val process = if (SystemInfo.isWindows) {
-        WindowsHiddenProcess.start(args, workspace, proxyEnvironment, hideDescendantConsoles = true)
+        val redirect = com.intellij.util.execution.ParametersListUtil.join(args) + " > " +
+            com.intellij.util.execution.ParametersListUtil.join(listOf(outputFile!!.absolutePath)) + " 2>&1"
+        WindowsHiddenProcess.start(listOf("cmd.exe", "/d", "/c", redirect), workspace, proxyEnvironment, hideDescendantConsoles = true)
     } else {
         val builder = ProcessBuilder(args)
         builder.directory(File(workspace ?: System.getProperty("user.home")))
@@ -193,9 +227,24 @@ private fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyE
         builder.redirectErrorStream(true)
         builder.start()
     }
-    if (!process.waitFor(30, TimeUnit.SECONDS)) {
-        process.destroyForcibly()
-        throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", "command timeout"))
+    val output = if (outputFile == null) {
+        java.util.concurrent.CompletableFuture.supplyAsync {
+            process.inputStream.bufferedReader().use { it.readText() }
+        }
+    } else {
+        null
     }
-    return process.inputStream.bufferedReader().use { it.readText() }.trim()
+    try {
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", "command timeout"))
+        }
+        val text = if (outputFile != null) outputFile.readText().trim() else output!!.get(5, TimeUnit.SECONDS).trim()
+        if (process.exitValue() != 0) {
+            throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", text.ifBlank { "exit ${process.exitValue()}" }))
+        }
+        return text
+    } finally {
+        outputFile?.delete()
+    }
 }

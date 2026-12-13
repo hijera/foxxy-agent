@@ -41,7 +41,7 @@ class FoxxyCodeHookProcessTest {
     }
 
     @Test
-    fun `closing the IDE during a terminal hook ends transport without an answer`() {
+    fun `closing the IDE during a terminal hook reports an unknown outcome`() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -62,7 +62,7 @@ class FoxxyCodeHookProcessTest {
             val output = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
             assertTrue("hook process did not exit", process.waitFor(10, TimeUnit.SECONDS))
             assertEquals(0, process.exitValue())
-            assertEquals("", output)
+            assertTrue(output.contains("outcome is unknown"))
         } finally {
             release.countDown()
             server.stop(0)
@@ -72,13 +72,16 @@ class FoxxyCodeHookProcessTest {
     private fun startHook(url: String, token: String): Process {
         val java = File(File(System.getProperty("java.home"), "bin"), if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
         val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
+        val tokenFile = File.createTempFile("foxxycode-hook-token-", ".txt")
+        tokenFile.deleteOnExit()
+        tokenFile.writeText(token)
         return ProcessBuilder(
             java.absolutePath,
             "-cp",
             classPath.absolutePath,
             FoxxyCodeHookProcess::class.java.name,
             url,
-            token,
+            tokenFile.absolutePath,
         ).start()
     }
 }

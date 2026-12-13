@@ -88,10 +88,13 @@ func EditorNote(cwd string, snap ideenv.Snapshot) string {
 				fmt.Fprintf(&b, "## %s\n", rel(buf.Path))
 			}
 			b.WriteString(buf.Text)
+			if buf.OriginalBytes > len(buf.Text) {
+				fmt.Fprintf(&b, "\n[truncated: showing %d of %d bytes]", len(buf.Text), buf.OriginalBytes)
+			}
 		}
 	}
-	b.WriteString("\n</foxxycode_ide_context>")
-	return b.String()
+	b.WriteString("\n")
+	return strings.ReplaceAll(b.String(), "</foxxycode_ide_context>", "<\\/foxxycode_ide_context>") + "</foxxycode_ide_context>"
 }
 
 // terminalEnvMaxTerminals caps how many terminals are summarized in the
@@ -231,6 +234,11 @@ func pickTerminal(ts []ideterm.Terminal, name string) *ideterm.Terminal {
 
 // ContextNotes snapshots the current host once and renders the three prompt annotations.
 func ContextNotes(cwd, userText string) []string {
-	editor, terminals := ideenv.Get(), ideterm.Get()
+	return ContextNotesForSnapshot(cwd, userText, ideenv.Get())
+}
+
+// ContextNotesForSnapshot renders one previously scoped editor snapshot.
+func ContextNotesForSnapshot(cwd, userText string, editor ideenv.Snapshot) []string {
+	terminals := ideterm.Get()
 	return []string{EditorNote(cwd, editor), TerminalNote(terminals), TerminalMentionNote(userText, terminals)}
 }

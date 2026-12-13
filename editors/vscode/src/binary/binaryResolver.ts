@@ -30,6 +30,15 @@ export interface BinaryValidation {
   message: string;
 }
 
+export function supportsCoddyVersion(version: string): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 60)));
+}
+
 /** Resolve the foxxycode binary to use.
  *
  *  Resolution order (matches IntelliJ `FoxxyCodeBinaryResolver`):
@@ -87,6 +96,9 @@ export async function validateBinary(
   }
   const kind = detectBackendKind(help);
   if (kind === BackendKind.CODDY) {
+    if (!supportsCoddyVersion(version)) {
+      return { ok: false, version, message: t("binary.error.coddyVersion", version) };
+    }
     try {
       help = (await run(binaryPath, ["serve", "--help"])).stdout;
     } catch {

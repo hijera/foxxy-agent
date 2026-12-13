@@ -19,8 +19,14 @@ class TerminalCommandRunnerTest {
             commands += line
             buffer.text += when {
                 line == "echo native-terminal-ok" -> "user@box$ $line\nnative terminal output\n"
-                line.startsWith("echo FOXXYCODE_EXIT_") -> "user@box$ $line\nFOXXYCODE_EXIT_0\n"
-                line == "echo FOXXYCODE_DONE" -> "user@box$ $line\nFOXXYCODE_DONE\n"
+                line.startsWith("echo FOXXYCODE_EXIT_") -> {
+                    val marker = line.removePrefix("echo ").removeSuffix("\$?")
+                    "user@box$ $line\n${marker}0\n"
+                }
+                line.startsWith("echo FOXXYCODE_DONE_") -> {
+                    val marker = line.removePrefix("echo ")
+                    "user@box$ $line\n$marker\n"
+                }
                 else -> ""
             }
         }
@@ -42,15 +48,21 @@ class TerminalCommandRunnerTest {
 
     class ChangingWidget : JPanel() {
         private val buffer = FakeTextBuffer()
+        private val commands = mutableListOf<String>()
         var reads = 0
 
         fun executeCommand(line: String) {
+            commands += line
             buffer.text += "user@box$ $line\n"
         }
 
         fun getTerminalTextBuffer(): FakeTextBuffer {
             reads++
-            if (reads == 2) buffer.text += "delayed output\nFOXXYCODE_EXIT_0\nFOXXYCODE_DONE\n"
+            if (reads == 2) {
+                val exit = commands[1].removePrefix("echo ").removeSuffix("\$?")
+                val done = commands[2].removePrefix("echo ")
+                buffer.text += "delayed output\n${exit}0\n$done\n"
+            }
             return buffer
         }
     }
@@ -66,10 +78,10 @@ class TerminalCommandRunnerTest {
         assertTrue(result.handled)
         assertEquals("", result.error)
         assertEquals("native terminal output\n(exit code 0)", result.output)
-        assertEquals(
-            listOf("echo native-terminal-ok", "echo FOXXYCODE_EXIT_\$?", "echo FOXXYCODE_DONE"),
-            widget.commands,
-        )
+        assertEquals(3, widget.commands.size)
+        assertEquals("echo native-terminal-ok", widget.commands[0])
+        assertTrue(widget.commands[1].startsWith("echo FOXXYCODE_EXIT_"))
+        assertTrue(widget.commands[2].startsWith("echo FOXXYCODE_DONE_"))
     }
 
     @Test

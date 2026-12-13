@@ -28,6 +28,14 @@ class BackendKindTest {
     }
 
     @Test
+    fun `coddy version floor is enforced`() {
+        assertFalse(FoxxyCodeBinaryResolver.supportsCoddyVersion("1.4.59"))
+        assertTrue(FoxxyCodeBinaryResolver.supportsCoddyVersion("1.4.60"))
+        assertTrue(FoxxyCodeBinaryResolver.supportsCoddyVersion("2.0.0"))
+        assertFalse(FoxxyCodeBinaryResolver.supportsCoddyVersion("development"))
+    }
+
+    @Test
     fun `startup message keys name the actual backend`() {
         assertEquals("process.status.startingCoddy", BackendKind.CODDY.messageKey("process.status.starting"))
         assertEquals("process.status.restartingCoddy", BackendKind.CODDY.messageKey("process.status.restarting"))

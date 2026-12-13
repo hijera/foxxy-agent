@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -45,9 +45,11 @@ describe("Coddy hook definitions", () => {
     await removeHooks(dir, "one");
     const text = readFileSync(path.join(dir, "hooks.json"), "utf8");
     expect(text).not.toContain("one");
-    expect(text).toContain("token-two");
+    expect(text).not.toContain("token-two");
+    expect(readFileSync(path.join(dir, ".foxxycode-hook-two.token"), "utf8")).toBe("token-two");
     await removeHooks(dir, "two");
     expect(readFileSync(path.join(dir, "hooks.json"), "utf8")).not.toContain("ToolExecute");
+    expect(existsSync(path.join(dir, ".foxxycode-hook-two.token"))).toBe(false);
   });
 
   it("leaves malformed user JSON untouched", async () => {

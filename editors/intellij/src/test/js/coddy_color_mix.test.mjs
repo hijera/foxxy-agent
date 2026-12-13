@@ -43,6 +43,8 @@ test("keeps only the current project and disables folder picking", () => {
   const removed = [];
   const row = (name) => ({
     dataset: { testid: `workspace-recent-row-${name}` },
+    title: `/work/${name}`,
+    getAttribute(name) { return this[name] ?? null; },
     remove() { removed.push(name); },
   });
   const current = row("current-project");
@@ -51,8 +53,11 @@ test("keeps only the current project and disables folder picking", () => {
   const modal = { remove: () => removed.push("modal") };
   const chip = {
     style: {},
+    title: "/work/current-project",
     disabled: undefined,
     setAttribute(name, value) { this[name] = value; },
+    getAttribute(name) { return this[name] ?? null; },
+    addEventListener() {},
     querySelector: () => ({ textContent: "current-project" }),
   };
   const root = {
@@ -65,7 +70,8 @@ test("keeps only the current project and disables folder picking", () => {
     querySelectorAll: () => [current, other],
   };
   restrictCoddyWorkspaceProjects(root);
-  assert.equal(chip.style.pointerEvents, "none");
+  assert.equal(chip.disabled, true);
   assert.equal(chip["aria-disabled"], "true");
+  assert.equal(chip.tabindex, "-1");
   assert.deepEqual(removed, ["other-project", "open-folder", "modal"]);
 });

@@ -7169,7 +7169,13 @@ export function App() {
       // In an editor embed the host pushes a fresh IDE context snapshot (open
       // buffers included) before the message goes out, so the turn reads it.
       await hostBeforeSend();
-      if (!ownsPost() || abortCtl.signal.aborted) return;
+      if (!ownsPost() || abortCtl.signal.aborted) {
+        if (ownsPost() && abortCtl.signal.aborted) {
+          giveBack();
+          completedNormally = true;
+        }
+        return;
+      }
       const res = await fetch("/v1/responses", {
         method: "POST",
         headers: {

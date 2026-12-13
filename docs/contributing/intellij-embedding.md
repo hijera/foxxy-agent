@@ -99,6 +99,15 @@ Use `127.0.0.1` (or `localhost`) — the UI calls `crypto.randomUUID()`, which
 requires a trustworthy origin. Loopback HTTP qualifies; a non-loopback plain
 HTTP host does not.
 
+Before the main composer POST, the SPA awaits the optional
+`window.foxxycodeBeforeSend()` host function, bounded by 2.5 seconds so sending never hangs.
+The IntelliJ implementation POSTs `/foxxycode/ide/editor-state` with `workspace`,
+`openFiles`, `activeFile`, optional `selection`, and `buffers` (`path`, `text`, `dirty`;
+8 KiB per buffer, 8 buffers, 32 KiB total). Buffer text is consumed once by the matching
+project prompt. The JCEF query is created once with the reusable browser; its handler checks
+the current backend, so a Coddy → FoxxyCode switch keeps the hook. Coddy resolves immediately
+without posting because it has no editor-state route.
+
 ## Theme integration
 
 The UI has 7 built-in themes: `dark` (default), `light`, `midnight`,

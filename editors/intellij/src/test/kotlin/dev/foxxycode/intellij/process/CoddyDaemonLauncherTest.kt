@@ -106,7 +106,9 @@ class CoddyDaemonLauncherTest {
     fun `readiness uses the coddy API rather than an arbitrary listener`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/coddy/config") { exchange ->
-            exchange.sendResponseHeaders(200, -1)
+            val body = """{"httpserver":{}}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
             exchange.close()
         }
         server.start()

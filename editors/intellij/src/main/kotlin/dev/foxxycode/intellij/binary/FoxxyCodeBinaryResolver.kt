@@ -128,6 +128,14 @@ object FoxxyCodeBinaryResolver {
 
     fun supportsFrontendExtensionsHelp(help: String): Boolean = help.contains("-add-extension")
 
+    fun supportsCoddyVersion(version: String): Boolean {
+        val parts = Regex("""(\d+)\.(\d+)\.(\d+)""").find(version)?.groupValues ?: return false
+        val major = parts[1].toIntOrNull() ?: return false
+        val minor = parts[2].toIntOrNull() ?: return false
+        val patch = parts[3].toIntOrNull() ?: return false
+        return major > 1 || (major == 1 && (minor > 4 || (minor == 4 && patch >= 60)))
+    }
+
     /**
      * Confirms the binary runs and is a full-feature build that supports `foxxycode http`.
      * A lean build prints "http support is not built in" (see cmd/foxxycode/http_stub.go).
@@ -144,6 +152,9 @@ object FoxxyCodeBinaryResolver {
             ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
         val kind = BackendKind.detect(help)
         if (kind == BackendKind.CODDY) {
+            if (!supportsCoddyVersion(version)) {
+                return Validation(false, version, FoxxyCodeBundle.message("binary.error.coddyVersion", version))
+            }
             help = runCapture(binary, listOf("serve", "--help"))
                 ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
         }
@@ -166,9 +177,14 @@ object FoxxyCodeBinaryResolver {
             val proc = ProcessBuilder(listOf(binary.absolutePath) + args)
                 .redirectErrorStream(true)
                 .start()
-            val out = proc.inputStream.bufferedReader().readText()
-            proc.waitFor()
-            out
+            val output = java.util.concurrent.CompletableFuture.supplyAsync {
+                proc.inputStream.bufferedReader().use { it.readText() }
+            }
+            if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                return null
+            }
+            output.get(1, java.util.concurrent.TimeUnit.SECONDS)
         } catch (e: Exception) {
             null
         }

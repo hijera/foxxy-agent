@@ -20,7 +20,7 @@ class CoddyExtensionUpdateTest {
     fun `an old installed extension is replaced and enabled`() {
         ExtensionFixture(row("1.0.0", "old", true)).use { fixture ->
             syncCoddyFrontendExtension(fixture.url, fixture.packageFile)
-            assertEquals(listOf("GET", "DELETE", "POST", "PUT"), fixture.calls)
+            assertEquals(listOf("GET", "POST", "PUT"), fixture.calls)
             assertArrayEquals(fixture.packageFile.readBytes(), fixture.uploaded)
             assertEquals(PACKAGE_VERSION, fixture.installed?.get("version")?.asString)
             assertTrue(fixture.installed?.get("enabled")?.asBoolean == true)

@@ -11,6 +11,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/hooks"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/permission"
 	"github.com/hijera/foxxycode-agent/internal/plans"
@@ -145,6 +146,10 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 	result, execErr := a.executeToolCall(ctx, tc, toolEnv, mode, a.state.GetID(), !askAgain, 0)
 	a.state.AddMessage(a.callResultMessage(tc, result, execErr, callRules))
 	a.closeUnexecutedPermissionBatch(toolCallID)
+	if reason := a.hookStopReason; reason != "" {
+		a.hookStopReason = ""
+		return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
+	}
 	return a.continueReAct(ctx, mode, toolEnv)
 }
 
@@ -449,7 +454,14 @@ func backgroundConfig(cfg *config.Config) bgtask.Config {
 }
 
 // continueReAct runs the ReAct loop using messages already on the session (no new user turn).
-func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.Env) (string, error) {
+func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.Env) (turnStop string, turnErr error) {
+	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
+	a.turnEndAssistantText = ""
+	defer func() {
+		if hasTurnEnd {
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
+		}
+	}()
 	userText := lastUserText(a.state.GetMessages())
 	contextFiles := extractContextFiles(nil)
 	activeSkills := FilterSkillsForContext(a.state.GetSkills(), contextFiles)

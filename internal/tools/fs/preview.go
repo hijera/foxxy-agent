@@ -2,6 +2,7 @@ package fs
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 
@@ -42,7 +43,10 @@ func EditPreview(toolName, argsJSON, cwd, sessionDir string) (absPath string, be
 			return "", nil, nil, false, perr
 		}
 		absPath = ResolvePath(args.Path, cwd)
-		before, _ = os.ReadFile(absPath)
+		before, err = os.ReadFile(absPath)
+		if err != nil && !os.IsNotExist(err) {
+			return absPath, nil, nil, true, err
+		}
 		encoding := textenc.UTF8
 		if before != nil {
 			encoding, err = existingTextEncoding(before)
@@ -110,6 +114,9 @@ func EditPreview(toolName, argsJSON, cwd, sessionDir string) (absPath string, be
 		if sessionDir == "" {
 			return "", nil, nil, false, nil
 		}
+		if strings.TrimSpace(a.Content) == "" {
+			return "", nil, nil, true, errors.New("plan_write: content must not be empty")
+		}
 		if err = plans.ValidateSlug(strings.TrimSpace(a.Slug)); err != nil {
 			return "", nil, nil, false, err
 		}
@@ -123,7 +130,10 @@ func EditPreview(toolName, argsJSON, cwd, sessionDir string) (absPath string, be
 		if perr != nil {
 			return "", nil, nil, false, perr
 		}
-		before, _ = os.ReadFile(absPath)
+		before, err = os.ReadFile(absPath)
+		if err != nil && !os.IsNotExist(err) {
+			return absPath, nil, nil, true, err
+		}
 		return absPath, before, []byte(doc.Content), true, nil
 
 	default:

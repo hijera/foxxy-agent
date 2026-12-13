@@ -48,7 +48,7 @@ func (s *Server) foxxycodeIdeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSSEHeaders(w)
 
-	ch := ideEvents.SubscribeHandled(ideHandlesFromQuery(r))
+	ch := ideEvents.SubscribeHandled(ideHandlesFromQuery(r), strings.TrimSpace(r.URL.Query().Get("workspace")))
 	defer ideEvents.Unsubscribe(ch)
 
 	// Prime the stream so clients see a response immediately.

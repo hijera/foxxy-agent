@@ -18,6 +18,9 @@ import java.nio.file.attribute.PosixFilePermission
 object HookDefinitionInstaller {
     private const val MARKER = "--foxxycode-hook="
     private val gson = GsonBuilder().setPrettyPrinting().create()
+    private val jvmLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    private fun tokenFile(home: File, id: String): File = File(home, ".foxxycode-hook-$id.token")
 
     fun install(
         home: File,
@@ -26,7 +29,7 @@ object HookDefinitionInstaller {
         classPath: File,
         url: String,
         token: String,
-        isAlive: (String) -> Boolean = ::alive,
+        isAlive: (String, String, String) -> Boolean = ::alive,
     ) {
         withLock(home) { file ->
             val root = read(file)
@@ -36,10 +39,16 @@ object HookDefinitionInstaller {
             // matching tool call. Groups of other live instances answer their
             // probe and survive.
             removeManaged(root, id)
-            pruneStaleInstances(root, isAlive)
+            pruneStaleInstances(root, home, isAlive)
             val hooks = objectAt(root, "hooks")
-            addExecutor(hooks, "ToolExecute", "write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", java, classPath, url, token, id)
-            addExecutor(hooks, "FirstPrompt", "*", java, classPath, url, token, id)
+            val credential = tokenFile(home, id)
+            credential.writeText(token, StandardCharsets.UTF_8)
+            try {
+                Files.setPosixFilePermissions(credential.toPath(), setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+            } catch (_: UnsupportedOperationException) {
+            }
+            addExecutor(hooks, "ToolExecute", "write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", java, classPath, url, credential.absolutePath, id)
+            addExecutor(hooks, "FirstPrompt", "*", java, classPath, url, credential.absolutePath, id)
             write(file, root)
         }
     }
@@ -52,6 +61,7 @@ object HookDefinitionInstaller {
             val root = read(file)
             removeManaged(root, id)
             write(file, root)
+            tokenFile(home, id).delete()
         }
     }
 
@@ -86,15 +96,22 @@ object HookDefinitionInstaller {
     }
 
     private fun removeManaged(root: JsonObject, id: String) {
-        removeManagedMatching(root) { markerId, _ -> markerId == id }
+        removeManagedMatching(root, null) { markerId, _, _ -> markerId == id }
     }
 
     /**
      * Drops the managed handlers of instances that are not serving their endpoint
      * any more. Runs under the same lock as the install, once per panel start.
      */
-    private fun pruneStaleInstances(root: JsonObject, isAlive: (String) -> Boolean) {
-        removeManagedMatching(root) { _, url -> url.isBlank() || !isAlive(url) }
+    private fun pruneStaleInstances(root: JsonObject, home: File, isAlive: (String, String, String) -> Boolean) {
+        removeManagedMatching(root, home) { id, url, credential ->
+            if (url.isBlank()) return@removeManagedMatching true
+            var healthy = false
+            repeat(2) {
+                if (!healthy) healthy = isAlive(url, credential, id)
+            }
+            !healthy
+        }
     }
 
     /**
@@ -103,7 +120,7 @@ object HookDefinitionInstaller {
      * endpoint url sits two args before the marker (`-cp, classpath, class,
      * url, token, marker`). Nothing without the marker is ever touched.
      */
-    private fun removeManagedMatching(root: JsonObject, drop: (markerId: String, url: String) -> Boolean) {
+    private fun removeManagedMatching(root: JsonObject, home: File?, drop: (markerId: String, url: String, credential: String) -> Boolean) {
         val hooks = root.getAsJsonObject("hooks") ?: return
         for (event in hooks.entrySet().toList()) {
             val groups = event.value?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
@@ -113,7 +130,10 @@ object HookDefinitionInstaller {
                 val managed = handlers.filter { handler ->
                     handler.isJsonObject && handler.dropPredicate(drop)
                 }
-                managed.forEach { handlers.remove(it) }
+                managed.forEach {
+                    if (home != null) tokenFile(home, it.managedId()).delete()
+                    handlers.remove(it)
+                }
                 if (handlers.size() == 0) groups.remove(group)
             }
             if (groups.size() == 0) hooks.remove(event.key)
@@ -121,22 +141,31 @@ object HookDefinitionInstaller {
         if (hooks.size() == 0) root.remove("hooks")
     }
 
-    private fun JsonElement.dropPredicate(drop: (markerId: String, url: String) -> Boolean): Boolean {
+    private fun JsonElement.dropPredicate(drop: (markerId: String, url: String, credential: String) -> Boolean): Boolean {
         val args = asJsonObject.getAsJsonArray("args") ?: return false
         val markerIdx = args.indexOfFirst { it.isJsonPrimitive && it.asString.startsWith(MARKER) }
         if (markerIdx < 2) return false
         val markerId = args[markerIdx].asString.removePrefix(MARKER)
         val url = args.get(markerIdx - 2)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        return drop(markerId, url)
+        val credential = args.get(markerIdx - 1)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+        return drop(markerId, url, credential)
     }
 
-    /** Any HTTP answer - even a 401 for the probe's missing token - means the instance serves. */
-    private fun alive(url: String): Boolean = try {
+    private fun JsonElement.managedId(): String {
+        val args = asJsonObject.getAsJsonArray("args") ?: return ""
+        return args.firstOrNull { it.isJsonPrimitive && it.asString.startsWith(MARKER) }?.asString?.removePrefix(MARKER).orEmpty()
+    }
+
+    private fun alive(url: String, credential: String, id: String): Boolean = try {
+        val token = File(credential).readText(StandardCharsets.UTF_8).trim()
         val conn = URI.create(url).toURL().openConnection() as HttpURLConnection
         conn.connectTimeout = 500
         conn.readTimeout = 500
         conn.requestMethod = "GET"
-        conn.responseCode > 0
+        conn.setRequestProperty("X-FoxxyCode-Token", token)
+        val body = if (conn.responseCode == 200) conn.inputStream.bufferedReader().use { it.readText() } else ""
+        val identity = if (body.isBlank()) null else JsonParser.parseString(body).asJsonObject
+        identity?.get("service")?.asString == "foxxycode-coddy-hook" && identity.get("id")?.asString == id
     } catch (_: Exception) {
         false
     }
@@ -176,10 +205,14 @@ object HookDefinitionInstaller {
 
     private fun withLock(home: File, block: (File) -> Unit) {
         home.mkdirs()
-        RandomAccessFile(File(home, ".foxxycode-hooks.lock"), "rw").use { lockFile ->
-            lockFile.channel.use { channel ->
-                channel.lock().use {
-                    block(File(home, FoxxyCodeHookService.HOOKS_FILE))
+        val key = home.absoluteFile.normalize().path
+        val mutex = jvmLocks.computeIfAbsent(key) { Any() }
+        synchronized(mutex) {
+            RandomAccessFile(File(home, ".foxxycode-hooks.lock"), "rw").use { lockFile ->
+                lockFile.channel.use { channel ->
+                    channel.lock().use {
+                        block(File(home, FoxxyCodeHookService.HOOKS_FILE))
+                    }
                 }
             }
         }

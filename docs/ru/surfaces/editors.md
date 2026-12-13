@@ -25,7 +25,7 @@ FoxxyCode подключается к редактору двумя способ
 
 Панель обращается к собственному loopback-серверу, поэтому делит сессии с консолью и браузером через домашний каталог, а не через сеть. Сборка и упаковка описаны в [editors/intellij/README.md](../../../editors/intellij/README.md) и [editors/vscode/README.md](../../../editors/vscode/README.md); устройство SPA в панели JCEF описано в разделе [Встраивание UI в IntelliJ](../contributing/intellij-embedding.md).
 
-В IntelliJ параметр **Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** может останавливать backend при закрытии или скрытии его tool window. По умолчанию он выключен. Если его включить, закрытие также прерывает выполняющиеся ходы и фоновые задачи; повторное открытие панели снова запускает backend. Сохранённые сессии остаются на диске. Параметр применяется при следующем закрытии и общий для всех проектов. Явный запрос автодополнения кода всё равно может запустить backend, пока панель скрыта.
+В IntelliJ параметр **Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** может останавливать backend при закрытии или скрытии его tool window. По умолчанию он выключен. Если его включить, закрытие также прерывает ходы и фоновые задачи backend FoxxyCode; повторное открытие панели запускает его снова. Общий демон Coddy отсоединяется и продолжает работать. Сохранённые сессии остаются на диске. Параметр применяется при следующем закрытии и общий для всех проектов. Явный запрос автодополнения кода всё равно может запустить backend, пока панель скрыта.
 
 ![Необязательный флажок остановки процесса в настройках IntelliJ](../../assets/editors/intellij-stop-on-tab-close-disabled-dark-1280.png)
 
@@ -151,4 +151,4 @@ foxxycode acp --remote nas02 --remote-token "$FOXXYCODE_REMOTE_TOKEN"
 
 Более общие сбои - отсутствующий в `PATH` бинарник, отклонённый провайдером ключ, занятый порт - описаны в [Устранении неполадок](../getting-started/troubleshooting.md).
 
-<!-- docsgen:source sha256=db138551bacf35c8 -->
+<!-- docsgen:source sha256=9a1a8289c51aafe3 -->

@@ -78,10 +78,37 @@ func CompleteToolExecResult(toolCallID, nonce string, res acp.ToolExecutionResul
 		} else {
 			toolExecWaits[toolCallID] = rest
 		}
-		toolExecWaitsMu.Unlock()
 		w.ch <- res
+		toolExecWaitsMu.Unlock()
 		return true
 	}
 	toolExecWaitsMu.Unlock()
 	return false
+}
+
+// cancelToolExecWait atomically chooses cancellation over a later result. If a
+// result won first it is returned; after this function removes the wait, a late
+// HTTP answer receives 409 instead of a false 204.
+func cancelToolExecWait(toolCallID string, ch chan acp.ToolExecutionResult) (acp.ToolExecutionResult, bool) {
+	toolExecWaitsMu.Lock()
+	defer toolExecWaitsMu.Unlock()
+	select {
+	case res := <-ch:
+		return res, true
+	default:
+	}
+	ws := toolExecWaits[toolCallID]
+	for i, w := range ws {
+		if w.ch != ch {
+			continue
+		}
+		ws = append(ws[:i], ws[i+1:]...)
+		if len(ws) == 0 {
+			delete(toolExecWaits, toolCallID)
+		} else {
+			toolExecWaits[toolCallID] = ws
+		}
+		break
+	}
+	return acp.ToolExecutionResult{}, false
 }

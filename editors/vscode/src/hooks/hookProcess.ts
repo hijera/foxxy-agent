@@ -1,4 +1,5 @@
 import * as http from "node:http";
+import { readFileSync } from "node:fs";
 
 async function readStdin(): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -6,10 +7,21 @@ async function readStdin(): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+function unknownOutcome(): void {
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "ToolExecute",
+      handled: true,
+      toolError: "IDE hook outcome is unknown; inspect the file effect before retrying",
+    },
+  }));
+}
+
 async function main(): Promise<void> {
-  const [url, token] = process.argv.slice(2);
-  if (!url || !token) return;
+  const [url, tokenFile] = process.argv.slice(2);
+  if (!url || !tokenFile) return;
   try {
+    const token = readFileSync(tokenFile, "utf8").trim();
     const payload = await readStdin();
     const target = new URL(url);
     const answer = await new Promise<Buffer>((resolve, reject) => {
@@ -39,8 +51,9 @@ async function main(): Promise<void> {
       req.end(payload);
     });
     if (answer.length) process.stdout.write(answer);
+    else unknownOutcome();
   } catch {
-    // An unavailable IDE declines the hook and leaves local execution in place.
+    unknownOutcome();
   }
 }
 

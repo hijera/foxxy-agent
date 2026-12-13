@@ -4,40 +4,18 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import java.awt.Component
-import java.awt.Container
+import java.util.UUID
 
-/**
- * Runs a delegated `run_command` in an IDE terminal tab: the JetBrains terminal plugin
- * opens a local shell widget and the command is typed into it, so the user sees it run
- * in the Terminal tool window instead of a hidden process of the agent.
- *
- * The terminal plugin is an optional dependency (a host without it keeps working), so
- * every step reflects into `org.jetbrains.plugins.terminal.TerminalView` /
- * `ShellTerminalWidget` the way [FoxxyCodeTerminalContextService] reads the screen, and
- * an unknown terminal API means "not handled" - the agent runs the command itself.
- *
- * Completion and output are read from the terminal screen: a `FOXXYCODE_DONE` marker is
- * queued after the command (plus a `FOXXYCODE_EXIT_$?` line that reports the exit code
- * in a shell family-dependent way). The visible screen is what the terminal holds, so
- * very long output is captured as its tail. The run is complete only when the marker
- * shows up as its own output line ([TerminalCommandOutput.completed]); the echoed
- * `echo FOXXYCODE_DONE` command line also contains the marker text, and the terminal
- * prints it while the command may still be running.
- */
+/** Runs a bounded delegated command in a visible IDE terminal tab. */
 object FoxxyCodeTerminalCommandRunner {
     private val log = logger<FoxxyCodeTerminalCommandRunner>()
 
     data class Result(val handled: Boolean, val output: String = "", val error: String = "")
 
-    private const val DONE_MARKER = "FOXXYCODE_DONE"
-    private const val EXIT_MARKER = "FOXXYCODE_EXIT_"
     private const val TAB_PREFIX = "FoxxyCode: "
     private const val POLL_MS = 200L
     private const val SHELL_STARTUP_MS = 800L
 
-    /**
-     * @param timeoutMs how long to wait for the command to finish on screen
-     */
     fun run(project: Project, command: String, workDir: String?, timeoutMs: Long): Result {
         val widget: Component = try {
             createWidget(project, command, workDir)
@@ -50,19 +28,28 @@ object FoxxyCodeTerminalCommandRunner {
     }
 
     internal fun runWidget(widget: Component, command: String, timeoutMs: Long): Result {
+        val suffix = UUID.randomUUID().toString().replace("-", "")
+        val doneMarker = "FOXXYCODE_DONE_$suffix"
+        val exitMarker = "FOXXYCODE_EXIT_${suffix}_"
+        var submitted = false
         try {
             typeInto(widget, command)
-            typeInto(widget, "echo $EXIT_MARKER" + "$?")
-            typeInto(widget, "echo $DONE_MARKER")
+            submitted = true
+            typeInto(widget, "echo $exitMarker" + "$?")
+            typeInto(widget, "echo $doneMarker")
         } catch (t: Throwable) {
             log.debug("terminal command send failed: $t")
-            return Result(handled = false)
+            return if (submitted) {
+                Result(handled = true, error = "command was submitted to the IDE terminal but its completion marker failed; check the terminal before retrying")
+            } else {
+                Result(handled = false)
+            }
         }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             val screen = readScreen(widget)
-            if (TerminalCommandOutput.completed(screen)) {
-                return Result(handled = true, output = TerminalCommandOutput.extract(screen, command))
+            if (TerminalCommandOutput.completed(screen, doneMarker)) {
+                return Result(handled = true, output = TerminalCommandOutput.extract(screen, command, doneMarker, exitMarker))
             }
             Thread.sleep(POLL_MS)
         }
@@ -73,7 +60,6 @@ object FoxxyCodeTerminalCommandRunner {
         )
     }
 
-    /** Creates the shell tab on the EDT. */
     private fun createWidget(project: Project, command: String, workDir: String?): Component {
         var widget: Component? = null
         ApplicationManager.getApplication().invokeAndWait {
@@ -85,7 +71,6 @@ object FoxxyCodeTerminalCommandRunner {
         return widget ?: throw IllegalStateException("no terminal widget")
     }
 
-    /** Types one line into the shell (a queued line runs after the previous one ends). */
     private fun typeInto(widget: Component, line: String) {
         widget.javaClass.getMethod("executeCommand", String::class.java).invoke(widget, line)
     }
@@ -100,49 +85,40 @@ object FoxxyCodeTerminalCommandRunner {
     }
 }
 
-// Both parameters have the same JVM type, so reflection cannot catch swapping
-// the working directory with the tab title. Keep the API boundary testable.
 internal fun createLocalShellWidget(view: Any, workDir: String?, tabName: String): Component? =
     view.javaClass.getMethod("createLocalShellWidget", String::class.java, String::class.java)
         .invoke(view, workDir, tabName) as? Component
 
 /** Pure screen-scraping of a delegated terminal run; unit-tested without the platform. */
 object TerminalCommandOutput {
-
-    /**
-     * Reports the run complete only when `FOXXYCODE_DONE` appears as its own output
-     * line - a line that is exactly the marker once trimmed. The echoed command line
-     * (prompt + `echo FOXXYCODE_DONE`) also contains the marker text, and the terminal
-     * prints it while the command may still be running, so a substring search would
-     * report a slow command finished with empty output.
-     */
-    fun completed(screen: String): Boolean {
-        return screen.replace("\r\n", "\n").split('\n').any { it.trim() == "FOXXYCODE_DONE" }
+    fun completed(screen: String, doneMarker: String = "FOXXYCODE_DONE"): Boolean {
+        return screen.replace("\r\n", "\n").split('\n').any { it.trim() == doneMarker }
     }
 
-    /**
-     * Picks the command's own output out of the terminal screen: the text between the
-     * echoed command line and the `FOXXYCODE_DONE` marker. The exit code line is
-     * interpreted per shell family - `FOXXYCODE_EXIT_<n>` in a POSIX shell,
-     * `FOXXYCODE_EXIT_True/False` in PowerShell, and the literal `$?` where the shell
-     * did not expand it (cmd), where the exit code is reported as unknown.
-     */
-    fun extract(screen: String, command: String): String {
+    fun extract(
+        screen: String,
+        command: String,
+        doneMarker: String = "FOXXYCODE_DONE",
+        exitMarker: String = "FOXXYCODE_EXIT_",
+    ): String {
         val lines = screen.replace("\r\n", "\n").split('\n')
-        val doneAt = lines.indexOfLast { it.contains("FOXXYCODE_DONE") }
-        val cmdAt = lines.indexOfLast { it.contains(command) && !it.contains("FOXXYCODE_") }
+        val doneAt = lines.indexOfLast { it.trim() == doneMarker }
+        val cmdAt = lines.indexOfLast { it.contains(command) && !it.contains(doneMarker) && !it.contains(exitMarker) }
         if (doneAt < 0) return screen.trimEnd()
         val from = if (cmdAt in 0 until doneAt) cmdAt + 1 else 0
         val body = lines.subList(from, doneAt)
-            .filterNot { it.contains("FOXXYCODE_") }
+            .filterNot {
+                val trimmed = it.trim()
+                trimmed == doneMarker || trimmed.endsWith("echo $doneMarker") || it.contains(exitMarker)
+            }
             .joinToString("\n")
             .trimEnd()
-        val exitLine = lines.take(doneAt).lastOrNull { it.contains("FOXXYCODE_EXIT_") }.orEmpty()
+        val exitLine = lines.take(doneAt).lastOrNull { it.contains(exitMarker) }.orEmpty()
+        val numericExit = Regex(Regex.escape(exitMarker) + "(\\d+)\\s*$").find(exitLine)?.groupValues?.get(1)
         val exit = when {
-            Regex("""FOXXYCODE_EXIT_(\d+)\s*$""").find(exitLine)?.groupValues?.get(1) != null ->
-                Regex("""FOXXYCODE_EXIT_(\d+)\s*$""").find(exitLine)!!.groupValues[1]
-            exitLine.contains("FOXXYCODE_EXIT_True") -> "0"
-            exitLine.contains("FOXXYCODE_EXIT_False") -> "1"
+            numericExit != null -> numericExit
+            exitLine.contains(exitMarker + "True") -> "0"
+            exitLine.contains(exitMarker + "False") -> "1"
             else -> ""
         }
         val exitNote = if (exit.isEmpty()) "exit code unknown (shell did not expand it)" else "exit code $exit"

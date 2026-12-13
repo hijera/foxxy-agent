@@ -416,7 +416,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
 		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
 	})
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
 		Model:     a.state.EffectiveModelID(a.cfg),

@@ -16,7 +16,7 @@ import (
 func TestIDEToolRoutingFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name:    "ide-tool-routing",
-		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/ide_tool_routing.feature"}, TestingT: t},
+		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/ide_tool_routing.feature"}, TestingT: t, Strict: true},
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			var clients []chan ideEvent
 			var done chan ideExecOutcome

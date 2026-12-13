@@ -167,6 +167,8 @@ val coddyFrontendExtension by tasks.registering(Zip::class) {
     from(layout.projectDirectory.dir("src/main/resources/coddy-ui-compat"))
     archiveFileName.set("foxxycode-intellij.zip")
     destinationDirectory.set(layout.buildDirectory.dir("coddy-ui"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
 
 // On Windows `npm` is a batch file (npm.cmd); Gradle Exec needs the .cmd extension to launch it.

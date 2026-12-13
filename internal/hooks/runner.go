@@ -163,10 +163,10 @@ func subjectMatches(ev Event, matcher string) bool {
 	}
 }
 
-// Run executes every matching handler in catalog order and merges their
-// answers. Handlers run one after another, each seeing the input as
-// rewritten by the previous one; all of them run even after a deny, so an
-// audit hook sees every call. Async handlers are started and not awaited.
+// Run executes matching handlers in catalog order and merges their answers.
+// PreToolUse handlers run through a deny so audit hooks see the call. ToolExecute
+// stops at the first handled answer, and also stops after a stop/block decision
+// or cancellation. Async handlers are started and not awaited.
 func (r *Runner) Run(ctx context.Context, ev Event) Outcome {
 	var out Outcome
 	handlers := r.matching(ev)

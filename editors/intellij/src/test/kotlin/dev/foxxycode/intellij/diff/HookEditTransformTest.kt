@@ -79,5 +79,32 @@ class HookEditTransformTest {
         }
     }
 
+    @Test
+    fun `zero count unified insertion goes after the preceding line`() {
+        val patch = "@@ -2,0 +3 @@\n+inserted\n"
+        assertEquals(
+            "one\ntwo\ninserted\nthree\n",
+            HookEditTransform.apply("apply_patch", """{"patch":${gsonString(patch)}}""", "one\ntwo\nthree\n"),
+        )
+    }
+
+    @Test
+    fun `anchored insertion without a patch final newline stays at the anchor`() {
+        val patch = "*** Begin Patch\n*** Update File: a.txt\n@@ two\n+inserted\n*** End Patch"
+        assertEquals(
+            "one\ntwo\ninserted\nthree\n",
+            HookEditTransform.apply("apply_patch", """{"patch":${gsonString(patch)}}""", "one\ntwo\nthree\n"),
+        )
+    }
+
+    @Test
+    fun `an empty unified context line counts toward the hunk`() {
+        val patch = "@@ -2,1 +2,1 @@\n"
+        assertEquals(
+            "one\n\nthree\n",
+            HookEditTransform.apply("apply_patch", """{"patch":${gsonString(patch)}}""", "one\n\nthree\n"),
+        )
+    }
+
     private fun gsonString(value: String): String = com.google.gson.JsonPrimitive(value).toString()
 }

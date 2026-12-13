@@ -98,7 +98,9 @@ func NotifyPlanWrite(env *tooling.Env, argsJSON string) {
 	if env.PersistPlanDocument != nil {
 		env.PersistPlanDocument(*doc)
 	}
-	SendDesignPlanUpdate(env, *doc)
+	if env.SendDesignPlanUpdate != nil {
+		env.SendDesignPlanUpdate(*doc)
+	}
 }
 
 // SendDesignPlanUpdate emits a standard plan update with design-plan _meta.

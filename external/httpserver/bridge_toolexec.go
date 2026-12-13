@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -24,8 +25,8 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 	if sid == "" || tcid == "" || name == "" {
 		return notHandled, fmt.Errorf("sessionId, toolCallId and toolName are required")
 	}
-	if !ideEvents.HandlesTool(name) {
-		return notHandled, nil
+	if err := ctx.Err(); err != nil {
+		return acp.ToolExecutionResult{Status: acp.ToolExecHandled, Err: "cancelled before IDE dispatch"}, err
 	}
 	// A session that switched to another workspace (a worktree) must not have a
 	// client attached to this checkout execute its calls: the paths would land in
@@ -36,6 +37,9 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 	sd := s.sessionDir
 	s.mu.Unlock()
 	if reqCwd := strings.TrimSpace(req.Cwd); reqCwd != "" && !session.SameWorkspacePath(reqCwd, cwd) {
+		return notHandled, nil
+	}
+	if !ideEvents.HandlesTool(name, cwd) {
 		return notHandled, nil
 	}
 	nonce, err := newIDENonce()
@@ -56,15 +60,23 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 		Nonce:      nonce,
 		Cwd:        cwd,
 	}
-	// The agent's answer window travels with the request: a client that starts
-	// work after it expired races the local fallback the agent already ran.
+	// The agent's answer window travels with the request. A client must not start
+	// work after it expires; the agent will report an unknown outcome rather than
+	// repeat a call that may already have run.
 	if dl, ok := ctx.Deadline(); ok {
 		ev.Deadline = dl.UnixMilli()
 	}
 	// Filesystem write tools carry the resolved diff, so the client applies
 	// exactly what the local write would have produced (and can refuse on a
 	// buffer that no longer matches `before`).
-	if absPath, before, after, ok, perr := toolfs.EditPreview(name, req.ArgsJSON, cwd, sd); ok && perr == nil {
+	absPath, before, after, hasPreview, previewErr := toolfs.EditPreview(name, req.ArgsJSON, cwd, sd)
+	if previewErr != nil {
+		return notHandled, nil
+	}
+	if hasPreview {
+		if !utf8.Valid(before) || !utf8.Valid(after) {
+			return notHandled, nil
+		}
 		ev.Path = absPath
 		ev.Before = string(before)
 		ev.After = string(after)
@@ -77,6 +89,13 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 	case res := <-ch:
 		return res, nil
 	case <-ctx.Done():
-		return notHandled, ctx.Err()
+		if res, ok := cancelToolExecWait(tcid, ch); ok {
+			return res, nil
+		}
+		res := acp.ToolExecutionResult{
+			Status: acp.ToolExecHandled,
+			Err:    "IDE execution outcome is unknown after " + ctx.Err().Error() + "; inspect the command or file effect before retrying",
+		}
+		return res, ctx.Err()
 	}
 }

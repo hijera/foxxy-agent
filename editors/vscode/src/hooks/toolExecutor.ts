@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { isUtf8 } from "node:buffer";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { applyHookEdit } from "./editTransform";
 
@@ -13,12 +13,20 @@ export interface HookPayload {
 }
 
 export class CoddyToolExecutor {
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(
     private readonly workspaceRoot: string | undefined,
     private readonly enabled: () => boolean,
   ) {}
 
   async execute(payload: HookPayload): Promise<Record<string, unknown>> {
+    const run = this.queue.then(() => this.executeOne(payload), () => this.executeOne(payload));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async executeOne(payload: HookPayload): Promise<Record<string, unknown>> {
     if (payload.hook_event_name !== "ToolExecute" || payload.subagent !== undefined || !this.enabled()) return {};
     const tool = payload.tool_name ?? "";
     if (!["write", "edit", "apply_patch"].includes(tool)) return {};
@@ -44,6 +52,7 @@ export class CoddyToolExecutor {
       try { document = await vscode.workspace.openTextDocument(uri); } catch { return {}; }
       if (document.isDirty) return failed("unsaved changes in the editor; save or revert them and retry");
     }
+    const version = document?.version ?? 0;
     const before = document?.getText() ?? "";
     let after: string;
     try {
@@ -58,16 +67,48 @@ export class CoddyToolExecutor {
       edit.createFile(uri);
       edit.insert(uri, new vscode.Position(0, 0), stripBom(after));
     } else {
+      if (document!.isDirty || (document!.version ?? 0) !== version) {
+        return failed("the editor document changed while the edit was prepared; re-read and retry");
+      }
       edit.replace(uri, fullRange(document!), normalizeEol(stripBom(after)));
     }
-    if (!(await vscode.workspace.applyEdit(edit))) return failed("the editor rejected the workspace edit");
-    if (exists) {
-      if (!(await document!.save())) return failed("could not save the editor document");
-    } else {
-      const created = await vscode.workspace.openTextDocument(uri);
-      if (created && !(await created.save())) return failed("could not save the new document");
+    let applied: boolean;
+    try {
+      applied = await vscode.workspace.applyEdit(edit);
+    } catch (error) {
+      return failed(`IDE edit outcome is unknown (${(error as Error).message}); inspect the document before retrying`);
     }
-    return handled(exists ? "applied through the IDE document" : `created ${file}`);
+    if (!applied) return failed("the editor rejected the workspace edit; inspect the document before retrying");
+
+    if (exists) {
+      try {
+        if (await document!.save()) return handled("applied through the IDE document");
+      } catch {
+        // Roll back below.
+      }
+      const restored = await this.restore(document!, before);
+      return failed(restored
+        ? "could not save the editor document; the original text was restored"
+        : "could not save the editor document; inspect the mutated buffer before retrying");
+    }
+
+    try {
+      const created = await vscode.workspace.openTextDocument(uri);
+      if (created && await created.save()) return handled(`created ${file}`);
+    } catch {
+      // The creation may already be visible in the editor or on disk.
+    }
+    return failed("the new document was created but its save outcome is unknown; inspect it before retrying");
+  }
+
+  private async restore(document: vscode.TextDocument, before: string): Promise<boolean> {
+    try {
+      const rollback = new vscode.WorkspaceEdit();
+      rollback.replace(vscode.Uri.file(document.uri.fsPath), fullRange(document), before);
+      return await vscode.workspace.applyEdit(rollback);
+    } catch {
+      return false;
+    }
   }
 
   private owns(cwd: string | undefined): boolean {
@@ -76,11 +117,32 @@ export class CoddyToolExecutor {
 
   private insideWorkspace(target: string): boolean {
     if (!this.workspaceRoot) return false;
-    const root = path.resolve(this.workspaceRoot);
-    const relative = path.relative(root, path.resolve(target));
+    const root = canonicalExisting(path.resolve(this.workspaceRoot));
+    const resolved = canonicalWithExistingParent(target);
+    const fold = process.platform === "win32" || process.platform === "darwin";
+    const comparableRoot = fold ? root.toLowerCase() : root;
+    const comparableTarget = fold ? resolved.toLowerCase() : resolved;
+    const relative = path.relative(comparableRoot, comparableTarget);
     const outside = relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
     return !outside;
   }
+}
+
+function canonicalExisting(target: string): string {
+  try { return realpathSync.native(target); } catch { return path.resolve(target); }
+}
+
+function canonicalWithExistingParent(target: string): string {
+  const resolved = path.resolve(target);
+  let current = resolved;
+  const suffix: string[] = [];
+  while (!existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    suffix.unshift(path.basename(current));
+    current = parent;
+  }
+  return path.join(canonicalExisting(current), ...suffix);
 }
 
 function handled(output: string): Record<string, unknown> {

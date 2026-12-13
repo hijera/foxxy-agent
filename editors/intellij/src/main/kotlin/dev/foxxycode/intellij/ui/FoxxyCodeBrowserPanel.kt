@@ -220,18 +220,18 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             // JS→Kotlin channel for the pre-send context snapshot: the SPA calls
             // window.foxxycodeBeforeSend() before posting a message, the plugin
             // pushes an editor-state snapshot with buffer contents and answers.
-            // Only a backend with the editor-state route can answer the push, so
-            // a Coddy panel installs no bridge and the SPA never waits.
-            if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
-                val before = JBCefJSQuery.create(it as JBCefBrowserBase)
-                before.addHandler { _ ->
+            // Created once with the reusable browser. The handler checks the
+            // current backend so a Coddy -> FoxxyCode switch cannot lose it.
+            val before = JBCefJSQuery.create(it as JBCefBrowserBase)
+            before.addHandler { _ ->
+                if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
                     dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService.getInstance(project).pushWithBuffers()
-                    notifyBeforeSendDone()
-                    null
                 }
-                Disposer.register(it, before)
-                beforeSendQuery = before
+                notifyBeforeSendDone()
+                null
             }
+            Disposer.register(it, before)
+            beforeSendQuery = before
             installBrowserDragHandler(it)
             // CEF drops every download nobody claims, which is why a plain
             // `<a download>` in the panel used to do nothing at all. Claiming it

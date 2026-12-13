@@ -1,11 +1,5 @@
-// Package ideenv holds a process-global snapshot of the IDE editor state
-// (open tabs + active file) reported by IDE extensions over HTTP.
-//
-// There is one foxxycode process per workspace, so a single package-level
-// snapshot is sufficient. The HTTP layer writes it when an editor reports a
-// change; internal/agent reads it when assembling a turn's user message so the
-// model knows which files the user is actively viewing (mirroring the
-// environment context other coding agents inject each turn).
+// Package ideenv holds the latest IDE editor state (open tabs, active file and
+// a one-shot pre-send buffer snapshot) reported by IDE extensions over HTTP.
 package ideenv
 
 import (
@@ -16,26 +10,21 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/textutil"
 )
 
-// maxSelectionBytes caps the stored selection text; the tail is kept,
-// mirroring internal/ideterm output capping.
 const maxSelectionBytes = 16 * 1024
 
-// Buffer caps: the open-buffer snapshot is ambient context ("everything open in
-// the IDE"), so it is bounded per file and in total. The tail is kept, like the
-// terminal output - the end of a buffer is where the user is working.
 const (
 	maxBufferBytes = 8 * 1024
 	maxBufferTotal = 32 * 1024
 	maxBuffers     = 8
 )
 
-// Buffer is one open editor buffer: its absolute path, the document text (the
-// unsaved one, when the user has edits the disk does not) and whether the
-// document holds unsaved changes.
+// Buffer is one open editor buffer. OriginalBytes is the document size before
+// the ambient-context cap was applied.
 type Buffer struct {
-	Path  string
-	Text  string
-	Dirty bool
+	Path          string
+	Text          string
+	Dirty         bool
+	OriginalBytes int
 }
 
 // Selection is the current editor text selection: absolute file path, 1-based
@@ -49,18 +38,12 @@ type Selection struct {
 
 // Snapshot is the latest editor state reported by an IDE client.
 type Snapshot struct {
-	// OpenFiles lists the absolute paths of the open editor tabs.
-	OpenFiles []string
-	// ActiveFile is the absolute path of the focused editor, or "" when none.
+	OpenFiles  []string
 	ActiveFile string
-	// Selection is the current text selection, or nil when none.
-	Selection *Selection
-	// Buffers holds the open editor buffers with their document text, filled
-	// by the pre-send snapshot an IDE plugin pushes. Empty when the client
-	// reports only tabs.
-	Buffers []Buffer
-	// At is the time the snapshot was last set (UTC).
-	At time.Time
+	Selection  *Selection
+	Buffers    []Buffer
+	Workspace  string
+	At         time.Time
 }
 
 var (
@@ -68,54 +51,72 @@ var (
 	current Snapshot
 )
 
-// Set stores the latest editor snapshot. Blank paths are dropped and the
-// open-files slice is copied defensively so later mutation by the caller does
-// not race with readers. A selection with a blank file, invalid line range, or
-// blank text is dropped; selection text is capped at maxSelectionBytes.
+// Set stores editor state without buffer contents.
 func Set(openFiles []string, activeFile string, sel *Selection) {
 	SetWithBuffers(openFiles, activeFile, sel, nil)
 }
 
-// SetWithBuffers additionally stores the open editor buffers a pre-send
-// snapshot carries (their unsaved document text).
+// SetWithBuffers stores an unscoped snapshot. Buffer contents without a
+// workspace are retained for compatibility but are never injected into a turn.
 func SetWithBuffers(openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
+	SetWithBuffersForWorkspace("", openFiles, activeFile, sel, buffers)
+}
+
+// SetWithBuffersForWorkspace stores a pre-send buffer snapshot bound to one IDE project.
+func SetWithBuffersForWorkspace(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
+	store(workspace, openFiles, activeFile, sel, buffers, true)
+}
+
+// SetForWorkspace updates tabs and selection while preserving a pre-send buffer
+// snapshot from the same project. A buffers field is intentionally absent here.
+func SetForWorkspace(workspace string, openFiles []string, activeFile string, sel *Selection) {
+	store(workspace, openFiles, activeFile, sel, nil, false)
+}
+
+func store(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer, buffersPresent bool) {
 	cleaned := make([]string, 0, len(openFiles))
 	for _, f := range openFiles {
 		if f = strings.TrimSpace(f); f != "" {
 			cleaned = append(cleaned, f)
 		}
 	}
+	workspace = strings.TrimSpace(workspace)
 	mu.Lock()
-	current = Snapshot{
+	next := Snapshot{
 		OpenFiles:  cleaned,
 		ActiveFile: strings.TrimSpace(activeFile),
 		Selection:  cleanSelection(sel),
-		Buffers:    cleanBuffers(buffers),
+		Workspace:  workspace,
 		At:         time.Now().UTC(),
 	}
+	if buffersPresent {
+		next.Buffers = cleanBuffers(buffers)
+	} else if current.Workspace == workspace {
+		next.Buffers = current.Buffers
+	}
+	current = next
 	mu.Unlock()
 }
 
-// cleanBuffers keeps named buffers with non-blank text, the tail of each capped
-// at maxBufferBytes and the whole set at maxBuffers / maxBufferTotal. A blank
-// text is dropped: a buffer the IDE opened but never filled adds nothing.
 func cleanBuffers(buffers []Buffer) []Buffer {
-	out := make([]Buffer, 0, len(buffers))
+	capacity := len(buffers)
+	if capacity > maxBuffers {
+		capacity = maxBuffers
+	}
+	out := make([]Buffer, 0, capacity)
 	total := 0
 	for _, b := range buffers {
 		path := strings.TrimSpace(b.Path)
-		if path == "" {
+		if path == "" || len(out) >= maxBuffers {
 			continue
 		}
+		originalBytes := len(b.Text)
 		text := textutil.TailBytes(b.Text, maxBufferBytes)
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" || total+len(text) > maxBufferTotal {
 			continue
-		}
-		if len(out) >= maxBuffers || total+len(text) > maxBufferTotal {
-			break
 		}
 		total += len(text)
-		out = append(out, Buffer{Path: path, Text: text, Dirty: b.Dirty})
+		out = append(out, Buffer{Path: path, Text: strings.Clone(text), Dirty: b.Dirty, OriginalBytes: originalBytes})
 	}
 	if len(out) == 0 {
 		return nil
@@ -134,24 +135,28 @@ func cleanSelection(sel *Selection) *Selection {
 	return &Selection{File: file, StartLine: sel.StartLine, EndLine: sel.EndLine, Text: textutil.TailBytes(sel.Text, maxSelectionBytes)}
 }
 
-// Get returns a copy of the latest editor snapshot. The zero snapshot (no
-// OpenFiles, empty ActiveFile) is returned when no IDE has reported state.
+// Get returns a defensive copy of the latest editor snapshot.
 func Get() Snapshot {
 	mu.RLock()
 	defer mu.RUnlock()
-	cp := make([]string, len(current.OpenFiles))
-	copy(cp, current.OpenFiles)
+	cp := append([]string(nil), current.OpenFiles...)
 	var sel *Selection
 	if current.Selection != nil {
 		s := *current.Selection
 		sel = &s
 	}
-	var bufs []Buffer
-	if len(current.Buffers) > 0 {
-		bufs = make([]Buffer, len(current.Buffers))
-		copy(bufs, current.Buffers)
+	bufs := append([]Buffer(nil), current.Buffers...)
+	return Snapshot{OpenFiles: cp, ActiveFile: current.ActiveFile, Selection: sel, Buffers: bufs, Workspace: current.Workspace, At: current.At}
+}
+
+// ConsumeBuffers clears only the exact pre-send snapshot a matching turn used.
+// A newer editor-state push is left intact for its own prompt.
+func ConsumeBuffers(workspace string, at time.Time) {
+	mu.Lock()
+	if current.Workspace == workspace && current.At.Equal(at) {
+		current.Buffers = nil
 	}
-	return Snapshot{OpenFiles: cp, ActiveFile: current.ActiveFile, Selection: sel, Buffers: bufs, At: current.At}
+	mu.Unlock()
 }
 
 // Reset clears the stored snapshot. Intended for tests.

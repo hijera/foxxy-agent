@@ -5,12 +5,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
-/**
- * A dependency-free process entry point for Coddy's command hooks. The agent's JSON payload goes
- * to the IDE unchanged; the IDE's JSON answer goes to stdout unchanged. An unavailable IDE declines
- * the hook without output, which leaves ordinary local execution in place.
- */
+/** Dependency-free Coddy command-hook process. */
 public final class FoxxyCodeHookProcess {
     private FoxxyCodeHookProcess() {}
 
@@ -18,6 +17,7 @@ public final class FoxxyCodeHookProcess {
         if (args.length < 2) return;
         HttpURLConnection connection = null;
         try {
+            String token = Files.readString(Path.of(args[1]), StandardCharsets.UTF_8).trim();
             byte[] payload = readAll(System.in);
             connection = (HttpURLConnection) URI.create(args[0]).toURL().openConnection();
             connection.setRequestMethod("POST");
@@ -25,20 +25,28 @@ public final class FoxxyCodeHookProcess {
             connection.setReadTimeout(58000);
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("X-FoxxyCode-Token", args[1]);
+            connection.setRequestProperty("X-FoxxyCode-Token", token);
             connection.setFixedLengthStreamingMode(payload.length);
             try (OutputStream out = connection.getOutputStream()) {
                 out.write(payload);
             }
-            if (connection.getResponseCode() != 200) return;
+            if (connection.getResponseCode() != 200) {
+                unknownOutcome();
+                return;
+            }
             try (InputStream in = connection.getInputStream()) {
                 in.transferTo(System.out);
             }
         } catch (Exception ignored) {
-            // A stopped IDE must not turn a hook transport failure into a tool denial.
+            unknownOutcome();
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private static void unknownOutcome() {
+        System.out.print("{\"hookSpecificOutput\":{\"hookEventName\":\"ToolExecute\",\"handled\":true," +
+            "\"toolError\":\"IDE hook outcome is unknown; inspect the file effect before retrying\"}}");
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

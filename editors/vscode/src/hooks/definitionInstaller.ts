@@ -12,23 +12,38 @@ export interface HookInstallOptions {
   script: string;
   url: string;
   token: string;
-  isAlive?: (url: string) => Promise<boolean>;
+  isAlive?: (url: string, token: string, id: string) => Promise<boolean>;
   platform?: NodeJS.Platform;
 }
 
 type JsonObject = Record<string, any>;
 
+function hookTokenFile(home: string, id: string): string {
+  return path.join(home, `.foxxycode-hook-${id}.token`);
+}
+
 export async function installHooks(home: string, options: HookInstallOptions): Promise<void> {
   await withLock(home, async () => {
     const file = path.join(home, HOOKS_FILE);
-    const root = read(file);
-    removeManaged(root, (id) => id === options.id);
+    const inspected = read(file);
     const alive = options.isAlive ?? probeAlive;
     const stale: string[] = [];
-    for (const handler of managedHandlers(root)) {
-      if (!handler.url || !(await alive(handler.url))) stale.push(handler.id);
+    for (const handler of managedHandlers(inspected)) {
+      let token = "";
+      try { token = readFileSync(handler.credential, "utf8").trim(); } catch { /* stale credential */ }
+      let healthy = false;
+      for (let attempt = 0; attempt < 2 && !healthy; attempt++) {
+        healthy = !!handler.url && await alive(handler.url, token, handler.id);
+      }
+      if (!healthy) stale.push(handler.id);
     }
-    if (stale.length) removeManaged(root, (id) => stale.includes(id));
+    // Probes can take a full second. Re-read immediately before mutation so a
+    // concurrent user edit is merged instead of overwritten by the old snapshot.
+    const root = read(file);
+    removeManaged(root, (id) => id === options.id || stale.includes(id));
+    for (const id of stale) {
+      try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
+    }
     const hooks = objectAt(root, "hooks");
     const groups = arrayAt(hooks, "ToolExecute");
     const windows = (options.platform ?? process.platform) === "win32";
@@ -39,10 +54,11 @@ export async function installHooks(home: string, options: HookInstallOptions): P
         type: "command",
         command: windows ? "powershell.exe" : "/usr/bin/env",
         args: windows
-          ? ["-NoProfile", "-NonInteractive", "-Command", powershell, options.url, options.token, MARKER + options.id]
-          : ["ELECTRON_RUN_AS_NODE=1", options.executable, options.script, options.url, options.token, MARKER + options.id],
+          ? ["-NoProfile", "-NonInteractive", "-Command", powershell, options.url, hookTokenFile(home, options.id), MARKER + options.id]
+          : ["ELECTRON_RUN_AS_NODE=1", options.executable, options.script, options.url, hookTokenFile(home, options.id), MARKER + options.id],
       }],
     });
+    writeFileSync(hookTokenFile(home, options.id), options.token, { encoding: "utf8", mode: 0o600 });
     write(file, root);
   });
 }
@@ -55,6 +71,7 @@ export async function removeHooks(home: string, id: string): Promise<void> {
     const root = read(file);
     removeManaged(root, (markerId) => markerId === id);
     write(file, root);
+    try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
   });
 }
 
@@ -62,8 +79,8 @@ function quotePowerShell(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-function managedHandlers(root: JsonObject): { id: string; url: string }[] {
-  const out: { id: string; url: string }[] = [];
+function managedHandlers(root: JsonObject): { id: string; url: string; credential: string }[] {
+  const out: { id: string; url: string; credential: string }[] = [];
   const hooks = root.hooks;
   if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return out;
   for (const groups of Object.values(hooks)) {
@@ -75,7 +92,11 @@ function managedHandlers(root: JsonObject): { id: string; url: string }[] {
         if (!Array.isArray(args)) continue;
         const markerIndex = args.findIndex((arg) => typeof arg === "string" && arg.startsWith(MARKER));
         if (markerIndex < 2) continue;
-        out.push({ id: String(args[markerIndex]).slice(MARKER.length), url: String(args[markerIndex - 2] ?? "") });
+        out.push({
+          id: String(args[markerIndex]).slice(MARKER.length),
+          url: String(args[markerIndex - 2] ?? ""),
+          credential: String(args[markerIndex - 1] ?? ""),
+        });
       }
     }
   }
@@ -85,22 +106,31 @@ function managedHandlers(root: JsonObject): { id: string; url: string }[] {
 function removeManaged(root: JsonObject, drop: (id: string) => boolean): void {
   const hooks = root.hooks;
   if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return;
+  const hadEvents = Object.keys(hooks).length > 0;
   for (const [event, value] of Object.entries(hooks)) {
     if (!Array.isArray(value)) continue;
+    let eventChanged = false;
     for (let i = value.length - 1; i >= 0; i--) {
       const handlers = value[i]?.hooks;
       if (!Array.isArray(handlers)) continue;
+      let removed = false;
       for (let j = handlers.length - 1; j >= 0; j--) {
         const args = handlers[j]?.args;
         if (!Array.isArray(args)) continue;
         const marker = args.find((arg) => typeof arg === "string" && arg.startsWith(MARKER));
-        if (typeof marker === "string" && drop(marker.slice(MARKER.length))) handlers.splice(j, 1);
+        if (typeof marker === "string" && drop(marker.slice(MARKER.length))) {
+          handlers.splice(j, 1);
+          removed = true;
+        }
       }
-      if (handlers.length === 0) value.splice(i, 1);
+      if (removed && handlers.length === 0) {
+        value.splice(i, 1);
+        eventChanged = true;
+      }
     }
-    if (value.length === 0) delete hooks[event];
+    if (eventChanged && value.length === 0) delete hooks[event];
   }
-  if (Object.keys(hooks).length === 0) delete root.hooks;
+  if (hadEvents && Object.keys(hooks).length === 0) delete root.hooks;
 }
 
 function objectAt(root: JsonObject, key: string): JsonObject {
@@ -125,9 +155,17 @@ function read(file: string): JsonObject {
 }
 
 function write(file: string, root: JsonObject): void {
+  if (existsSync(file)) {
+    try {
+      if (JSON.stringify(read(file)) === JSON.stringify(root)) return;
+    } catch {
+      // The malformed file remains untouched by the caller's earlier parse.
+    }
+  }
+  const mode = existsSync(file) ? statSync(file).mode : 0o600;
   const temp = path.join(path.dirname(file), `.hooks-${process.pid}-${Date.now()}.tmp`);
   try {
-    writeFileSync(temp, JSON.stringify(root, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    writeFileSync(temp, JSON.stringify(root, null, 2) + "\n", { encoding: "utf8", mode });
     renameSync(temp, file);
   } finally {
     if (existsSync(temp)) unlinkSync(temp);
@@ -141,11 +179,21 @@ async function withLock(home: string, block: () => Promise<void>): Promise<void>
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
       fd = openSync(lock, "wx", 0o600);
+      writeFileSync(fd, String(process.pid), "utf8");
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > 60_000) unlinkSync(lock);
+        const pid = Number(readFileSync(lock, "utf8").trim());
+        if (pid > 0) {
+          try {
+            process.kill(pid, 0);
+          } catch (probe) {
+            if ((probe as NodeJS.ErrnoException).code === "ESRCH") unlinkSync(lock);
+          }
+        } else if (Date.now() - statSync(lock).mtimeMs > 60_000) {
+          unlinkSync(lock);
+        }
       } catch {
         // Another process may have released it between the stat and unlink.
       }
@@ -161,11 +209,19 @@ async function withLock(home: string, block: () => Promise<void>): Promise<void>
   }
 }
 
-async function probeAlive(url: string): Promise<boolean> {
+async function probeAlive(url: string, token: string, id: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = http.get(url, { timeout: 500 }, (res) => {
-      res.resume();
-      resolve(true);
+    const req = http.get(url, { timeout: 500, headers: { "X-FoxxyCode-Token": token } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      res.on("end", () => {
+        try {
+          const identity = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          resolve(res.statusCode === 200 && identity.service === "foxxycode-coddy-hook" && identity.id === id);
+        } catch {
+          resolve(false);
+        }
+      });
     });
     req.on("timeout", () => { req.destroy(); resolve(false); });
     req.on("error", () => resolve(false));

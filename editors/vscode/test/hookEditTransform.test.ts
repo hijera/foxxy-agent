@@ -17,6 +17,21 @@ describe("applyHookEdit", () => {
     expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\n")).toBe("one\n2\n");
   });
 
+  it("places zero-count unified insertions after the preceding line", () => {
+    const diff = "@@ -2,0 +3 @@\n+inserted\n";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\nthree\n")).toBe("one\ntwo\ninserted\nthree\n");
+  });
+
+  it("honours an anchored V4A insertion without a patch final newline", () => {
+    const diff = "*** Begin Patch\n*** Update File: a.txt\n@@ two\n+inserted\n*** End Patch";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\nthree\n")).toBe("one\ntwo\ninserted\nthree\n");
+  });
+
+  it("counts an empty unified context line", () => {
+    const diff = "@@ -2,1 +2,1 @@\n";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\n\nthree\n")).toBe("one\n\nthree\n");
+  });
+
   it("applies a V4A patch and does not mistake a dashed deletion for a header", () => {
     const diff = "*** Begin Patch\n@@\n one\n---remove me\n+2\n*** End Patch\n";
     expect(applyHookEdit("apply_patch", { patch: diff }, "one\n--remove me\n")).toBe("one\n2\n");

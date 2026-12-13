@@ -27,7 +27,7 @@ In IntelliJ, **Suggest Code at Caret** is available from the editor context menu
 
 The panel talks to its own loopback server, so it shares sessions with the console and the browser through the home directory, not through the network. Build and packaging are in [editors/intellij/README.md](../../editors/intellij/README.md) and [editors/vscode/README.md](../../editors/vscode/README.md); how the JCEF panel hosts the SPA is in [Embedding the UI in IntelliJ](../contributing/intellij-embedding.md).
 
-In IntelliJ, **Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** optionally stops the backend when its tool window is closed or hidden. It is off by default. When enabled, closing also interrupts running turns and background tasks; reopening the panel starts the backend again. Saved sessions stay on disk. The setting takes effect on the next close and is shared across projects. Explicitly requesting an inline code suggestion can still start the backend while the panel is hidden.
+In IntelliJ, **Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** optionally stops the backend when its tool window is closed or hidden. It is off by default. When enabled, closing also interrupts the FoxxyCode backend's running turns and background tasks; reopening the panel starts it again. A shared Coddy daemon detaches instead and keeps running. Saved sessions stay on disk. The setting takes effect on the next close and is shared across projects. Explicitly requesting an inline code suggestion can still start the backend while the panel is hidden.
 
 ![The optional process shutdown checkbox in IntelliJ settings](../assets/editors/intellij-stop-on-tab-close-disabled-dark-1280.png)
 

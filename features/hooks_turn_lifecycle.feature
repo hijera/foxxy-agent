@@ -30,7 +30,8 @@ Feature: Operator hooks at the turn and session boundaries
     Given the operator's hooks.json has a FirstPrompt hook that adds the context "captured at the first message"
     And an agent session
     When the user sends the prompt "first question"
-    And the user sends the prompt "second question"
+    Then the model's request contains "captured at the first message"
+    When the user sends the prompt "second question"
     Then the model's request does not contain "captured at the first message"
 
   Scenario: A Stop hook sends the agent back to work once

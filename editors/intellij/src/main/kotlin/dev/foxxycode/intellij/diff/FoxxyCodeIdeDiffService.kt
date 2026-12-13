@@ -45,6 +45,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
 
     private var client: FoxxyCodeIdeEventClient? = null
     private var clientBase: String? = null
+    private var clientHandles: String? = null
     private val toolExecutor = FoxxyCodeToolExecutor(project)
     private val inlineReview = FoxxyCodeInlineReview(project, this)
 
@@ -59,13 +60,14 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
      */
     fun startIfNeeded() {
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
-        if (client != null && clientBase == base) return
+        val handles = FoxxyCodeSettings.delegatedHandles(FoxxyCodeSettings.getInstance().state)
+        if (client != null && clientBase == base && clientHandles == handles) return
         stop()
-        // Declare exactly what the switches allow, so the agent never offers a
-        // call this client would answer not_handled after a round trip.
-        val c = FoxxyCodeIdeEventClient(base, FoxxyCodeSettings.delegatedHandles(FoxxyCodeSettings.getInstance().state)) { ev -> onEvent(ev) }
+        // Declare exactly what the switches allow and which project this window owns.
+        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty()) { ev -> onEvent(ev) }
         client = c
         clientBase = base
+        clientHandles = handles
         c.start()
     }
 
@@ -73,6 +75,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
         val previous = client
         client = null
         clientBase = null
+        clientHandles = null
         val app = ApplicationManager.getApplication()
         if (app.isDispatchThread) inlineReview.clear() else app.invokeLater { inlineReview.clear() }
         // HttpURLConnection.disconnect can wait for a blocked stream reader; never do it on EDT.

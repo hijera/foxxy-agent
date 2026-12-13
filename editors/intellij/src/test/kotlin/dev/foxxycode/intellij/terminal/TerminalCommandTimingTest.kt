@@ -6,8 +6,8 @@ import org.junit.Test
 
 class TerminalCommandTimingTest {
     @Test
-    fun `coddy keeps a long command in the terminal up to the delegation limit`() {
-        assertEquals(50_000L, TerminalCommandTiming.waitMs(0, hook = true, deadline = 0, now = 1_000))
+    fun `only an explicitly bounded command delegates`() {
+        assertNull(TerminalCommandTiming.waitMs(0, hook = true, deadline = 0, now = 1_000))
         assertEquals(50_000L, TerminalCommandTiming.waitMs(50, hook = true, deadline = 1_000, now = 2_000))
         assertNull(TerminalCommandTiming.waitMs(51, hook = true, deadline = 0, now = 1_000))
     }

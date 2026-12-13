@@ -2927,12 +2927,18 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/events": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Stream structured file-edit events for native editor clients",
-					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters. **`event: tool_execute`** asks the client to execute a tool call itself — the plugin running **`write`**/**`edit`**/**`apply_patch`** through the editor's document model, for example — and answer on **`POST /foxxycode/ide/tool-result`**; the agent offers the call only while some connected subscriber declared the tool via **`?handles=`**, and delivers the request and nonce to exactly one capable subscriber. Other clients receive no execution request. If no capable subscriber can accept delivery, or the selected client answers **`not_handled`**, the call runs locally. It carries **`tool`** and **`args`** (the raw tool call), **`cwd`** (the session workspace relative paths resolve against), **`deadline`** (epoch ms after which the agent stops waiting and runs the call itself, so a client that starts work past it must not run it at all), a **`nonce`** the result must echo, and the resolved **`path`**/**`before`**/**`after`** diff for filesystem write tools. Edit notifications still reach every subscriber.",
+					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters. **`event: tool_execute`** asks the client to execute a tool call itself — the plugin running **`write`**/**`edit`**/**`apply_patch`** through the editor's document model, for example — and answer on **`POST /foxxycode/ide/tool-result`**; the agent offers the call only while a subscriber declared the tool via **`?handles=`** and its canonical project via **`?workspace=`**, and delivers the request and nonce to exactly one capable subscriber in that workspace. Other clients receive no execution request. If no capable subscriber can accept delivery, or the selected client answers **`not_handled`**, the call runs locally. It carries **`tool`** and **`args`** (a JSON-encoded string of effective arguments after PreToolUse rewrites), **`cwd`** (the session workspace relative paths resolve against), **`deadline`** (epoch ms after which the client must not start work; timeout or transport loss returns a handled unknown-outcome error rather than a local retry), a **`nonce`** the result must echo, and the resolved **`path`**/**`before`**/**`after`** diff for filesystem write tools. Edit notifications still reach every subscriber.",
 					"parameters": []map[string]interface{}{
 						{
 							"name":        "handles",
 							"in":          "query",
 							"description": "Comma-separated tool names this subscriber can execute through the editor (**`*`** means all of them, e.g. **`write,edit,apply_patch`**). A subscriber that sends none only watches events. Names match exactly as the model called the tool, so MCP names (**`server__tool`**) work.",
+							"schema":      map[string]string{"type": "string"},
+						},
+						{
+							"name":        "workspace",
+							"in":          "query",
+							"description": "Canonical absolute project path. Required before tool_execute calls can be routed to this subscriber; ordinary edit events do not need it.",
 							"schema":      map[string]string{"type": "string"},
 						},
 					},
@@ -2966,6 +2972,7 @@ func openAPISpec() map[string]interface{} {
 										"output":     map[string]interface{}{"type": "string", "description": "Tool result when status is handled and the call succeeded."},
 										"error":      map[string]interface{}{"type": "string", "description": "Failure text when status is handled and the call failed."},
 									},
+									"required": []string{"toolCallId", "nonce", "status"},
 								},
 							},
 						},

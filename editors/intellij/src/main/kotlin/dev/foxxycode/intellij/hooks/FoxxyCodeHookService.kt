@@ -26,7 +26,19 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
 
     @Synchronized
     fun start(coddyHome: File) {
-        if (server != null && home == coddyHome) return
+        val current = server
+        if (current != null && home == coddyHome) {
+            try {
+                val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
+                val executable = if (SystemInfo.isWindows) "java.exe" else "java"
+                val java = File(File(System.getProperty("java.home"), "bin"), executable)
+                HookDefinitionInstaller.install(coddyHome, id, java, classPath, "http://127.0.0.1:${current.address.port}/", token)
+            } catch (e: Exception) {
+                stop()
+                throw e
+            }
+            return
+        }
         stop()
         val http = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         http.executor = Executors.newCachedThreadPool { runnable ->
@@ -39,11 +51,24 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
                     exchange.close()
                     return@createContext
                 }
-                val payload = exchange.requestBody.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-                dispatch(JsonParser.parseString(payload).asJsonObject).toString()
+                if (exchange.requestMethod == "GET") {
+                    JsonObject().apply {
+                        addProperty("service", "foxxycode-coddy-hook")
+                        addProperty("id", id)
+                    }.toString()
+                } else {
+                    val payload = exchange.requestBody.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    dispatch(JsonParser.parseString(payload).asJsonObject).toString()
+                }
             } catch (e: Exception) {
-                log.warn("Coddy hook failed", e)
-                ""
+                log.warn("Coddy hook outcome is unknown", e)
+                JsonObject().apply {
+                    add("hookSpecificOutput", JsonObject().apply {
+                        addProperty("hookEventName", "ToolExecute")
+                        addProperty("handled", true)
+                        addProperty("toolError", "IDE hook outcome is unknown; inspect the file effect before retrying")
+                    })
+                }.toString()
             }
             if (response.isNotEmpty()) {
                 val bytes = response.toByteArray(StandardCharsets.UTF_8)

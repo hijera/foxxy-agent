@@ -16,6 +16,12 @@
 
 **First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too. Repeating a conditional delete for an absent session stops its background tasks without an error, and a refused delete no longer hides its History row. The scheduler's active-run count keeps refreshing slowly until the run actually settles, including after a malformed server response, while a disabled or permanently unreachable scheduler stops retrying. A recovered scheduler read clears stale errors and counts, and a disabled scheduler keeps its explanatory drawer available. Session cleanup preserves linked directories, rolls back a failed first save, and stops a child's parent-owned task. Concurrent creation admits only completed bundles, maximum-length session ids work without per-session lock residue, and non-regular prompt attachments are rejected before turn admission. Scheduler recovery preserves newer counts, job metadata, and Run or Cancel action errors. A workspace change during attachment hydration is rejected instead of mixing files and tools from different folders.
 
+**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown; unsaved buffers, non-UTF-8 files, subagents and other workspaces are not intercepted. `foxxycode.ideToolExecution` controls the behavior.
+
+**External execution and IDE context.** The `ToolExecute` event lets a synchronous hook execute a tool after the permission gate and return `toolResult` or `toolError`. `FirstPrompt` adds context to only the first turn. `Question` and `TurnEnd` support notifications about questions and completion; IntelliJ received the pre-send open-buffer snapshot first.
+
+**Delegation hardening.** Delegated calls no longer run twice after an uncertain outcome or cancellation. Workspace-scoped routing keeps buffers and execution inside the active project, editor mutations check document versions and roll back failed saves, and hook credentials no longer appear in process arguments.
+
 ## 0.3.67 — 2026-12-10
 
 **Documentation navigation and mentions.** The reader refetches an anchored page after a language change, scrolls to the selected heading, no longer gets stuck in pending or retry state, and rejects malformed server answers. Percent-encoded `@foxxycode:` mentions keep the page and section separate, and ordinary mention highlighting matches the server grammar.
@@ -29,10 +35,6 @@
 ## 0.3.66 — 2026-12-04
 
 **Fenced code blocks stay intact across reasoning channels.** When a model switches between reasoning and answer text inside a code fence, both parts stay code in the web UI and the editor panel — in both directions, including late reasoning that lands above its answer and continues the fence below. The fence survives tool calls, reconnects and a page reload.
-
-**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown; unsaved buffers, non-UTF-8 files, subagents and other workspaces are not intercepted. `foxxycode.ideToolExecution` controls the behavior.
-
-**External execution and IDE context.** The `ToolExecute` event lets a synchronous hook execute a tool after the permission gate and return `toolResult` or `toolError`. `FirstPrompt` adds context to only the first turn. `Question` and `TurnEnd` support notifications about questions and completion; IntelliJ received the pre-send open-buffer snapshot first.
 
 **Long messages and quotes.** The message field grows with the draft and can expand into the space below the chat header. Its collapse button stays visible below the header. A selected answer passage can be added to the draft as a quote. The jump-to-latest control stands above the field's expand control, and another session opens at its newest message.
 

@@ -860,6 +860,7 @@ Every tab needs **`GET /foxxycode/events`**: turn starts and ends, queue changes
 
 - Primary transport is `POST /v1/responses`.
 - `stream: true` uses SSE.
+- Before the composer POST, the SPA awaits optional `window.foxxycodeBeforeSend()` for at most 2.5 seconds. IntelliJ uses it to push `/foxxycode/ide/editor-state` with `workspace`, tabs, selection and capped open buffers; the snapshot is consumed once by the matching project prompt. Backends without that route resolve immediately.
 
 Mode selection
 

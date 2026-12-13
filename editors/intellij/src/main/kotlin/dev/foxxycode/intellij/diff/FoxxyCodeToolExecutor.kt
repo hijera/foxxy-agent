@@ -22,7 +22,6 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -147,8 +146,9 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     private fun failed(error: String) = Outcome("handled", error = error)
     private fun notHandled() = Outcome("not_handled")
 
-    private val hookResponders = ConcurrentHashMap<String, (Outcome) -> Unit>()
-    private val expiredHookCalls = ConcurrentHashMap.newKeySet<String>()
+    private val hookStateLock = Object()
+    private val hookResponders = HashMap<String, (Outcome) -> Unit>()
+    private val expiredHookCalls = HashSet<String>()
 
     /**
      * The agent decodes workspace files through its own textenc (UTF-8 and legacy
@@ -184,15 +184,21 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         )
         val done = CountDownLatch(1)
         var answer = JsonObject()
-        hookResponders[nonce] = { outcome ->
-            answer = hookAnswer(outcome)
-            done.countDown()
+        synchronized(hookStateLock) {
+            hookResponders[nonce] = { outcome ->
+                answer = hookAnswer(outcome)
+                done.countDown()
+            }
         }
         execute(event)
         if (!done.await(55, TimeUnit.SECONDS)) {
-            hookResponders.remove(nonce)
-            expiredHookCalls.add(nonce)
-            return hookAnswer(failed("IDE execution timed out; check its effect before retrying"))
+            synchronized(hookStateLock) {
+                if (hookResponders.remove(nonce) == null) {
+                    return answer
+                }
+                expiredHookCalls.add(nonce)
+            }
+            return hookAnswer(failed("IDE execution timed out; inspect its effect before retrying"))
         }
         return answer
     }
@@ -212,7 +218,11 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     /** Runs on the SSE reader thread; the document work hops to the EDT. */
     fun execute(ev: FoxxyCodeEditEvent) {
         ApplicationManager.getApplication().invokeLater {
-            if (ev.hook && expiredHookCalls.remove(ev.nonce)) return@invokeLater
+            if (ev.hook) {
+                synchronized(hookStateLock) {
+                    if (expiredHookCalls.remove(ev.nonce)) return@invokeLater
+                }
+            }
             if (project.isDisposed) {
                 respond(ev, notHandled())
                 return@invokeLater
@@ -292,10 +302,11 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 return
             }
         }
-        val path = ev.path.trim()
+        val path = ev.path
         // No file preview in the event: a non-fs tool, or an fs call whose
         // transform failed before the broadcast. This client executes nothing
-        // here, so the agent must run the call itself.
+        // here, so the agent must run the call itself. Check blankness without
+        // trimming: leading and trailing spaces are valid Unix filename bytes.
         if (path.isBlank()) {
             respond(ev, notHandled())
             return
@@ -321,8 +332,8 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         }
         val doc = FileDocumentManager.getInstance().getDocument(vf)
         if (doc == null) {
-            log.warn("tool_execute: no document for $path (vf=${vf.path}, valid=${vf.isValid}, fileType=${vf.fileType.name})")
-            respond(ev, failed("no text document for the file path=$path vf=${vf.path} valid=${vf.isValid} type=${vf.fileType.name}"))
+            log.debug("tool_execute: no text document for $path (vf=${vf.path}, valid=${vf.isValid}, fileType=${vf.fileType.name})")
+            respond(ev, notHandled())
             return
         }
         val dirty = FileDocumentManager.getInstance().isDocumentUnsaved(doc)
@@ -348,7 +359,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         if (vf != null && vf.isDirectory) throw IllegalArgumentException("${ev.tool}: $path is a directory")
         if (vf != null && !isUtf8Backed(vf)) throw EncodingNotSupported()
         val document = vf?.let { FileDocumentManager.getInstance().getDocument(it) }
-        if (vf != null && document == null) throw IllegalArgumentException("no text document for $path")
+        if (vf != null && document == null) throw EncodingNotSupported()
         val before = document?.immutableCharSequence?.toString().orEmpty()
         val after = HookEditTransform.apply(ev.tool, ev.args, before)
         return ev.copy(path = path.toString(), before = before, after = after)
@@ -431,7 +442,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             ReadSlice.apply(doc.immutableCharSequence.toString(), offset, limit)
         } catch (e: IllegalArgumentException) {
             // Same message the agent's own reader reports for a past-EOF offset.
-            respond(ev, failed(e.message ?: "read failed"))
+            respond(ev, failed("read: " + (e.message ?: "read failed")))
             return
         }
         respond(ev, handled(body))
@@ -464,43 +475,50 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     private fun vfsOpLocked(ev: FoxxyCodeEditEvent, args: com.google.gson.JsonObject): String {
         val lfs = LocalFileSystem.getInstance()
         fun required(key: String) = VfsArgs.required(args, key, ev.tool)
-        fun bool(key: String) = args.get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+        fun bool(key: String, default: Boolean = false) =
+            args.get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: default
         fun resolve(p: String) = resolveInProject(p, ev.cwd)
         return when (ev.tool) {
             "mkdir" -> {
                 val target = resolve(required("path"))
-                VfsUtil.createDirectoryIfMissing(target.toString())
-                    ?: throw IllegalStateException("mkdir: cannot create $target")
+                if (bool("parents", true)) {
+                    VfsUtil.createDirectoryIfMissing(target.toString())
+                        ?: throw IllegalStateException("mkdir: cannot create $target")
+                } else {
+                    if (lfs.refreshAndFindFileByNioFile(target) != null) {
+                        throw IllegalStateException("mkdir: $target already exists")
+                    }
+                    val parent = lfs.refreshAndFindFileByNioFile(target.parent)
+                        ?: throw IllegalStateException("mkdir: parent directory not found")
+                    parent.createChildDirectory(this, target.fileName.toString())
+                }
                 "created directory $target"
             }
             "touch" -> {
                 val target = resolve(required("path"))
-                val vf = lfs.refreshAndFindFileByNioFile(target)
-                if (vf != null && !vf.isDirectory) {
-                    vf.setBinaryContent(vf.contentsToByteArray())
-                    "updated timestamps for $target"
-                } else {
-                    if (vf == null && bool("create_parents")) {
-                        VfsUtil.createDirectoryIfMissing(target.parent.toString())
-                            ?: throw IllegalStateException("touch: cannot create ${target.parent}")
-                    }
-                    val parent = lfs.refreshAndFindFileByNioFile(target.parent)
-                        ?: throw IllegalStateException("touch: parent directory not found")
-                    val file = if (vf != null) vf else parent.createChildData(this, target.fileName.toString())
-                    if (vf == null) file.setBinaryContent(ByteArray(0))
-                    "created file $target"
+                val existing = lfs.refreshAndFindFileByNioFile(target)
+                if (existing != null) {
+                    java.nio.file.Files.setLastModifiedTime(
+                        target,
+                        java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()),
+                    )
+                    return "updated timestamps for $target"
                 }
+                if (bool("create_parents", true)) {
+                    VfsUtil.createDirectoryIfMissing(target.parent.toString())
+                        ?: throw IllegalStateException("touch: cannot create ${target.parent}")
+                }
+                val parent = lfs.refreshAndFindFileByNioFile(target.parent)
+                    ?: throw IllegalStateException("touch: parent directory not found")
+                parent.createChildData(this, target.fileName.toString())
+                "created file $target"
             }
             "rm" -> {
                 val target = resolve(required("path"))
                 val vf = lfs.refreshAndFindFileByNioFile(target)
                     ?: throw IllegalStateException("rm: $target not found")
-                val recursive = bool("recursive")
-                if (vf.isDirectory && !recursive) {
-                    throw IllegalStateException("rm: $target is a directory; use recursive")
-                }
-                val tree = vf.isDirectory && recursive
-                deleteRecursively(vf)
+                val tree = vf.isDirectory && bool("recursive")
+                if (tree) deleteRecursively(vf) else vf.delete(this)
                 if (tree) "removed tree $target" else "removed $target"
             }
             "mv" -> {
@@ -508,13 +526,28 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 val dst = resolve(required("dst"))
                 val vf = lfs.refreshAndFindFileByNioFile(src)
                     ?: throw IllegalStateException("mv: $src not found")
+                if (src != dst && lfs.refreshAndFindFileByNioFile(dst) != null) {
+                    throw IllegalStateException("mv: destination already exists: $dst")
+                }
                 VfsUtil.createDirectoryIfMissing(dst.parent.toString())
                     ?: throw IllegalStateException("mv: cannot create ${dst.parent}")
                 val parent = lfs.refreshAndFindFileByNioFile(dst.parent)
                     ?: throw IllegalStateException("mv: parent directory not found")
+                val oldParent = vf.parent
+                val oldName = vf.name
                 val newName = dst.fileName.toString()
-                if (vf.parent != parent) vf.move(this, parent)
-                if (vf.name != newName) vf.rename(this, newName)
+                try {
+                    if (vf.parent != parent) vf.move(this, parent)
+                    if (vf.name != newName) vf.rename(this, newName)
+                } catch (t: Throwable) {
+                    try {
+                        if (vf.parent != oldParent) vf.move(this, oldParent)
+                        if (vf.name != oldName) vf.rename(this, oldName)
+                    } catch (rollback: Throwable) {
+                        throw IllegalStateException("move failed and rollback was incomplete: ${rollback.message}", t)
+                    }
+                    throw t
+                }
                 "moved $src -> $dst"
             }
             else -> throw IllegalStateException("not a filesystem tool: ${ev.tool}")
@@ -535,28 +568,39 @@ class FoxxyCodeToolExecutor(private val project: Project) {
 
     /** VfsUtil.deleteRecursively is not on the 2022.2 floor; plain VirtualFile recursion is. */
     private fun deleteRecursively(vf: com.intellij.openapi.vfs.VirtualFile) {
-        if (vf.isDirectory) {
+        if (vf.isDirectory && !java.nio.file.Files.isSymbolicLink(Path.of(vf.path))) {
             for (child in vf.children) deleteRecursively(child)
         }
         vf.delete(this)
     }
 
     private fun apply(ev: FoxxyCodeEditEvent, doc: Document) {
+        val original = doc.immutableCharSequence.toString()
         try {
             WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
-                // The document stores \n internally and keeps the file's own line
-                // separators and BOM aside (re-applied on save), so the incoming
-                // text goes in normalized: DocumentImpl.setText rejects mixed
-                // separators, and a pasted BOM char would double with the saved one.
                 doc.setText(ToolExecPlan.normalizeEol(ToolExecPlan.stripBom(ev.after)))
-                // The document matched `before` and was clean, so saving brings the disk in
-                // line with what the agent expects its next read to see.
                 FileDocumentManager.getInstance().saveDocument(doc)
             })
             respond(ev, handled("applied through the IDE document"))
         } catch (e: Throwable) {
             log.warn("apply failed", e)
-            respond(ev, failed(e.message ?: "apply failed"))
+            val restored = try {
+                WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
+                    doc.setText(original)
+                })
+                true
+            } catch (rollback: Throwable) {
+                log.warn("could not restore the document after a failed save", rollback)
+                false
+            }
+            val detail = e.message ?: "apply failed"
+            respond(
+                ev,
+                failed(
+                    if (restored) "$detail; the original document was restored"
+                    else "$detail; the document may still contain the edit, inspect it before retrying",
+                ),
+            )
         }
     }
 
@@ -579,8 +623,11 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     private fun respond(ev: FoxxyCodeEditEvent, outcome: Outcome) {
         if (ev.nonce.isBlank()) return
         if (ev.hook) {
-            expiredHookCalls.remove(ev.nonce)
-            hookResponders.remove(ev.nonce)?.invoke(outcome)
+            val responder = synchronized(hookStateLock) {
+                expiredHookCalls.remove(ev.nonce)
+                hookResponders.remove(ev.nonce)
+            }
+            responder?.invoke(outcome)
             return
         }
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return

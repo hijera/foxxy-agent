@@ -11,6 +11,7 @@ export class CoddyHookService {
   private server: http.Server | null = null;
   private home: string | null = null;
   private transition: Promise<unknown> = Promise.resolve();
+  private readonly connections = new Set<import("node:net").Socket>();
   private readonly executor: CoddyToolExecutor;
 
   constructor(
@@ -38,9 +39,25 @@ export class CoddyHookService {
   }
 
   private async startNow(home: string): Promise<void> {
-    if (this.server && this.home === home) return;
+    if (this.server && this.home === home) {
+      const address = this.server.address();
+      if (address && typeof address !== "string") {
+        await installHooks(home, {
+          id: this.id,
+          executable: process.execPath,
+          script: this.script,
+          url: `http://127.0.0.1:${address.port}/`,
+          token: this.token,
+        });
+      }
+      return;
+    }
     await this.stopNow();
     const server = http.createServer((req, res) => void this.answer(req, res));
+    server.on("connection", (socket) => {
+      this.connections.add(socket);
+      socket.on("close", () => this.connections.delete(socket));
+    });
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => resolve());
@@ -71,11 +88,15 @@ export class CoddyHookService {
     const home = this.home;
     this.server = null;
     this.home = null;
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     if (home) {
       try { await removeHooks(home, this.id); } catch (error) {
         this.log?.(`[foxxycode] could not remove Coddy hooks: ${String(error)}`);
       }
+    }
+    if (server) {
+      for (const socket of this.connections) socket.destroy();
+      this.connections.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   }
 
@@ -83,6 +104,11 @@ export class CoddyHookService {
     try {
       if (req.headers["x-foxxycode-token"] !== this.token) {
         res.writeHead(401).end();
+        return;
+      }
+      if (req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ service: "foxxycode-coddy-hook", id: this.id }));
         return;
       }
       const chunks: Buffer[] = [];
@@ -100,9 +126,15 @@ export class CoddyHookService {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(answer));
     } catch (error) {
-      this.log?.(`[foxxycode] Coddy hook failed open: ${String(error)}`);
+      this.log?.(`[foxxycode] Coddy hook outcome is unknown: ${String(error)}`);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end("{}");
+      res.end(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "ToolExecute",
+          handled: true,
+          toolError: "IDE hook outcome is unknown; inspect the file effect before retrying",
+        },
+      }));
     }
   }
 }

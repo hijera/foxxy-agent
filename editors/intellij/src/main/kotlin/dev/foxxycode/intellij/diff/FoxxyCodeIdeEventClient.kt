@@ -6,6 +6,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets
 class FoxxyCodeIdeEventClient(
     private val baseUrl: String,
     private val handles: String = "write,edit,apply_patch,run_command,read,plan_write,mkdir,rm,mv,touch",
+    private val workspace: String = "",
     private val onEvent: (FoxxyCodeEditEvent) -> Unit,
 ) {
     private val log = logger<FoxxyCodeIdeEventClient>()
@@ -51,7 +53,10 @@ class FoxxyCodeIdeEventClient(
 
     private fun eventsUrl(): String {
         val base = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
-        val suffix = if (handles.isBlank()) "" else "?handles=" + handles.trim()
+        val params = mutableListOf<String>()
+        if (handles.isNotBlank()) params.add("handles=" + URLEncoder.encode(handles.trim(), StandardCharsets.UTF_8.name()))
+        if (workspace.isNotBlank()) params.add("workspace=" + URLEncoder.encode(workspace.trim(), StandardCharsets.UTF_8.name()))
+        val suffix = if (params.isEmpty()) "" else "?" + params.joinToString("&")
         return base + "foxxycode/ide/events" + suffix
     }
 

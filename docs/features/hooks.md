@@ -77,10 +77,10 @@ Tool events compare the matcher with the tool name. FoxxyCode's own names are th
 | Event | Fires | Matcher subject | Can block |
 |---|---|---|---|
 | `SessionStart` | `session/new` (`startup`), `session/load` or a reopen (`resume`), and a workspace switch — `POST /foxxycode/sessions/{id}/workspace`, folder pick, worktree jump or in-place branch checkout — (`workspace`), synchronously, before the session is returned | source | no; context only |
-| `FirstPrompt` | before the session's first accepted user message becomes a message; it fires again when the first attempt was rejected before persistence | none | yes: the prompt is rejected |
-| `UserPromptSubmit` | when the user submits a prompt, after the built-in `/compact`, `/plugin`, `/export` and `/worktree` commands are recognised and before the prompt becomes a message | none | yes: the prompt is rejected |
+| `FirstPrompt` | before the session's first accepted model-bound user message becomes a message; deterministic built-ins do not consume the slot, and it fires again when the first candidate was rejected before persistence | none | yes: the prompt is rejected |
+| `UserPromptSubmit` | when the user submits a prompt, after the built-in `/compact`, `/plugin` and `/export` commands are recognised and before the prompt becomes a message | none | yes: the prompt is rejected |
 | `PreToolUse` | before a tool call runs, after the mode and subagent checks and before the permission prompt, whatever the permission mode; it runs again when a permission that was persisted over HTTP is resumed, on the arguments the prompt showed (a deny still denies; a hook that changes those arguments again cancels the call, because the answer covered what the user saw). The arguments the prompt shows are persisted first, and a write that fails cancels the call instead of prompting; a resume whose persisted arguments are missing or unreadable fails and keeps the pending prompt for a retry, while a refusal needs nothing from the bundle | tool name | yes: deny, or force or skip the prompt |
-| `ToolExecute` | after every `PreToolUse` decision and the permission gate, instead of the local dispatch when a handler answers `handled`; only the first executor runs | tool name | yes: execute externally and return the result |
+| `ToolExecute` | after every `PreToolUse` decision and after permission allowed the call, instead of local dispatch when a handler answers `handled`; only the first executor runs | tool name | yes: execute externally and return the result |
 | `PostToolUse` | after a tool returned without error | tool name | no; feedback and context only |
 | `PostToolUseFailure` | after a tool returned an error (not after a permission denial or a hook denial) | tool name | no; context only |
 | `Stop` | when the ReAct loop is about to end the turn with `end_turn` (not on cancel, an error, or the turn cap) | none | yes: the agent is sent back to work |
@@ -137,8 +137,8 @@ One JSON object on stdin. The session fields come first, the event fields after 
 | `agent_name`, `agent_session_id`, `prompt`, `background` | `SubagentStart`: the definition name, the child session id, the task prompt and whether the run is detached |
 | `agent_name`, `agent_session_id`, `task_id`, `status`, `report`, `turns` | `SubagentStop`: the child's outcome (`end_turn`, `cancelled`, `failed`, ...), its final report (cut at 4,000 characters) and its assistant rounds |
 | `notification_type`, `message`, `tool_name`, `tool_input`, `tool_use_id` | `Notification`: `permission_prompt` with the prompt body and the call waiting for an answer |
-| `questions`, `tool_input`, `tool_use_id` | `Question`: the questions and their options verbatim (`questions[].question`, `questions[].options[].label`), so a notification hook can show exactly what the user is about to be asked |
-| `stop_reason`, `last_assistant_message` | `TurnEnd`: how the turn ended (`end_turn`, `cancelled`, ...) and the assistant's final text |
+| `questions`, `tool_input`, `tool_use_id` | `Question`: the normalized questions and options that passed local validation (`questions[].question`, `questions[].options[].label`), so a notification hook shows exactly what the user is about to be asked; invalid calls emit no event |
+| `stop_reason`, `last_assistant_message` | `TurnEnd`: how the turn ended (`end_turn`, `cancelled`, `agent_refused` for a refusal/error, ...) and the assistant's final text |
 
 The process also gets `FOXXYCODE_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` (the session cwd), `FOXXYCODE_SESSION_ID`, `FOXXYCODE_HOOK_EVENT` and `FOXXYCODE_HOME` in its environment, on top of FoxxyCode's own environment.
 
@@ -162,24 +162,35 @@ JSON fields:
   "decision": "block",
   "reason": "why",
   "hookSpecificOutput": {
-    "hookEventName": "ToolExecute",
+    "hookEventName": "PreToolUse",
     "permissionDecision": "deny",
     "permissionDecisionReason": "why",
-    "updatedInput": { "command": "echo replaced" },
-    "handled": true,
-    "toolResult": "the result of a call the handler performed itself",
-    "toolError": "its failure text instead, when that call failed"
+    "updatedInput": { "command": "echo replaced" }
   }
 }
 ```
 
-- `continue: false` ends the turn after the current tool batch; `stopReason` is shown to the user. On `FirstPrompt` it rejects the first prompt; on `ToolExecute` it stops the call and the turn. On `PreToolUse` the call is denied as well; on `UserPromptSubmit` the prompt is rejected; on `PreCompact` the compaction is vetoed; on `Stop` the turn simply ends.
+- `continue: false` ends the turn; on `ToolExecute` the remaining calls in the current batch are immediately marked unexecuted rather than running. `stopReason` is shown to the user. On `FirstPrompt` it rejects the first prompt; on `PreToolUse` the call is denied as well; on `UserPromptSubmit` the prompt is rejected; on `PreCompact` the compaction is vetoed; on `Stop` the turn simply ends. The shared stop field on PostToolUse has the same batch-skipping effect.
 - `PreToolUse`: `permissionDecision` is `deny` (the call is not executed; the reason goes to the model as the tool result `blocked by hook: <reason>`), `allow` (the permission prompt is skipped) or `ask` (the prompt is forced, even in `bypass`, in a messenger bot and in a plan run, which would otherwise approve the call without asking; where nobody can answer, the call is refused). `updatedInput` replaces the whole argument object before the call runs; the tool call card shows the rewritten arguments. A top-level `decision: "block"` (or `"deny"`) with `reason` is the legacy spelling of deny.
 - `ToolExecute` `handled`: after every `PreToolUse` handler and the permission gate, a synchronous handler performs the call itself and answers `"handled": true` with `toolResult` (the tool's result for the model) or `toolError` (its failure text when the call failed). The local dispatch is skipped and `PostToolUse` or `PostToolUseFailure` runs according to the outcome. This is how an external executor takes a call over: an editor applying `write`/`edit`/`apply_patch` through its document model, a sandbox, a remote host. Dispatch stops after the first `handled`, deny, block, stop or cancellation, so a later executor cannot perform the call after a refusal or more than once. Local dispatch runs only when the executor chain finished without any of those outcomes, including an ordinary fail-open hook error. `handled` has no effect on `PreToolUse`.
+  Successful execution, execution failure and refusal are separate responses:
+
+  ```json
+  {"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolResult":"external result"}}
+  ```
+
+  ```json
+  {"hookSpecificOutput":{"hookEventName":"ToolExecute","handled":true,"toolError":"external failure"}}
+  ```
+
+  ```json
+  {"continue":false,"stopReason":"executor refused"}
+  ```
+
 - `PostToolUse`: `decision: "block"` with `reason` appends `Hook feedback: <reason>` to the tool result; the tool already ran, nothing is undone.
 - `additionalContext` is appended to the tool result as `Hook context: ...` on `PreToolUse`, `PostToolUse` and `PostToolUseFailure`. It is ignored on `ToolExecute`, whose `toolResult` or `toolError` is the complete result.
 - `UserPromptSubmit`: `decision: "block"` with `reason` (or exit 2) rejects the prompt: it is not added to the transcript, the model is not called, and the turn ends with `prompt rejected by hook: <reason>`, which the SPA shows as an error row. `additionalContext` and plain stdout become the turn's part of the **hook context block** (below).
-- `FirstPrompt` is `UserPromptSubmit` for the first accepted message of a session and nothing later - the same payload and rejection contract, with its context delivered in `turn_context` as described below. It is the context-enrichment point: a hook that gathers the working state (what is open in the editor, the state of the checkout) once, at the moment the first accepted message goes out, instead of paying that cost on every prompt. On the first message it fires **in addition to** `UserPromptSubmit`, not instead of it, so a hook registered for both events runs twice on that one message. It does not re-fire for a resumed session whose transcript already holds user messages; it does fire again when the first candidate was rejected before persistence.
+- `FirstPrompt` is `UserPromptSubmit` for the first accepted model-bound message of a session and nothing later; `/compact`, `/plugin` and `/export` do not consume its slot. It has the same payload and rejection contract, with its context delivered in `turn_context` as described below. It is the context-enrichment point: a hook that gathers the working state (what is open in the editor, the state of the checkout) once, at the moment the first accepted message goes out, instead of paying that cost on every prompt. On the first message it fires **in addition to** `UserPromptSubmit`, not instead of it, so a hook registered for both events runs twice on that one message. It does not re-fire for a resumed session whose transcript already holds user messages; it does fire again when the first candidate was rejected before persistence.
 - `Stop`: `decision: "block"` with `reason` (or exit 2) sends the agent back to work. The reason, plus any `additionalContext`, is submitted as the next user message, persisted with the prefix `[Stop hook] ` so the transcript explains the continuation, and the loop continues in the same turn; the hook sees `stop_hook_active: true` on the next stop. At most `hooks.stop_loop_limit` continuations per turn (5), then the turn ends; the ReAct turn cap still applies.
 - `SessionStart`: `additionalContext` and plain stdout are stored on the session (`hookContext` in `session.json`) and rendered in the hook context block of every system prompt of that session; a resume re-runs the hooks and replaces the stored text, clearing it when no hook runs any more. A workspace switch re-runs the hooks of the new workspace with source `workspace` for the same reason — the stored context stops describing the folder the session left. `systemMessage` becomes a notice row.
 - `Stop`: a follow-up is submitted only while an iteration of the ReAct turn is left; on the last one the turn ends instead of leaving a dangling message.

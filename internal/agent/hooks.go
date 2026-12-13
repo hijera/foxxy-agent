@@ -18,6 +18,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/hooks"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
+	"github.com/hijera/foxxycode-agent/internal/tools"
 )
 
 // buildHookRunner loads the hook definitions visible from the session cwd.
@@ -284,6 +285,24 @@ const hookNotificationPermissionPrompt = "permission_prompt"
 // message, so the transcript says where it came from.
 const stopHookPrefix = "[Stop hook] "
 
+func (a *Agent) firstModelBoundPrompt() bool {
+	for _, msg := range a.state.GetMessages() {
+		if msg.Role != llm.RoleUser {
+			continue
+		}
+		if a.subagent == nil {
+			_, compact := parseCompactCommand(msg.Content)
+			_, plugin := parsePluginCommand(msg.Content)
+			_, export := parseExportCommand(msg.Content)
+			if compact || plugin || export {
+				continue
+			}
+		}
+		return false
+	}
+	return true
+}
+
 // runUserPromptHooks fires FirstPrompt (once per session, for the first user
 // message) and UserPromptSubmit before the prompt becomes a message. A
 // rejected prompt is reported with its reason. UserPromptSubmit context is
@@ -295,8 +314,9 @@ func (a *Agent) runUserPromptHooks(ctx context.Context, mode, prompt string) (re
 		return "", false
 	}
 	// The prompt is not a message yet; the payload counts it as the turn
-	// it is about to start.
-	first := session.CountUserTurns(a.state.GetMessages()) == 0
+	// it is about to start. Deterministic built-ins persist user rows too, but
+	// they are not the first model-bound prompt FirstPrompt enriches.
+	first := a.firstModelBoundPrompt()
 	a.setHookTurn(session.CountUserTurns(a.state.GetMessages()) + 1)
 	var contexts []string
 	// FirstPrompt is the context-enrichment hook: it runs once per session,
@@ -500,13 +520,24 @@ func (a *Agent) runQuestionHooks(ctx context.Context, mode string, tc llm.ToolCa
 	if r == nil || !r.HasHandlers(hooks.EventQuestion) {
 		return
 	}
-	out := r.Run(ctx, hooks.QuestionEvent(tc.ID, hooks.ToolInput(tc.InputJSON)))
+	questions, err := tools.NormalizeQuestionPrompts(tc.InputJSON)
+	if err != nil {
+		return
+	}
+	out := r.Run(ctx, hooks.QuestionEvent(tc.ID, map[string]interface{}{"questions": questions}))
 	a.reportHookOutcome(hooks.EventQuestion, out)
 }
 
 // runTurnEndHooks fires TurnEnd when the turn finished and the agent waits for
 // the user's next message - the notification source for "the agent is done".
 // The outcome is observational.
+func (a *Agent) runTurnEndUnlessPermissionHeld(ctx context.Context, mode, stopReason string) {
+	if sd := strings.TrimSpace(a.state.GetPersistedSessionDir()); sd != "" && session.PendingPermissionHeld(sd) {
+		return
+	}
+	a.runTurnEndHooks(ctx, mode, stopReason, a.turnEndAssistantText)
+}
+
 func (a *Agent) runTurnEndHooks(ctx context.Context, mode, stopReason, lastAssistant string) {
 	r := a.hooksFor(mode)
 	if r == nil || !r.HasHandlers(hooks.EventTurnEnd) {

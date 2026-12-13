@@ -53,6 +53,25 @@ class TerminalCommandOutputTest {
     }
 
     @Test
+    fun `unique markers do not discard legitimate foxxycode output`() {
+        val done = "FOXXYCODE_DONE_abc123"
+        val exit = "FOXXYCODE_EXIT_abc123_"
+        val text = listOf(
+            "user@box$ print FOXXYCODE_DONE",
+            "FOXXYCODE_DONE",
+            "FOXXYCODE_EXIT_0",
+            "FOXXYCODE_DONE",
+            exit + "0",
+            done,
+        ).joinToString("\n")
+        assertTrue(TerminalCommandOutput.completed(text, done))
+        assertEquals(
+            "FOXXYCODE_DONE\nFOXXYCODE_EXIT_0\nFOXXYCODE_DONE\n(exit code 0)",
+            TerminalCommandOutput.extract(text, "print FOXXYCODE_DONE", done, exit),
+        )
+    }
+
+    @Test
     fun `the echoed command line alone does not complete the run`() {
         // The terminal shows the queued `echo FOXXYCODE_DONE` line as soon as the
         // shell mirrors it, while a slow command is still running; the echoed line

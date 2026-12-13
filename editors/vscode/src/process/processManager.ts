@@ -1,7 +1,8 @@
 import { ChildProcess, spawn } from "child_process";
 import { httpGet } from "../util/http";
 import { awaitPortAvailable, pickFreePort } from "./portUtil";
-import { resolveExisting } from "../binary/binaryResolver";
+import { resolveExisting, validateBinary } from "../binary/binaryResolver";
+import { execCapture } from "../binary/execCapture";
 import { FoxxyCodeSettings } from "../settings";
 import { t } from "../i18n/bundle";
 import { ProxyEnv, withProxyEnv } from "./proxyEnv";
@@ -92,6 +93,10 @@ export class ProcessManager {
     const { settings, extensionPath, workspaceRoot, log } = this.opts;
     const binary = resolveExisting(extensionPath, settings.binaryPath);
     if (!binary) throw new Error(t("process.error.binaryNotFound"));
+    if (!this.opts.detectBackend) {
+      const validation = await validateBinary(binary, execCapture, t);
+      if (!validation.ok) throw new Error(validation.message);
+    }
     const kind = await (this.opts.detectBackend ?? detectBinaryBackend)(binary);
     this.assertCurrentLaunch(generation);
     this._backendKind = kind;

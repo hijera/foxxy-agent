@@ -755,8 +755,16 @@ func (s *hooksFeatureState) modelRequestContains(text string) error {
 }
 
 func (s *hooksFeatureState) modelRequestLacks(text string) error {
-	if err := s.modelRequestContains(text); err == nil {
-		return fmt.Errorf("the last model request unexpectedly carries %q", text)
+	s.provider.mu.Lock()
+	reqs := append([][]llm.Message(nil), s.provider.requests...)
+	s.provider.mu.Unlock()
+	if len(reqs) == 0 {
+		return fmt.Errorf("the model was never called")
+	}
+	for _, message := range reqs[len(reqs)-1] {
+		if strings.Contains(message.Content, text) {
+			return fmt.Errorf("the last model request unexpectedly carries %q", text)
+		}
 	}
 	return nil
 }

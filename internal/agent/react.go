@@ -21,6 +21,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/hooks"
+	"github.com/hijera/foxxycode-agent/internal/ideenv"
 	"github.com/hijera/foxxycode-agent/internal/idehost"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
@@ -288,7 +289,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// is no reason to copy the transcript at either boundary.
 	defer func() {
 		if hasTurnEnd {
-			a.runTurnEndHooks(context.WithoutCancel(ctx), mode, turnStop, a.turnEndAssistantText)
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
 		}
 	}()
 	// A new user turn starts its account of time spent on usage limits
@@ -356,10 +357,33 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	if note := filePathsNote(imageParts); note != "" {
 		messageContent = messageContent + "\n\n" + note
 	}
-	for _, note := range idehost.ContextNotes(a.state.GetCWD(), userText) {
+	cwd := a.state.GetCWD()
+	editor := ideenv.Get()
+	if editor.Workspace != "" && !session.SameWorkspacePath(editor.Workspace, cwd) {
+		editor = ideenv.Snapshot{}
+	} else {
+		// Unscoped legacy snapshots may carry tabs, but their private buffer text
+		// cannot be attributed to this turn safely. Scoped snapshots are consumed
+		// once and restricted to files inside the session workspace.
+		if editor.Workspace == "" {
+			editor.Buffers = nil
+		} else {
+			buffers := editor.Buffers[:0]
+			for _, buf := range editor.Buffers {
+				if session.CWDInScope(buf.Path, cwd) {
+					buffers = append(buffers, buf)
+				}
+			}
+			editor.Buffers = buffers
+		}
+	}
+	for _, note := range idehost.ContextNotesForSnapshot(cwd, userText, editor) {
 		if note != "" {
 			messageContent += "\n\n" + note
 		}
+	}
+	if len(editor.Buffers) > 0 {
+		ideenv.ConsumeBuffers(editor.Workspace, editor.At)
 	}
 	// A turn finished background tasks started opens with the wake. The pool
 	// marks the tasks that woke the agent first, so a surface that reads its
@@ -2725,7 +2749,26 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	var result string
 	var execErr error
 	started := time.Now()
+	cancelled := false
+	select {
+	case <-ctx.Done():
+		cancelled = true
+	default:
+	}
+	if cancelled {
+		result := "cancelled before the tool ran"
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	}
+	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
+		serverName, toolName := tc.Name[:idx], tc.Name[idx+2:]
+		if allowed := a.state.GetMCPToolFilter(); !allowed(serverName, toolName) {
+			execErr = fmt.Errorf("MCP tool %s is disabled", tc.Name)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn)
+		}
+	}
 
+	previewPath, previewBefore, previewAfter, hasPreview, previewErr := fstools.EditPreview(tc.Name, tc.InputJSON, env.CWD, env.SessionDir)
 	if external, ran := a.runToolExecuteHooks(ctx, tc, mode); ran {
 		switch {
 		case external.Stop:
@@ -2742,6 +2785,14 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				execErr = tools.ApplyOutputLimitError(errors.New(msg), tc.Name, env)
 			} else {
 				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
+				if hasPreview && previewErr == nil {
+					switch tc.Name {
+					case "write", "edit", "apply_patch":
+						fstools.NotifyFileEdit(env, tc.Name, previewPath, previewBefore, previewAfter)
+					case "plan_write":
+						tools.NotifyPlanWrite(env, tc.InputJSON)
+					}
+				}
 			}
 			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
 		case ctx.Err() != nil:

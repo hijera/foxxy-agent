@@ -25,7 +25,7 @@ func TestIdeExecuteToolCallRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
 
-	ch := ideEvents.SubscribeHandled([]string{"write"})
+	ch := ideEvents.SubscribeHandled([]string{"write"}, dir)
 	defer ideEvents.Unsubscribe(ch)
 
 	s := NewSender(&config.Config{}, nil, false, "m")
@@ -101,7 +101,7 @@ func TestIdeExecuteToolCallNotHandledWithoutCapableClient(t *testing.T) {
 
 	s := NewSender(&config.Config{}, nil, false, "m")
 	res, err := s.ExecuteToolCall(context.Background(), acp.ToolExecutionRequest{
-		SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{}`,
+		SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 	})
 	if err != nil {
 		t.Fatalf("ExecuteToolCall: %v", err)
@@ -126,14 +126,14 @@ func TestIdeExecuteToolCallFullQueueFallsBack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	res, err := s.ExecuteToolCall(ctx, acp.ToolExecutionRequest{
-		SessionID: "full-queue", ToolCallID: "full-call", ToolName: "write", ArgsJSON: `{}`,
+		SessionID: "full-queue", ToolCallID: "full-call", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 	})
 	if err != nil || res.Status != acp.ToolExecNotHandled {
 		t.Fatalf("undelivered call should decline without waiting for the deadline: %+v, %v", res, err)
 	}
 }
 
-func TestIdeExecuteToolCallTimeoutFallsBack(t *testing.T) {
+func TestIdeExecuteToolCallTimeoutHasUnknownOutcome(t *testing.T) {
 	ch := ideEvents.SubscribeHandled([]string{"*"})
 	defer ideEvents.Unsubscribe(ch)
 
@@ -146,8 +146,8 @@ func TestIdeExecuteToolCallTimeoutFallsBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the deadline error")
 	}
-	if res.Status != acp.ToolExecNotHandled {
-		t.Fatalf("status = %q, want not_handled on timeout", res.Status)
+	if res.Status != acp.ToolExecHandled || !strings.Contains(res.Err, "outcome is unknown") {
+		t.Fatalf("result = %+v, want a handled unknown-outcome error", res)
 	}
 	// Non-write tools carry no diff preview.
 	ev := recvIdeEvent(t, ch)
@@ -164,7 +164,7 @@ func TestIdeExecuteToolCallDeclinesAnotherWorkspace(t *testing.T) {
 	s := NewSender(&config.Config{}, nil, false, "m")
 	s.SetCWD(dir)
 	res, err := s.ExecuteToolCall(context.Background(), acp.ToolExecutionRequest{
-		SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{}`,
+		SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 		Cwd: t.TempDir(), // a session that moved to another checkout (a worktree)
 	})
 	if err != nil {
@@ -225,17 +225,18 @@ func TestIdeToolResultRouteResolvesPendingCall(t *testing.T) {
 }
 
 func TestIdeExecuteToolCallCarriesTheDeadline(t *testing.T) {
-	ch := ideEvents.SubscribeHandled([]string{"write"})
+	dir := t.TempDir()
+	ch := ideEvents.SubscribeHandled([]string{"write"}, dir)
 	defer ideEvents.Unsubscribe(ch)
 
 	s := NewSender(&config.Config{}, nil, false, "m")
-	s.SetCWD(t.TempDir())
+	s.SetCWD(dir)
 	want := time.Now().Add(500 * time.Millisecond).Truncate(time.Millisecond)
 	ctx, cancel := context.WithDeadline(context.Background(), want)
 	defer cancel()
 	go func() {
 		_, _ = s.ExecuteToolCall(ctx, acp.ToolExecutionRequest{
-			SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{}`,
+			SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 		})
 	}()
 	ev := recvIdeEvent(t, ch)
@@ -245,10 +246,10 @@ func TestIdeExecuteToolCallCarriesTheDeadline(t *testing.T) {
 }
 
 func TestIdeExecuteToolCallAcceptsAnotherSpellingOfTheSameWorkspace(t *testing.T) {
-	ch := ideEvents.SubscribeHandled([]string{"write"})
+	dir := t.TempDir()
+	ch := ideEvents.SubscribeHandled([]string{"write"}, dir)
 	defer ideEvents.Unsubscribe(ch)
 
-	dir := t.TempDir()
 	s := NewSender(&config.Config{}, nil, false, "m")
 	s.SetCWD(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -256,7 +257,7 @@ func TestIdeExecuteToolCallAcceptsAnotherSpellingOfTheSameWorkspace(t *testing.T
 	resc := make(chan acp.ToolExecutionResult, 1)
 	go func() {
 		res, _ := s.ExecuteToolCall(ctx, acp.ToolExecutionRequest{
-			SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{}`,
+			SessionID: "sess1", ToolCallID: "call1", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 			// Same folder, different spelling: the workspace identity rule compares
 			// canonical paths, not raw strings.
 			Cwd: dir + string(filepath.Separator),
@@ -281,11 +282,12 @@ func TestIdeExecuteToolCallAcceptsAnotherSpellingOfTheSameWorkspace(t *testing.T
 }
 
 func TestIdeToolCallsSharingAnIDResolveByNonce(t *testing.T) {
-	ch := ideEvents.SubscribeHandled([]string{"write"})
+	dir := t.TempDir()
+	ch := ideEvents.SubscribeHandled([]string{"write"}, dir)
 	defer ideEvents.Unsubscribe(ch)
 
 	s := NewSender(&config.Config{}, nil, false, "m")
-	s.SetCWD(t.TempDir())
+	s.SetCWD(dir)
 	// Provider tool-call ids repeat across sessions ("call_0" per answer on
 	// several OpenAI-compatible backends), so two sessions delegating under one
 	// id must keep their own waits: each result goes to the call whose nonce it
@@ -299,7 +301,7 @@ func TestIdeToolCallsSharingAnIDResolveByNonce(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		res, err := s.ExecuteToolCall(ctx, acp.ToolExecutionRequest{
-			SessionID: sessionID, ToolCallID: "call1", ToolName: "write", ArgsJSON: `{}`,
+			SessionID: sessionID, ToolCallID: "call1", ToolName: "write", ArgsJSON: `{"path":"f.txt","content":"x"}`,
 		})
 		outc <- outcome{res, err}
 	}

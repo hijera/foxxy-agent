@@ -42,7 +42,8 @@ class HookDefinitionInstallerTest {
         HookDefinitionInstaller.remove(home, "one")
         val text = File(home, "hooks.json").readText()
         assertFalse(text.contains("--foxxycode-hook=one"))
-        assertTrue(text, text.contains("token-two"))
+        assertFalse(text.contains("token-two"))
+        assertTrue(File(home, ".foxxycode-hook-two.token").readText() == "token-two")
         HookDefinitionInstaller.remove(home, "two")
         assertFalse(File(home, "hooks.json").readText().contains("ToolExecute"))
     }
@@ -52,7 +53,7 @@ class HookDefinitionInstallerTest {
         val home = createTempDir()
         install(home, "one")
         // A second window (or a restarted IDE) installs; "one" no longer serves.
-        install(home, "two") { url -> !url.endsWith("/one") }
+        install(home, "two") { url, _, _ -> !url.endsWith("/one") }
         val text = File(home, "hooks.json").readText()
         // The marker text is escaped by the pretty printer ("=" is \u003d), so the
         // assertions key on the endpoint url, which is what the prune probes too.
@@ -64,13 +65,13 @@ class HookDefinitionInstallerTest {
     fun `install keeps the handlers of a live sibling instance`() {
         val home = createTempDir()
         install(home, "one")
-        install(home, "two") { _ -> true }
+        install(home, "two") { _, _, _ -> true }
         val text = File(home, "hooks.json").readText()
         assertTrue(text, text.contains(":1/one"))
         assertTrue(text, text.contains(":1/two"))
     }
 
-    private fun install(home: File, id: String, isAlive: (String) -> Boolean = { true }) =
+    private fun install(home: File, id: String, isAlive: (String, String, String) -> Boolean = { _, _, _ -> true }) =
         HookDefinitionInstaller.install(home, id, File("java"), File("plugin.jar"), "http://127.0.0.1:1/$id", "token-$id", isAlive)
 
     private fun createTempDir(): File = Files.createTempDirectory("foxxycode-hooks-test").toFile()

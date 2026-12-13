@@ -13,11 +13,20 @@ import (
 	toolfs "github.com/hijera/foxxycode-agent/internal/tools/fs"
 )
 
-// toolDelegateTimeout bounds how long a delegated tool call may sit with a
-// connected client before the agent runs it locally. File edits round-trip in
-// well under this; a client executing long work must answer sooner or accept
-// the local fallback.
+// toolDelegateTimeout bounds how long the agent waits for a delegated result.
+// After delivery an expired wait has an unknown outcome and is never repeated
+// locally; the model must inspect the effect before deciding whether to retry.
 const toolDelegateTimeout = 60 * time.Second
+
+func delegableTool(name string) bool {
+	switch name {
+	case "read", "write", "edit", "apply_patch", "plan_write", "mkdir", "rm", "mv", "touch", "run_command":
+		return true
+	}
+	// MCP tools are explicit external capabilities; runtime-owned tools such as
+	// todos, questions, background tasks and session configuration stay local.
+	return strings.Contains(name, "__")
+}
 
 // tryDelegateToolCall offers a tool call to a connected client (an IDE plugin
 // executing it through the editor). handled is false when the call must run
@@ -31,8 +40,11 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	}
 	// A subagent's calls stay local: its transcript is private to the run and
 	// the surface of the parent must not execute work named by the child.
-	if a.subagent != nil {
+	if a.subagent != nil || !delegableTool(tc.Name) {
 		return false, "", nil
+	}
+	if err := ctx.Err(); err != nil {
+		return true, "", err
 	}
 	// The edit preview is computed before the client runs the call: afterwards
 	// the disk may already hold the new content and the transforms would read
@@ -45,7 +57,10 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 		cwd = env.CWD
 		sessionDir = env.SessionDir
 	}
-	absPath, before, after, isEdit, _ := toolfs.EditPreview(tc.Name, tc.InputJSON, cwd, sessionDir)
+	absPath, before, after, isEdit, previewErr := toolfs.EditPreview(tc.Name, tc.InputJSON, cwd, sessionDir)
+	if previewErr != nil {
+		return false, "", nil
+	}
 
 	dctx, cancel := context.WithTimeout(ctx, toolDelegateTimeout)
 	defer cancel()
@@ -60,9 +75,18 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 		if ctx.Err() != nil {
 			return true, "", ctx.Err()
 		}
+		if res.Status == acp.ToolExecHandled {
+			if strings.TrimSpace(res.Err) != "" {
+				return true, "", errors.New(res.Err)
+			}
+			return true, "", derr
+		}
 		return false, "", nil
 	}
 	if res.Status != acp.ToolExecHandled {
+		if ctx.Err() != nil {
+			return true, "", ctx.Err()
+		}
 		return false, "", nil
 	}
 	if strings.TrimSpace(res.Err) != "" {

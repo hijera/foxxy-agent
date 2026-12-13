@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function document(file: string, text: string, dirty = false) {
-  const doc = { getText: () => text, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
+  const doc = { uri: { fsPath: file }, version: 1, getText: () => text, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
   state.documents.set(file, doc);
   return doc;
 }
@@ -82,6 +82,27 @@ describe("CoddyToolExecutor", () => {
     expect(await executor.execute({ ...payload("write", { path: "a.txt", content: "x" }), subagent: { depth: 1 } })).toEqual({});
     executor = new CoddyToolExecutor(root, () => false);
     expect(await executor.execute(payload("write", { path: "a.txt", content: "x" }))).toEqual({});
+  });
+
+  it("rechecks the document version before replacing it", async () => {
+    const file = path.join(root, "version.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const doc = document(file, "one\ntwo\n");
+    doc.getText = () => { doc.version++; return "one\ntwo\n"; };
+    const answer = await executor.execute(payload("edit", { path: file, oldString: "two", newString: "2" })) as any;
+    expect(answer.hookSpecificOutput.toolError).toContain("changed while the edit was prepared");
+    expect(state.applied).toHaveLength(0);
+  });
+
+  it("restores the original text after a save failure", async () => {
+    const file = path.join(root, "save.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const doc = document(file, "one\ntwo\n");
+    doc.save = vi.fn(async () => false);
+    const answer = await executor.execute(payload("edit", { path: file, oldString: "two", newString: "2" })) as any;
+    expect(answer.hookSpecificOutput.toolError).toContain("original text was restored");
+    expect(state.applied).toHaveLength(2);
+    expect(state.applied[1].operations[0]).toMatchObject({ kind: "replace", text: "one\ntwo\n" });
   });
 
   it("declines non-UTF-8 files for the agent's own encoding-aware tool", async () => {

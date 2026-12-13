@@ -42,6 +42,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
 
     private var connected = false
     private var lastPayload: String? = null
+    private val postLock = Object()
 
     /** Subscribes to editor changes (idempotent) and pushes an initial snapshot. */
     fun startIfNeeded() {
@@ -95,21 +96,25 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
         if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
         var payload: String? = null
-        ApplicationManager.getApplication().invokeAndWait {
-            if (project.isDisposed) return@invokeAndWait
-            val fem = FileEditorManager.getInstance(project)
-            val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }
-            val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path ?: ""
-            val ordered = LinkedHashSet<String>()
-            if (active.isNotBlank()) ordered.add(active)
-            ordered.addAll(open)
-            payload = JsonObject().apply {
-                add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
-                addProperty("activeFile", active)
-                currentSelection(fem)?.let { add("selection", it) }
-                add("buffers", openBuffers(fem))
-            }.toString()
+        val capture = {
+            if (!project.isDisposed) {
+                val fem = FileEditorManager.getInstance(project)
+                val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }
+                val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path ?: ""
+                val ordered = LinkedHashSet<String>()
+                if (active.isNotBlank()) ordered.add(active)
+                ordered.addAll(open)
+                payload = JsonObject().apply {
+                    add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
+                    addProperty("activeFile", active)
+                    addProperty("workspace", project.basePath.orEmpty())
+                    currentSelection(fem)?.let { add("selection", it) }
+                    add("buffers", openBuffers(fem))
+                }.toString()
+            }
         }
+        if (ApplicationManager.getApplication().isDispatchThread) capture()
+        else ApplicationManager.getApplication().invokeAndWait(capture)
         val body = payload ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/ide/editor-state"
         post(url, body)
@@ -130,6 +135,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
                 payload = JsonObject().apply {
                     add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
                     addProperty("activeFile", active)
+                    addProperty("workspace", project.basePath.orEmpty())
                     currentSelection(fem)?.let { add("selection", it) }
                     add("buffers", openBuffers(fem))
                 }
@@ -187,6 +193,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
         val body = JsonObject().apply {
             add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
             addProperty("activeFile", snapshot.activeFile)
+            addProperty("workspace", project.basePath.orEmpty())
             snapshot.selection?.let { add("selection", it) }
         }.toString()
         if (body == lastPayload) return
@@ -197,18 +204,20 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     }
 
     private fun post(url: String, body: String) {
-        try {
-            val conn = URI.create(url).toURL().openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 3000
-            conn.readTimeout = 5000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
-            conn.responseCode // trigger the request
-            conn.disconnect()
-        } catch (e: Exception) {
-            log.warn("editor-state POST failed: ${e.message}")
+        synchronized(postLock) {
+            try {
+                val conn = URI.create(url).toURL().openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 3000
+                conn.readTimeout = 5000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
+                conn.responseCode // trigger the request
+                conn.disconnect()
+            } catch (e: Exception) {
+                log.warn("editor-state POST failed: ${e.message}")
+            }
         }
     }
 

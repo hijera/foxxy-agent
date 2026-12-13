@@ -59,7 +59,7 @@ function applyUnified(original: string, diff: string): string {
       throw new Error(`patch line ${quote(line)} outside a hunk`);
     }
     const hunk = parseHunk(line);
-    const hunkStart = Math.max(0, hunk.oldStart - 1);
+    const hunkStart = hunk.oldCount === 0 ? hunk.oldStart : Math.max(0, hunk.oldStart - 1);
     if (hunkStart < sourceIndex) throw new Error("patch hunk overlaps a previous hunk");
     if (hunkStart > lines.length) throw new Error("patch hunk starts out of range");
     result.push(...lines.slice(sourceIndex, hunkStart));
@@ -70,12 +70,13 @@ function applyUnified(original: string, diff: string): string {
     let newSeen = 0;
     while (i < diffLines.length && !diffLines[i].startsWith("@@")) {
       const hunkLine = diffLines[i];
-      if (hunkLine === "" || hunkLine.startsWith("\\")) {
+      if (hunkLine.startsWith("\\") ||
+        (hunkLine === "" && oldSeen === hunk.oldCount && newSeen === hunk.newCount)) {
         i++;
         continue;
       }
-      const text = hunkLine.slice(1);
-      switch (hunkLine[0]) {
+      const text = hunkLine === "" ? "" : hunkLine.slice(1);
+      switch (hunkLine === "" ? " " : hunkLine[0]) {
         case " ":
           verifySource(lines, sourceIndex, text, "context");
           result.push(text);
@@ -175,7 +176,9 @@ function applyV4A(original: string, diff: string): string {
       lineIndex = found + 1;
     }
     if (chunk.oldLines.length === 0) {
-      const insertAt = lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+      const insertAt = chunk.context
+        ? lineIndex
+        : lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
       replacements.push({ start: insertAt, oldLength: 0, newLines: [...chunk.newLines] });
       continue;
     }

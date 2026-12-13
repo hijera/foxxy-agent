@@ -66,6 +66,7 @@ let editorPanelDisposed = false;
 let activationOutput: vscode.OutputChannel | null = null;
 let currentUrl: string | null = null;
 let backendGeneration = 0;
+let activeBackendKind: BackendKind | null = null;
 /** Signature of the last-applied proxy env, so we only restart when it actually changes. */
 let lastProxyEnvSig = "";
 /** globalState key caching the last backend UI locale (for pre-boot strings). */
@@ -154,6 +155,7 @@ export function activate(context: vscode.ExtensionContext): void {
       // Re-snapshot settings so the next start()/restart() uses fresh values.
       const proxyEnv = readHttpProxyEnv();
       processManager?.updateLaunchOptions(readSettings(), proxyEnv);
+      if (activeBackendKind) void configureBackend(activeBackendKind);
       // A live proxy change only takes effect on restart: the running process keeps its
       // spawn-time env. Restart automatically so the new proxy applies without user action.
       const sig = proxyEnvSig(proxyEnv);
@@ -171,6 +173,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export async function deactivate(): Promise<void> {
   backendGeneration++;
+  activeBackendKind = null;
   diffService?.dispose();
   editorStateService?.dispose();
   terminalStateService?.dispose();
@@ -313,10 +316,11 @@ function showStartFailedNotification(msg: string): void {
   });
 }
 
-async function configureBackend(kind: BackendKind): Promise<void> {
+async function configureBackend(kind: BackendKind, notifySharedServices = false): Promise<void> {
   if (!coddyHookService) return;
   try {
     if (kind === BackendKind.CODDY) {
+      if (notifySharedServices) void warn(t("process.warning.coddySubsystems"));
       const settings = readSettings();
       await coddyHookService.start(resolveCoddyHome(settings.home, currentWorkspaceRoot()));
     } else {
@@ -345,7 +349,7 @@ function startNativeServices(baseUrl: string, kind: BackendKind): void {
 }
 
 function stopNativeServices(): void {
-  diffService?.stop();
+  diffService?.dispose();
   diffService = null;
   editorStateService?.dispose();
   editorStateService = null;
@@ -380,7 +384,8 @@ async function startController(controller: FoxxyCodePanelController): Promise<vo
   try {
     const { baseUrl, kind } = await startServer("start");
     if (generation !== backendGeneration) return;
-    await configureBackend(kind);
+    await configureBackend(kind, true);
+    activeBackendKind = kind;
     if (generation !== backendGeneration) return;
     // Adopt the backend UI language before the first iframe render so its
     // `?lang=` and the extension chrome agree from the first frame.
@@ -408,7 +413,8 @@ async function restartActive(): Promise<void> {
   try {
     const { baseUrl, kind } = await startServer("restart");
     if (generation !== backendGeneration) return;
-    await configureBackend(kind);
+    await configureBackend(kind, true);
+    activeBackendKind = kind;
     if (generation !== backendGeneration) return;
     await fetchBackendLocale(baseUrl, kind);
     if (generation !== backendGeneration) return;

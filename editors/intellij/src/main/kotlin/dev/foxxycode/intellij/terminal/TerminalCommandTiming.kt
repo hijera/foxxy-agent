@@ -5,8 +5,11 @@ internal object TerminalCommandTiming {
     const val TERMINAL_WINDOW_SLACK_MS = 3000L
 
     fun waitMs(timeoutSeconds: Int, hook: Boolean, deadline: Long, now: Long): Long? {
-        if (timeoutSeconds > MAX_DELEGATED_COMMAND_SECONDS) return null
-        val waitMs = (if (timeoutSeconds > 0) timeoutSeconds else MAX_DELEGATED_COMMAND_SECONDS) * 1000L
+        // Native foreground commands default to 30s and are adopted into the
+        // managed background pool. The terminal has no equivalent adoption, so
+        // only an explicitly bounded command is eligible for delegation.
+        if (timeoutSeconds <= 0 || timeoutSeconds > MAX_DELEGATED_COMMAND_SECONDS) return null
+        val waitMs = timeoutSeconds * 1000L
         if (!hook && deadline > 0 && now + waitMs + TERMINAL_WINDOW_SLACK_MS > deadline) return null
         return waitMs
     }

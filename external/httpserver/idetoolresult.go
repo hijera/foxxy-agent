@@ -16,6 +16,7 @@ import (
 // with status "handled" (the client executed the call; output or error is the
 // tool result) or "not_handled" (declined; the agent runs the call itself).
 func foxxycodeIdeToolResult(w http.ResponseWriter, r *http.Request) {
+	const maxBody = 4 * 1024 * 1024
 	var body struct {
 		ToolCallID string `json:"toolCallId"`
 		Nonce      string `json:"nonce"`
@@ -23,7 +24,7 @@ func foxxycodeIdeToolResult(w http.ResponseWriter, r *http.Request) {
 		Output     string `json:"output"`
 		Error      string `json:"error"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&body); err != nil {
 		http.Error(w, `{"error":{"message":"invalid JSON body"}}`, http.StatusBadRequest)
 		return
 	}

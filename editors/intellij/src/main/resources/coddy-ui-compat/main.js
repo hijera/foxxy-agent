@@ -325,22 +325,54 @@ export function transformCoddyColorMix(css) {
   return transformed + extra;
 }
 
+function workspaceIdentity(element) {
+  return element?.getAttribute("data-path") || element?.getAttribute("data-workspace") ||
+    element?.getAttribute("title") || "";
+}
+
+function canonicalWorkspace(value) {
+  let normalized = String(value || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (/^[A-Za-z]:\//.test(normalized)) normalized = normalized.toLowerCase();
+  return normalized;
+}
+
 export function restrictCoddyWorkspaceProjects(root = document) {
   const chip = root.querySelector('[data-testid="composer-workspace-chip"]');
   if (!chip) return;
-  chip.style.pointerEvents = "none";
   chip.setAttribute("aria-disabled", "true");
-  const currentName = chip.querySelector(".workspace-bar-text")?.textContent?.trim();
-  if (!currentName) return;
+  chip.setAttribute("tabindex", "-1");
+  if ("disabled" in chip) chip.disabled = true;
+  const chipData = chip.dataset || {};
+  if (!chipData.foxxycodeWorkspaceBound) {
+    chipData.foxxycodeWorkspaceBound = "true";
+    chip.addEventListener("click", (event) => { event.preventDefault(); event.stopImmediatePropagation(); }, true);
+    chip.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
+  }
+  const current = canonicalWorkspace(workspaceIdentity(chip));
   root.querySelectorAll('[data-testid^="workspace-recent-row-"]').forEach((row) => {
-    if (row.dataset.testid !== `workspace-recent-row-${currentName}`) row.remove();
+    const candidate = canonicalWorkspace(workspaceIdentity(row));
+    if (!current || candidate !== current) row.remove();
   });
   root.querySelector('[data-testid="workspace-open-folder"]')?.remove();
   root.querySelector(".workspace-modal")?.remove();
 }
 
+let workspaceObserver = null;
+let workspaceApplyQueued = false;
+
 function installCoddyWorkspaceRestrictions() {
-  const apply = () => restrictCoddyWorkspaceProjects(document);
+  if (workspaceObserver) return;
+  const apply = () => {
+    if (workspaceApplyQueued) return;
+    workspaceApplyQueued = true;
+    queueMicrotask(() => {
+      workspaceApplyQueued = false;
+      restrictCoddyWorkspaceProjects(document);
+    });
+  };
   apply();
-  new MutationObserver(apply).observe(document.body, { childList: true, subtree: true });
+  workspaceObserver = new MutationObserver(apply);
+  workspaceObserver.observe(document.body, { childList: true, subtree: true });
 }

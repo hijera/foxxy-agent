@@ -18,6 +18,14 @@ type ideEditorSelection struct {
 	Text      string `json:"text"`
 }
 
+type ideEditorBuffer struct {
+	Path  string `json:"path"`
+	Text  string `json:"text"`
+	Dirty bool   `json:"dirty"`
+}
+
+const maxIDEEditorStateBody = 128 * 1024
+
 // foxxycodeIdeEditorState ingests editor state pushed by IDE extensions
 // (POST /foxxycode/ide/editor-state) and stores the latest snapshot so it can
 // be injected into subsequent agent turns. The IDE reports the currently open
@@ -33,14 +41,11 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 	var body struct {
 		OpenFiles  []string            `json:"openFiles"`
 		ActiveFile string              `json:"activeFile"`
+		Workspace  string              `json:"workspace"`
 		Selection  *ideEditorSelection `json:"selection"`
-		Buffers    []struct {
-			Path  string `json:"path"`
-			Text  string `json:"text"`
-			Dirty bool   `json:"dirty"`
-		} `json:"buffers"`
+		Buffers    *[]ideEditorBuffer  `json:"buffers"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxIDEEditorStateBody)).Decode(&body); err != nil {
 		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
 		return
 	}
@@ -53,11 +58,15 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 			Text:      body.Selection.Text,
 		}
 	}
-	var buffers []ideenv.Buffer
-	for _, b := range body.Buffers {
-		buffers = append(buffers, ideenv.Buffer{Path: b.Path, Text: b.Text, Dirty: b.Dirty})
+	if body.Buffers != nil {
+		buffers := make([]ideenv.Buffer, 0, min(len(*body.Buffers), 8))
+		for _, b := range *body.Buffers {
+			buffers = append(buffers, ideenv.Buffer{Path: b.Path, Text: b.Text, Dirty: b.Dirty})
+		}
+		ideenv.SetWithBuffersForWorkspace(body.Workspace, body.OpenFiles, body.ActiveFile, sel, buffers)
+	} else {
+		ideenv.SetForWorkspace(body.Workspace, body.OpenFiles, body.ActiveFile, sel)
 	}
-	ideenv.SetWithBuffers(body.OpenFiles, body.ActiveFile, sel, buffers)
 	if stored := ideenv.Get().Selection; stored != nil {
 		idecopy.Offer(idecopy.Candidate{
 			Kind:      idecopy.KindFile,

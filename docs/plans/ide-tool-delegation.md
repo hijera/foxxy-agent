@@ -347,14 +347,14 @@ write tools**. What changed against the plan:
   and the agent offers a call only while a subscriber claims it
   (`idehost.Hub.HandlesTool`). No `tools.ide_*` keys: the toggle belongs to
   the plugin, and a headless surface falls back structurally. Consequence:
-  `require` mode is not in v1 (a timeout degrades to a local run), and the
-  timeout is the 60 s constant `toolDelegateTimeout`.
+  `require` mode is not in v1. The 60 s `toolDelegateTimeout` returns a handled
+  unknown-outcome error after delivery; only a pre-dispatch decline runs locally.
 - **The result route is `POST /foxxycode/ide/tool-result`** (section 8.2 named
   it `edit-result`) with `{toolCallId, nonce, status, output?, error?}`;
   statuses are `handled` / `not_handled`, the conflict of section 8.3 is an
   `error` result. The nonce guards the loopback result channel against blind
-  forgery. Waits are in-memory - a request that outlives the process degrades
-  to a local run, no pending record survives a restart.
+  forgery. Waits are in-memory: process restart loses the running turn and its
+  pending request; no record survives to be resumed or answered.
 - **Subagent children never delegate** (`a.subagent != nil` short-circuit):
   their transcript is private to the run and the parent's surface must not
   execute work named by the child.
@@ -384,12 +384,11 @@ Every delegated tool has a per-tool switch in the plugin settings. Still
 unbuilt: the VS Code port and the ACP `RequestToolExecution` parity of 8.2.
 
 The review pass before merge (2026-11-22) tightened four places the live check
-had not exercised: the terminal runner completes only on a `FOXXYCODE_DONE`
-**output line** (a substring search also matched the echoed
-`echo FOXXYCODE_DONE` command and reported a slow command finished with empty
-output), a session that moved to another workspace is not offered to a client
-attached to this checkout (`ToolExecutionRequest.Cwd`, echoed back on the event
-so a client resolves relative paths there), a file whose charset is not UTF-8
+had not exercised: terminal completion uses a unique per-run marker rather than
+a fixed command-output token, and execution subscriptions carry a canonical
+`workspace`; only that project's client can receive the request. The event also
+carries `ToolExecutionRequest.Cwd`, so relative paths resolve there. A file
+whose charset is not UTF-8
 stays with the agent's own tools (the IDE decodes with the file's charset, so
 its buffer would never match a textenc-computed `before`, and a save could
 rewrite the encoding), and the plugin's `handles` is built from the settings
@@ -406,8 +405,8 @@ comparison now ignores a BOM (the preview carries raw file bytes, a document
 does not, so a BOM file conflicted on every delegated edit), a delegated `read`
 of an empty file without a window returns the agent's own empty result instead
 of a past-EOF error, the `tool_execute` event carries the agent's answer
-`deadline` so a client that only starts after it does not race the local
-fallback (a `run_command` would otherwise run twice), and the workspace
+`deadline` so a client does not start after its answer window. A post-delivery
+timeout is an unknown outcome rather than a second local run, and the workspace
 comparison goes through `session.SameWorkspacePath` instead of raw strings.
 
 A third pass (2026-11-24) fixed the answer registry: tool call ids are only
@@ -422,4 +421,4 @@ rejected and the call ran locally on top of what the IDE had already done.
 
 Upstream PR coddy-project/coddy-agent#691 landed the generic route considered in section 9: synchronous `ToolExecute` after `PreToolUse` and the permission gate, `FirstPrompt` context in the turn-scoped block, and corrected `Question`/`TurnEnd` lifecycle semantics. FoxxyCode ports that contract and keeps its native IDE channel for FoxxyCode backends.
 
-The IntelliJ plugin can also launch Coddy 1.4.16 or newer as the binary override. Since `ToolExecute` carries no `before`/`after`, the plugin computes an edit preview from IntelliJ's decoded document before applying the same write/edit/patch transforms. A small dependency-free Java process forwards hook stdin to a token-protected loopback endpoint of the IDE; managed handlers are added to the selected Coddy home's user-scope `hooks.json` without replacing other hooks. Coddy has no native IDE event API, so its editor-state and native-diff features are not emulated.
+The IntelliJ plugin can also launch Coddy 1.4.60 or newer as the binary override. Since `ToolExecute` carries no `before`/`after`, the plugin computes an edit preview from IntelliJ's decoded document before applying the same write/edit/patch transforms. A small dependency-free Java process forwards hook stdin to a token-protected loopback endpoint of the IDE; managed handlers are added to the selected Coddy home's user-scope `hooks.json` without replacing other hooks. Coddy has no native IDE event API, so its editor-state and native-diff features are not emulated.

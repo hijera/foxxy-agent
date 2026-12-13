@@ -3,6 +3,7 @@ package dev.foxxycode.intellij.settings
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBCheckBox
@@ -11,6 +12,7 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
 import dev.foxxycode.intellij.FoxxyCodeBundle
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
+import dev.foxxycode.intellij.diff.FoxxyCodeIdeDiffService
 import java.io.File
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -172,6 +174,9 @@ class FoxxyCodeConfigurable : Configurable {
         s.trackTerminals = trackTerminalsCheckBox.isSelected
         s.planNoSelfRun = planNoSelfRunCheckBox.isSelected
         s.firstRunCompleted = true
+        ProjectManager.getInstance().openProjects.forEach { project ->
+            FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+        }
         reset()
     }
 
