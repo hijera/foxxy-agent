@@ -26,12 +26,19 @@ func (s *Server) registerConfigRoutes() {
 		Install: func(c *config.Config) error {
 			return s.mgr.ReplaceConfigChecked(c)
 		},
-		Schema:    configSchemaForBuild,
+		Schema:    func() ([]byte, error) { return config.UISchemaJSONHiding(s.unbuiltSections...) },
 		Decorate:  s.decorateConfigDocument,
 		Revisions: s.served,
 		Log:       s.log,
 	}
 	backend.Register(s.mux)
+}
+
+// SetUnbuiltSections names the settings sections the form must not offer
+// because this binary cannot run them. They stay in the settings document, so
+// a save keeps them in the file.
+func (s *Server) SetUnbuiltSections(sections []string) {
+	s.unbuiltSections = append([]string(nil), sections...)
 }
 
 func configSchemaForBuild() ([]byte, error) {

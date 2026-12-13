@@ -97,7 +97,7 @@ func runRecovery(t *testing.T, ag *Agent) (string, error) {
 	return ag.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "hello"}})
 }
 
-func assistantTexts(st *session.State) string {
+func providerRecoveryAssistantTexts(st *session.State) string {
 	var b strings.Builder
 	for _, m := range st.GetMessages() {
 		if m.Role == llm.RoleAssistant {
@@ -124,7 +124,7 @@ func TestProviderFailureMidAnswerIsCarriedOn(t *testing.T) {
 	if got := hits.Load(); got != 2 {
 		t.Errorf("requests = %d, want the failed one and its continuation", got)
 	}
-	if got := assistantTexts(st); got != "Hello from the hub." {
+	if got := providerRecoveryAssistantTexts(st); got != "Hello from the hub." {
 		t.Errorf("assistant text = %q, want the kept part and its continuation", got)
 	}
 	var parked bool
@@ -151,8 +151,8 @@ func TestRecoveryIgnoresRetryMaxZero(t *testing.T) {
 	if _, err := runRecovery(t, ag); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if hits.Load() != 2 || assistantTexts(st) != "Hello from the hub." {
-		t.Fatalf("llm_retry_max: 0 turned the recovery off: requests=%d text=%q", hits.Load(), assistantTexts(st))
+	if hits.Load() != 2 || providerRecoveryAssistantTexts(st) != "Hello from the hub." {
+		t.Fatalf("llm_retry_max: 0 turned the recovery off: requests=%d text=%q", hits.Load(), providerRecoveryAssistantTexts(st))
 	}
 }
 
@@ -188,7 +188,7 @@ func TestContinuationBudgetSharedPerTurnNotMaxTurns(t *testing.T) {
 	if got := hits.Load(); got != 3 {
 		t.Errorf("requests = %d, want the first call and two continuations", got)
 	}
-	if got := assistantTexts(st); !strings.HasPrefix(got, "Hello fr") {
+	if got := providerRecoveryAssistantTexts(st); !strings.HasPrefix(got, "Hello fr") {
 		t.Errorf("the partial answers were not kept: %q", got)
 	}
 }

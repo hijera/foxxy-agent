@@ -58,7 +58,10 @@ Working directory: {{.CWD}}
 
 Системное сообщение рендерится **один раз за ход** функцией **`buildSystemPromptParts`**
 (**`internal/agent/system_prompt.go`**), и каждый шаг цикла ReAct затем отправляет это же
-сообщение байт в байт. Между шагами **`messages[0]`** никто не переписывает.
+сообщение байт в байт. Между шагами **`messages[0]`** никто не переписывает, кроме шаблона из
+**`prompts.dir`**, который сам печатает часы или чек-лист (см. конец следующего раздела). Ход,
+остановленный на запросе разрешения, рендерит его заново, когда ответ продолжает ход
+(**`ResumeAfterPermission`**).
 
 Причина в кэше промптов у провайдера. Провайдер кэширует запрос по **префиксу** (сначала определения
 инструментов, затем сообщения с начала), и первый байт, отличающийся от предыдущего запроса,
@@ -110,7 +113,7 @@ Already on disk:
   список не попадают, а при **`tools.background.enable`**, равном false, раздел не пишется.
 
 Блок никогда не сохраняется. Он добавляется на границе отправки **`provider.Stream`**, рядом с
-проекцией вытеснения результатов read/grep, и рабочий срез сообщений, к которому цикл продолжает
+проекцией вытеснения результатов, и рабочий срез сообщений, к которому цикл продолжает
 добавлять сообщения, его никогда не видит. Поэтому некэшированными остаются только последние
 несколько сотен токенов запроса, а диалог перед ними попадает в кэш.
 
@@ -136,17 +139,23 @@ Already on disk:
 но всё равно содержит Git workspace, отчёт памяти и выполняющиеся фоновые задачи, а не добавляется,
 только когда отсутствуют все три.
 
-### Вторая половина - вытеснение результатов read/grep
+### Вторая половина - вытеснение результатов
 
 Заморозка системного сообщения даёт только половину стабильного префикса. Вытеснение результатов
-read/grep (**`internal/agent/result_eviction.go`**) пишет заглушки **в середину** повторно
+чтений, поисков grep и просмотров `glob`, `print_tree`, `websearch` и `webfetch`
+(**`internal/agent/result_eviction.go`**) пишет заглушки **в середину** повторно
 отправляемой истории, и это так же надёжно сбрасывает кэш начиная с этого места. Со скользящим
 рабочим окном по умолчанию так раньше происходило почти на каждом шаге, и диалог обрабатывался
 заново каждый раз, даже при замороженном промпте. **`compaction.result_eviction.start_percent`** (по умолчанию 50)
 откладывает проекцию, пока оценка контекста не достигнет этой доли **`max_context_tokens`** модели;
 ниже порога история уходит ровно в том виде, в каком она уже есть у провайдера. Решение принимается
 по **необрезанным** сообщениям, поэтому обрезка не может вернуть оценку ниже отметки и заставить
-проекцию метаться между двумя формами. См.
+проекцию метаться между двумя формами. Запрос, который провайдер отклонил как слишком большой,
+открывает этот порог до конца хода (**`Agent.evictionForced`**): кэш, который порог защищает,
+теряет смысл, когда провайдер отказался читать префикс. Сворачивание внутри хода
+(**`compact_in_turn.go`**) устроено по тому же компромиссу: оно переписывает историю только на
+пороге сжатия, а строка сводки, которую оно пишет, начинается с промпта, поэтому переписанный
+префикс по-прежнему открывается тем, о чём модель спросили. См.
 [compaction.md](../features/compaction.md).
 
 Форк держит ещё несколько вещей вне замороженного сообщения. Состояние редактора (**`<foxxycode_ide_context>`**, **`<foxxycode_terminal_context>`**) добавляется к **сообщению пользователя** хода и сохраняется вместе с ним, поэтому история только пополняется, а префикс не меняется. **Перезагрузка конфигурации** (**`config_commit`** / **`config_rollback`**) отрисовывает системное сообщение заново, потому что его секции инструментов, скилов и языка ответа описывали только что заменённую конфигурацию. **Запрос без инструментов** для принудительного ответа получает одноразовый системный промпт только для этого запроса. А **`collapseLoopDuplicates`** защиты от зацикливания намеренно не задерживается **`start_percent`**: история переписывается один раз на шаге карантина цикла, а со следующего шага проекция снова стабильна.
@@ -222,7 +231,7 @@ messages: [
 ```
 1. BUILD_MESSAGES
    - Load applicable skills and project rules for current context (separate prompt sections)
-   - Build system prompt (template + TemplateData incl. TodoList snapshot)
+   - Build system prompt once for the turn (`buildSystemPromptParts`: template + TemplateData; the built-in templates print neither the clock nor the todo checklist, the turn context block carries them)
    - Skill bodies are already in the history: on Run entry, before the user turn is persisted, Run appends the body of each skill the typed text invokes as `/name` to that message as a `<foxxycode_attachment kind="skill">` element (`invokedSkillBlocks`), so later requests replay the same bytes and the prefix cache holds. Surfaces leave the element out of the transcript (`mention.ForDisplay`, `stripFoxxyCodeAttachments.ts`); queued follow-ups get their skill bodies the same way.
    - Prepend system to session history (user turn already persisted on Run entry)
 
@@ -242,9 +251,11 @@ messages: [
      d. Send session/update(tool_call_update, status=completed|failed, content=result)
      e. Append tool result to conversation history
 
-5. SEND_BOUNDARY
-   - Next loop iteration repeats from step 2 with the same frozen messages[0]
-   - Refresh only the trailing <turn_context> at the provider send boundary
+5. REFRESH_TURN_CONTEXT
+   - messages[0] is not rewritten: the system message stays as the turn rendered it, and what moved since (wall clock, todo checklist, memory report, running background tasks) is rebuilt by `buildTurnContext` and appended after the history at the send boundary
+   - A template under `prompts.dir` that prints `{{.UTCNow}}` or `{{.TodoList}}` is the exception: it is re-rendered before every call, and its block carries no clock or checklist
+   - An automatic compaction or a workspace switch re-renders the system message for the new history or workspace, and a turn resumed after a permission prompt renders it again on entry; no other step of the turn does
+   - Next loop iteration repeats from step 2
 
 6. CHECK_COMPLETION
    - If no tool calls in last response -> DONE (stopReason: end_turn)
@@ -259,24 +270,177 @@ messages: [
      stripped from the stored message, so it is never replayed to the model.
    - A tool call repeated **`loop_tool_repeat_limit`** times with identical canonical
      arguments is not executed; the model gets a result explaining why.
-   - A whole *sequence* of calls repeated **`loop_tool_cycle_repeats`** times is not
-     executed either. This is what catches a model rotating through several calls
-     (read A, read B, read A, ...), which resets the consecutive counter above and
-     would otherwise run to max_turns. A lap that varies slightly still counts, and
-     arguments are part of the comparison, so working through a different file each
-     round is progress rather than a cycle.
-   - Any of these first nudges the model to change course, up to **`loop_nudge_max`**
-     times. After that, **`agent.loop_stuck_action`** decides:
-     - **`quarantine`** (default): the looping calls are taken away for the rest of the
-       turn - each one answered with an explanation instead of being executed - and the
-       turn continues with every other tool still available. `read` and `grep` run one
-       last time first and their results are pinned against eviction, because their loop
-       exists precisely because that content kept disappearing. If two rounds in a row
-       consist only of blocked calls, the next request is sent with **no tool
-       definitions** and the model answers from what it has -> DONE (stopReason: end_turn).
-     - **`stop`**: -> DONE (stopReason: agent_refused) with a notice.
-   - A degenerate output stream always ends the turn, in either mode: there is
-     nothing to quarantine when the output itself is the problem.
+   - Either case first nudges the model to change course, up to **`loop_nudge_max`**
+     times, then -> DONE (stopReason: agent_refused) with a notice.
+
+   Recovery attempts and transport retries draw from the **`llm_retry_max`**
+   shared budget (default 3). The initial model request for a step is not
+   charged; each extra attempt or recovery consumes one slot; the budget resets
+   when the model makes progress (a tool call or an answered followup) — it is
+   not a lifetime cap on all LLM calls in a turn. Per-strategy limits apply
+   independently of the budget:
+
+   - **Transport retries.** The resilient wrapper repeats on HTTP 429, 408,
+     5xx, and transport failures that left no output with the caller; each
+     retry consumes one slot. A cancellation, an unknown host, and any failure
+     after output was emitted stay final.
+   - **First-token re-issue.** A streamed call the first-token guard
+     (**`llm_first_token_timeout_ms`**) cuts with **nothing produced** is
+     re-issued at most once, using a normal **`max_turns`** iteration. The
+     re-issue is skipped after output was emitted or the caller cancelled.
+     Consumes one slot.
+   - **Empty-assistant re-issue.** A step that returns neither answer text nor
+     a tool call is replayed once as the identical request; the empty assistant
+     turn is removed from the LLM-facing message slice (the transcript keeps
+     it, with signed thinking preserved). A reply stopped at `max_tokens` is
+     not replayed: the same request would hit the same cap, and the
+     output-limit recovery below handles it. Consumes one slot.
+   - **Wording nudges.** If the re-issue also comes back empty, up to
+     two nudges (**`maxEmptyAssistantContinuations`**) are sent, each consuming
+     one slot and a normal **`max_turns`** iteration. The plain replay uses
+     a normal iteration too; transport retries stay inside that iteration.
+     The nudge projection also removes the empty assistant message from the
+     LLM-facing history. If an auto-compaction rebuilds that history between
+     attempts, the pending recovery projection and the nudges that still stand
+     at its end are restored; a provider recovery rebuilds nothing, it runs the
+     request that failed again. Signed reasoning stays in the transcript. After the budget or nudge limit is exhausted the turn
+     ends with **`StopReasonRefused`**.
+   - **Output-limit recovery.** A step that stops at `max_tokens`
+     (`finish_reason: "length"`) does not end the turn and is never replayed,
+     because the same request would hit the same cap. It is answered with a
+     message appended at the end of the history, local to the request and
+     never persisted, chosen by what the step left behind (output_limit.go):
+     - Nothing to act on (no visible text, no tool call - only thinking, or
+       nothing): **`outputLimitNudge`** - keep the reasoning short, split a
+       large file write or edit into several smaller tool calls. The empty step
+       stays in the transcript and is left out of every request of the turn.
+     - Visible text that stops partway: **`outputLimitContinueNudge`** -
+       continue exactly where it stopped without repeating, keep the step
+       short. The text stays in the transcript and in the history, because the
+       user read it. The continuation is the next assistant message, and the
+       cut one is stored marked `truncated` (`llm.Message.Truncated`), both
+       exactly as streamed, the whitespace at the join included
+       (`session.StripAssistantContent`); a truncated text takes no placement
+       markers of shared files, and the message that completes the answer
+       closes with them.
+       No event marks the seam: a live surface appends the chunks to the
+       message it is drawing. These readers of the transcript join the two
+       with nothing between, passing over a step that came back empty between
+       them (`session.FollowsTruncated`): every history built from the
+       transcript - the next turn's, and a rebuild within the turn after a
+       compaction (`foldSplitAnswers` in `buildMessages`); a reloaded
+       transcript in the
+       web UI (`transcriptFromMessages.ts`), which keeps them apart only where
+       the stream drew them apart - the continuation began with thinking of its
+       own, or a notice stands between them; and the answer a turn hands over - a subagent's report,
+       the reply of a non-streaming request, the Stop hook's
+       `last_assistant_message` (`session.ContinuedAnswer`, without the
+       placement markers). A paged read of the history never starts or ends a
+       page between them (`session.PageMessages`). A replay to the console, an
+       ACP client or a `--remote` console and an export show the parts as the
+       messages they are stored as. Telegram and Pachca read
+       nothing back: they stream the whole answer into one message. The goal
+       supervisor's digest of a turn (`goal_digest.go`) does not join them: it
+       reads each assistant message on its own, so the parts before the last
+       are steps of the turn and the last part alone is its closing claim.
+       Assistant messages that follow each other without that mark (the text
+       before a cut-off tool call and the step after it, an answer a provider
+       failure cut off and the step run again after it) are joined in the
+       history with a blank line, so a later turn never sends two assistant
+       messages in a row, which chat templates that insist on alternation
+       refuse; a step with signed reasoning keeps its message. An answer of its
+       own a provider failure cut off is not marked `truncated`: the stream
+       ended wherever the failure hit it, and the step run again starts the
+       answer over as often as it goes on from the last character. A part of a
+       continued answer a provider failure cut off is marked: the step run
+       again is asked to go on from it, so it stays one text with the rest.
+       The requests of the turn itself are not touched: the local message
+       stands between the two there.
+     - A last tool call the output limit cut off (**`cutOffToolCall`**): its
+       arguments are there and are not a whole JSON document. Empty arguments
+       are a call that takes none and runs. **`cutOffToolCallNudge`** names the tool (a
+       plain identifier only), says the call was cut off and not run, and asks
+       for several smaller calls. Only the last call can be cut; an earlier
+       call that does not parse is a model error and runs, and fails, as
+       before. The cut call never runs - no permission prompt, no hooks - and
+       is left out of the stored assistant message, so the tool-call pairing
+       stays whole and no provider is sent half a JSON document. Its pending
+       row closes as `failed` and its record in the tool-call store says why.
+       The calls before it were written whole and run in order; their results
+       come first, then the message.
+
+     The history only grows at its end, so the cached prefix is untouched. The
+     loop keeps one ordered list of the messages that stand at the end of the
+     working history (**`standing`**): every recovery appends the message it
+     sent, in the words it was sent in, and a step that leaves text or a tool
+     call in the history clears it, since what came before was answered. A
+     history rebuilt from the transcript between the attempts (an
+     auto-compaction, or the compaction after a refused request) puts that list
+     back (**`restoreRecoveries`**) and leaves the empty steps out again. At most
+     **`maxOutputLimitRecoveries`** (2) cut-off steps in a row. Each consumes
+     one slot and a normal **`max_turns`** iteration (on the last iteration the
+     turn ends on the output limit, not on the step limit), so
+     `llm_retry_max: 0` turns it off. A follow-up and a step that is not cut
+     off reset the count; a cut-off step that also ran whole calls does not,
+     though those calls restart the allowance. Subagents and scheduled runs
+     take the same path. When the retries are spent the turn ends with
+     **`StopReasonMaxTokens`** and a notice (**`outputLimitNotice`**).
+   - **Provider recovery.** A call that failed because of the provider's lane
+     (**`llm.IsTransientProviderError`**: 5xx, a cut or silent stream - an event
+     cut inside its JSON included, a stream frame that is not JSON at all not -
+     output already emitted or not; a 429 is left to the wrapper and the limit wait)
+     does not end the turn. The answer text and
+     reasoning already streamed are kept as an assistant message without tool
+     calls, a **`notice`** row goes to the UI log, and after a pause
+     (**`providerRecoveryDelay`**: 5x then 20x **`llm_retry_base_ms`**, or a
+     longer **`Retry-After`**, capped at 2 minutes) the step runs again on a
+     fresh allowance as the request that failed, byte for byte, so the
+     provider's cached prefix holds (issue #520): the working history is not
+     rebuilt from the transcript, which would bring back the steps that came
+     back empty and drop the messages the recoveries sent. When text was kept,
+     the kept answer and an LLM-facing nudge to continue are appended to it.
+     The nudge stands at the end of the history like the messages of the other
+     recoveries (and like the loop guard's nudge), so a compaction before the
+     step runs again puts it back after the kept answer instead of ending the
+     request on that answer. At most **`maxProviderRecoveries`** (2) in a row; a successful call resets
+     the count. Uses a normal **`max_turns`** iteration.
+   - **Overflow recovery.** A call the provider refused as larger than the
+     model's window (**`llm.IsContextOverflow`**) with nothing streamed yet
+     compacts the turn and runs the step again, once per step
+     (**`maxOverflowRecoveries`**; a successful call resets it): earlier turns
+     when a regular split fits the limit the refusal revealed, otherwise the
+     steps of the turn itself, behind the prompt (**`internal/agent/compact_in_turn.go`**).
+     It forces result eviction past its **`start_percent`** gate for the rest
+     of the turn (**`Agent.evictionForced`**), writes a **`notice`** row, and
+     uses a normal **`max_turns`** iteration. A second refusal of the same
+     step, a fold that fails or has nothing to fold, and
+     **`compaction.auto_enable: false`** end the turn with
+     **`contextOverflowError`**.
+
+   An explicit **`llm_retry_max: 0`** disables all of the above except the
+   overflow recovery, which is a compaction and not a retry of the same
+   request. The
+   `loop_guard`, Stop hooks, fallback models, and `wait_for_limit_reset` are
+   independent policies, each governed by their own settings.
+
+   At `logger.level: debug`, each LLM call completion logs
+   `msg="llm call finished"` with `provider_attempts` (total inner adapter
+   calls including transport-layer retries), `transport_retries`, `call_reason`
+   (one of `step`, `empty_reissue`, `empty_nudge`, `output_limit_nudge`,
+   `first_token_retry`, `provider_recovery`, `loop_guard`, `quota_reset_wait`,
+   `stop_hook`, `queued_followup`, `context_overflow_recovery`), and
+   `retries_remaining` (budget slots left after this call).
+
+   Two guards bound a streamed call that stops answering. The first-token guard
+   (**`llm_first_token_timeout_ms`**, 90 s) cuts a call that produced nothing;
+   the stream idle guard (**`llm_stream_idle_timeout_ms`**, five minutes, in
+   **`internal/llm/transport.go`**) cuts a response whose server sent nothing
+   for that long after its first bytes. The text the user already watched
+   stream in is persisted like a truncation, and the turn ends with the stall
+   named. Neither guard applies to a **`stream: false`** model, whose answer
+   arrives in one piece: **`providers[].timeout_ms`** is the only bound on
+   such a call, next to the HTTP/2 liveness pings that close a connection
+   whose far side stopped answering.
 
 7. FINAL_RESPONSE
    - Send session/prompt response with stopReason
@@ -344,7 +508,6 @@ messages: [
 
 Плюс инструменты MCP (**`serverName__toolName`**). Дочерний субагент родителя в режиме Plan остаётся в Plan. Когда пора выпускать реализацию, **`plan_exit`** переключает сессию в режим **`agent`**; при `tools.plan_no_self_run` это делает пользователь из карточки плана.
 
-
 ### Режим Docs
 
 Встроенный **`docs.md`** различает запросы только на ревью и явные правки документации и считает основными подтверждениями реализованное поведение и наблюдаемые тесты. Встроенные инструменты записи ограничены **`docs_write`** и **`docs_edit`**: они принимают только пути `.md` внутри cwd сессии, отклоняют выход через симлинки и защищают **`internal/prompts/`**. **`docs_write`** требует явного флага overwrite для существующего файла, а **`docs_edit`** - непустого точного совпадения, уникального, если не задан **`replaceAll`**.
@@ -358,104 +521,15 @@ messages: [
 
 Режим Docs не предоставляет **`run_command`** или инструменты MCP, потому что эти поверхности не могут гарантировать выполнение только для чтения. Для изменений кода или конфигурации промпты предлагают переключиться в режим **`agent`**.
 
-### Режим Debug
-
-Режим Debug имеет тот же неограниченный реестр и инструменты MCP, что Agent; его дисциплина задаётся промптом: перечислить вероятные первопричины, проверить их журналом или узким тестом, подтвердить диагноз через **`question`** и только затем внести минимальное исправление. Он может порождать субагентов.
-
 ### Режим "Чат"
 
 Встроенный **`ask.md`** описывает ассистента, который только читает репозиторий и веб. Инструменты уровня сессии **`session_describe`** и **`switch_model`** всё же могут менять метаданные и модель текущей сессии. Разрешённый список реестра (**`internal/agent.ToolSetForMode("ask")`**) - это **`read`**, **`keep_result`**, **`glob`**, **`grep`**, **`print_tree`**, **`websearch`**, **`webfetch`**, **`question`**, **`load_skill`**, **`session_describe`**, **`switch_model`**, **`foxxycode_docs_search`** и **`foxxycode_docs_read`**; в нём нет ни оболочки, ни инструментов плана, задач или конфигурации, ни **`spawn_agent`**, а инструменты **MCP** никогда не добавляются. В отличие от режима "План", разрешённый список проверяется и при выполнении, поэтому вызов, повторённый из истории, отклоняется с уведомлением о режиме только для чтения. Упоминание плана или метаданные **`runPlanSlug`** в режиме "Чат" никогда не запускают выполнение плана, а субагент памяти только читает из памяти. Ходы Ask и Docs никогда не порождают субагентов; ходы Agent, Plan и Debug могут (**`docs/features/subagents.md`**).
 
 ## Спецификация встроенных инструментов
 
-Примеры ниже используют текущие зарегистрированные имена и формы аргументов.
+Встроенные инструменты, их аргументы, необходимые разрешения и режимы, в которых они доступны, перечислены на странице [Инструменты](../reference/tools.md). Модель получает схему **`InputSchema`** из конструктора каждого инструмента в **`internal/tools`** и необязательных пакетах, а **`internal/tools.NewRegistryFor`** собирает из них реестр.
 
-### `read`
-```json
-{
-  "name": "read",
-  "parameters": {
-    "path": { "type": "string", "description": "File or directory path" },
-    "offset": { "type": "integer", "description": "1-based first line for a file" },
-    "limit": { "type": "integer", "description": "Maximum file lines from offset" },
-    "recursive": { "type": "boolean", "description": "Recurse for a directory" },
-    "show_hidden": { "type": "boolean", "description": "Include dotfiles for a directory" },
-    "keep": { "type": "boolean", "description": "Pin this result against eviction" }
-  },
-  "required": ["path"]
-}
-```
-
-### `write`
-```json
-{
-  "name": "write",
-  "parameters": {
-    "path": { "type": "string", "description": "File path" },
-    "content": { "type": "string", "description": "Full file content" }
-  },
-  "required": ["path", "content"]
-}
-```
-
-### `glob`
-```json
-{
-  "name": "glob",
-  "parameters": {
-    "pattern": { "type": "string", "description": "Glob such as **/*.go" },
-    "path": { "type": "string", "description": "Directory to search (default: cwd)" }
-  },
-  "required": ["pattern"]
-}
-```
-
-### `grep`
-```json
-{
-  "name": "grep",
-  "parameters": {
-    "pattern": { "type": "string", "description": "Regex or literal search pattern" },
-    "path": { "type": "string", "description": "File or directory to search" },
-    "glob": { "type": "string", "description": "File glob filter" },
-    "case_sensitive": { "type": "boolean", "default": false },
-    "max_results": { "type": "integer", "default": 100 },
-    "keep": { "type": "boolean", "description": "Pin these results against eviction" }
-  },
-  "required": ["pattern"]
-}
-```
-
-### `run_command`
-```json
-{
-  "name": "run_command",
-  "parameters": {
-    "command": { "type": "string", "description": "Shell command to execute" },
-    "cwd": { "type": "string", "description": "Optional per-command working directory" },
-    "permission_rationale": { "type": "string", "description": "Optional permission-dialog explanation" },
-    "timeout_seconds": { "type": "integer", "description": "Foreground default 30; on expiry the running command is adopted by the background pool, not killed" },
-    "background": { "type": "boolean", "description": "Start as a background task and return its id" },
-    "notify_on_finish": { "type": "boolean", "description": "Wake the session with the outcome (default true where supported)" },
-    "expected_seconds": { "type": "integer", "description": "Progress-ticker estimate only; not a timeout" }
-  },
-  "required": ["command"]
-}
-```
-
-### `apply_patch`
-```json
-{
-  "name": "apply_patch",
-  "parameters": {
-    "path": { "type": "string", "description": "File to patch" },
-    "patch": { "type": "string", "description": "Validated unified diff or Codex/V4A patch" }
-  },
-  "required": ["path", "patch"]
-}
-```
-
-`apply_patch` редактирует один существующий файл, названный в **`path`**. Многофайловый V4A-патч не отклоняется явно: заголовки секций Add/Delete/Update игнорируются, а все оставшиеся hunks сопоставляются с этим одним `path`, поэтому отправляйте ровно один файл за вызов.
+`apply_patch` редактирует один существующий файл, названный в **`path`**. Многофайловый V4A-патч явно не отклоняется: заголовки секций Add/Delete/Update игнорируются, а оставшиеся hunks сопоставляются с этим одним `path`, поэтому отправляйте ровно один файл за вызов.
 
 ## Формат обновления плана
 
@@ -482,9 +556,8 @@ messages: [
 
 ## Обработка ошибок в цикле ReAct
 
-- Ошибка API LLM - попытки берутся из общего бюджета шага `agent.llm_retry_max` (по умолчанию 10, явный 0 отключает); повторы транспорта, повторная отправка после тайм-аута первого токена и восстановление после пустого ответа делят один пул; бюджет сбрасывается, когда инструменты продвигают работу, и не ограничивает все вызовы LLM за весь ход;
-- Поток LLM завис или оборвался после показанного текста - частичный ответ сохраняется; при включённом `agent.llm_continue` модель продолжает его в пределах отдельного бюджета `agent.llm_continue_max` с паузами `llm_continue_stall_delays_ms` или `llm_continue_error_delays_ms`. Повтор идентичного запроса в пределах общего бюджета выполняется, только если ничего не было доставлено; при выключенном продолжении ход завершается с причиной обрыва;
-- Команда на переднем плане пережила `timeout_seconds` - она не убивается: `bgtask.Pool.Adopt` переводит её в фоновый пул, а инструмент успешно возвращает id задачи и весь вывод на этот момент, поэтому повторный запуск создал бы вторую копию;
+- Ошибка API LLM - попытки берутся из общего бюджета шага `agent.llm_retry_max` (по умолчанию 10, явный 0 отключает); повторы транспорта, повторная отправка после тайм-аута первого токена, восстановление после пустого ответа и восстановление после упора в предел вывода делят один пул; бюджет сбрасывается, когда инструменты продвигают работу, и не ограничивает все вызовы LLM за весь ход;
+- Поток LLM завис (после первых байтов ничего не приходит в течение `llm_stream_idle_timeout_ms`) - частичный ответ сохраняется, ход завершается ошибкой с указанием зависания; повтор в пределах оставшегося общего бюджета выполняется, только если ничего не было доставлено;
 - Ошибка выполнения инструмента - ошибка возвращается как наблюдение, следующий шаг решает LLM;
 - Отказ в разрешении - возвращается наблюдение "permission denied";
 - Тайм-аут инструмента - после настроенного тайм-аута возвращается наблюдение "timeout";
@@ -506,3 +579,5 @@ messages: [
 Кадр события, оборванный внутри JSON, проходит тот же путь усечения и продолжения, что поток, оборванный между событиями. Недекодируемый кадр, который не является усечением, окончателен. Ни один случай не разрешает выполнение незавершённых вызовов инструментов или повторное проигрывание уже отправленного текста.
 
 <!-- docsgen:source sha256=9be76bbfb5390d18 -->
+
+<!-- docsgen:source sha256=4b7e4e1ff7e16613 -->

@@ -1,6 +1,12 @@
 import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { SettingsSection } from "./SettingsSection";
 import type { JsonSchema } from "./SchemaForm";
 import type { SectionDescriptor } from "./settingsSections";
@@ -79,7 +85,7 @@ test("import from clipboard adds a provider and focuses the API key field", asyn
   fireEvent.click(screen.getByTestId("provider-import-clipboard"));
 
   const nameField = (await screen.findByLabelText(
-    "Provider name",
+    "Provider id",
   )) as HTMLInputElement;
   expect(nameField.value).toBe("openrouter");
 
@@ -99,7 +105,7 @@ test("import reconciles a colliding provider name with a -1 suffix", async () =>
   fireEvent.click(screen.getByTestId("provider-import-clipboard"));
 
   const nameField = (await screen.findByLabelText(
-    "Provider name",
+    "Provider id",
   )) as HTMLInputElement;
   expect(nameField.value).toBe("openai-1");
 });
@@ -124,8 +130,8 @@ test("export to clipboard copies a secret-free foxxycode:// query", async () => 
   await waitFor(() => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
   });
-  const copied = (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mock
-    .calls[0]![0] as string;
+  const copied = (navigator.clipboard.writeText as ReturnType<typeof vi.fn>)
+    .mock.calls[0]![0] as string;
   expect(copied.startsWith("foxxycode://provider?")).toBe(true);
   expect(copied).toContain("name=openrouter");
   expect(copied).not.toContain("sk-secret");

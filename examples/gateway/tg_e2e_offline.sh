@@ -9,10 +9,14 @@
 #   ./examples/gateway/tg_e2e_offline.sh            # run and clean up
 #   TG_E2E_KEEP=1 ./examples/gateway/tg_e2e_offline.sh   # leave the stand up, print the page URL
 #   RICH_MESSAGES=true ./examples/gateway/tg_e2e_offline.sh
+#   TG_E2E_METRICS=1 ./examples/gateway/tg_e2e_offline.sh   # also scrape the exporter
 #
 # Knobs: TG_PORT (18790), LLM_DELAY (50ms), RICH_MESSAGES (false), TG_VERBOSE
-# (unset), FOXXYCODE_BIN (build/foxxycode), FOXXYCODE_TGFAKE_BIN (a prebuilt
-# tgfake, as CI installs it; unset builds the pinned version).
+# (unset), FOXXYCODE_BIN (build/foxxycode), FOXXYCODE_TGFAKE_BIN (a prebuilt tgfake, as CI
+# installs it; unset builds the pinned version), TG_E2E_METRICS (unset; 1 turns
+# the Prometheus exporter on, on a free port behind a token, and checks its
+# scrape after the chat; the binary then needs the metrics tag as well:
+# make build TAGS="gateway metrics").
 
 set -euo pipefail
 
@@ -25,6 +29,7 @@ TG_PORT="${TG_PORT:-18790}"
 LLM_DELAY="${LLM_DELAY:-50ms}"
 RICH_MESSAGES="${RICH_MESSAGES:-false}"
 ORIGIN="http://127.0.0.1:$TG_PORT"
+METRICS="${TG_E2E_METRICS:-}"
 
 if [[ ! -x "$BIN" ]]; then
   echo "foxxycode binary not found at $BIN; build it with a gateway tag: ./examples/build_foxxycode.sh" >&2
@@ -65,12 +70,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The scripted model echoes what it is told, except for the background wake
-# step at the end: "start the tests" makes it run a failing command in the
-# background with notify_on_finish, and the turn that wakes it gets an answer.
+# The scripted model echoes what it is told, except for a document the person
+# sends, which it answers by rule, and the background wake step at the end:
+# "start the tests" makes it run a failing command in the background with
+# notify_on_finish, and the turn that wakes it gets an answer.
 RULES="$TMP/rules.json"
 cat >"$RULES" <<'EOF_RULES'
 [
+  {"match": "sum up the notes", "answer": "The notes hold two lines."},
   {"match": "start the tests",
    "tool": {"name": "run_command", "arguments": {"command": "echo 'tests failed' >&2; exit 2", "background": true, "notify_on_finish": true, "expected_seconds": 1}},
    "answer": "Started the tests in the background."},
@@ -95,6 +102,18 @@ for _ in $(seq 1 40); do
 done
 curl -sf -o /dev/null "$ORIGIN/bot1/getMe" || { echo "tgfake did not come up on $ORIGIN" >&2; exit 1; }
 
+# A port nothing listens on, searched upward from the fake's own.
+free_port() {
+  local port
+  for port in $(seq $((TG_PORT + 1)) $((TG_PORT + 100))); do
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      echo "$port"
+      return 0
+    fi
+  done
+  return 1
+}
+
 CFG="$HOME_DIR/config.yaml"
 cat >"$CFG" <<EOF
 providers:
@@ -105,6 +124,7 @@ providers:
 models:
   - model: stub/foxxycode-demo
     max_context_tokens: 131072
+    multimodal: true               # the chat may send photos and files
 agent:
   model: stub/foxxycode-demo
 httpserver:
@@ -123,6 +143,17 @@ logger:
     - component: gateway.telegram
       level: debug
 EOF
+if [[ "$METRICS" == "1" ]]; then
+  METRICS_PORT="$(free_port)" || { echo "no free port for the exporter near $TG_PORT" >&2; exit 1; }
+  METRICS_TOKEN="tg-e2e-$$-$RANDOM"
+  METRICS_URL="http://127.0.0.1:$METRICS_PORT/metrics"
+  cat >>"$CFG" <<EOF_METRICS
+metrics:
+  enable: true
+  port: $METRICS_PORT
+  token: "$METRICS_TOKEN"
+EOF_METRICS
+fi
 # The permission mode is not configuration: new sessions start in the one in <home>/permission-mode.json.
 printf '{"permissionMode": "bypass"}\n' >"$HOME_DIR/permission-mode.json"
 
@@ -190,6 +221,15 @@ wait_chat "bot: You said: back again"
 grep -qF "back again" "$HOME_DIR/sessions/$first/messages.json" \
   || { echo "the message after /resume did not land in $first" >&2; exit 1; }
 
+# A document the person sends: the bot downloads it with getFile, the session
+# keeps it with its assets, and the caption is what the model is asked.
+curl -sf -X POST -H 'Content-Type: application/json' \
+  -d "{\"chat_id\":4242,\"user_id\":4242,\"username\":\"alice\",\"type\":\"document\",\"file_name\":\"notes.txt\",\"caption\":\"sum up the notes\",\"data\":\"$(printf 'one\ntwo\n' | base64)\"}" \
+  "$ORIGIN/sim/media" >/dev/null
+wait_chat "bot: The notes hold two lines."
+[[ "$(cat "$HOME_DIR/sessions/$first/assets/notes.txt" 2>/dev/null)" == "$(printf 'one\ntwo')" ]] \
+  || { echo "the document is not in the session's assets" >&2; ls -la "$HOME_DIR/sessions/$first/assets" >&2 || true; exit 1; }
+
 # A background wake: the chat's agent starts a failing command in the
 # background and ends its turn; when the command ends, the woken turn comes
 # back to the chat - the note first, then the answer - with no HTTP server in
@@ -201,5 +241,37 @@ wait_chat "Started the tests in the background."
 wait_chat "Woken by a finished background task: bg_1"
 wait_chat "failed, exit 2"
 wait_chat "bot: The tests failed with exit 2."
+
+# The exporter, scraped after a whole chat: the gateway reports itself up, the
+# stand's model answered at least once through the provider, and the sessions
+# volume has been measured. A scrape without the token is refused. Retried
+# briefly, because every gauge is read when the scrape asks and the attempt
+# counter moves when the attempt ends, which can land a moment after the bot's
+# reply reaches the fake chat.
+if [[ "$METRICS" == "1" ]]; then
+  scrape_ok() {
+    local body
+    body="$(curl -sf --max-time 5 -H "Authorization: Bearer $METRICS_TOKEN" "$METRICS_URL")" || return 1
+    grep -q '^foxxycode_subsystem_up{subsystem="gateway"} 1$' <<<"$body" || return 1
+    awk '/^foxxycode_llm_attempts_total\{.*outcome="ok"/ {n += $NF} END {exit !(n >= 1)}' <<<"$body" || return 1
+    grep -Eq '^foxxycode_sessions_disk_size_bytes(\{[^}]*\})? ' <<<"$body" || return 1
+  }
+  scraped=0
+  for _ in $(seq 1 40); do
+    if scrape_ok; then scraped=1; break; fi
+    sleep 0.25
+  done
+  if [[ "$scraped" != "1" ]]; then
+    if body="$(curl -sf --max-time 5 -H "Authorization: Bearer $METRICS_TOKEN" "$METRICS_URL")"; then
+      echo "the scrape lacks the gateway up gauge, an ok LLM attempt or the sessions volume size; its foxxycode_ lines:" >&2
+      grep '^foxxycode_' <<<"$body" >&2 || true
+    else
+      echo "the exporter did not answer at $METRICS_URL; is foxxycode built with the metrics tag?" >&2
+    fi
+    exit 1
+  fi
+  code="$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$METRICS_URL" || true)"
+  [[ "$code" == "401" ]] || { echo "a scrape without the token answered $code, want 401" >&2; exit 1; }
+fi
 
 echo "ok telegram offline stand"

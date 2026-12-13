@@ -117,7 +117,7 @@ func stallRetryableError(err error) bool {
 	if code := llm.HTTPStatus(err); code >= 400 && code < 500 {
 		return false
 	}
-	return true
+	return false
 }
 
 // How many times one turn may be asked to carry on after the provider stopped

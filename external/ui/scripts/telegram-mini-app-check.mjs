@@ -26,7 +26,20 @@
  *   signin   a second foxxycode serve with sign-in, opened from the page on
  *            localhost while the app is on 127.0.0.1 - a cross-site frame,
  *            the way Telegram Web frames a Mini App: the sign-in the server
- *            accepts is not kept, and the screen says so.
+ *            accepts is not kept, and the screen says so;
+ *   settings the Settings search on a touch phone (assertions shared with
+ *            settings-search-assert.mjs): a reveal leaves the focus on the box,
+ *            Back steps out layer by layer, Notifications is not found;
+ *   status   the stand's own /foxxycode/status names its config file under the
+ *            stand's home and no path of the scratch folder;
+ *   system   Settings -> System on a touch phone at 390: the tile opens it, its
+ *            four blocks stand with their headings, nothing scrolls sideways,
+ *            and the HTTP server's and the Telegram bot's rows are the
+ *            stand's own.
+ *
+ * Every stand runs with a HOME and a TMPDIR of its own and nothing of the
+ * caller's environment (no FOXXYCODE_* variable): only what the check passes on
+ * purpose, the fake Bot API's address and the sign-in of the gated stand.
  *
  * Usage, from the repository root:
  *   make build TAGS="http ui gateway"
@@ -40,7 +53,8 @@
  *                       pins, built into the scratch directory)
  *   FOXXYCODE_BROWSER_PATH  an installed Chromium instead of Playwright's download
  *   FOXXYCODE_PORT_BASE     first of three loopback ports (default 19890)
- *   FOXXYCODE_SCENARIOS     a comma list (bot, open, half, sheets, theme, signin); all by default
+ *   FOXXYCODE_SCENARIOS     a comma list (bot, open, half, sheets, theme, signin, settings,
+ *                       status, system); all by default
  *   FOXXYCODE_SCREENSHOTS   a directory to write the documentation captures into
  *   FOXXYCODE_E2E_KEEP=1    leave the stand running after the checks, for a look
  */
@@ -50,6 +64,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import {
+  assertDrawerState,
+  assertTouchOnly,
+  openSearch,
+  revealResult,
+  searchFor,
+  shownResults,
+} from "./settings-search-assert.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
@@ -63,7 +86,10 @@ const SHOTS = process.env.FOXXYCODE_SCREENSHOTS
   ? path.resolve(process.env.FOXXYCODE_SCREENSHOTS)
   : "";
 const SCENARIOS = new Set(
-  (process.env.FOXXYCODE_SCENARIOS || "bot,open,half,sheets,theme,signin")
+  (
+    process.env.FOXXYCODE_SCENARIOS ||
+    "bot,open,half,sheets,theme,signin,settings,status,system"
+  )
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
@@ -90,15 +116,27 @@ function check(label, ok, detail = "") {
 // ------------------------------------------------------------------- stand
 
 const procs = [];
-const scratch = fs.mkdtempSync(
-  path.join(os.tmpdir(), "foxxycode-telegram-mini-app-"),
+// The real path: a stand's HOME and the config path it is given must spell the
+// same folder, or its status cannot write the config file as `~/config.yaml`.
+const scratch = fs.realpathSync(
+  fs.mkdtempSync(path.join(os.tmpdir(), "foxxycode-telegram-mini-app-")),
 );
 
-function start(bin, args, name, env = {}) {
+/**
+ * Starts a process with an environment of its own: its HOME is `home` (for a
+ * foxxycode stand the folder that holds its config.yaml, so the config file is
+ * `~/config.yaml`), its TMPDIR a folder under it, and nothing of the caller's
+ * environment reaches it, no FOXXYCODE_* variable included (an inherited
+ * FOXXYCODE_CONFIG would outrank the home it is given). `env` is what the check
+ * passes on purpose.
+ */
+function start(bin, args, name, home, env = {}) {
   const log = fs.openSync(path.join(scratch, `${name}.log`), "w");
+  const tmp = path.join(home, "tmp");
+  fs.mkdirSync(tmp, { recursive: true });
   const proc = spawn(bin, args, {
     stdio: ["ignore", log, log],
-    env: { ...process.env, ...env },
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: tmp, ...env },
   });
   procs.push(proc);
   return proc;
@@ -198,6 +236,7 @@ start(
     "4",
   ],
   "tgfake",
+  path.join(scratch, "tgfake-home"),
 );
 await waitFor(`${TG}/sim/state`, "tgfake");
 
@@ -236,17 +275,15 @@ gateways:
   telegram:
     enable: true
     token: "123456:mini-app-check"
+    admins: [${CHAT}]
     rich_messages: false
     admins: [${CHAT}]
     mini_app:
       url: "${NODE}/"
 `,
 );
-const env = (home) => ({
-  HOME: home,
-  FOXXYCODE_HOME: home,
-  FOXXYCODE_TELEGRAM_API_BASE: TG,
-});
+// What the check hands a foxxycode stand on purpose: the fake Bot API's address.
+const passed = { FOXXYCODE_TELEGRAM_API_BASE: TG };
 start(
   BIN,
   [
@@ -263,7 +300,8 @@ start(
     String(NODE_PORT),
   ],
   "node",
-  env(nodeHome),
+  nodeHome,
+  passed,
 );
 await waitFor(`${NODE}/v1/models`, "foxxycode serve");
 
@@ -308,6 +346,232 @@ const miniApp = (fn, arg) => page.evaluate(fn, arg);
 const frame = () =>
   page.frame({ name: "miniapp" }) ||
   page.frames().find((f) => f.url().startsWith(NODE));
+
+/**
+ * Runs `scenario` against the Mini App in a phone context of its own (touch and
+ * no hover), so the touch-only media query that decides where a reveal puts the
+ * focus is the real one. `step(label, fn)` runs one step with the phone at the
+ * top and reports it; the first failure ends the scenario.
+ */
+async function onPhone(scenario) {
+  const phoneContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    colorScheme: "dark",
+  });
+  const phone = await phoneContext.newPage();
+  // The stand's page stacks its chat, controls and phone under each other and
+  // the phone is taller than the window; Playwright does not scroll the page to
+  // reach into a frame, so every step starts with the phone at the top.
+  const showPhone = () =>
+    phone.evaluate(() =>
+      document
+        .querySelector("#miniappPhone")
+        ?.scrollIntoView({ block: "start" }),
+    );
+  let at = "the Mini App opens";
+  const step = async (label, fn) => {
+    at = label;
+    await showPhone();
+    await fn();
+    check(label, true);
+  };
+  try {
+    await phone.goto(`${TG}/`);
+    await phone.locator(".kb button.webapp").last().click();
+    const app = await until(
+      "the Mini App frame",
+      () =>
+        phone.frame({ name: "miniapp" }) ||
+        phone.frames().find((f) => f.url().startsWith(NODE)),
+    );
+    await app.waitForSelector('html[data-telegram-mini-app="true"]');
+    await app.waitForSelector(".composer-card");
+    // Telegram's Back is a button of the page around the frame.
+    const back = async () => {
+      await showPhone();
+      await phone.waitForFunction(() => window.__tgfakeMiniApp.backVisible);
+      await phone.locator("#miniappBack").click();
+    };
+    const drawer = (expected) =>
+      assertDrawerState(app, { open: true, ...expected });
+    // The gear of the top bar, a link named Settings.
+    const gear = () =>
+      app.getByRole("link", { name: "Settings", exact: true }).tap();
+    await scenario({ app, step, back, drawer, gear });
+  } catch (err) {
+    check(at, false, err.message);
+  } finally {
+    await phoneContext.close();
+  }
+}
+
+/** The Settings search inside the Mini App, on a phone. */
+async function settingsScenario() {
+  await onPhone(async ({ app, step, back, drawer, gear }) => {
+    await step("max_turns is revealed, its box holds the focus", async () => {
+      await assertTouchOnly(app, true);
+      await gear();
+      await openSearch(app, { narrow: true });
+      await searchFor(app, "max_turns");
+      await revealResult(app, { anchor: "agent:max_turns", focus: "box" });
+    });
+    // Back undoes one layer at a time: the section (the tiles, the query
+    // kept), then the results a tap on the field brought back, then Settings.
+    await step("Back: the section, the results, then Settings", async () => {
+      await back();
+      await drawer({ tiles: true, query: "max_turns", resultsShowing: false });
+      await openSearch(app, { narrow: true });
+      await drawer({ resultsShowing: true });
+      await back();
+      await drawer({ tiles: true, query: "", resultsShowing: false });
+      await back();
+      await assertDrawerState(app, { open: false });
+    });
+    // Notifications is not drawn inside Telegram, so nothing finds it; the name
+    // of the Appearance tile, read from the page, finds the Theme block next to
+    // it, the positive control of the same search.
+    await step("Theme is found and Notifications is not", async () => {
+      await gear();
+      const tile = '[data-testid="settings-tile-appearance"]';
+      const label = await app
+        .locator(`${tile} .settings-tile-title`)
+        .textContent();
+      await openSearch(app, { narrow: true });
+      await searchFor(app, label.trim());
+      const anchors = (await shownResults(app)).map((r) => r.anchor);
+      if (!anchors.includes("landmark:appearance:theme")) {
+        throw new Error(`no Theme block among ${anchors.join(", ")}`);
+      }
+      if (anchors.includes("landmark:appearance:notifications")) {
+        throw new Error("Notifications is offered, and the Mini App has none");
+      }
+    });
+  });
+}
+
+/**
+ * Settings -> System inside the Mini App at 390: the tile opens it, its four
+ * blocks stand with their headings, the page does not scroll sideways, and the
+ * rows of the subsystems are the stand's own (the HTTP server on its port and
+ * the Telegram bot, both running).
+ */
+async function systemScenario() {
+  await onPhone(async ({ app, step, back, drawer, gear }) => {
+    await step("the System tile opens the System tab", async () => {
+      await assertTouchOnly(app, true);
+      await gear();
+      await app.getByTestId("settings-tile-status").tap();
+      await app.getByTestId("system-section").waitFor({ timeout: 20000 });
+      await app.waitForFunction(
+        () =>
+          document
+            .querySelector("[data-testid=system-summary]")
+            ?.getAttribute("data-state") !== "pending",
+        null,
+        { timeout: 20000 },
+      );
+    });
+    await step(
+      "the four blocks stand with their headings and nothing scrolls sideways",
+      async () => {
+        const seen = await app.evaluate(async () => {
+          const sideways = (el) => el.scrollWidth - el.clientWidth;
+          const blocks = ["installation", "subsystems", "disk", "activity"];
+          const out = [];
+          for (const id of blocks) {
+            const box = document.querySelector(`[data-testid=system-${id}]`);
+            const title = box?.querySelector(".system-block-title");
+            title?.scrollIntoView({ block: "center" });
+            await new Promise((r) =>
+              requestAnimationFrame(() => requestAnimationFrame(r)),
+            );
+            const r = title?.getBoundingClientRect();
+            const b = box?.getBoundingClientRect();
+            out.push({
+              id,
+              heading: title?.textContent?.trim() ?? "",
+              inSight:
+                !!r &&
+                r.width > 0 &&
+                r.height > 0 &&
+                r.top >= 0 &&
+                r.bottom <= innerHeight,
+              inside: !!b && b.left >= -0.5 && b.right <= innerWidth + 0.5,
+            });
+          }
+          const pane = document.querySelector(
+            '.settings-scroll[data-settings-tab="status"]',
+          );
+          return {
+            blocks: out,
+            page: sideways(document.documentElement),
+            pane: pane ? sideways(pane) : -1,
+          };
+        });
+        const bad = seen.blocks.filter(
+          (b) => !b.heading || !b.inSight || !b.inside,
+        );
+        if (bad.length > 0 || seen.page > 0 || seen.pane !== 0) {
+          throw new Error(
+            `The four headings should be in sight inside the window with nothing scrolling sideways, but ${JSON.stringify(seen)}.`,
+          );
+        }
+      },
+    );
+    await step("the rows are the stand's own", async () => {
+      const doc = await statusOf(NODE);
+      const rows = await app.evaluate(() => {
+        const text = (el) => (el ? el.textContent.trim() : "");
+        const out = {};
+        for (const dt of document.querySelectorAll(
+          "[data-testid=system-subsystems] dt",
+        )) {
+          const dd = dt.nextElementSibling;
+          out[text(dt)] = {
+            pill: text(dd?.querySelector(".system-pill")),
+            address: text(dd?.querySelector(".system-code")),
+          };
+        }
+        const config = document.querySelector(
+          "[data-testid=system-installation] code",
+        );
+        return { rows: out, config: text(config) };
+      });
+      const http = doc.subsystems.find((x) => x.kind === "httpserver");
+      const bot = doc.subsystems.find((x) => x.kind === "gateway");
+      if (
+        rows.rows["HTTP server"]?.address !== http?.address ||
+        http?.address !== `127.0.0.1:${NODE_PORT}` ||
+        rows.rows["HTTP server"]?.pill !== "running" ||
+        rows.rows["Telegram bot"]?.pill !== bot?.state ||
+        bot?.state !== "running" ||
+        rows.config !== doc.process.configFile
+      ) {
+        throw new Error(
+          `The tab should show the stand's HTTP server on 127.0.0.1:${NODE_PORT}, its running Telegram bot and its config file, but it shows ${JSON.stringify(rows)} against ${JSON.stringify({ subsystems: doc.subsystems, configFile: doc.process.configFile })}.`,
+        );
+      }
+    });
+    await step("Back leaves the tab for the tiles", async () => {
+      await back();
+      await drawer({ tiles: true });
+    });
+  });
+}
+
+/** The stand's own status document, read from the stand. */
+async function statusOf(base) {
+  const res = await fetch(`${base}/foxxycode/status`);
+  const body = await res.json().catch(() => null);
+  if (res.status !== 200 || body?.object !== "foxxycode.status") {
+    throw new Error(
+      `GET ${base}/foxxycode/status answered ${res.status}: ${JSON.stringify(body)}`,
+    );
+  }
+  return body;
+}
 
 try {
   // ---- bot: the menu button and /app
@@ -600,6 +864,31 @@ try {
     }
   }
 
+  // ---- the Settings search, on a phone of its own
+  if (SCENARIOS.has("settings")) {
+    await settingsScenario();
+  }
+
+  // ---- the stand's status: its config file is under the stand's own home
+  if (SCENARIOS.has("status")) {
+    const doc = await statusOf(NODE);
+    check(
+      "the stand names its config file under its own home",
+      doc.process.configFile === "~/config.yaml",
+      JSON.stringify(doc.process),
+    );
+    check(
+      "and puts no path of the scratch folder in its status",
+      !JSON.stringify(doc).includes(scratch),
+      scratch,
+    );
+  }
+
+  // ---- Settings -> System on a phone
+  if (SCENARIOS.has("system")) {
+    await systemScenario();
+  }
+
   // ---- the cross-site frame of Telegram Web and a sign-in it does not keep
   if (SCENARIOS.has("signin")) {
     const gatedHome = writeHome("gated", "");
@@ -619,8 +908,9 @@ try {
         String(GATED_PORT),
       ],
       "gated",
+      gatedHome,
       {
-        ...env(gatedHome),
+        ...passed,
         FOXXYCODE_HTTP_USER: "operator",
         FOXXYCODE_HTTP_PASSWORD: "mini-app-check-password",
       },

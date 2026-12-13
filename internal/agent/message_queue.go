@@ -61,6 +61,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 			Content:    content,
 			ImageParts: images,
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+			FollowUp:   true,
 			Queued:     true,
 		}
 		*messages = append(*messages, msg)

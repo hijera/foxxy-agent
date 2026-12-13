@@ -14,7 +14,7 @@ This page is for people: the environment, the build, the test runs, the flow of 
 git clone https://github.com/hijera/foxxy-agent
 cd foxxy-agent
 make hooks      # once per clone: git commit runs the gate in .githooks/pre-commit
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ./build/foxxycode -v
 ```
 
@@ -32,7 +32,7 @@ This repository is developed on Windows as much as on Linux. The `Makefile` targ
 | `make build TAGS=http` | the HTTP API and `/docs` for `foxxycode serve` and `foxxycode http`, no npm step |
 | `make build TAGS=cli` | the interactive console, bare `foxxycode` on a terminal |
 | `make build TAGS="http ui"` | the API plus the embedded SPA; `ui-build` runs first |
-| `make build TAGS="http ui scheduler memory cli browser gateway swarm"` | the full set (`FULL_TAGS` in the `Makefile`): what the releases, the Docker image and the packages ship |
+| `make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"` | the full set (`FULL_TAGS` in the `Makefile`): what the releases, the Docker image and the packages ship |
 | `make intellij-build`, `make vscode-package` | the IntelliJ plugin and the VS Code extension, each with the binary bundled (`editors/intellij`, `editors/vscode`) |
 
 A subsystem enabled in `config.yaml` but not compiled into the binary is a startup error naming the tag. The tag reference, `make install`, `make print-version` and the distribution packages (`make deb`, `make rpm`, `make brew`) are in [docs/contributing/build.md](docs/contributing/build.md).
@@ -115,7 +115,7 @@ Before the push: `make test` and `make lint` green, and `make docs-check` when d
 | `Windows cross-build`, `Test suite (Windows)`, `Test suite (macOS)` | the platform halves the host run never compiles |
 | `Distribution packages` | the `.deb` and `.rpm` still build and the Homebrew templates parse |
 | `Documentation` | `make docs-check` |
-| `Lint` | `golangci-lint` on Linux and on the Windows build, plus the `cli` surface |
+| `Lint` | `make fmt-check`, then `golangci-lint` on Linux and on the Windows build, plus the `cli` surface |
 
 The description says what the change is for, which tests were added or changed, how `make test` and `make lint` went, which files moved, and carries the screenshots when the UI did.
 

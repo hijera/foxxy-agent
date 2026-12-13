@@ -7,6 +7,11 @@ import { FieldHint, LegendWithHint } from "./FieldHint";
 import { IconShield, IconSync } from "./icons";
 import { liveSessionId } from "./marketplaces";
 import { IconTrash } from "./SchemaForm";
+import {
+  MCP_SECTION_ID,
+  SETTINGS_TEXTS,
+  landmarkAnchor,
+} from "./settingsSections";
 import { Switch } from "./Switch";
 import {
   MCP_SERVER_TEMPLATE,
@@ -36,7 +41,10 @@ type MCPList = {
 /** A listing, or why there is none: the server's own message when it sent one. */
 type MCPListResult = { list: MCPList } | { error: string };
 
-function sessionHeaders(sessionID: string, contentType = false): HeadersInit | undefined {
+function sessionHeaders(
+  sessionID: string,
+  contentType = false,
+): HeadersInit | undefined {
   // A draft kept in the browser is no session of the server's: naming it
   // would get a 404 instead of the server's default workspace.
   const id = liveSessionId(sessionID) ?? "";
@@ -51,12 +59,12 @@ async function fetchServers(
   sessionID: string,
   refresh = false,
 ): Promise<MCPListResult> {
-	let res: Response;
-	try {
-		const init: RequestInit = {};
-		const headers = sessionHeaders(sessionID);
-		if (headers) init.headers = headers;
-		res = await fetch(`/foxxycode/mcp${refresh ? "?refresh=1" : ""}`, init);
+  let res: Response;
+  try {
+    const init: RequestInit = {};
+    const headers = sessionHeaders(sessionID);
+    if (headers) init.headers = headers;
+    res = await fetch(`/foxxycode/mcp${refresh ? "?refresh=1" : ""}`, init);
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -83,16 +91,16 @@ async function fetchServers(
 }
 
 async function apiSend(
-	sessionID: string,
-	path: string,
-	method: "POST" | "PUT" | "DELETE",
-	body?: unknown,
+  sessionID: string,
+  path: string,
+  method: "POST" | "PUT" | "DELETE",
+  body?: unknown,
 ): Promise<{ ok: boolean; error?: string; status?: number }> {
-	const init: RequestInit = { method };
-	const headers = sessionHeaders(sessionID, body !== undefined);
-	if (headers) init.headers = headers;
-	if (body !== undefined) {
-		init.body = JSON.stringify(body);
+  const init: RequestInit = { method };
+  const headers = sessionHeaders(sessionID, body !== undefined);
+  if (headers) init.headers = headers;
+  if (body !== undefined) {
+    init.body = JSON.stringify(body);
   }
   const res = await fetch(path, init);
   if (!res.ok) {
@@ -110,7 +118,10 @@ async function apiSend(
   return { ok: true };
 }
 
-function statusTitle(row: MCPServerRow, t: (key: string, params?: TranslateParams) => string): string {
+function statusTitle(
+  row: MCPServerRow,
+  t: (key: string, params?: TranslateParams) => string,
+): string {
   switch (row.status) {
     case "connected":
       return t("settings.mcp.status.connected", { count: row.tools.length });
@@ -151,8 +162,8 @@ type EditorState = {
  * to /foxxycode/mcp* directly; nothing here touches the settings document.
  */
 export function MCPSection(props: { activeSessionId?: string }) {
-	const { t } = useT();
-	const activeSessionId = props.activeSessionId ?? "";
+  const { t } = useT();
+  const activeSessionId = props.activeSessionId ?? "";
   const [servers, setServers] = useState<MCPServerRow[]>([]);
   const [projectTrust, setProjectTrust] = useState<ProjectTrust>("ask");
   const [workspace, setWorkspace] = useState("");
@@ -181,7 +192,7 @@ export function MCPSection(props: { activeSessionId?: string }) {
       if (firstLoad) setLoading(true);
       if (refresh) setRefreshing(true);
       try {
-			const result = await fetchServers(activeSessionId, refresh);
+        const result = await fetchServers(activeSessionId, refresh);
         if (seq !== loadSeq.current) return;
         if ("list" in result) {
           setServers(result.list.items);
@@ -189,7 +200,9 @@ export function MCPSection(props: { activeSessionId?: string }) {
           setWorkspace(result.list.workspace);
           setLoadError(null);
         } else {
-          setLoadError(translate("settings.mcp.error.load", { message: result.error }));
+          setLoadError(
+            translate("settings.mcp.error.load", { message: result.error }),
+          );
         }
       } catch (err) {
         if (seq !== loadSeq.current) return;
@@ -202,8 +215,8 @@ export function MCPSection(props: { activeSessionId?: string }) {
         if (firstLoad) setLoading(false);
         if (refresh) setRefreshing(false);
       }
-	},
-	[activeSessionId],
+    },
+    [activeSessionId],
   );
 
   useEffect(() => {
@@ -233,7 +246,12 @@ export function MCPSection(props: { activeSessionId?: string }) {
   // MCP API, so it never joins the settings document Save all flow.
   const onProjectTrustChange = (next: ProjectTrust) => {
     withBusy("project-trust", async () => {
-      const res = await apiSend(activeSessionId, "/foxxycode/mcp/project-trust", "POST", { policy: next });
+      const res = await apiSend(
+        activeSessionId,
+        "/foxxycode/mcp/project-trust",
+        "POST",
+        { policy: next },
+      );
       if (!res.ok) setError(res.error || t("settings.mcp.error.projectTrust"));
       else await loadServers();
     });
@@ -253,9 +271,14 @@ export function MCPSection(props: { activeSessionId?: string }) {
       if (!res.ok) {
         setError(
           res.error ||
-            t(row.trusted ? "settings.mcp.error.untrust" : "settings.mcp.error.trust", {
-              name: row.name,
-            }),
+            t(
+              row.trusted
+                ? "settings.mcp.error.untrust"
+                : "settings.mcp.error.trust",
+              {
+                name: row.name,
+              },
+            ),
         );
       } else {
         await loadServers();
@@ -336,9 +359,9 @@ export function MCPSection(props: { activeSessionId?: string }) {
 
   const onDelete = (row: MCPServerRow) => {
     withBusy(row.name, async () => {
-		const res = await apiSend(
-			activeSessionId,
-			`/foxxycode/mcp/${encodeURIComponent(row.name)}`,
+      const res = await apiSend(
+        activeSessionId,
+        `/foxxycode/mcp/${encodeURIComponent(row.name)}`,
         "DELETE",
       );
       if (!res.ok) {
@@ -390,13 +413,13 @@ export function MCPSection(props: { activeSessionId?: string }) {
     setEditorError(null);
     void (async () => {
       try {
-		const query = new URLSearchParams({ scope: editor.scope });
-		if (!editor.isNew && editor.fingerprint) {
-			query.set("fingerprint", editor.fingerprint);
-		}
-		const res = await apiSend(
-			activeSessionId,
-			`/foxxycode/mcp/${encodeURIComponent(editor.name.trim())}?${query.toString()}`,
+        const query = new URLSearchParams({ scope: editor.scope });
+        if (!editor.isNew && editor.fingerprint) {
+          query.set("fingerprint", editor.fingerprint);
+        }
+        const res = await apiSend(
+          activeSessionId,
+          `/foxxycode/mcp/${encodeURIComponent(editor.name.trim())}?${query.toString()}`,
           "PUT",
           entry,
         );
@@ -407,14 +430,18 @@ export function MCPSection(props: { activeSessionId?: string }) {
           setEditorError(translate("mcp.error.saveChanged"));
           await loadServers();
         } else if (!res.ok) {
-          setEditorError(res.error || translate("settings.mcp.error.saveServer"));
+          setEditorError(
+            res.error || translate("settings.mcp.error.saveServer"),
+          );
         } else {
           setEditor(null);
           await loadServers();
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        setEditorError(`${translate("settings.mcp.error.saveServer")}: ${message}`);
+        setEditorError(
+          `${translate("settings.mcp.error.saveServer")}: ${message}`,
+        );
       } finally {
         setEditorBusy(false);
       }
@@ -423,10 +450,13 @@ export function MCPSection(props: { activeSessionId?: string }) {
 
   return (
     <div className="settings-mcp-section">
-      <fieldset className="settings-fieldset mcp-discovery-box">
+      <fieldset
+        className="settings-fieldset mcp-discovery-box"
+        data-settings-anchor={landmarkAnchor(MCP_SECTION_ID, "discovery")}
+      >
         <LegendWithHint
-          label={t("mcp.discovery.legend")}
-          description={t("mcp.discovery.description")}
+          label={t(SETTINGS_TEXTS.mcpDiscovery.label)}
+          description={t(SETTINGS_TEXTS.mcpDiscovery.desc)}
         />
         <span className="settings-label settings-label-with-hint">
           <label htmlFor="mcp-project-trust">
@@ -453,15 +483,14 @@ export function MCPSection(props: { activeSessionId?: string }) {
         </select>
       </fieldset>
 
-      <fieldset className="settings-fieldset mcp-servers-box">
-        <LegendWithHint label={t("settings.mcp.legend")} description={<>
-
-          {t("settings.mcp.description.start")} <code>config.yaml</code> (
-          <code>mcp_servers</code>), {t("settings.mcp.description.global")}{" "}
-          <code>~/.foxxycode/mcp.json</code>,{" "}
-          {t("settings.mcp.description.local")}{" "}
-          <code>./.foxxycode/mcp.json</code> {t("settings.mcp.description.end")}
-        </>} />
+      <fieldset
+        className="settings-fieldset mcp-servers-box"
+        data-settings-anchor={landmarkAnchor(MCP_SECTION_ID, "servers")}
+      >
+        <LegendWithHint
+          label={t(SETTINGS_TEXTS.mcpServers.label)}
+          description={t(SETTINGS_TEXTS.mcpServers.desc)}
+        />
 
         <div className="mcp-toolbar">
           <button
@@ -643,7 +672,17 @@ export function MCPSection(props: { activeSessionId?: string }) {
                       aria-label={t("mcp.edit.aria", { name: row.name })}
                       data-testid={`mcp-edit-${row.name}`}
                     >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden
+                      >
                         <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
                       </svg>
                     </button>
@@ -669,11 +708,7 @@ export function MCPSection(props: { activeSessionId?: string }) {
                   */}
                   {row.url ? (
                     <div className="mcp-insecure-row">
-                      <label
-                        title={
-                          t("settings.mcp.insecureTls.title")
-                        }
-                      >
+                      <label title={t("settings.mcp.insecureTls.title")}>
                         <input
                           type="checkbox"
                           checked={!!row.insecure_skip_verify}
@@ -686,7 +721,8 @@ export function MCPSection(props: { activeSessionId?: string }) {
                     </div>
                   ) : null}
 
-                  {row.status === "needs_approval" || row.status === "denied" ? (
+                  {row.status === "needs_approval" ||
+                  row.status === "denied" ? (
                     <div
                       className="mcp-trust-note"
                       data-testid={`mcp-trust-note-${row.name}`}
@@ -701,7 +737,9 @@ export function MCPSection(props: { activeSessionId?: string }) {
                         <>
                           <p>
                             {t("settings.mcp.trust.note.declaredBy")}{" "}
-                            <code>{row.source_path ?? "./.foxxycode/mcp.json"}</code>
+                            <code>
+                              {row.source_path ?? "./.foxxycode/mcp.json"}
+                            </code>
                             {t("settings.mcp.trust.note.travels")}
                           </p>
                           <dl className="mcp-trust-facts">
@@ -710,7 +748,9 @@ export function MCPSection(props: { activeSessionId?: string }) {
                                 <dt>{t(fact.labelKey)}</dt>
                                 <dd>
                                   <code>
-                                    {fact.valueKey ? t(fact.valueKey) : fact.value}
+                                    {fact.valueKey
+                                      ? t(fact.valueKey)
+                                      : fact.value}
                                   </code>
                                 </dd>
                               </div>
@@ -720,7 +760,9 @@ export function MCPSection(props: { activeSessionId?: string }) {
                               <dd>
                                 <code>
                                   {workspace ||
-                                    t("settings.mcp.trust.note.workspaceFallback")}
+                                    t(
+                                      "settings.mcp.trust.note.workspaceFallback",
+                                    )}
                                 </code>
                               </dd>
                             </div>
@@ -860,8 +902,7 @@ function MCPEditorCard(props: {
               data-testid="mcp-editor-scope-global"
             />
             <span>
-              {t("settings.mcp.editor.scopeGlobal")} —{" "}
-              <code>{globalPath}</code>
+              {t("settings.mcp.editor.scopeGlobal")} — <code>{globalPath}</code>
             </span>
           </label>
         </div>
@@ -888,10 +929,7 @@ function MCPEditorCard(props: {
         .
       </p>
       {editor.isNew ? null : (
-        <p
-          className="settings-field-desc"
-          data-testid="mcp-editor-values-hint"
-        >
+        <p className="settings-field-desc" data-testid="mcp-editor-values-hint">
           {t("mcp.editor.valuesHint", { placeholder: "<redacted>" })}
         </p>
       )}

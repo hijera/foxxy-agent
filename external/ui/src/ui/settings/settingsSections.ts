@@ -11,7 +11,8 @@ export type SectionKind =
   | "subagents"
   | "appearance"
   | "general"
-  | "sessions";
+  | "sessions"
+  | "status";
 
 /** The MCP servers tab: its id stays the old key's, the address #/settings/mcp_servers. */
 export const MCP_SECTION_ID = "mcp_servers";
@@ -40,9 +41,78 @@ export type SectionDescriptor = {
  */
 const HIDDEN_KEYS = ["ui"];
 
+const SECTION_LABEL_KEYS = {
+  appearance: "settings.section.appearance.label",
+  sessions_manager: "settings.section.sessions_manager.label",
+  status: "settings.section.status.label",
+  general: "settings.section.general.label",
+  providers: "settings.section.providers.label",
+  models: "settings.section.models.label",
+  toolsets: "settings.section.toolsets.label",
+  autocomplete: "settings.section.autocomplete.label",
+  agent: "settings.section.agent.label",
+  supervisor: "settings.section.supervisor.label",
+  tools: "settings.section.tools.label",
+  mcp_servers: "settings.section.mcp_servers.label",
+  skills: "settings.section.skills.label",
+  memory: "settings.section.memory.label",
+  decisions: "settings.section.decisions.label",
+  system: "settings.section.system.label",
+  compaction: "settings.section.compaction.label",
+  subagents: "settings.section.subagents.label",
+  hooks: "settings.section.hooks.label",
+  scheduler: "settings.section.scheduler.label",
+  logger: "settings.section.logger.label",
+  metrics: "settings.section.metrics.label",
+  title: "settings.section.title.label",
+  browser: "settings.section.browser.label",
+  vcs: "settings.section.vcs.label",
+  debug: "settings.section.debug.label",
+  gateways: "settings.section.gateways.label",
+  swarm: "settings.section.swarm.label",
+} as const;
+
+/**
+ * i18n keys for the mobile tile blurbs, keyed by section id. Schema
+ * `description` strings are full sentences (or missing), so these curated 3–5
+ * word summaries keep the tiles readable; unmapped keys fall back to the schema
+ * description. Values are translation keys resolved at render time so a locale
+ * switch re-renders the tiles.
+ */
+const SECTION_DESC_KEYS = {
+  appearance: "settings.section.appearance.desc",
+  sessions_manager: "settings.section.sessions_manager.desc",
+  status: "settings.section.status.desc",
+  general: "settings.section.general.desc",
+  providers: "settings.section.providers.desc",
+  models: "settings.section.models.desc",
+  toolsets: "settings.section.toolsets.desc",
+  agent: "settings.section.agent.desc",
+  supervisor: "settings.section.supervisor.desc",
+  tools: "settings.section.tools.desc",
+  mcp_servers: "settings.section.mcp_servers.desc",
+  skills: "settings.section.skills.desc",
+  memory: "settings.section.memory.desc",
+  decisions: "settings.section.decisions.desc",
+  system: "settings.section.system.desc",
+  compaction: "settings.section.compaction.desc",
+  subagents: "settings.section.subagents.desc",
+  hooks: "settings.section.hooks.desc",
+  scheduler: "settings.section.scheduler.desc",
+  logger: "settings.section.logger.desc",
+  metrics: "settings.section.metrics.desc",
+  autocomplete: "settings.section.autocomplete.desc",
+  title: "settings.section.title.desc",
+  browser: "settings.section.browser.desc",
+  vcs: "settings.section.vcs.desc",
+  debug: "settings.section.debug.desc",
+  gateways: "settings.section.gateways.desc",
+  swarm: "settings.section.swarm.desc",
+} as const;
+
 /** Label for a route while its schema is loading. */
 export function knownSectionLabel(id: string): string | null {
-  const key = SECTION_LABEL_KEYS[id];
+  const key = SECTION_LABEL_KEYS[id as keyof typeof SECTION_LABEL_KEYS];
   return key ? t(key) : null;
 }
 
@@ -61,6 +131,7 @@ export const SESSIONS_CONFIG_KEY = "sessions";
 export const ARRAY_LABEL_FIELDS: Record<string, string> = {
   providers: "name",
   models: "model",
+  toolsets: "name",
 };
 
 /**
@@ -73,8 +144,10 @@ const SECTION_DESC_IDS = new Set([
   "general",
   "appearance",
   "sessions_manager",
+  "status",
   "providers",
   "models",
+  "toolsets",
   "agent",
   "supervisor",
   "compaction",
@@ -92,6 +165,7 @@ const SECTION_DESC_IDS = new Set([
   "debug",
   "scheduler",
   "logger",
+  "metrics",
   "gateways",
   "system",
   "swarm",
@@ -103,34 +177,6 @@ const SECTION_DESC_IDS = new Set([
  * does not fit the tab rail or the 2-wide mobile tile grid; these curated
  * short forms do. Unknown schema sections keep their server-provided title.
  */
-const SECTION_LABEL_KEYS: Record<string, string> = {
-  general: "settings.section.general.label",
-  appearance: "settings.section.appearance.label",
-  sessions_manager: "settings.section.sessions_manager.label",
-  providers: "settings.section.providers.label",
-  models: "settings.section.models.label",
-  agent: "settings.section.agent.label",
-  supervisor: "settings.section.supervisor.label",
-  compaction: "settings.section.compaction.label",
-  autocomplete: "settings.section.autocomplete.label",
-  tools: "settings.section.tools.label",
-  subagents: "settings.section.subagents.label",
-  hooks: "settings.section.hooks.label",
-  mcp_servers: "settings.section.mcp_servers.label",
-  skills: "settings.section.skills.label",
-  memory: "settings.section.memory.label",
-  decisions: "settings.section.decisions.label",
-  title: "settings.section.title.label",
-  browser: "settings.section.browser.label",
-  vcs: "settings.section.vcs.label",
-  debug: "settings.section.debug.label",
-  scheduler: "settings.section.scheduler.label",
-  logger: "settings.section.logger.label",
-  gateways: "settings.section.gateways.label",
-  system: "settings.section.system.label",
-  swarm: "settings.section.swarm.label",
-};
-
 /** Resolve a tile blurb: curated i18n summary first, then the schema description. */
 function descFor(id: string, sub?: JsonSchema): string | undefined {
   if (SECTION_DESC_IDS.has(id)) {
@@ -141,7 +187,7 @@ function descFor(id: string, sub?: JsonSchema): string | undefined {
 
 /** Resolve a section label: curated short i18n form first, then the schema title. */
 function labelFor(id: string, sub?: JsonSchema): string {
-  const key = SECTION_LABEL_KEYS[id];
+  const key = SECTION_LABEL_KEYS[id as keyof typeof SECTION_LABEL_KEYS];
   return key ? t(key) : tSchemaText(sub?.title) || id;
 }
 
@@ -189,10 +235,22 @@ export function deriveSettingsSections(
     schemaKey: SESSIONS_CONFIG_KEY,
   };
 
+  // What this installation is and what needs attention, read from
+  // /foxxycode/status. The id is not `system`, which is the Prompts tab.
+  const status: SectionDescriptor = {
+    id: "status",
+    label: labelFor("status"),
+    description: t(SECTION_DESC_KEYS.status),
+    kind: "status",
+  };
+
   // A relay's form (config.RelayUISchemaMap) says it is one; the stored
-  // sessions the Sessions tab manages exist only on an agent.
+  // sessions the Sessions tab manages and the status route exist only on an
+  // agent.
   const relay = opts.relay === true || schema?.["x-foxxycode-relay"] === true;
-  const head = relay ? [appearance] : [general, appearance, sessionsManager];
+  const head = relay
+    ? [appearance]
+    : [general, appearance, sessionsManager, status];
   if (!schema || schema.type !== "object" || !schema.properties) {
     return head;
   }
@@ -294,4 +352,85 @@ export function deriveSettingsSections(
     out.push(system);
   }
   return [...head, ...out];
+}
+
+/**
+ * Dictionary keys of the names and descriptions a settings tab draws outside
+ * the schema: an override's texts and the headings of the blocks drawn by hand.
+ * The drawing and the settings search both read them from here.
+ */
+export type DrawnText = { label?: string; desc?: string };
+
+export const SETTINGS_TEXTS = {
+  proxyIgnoreSystem: {
+    label: "settings.providerProxy.ignoreSystem",
+    desc: "settings.providerProxy.ignoreSystemDesc",
+  },
+  gatewayProxyIgnoreSystem: {
+    label: "settings.providerProxy.ignoreSystem",
+    desc: "settings.gatewayProxy.ignoreSystemDesc",
+  },
+  neuralDeepApiBase: { desc: "neuralDeepApiBase.description" },
+  neuralDeepAccount: {
+    label: "neuralDeepAuth.fieldLabel",
+    desc: "neuralDeepAuth.description",
+  },
+  codexAccount: {
+    label: "codexAuth.fieldLabel",
+    desc: "codexAuth.description",
+  },
+  modelProvider: { label: "settings.field.provider" },
+  generalSendMode: { label: "settings.general.sendMode" },
+  generalStatusLine: { label: "settings.general.statusLine" },
+  appearanceTheme: { label: "appearance.themeLabel" },
+  appearanceLanguage: { label: "appearance.languageLabel" },
+  appearanceNotifications: { label: "appearance.notificationsLabel" },
+  appearanceEditsPresentation: { label: "appearance.editsPresentation.label" },
+  sessionsManage: {
+    label: "sessions.manage.legend",
+    desc: "sessions.manage.lead",
+  },
+  mcpDiscovery: {
+    label: "mcp.discovery.legend",
+    desc: "mcp.discovery.description",
+  },
+  mcpServers: {
+    label: "mcp.servers.legend",
+    desc: "mcp.servers.description",
+  },
+  skillsAutoDiscovery: { label: "skills.autoDiscovery.legend" },
+  skillsMarketplaces: {
+    label: "skills.sources.legend",
+    desc: "skills.sources.description",
+  },
+  skillsInstalled: {
+    label: "skills.installed.legend",
+    desc: "skills.install.cliHint",
+  },
+  subagentsCatalog: {
+    label: "subagents.catalog.legend",
+    desc: "subagents.catalog.description",
+  },
+  providerModels: { label: "settings.providerModels.legend" },
+  systemInstallation: { label: "system.installation" },
+  systemSubsystems: { label: "system.subsystems" },
+  systemDisk: { label: "system.disk" },
+  systemActivity: { label: "system.activity" },
+} as const satisfies Record<string, DrawnText>;
+
+export type SettingsTextId = keyof typeof SETTINGS_TEXTS;
+
+/** What an override draws in a field's box, in the page's language. */
+export type OverrideTexts = {
+  /** The name of the control a search focuses; the result's title. */
+  primary: string;
+  primaryDesc?: string | undefined;
+  /** A second name drawn in the box (the proxy's switch, a model's Provider). */
+  second?: string | undefined;
+  secondDesc?: string | undefined;
+};
+
+/** The data-settings-anchor of a hand-drawn block. */
+export function landmarkAnchor(section: string, id: string): string {
+  return `landmark:${section}:${id}`;
 }

@@ -24,12 +24,14 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/autocomplete"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
+	"github.com/hijera/foxxycode-agent/internal/canvas"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/configapi"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/logger"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/project"
+	"github.com/hijera/foxxycode-agent/internal/serve"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webauth"
 )
@@ -81,6 +83,14 @@ type Server struct {
 	projects     *project.Store
 	folderPicker FolderPickerFunc
 	pickerBusy   atomic.Bool
+
+	// unbuiltSections are the settings sections the form leaves out
+	// (Options.UnbuiltSections).
+	unbuiltSections []string
+
+	// statusDoc builds the document GET /foxxycode/status answers, nil while the
+	// route is not registered (SetStatus).
+	statusDoc func() serve.StatusDocument
 
 	// envLoginUser and envLoginHash are the web sign-in account supplied out of
 	// band (FOXXYCODE_HTTP_USER / FOXXYCODE_HTTP_PASSWORD). The password is hashed once
@@ -143,6 +153,9 @@ type Server struct {
 	// removeGoalObserver detaches the session goal observer that feeds
 	// session_goal frames to the events stream.
 	removeGoalObserver func()
+	// removeCanvasObserver detaches the hook that turns board changes into
+	// canvas_changed frames.
+	removeCanvasObserver func()
 
 	codexAuthIssuer string
 	// codexAuthMu guards both browser-login attempt maps; the attempts share
@@ -173,6 +186,9 @@ func (s *Server) Drain() {
 	}
 	if s.removeGoalObserver != nil {
 		s.removeGoalObserver()
+	}
+	if s.removeCanvasObserver != nil {
+		s.removeCanvasObserver()
 	}
 	if s.removeSettingsObserver != nil {
 		s.removeSettingsObserver()
@@ -231,6 +247,9 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 		loginThrottle:        &webauth.Throttle{},
 	}
 	s.cfgAt.Store(cfg)
+	// A board changes from a tool call of any surface's turn or from a route
+	// of this server; either way the web UI reads it again on the event.
+	s.removeCanvasObserver = canvas.OnChange(s.publishCanvasChanged)
 	// Several servers may share one manager (tests do), so each takes its own removable
 	// observer registration rather than a single manager-wide slot.
 	if mgr != nil {
@@ -433,6 +452,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		// Default marks the row a session that selected no model runs on,
 		// so a client (the remote console) shows the model that will run.
 		Default bool `json:"default,omitempty"`
+		// Toolset is the toolsets[] preset the model names (models[].toolset):
+		// what a new chat on it is offered until it picks another.
+		Toolset string `json:"toolset,omitempty"`
 	}
 	out := struct {
 		Object string     `json:"object"`
@@ -489,6 +511,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				ReasoningLevels:  cfg.ReasoningChoicesFor(ent),
 				ReasoningDefault: cfg.DefaultReasoningLevelFor(ent),
 				Default:          defaultModel != "" && mid == defaultModel,
+				Toolset:          ent.Toolset,
 			})
 		}
 	}
@@ -1215,11 +1238,16 @@ func inlineFilesToImageParts(files []inlineFileJSON) []llm.ImagePart {
 	return parts
 }
 
+// lastAssistantContent is the reply of a turn a non-streaming request answers
+// with: the last assistant message, with the truncated messages it goes on from
+// in front of it when the output limit cut the answer off and the model went on
+// (session.ContinuedAnswer), so the client gets the whole answer, not its last
+// part, without the placement markers of shared files, which are for the web UI.
 func lastAssistantContent(st *session.State) string {
 	msgs := st.GetMessages()
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == llm.RoleAssistant {
-			return msgs[i].Content
+			return session.StripArtifactMarkers(session.ContinuedAnswer(msgs, i))
 		}
 	}
 	return ""

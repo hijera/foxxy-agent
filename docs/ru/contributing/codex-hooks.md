@@ -22,11 +22,7 @@ Codex собирает цепочку инструкций **один раз з�
 
 Конфигурация находится в `.codex/hooks.json`. Оба обработчика запускают один скрипт, который ветвится по `hook_event_name` из payload хука. Команда по умолчанию использует `python3`; `commandWindows` использует `python`, потому что Windows может разрешить `python3` в заглушку Microsoft Store вместо установленного интерпретатора. Обе команды требуют Python 3 на `PATH`. Лаунчер `commandWindows` поднимается от рабочего каталога вверх в поисках `attach_rules.py` и завершается с кодом 0 без вложений, если его нет, поэтому сессия вне репозитория не блокируется хуком.
 
-Лаунчер Windows использует `python -X utf8` и ищет `.codex/hooks/attach_rules.py`, поднимаясь от текущего каталога Python через родительские. Так пути остаются в Unicode, вложенный каталог работает, а путь не передаётся через stdout нативной команды. В частности, Windows PowerShell может декодировать UTF-8-вывод `git rev-parse` с кодовой страницей OEM, превращая кириллическое имя пользователя в другой путь ещё до запуска Python. Успешная проверка в терминале с UTF-8-профилем не доказывает, что раннер хуков Codex сможет запустить эту команду.
-
-
-
-В этом репозитории при старте сессии приходит `russian-wording`. Тематические правила для Go, HTTP, шлюза и UI привязаны к путям и подключаются по необходимости. Правка `external/httpserver/server.go` подтягивает `api-layer`, `architecture`, `code-style`, `implementation-order`, `testing`, `workflow` и `upstream-divergences`, а правка в `external/ui/src/` подтягивает ещё `ui-spa` и `ui-verification`.
+В этом репозитории при старте сессии приходят `russian-wording` и `merged-branch-cleanup`. Тематические правила для Go, HTTP, шлюза и UI привязаны к путям и подключаются по необходимости. Правка `external/httpserver/server.go` подтягивает `api-layer`, `architecture`, `code-style`, `implementation-order`, `testing` и `workflow`, а правка в `external/ui/src/` подтягивает ещё `ui-spa` и `ui-verification`.
 
 ## Как это работает
 
@@ -124,5 +120,7 @@ codex execpolicy check --pretty --rules ~/.codex/rules/default.rules -- go test 
 | Kimi Code | [конфигурация хуков пользовательского уровня](kimi-code-hooks.md) | хук `PreToolUse` над полями путей в JSON |
 
 Документация Codex - [Hooks](https://developers.openai.com/codex/hooks) и [Custom instructions with AGENTS.md](https://developers.openai.com/codex/guides/agents-md).
+
+<!-- docsgen:source sha256=bafc705404271efa -->
 
 <!-- docsgen:source sha256=bafc705404271efa -->

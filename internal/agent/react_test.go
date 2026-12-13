@@ -226,6 +226,48 @@ func TestMCPToolDefinitionsAppliesBothFilters(t *testing.T) {
 	}
 }
 
+func TestTodoItemUpdateSavesAndPublishesFinalPlanSnapshotCoverage(t *testing.T) {
+	dir := t.TempDir()
+	st := &session.State{
+		ID:         "sess_todo_snapshot",
+		CWD:        dir,
+		Mode:       session.ModeAgent,
+		SessionDir: dir,
+	}
+	st.SetPlan([]acp.PlanEntry{
+		{Content: "Inspect existing cards", Status: "completed"},
+		{Content: "Render structured preview", Status: "pending"},
+	})
+	sender := &todoSnapshotSender{}
+	ag := NewAgent(&config.Config{}, st, sender, nil)
+
+	_, err := ag.executeToolCall(
+		context.Background(),
+		llm.ToolCall{ID: "todo-update-1", Name: todo.ToolNameItemUpdate, InputJSON: `{"index":1,"status":"completed"}`},
+		ag.buildToolEnv(string(session.ModeAgent), dir),
+		string(session.ModeAgent),
+		st.ID,
+		false,
+	)
+	if err != nil {
+		t.Fatalf("executeToolCall: %v", err)
+	}
+
+	meta, err := session.ReadToolCallMeta(dir, "todo-update-1")
+	if err != nil {
+		t.Fatalf("ReadToolCallMeta: %v", err)
+	}
+	if len(meta.PlanSnapshot) != 2 || meta.PlanSnapshot[1].Status != "completed" {
+		t.Fatalf("persisted PlanSnapshot = %+v", meta.PlanSnapshot)
+	}
+
+	st.SetPlan([]acp.PlanEntry{{Content: "Later plan", Status: "pending"}})
+	persisted, err := session.ReadToolCallMeta(dir, "todo-update-1")
+	if err != nil || persisted.PlanSnapshot[1].Content != "Render structured preview" {
+		t.Fatalf("historical plan snapshot changed: meta=%+v err=%v", persisted, err)
+	}
+}
+
 func TestCallMCPToolDisabledGuard(t *testing.T) {
 	st := &session.State{
 		ID:         "sess_mcp_guard",
@@ -1361,8 +1403,8 @@ func TestAskToolSetFiltersToReadAndWeb(t *testing.T) {
 	}
 }
 
-func TestToolCallRefusedByModeEnforcesAskOnly(t *testing.T) {
-	if msg, refused := toolCallRefusedByMode("ask", "write", false); !refused || !strings.Contains(msg, "Ask mode") {
+func TestToolCallRefusedByModeEnforcesAsk(t *testing.T) {
+	if msg, refused := toolCallRefusedByMode("ask", "write"); !refused || !strings.Contains(msg, "Ask mode") {
 		t.Errorf("ask mode must refuse write at execution time, got refused=%v msg=%q", refused, msg)
 	}
 	if _, refused := toolCallRefusedByMode("ask", "mcp_server__lookup", false); !refused {
@@ -1374,9 +1416,9 @@ func TestToolCallRefusedByModeEnforcesAskOnly(t *testing.T) {
 	if _, refused := toolCallRefusedByMode("ask", "read", false); refused {
 		t.Error("ask mode must allow read")
 	}
-	for _, mode := range []string{"agent", "plan", "debug", "docs"} {
-		if _, refused := toolCallRefusedByMode(mode, "write", false); refused {
-			t.Errorf("%s mode must not enforce the ask refusal", mode)
+	for _, mode := range []string{"agent", "debug"} {
+		if _, refused := toolCallRefusedByMode(mode, "write"); refused {
+			t.Errorf("%s mode must not enforce the execution-time refusal", mode)
 		}
 	}
 }

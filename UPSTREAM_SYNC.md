@@ -13,14 +13,14 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
 target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
 the full checkpoint. The pinned checkpoint is upstream `1.3.2`
-(`c63f30db86be9fbd929469fb01711ab08d9f1694`), which is also the completed target of
-this wave, not the moving `upstream/main`. Its fork branch is based on PR #183 and must
-merge only after #183.
+(`c63f30db86be9fbd929469fb01711ab08d9f1694`). The wave under review targets `1.3.22`
+(`d20b67354531568777a1b759c83edf3a8195fa8b`). The checkpoint advances when the reviewed
+implementation is committed and the wave is closed with its verification evidence.
 
 ```bash
 python scripts/upstream.py state
 python scripts/upstream.py status
-python scripts/upstream.py wave --from <checkpoint> --to c63f30db86be9fbd929469fb01711ab08d9f1694 \
+python scripts/upstream.py wave --from <checkpoint> --to d20b67354531568777a1b759c83edf3a8195fa8b \
   --fork-base HEAD --max-files 150 --max-divergences 4
 ```
 

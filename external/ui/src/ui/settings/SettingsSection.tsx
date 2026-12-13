@@ -1,3 +1,4 @@
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import {
   GeneralSendModePicker,
@@ -5,7 +6,8 @@ import {
 } from "./GeneralSection";
 import { useT } from "../i18n/I18nProvider";
 import { tSchemaText } from "../i18n/schemaStrings";
-import { applyModelsChange } from "./applyModelsChange";
+import { applyModelsChange, applyToolsetsChange } from "./applyModelsChange";
+import { schemaFieldDesc, schemaFieldLabel } from "./schemaI18n";
 import { CodexAuthField } from "./CodexAuthField";
 import { FieldLabel } from "./FieldHint";
 import { ContextWindowField } from "./ContextWindowField";
@@ -30,13 +32,15 @@ import {
   SessionsManager,
   type SessionsProjectScope,
 } from "../sessions/SessionsManager";
-import { SkillsSection } from "./SkillsSection";
+import { SKILLS_HAND_DRAWN_FIELD, SkillsSection } from "./SkillsSection";
 import { SubagentsSection } from "./SubagentsSection";
 import { ProviderExportButtons } from "./ProviderExportButtons";
 import { ProviderImportMenu } from "./ProviderImportMenu";
 import { uniqueProviderName } from "./providerTransfer";
 import {
   SESSIONS_CONFIG_KEY,
+  SETTINGS_TEXTS,
+  type OverrideTexts,
   type SectionDescriptor,
 } from "./settingsSections";
 import { translate } from "../i18n/i18n";
@@ -45,6 +49,9 @@ import {
   NEURALDEEP_DEFAULT_API_BASE,
   matchNeuralDeepAPIBase,
 } from "./neuralDeepEndpoints";
+
+// The System tab is loaded on demand so its charts stay out of app.js.
+const SystemSection = lazy(() => import("./SystemSection"));
 
 type FieldOverrideContext = Parameters<FieldOverride>[0];
 
@@ -103,10 +110,14 @@ function stringList(v: unknown, key: string): string[] {
     .filter((s) => s.trim() !== "");
 }
 
-function NeuralDeepAPIBaseField(props: { ctx: FieldOverrideContext }) {
-  const { schema, value, onChange } = props.ctx;
+function NeuralDeepAPIBaseField(props: {
+  ctx: FieldOverrideContext;
+  texts: OverrideTexts;
+}) {
+  const { value, onChange } = props.ctx;
+  const { texts } = props;
   const { t } = useT();
-  const label = tSchemaText(schema.title) || "API base URL";
+  const label = texts.primary;
   const stored = String(value ?? "").trim();
   const matched = matchNeuralDeepAPIBase(value);
 
@@ -119,10 +130,7 @@ function NeuralDeepAPIBaseField(props: { ctx: FieldOverrideContext }) {
   // note below explains why the stored value is not it.
   return (
     <div className="settings-row">
-      <FieldLabel
-        label={label}
-        description={t("settings.neuralDeepApiBase.description")}
-      />
+      <FieldLabel label={label} description={texts.primaryDesc} />
       <select
         className="settings-input"
         value={matched || NEURALDEEP_DEFAULT_API_BASE}
@@ -148,22 +156,28 @@ function NeuralDeepAPIBaseField(props: { ctx: FieldOverrideContext }) {
   );
 }
 
-function neuralDeepAPIBaseOverride(ctx: FieldOverrideContext) {
-  const providerType =
-    ctx.parentObj?.type === undefined || ctx.parentObj.type === null
-      ? ""
-      : String(ctx.parentObj.type);
-  if (ctx.path !== "api_base" || providerType !== "neuraldeep") {
-    return null;
-  }
+// A row's text value as the override reads it: absent and null are empty.
+function rowText(row: Record<string, unknown> | undefined, key: string) {
+  const v = row?.[key];
+  return v === undefined || v === null ? "" : String(v);
+}
+
+// The row's unsaved proxy, so a sign-in block dials the route the form shows.
+function rowProxy(row: Record<string, unknown> | undefined) {
+  return Object.prototype.hasOwnProperty.call(row ?? {}, "proxy")
+    ? { proxy: String(row?.proxy ?? "") }
+    : {};
+}
+
+function neuralDeepAPIBaseOverride(
+  ctx: FieldOverrideContext,
+  texts: OverrideTexts,
+) {
   // The overrides stack: the endpoint picker keeps the api_base slot, and the
   // hub sign-in block renders below it. The manual api_key field above stays
   // fully functional - an explicit key wins over the stored login, which the
   // sign-in block reports instead of hiding.
-  const providerName =
-    ctx.parentObj?.name === undefined || ctx.parentObj.name === null
-      ? ""
-      : String(ctx.parentObj.name);
+  const providerName = rowText(ctx.parentObj, "name");
   const hasExplicitKey =
     String(ctx.parentObj?.api_key ?? "").trim() !== "" ||
     String(ctx.parentObj?.api_key_command ?? "").trim() !== "";
@@ -173,70 +187,145 @@ function neuralDeepAPIBaseOverride(ctx: FieldOverrideContext) {
     matchNeuralDeepAPIBase(ctx.value) || NEURALDEEP_DEFAULT_API_BASE;
   return (
     <>
-      <NeuralDeepAPIBaseField ctx={ctx} />
+      <NeuralDeepAPIBaseField ctx={ctx} texts={texts} />
       <NeuralDeepAuthField
         providerName={providerName}
         hasExplicitKey={hasExplicitKey}
         apiBase={apiBase}
-        {...(Object.prototype.hasOwnProperty.call(ctx.parentObj ?? {}, "proxy")
-          ? { proxy: String(ctx.parentObj?.proxy ?? "") }
-          : {})}
+        texts={texts}
+        {...rowProxy(ctx.parentObj)}
       />
     </>
   );
 }
 
-function providerProxyOverride(ctx: FieldOverrideContext) {
-  return (
-    <ProxySettingField
-      value={ctx.value}
-      onChange={ctx.onChange}
-      label={tSchemaText(ctx.schema.title) || "Proxy URL"}
-      description={tSchemaText(ctx.schema.description)}
-    />
-  );
+/**
+ * What an override draws in a field's box: false (nothing), null (the
+ * schema's own control) or its texts. The overrides draw from it and the
+ * settings search indexes it, so what is searched is what is shown.
+ */
+export function overrideTexts(
+  domain: string,
+  path: string,
+  parent: Record<string, unknown> | undefined,
+  schema: JsonSchema,
+): false | null | OverrideTexts {
+  const label = () =>
+    schemaFieldLabel(
+      domain,
+      path,
+      schema.title,
+      path.slice(path.lastIndexOf(".") + 1),
+    );
+  const desc = () => schemaFieldDesc(domain, path, schema.description);
+  // The URL row speaks the schema; the switch above it, whose requests go direct.
+  const proxy = (ignore: { label: string; desc: string }) => ({
+    primary: label(),
+    primaryDesc: desc(),
+    second: translate(ignore.label),
+    secondDesc: translate(ignore.desc),
+  });
+  if (domain === "providers") {
+    if (path === "proxy") {
+      return proxy(SETTINGS_TEXTS.proxyIgnoreSystem);
+    }
+    const providerType = rowText(parent, "type");
+    if (
+      path === "usage_limits_panel" &&
+      !USAGE_PANEL_PROVIDER_TYPES.has(providerType)
+    ) {
+      return false;
+    }
+    if (providerType === "codex") {
+      if (path === "api_key" || path === "api_key_command") {
+        return false;
+      }
+      if (path === "api_base") {
+        return {
+          primary: translate(SETTINGS_TEXTS.codexAccount.label),
+          primaryDesc: translate(SETTINGS_TEXTS.codexAccount.desc),
+        };
+      }
+    }
+    if (providerType === "neuraldeep" && path === "api_base") {
+      return {
+        primary: label(),
+        primaryDesc: translate(SETTINGS_TEXTS.neuralDeepApiBase.desc),
+        second: translate(SETTINGS_TEXTS.neuralDeepAccount.label),
+        secondDesc: translate(SETTINGS_TEXTS.neuralDeepAccount.desc),
+      };
+    }
+    if (path === "user_agent") {
+      if (providerType !== "openai" && providerType !== "anthropic") {
+        return false;
+      }
+      return { primary: label(), primaryDesc: desc() };
+    }
+    return null;
+  }
+  if (domain === "models") {
+    return path === "model"
+      ? {
+          primary: label(),
+          second: translate(SETTINGS_TEXTS.modelProvider.label),
+        }
+      : null;
+  }
+  if (domain === "gateways") {
+    return path === "telegram.proxy" || path === "pachca.proxy"
+      ? proxy(SETTINGS_TEXTS.gatewayProxyIgnoreSystem)
+      : null;
+  }
+  if (domain === "skills") {
+    return path === SKILLS_HAND_DRAWN_FIELD ? false : null;
+  }
+  return null;
+}
+
+// A field override's answer: false draws nothing, null leaves it to the schema.
+function boxFor(domain: string, ctx: FieldOverrideContext) {
+  return overrideTexts(domain, ctx.path, ctx.parentObj, ctx.schema);
 }
 
 // A bot's proxy reads like a provider's, so it gets the same switch and URL
 // field (Gateways tab, the Telegram and Pachca blocks).
 function gatewaysFieldOverride(ctx: FieldOverrideContext) {
-  if (ctx.path !== "telegram.proxy" && ctx.path !== "pachca.proxy") {
-    return null;
-  }
+  const box = boxFor("gateways", ctx);
   return (
-    <ProxySettingField
-      value={ctx.value}
-      onChange={ctx.onChange}
-      label={tSchemaText(ctx.schema.title) || "Proxy URL"}
-      description={tSchemaText(ctx.schema.description)}
-      switchDescriptionKey="settings.gatewayProxy.ignoreSystemDesc"
-    />
+    box && (
+      <ProxySettingField
+        value={ctx.value}
+        onChange={ctx.onChange}
+        texts={box}
+      />
+    )
   );
 }
 
 function providerFieldOverride(ctx: FieldOverrideContext) {
-  if (ctx.path === "proxy") return providerProxyOverride(ctx);
-  const providerType =
-    ctx.parentObj?.type === undefined || ctx.parentObj.type === null
-      ? ""
-      : String(ctx.parentObj.type);
-  if (
-    ctx.path === "usage_limits_panel" &&
-    !USAGE_PANEL_PROVIDER_TYPES.has(providerType)
-  ) {
-    return false;
+  const box = boxFor("providers", ctx);
+  if (box === false || box === null) {
+    return box;
+  }
+  // Every provider type has the proxy switch and URL field, codex included: its
+  // sign-in and its requests take the row's route like any other.
+  if (ctx.path === "proxy") {
+    return (
+      <ProxySettingField
+        value={ctx.value}
+        onChange={ctx.onChange}
+        texts={box}
+      />
+    );
   }
   if (ctx.path === "user_agent") {
-    if (providerType !== "openai" && providerType !== "anthropic") return false;
+    const providerType = rowText(ctx.parentObj, "type");
     return (
       <div className="settings-row">
-        <FieldLabel
-          label={tSchemaText(ctx.schema.title)}
-          description={tSchemaText(ctx.schema.description)}
-        />
+        <FieldLabel label={box.primary} description={box.primaryDesc} />
         <Combobox
           value={ctx.value === "foxxycode" ? "foxxycode" : providerType}
-          ariaLabel={tSchemaText(ctx.schema.title)}
+          ariaLabel={box.primary}
           showOptionLabel
           options={[
             {
@@ -257,29 +346,67 @@ function providerFieldOverride(ctx: FieldOverrideContext) {
       </div>
     );
   }
-  if (providerType === "codex") {
-    if (ctx.path === "api_key" || ctx.path === "api_key_command") {
-      return false;
-    }
-    if (ctx.path === "api_base") {
-      const providerName =
-        ctx.parentObj?.name === undefined || ctx.parentObj.name === null
-          ? ""
-          : String(ctx.parentObj.name);
-      return (
-        <CodexAuthField
-          providerName={providerName}
-          {...(Object.prototype.hasOwnProperty.call(
-            ctx.parentObj ?? {},
-            "proxy",
-          )
-            ? { proxy: String(ctx.parentObj?.proxy ?? "") }
-            : {})}
-        />
-      );
-    }
+  if (rowText(ctx.parentObj, "type") === "codex") {
+    return (
+      <CodexAuthField
+        providerName={rowText(ctx.parentObj, "name")}
+        texts={box}
+        {...rowProxy(ctx.parentObj)}
+      />
+    );
   }
-  return neuralDeepAPIBaseOverride(ctx);
+  return neuralDeepAPIBaseOverride(ctx, box);
+}
+
+/**
+ * Catches a chunk that fails to load. A tab left open over an upgrade asks for
+ * a file the server no longer has, and with nothing to catch the render error
+ * React would unmount the whole page; the tab says so, and the rest of Settings
+ * keeps working. A loaded chunk is kept, a failed one is not retried: it takes
+ * a reload of the page.
+ */
+class ChunkBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <p
+        className="settings-error"
+        role="alert"
+        data-testid="system-load-failed"
+      >
+        {translate("system.loadFailed")}
+      </p>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+/**
+ * The grey frame the System tab shows while its chunk is on its way. Its mark
+ * tells a reveal that the tab is loading, not missing the setting it looks for
+ * (settingsReveal.ts), so the search waits for the chunk past its second.
+ */
+function SystemPending() {
+  return (
+    <div className="settings-skeleton" data-settings-pending aria-busy="true">
+      <div className="settings-skeleton-frame" aria-hidden="true">
+        <span className="settings-skeleton-bar settings-skeleton-legend" />
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="settings-skeleton-field">
+            <span className="settings-skeleton-bar settings-skeleton-label" />
+            <span className="settings-skeleton-bar settings-skeleton-input" />
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -343,6 +470,7 @@ export function SettingsSection(props: {
     return type.trim() || undefined;
   };
   const modelIds = stringList(doc.models, "model");
+  const toolsetNames = stringList(doc.toolsets, "name");
 
   const setKey = (key: string, value: unknown) =>
     setDoc({ ...doc, [key]: value });
@@ -392,13 +520,8 @@ export function SettingsSection(props: {
             schema={sub}
             value={asObject(doc[SESSIONS_CONFIG_KEY])}
             onChange={(v) => setKey(SESSIONS_CONFIG_KEY, v)}
-            groups={[
-              {
-                id: "sessions-storage",
-                legend: t("settings.group.sessions.storage"),
-                description: t("settings.group.sessions.storageDesc"),
-              },
-            ]}
+            i18nDomain={SESSIONS_CONFIG_KEY}
+            groups={sessionsFormGroups()}
           />
         ) : null}
         <SessionsManager
@@ -408,6 +531,17 @@ export function SettingsSection(props: {
           onSessionTagsChanged={props.onSessionTagsChanged}
         />
       </div>
+    );
+  }
+
+  // The installation's own status, read from /foxxycode/status: it edits nothing.
+  if (section.kind === "status") {
+    return (
+      <ChunkBoundary>
+        <Suspense fallback={<SystemPending />}>
+          <SystemSection />
+        </Suspense>
+      </ChunkBoundary>
     );
   }
 
@@ -484,20 +618,67 @@ export function SettingsSection(props: {
     const override: FieldOverride | undefined =
       key === "models"
         ? (ctx) => {
-            if (ctx.path === "model") {
+            // A model names one of the presets of the Toolsets tab, or none.
+            if (ctx.path === "toolset") {
+              const current =
+                ctx.value === undefined || ctx.value === null
+                  ? ""
+                  : String(ctx.value);
+              const label =
+                schemaFieldLabel(key, "toolset", ctx.schema.title, "toolset") ||
+                "toolset";
+              // A name the presets no longer have stays on offer, so the
+              // form never changes it behind the operator's back.
+              const names =
+                current && !toolsetNames.includes(current)
+                  ? [...toolsetNames, current]
+                  : toolsetNames;
               return (
-                <ModelField
-                  value={
-                    ctx.value === undefined || ctx.value === null
-                      ? ""
-                      : String(ctx.value)
-                  }
-                  onChange={(v) => ctx.onChange(v)}
-                  providers={providerRows}
-                  label={
-                    tSchemaText(ctx.schema.title) || t("settings.modelIdLabel")
-                  }
-                />
+                <div className="settings-row">
+                  <FieldLabel
+                    label={label}
+                    description={schemaFieldDesc(
+                      key,
+                      "toolset",
+                      ctx.schema.description,
+                    )}
+                  />
+                  <select
+                    className="settings-input"
+                    value={current}
+                    aria-label={label}
+                    data-testid="model-toolset"
+                    onChange={(e) =>
+                      ctx.onChange(
+                        e.target.value === "" ? undefined : e.target.value,
+                      )
+                    }
+                  >
+                    <option value="">{t("settings.models.toolsetNone")}</option>
+                    {names.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            }
+            if (ctx.path === "model") {
+              const box = boxFor(key, ctx);
+              return (
+                box && (
+                  <ModelField
+                    value={
+                      ctx.value === undefined || ctx.value === null
+                        ? ""
+                        : String(ctx.value)
+                    }
+                    onChange={(v) => ctx.onChange(v)}
+                    providers={providerRows}
+                    texts={box}
+                  />
+                )
               );
             }
             // 0 means "whatever the provider's listing reports" at run time;
@@ -519,8 +700,17 @@ export function SettingsSection(props: {
                   providerRow={providerRows.find(
                     (p) => String(p.name ?? "").trim() === providerName,
                   )}
-                  label={tSchemaText(ctx.schema.title)}
-                  description={tSchemaText(ctx.schema.description)}
+                  label={schemaFieldLabel(
+                    key,
+                    ctx.path,
+                    ctx.schema.title,
+                    ctx.path,
+                  )}
+                  description={schemaFieldDesc(
+                    key,
+                    ctx.path,
+                    ctx.schema.description,
+                  )}
                 />
               );
             }
@@ -540,10 +730,18 @@ export function SettingsSection(props: {
                   model={modelId}
                   providerType={providerTypeFor(modelId)}
                   label={
-                    tSchemaText(ctx.schema.title) ||
-                    t("settings.reasoning.levelsFallback")
+                    schemaFieldLabel(
+                      key,
+                      ctx.path,
+                      ctx.schema.title,
+                      ctx.path,
+                    ) || t("settings.reasoning.levelsFallback")
                   }
-                  description={tSchemaText(ctx.schema.description)}
+                  description={schemaFieldDesc(
+                    key,
+                    ctx.path,
+                    ctx.schema.description,
+                  )}
                 />
               );
             }
@@ -556,10 +754,14 @@ export function SettingsSection(props: {
     // Renaming a logical model id must follow through to the default-model
     // references (agent.model / memory.model), or the saved config becomes
     // invalid ("not found in models list"). applyModelsChange reconciles them.
+    // A preset renamed on the Toolsets tab is renamed on the models that
+    // name it too (applyToolsetsChange).
     const onArrayChange =
       key === "models"
         ? (v: unknown[]) => setDoc(applyModelsChange(doc, v))
-        : (v: unknown[]) => setKey(key, v);
+        : key === "toolsets"
+          ? (v: unknown[]) => setDoc(applyToolsetsChange(doc, v))
+          : (v: unknown[]) => setKey(key, v);
     const newItem =
       key === "models" ? () => seedLogicalModel(sub.items, "") : undefined;
     // Keyed by section: the list and row form are one component for every
@@ -573,6 +775,7 @@ export function SettingsSection(props: {
         onChange={onArrayChange}
         labelField={section.labelField}
         fieldOverride={override}
+        i18nDomain={key}
         newItem={newItem}
         backLabelUsesItemName={!props.isMobileShell}
         renderListExtraActions={
@@ -613,49 +816,9 @@ export function SettingsSection(props: {
         replacedSignal={props.replacedSignal}
         groups={
           key === "providers"
-            ? [
-                { id: "provider", legend: t("settings.providers.group.main") },
-                {
-                  id: "advanced",
-                  legend: t("settings.providers.group.advanced"),
-                  paths: [
-                    "user_agent",
-                    "api_key_command",
-                    "proxy",
-                    "timeout_ms",
-                  ],
-                  collapsible: true,
-                },
-              ]
+            ? providerFormGroups()
             : key === "models"
-              ? [
-                  // Which model it is and what it can take in, how it
-                  // answers, and how hard it thinks.
-                  {
-                    id: "model",
-                    legend: t("settings.models.group.model"),
-                    paths: [
-                      "model",
-                      "max_context_tokens",
-                      "multimodal",
-                      "max_screenshots",
-                    ],
-                  },
-                  {
-                    id: "generation",
-                    legend: t("settings.models.group.generation"),
-                    paths: ["max_tokens", "temperature", "stream"],
-                  },
-                  {
-                    id: "reasoning",
-                    legend: t("settings.models.group.reasoning"),
-                    paths: [
-                      "reasoning_levels",
-                      "reasoning_default",
-                      "allow_reasoning_off",
-                    ],
-                  },
-                ]
+              ? modelFormGroups()
               : undefined
         }
         itemFooter={
@@ -716,13 +879,8 @@ export function SettingsSection(props: {
               schema={sub}
               value={asObject(doc[ck])}
               onChange={(v) => setKey(ck, v)}
-              groups={[
-                {
-                  id: ck,
-                  legend: tSchemaText(sub.title) || ck,
-                  description: tSchemaText(sub.description),
-                },
-              ]}
+              i18nDomain={`system.${ck}`}
+              groups={systemPartGroups(ck, sub)}
             />
           );
         })}
@@ -756,10 +914,14 @@ export function SettingsSection(props: {
                 onChange={(v) => ctx.onChange(v)}
                 models={modelIds}
                 label={
-                  tSchemaText(ctx.schema.title) ||
+                  schemaFieldLabel(key, "model", ctx.schema.title, "model") ||
                   t("settings.defaultModelLabel")
                 }
-                description={tSchemaText(ctx.schema.description) || undefined}
+                description={schemaFieldDesc(
+                  key,
+                  "model",
+                  ctx.schema.description,
+                )}
               />
             ) : null
         : undefined;
@@ -769,9 +931,75 @@ export function SettingsSection(props: {
       value={asObject(doc[key])}
       onChange={(v) => setKey(key, v)}
       fieldOverride={override}
+      i18nDomain={key}
       groups={objectSectionGroups(key)}
     />
   );
+}
+
+export function providerFormGroups(): SchemaFormGroup[] {
+  return [
+    { id: "provider", legend: translate("settings.providers.group.main") },
+    {
+      id: "advanced",
+      legend: translate("settings.providers.group.advanced"),
+      paths: ["user_agent", "api_key_command", "proxy", "timeout_ms"],
+      collapsible: true,
+    },
+  ];
+}
+
+/**
+ * Which model it is and what it can take in, how it answers, how hard it
+ * thinks, and which toolset it is offered its tools by.
+ */
+export function modelFormGroups(): SchemaFormGroup[] {
+  return [
+    {
+      id: "model",
+      legend: translate("settings.models.group.model"),
+      paths: ["model", "max_context_tokens", "multimodal", "max_screenshots"],
+    },
+    {
+      id: "generation",
+      legend: translate("settings.models.group.generation"),
+      paths: ["max_tokens", "temperature", "stream"],
+    },
+    {
+      id: "reasoning",
+      legend: translate("settings.models.group.reasoning"),
+      paths: ["reasoning_levels", "reasoning_default", "allow_reasoning_off"],
+    },
+    {
+      id: "tools",
+      legend: translate("settings.models.group.tools"),
+      description: translate("settings.models.group.toolsDesc"),
+      paths: ["toolset"],
+    },
+  ];
+}
+
+export function sessionsFormGroups(): SchemaFormGroup[] {
+  return [
+    {
+      id: "sessions-storage",
+      legend: translate("settings.group.sessions.storage"),
+      description: translate("settings.group.sessions.storageDesc"),
+    },
+  ];
+}
+
+export function systemPartGroups(
+  key: string,
+  sub: JsonSchema,
+): SchemaFormGroup[] {
+  return [
+    {
+      id: key,
+      legend: schemaFieldLabel("system", key, sub.title, key),
+      description: schemaFieldDesc("system", key, sub.description),
+    },
+  ];
 }
 
 /**
@@ -780,7 +1008,9 @@ export function SettingsSection(props: {
  * and its lists and nested objects are blocks of their own beside them.
  * Sections not listed stand as one list of fields.
  */
-function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
+export function objectSectionGroups(
+  key: string,
+): SchemaFormGroup[] | undefined {
   if (key === "agent") {
     return [
       {
@@ -791,7 +1021,21 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
       {
         id: "retries",
         legend: translate("settings.group.agent.retries"),
-        paths: ["llm_retry_max", "llm_retry_base_ms", "llm_min_interval_ms"],
+        paths: [
+          "llm_retry_max",
+          "llm_retry_base_ms",
+          "llm_min_interval_ms",
+          "llm_stall_retry",
+          "llm_stall_retry_delays_ms",
+          "llm_stall_retry_max_wait_ms",
+          "llm_continue",
+          "llm_continue_max",
+          "llm_continue_background_max",
+          "llm_continue_background_delays_ms",
+          "llm_continue_stall_delays_ms",
+          "llm_continue_error_delays_ms",
+          "llm_continue_retry_after_max_ms",
+        ],
       },
       {
         id: "timeouts",
@@ -806,6 +1050,8 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
           "loop_tool_repeat_limit",
           "loop_stream_repeat_cycles",
           "loop_nudge_max",
+          "loop_tool_cycle_repeats",
+          "loop_stuck_action",
         ],
       },
       {
@@ -816,11 +1062,19 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
     ];
   }
   if (key === "compaction") {
+    // The section's own switch turns compaction off altogether; the automatic
+    // one only the trigger, so it stands in a group with the threshold it
+    // fires at, under the master switch rather than beside it.
     return [
+      {
+        id: "auto",
+        legend: translate("settings.group.compaction.auto"),
+        paths: ["auto_enable", "threshold_percent"],
+      },
       {
         id: "summary",
         legend: translate("settings.group.compaction.summary"),
-        paths: ["threshold_percent", "keep_recent_turns", "model"],
+        paths: ["keep_recent_turns", "model"],
       },
     ];
   }
@@ -829,7 +1083,13 @@ function objectSectionGroups(key: string): SchemaFormGroup[] | undefined {
       {
         id: "checks",
         legend: translate("settings.group.supervisor.checks"),
-        paths: ["model", "verify", "max_continuations", "token_budget"],
+        paths: [
+          "model",
+          "verify",
+          "max_continuations",
+          "token_budget",
+          "max_chain_sessions",
+        ],
       },
       {
         id: "watchdog",

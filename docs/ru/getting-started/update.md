@@ -25,7 +25,9 @@
 | **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE и производные, arm64 |
 | **`foxxycode.rb`** | Homebrew cask, macOS |
 
-Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`** и **`swarm`**, - так же, как при **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** и в Docker-образе по умолчанию. Конвейер релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
+В архивах для Linux, Android и macOS рядом с бинарником лежат man-страница и автодополнения для bash и zsh; пакеты ставят те же файлы туда, где их ждёт система, - см. [Установка](install.md#пакеты-для-linux-deb-rpm). Каждый релиз также публикует **`foxxycode.rb`** - Homebrew cask для двух архивов macOS этого тега - и коммитит тот же файл в тап [foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent), откуда его читают **`brew install foxxycode-project/foxxycode-agent/foxxycode`** и **`brew upgrade`**.
+
+Каждый бинарник собран со всем набором тегов - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`** и **`metrics`**, - так же, как при **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** и в Docker-образе по умолчанию. Конвейер релиза описан в разделе [Сборка из исходников](../contributing/build.md#релизные-бинарники-ci).
 
 ## Какой файл заменяется
 
@@ -164,3 +166,5 @@ Full changelog: https://github.com/hijera/foxxy-agent/compare/1.0.35...1.0.37
 - конфигурация в **`$FOXXYCODE_HOME`** не меняется; заменяется только бинарник или пакет, в котором он лежит.
 
 <!-- docsgen:source sha256=f7d8eb860545771a -->
+
+<!-- docsgen:source sha256=36d77266041b4789 -->

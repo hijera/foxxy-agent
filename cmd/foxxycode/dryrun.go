@@ -24,6 +24,7 @@ func runServeDryRun(cli config.CLIPaths, verbose bool, apply func(*config.Config
 			httpListenAddr:  httpListenAddr,
 			swarmListenAddr: swarmListenAddr,
 			home:            prep.Paths.Home,
+			metrics:         newMetricsWiring(rt),
 		})
 		enabled, rerr := serve.Resolve(prep.Cfg, all)
 		extraAuth := len(outOfBandTokens(authToken, httpserver.TokenEnvVar)) > 0
@@ -35,6 +36,8 @@ func runServeDryRun(cli config.CLIPaths, verbose bool, apply func(*config.Config
 				req.Listeners = append(req.Listeners, dryrun.Listener{Path: "httpserver", Addr: httpListenAddr(prep.Cfg)})
 			case serve.KindSwarm:
 				req.Listeners = append(req.Listeners, dryrun.Listener{Path: "swarm", Addr: swarmListenAddr(prep.Cfg)})
+			case serve.KindMetrics:
+				req.Listeners = append(req.Listeners, dryrun.Listener{Path: "metrics", Addr: prep.Cfg.Metrics.ListenAddr()})
 			}
 		}
 		return req, nil

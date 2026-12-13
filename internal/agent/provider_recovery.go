@@ -7,6 +7,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // Provider recovery, from upstream 1.2.9 (#351, issue #246): a failure of the
@@ -56,6 +57,7 @@ func providerGaveUpError(err error, continued int) error {
 // the stall path applies: a model carrying on a cut line writes that line
 // again from its start, so an unfinished one would reach the answer twice.
 func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *segmentLedger, clockStart, clockEnd time.Time) bool {
+	untrimmed := text
 	text = trimToResumeBoundary(text)
 	reasonTrim := strings.TrimSpace(reasoning)
 	if strings.TrimSpace(text) == "" && reasonTrim == "" {
@@ -75,9 +77,19 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *s
 		Reasoning:           reasonTrim,
 		ReasoningDurationMs: reasoningMs,
 		Segments:            segmentsFromLedger(segments, reasonTrim, text),
-		Model:               model,
-		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
+		Truncated: strings.TrimSpace(text) != "" &&
+			(session.FollowsTruncated(a.state.GetMessages()) || text != untrimmed),
+		Model:     model,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 	a.refreshConversationContextUsage(true)
 	return strings.TrimSpace(text) != ""
+}
+
+// keptAnswerOf returns the kept answer as the next request carries it.
+func keptAnswerOf(stored []llm.Message) llm.Message {
+	n := len(stored)
+	answer := stored[n-1]
+	answer.Content = session.StripAssistantContent(answer.Content, session.FollowsTruncated(stored[:n-1]), answer.Truncated)
+	return answer
 }

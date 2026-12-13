@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { addFrame, isCanvasFile, isCanvasPage } from "../canvas/api";
+import type { CanvasChatProps } from "../canvas/CanvasBoard";
 import { useT } from "../i18n/I18nProvider";
 import { Chevron } from "../components/Chevron";
 import { useEscapeCloses } from "../components/useEscapeCloses";
@@ -25,6 +36,24 @@ import {
   IconSearch,
   IconTree,
 } from "./windowIcons";
+
+// A .canvas file's board is code a chat needs only once one is open: a chunk
+// of its own (features/web_ui_diagrams.feature holds app.js to a budget).
+const CanvasBoard = lazy(() => import("../canvas/CanvasBoard"));
+
+/** A frame of a .canvas file to show, asked for again whenever seq moves. */
+export interface CanvasFocus {
+  file: string;
+  frame: string;
+  seq: number;
+}
+
+const idleCanvas: CanvasChatProps = {
+  epoch: 0,
+  busy: false,
+  onSend: (_text, giveBack) => giveBack(),
+  onStop: () => {},
+};
 
 /** The files a window had open, per chat and workspace, for the life of the page. */
 interface OpenFiles {
@@ -89,6 +118,11 @@ export function FilesView(props: {
   onClose: () => void;
   /** Reports the file and line on show, for the address. */
   onNavigate?: (path: string, line: number) => void;
+  /** What a .canvas file's board needs of the chat: its turn, its prompts,
+   *  how a message of the board goes. */
+  canvas?: CanvasChatProps;
+  /** The frame the agent's last show points at. */
+  canvasFocus?: CanvasFocus;
 }) {
   const { t } = useT();
   const { sessionId } = props;
@@ -112,7 +146,8 @@ export function FilesView(props: {
   }));
   // On a phone a file asked for by its address shows at once, not under the tree.
   const [treeOpen, setTreeOpen] = useState(
-    () => !(onPhone() && (props.initialPath || openFilesMemory.get(key)?.active)),
+    () =>
+      !(onPhone() && (props.initialPath || openFilesMemory.get(key)?.active)),
   );
   const [expandedWindow, setExpandedWindow] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -123,6 +158,15 @@ export function FilesView(props: {
   const [epoch, setEpoch] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  // The frame a board opens on: the agent's last show, or a page this window
+  // just put on a canvas.
+  const [focus, setFocus] = useState<CanvasFocus>(
+    () => props.canvasFocus ?? { file: "", frame: "", seq: 0 },
+  );
+  const askedFocus = props.canvasFocus;
+  useEffect(() => {
+    if (askedFocus) setFocus(askedFocus);
+  }, [askedFocus]);
 
   const filterRef = useRef<HTMLInputElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
@@ -136,7 +180,8 @@ export function FilesView(props: {
   // Opened without a file, the window shows the one it was on; the address
   // learns it, so a reload comes back to it.
   useEffect(() => {
-    if (!props.initialPath && active) props.onNavigate?.(active, lines[active] || 1);
+    if (!props.initialPath && active)
+      props.onNavigate?.(active, lines[active] || 1);
     // Once, as the window opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -246,7 +291,9 @@ export function FilesView(props: {
   return (
     <div
       className={
-        "files-dock-cluster" + (expandedWindow ? " is-expanded" : "")
+        "files-dock-cluster" +
+        (expandedWindow ? " is-expanded" : "") +
+        (active && isCanvasFile(active) ? " files-dock-cluster--canvas" : "")
       }
       data-testid="files-view"
       role="dialog"
@@ -397,6 +444,40 @@ export function FilesView(props: {
                         <span className="files-menu-check" aria-hidden />
                         {t("files.download")}
                       </button>
+                      {isCanvasPage(active) ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="mode-item files-menu-item"
+                          data-testid="files-open-on-canvas"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            // The page joins the chat's canvas (a new
+                            // canvas/<folder>.canvas when it has none) as a
+                            // frame of its own, or the frame it already has,
+                            // and that file opens on it.
+                            void addFrame(sessionId, "", { path: active }).then(
+                              (res) => {
+                                open(res.file);
+                                setFocus((f) => ({
+                                  file: res.file,
+                                  frame: res.frame.id,
+                                  seq: f.seq + 1,
+                                }));
+                              },
+                              (err: unknown) =>
+                                setNotice(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                ),
+                            );
+                          }}
+                        >
+                          <span className="files-menu-check" aria-hidden />
+                          {t("canvas.openOnCanvas")}
+                        </button>
+                      ) : null}
                     </>
                   ) : null}
                 </div>
@@ -458,7 +539,9 @@ export function FilesView(props: {
                 return (
                   <div
                     key={path}
-                    className={"files-tab" + (path === active ? " is-active" : "")}
+                    className={
+                      "files-tab" + (path === active ? " is-active" : "")
+                    }
                     title={path}
                   >
                     <button
@@ -492,7 +575,19 @@ export function FilesView(props: {
               })}
             </TabStrip>
           ) : null}
-          {active ? (
+          {active && isCanvasFile(active) && previewPrefs.canvas ? (
+            <Suspense fallback={null}>
+              <CanvasBoard
+                key={active}
+                sessionId={sessionId}
+                file={active}
+                focusFrameId={focus.file === active ? focus.frame : ""}
+                focusSeq={focus.file === active ? focus.seq : 0}
+                {...(props.canvas ?? idleCanvas)}
+                onClose={props.onClose}
+              />
+            </Suspense>
+          ) : active ? (
             <FilePreview
               key={active}
               sessionId={sessionId}
@@ -522,7 +617,11 @@ export function FilesView(props: {
  * a finger swipes it, an end that has more fades out, and the tab on show is
  * brought into view whenever it changes.
  */
-function TabStrip(props: { active: string; count: number; children: React.ReactNode }) {
+function TabStrip(props: {
+  active: string;
+  count: number;
+  children: React.ReactNode;
+}) {
   const { t } = useT();
   const stripRef = useRef<HTMLDivElement | null>(null);
   const [ends, setEnds] = useState({ left: false, right: false });
@@ -532,7 +631,9 @@ function TabStrip(props: { active: string; count: number; children: React.ReactN
     if (!strip) return;
     const left = strip.scrollLeft > 1;
     const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
-    setEnds((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    setEnds((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    );
   }, []);
 
   useEffect(() => {
@@ -549,7 +650,10 @@ function TabStrip(props: { active: string; count: number; children: React.ReactN
       measure();
     };
     strip.addEventListener("wheel", onWheel, { passive: false });
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
     ro?.observe(strip);
     return () => {
       strip.removeEventListener("wheel", onWheel);
@@ -565,7 +669,8 @@ function TabStrip(props: { active: string; count: number; children: React.ReactN
     if (!strip || !tab) return;
     const start = tab.offsetLeft;
     const end = start + tab.offsetWidth;
-    if (start < strip.scrollLeft) strip.scrollLeft = Math.max(0, start - TAB_MARGIN_PX);
+    if (start < strip.scrollLeft)
+      strip.scrollLeft = Math.max(0, start - TAB_MARGIN_PX);
     else if (end > strip.scrollLeft + strip.clientWidth) {
       strip.scrollLeft = end - strip.clientWidth + TAB_MARGIN_PX;
     }
@@ -577,7 +682,9 @@ function TabStrip(props: { active: string; count: number; children: React.ReactN
       <div
         ref={stripRef}
         className={
-          "files-tabs" + (ends.left ? " has-more-left" : "") + (ends.right ? " has-more-right" : "")
+          "files-tabs" +
+          (ends.left ? " has-more-left" : "") +
+          (ends.right ? " has-more-right" : "")
         }
         role="tablist"
         aria-label={t("files.openFiles")}
@@ -656,7 +763,9 @@ function FilesSidebar(props: {
         if (result.status === "rejected") gone.add(dirs[i]!);
       });
       setTreeError(
-        gone.has("") ? String((results[dirs.indexOf("")] as PromiseRejectedResult).reason) : "",
+        gone.has("")
+          ? String((results[dirs.indexOf("")] as PromiseRejectedResult).reason)
+          : "",
       );
       // Merged, not replaced: a folder opened or paged while this read was on
       // its way keeps what it loaded.
@@ -670,7 +779,9 @@ function FilesSidebar(props: {
       });
       if (gone.size > 0) {
         setExpanded((prev) => {
-          const kept = new Set([...prev].filter((d) => d === "" || !gone.has(d)));
+          const kept = new Set(
+            [...prev].filter((d) => d === "" || !gone.has(d)),
+          );
           return kept.size === prev.size ? prev : kept;
         });
       }
@@ -796,7 +907,9 @@ function FilesSidebar(props: {
             </span>
           ) : null}
         </button>
-        {isDir && expanded.has(entry.path_rel) ? level(entry.path_rel, depth + 1) : null}
+        {isDir && expanded.has(entry.path_rel)
+          ? level(entry.path_rel, depth + 1)
+          : null}
       </li>
     );
   };
@@ -846,10 +959,18 @@ function FilesSidebar(props: {
         />
       </div>
       <div className="files-tree" data-testid="files-tree">
-        {treeError ? <p role="alert" className="files-note">{treeError}</p> : null}
+        {treeError ? (
+          <p role="alert" className="files-note">
+            {treeError}
+          </p>
+        ) : null}
         {hits ? (
           hits.length > 0 ? (
-            <ul className="files-tree-level" role="listbox" aria-label={t("files.search")}>
+            <ul
+              className="files-tree-level"
+              role="listbox"
+              aria-label={t("files.search")}
+            >
               {hits.map((hit) => (
                 <li key={`${hit.kind}:${hit.path}`} role="none">
                   <button
@@ -862,11 +983,17 @@ function FilesSidebar(props: {
                     }
                     title={hit.path}
                     onClick={() =>
-                      hit.kind === "directory" ? reveal(hit.path) : props.onOpen(hit.path)
+                      hit.kind === "directory"
+                        ? reveal(hit.path)
+                        : props.onOpen(hit.path)
                     }
                   >
                     <span className="files-tree-glyph" aria-hidden>
-                      {hit.kind === "directory" ? <IconFolderSmall /> : <IconFile path={hit.path} />}
+                      {hit.kind === "directory" ? (
+                        <IconFolderSmall />
+                      ) : (
+                        <IconFile path={hit.path} />
+                      )}
                     </span>
                     <span className="files-tree-name">{hit.path}</span>
                   </button>

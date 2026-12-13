@@ -288,6 +288,7 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.registerRewindRoute()
 	s.registerChangesRoutes()
 	s.registerWorkspaceViewerRoutes()
+	s.registerCanvasRoutes()
 	s.registerSkillsManagementRoutes()
 	s.registerMCPManagementRoutes()
 }
@@ -1518,6 +1519,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
+		if m.ReasoningTokens > 0 {
+			item["reasoning_tokens"] = m.ReasoningTokens
+		}
 		if len(m.Segments) > 0 {
 			segs := make([]map[string]interface{}, 0, len(m.Segments))
 			for _, s := range m.Segments {
@@ -1557,6 +1561,15 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		// OpenCode transcripts additionally set compacted on the folded head.
 		if m.CompactionSummary {
 			item["compaction_summary"] = true
+		}
+		if m.CompactionBlock {
+			item["compaction_block"] = true
+		}
+		if m.Role == llm.RoleAssistant && m.Truncated {
+			// The text stops partway and the assistant row after it goes on from
+			// its last character: a client draws the two as one text, as the
+			// live stream did.
+			item["truncated"] = true
 		}
 		if m.Compacted {
 			item["compacted"] = true
@@ -1948,6 +1961,8 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		MarkActivityRead  bool    `json:"markActivityRead"`
 		SelectedModelID   *string `json:"selectedModelId"`
 		SelectedReasoning *string `json:"selectedReasoning"`
+		// SelectedToolset is a toolsets[] preset by name, or "default".
+		SelectedToolset *string `json:"selectedToolset"`
 		// Mode and PermissionMode are the operating mode and the permission
 		// mode; Turns > 0 changes the settings of this request for that many
 		// turns instead of for the session (the --count of a command).
@@ -2011,6 +2026,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		change.Reasoning = &level
 	}
+	change.Toolset = body.SelectedToolset
 	change.Mode = body.Mode
 	change.PermissionMode = body.PermissionMode
 	if clearModel {
@@ -2047,6 +2063,9 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.SelectedReasoning != nil {
 			resp["selectedReasoning"] = strings.TrimSpace(st.GetSelectedReasoning())
+		}
+		if body.SelectedToolset != nil {
+			resp["selectedToolset"] = st.GetSelectedToolset()
 		}
 	}
 	if body.MarkActivityRead {
