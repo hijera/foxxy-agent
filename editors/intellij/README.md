@@ -17,8 +17,10 @@ when the port setting is 0); later windows attach to that daemon and closing a w
 running. The plugin reports a port already occupied by a non-Coddy listener. It executes file
 operations through Coddy's synchronous `ToolExecute` hook and supplies open-buffer context through
 `FirstPrompt`. It also bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF
-polyfills and legacy CSS, and installs it through `serve --add-extension`. Older Coddy builds
-without that flag still run, but do not receive the compatibility frontend.
+polyfills and legacy CSS, and installs it through `serve --add-extension`. On every attachment it
+compares the bundled version and SHA-256 with the installed extension and updates it through
+Coddy's API. Older Coddy builds without that flag still run, but do not receive the compatibility
+frontend.
 
 In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
 
