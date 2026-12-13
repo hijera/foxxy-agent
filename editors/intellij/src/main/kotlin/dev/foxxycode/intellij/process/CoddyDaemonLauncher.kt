@@ -113,7 +113,7 @@ internal class CoddyDaemonLauncher(
 
 private fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyEnvironment: Map<String, String>): String {
     val process = if (SystemInfo.isWindows) {
-        WindowsHiddenProcess.start(args, workspace, proxyEnvironment)
+        WindowsHiddenProcess.start(args, workspace, proxyEnvironment, hideDescendantConsoles = true)
     } else {
         val builder = ProcessBuilder(args)
         builder.directory(File(workspace ?: System.getProperty("user.home")))

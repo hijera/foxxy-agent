@@ -8,6 +8,7 @@ import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.WinBase
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinNT
+import com.sun.jna.platform.win32.User32
 import com.sun.jna.ptr.IntByReference
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -20,7 +21,7 @@ internal object WindowsHiddenProcess {
     private const val STILL_ACTIVE = 259
     private const val WAIT_FAILED = -1
 
-    fun start(args: List<String>, workDir: String?, proxyEnvironment: Map<String, String>): Process {
+    fun start(args: List<String>, workDir: String?, proxyEnvironment: Map<String, String>, hideDescendantConsoles: Boolean = false): Process {
         val startup = WinBase.STARTUPINFO()
         startup.cb = WinDef.DWORD(startup.size().toLong())
         val information = WinBase.PROCESS_INFORMATION()
@@ -41,6 +42,7 @@ internal object WindowsHiddenProcess {
         )
         if (!created) throw IllegalStateException("CreateProcessW failed with Windows error ${Native.getLastError()}")
         Kernel32.INSTANCE.CloseHandle(information.hThread)
+        if (hideDescendantConsoles) watchDescendantConsoles(information.dwProcessId.toInt())
         return NativeProcess(information.hProcess)
     }
 
@@ -52,6 +54,44 @@ internal object WindowsHiddenProcess {
         text.indices.forEach { memory.setShort(it.toLong() * 2, text[it].code.toShort()) }
         memory.setShort(text.length.toLong() * 2, 0)
         return memory
+    }
+
+    private fun watchDescendantConsoles(initialPid: Int) {
+        Thread({
+            val known = mutableSetOf(initialPid)
+            var lastAliveAt = System.currentTimeMillis()
+            while (System.currentTimeMillis() - lastAliveAt < 5_000) {
+                var anyAlive = false
+                ProcessHandle.allProcesses().forEach { process ->
+                    val parent = process.parent().map { it.pid().toInt() }.orElse(-1)
+                    if (parent in known) known += process.pid().toInt()
+                    if (process.pid().toInt() in known && process.isAlive) anyAlive = true
+                }
+                if (anyAlive) lastAliveAt = System.currentTimeMillis()
+                hideConsolesOf(known)
+                Thread.sleep(50)
+            }
+        }, "foxxycode-coddy-hidden-console").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun hideConsolesOf(processIds: Set<Int>) {
+        User32.INSTANCE.EnumWindows({ hwnd, _ ->
+            if (User32.INSTANCE.IsWindowVisible(hwnd)) {
+                val pid = IntByReference()
+                User32.INSTANCE.GetWindowThreadProcessId(hwnd, pid)
+                if (pid.value in processIds) {
+                    val chars = CharArray(256)
+                    User32.INSTANCE.GetClassName(hwnd, chars, chars.size)
+                    if (String(chars).trim('\u0000') == "ConsoleWindowClass") {
+                        User32.INSTANCE.ShowWindow(hwnd, User32.SW_HIDE)
+                    }
+                }
+            }
+            true
+        }, null)
     }
 
     private class NativeProcess(private var handle: WinNT.HANDLE?) : Process() {

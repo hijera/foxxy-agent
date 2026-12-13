@@ -1,3 +1,5 @@
+import { transformCoddyColorMix } from "./color_mix.js";
+
 (function installFoxxyCodeIntellijPolyfills() {
   const root = typeof globalThis === "object" ? globalThis : window;
   const crypto = root.crypto || root.msCrypto;
@@ -38,4 +40,20 @@
   }
 })();
 
-export function activate() {}
+let legacyStylesStarted = false;
+
+export function activate() {
+  if (legacyStylesStarted || typeof document === "undefined") return;
+  if (document.documentElement.dataset.coddyEngine !== "legacy") return;
+  const link = document.querySelector('link[rel="stylesheet"][href$="/styles.css"]');
+  if (!link) return;
+  legacyStylesStarted = true;
+  fetch(link.href).then((response) => response.ok ? response.text() : Promise.reject(new Error("stylesheet unavailable"))).then((css) => {
+    const style = document.createElement("style");
+    style.dataset.foxxycodeColorMix = "resolved";
+    style.textContent = transformCoddyColorMix(css);
+    link.parentNode.insertBefore(style, link.nextSibling);
+  }).catch(() => {
+    legacyStylesStarted = false;
+  });
+}

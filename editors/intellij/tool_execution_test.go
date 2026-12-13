@@ -3,6 +3,7 @@ package intellij
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,13 @@ func TestCoddyFrontendCompatibilityPackage(t *testing.T) {
 	}
 	if !strings.Contains(string(gradle), "coddyFrontendExtension") || !strings.Contains(string(gradle), "coddy-ui") {
 		t.Fatal("the IntelliJ distribution must bundle the Coddy compatibility ZIP")
+	}
+}
+
+func TestCoddyFrontendColorMixCompatibility(t *testing.T) {
+	cmd := exec.Command("node", "--test", "src/test/js/coddy_color_mix.test.mjs")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Coddy Chromium 104 compatibility tests failed: %v\n%s", err, output)
 	}
 }
 
