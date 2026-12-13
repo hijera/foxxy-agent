@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/color_mix.js";
+import { transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
 
 test("keeps a stylesheet without color-mix unchanged", () => {
   const css = ":root{--text:#fff}.card{color:var(--text)}";

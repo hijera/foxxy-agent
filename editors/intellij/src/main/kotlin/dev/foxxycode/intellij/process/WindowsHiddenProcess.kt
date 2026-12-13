@@ -1,5 +1,6 @@
 package dev.foxxycode.intellij.process
 
+import com.google.gson.JsonParser
 import com.intellij.util.execution.ParametersListUtil
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -56,20 +57,37 @@ internal object WindowsHiddenProcess {
         return memory
     }
 
+    private val watchedPids = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    internal fun watchRunningConsoles(home: java.io.File) {
+        try {
+            val record = java.io.File(home, ".local-ipc.json")
+            if (!record.isFile) return
+            val pid = JsonParser.parseString(record.readText()).asJsonObject.get("pid")?.asInt ?: return
+            if (pid > 0) watchDescendantConsoles(pid)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun watchDescendantConsoles(initialPid: Int) {
+        if (!watchedPids.add(initialPid)) return
         Thread({
             val known = mutableSetOf(initialPid)
             var lastAliveAt = System.currentTimeMillis()
-            while (System.currentTimeMillis() - lastAliveAt < 5_000) {
-                var anyAlive = false
-                ProcessHandle.allProcesses().forEach { process ->
-                    val parent = process.parent().map { it.pid().toInt() }.orElse(-1)
-                    if (parent in known) known += process.pid().toInt()
-                    if (process.pid().toInt() in known && process.isAlive) anyAlive = true
+            try {
+                while (System.currentTimeMillis() - lastAliveAt < 5_000) {
+                    var anyAlive = false
+                    ProcessHandle.allProcesses().forEach { process ->
+                        val parent = process.parent().map { it.pid().toInt() }.orElse(-1)
+                        if (parent in known) known += process.pid().toInt()
+                        if (process.pid().toInt() in known && process.isAlive) anyAlive = true
+                    }
+                    if (anyAlive) lastAliveAt = System.currentTimeMillis()
+                    hideConsolesOf(known)
+                    Thread.sleep(50)
                 }
-                if (anyAlive) lastAliveAt = System.currentTimeMillis()
-                hideConsolesOf(known)
-                Thread.sleep(50)
+            } finally {
+                watchedPids.remove(initialPid)
             }
         }, "foxxycode-coddy-hidden-console").apply {
             isDaemon = true

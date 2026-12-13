@@ -147,6 +147,7 @@ internal class CoddyDaemonLauncher(
     }
 
     private fun syncExtension(baseUrl: String) {
+        if (SystemInfo.isWindows) WindowsHiddenProcess.watchRunningConsoles(home)
         frontendExtension?.let { syncExtension(baseUrl, it) }
     }
 

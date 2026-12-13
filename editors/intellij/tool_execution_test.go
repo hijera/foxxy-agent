@@ -34,10 +34,13 @@ func TestCoddyFrontendCompatibilityPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, needle := range []string{"crypto", "randomUUID", "Object.groupBy", "Map.groupBy"} {
+	for _, needle := range []string{"crypto", "randomUUID", "Object.groupBy", "Map.groupBy", "export function transformCoddyColorMix"} {
 		if !strings.Contains(string(mainJS), needle) {
 			t.Errorf("frontend compatibility module misses %s", needle)
 		}
+	}
+	if strings.Contains(string(mainJS), "./color_mix.js") {
+		t.Fatal("Coddy's extension loader requires a self-contained main.js")
 	}
 	process, err := os.ReadFile("src/main/kotlin/dev/foxxycode/intellij/process/FoxxyCodeProcessManager.kt")
 	if err != nil {
