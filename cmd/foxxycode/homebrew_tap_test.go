@@ -436,6 +436,19 @@ func TestHomebrewCaskTakesChecksumsFromTheRelease(t *testing.T) {
 	}
 }
 
+func TestHomebrewTapWorkflowUsesTheCurrentReleaseRepository(t *testing.T) {
+	workflow := readRepoFile(t, "../../.github/workflows/homebrew.yaml")
+	for _, want := range []string{
+		`gh release view --repo "$GITHUB_REPOSITORY"`,
+		`scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist`,
+		`if: inputs.version != '' || github.event_name != 'pull_request'`,
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("homebrew.yaml does not contain %q", want)
+		}
+	}
+}
+
 func TestPublishHomebrewTapCommitsWithoutTheCallersRepoIdentity(t *testing.T) {
 	// `make brew-publish` runs from a checkout that may carry its own
 	// user.email; the commit is made in a fresh clone of the tap, which does

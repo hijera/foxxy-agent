@@ -8,8 +8,8 @@
 #   - the cask this checkout renders, for the latest published release, out of a
 #     throwaway local tap: pull requests that touch the cask, manual and weekly
 #     runs;
-#   - the cask published to the tap, installed by name: every run, and after a
-#     release with the version that release has just published.
+#   - the cask published to the tap, installed by name: release, manual and weekly
+#     runs, with the version a release has just published when it supplies one.
 # The weekly run catches a Homebrew release that stops installing the tap's
 # cask before a user does: Homebrew 7 changed how a cask may be loaded, which
 # stanzas it accepts and which taps it trusts.
@@ -62,11 +62,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(gh release view --repo foxxycode-project/foxxycode-agent --json tagName --jq .tagName)
-          scripts/build-homebrew-cask.sh --version "$version" --out dist
+          version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist
           scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb
 
       - name: Install the published cask by name
+        if: inputs.version != '' || github.event_name != 'pull_request'
         env:
           VERSION: ${{ inputs.version }}
         run: scripts/check-homebrew-cask.sh --tap foxxycode-project/foxxycode-agent ${VERSION:+--version "$VERSION"}
