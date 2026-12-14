@@ -8,7 +8,8 @@ class TerminalCommandTimingTest {
     @Test
     fun `only an explicitly bounded command delegates`() {
         assertNull(TerminalCommandTiming.waitMs(0, hook = true, deadline = 0, now = 1_000))
-        assertEquals(50_000L, TerminalCommandTiming.waitMs(50, hook = true, deadline = 1_000, now = 2_000))
+        assertNull(TerminalCommandTiming.waitMs(50, hook = true, deadline = 1_000, now = 2_000))
+        assertEquals(50_000L, TerminalCommandTiming.waitMs(50, hook = true, deadline = 60_000, now = 1_000))
         assertNull(TerminalCommandTiming.waitMs(51, hook = true, deadline = 0, now = 1_000))
     }
 

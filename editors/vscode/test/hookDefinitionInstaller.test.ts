@@ -36,6 +36,18 @@ describe("Coddy hook definitions", () => {
     expect(root.hooks.ToolExecute[0].matcher).toBe("write|edit|apply_patch");
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("/extension/out/hooks/hookProcess.js"))).toBe(true);
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("ELECTRON_RUN_AS_NODE"))).toBe(true);
+    expect(existsSync(path.join(dir, ".foxxycode-hooks.lock"))).toBe(false);
+  });
+
+  it("reclaims an old lock even when its pid is still alive", async () => {
+    const dir = home();
+    const lock = path.join(dir, ".foxxycode-hooks.lock");
+    writeFileSync(lock, String(process.pid), { mode: 0o600 });
+    const old = new Date(Date.now() - 120_000);
+    const { utimesSync } = await import("node:fs");
+    utimesSync(lock, old, old);
+    await installHooks(dir, options("one"));
+    expect(existsSync(lock)).toBe(false);
   });
 
   it("removes only this IDE instance", async () => {

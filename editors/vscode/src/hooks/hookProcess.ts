@@ -20,6 +20,7 @@ function unknownOutcome(): void {
 async function main(): Promise<void> {
   const [url, tokenFile] = process.argv.slice(2);
   if (!url || !tokenFile) return;
+  let delivered = false;
   try {
     const token = readFileSync(tokenFile, "utf8").trim();
     const payload = await readStdin();
@@ -39,6 +40,9 @@ async function main(): Promise<void> {
       }, (res) => {
         if (res.statusCode !== 200) {
           res.resume();
+          if (res.statusCode === 400 || res.statusCode === 401 || res.statusCode === 413) {
+            delivered = false;
+          }
           resolve(Buffer.alloc(0));
           return;
         }
@@ -47,13 +51,19 @@ async function main(): Promise<void> {
         res.on("end", () => resolve(Buffer.concat(chunks)));
       });
       req.on("timeout", () => req.destroy(new Error("hook request timed out")));
-      req.on("error", reject);
+      req.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code === "ECONNREFUSED" || error.code === "ENOTFOUND" || error.code === "EHOSTUNREACH") {
+          delivered = false;
+        }
+        reject(error);
+      });
+      delivered = true;
       req.end(payload);
     });
     if (answer.length) process.stdout.write(answer);
-    else unknownOutcome();
+    else if (delivered) unknownOutcome();
   } catch {
-    unknownOutcome();
+    if (delivered) unknownOutcome();
   }
 }
 

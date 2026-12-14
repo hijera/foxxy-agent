@@ -29,7 +29,7 @@
 
 **Context and notifications.** IntelliJ sends open buffers before the first message, including unsaved edits. `Question` and `TurnEnd` let hooks show questions and turn completion; `FirstPrompt` adds context to only the first turn without changing the cached system prompt.
 
-**Delegation hardening.** Delegated calls no longer run twice after an uncertain outcome or cancellation. Workspace-scoped routing keeps buffers and execution inside the active project, editor mutations check document versions and roll back failed saves, and hook credentials no longer appear in process arguments.
+**Delegation hardening.** Cancellation and hook-completion races no longer repeat delegated calls. Pre-send buffers belong to one exact submission, save vetoes are reported, non-recursive deletion and Windows junctions are safe, terminal deadlines are enforced, and both editors share one hook-lock protocol. Changed Coddy launch settings require stopping the old daemon; credentials stay out of process arguments.
 
 ## 0.3.67 — 2026-12-10
 

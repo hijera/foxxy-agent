@@ -13,6 +13,7 @@ export class CoddyHookService {
   private transition: Promise<unknown> = Promise.resolve();
   private readonly connections = new Set<import("node:net").Socket>();
   private readonly executor: CoddyToolExecutor;
+  private readonly requests = new Set<AbortController>();
 
   constructor(
     extensionPath: string,
@@ -94,6 +95,8 @@ export class CoddyHookService {
       }
     }
     if (server) {
+      for (const request of this.requests) request.abort();
+      this.requests.clear();
       for (const socket of this.connections) socket.destroy();
       this.connections.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -101,6 +104,12 @@ export class CoddyHookService {
   }
 
   private async answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const controller = new AbortController();
+    this.requests.add(controller);
+    const abort = () => controller.abort();
+    req.on("aborted", abort);
+    res.on("close", () => { if (!res.writableEnded) abort(); });
+    let executionStarted = false;
     try {
       if (req.headers["x-foxxycode-token"] !== this.token) {
         res.writeHead(401).end();
@@ -122,19 +131,26 @@ export class CoddyHookService {
         chunks.push(Buffer.from(chunk));
       }
       const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as HookPayload;
-      const answer = await this.executor.execute(payload);
+      executionStarted = true;
+      const answer = await this.executor.execute(payload, controller.signal);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(answer));
     } catch (error) {
       this.log?.(`[foxxycode] Coddy hook outcome is unknown: ${String(error)}`);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({
+      const answer = executionStarted ? {
         hookSpecificOutput: {
           hookEventName: "ToolExecute",
           handled: true,
           toolError: "IDE hook outcome is unknown; inspect the file effect before retrying",
         },
-      }));
+      } : {};
+      if (!res.writableEnded) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(answer));
+      }
+    } finally {
+      this.requests.delete(controller);
+      req.off("aborted", abort);
     }
   }
 }

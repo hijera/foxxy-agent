@@ -98,6 +98,24 @@ class HookEditTransformTest {
     }
 
     @Test
+    fun `anchored insertion with a patch final newline stays at the anchor`() {
+        val patch = "@@ two\n+inserted\n*** End Patch\n"
+        assertEquals(
+            "one\ntwo\ninserted\nthree\n\nfour\n",
+            HookEditTransform.apply("apply_patch", """{"patch":${gsonString(patch)}}""", "one\ntwo\nthree\n\nfour\n"),
+        )
+    }
+
+    @Test
+    fun `a dashed deletion with a space is not a unified header`() {
+        val patch = "@@\n--- heading\n+replacement\n*** End Patch"
+        assertEquals(
+            "one\nreplacement\nthree\n",
+            HookEditTransform.apply("apply_patch", """{"patch":${gsonString(patch)}}""", "one\n-- heading\nthree\n"),
+        )
+    }
+
+    @Test
     fun `an empty unified context line counts toward the hunk`() {
         val patch = "@@ -2,1 +2,1 @@\n"
         assertEquals(

@@ -38,6 +38,12 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
 function document(file: string, text: string, dirty = false) {
   const doc = { uri: { fsPath: file }, version: 1, getText: () => text, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
   state.documents.set(file, doc);
@@ -103,6 +109,32 @@ describe("CoddyToolExecutor", () => {
     expect(answer.hookSpecificOutput.toolError).toContain("original text was restored");
     expect(state.applied).toHaveLength(2);
     expect(state.applied[1].operations[0]).toMatchObject({ kind: "replace", text: "one\ntwo\n" });
+  });
+
+  it("preserves newer user edits when a save fails", async () => {
+    const file = path.join(root, "save-race.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const doc = document(file, "one\ntwo\n");
+    doc.save = vi.fn(async () => { doc.version++; doc.text = "one\n2\nUSER TYPED\n"; return false; });
+    const answer = await executor.execute(payload("edit", { path: file, oldString: "two", newString: "2" })) as any;
+    expect(answer.hookSpecificOutput.toolError).toContain("inspect");
+    expect(state.applied).toHaveLength(1);
+  });
+
+  it("does not start a call cancelled while queued", async () => {
+    const first = deferred<void>();
+    const file = path.join(root, "queued.txt");
+    writeFileSync(file, "one\ntwo\n");
+    const doc = document(file, "one\ntwo\n");
+    doc.save = vi.fn(async () => { await first.promise; return true; });
+    const controller = new AbortController();
+    const running = executor.execute(payload("edit", { path: file, oldString: "two", newString: "2" }));
+    const queued = executor.execute(payload("write", { path: path.join(root, "other.txt"), content: "x" }), controller.signal);
+    controller.abort();
+    first.resolve();
+    await running;
+    expect(await queued).toEqual({});
+    expect(state.applied).toHaveLength(1);
   });
 
   it("declines non-UTF-8 files for the agent's own encoding-aware tool", async () => {

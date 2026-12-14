@@ -81,6 +81,9 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 		ev.Before = string(before)
 		ev.After = string(after)
 	}
+	if err := ctx.Err(); err != nil {
+		return acp.ToolExecutionResult{Status: acp.ToolExecHandled, Err: "cancelled before IDE dispatch"}, err
+	}
 	if !ideEvents.DispatchTool(ev) {
 		return notHandled, nil
 	}

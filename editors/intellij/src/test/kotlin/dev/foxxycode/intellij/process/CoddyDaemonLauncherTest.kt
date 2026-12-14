@@ -89,6 +89,14 @@ class CoddyDaemonLauncherTest {
     }
 
     @Test
+    fun `changed restart settings refuse to attach to the old daemon`() {
+        val launcher = launcher(ready = { true }, runCommand = { error("must not launch") })
+        assertThrows(IllegalStateException::class.java) {
+            launcher.attachOrStart("127.0.0.1", 16001, rejectAttached = true) {}
+        }
+    }
+
+    @Test
     fun `restart uses the dispatcher recorded for the same home`() {
         var command = listOf<String>()
         val launcher = launcher(

@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import path from "node:path";
 
@@ -59,6 +59,7 @@ export async function installHooks(home: string, options: HookInstallOptions): P
       }],
     });
     writeFileSync(hookTokenFile(home, options.id), options.token, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(hookTokenFile(home, options.id), 0o600); } catch { /* filesystem without POSIX modes */ }
     write(file, root);
   });
 }
@@ -176,23 +177,26 @@ async function withLock(home: string, block: () => Promise<void>): Promise<void>
   mkdirSync(home, { recursive: true });
   const lock = path.join(home, LOCK_FILE);
   let fd: number | null = null;
+  const owner = `${process.pid}:${Date.now()}`;
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
       fd = openSync(lock, "wx", 0o600);
-      writeFileSync(fd, String(process.pid), "utf8");
+      writeFileSync(fd, owner, "utf8");
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        const pid = Number(readFileSync(lock, "utf8").trim());
-        if (pid > 0) {
-          try {
-            process.kill(pid, 0);
-          } catch (probe) {
-            if ((probe as NodeJS.ErrnoException).code === "ESRCH") unlinkSync(lock);
-          }
-        } else if (Date.now() - statSync(lock).mtimeMs > 60_000) {
+        if (Date.now() - statSync(lock).mtimeMs > 60_000) {
           unlinkSync(lock);
+        } else {
+          const pid = Number(readFileSync(lock, "utf8").trim().split(":")[0]);
+          if (pid > 0) {
+            try {
+              process.kill(pid, 0);
+            } catch (probe) {
+              if ((probe as NodeJS.ErrnoException).code === "ESRCH") unlinkSync(lock);
+            }
+          }
         }
       } catch {
         // Another process may have released it between the stat and unlink.
@@ -205,7 +209,9 @@ async function withLock(home: string, block: () => Promise<void>): Promise<void>
     await block();
   } finally {
     closeSync(fd);
-    try { unlinkSync(lock); } catch { /* already removed */ }
+    try {
+      if (readFileSync(lock, "utf8").trim() === owner) unlinkSync(lock);
+    } catch { /* already removed or superseded */ }
   }
 }
 

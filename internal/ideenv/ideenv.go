@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/textutil"
+	"github.com/hijera/foxxycode-agent/internal/workpath"
 )
 
 const maxSelectionBytes = 16 * 1024
@@ -43,12 +44,20 @@ type Snapshot struct {
 	Selection  *Selection
 	Buffers    []Buffer
 	Workspace  string
+	SnapshotID string
 	At         time.Time
+}
+
+type promptSnapshot struct {
+	id        string
+	workspace string
+	buffers   []Buffer
 }
 
 var (
 	mu      sync.RWMutex
 	current Snapshot
+	pending *promptSnapshot
 )
 
 // Set stores editor state without buffer contents.
@@ -65,6 +74,22 @@ func SetWithBuffers(openFiles []string, activeFile string, sel *Selection, buffe
 // SetWithBuffersForWorkspace stores a pre-send buffer snapshot bound to one IDE project.
 func SetWithBuffersForWorkspace(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
 	store(workspace, openFiles, activeFile, sel, buffers, true)
+}
+
+// SetWithBuffersForPrompt stores one submission's buffer snapshot independently
+// of ambient tab updates. A newer pre-send replaces the older pending snapshot.
+func SetWithBuffersForPrompt(id, workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
+	id = strings.TrimSpace(id)
+	store(workspace, openFiles, activeFile, sel, buffers, true)
+	cleaned := cleanBuffers(buffers)
+	mu.Lock()
+	if id == "" {
+		pending = nil
+	} else {
+		pending = &promptSnapshot{id: id, workspace: strings.TrimSpace(workspace), buffers: cleaned}
+	}
+	current.SnapshotID = id
+	mu.Unlock()
 }
 
 // SetForWorkspace updates tabs and selection while preserving a pre-send buffer
@@ -91,7 +116,7 @@ func store(workspace string, openFiles []string, activeFile string, sel *Selecti
 	}
 	if buffersPresent {
 		next.Buffers = cleanBuffers(buffers)
-	} else if current.Workspace == workspace {
+	} else if current.Workspace == workspace && current.SnapshotID == "" {
 		next.Buffers = current.Buffers
 	}
 	current = next
@@ -146,22 +171,40 @@ func Get() Snapshot {
 		sel = &s
 	}
 	bufs := append([]Buffer(nil), current.Buffers...)
-	return Snapshot{OpenFiles: cp, ActiveFile: current.ActiveFile, Selection: sel, Buffers: bufs, Workspace: current.Workspace, At: current.At}
+	return Snapshot{OpenFiles: cp, ActiveFile: current.ActiveFile, Selection: sel, Buffers: bufs, Workspace: current.Workspace, SnapshotID: current.SnapshotID, At: current.At}
 }
 
 // ConsumeBuffers clears only the exact pre-send snapshot a matching turn used.
 // A newer editor-state push is left intact for its own prompt.
 func ConsumeBuffers(workspace string, at time.Time) {
 	mu.Lock()
-	if current.Workspace == workspace && current.At.Equal(at) {
+	if current.Workspace == workspace && current.At.Equal(at) && current.SnapshotID == "" {
 		current.Buffers = nil
 	}
 	mu.Unlock()
+}
+
+// TakeBuffersForPrompt atomically claims the exact submission's buffers. A
+// background turn has no ID and cannot consume a pending composer snapshot.
+func TakeBuffersForPrompt(workspace, id string) []Buffer {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if pending == nil || pending.id != id || strings.TrimSpace(pending.workspace) == "" || !workpath.Same(pending.workspace, workspace) {
+		return nil
+	}
+	out := append([]Buffer(nil), pending.buffers...)
+	pending = nil
+	return out
 }
 
 // Reset clears the stored snapshot. Intended for tests.
 func Reset() {
 	mu.Lock()
 	current = Snapshot{}
+	pending = nil
 	mu.Unlock()
 }

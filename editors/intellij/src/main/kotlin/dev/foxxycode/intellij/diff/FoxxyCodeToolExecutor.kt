@@ -181,6 +181,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             nonce = nonce,
             hook = true,
             cwd = payload.get("cwd")?.asString.orEmpty(),
+            deadline = System.currentTimeMillis() + 55_000,
         )
         val done = CountDownLatch(1)
         var answer = JsonObject()
@@ -227,10 +228,10 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 respond(ev, notHandled())
                 return@invokeLater
             }
-            // Past the agent's answer window it has already run the call itself;
-            // executing now would only race that local run (a command twice).
+            // Past the agent's answer window its outcome is already unknown;
+            // executing now could repeat work the model is told to inspect first.
             if (!ev.hook && ev.deadline > 0 && System.currentTimeMillis() >= ev.deadline) {
-                log.debug("tool_execute expired for ${ev.toolCallId}; the agent already fell back")
+                log.debug("tool_execute expired for ${ev.toolCallId}; the agent already recorded an unknown outcome")
                 respond(ev, notHandled())
                 return@invokeLater
             }
@@ -394,7 +395,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         val workDir = TerminalWorkingDirectory.resolve(args, ev.cwd, project.basePath)
         ApplicationManager.getApplication().executeOnPooledThread {
             val r = try {
-                FoxxyCodeTerminalCommandRunner.run(project, command, workDir, waitMs)
+                FoxxyCodeTerminalCommandRunner.run(project, command, workDir, waitMs, ev.deadline)
             } catch (t: Throwable) {
                 log.warn("run_command terminal failed", t)
                 FoxxyCodeTerminalCommandRunner.Result(handled = false)
@@ -455,6 +456,10 @@ class FoxxyCodeToolExecutor(private val project: Project) {
      */
     private fun vfsOp(ev: FoxxyCodeEditEvent) {
         val args = parseArgs(ev) ?: return respond(ev, notHandled())
+        if (ev.tool == "mv" && shouldDeclineMoveToNative(ev, args)) {
+            respond(ev, notHandled())
+            return
+        }
         try {
             var outcome: String? = null
             var failure: String? = null
@@ -470,6 +475,18 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             log.warn("vfs op failed", t)
             respond(ev, failed(t.message ?: "filesystem operation failed"))
         }
+    }
+
+    private fun shouldDeclineMoveToNative(ev: FoxxyCodeEditEvent, args: com.google.gson.JsonObject): Boolean {
+        val srcText = args.get("src")?.takeIf { it.isJsonPrimitive }?.asString ?: return false
+        val dstText = args.get("dst")?.takeIf { it.isJsonPrimitive }?.asString ?: return false
+        val src = resolveInProject(srcText, ev.cwd)
+        val dst = resolveInProject(dstText, ev.cwd)
+        if (src == dst) return false
+        val lfs = LocalFileSystem.getInstance()
+        if (lfs.refreshAndFindFileByNioFile(dst) != null) return true
+        if (src.parent != dst.parent && lfs.refreshAndFindFileByNioFile(dst.parent.resolve(src.fileName.toString())) != null) return true
+        return false
     }
 
     private fun vfsOpLocked(ev: FoxxyCodeEditEvent, args: com.google.gson.JsonObject): String {
@@ -498,10 +515,11 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 val target = resolve(required("path"))
                 val existing = lfs.refreshAndFindFileByNioFile(target)
                 if (existing != null) {
-                    java.nio.file.Files.setLastModifiedTime(
+                    val now = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis())
+                    java.nio.file.Files.getFileAttributeView(
                         target,
-                        java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()),
-                    )
+                        java.nio.file.attribute.BasicFileAttributeView::class.java,
+                    ).setTimes(now, now, null)
                     return "updated timestamps for $target"
                 }
                 if (bool("create_parents", true)) {
@@ -518,7 +536,12 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 val vf = lfs.refreshAndFindFileByNioFile(target)
                     ?: throw IllegalStateException("rm: $target not found")
                 val tree = vf.isDirectory && bool("recursive")
-                if (tree) deleteRecursively(vf) else vf.delete(this)
+                if (tree) {
+                    deleteRecursively(vf)
+                } else {
+                    java.nio.file.Files.delete(target)
+                    vf.parent?.let { VfsUtil.markDirtyAndRefresh(false, false, false, it) }
+                }
                 if (tree) "removed tree $target" else "removed $target"
             }
             "mv" -> {
@@ -568,10 +591,25 @@ class FoxxyCodeToolExecutor(private val project: Project) {
 
     /** VfsUtil.deleteRecursively is not on the 2022.2 floor; plain VirtualFile recursion is. */
     private fun deleteRecursively(vf: com.intellij.openapi.vfs.VirtualFile) {
-        if (vf.isDirectory && !java.nio.file.Files.isSymbolicLink(Path.of(vf.path))) {
+        if (vf.isDirectory && !isLinkOrReparsePoint(vf)) {
             for (child in vf.children) deleteRecursively(child)
         }
         vf.delete(this)
+    }
+
+    private fun isLinkOrReparsePoint(vf: com.intellij.openapi.vfs.VirtualFile): Boolean {
+        val path = Path.of(vf.path)
+        if (java.nio.file.Files.isSymbolicLink(path)) return true
+        if (!com.intellij.openapi.util.SystemInfo.isWindows) return false
+        return try {
+            java.nio.file.Files.readAttributes(
+                path,
+                java.nio.file.attribute.BasicFileAttributes::class.java,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            ).isOther
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun apply(ev: FoxxyCodeEditEvent, doc: Document) {
@@ -580,6 +618,9 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
                 doc.setText(ToolExecPlan.normalizeEol(ToolExecPlan.stripBom(ev.after)))
                 FileDocumentManager.getInstance().saveDocument(doc)
+                if (FileDocumentManager.getInstance().isDocumentUnsaved(doc)) {
+                    throw IllegalStateException("document save was vetoed or failed")
+                }
             })
             respond(ev, handled("applied through the IDE document"))
         } catch (e: Throwable) {
@@ -587,8 +628,9 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             val restored = try {
                 WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
                     doc.setText(original)
+                    FileDocumentManager.getInstance().saveDocument(doc)
                 })
-                true
+                !FileDocumentManager.getInstance().isDocumentUnsaved(doc)
             } catch (rollback: Throwable) {
                 log.warn("could not restore the document after a failed save", rollback)
                 false
@@ -597,8 +639,8 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             respond(
                 ev,
                 failed(
-                    if (restored) "$detail; the original document was restored"
-                    else "$detail; the document may still contain the edit, inspect it before retrying",
+                    if (restored) "$detail; the original document was restored and saved"
+                    else "$detail; the document may still contain the edit or an unsaved rollback, inspect it before retrying",
                 ),
             )
         }
@@ -623,11 +665,11 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     private fun respond(ev: FoxxyCodeEditEvent, outcome: Outcome) {
         if (ev.nonce.isBlank()) return
         if (ev.hook) {
-            val responder = synchronized(hookStateLock) {
+            synchronized(hookStateLock) {
                 expiredHookCalls.remove(ev.nonce)
-                hookResponders.remove(ev.nonce)
+                val responder = hookResponders.remove(ev.nonce)
+                responder?.invoke(outcome)
             }
-            responder?.invoke(outcome)
             return
         }
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return

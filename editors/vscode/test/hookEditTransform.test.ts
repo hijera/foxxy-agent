@@ -27,6 +27,16 @@ describe("applyHookEdit", () => {
     expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\nthree\n")).toBe("one\ntwo\ninserted\nthree\n");
   });
 
+  it("honours an anchored V4A insertion with a patch final newline", () => {
+    const diff = "@@ two\n+inserted\n*** End Patch\n";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\nthree\n\nfour\n")).toBe("one\ntwo\ninserted\nthree\n\nfour\n");
+  });
+
+  it("does not mistake a dashed deletion with a space for a header", () => {
+    const diff = "@@\n--- heading\n+replacement\n*** End Patch";
+    expect(applyHookEdit("apply_patch", { patch: diff }, "one\n-- heading\nthree\n")).toBe("one\nreplacement\nthree\n");
+  });
+
   it("counts an empty unified context line", () => {
     const diff = "@@ -2,1 +2,1 @@\n";
     expect(applyHookEdit("apply_patch", { patch: diff }, "one\n\nthree\n")).toBe("one\n\nthree\n");

@@ -12,15 +12,14 @@ data class FoxxyCodeEditEvent(
     val path: String,        // absolute path
     val before: String,
     val after: String,
-    // Set on tool_execute only: the raw tool call the client is asked to execute,
+    // Set on tool_execute only: the effective tool call after PreToolUse rewrites,
     // and the token its POST /foxxycode/ide/tool-result answer must echo.
     val tool: String = "",
     val args: String = "",
     val nonce: String = "",
-    // Epoch ms when the agent stops waiting and runs the call itself (0 = no
-    // deadline, as in a Coddy hook payload whose window the hook enforces). A
-    // client that starts work after it races the agent's local fallback, so an
-    // expired call must not run at all.
+    // Epoch ms when the agent stops waiting and records an unknown outcome (0 =
+    // no deadline). A client that starts work after it risks repeating an already
+    // dispatched call, so an expired call must not run at all.
     val deadline: Long = 0,
     // The session workspace the call runs in: a Coddy ToolExecute payload carries
     // it, and so does a native `tool_execute` event (the backend puts the

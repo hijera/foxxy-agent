@@ -23,6 +23,15 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.charset.StandardCharsets
 
+internal const val MAX_EDITOR_STATE_BODY_BYTES = 120 * 1024
+
+internal fun trimEditorStateToBudget(payload: JsonObject) {
+    val buffers = payload.getAsJsonArray("buffers") ?: return
+    while (buffers.size() > 0 && payload.toString().toByteArray(StandardCharsets.UTF_8).size > MAX_EDITOR_STATE_BODY_BYTES) {
+        buffers.remove(buffers.size() - 1)
+    }
+}
+
 /**
  * Reports the set of open editor tabs and the focused file to the foxxycode backend
  * (POST /foxxycode/ide/editor-state) whenever the editor selection changes. The backend
@@ -91,7 +100,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
      * The push carries paths and buffer contents, so it honours the same
      * [FoxxyCodeSettings.State.trackOpenFiles] switch the periodic report does.
      */
-    fun pushWithBuffers() {
+    fun pushWithBuffers(snapshotId: String = "") {
         if (project.isDisposed) return
         if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
@@ -104,13 +113,16 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
                 val ordered = LinkedHashSet<String>()
                 if (active.isNotBlank()) ordered.add(active)
                 ordered.addAll(open)
-                payload = JsonObject().apply {
+                val json = JsonObject().apply {
                     add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
                     addProperty("activeFile", active)
                     addProperty("workspace", project.basePath.orEmpty())
+                    if (snapshotId.isNotBlank()) addProperty("snapshotId", snapshotId)
                     currentSelection(fem)?.let { add("selection", it) }
                     add("buffers", openBuffers(fem))
-                }.toString()
+                }
+                trimEditorStateToBudget(json)
+                payload = json.toString()
             }
         }
         if (ApplicationManager.getApplication().isDispatchThread) capture()

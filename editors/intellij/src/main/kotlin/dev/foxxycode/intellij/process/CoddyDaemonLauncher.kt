@@ -141,9 +141,12 @@ internal class CoddyDaemonLauncher(
     private val now: () -> Long = System::currentTimeMillis,
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
-    fun attachOrStart(host: String, fixedPort: Int, checkCancelled: () -> Unit): String {
+    fun attachOrStart(host: String, fixedPort: Int, rejectAttached: Boolean = false, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
         if (ready(url)) {
+            if (rejectAttached) {
+                throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
+            }
             syncExtension(url)
             return url
         }

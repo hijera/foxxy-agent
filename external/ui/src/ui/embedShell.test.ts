@@ -86,6 +86,16 @@ test("hostBeforeSend waits for the host hook to finish", async () => {
   delete (window as unknown as { foxxycodeBeforeSend?: unknown }).foxxycodeBeforeSend;
 });
 
+test("hostBeforeSend forwards the submission snapshot id", async () => {
+  let received = "";
+  (window as unknown as { foxxycodeBeforeSend?: (id?: string) => unknown }).foxxycodeBeforeSend = (id?: string) => {
+    received = id ?? "";
+  };
+  await hostBeforeSend("request-123");
+  expect(received).toBe("request-123");
+  delete (window as unknown as { foxxycodeBeforeSend?: unknown }).foxxycodeBeforeSend;
+});
+
 test("a throwing host hook never blocks the send", async () => {
   (window as unknown as { foxxycodeBeforeSend?: () => unknown }).foxxycodeBeforeSend = () => {
     throw new Error("host gone");

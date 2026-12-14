@@ -23,6 +23,7 @@ class HookDefinitionInstallerTest {
         assertEquals("write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", terminalHook.get("matcher").asString)
         assertFalse(terminalHook.getAsJsonArray("hooks")[0].asJsonObject.has("async"))
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("FirstPrompt").size())
+        assertFalse(File(home, ".foxxycode-hooks.lock").exists())
     }
 
     @Test

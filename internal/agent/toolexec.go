@@ -61,6 +61,9 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	if previewErr != nil {
 		return false, "", nil
 	}
+	if err := ctx.Err(); err != nil {
+		return true, "", err
+	}
 
 	dctx, cancel := context.WithTimeout(ctx, toolDelegateTimeout)
 	defer cancel()
@@ -72,14 +75,14 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 		Cwd:        cwd,
 	})
 	if derr != nil {
-		if ctx.Err() != nil {
-			return true, "", ctx.Err()
-		}
 		if res.Status == acp.ToolExecHandled {
 			if strings.TrimSpace(res.Err) != "" {
 				return true, "", errors.New(res.Err)
 			}
 			return true, "", derr
+		}
+		if ctx.Err() != nil {
+			return true, "", ctx.Err()
 		}
 		return false, "", nil
 	}

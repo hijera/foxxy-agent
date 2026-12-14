@@ -20,13 +20,15 @@ export class CoddyToolExecutor {
     private readonly enabled: () => boolean,
   ) {}
 
-  async execute(payload: HookPayload): Promise<Record<string, unknown>> {
-    const run = this.queue.then(() => this.executeOne(payload), () => this.executeOne(payload));
+  async execute(payload: HookPayload, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if (signal?.aborted) return {};
+    const run = this.queue.then(() => this.executeOne(payload, signal), () => this.executeOne(payload, signal));
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private async executeOne(payload: HookPayload): Promise<Record<string, unknown>> {
+  private async executeOne(payload: HookPayload, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if (signal?.aborted) return {};
     if (payload.hook_event_name !== "ToolExecute" || payload.subagent !== undefined || !this.enabled()) return {};
     const tool = payload.tool_name ?? "";
     if (!["write", "edit", "apply_patch"].includes(tool)) return {};
@@ -61,6 +63,7 @@ export class CoddyToolExecutor {
       return failed((error as Error).message);
     }
 
+    if (signal?.aborted) return {};
     const edit = new vscode.WorkspaceEdit();
     if (!exists) {
       await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(file)));
@@ -74,11 +77,14 @@ export class CoddyToolExecutor {
     }
     let applied: boolean;
     try {
+      if (signal?.aborted) return {};
       applied = await vscode.workspace.applyEdit(edit);
     } catch (error) {
       return failed(`IDE edit outcome is unknown (${(error as Error).message}); inspect the document before retrying`);
     }
     if (!applied) return failed("the editor rejected the workspace edit; inspect the document before retrying");
+    const editedVersion = document?.version ?? 0;
+    const editedText = document?.getText() ?? "";
 
     if (exists) {
       try {
@@ -86,7 +92,7 @@ export class CoddyToolExecutor {
       } catch {
         // Roll back below.
       }
-      const restored = await this.restore(document!, before);
+      const restored = await this.restore(document!, before, editedVersion, editedText);
       return failed(restored
         ? "could not save the editor document; the original text was restored"
         : "could not save the editor document; inspect the mutated buffer before retrying");
@@ -101,7 +107,8 @@ export class CoddyToolExecutor {
     return failed("the new document was created but its save outcome is unknown; inspect it before retrying");
   }
 
-  private async restore(document: vscode.TextDocument, before: string): Promise<boolean> {
+  private async restore(document: vscode.TextDocument, before: string, editedVersion: number, editedText: string): Promise<boolean> {
+    if (document.version !== editedVersion || document.getText() !== editedText) return false;
     try {
       const rollback = new vscode.WorkspaceEdit();
       rollback.replace(vscode.Uri.file(document.uri.fsPath), fullRange(document), before);

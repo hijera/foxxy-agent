@@ -2032,3 +2032,37 @@ describe("a send the server never took keeps the prompt and its images", () => {
     ).toBeInTheDocument();
   });
 });
+
+
+describe("paste-chip recovery", () => {
+  test("Stop during the pre-send wait preserves the copied literal for retry", async () => {
+    const gate = deferred<void>();
+    const beforeSend = vi.fn(() => gate.promise);
+    (window as unknown as { foxxycodeBeforeSend?: typeof beforeSend }).foxxycodeBeforeSend = beforeSend;
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    backend.override = (r) =>
+      r.path === "/foxxycode/ide/paste-classify"
+        ? json({ kind: "file", pathRel: "a.go", startLine: 1, endLine: 1 })
+        : undefined;
+    await mount();
+    fireEvent.paste(composer(), {
+      clipboardData: { getData: () => "copied literal body" },
+    });
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(beforeSend).toHaveBeenCalled());
+    fireEvent.click(stop());
+    gate.resolve();
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    const request = backend.requests.find((r) => r.path === "/v1/responses")!;
+    const body = JSON.parse(String(request.init.body));
+    expect(body.attachments[0].source.literal).toBe("copied literal body");
+    expect(body.metadata.ideSnapshotId).toBeTruthy();
+    delete (window as unknown as { foxxycodeBeforeSend?: unknown }).foxxycodeBeforeSend;
+    window.sessionStorage.removeItem("foxxycode.embed");
+  });
+});

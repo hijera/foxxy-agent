@@ -6,7 +6,6 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -208,11 +207,36 @@ object HookDefinitionInstaller {
         val key = home.absoluteFile.normalize().path
         val mutex = jvmLocks.computeIfAbsent(key) { Any() }
         synchronized(mutex) {
-            RandomAccessFile(File(home, ".foxxycode-hooks.lock"), "rw").use { lockFile ->
-                lockFile.channel.use { channel ->
-                    channel.lock().use {
-                        block(File(home, FoxxyCodeHookService.HOOKS_FILE))
+            val lock = File(home, ".foxxycode-hooks.lock")
+            var acquired = false
+            var attempts = 0
+            val owner = "${ProcessHandle.current().pid()}:${System.currentTimeMillis()}"
+            while (!acquired && attempts < 100) {
+                attempts++
+                try {
+                    Files.createFile(lock.toPath())
+                    lock.writeText(owner)
+                    acquired = true
+                } catch (_: java.nio.file.FileAlreadyExistsException) {
+                    val stale = try {
+                        val pid = lock.readText().trim().substringBefore(':').toLongOrNull()
+                        val alive = pid?.let { ProcessHandle.of(it).map { handle -> handle.isAlive }.orElse(false) } == true
+                        val old = System.currentTimeMillis() - lock.lastModified() > 60_000
+                        (pid != null && !alive) || old
+                    } catch (_: Exception) {
+                        false
                     }
+                    if (stale) lock.delete()
+                    Thread.sleep(50)
+                }
+            }
+            if (!acquired) throw IllegalStateException("could not lock ${lock.absolutePath}")
+            try {
+                block(File(home, FoxxyCodeHookService.HOOKS_FILE))
+            } finally {
+                try {
+                    if (lock.readText().trim() == owner) lock.delete()
+                } catch (_: Exception) {
                 }
             }
         }

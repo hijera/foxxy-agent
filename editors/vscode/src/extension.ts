@@ -67,6 +67,7 @@ let activationOutput: vscode.OutputChannel | null = null;
 let currentUrl: string | null = null;
 let backendGeneration = 0;
 let activeBackendKind: BackendKind | null = null;
+let activeCoddyHome: string | null = null;
 /** Signature of the last-applied proxy env, so we only restart when it actually changes. */
 let lastProxyEnvSig = "";
 /** globalState key caching the last backend UI locale (for pre-boot strings). */
@@ -174,6 +175,7 @@ export function activate(context: vscode.ExtensionContext): void {
 export async function deactivate(): Promise<void> {
   backendGeneration++;
   activeBackendKind = null;
+  activeCoddyHome = null;
   diffService?.dispose();
   editorStateService?.dispose();
   terminalStateService?.dispose();
@@ -321,8 +323,8 @@ async function configureBackend(kind: BackendKind, notifySharedServices = false)
   try {
     if (kind === BackendKind.CODDY) {
       if (notifySharedServices) void warn(t("process.warning.coddySubsystems"));
-      const settings = readSettings();
-      await coddyHookService.start(resolveCoddyHome(settings.home, currentWorkspaceRoot()));
+      const home = activeCoddyHome ?? resolveCoddyHome(readSettings().home, currentWorkspaceRoot());
+      await coddyHookService.start(home);
     } else {
       await coddyHookService.stop();
     }
@@ -339,7 +341,7 @@ function startNativeServices(baseUrl: string, kind: BackendKind): void {
   }
   const log = (line: string): void => activationOutput?.appendLine(line);
   diffService ??= new IdeDiffService(currentWorkspaceRoot(), log);
-  editorStateService ??= new EditorStateService(log);
+  editorStateService ??= new EditorStateService(currentWorkspaceRoot(), log);
   terminalStateService ??= new TerminalStateService(log);
   inlineCompletionService ??= new InlineCompletionService(log);
   diffService.startIfNeeded(baseUrl);
@@ -384,6 +386,7 @@ async function startController(controller: FoxxyCodePanelController): Promise<vo
   try {
     const { baseUrl, kind } = await startServer("start");
     if (generation !== backendGeneration) return;
+    activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
     await configureBackend(kind, true);
     activeBackendKind = kind;
     if (generation !== backendGeneration) return;
@@ -413,6 +416,7 @@ async function restartActive(): Promise<void> {
   try {
     const { baseUrl, kind } = await startServer("restart");
     if (generation !== backendGeneration) return;
+    activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
     await configureBackend(kind, true);
     activeBackendKind = kind;
     if (generation !== backendGeneration) return;
@@ -526,7 +530,9 @@ class FoxxyCodeViewProvider implements vscode.WebviewViewProvider {
     try {
       const { baseUrl, kind } = await startServer("start");
       if (generation !== backendGeneration) return;
-      await configureBackend(kind);
+      activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
+      await configureBackend(kind, true);
+      activeBackendKind = kind;
       if (generation !== backendGeneration) return;
       await fetchBackendLocale(baseUrl, kind);
       if (generation !== backendGeneration) return;

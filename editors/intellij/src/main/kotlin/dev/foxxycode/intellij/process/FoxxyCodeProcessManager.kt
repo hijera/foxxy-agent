@@ -296,7 +296,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
                     launchGate.run(ticket) { indicator.checkCanceled() }
                 }
             } else {
-                launcher.attachOrStart(host, settings.fixedPort) {
+                launcher.attachOrStart(
+                    host,
+                    settings.fixedPort,
+                    rejectAttached = restart && coddyLaunchSignature != null && coddyLaunchSignature != launchSignature,
+                ) {
                     launchGate.run(ticket) { indicator.checkCanceled() }
                 }
             }

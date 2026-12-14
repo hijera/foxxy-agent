@@ -110,12 +110,12 @@ export function isEditorEmbed(): boolean {
  * awaits it so the turn's IDE context sees that snapshot; the wait is bounded
  * so a slow or dead host never blocks the composer.
  */
-export async function hostBeforeSend(): Promise<void> {
-  const fn = (window as unknown as { foxxycodeBeforeSend?: () => unknown }).foxxycodeBeforeSend;
+export async function hostBeforeSend(snapshotId?: string): Promise<void> {
+  const fn = (window as unknown as { foxxycodeBeforeSend?: (snapshotId?: string) => unknown }).foxxycodeBeforeSend;
   if (typeof fn !== "function") return;
   try {
     await Promise.race([
-      Promise.resolve(fn()),
+      Promise.resolve(fn(snapshotId)),
       new Promise((resolve) => setTimeout(resolve, 2500)),
     ]);
   } catch {

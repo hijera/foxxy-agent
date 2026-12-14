@@ -633,7 +633,7 @@ export function App() {
   });
   // Paste-to-chip literals: `path:start-end` → the exact text the user pasted,
   // attached verbatim at send time. Lost on reload — the backend then re-reads
-  // the line range from the file instead. Capped; cleared after each send.
+  // the line range from the file instead. Capped; cleared after an accepted send.
   const pasteLiteralsRef = useRef<Map<string, string>>(new Map());
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
@@ -7072,7 +7072,6 @@ export function App() {
         for (const a of atts) {
           recordWorkspaceAtRecent(wk, { path_rel: a.path, kind: "file" });
         }
-        pasteLiteralsRef.current.clear();
       }
       // A typed "/model <id>" is a session-scoped pick made on this surface -
       // the same memory the Model menu writes (turn-scoped forms return null).
@@ -7168,7 +7167,9 @@ export function App() {
       if (!ownsPost() || abortCtl.signal.aborted) return;
       // In an editor embed the host pushes a fresh IDE context snapshot (open
       // buffers included) before the message goes out, so the turn reads it.
-      await hostBeforeSend();
+      // The idempotency key also binds that snapshot to this exact submission.
+      if (isEditorEmbed()) meta.ideSnapshotId = requestId;
+      await hostBeforeSend(requestId);
       if (!ownsPost() || abortCtl.signal.aborted) {
         if (ownsPost() && abortCtl.signal.aborted) {
           giveBack();
@@ -7187,7 +7188,10 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
-      if (res.ok) opts?.onAccepted?.();
+      if (res.ok) {
+        pasteLiteralsRef.current.clear();
+        opts?.onAccepted?.();
+      }
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");

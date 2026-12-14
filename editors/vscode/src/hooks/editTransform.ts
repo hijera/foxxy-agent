@@ -210,10 +210,14 @@ function parseV4A(diff: string): Chunk[] {
   };
   for (const line of diff.split("\n")) {
     const trimmed = line.trim();
-    if (trimmed === "*** Begin Patch" || trimmed === "*** End Patch") continue;
+    if (trimmed === "*** Begin Patch") continue;
+    if (trimmed === "*** End Patch") {
+      flush();
+      break;
+    }
     if (trimmed.startsWith("*** Add File:") || trimmed.startsWith("*** Delete File:") ||
       trimmed.startsWith("*** Update File:") || trimmed.startsWith("*** Move to:") ||
-      trimmed.startsWith("*** Environment ID:") || trimmed.startsWith("--- ") || trimmed.startsWith("+++ ")) continue;
+      trimmed.startsWith("*** Environment ID:") || (!current && (trimmed.startsWith("--- ") || trimmed.startsWith("+++ ")))) continue;
     if (trimmed === "@@" || trimmed.startsWith("@@ ")) {
       flush();
       current = { context: trimmed === "@@" ? "" : trimmed.slice(2).trim(), oldLines: [], newLines: [], eof: false };

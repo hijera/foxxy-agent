@@ -103,6 +103,15 @@ class TerminalCommandRunnerTest {
     }
 
     @Test
+    fun `an expired call is not submitted to the terminal`() {
+        val widget = FakeWidget()
+        val result = FoxxyCodeTerminalCommandRunner.runWidget(widget, "echo must-not-run", 50_000, deadlineMs = 1)
+        assertTrue(result.handled)
+        assertTrue(result.error.contains("not submitted"))
+        assertTrue(widget.commands.isEmpty())
+    }
+
+    @Test
     fun `a changed terminal API declines before local execution takes over`() {
         val result = FoxxyCodeTerminalCommandRunner.runWidget(BrokenWidget(), "echo hi", 1_000)
         assertFalse(result.handled)

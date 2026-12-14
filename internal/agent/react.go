@@ -358,31 +358,44 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		messageContent = messageContent + "\n\n" + note
 	}
 	cwd := a.state.GetCWD()
+	promptSnapshotID := ""
+	if state, ok := a.state.(interface{ GetIDESnapshotID() string }); ok {
+		promptSnapshotID = state.GetIDESnapshotID()
+	}
+	promptBuffers := ideenv.TakeBuffersForPrompt(cwd, promptSnapshotID)
 	editor := ideenv.Get()
 	if editor.Workspace != "" && !session.SameWorkspacePath(editor.Workspace, cwd) {
 		editor = ideenv.Snapshot{}
-	} else {
-		// Unscoped legacy snapshots may carry tabs, but their private buffer text
-		// cannot be attributed to this turn safely. Scoped snapshots are consumed
-		// once and restricted to files inside the session workspace.
+	}
+	if len(promptBuffers) > 0 {
 		if editor.Workspace == "" {
-			editor.Buffers = nil
-		} else {
-			buffers := editor.Buffers[:0]
-			for _, buf := range editor.Buffers {
-				if session.CWDInScope(buf.Path, cwd) {
-					buffers = append(buffers, buf)
-				}
-			}
-			editor.Buffers = buffers
+			editor.Workspace = cwd
 		}
+		editor.Buffers = promptBuffers
+	} else if promptSnapshotID != "" || editor.SnapshotID != "" {
+		// A prompt-bound snapshot belongs only to its exact submission. Legacy
+		// snapshots are used only when both sides predate that contract.
+		editor.Buffers = nil
+	}
+	// Unscoped legacy snapshots may carry tabs, but private buffer text requires
+	// a scoped snapshot. Every accepted buffer is restricted to the session cwd.
+	if editor.Workspace == "" {
+		editor.Buffers = nil
+	} else {
+		buffers := editor.Buffers[:0]
+		for _, buf := range editor.Buffers {
+			if session.CWDInScope(buf.Path, cwd) {
+				buffers = append(buffers, buf)
+			}
+		}
+		editor.Buffers = buffers
 	}
 	for _, note := range idehost.ContextNotesForSnapshot(cwd, userText, editor) {
 		if note != "" {
 			messageContent += "\n\n" + note
 		}
 	}
-	if len(editor.Buffers) > 0 {
+	if promptSnapshotID == "" && editor.SnapshotID == "" && len(editor.Buffers) > 0 {
 		ideenv.ConsumeBuffers(editor.Workspace, editor.At)
 	}
 	// A turn finished background tasks started opens with the wake. The pool
@@ -2811,6 +2824,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		} else {
 			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
 		}
+	} else if ctx.Err() != nil {
+		result := "cancelled before the tool ran"
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
 	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
 		toolName := tc.Name[idx+2:]

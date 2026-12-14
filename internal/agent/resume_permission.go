@@ -46,7 +46,7 @@ func (e *answeredToolCallError) Error() string {
 
 // ResumeAfterPermission executes a tool call that was approved via POST /permission after the HTTP
 // stream ended or the server restarted, then continues the ReAct loop from persisted messages.
-func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, perm *acp.PermissionResult) (string, error) {
+func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, perm *acp.PermissionResult) (turnStop string, turnErr error) {
 	toolCallID = strings.TrimSpace(toolCallID)
 	if toolCallID == "" {
 		return "", fmt.Errorf("toolCallId is required")
@@ -86,6 +86,13 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 		}
 	}
 	mode := a.state.EffectiveMode()
+	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
+	a.turnEndAssistantText = ""
+	defer func() {
+		if hasTurnEnd {
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
+		}
+	}()
 	toolEnv := a.buildToolEnv(mode, sd)
 	if !permission.Approved(perm) {
 		// A refusal needs nothing from the bundle: the gate is cleared and
@@ -398,6 +405,9 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 	a.wireWorkspaceTool(env)
 	a.applySubagentEnv(env, mode)
 	a.wireFileEditHook(env)
+	env.SendDesignPlanUpdate = func(doc plans.Document) {
+		tools.SendDesignPlanUpdate(env, doc)
+	}
 	if a.subagent == nil && a.settings() != nil {
 		env.SwitchModel = a.switchModel
 	}
@@ -454,14 +464,7 @@ func backgroundConfig(cfg *config.Config) bgtask.Config {
 }
 
 // continueReAct runs the ReAct loop using messages already on the session (no new user turn).
-func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.Env) (turnStop string, turnErr error) {
-	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
-	a.turnEndAssistantText = ""
-	defer func() {
-		if hasTurnEnd {
-			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
-		}
-	}()
+func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.Env) (string, error) {
 	userText := lastUserText(a.state.GetMessages())
 	contextFiles := extractContextFiles(nil)
 	activeSkills := FilterSkillsForContext(a.state.GetSkills(), contextFiles)

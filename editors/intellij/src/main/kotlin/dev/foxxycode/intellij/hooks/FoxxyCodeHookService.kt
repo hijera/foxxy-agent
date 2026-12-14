@@ -45,6 +45,7 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
             Thread(runnable, "foxxycode-coddy-hook").apply { isDaemon = true }
         }
         http.createContext("/") { exchange ->
+            var eventName = ""
             val response = try {
                 if (exchange.requestHeaders.getFirst("X-FoxxyCode-Token") != token) {
                     exchange.sendResponseHeaders(401, -1)
@@ -58,17 +59,22 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
                     }.toString()
                 } else {
                     val payload = exchange.requestBody.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                    eventName = JsonParser.parseString(payload).asJsonObject.get("hook_event_name")?.asString.orEmpty()
                     dispatch(JsonParser.parseString(payload).asJsonObject).toString()
                 }
             } catch (e: Exception) {
                 log.warn("Coddy hook outcome is unknown", e)
-                JsonObject().apply {
-                    add("hookSpecificOutput", JsonObject().apply {
-                        addProperty("hookEventName", "ToolExecute")
-                        addProperty("handled", true)
-                        addProperty("toolError", "IDE hook outcome is unknown; inspect the file effect before retrying")
-                    })
-                }.toString()
+                if (eventName != "ToolExecute") {
+                    ""
+                } else {
+                    JsonObject().apply {
+                        add("hookSpecificOutput", JsonObject().apply {
+                            addProperty("hookEventName", "ToolExecute")
+                            addProperty("handled", true)
+                            addProperty("toolError", "IDE hook outcome is unknown; inspect the file effect before retrying")
+                        })
+                    }.toString()
+                }
             }
             if (response.isNotEmpty()) {
                 val bytes = response.toByteArray(StandardCharsets.UTF_8)

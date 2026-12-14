@@ -16,9 +16,11 @@ public final class FoxxyCodeHookProcess {
     public static void main(String[] args) {
         if (args.length < 2) return;
         HttpURLConnection connection = null;
+        boolean delivered = false;
+        byte[] payload = new byte[0];
         try {
             String token = Files.readString(Path.of(args[1]), StandardCharsets.UTF_8).trim();
-            byte[] payload = readAll(System.in);
+            payload = readAll(System.in);
             connection = (HttpURLConnection) URI.create(args[0]).toURL().openConnection();
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(3000);
@@ -28,23 +30,26 @@ public final class FoxxyCodeHookProcess {
             connection.setRequestProperty("X-FoxxyCode-Token", token);
             connection.setFixedLengthStreamingMode(payload.length);
             try (OutputStream out = connection.getOutputStream()) {
+                delivered = true;
                 out.write(payload);
             }
             if (connection.getResponseCode() != 200) {
-                unknownOutcome();
+                unknownOutcome(payload);
                 return;
             }
             try (InputStream in = connection.getInputStream()) {
                 in.transferTo(System.out);
             }
         } catch (Exception ignored) {
-            unknownOutcome();
+            unknownOutcome(delivered ? payload : new byte[0]);
         } finally {
             if (connection != null) connection.disconnect();
         }
     }
 
-    private static void unknownOutcome() {
+    private static void unknownOutcome(byte[] payload) {
+        String text = new String(payload, StandardCharsets.UTF_8);
+        if (!text.matches("(?s).*\\\"hook_event_name\\\"\\s*:\\s*\\\"ToolExecute\\\".*")) return;
         System.out.print("{\"hookSpecificOutput\":{\"hookEventName\":\"ToolExecute\",\"handled\":true," +
             "\"toolError\":\"IDE hook outcome is unknown; inspect the file effect before retrying\"}}");
     }

@@ -34,7 +34,7 @@ const en = {
   // Process lifecycle
   "process.status.starting": "Starting FoxxyCode…",
   "process.status.restarting": "Restarting FoxxyCode…",
-  "process.warning.coddySubsystems": "Coddy serve also runs every gateway, scheduler and relay enabled in config.yaml. Restarting or closing this panel stops those shared services too.",
+  "process.warning.coddySubsystems": "Coddy serve also runs every gateway, scheduler and relay enabled in config.yaml. Restarting the backend or shutting down the extension stops those shared services too.",
   "binary.error.coddyVersion": "Coddy {0} is unsupported. Choose Coddy 1.4.60 or newer.",
   "process.indicator.launching": "FoxxyCode: launching {0}:{1}…",
   "process.error.binaryNotFound": "Bundled foxxycode binary not found. Reinstall the FoxxyCode extension or set a custom binary path in Settings.",
@@ -109,7 +109,7 @@ const ru: Record<MessageKey, string> = {
 
   "process.status.starting": "Запуск FoxxyCode…",
   "process.status.restarting": "Перезапуск FoxxyCode…",
-  "process.warning.coddySubsystems": "Coddy serve также запускает все gateway, scheduler и relay, включённые в config.yaml. Перезапуск или закрытие панели остановит и эти общие службы.",
+  "process.warning.coddySubsystems": "Coddy serve также запускает все gateway, scheduler и relay, включённые в config.yaml. Перезапуск backend или завершение расширения остановит и эти общие службы.",
   "binary.error.coddyVersion": "Coddy {0} не поддерживается. Выберите Coddy 1.4.60 или новее.",
   "process.indicator.launching": "FoxxyCode: запуск {0}:{1}…",
   "process.error.binaryNotFound": "Встроенный бинарник foxxycode не найден. Переустановите расширение FoxxyCode или укажите путь к бинарнику в настройках.",

@@ -3130,7 +3130,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/editor-state": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Report the IDE's open tabs and active file",
-					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted. **`buffers`** is the pre-send snapshot an IDE plugin pushes before a message goes out: the document text of open editor buffers, unsaved edits included, each kept as its tail, capped at 8 KiB per buffer, 8 buffers and 32 KiB in total; rendered as the **`# Open Buffers`** section of the context block.",
+					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted. **`workspace`** is the canonical project required for buffer injection. **`snapshotId`** binds a pre-send snapshot to **`metadata.ideSnapshotId`** on the intended `/v1/responses` or `/v1/chat/completions` submission; only that exact prompt atomically consumes the buffers, and a background or concurrent turn cannot take them. **`buffers`** is the document text of open editor buffers, unsaved edits included, each kept as its tail, capped at 8 KiB per buffer, 8 buffers and 32 KiB in total; rendered as the **`# Open Buffers`** section of the context block.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -3146,6 +3146,14 @@ func openAPISpec() map[string]interface{} {
 										"activeFile": map[string]interface{}{
 											"type":        "string",
 											"description": "Absolute path of the focused editor, if any.",
+										},
+										"workspace": map[string]interface{}{
+											"type":        "string",
+											"description": "Canonical absolute project path. Required for prompt-bound buffer injection.",
+										},
+										"snapshotId": map[string]interface{}{
+											"type":        "string",
+											"description": "Submission identifier to echo in metadata.ideSnapshotId; only that prompt consumes the buffers.",
 										},
 										"selection": map[string]interface{}{
 											"type":        "object",

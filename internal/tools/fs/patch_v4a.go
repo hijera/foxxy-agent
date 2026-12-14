@@ -81,15 +81,18 @@ func parseV4AChunks(diff string) ([]updateChunk, error) {
 	for _, line := range strings.Split(diff, "\n") {
 		trimmed := strings.TrimSpace(line)
 		switch {
-		case trimmed == "*** Begin Patch" || trimmed == "*** End Patch":
+		case trimmed == "*** Begin Patch":
 			continue
+		case trimmed == "*** End Patch":
+			flush()
+			return chunks, nil
 		case strings.HasPrefix(trimmed, "*** Add File:"),
 			strings.HasPrefix(trimmed, "*** Delete File:"),
 			strings.HasPrefix(trimmed, "*** Update File:"),
 			strings.HasPrefix(trimmed, "*** Move to:"),
 			strings.HasPrefix(trimmed, "*** Environment ID:"):
 			continue
-		case strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "+++ "):
+		case cur == nil && (strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "+++ ")):
 			continue
 		case trimmed == "@@" || strings.HasPrefix(trimmed, "@@ "):
 			flush()

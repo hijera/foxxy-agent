@@ -16,7 +16,7 @@ object FoxxyCodeTerminalCommandRunner {
     private const val POLL_MS = 200L
     private const val SHELL_STARTUP_MS = 800L
 
-    fun run(project: Project, command: String, workDir: String?, timeoutMs: Long): Result {
+    fun run(project: Project, command: String, workDir: String?, timeoutMs: Long, deadlineMs: Long = 0): Result {
         val widget: Component = try {
             createWidget(project, command, workDir)
         } catch (t: Throwable) {
@@ -24,17 +24,26 @@ object FoxxyCodeTerminalCommandRunner {
             return Result(handled = false)
         }
         Thread.sleep(SHELL_STARTUP_MS)
-        return runWidget(widget, command, timeoutMs)
+        return runWidget(widget, command, timeoutMs, deadlineMs)
     }
 
-    internal fun runWidget(widget: Component, command: String, timeoutMs: Long): Result {
+    internal fun runWidget(widget: Component, command: String, timeoutMs: Long, deadlineMs: Long = 0): Result {
+        if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
+            return Result(handled = true, error = "command was not submitted: the IDE execution deadline expired")
+        }
         val suffix = UUID.randomUUID().toString().replace("-", "")
         val doneMarker = "FOXXYCODE_DONE_$suffix"
         val exitMarker = "FOXXYCODE_EXIT_${suffix}_"
         var submitted = false
         try {
+            if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
+                return Result(handled = true, error = "command was not submitted: the IDE execution deadline expired")
+            }
             typeInto(widget, command)
             submitted = true
+            if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
+                return Result(handled = true, error = "command was submitted but its completion markers were not sent; check the terminal before retrying")
+            }
             typeInto(widget, "echo $exitMarker" + "$?")
             typeInto(widget, "echo $doneMarker")
         } catch (t: Throwable) {

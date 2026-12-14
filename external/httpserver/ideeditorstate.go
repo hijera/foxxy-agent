@@ -5,6 +5,7 @@ package httpserver
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/idecopy"
 	"github.com/hijera/foxxycode-agent/internal/ideenv"
@@ -42,6 +43,7 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 		OpenFiles  []string            `json:"openFiles"`
 		ActiveFile string              `json:"activeFile"`
 		Workspace  string              `json:"workspace"`
+		SnapshotID string              `json:"snapshotId"`
 		Selection  *ideEditorSelection `json:"selection"`
 		Buffers    *[]ideEditorBuffer  `json:"buffers"`
 	}
@@ -63,7 +65,11 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 		for _, b := range *body.Buffers {
 			buffers = append(buffers, ideenv.Buffer{Path: b.Path, Text: b.Text, Dirty: b.Dirty})
 		}
-		ideenv.SetWithBuffersForWorkspace(body.Workspace, body.OpenFiles, body.ActiveFile, sel, buffers)
+		if strings.TrimSpace(body.SnapshotID) != "" {
+			ideenv.SetWithBuffersForPrompt(body.SnapshotID, body.Workspace, body.OpenFiles, body.ActiveFile, sel, buffers)
+		} else {
+			ideenv.SetWithBuffersForWorkspace(body.Workspace, body.OpenFiles, body.ActiveFile, sel, buffers)
+		}
 	} else {
 		ideenv.SetForWorkspace(body.Workspace, body.OpenFiles, body.ActiveFile, sel)
 	}

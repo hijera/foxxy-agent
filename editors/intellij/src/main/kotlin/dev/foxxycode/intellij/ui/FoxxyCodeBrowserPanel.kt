@@ -223,9 +223,9 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             // Created once with the reusable browser. The handler checks the
             // current backend so a Coddy -> FoxxyCode switch cannot lose it.
             val before = JBCefJSQuery.create(it as JBCefBrowserBase)
-            before.addHandler { _ ->
+            before.addHandler { snapshotId ->
                 if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
-                    dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService.getInstance(project).pushWithBuffers()
+                    dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService.getInstance(project).pushWithBuffers(snapshotId)
                 }
                 notifyBeforeSendDone()
                 null
@@ -401,11 +401,11 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             (function(){ try {
               if (!window.__foxxycodeBeforeSendBridge) {
                 window.__foxxycodeBeforeSendBridge = true;
-                window.foxxycodeBeforeSend = function () {
+                window.foxxycodeBeforeSend = function (snapshotId) {
                   return new Promise(function (resolve) {
                     window.__foxxycodeBeforeSendDone = function () { resolve(true); };
                     setTimeout(function () { resolve(true); }, 3000);
-                    ${query.inject("''")};
+                    ${query.inject("snapshotId || ''")};
                   });
                 };
               }

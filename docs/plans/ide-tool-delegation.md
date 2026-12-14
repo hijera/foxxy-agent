@@ -348,7 +348,8 @@ write tools**. What changed against the plan:
   (`idehost.Hub.HandlesTool`). No `tools.ide_*` keys: the toggle belongs to
   the plugin, and a headless surface falls back structurally. Consequence:
   `require` mode is not in v1. The 60 s `toolDelegateTimeout` returns a handled
-  unknown-outcome error after delivery; only a pre-dispatch decline runs locally.
+  unknown-outcome error after delivery; failed delivery or an explicit
+  `not_handled` before client work runs locally.
 - **The result route is `POST /foxxycode/ide/tool-result`** (section 8.2 named
   it `edit-result`) with `{toolCallId, nonce, status, output?, error?}`;
   statuses are `handled` / `not_handled`, the conflict of section 8.3 is an
