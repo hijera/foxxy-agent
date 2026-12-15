@@ -91,7 +91,7 @@ func TestHookPreviewPreservesEncodingFallback(t *testing.T) {
 	if start < 0 {
 		t.Fatal("hook preview boundary missing")
 	}
-	boundary := strings.SplitN(src[start:], "val path = ev.path.trim()", 2)[0]
+	boundary := strings.SplitN(src[start:], "val path = ev.path", 2)[0]
 	encoding := strings.Index(boundary, "catch (e: EncodingNotSupported)")
 	failure := strings.Index(boundary, "catch (e: Throwable)")
 	if encoding < 0 || failure < 0 || encoding > failure || !strings.Contains(boundary[encoding:failure], "throw e") {

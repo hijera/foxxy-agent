@@ -3171,9 +3171,10 @@ func openAPISpec() map[string]interface{} {
 											"items": map[string]interface{}{
 												"type": "object",
 												"properties": map[string]interface{}{
-													"path":  map[string]interface{}{"type": "string", "description": "Absolute path of the buffer's file."},
-													"text":  map[string]interface{}{"type": "string", "description": "The document text, as the editor holds it."},
-													"dirty": map[string]interface{}{"type": "boolean", "description": "True when the buffer has unsaved changes."},
+													"path":          map[string]interface{}{"type": "string", "description": "Absolute path of the buffer's file."},
+													"originalBytes": map[string]interface{}{"type": "integer", "minimum": 0, "description": "UTF-8 size of the document before the client truncated its text."},
+													"text":          map[string]interface{}{"type": "string", "description": "The document text, as the editor holds it."},
+													"dirty":         map[string]interface{}{"type": "boolean", "description": "True when the buffer has unsaved changes."},
 												},
 											},
 										},

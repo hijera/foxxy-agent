@@ -102,16 +102,17 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
     }
 
     private fun dispatch(payload: JsonObject): JsonObject {
-        if (!HookScope.owns(project.basePath, payload.get("cwd")?.asString)) return JsonObject()
+        val cwd = payload.get("cwd")?.asString ?: return JsonObject()
+        if (!HookScope.owns(project.basePath, cwd)) return JsonObject()
         return when (payload.get("hook_event_name")?.asString) {
             "ToolExecute" -> FoxxyCodeToolExecutor(project).executeHook(payload)
-            "FirstPrompt" -> firstPrompt()
+            "FirstPrompt" -> firstPrompt(cwd)
             else -> JsonObject()
         }
     }
 
-    private fun firstPrompt(): JsonObject {
-        val context = FoxxyCodeEditorContextService.getInstance(project).firstPromptContext()
+    private fun firstPrompt(cwd: String): JsonObject {
+        val context = FoxxyCodeEditorContextService.getInstance(project).firstPromptContext(cwd)
         if (context.isBlank()) return JsonObject()
         return JsonObject().apply {
             add("hookSpecificOutput", JsonObject().apply {

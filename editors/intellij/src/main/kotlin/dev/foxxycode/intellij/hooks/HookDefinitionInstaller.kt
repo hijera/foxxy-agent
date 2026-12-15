@@ -147,7 +147,11 @@ object HookDefinitionInstaller {
         val markerId = args[markerIdx].asString.removePrefix(MARKER)
         val url = args.get(markerIdx - 2)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
         val credential = args.get(markerIdx - 1)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-        return drop(markerId, url, credential)
+        // VS Code quotes arguments after powershell.exe -Command.
+        fun decode(value: String): String =
+            if (asJsonObject.get("command")?.asString == "powershell.exe") value.removeSurrounding("'").replace("''", "'")
+            else value
+        return drop(markerId, decode(url), decode(credential))
     }
 
     private fun JsonElement.managedId(): String {

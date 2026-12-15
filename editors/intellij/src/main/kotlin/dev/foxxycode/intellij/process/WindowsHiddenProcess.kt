@@ -71,7 +71,7 @@ internal object WindowsHiddenProcess {
         }
     }
 
-    private fun watchDescendantConsoles(initialPid: Int) {
+    internal fun watchDescendantConsoles(initialPid: Int) {
         if (!watchedPids.add(initialPid)) return
         Thread({
             val initialStart = ProcessHandle.of(initialPid.toLong()).flatMap { it.info().startInstant() }.orElse(null)

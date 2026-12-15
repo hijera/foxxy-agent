@@ -21,7 +21,26 @@ import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.file.Path
 import java.nio.charset.StandardCharsets
+
+internal fun scopedEditorFile(root: Path, file: String): Boolean = try {
+    Path.of(file).toRealPath().startsWith(root)
+} catch (_: Exception) {
+    false
+}
+
+internal fun bufferPayload(path: String, text: String, dirty: Boolean): JsonObject {
+    val bytes = text.toByteArray(StandardCharsets.UTF_8)
+    var start = (bytes.size - 8192).coerceAtLeast(0)
+    while (start < bytes.size && (bytes[start].toInt() and 0xc0) == 0x80) start++
+    return JsonObject().apply {
+        addProperty("path", path)
+        addProperty("text", String(bytes, start, bytes.size - start, StandardCharsets.UTF_8))
+        addProperty("originalBytes", bytes.size)
+        addProperty("dirty", dirty)
+    }
+}
 
 internal const val MAX_EDITOR_STATE_BODY_BYTES = 120 * 1024
 
@@ -133,23 +152,25 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     }
 
     /** FirstPrompt context for Coddy, whose backend has no FoxxyCode editor-state route. */
-    fun firstPromptContext(): String {
+    fun firstPromptContext(cwd: String): String {
         if (project.isDisposed || !FoxxyCodeSettings.getInstance().state.trackOpenFiles) return ""
+        val root = runCatching { Path.of(cwd).toRealPath() }.getOrNull() ?: return ""
+        val allowed = { path: String -> scopedEditorFile(root, path) }
         var payload: JsonObject? = null
         val capture = {
             if (!project.isDisposed) {
                 val fem = FileEditorManager.getInstance(project)
-                val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }
-                val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path ?: ""
+                val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }.filter(allowed)
+                val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path?.takeIf(allowed) ?: ""
                 val ordered = LinkedHashSet<String>()
                 if (active.isNotBlank()) ordered.add(active)
                 ordered.addAll(open)
                 payload = JsonObject().apply {
                     add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
                     addProperty("activeFile", active)
-                    addProperty("workspace", project.basePath.orEmpty())
-                    currentSelection(fem)?.let { add("selection", it) }
-                    add("buffers", openBuffers(fem))
+                    addProperty("workspace", cwd)
+                    currentSelection(fem)?.takeIf { allowed(it.get("file").asString) }?.let { add("selection", it) }
+                    add("buffers", openBuffers(fem, allowed))
                 }
             }
         }
@@ -162,26 +183,22 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
      * The document text of every open local buffer, the active one first; capped
      * like the backend (8 KiB per buffer, 8 buffers) so the POST stays small.
      */
-    private fun openBuffers(fem: FileEditorManager): JsonArray {
+    private fun openBuffers(fem: FileEditorManager, allowed: (String) -> Boolean = { true }): JsonArray {
         val arr = JsonArray()
         var total = 0
         val ordered = LinkedHashSet<com.intellij.openapi.vfs.VirtualFile>()
         fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.let { ordered.add(it) }
         fem.openFiles.filterTo(ordered) { it.fileSystem is LocalFileSystem }
         for (vf in ordered) {
-            if (arr.size() >= 8 || total > 32 * 1024) break
+            if (arr.size() >= 8) break
+            if (!allowed(vf.path)) continue
             val fdm = FileDocumentManager.getInstance()
             val doc = fdm.getDocument(vf) ?: continue
-            var text = doc.immutableCharSequence.toString()
-            if (text.length > 8 * 1024) text = text.takeLast(8 * 1024)
-            total += text.length
-            arr.add(
-                JsonObject().apply {
-                    addProperty("path", vf.path)
-                    addProperty("text", text)
-                    addProperty("dirty", fdm.isDocumentUnsaved(doc))
-                },
-            )
+            val item = bufferPayload(vf.path, doc.immutableCharSequence.toString(), fdm.isDocumentUnsaved(doc))
+            val size = item.get("text").asString.toByteArray(StandardCharsets.UTF_8).size
+            if (total + size > 32 * 1024) continue
+            total += size
+            arr.add(item)
         }
         return arr
     }

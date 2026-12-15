@@ -54,7 +54,7 @@ export async function installHooks(home: string, options: HookInstallOptions): P
         type: "command",
         command: windows ? "powershell.exe" : "/usr/bin/env",
         args: windows
-          ? ["-NoProfile", "-NonInteractive", "-Command", powershell, options.url, hookTokenFile(home, options.id), MARKER + options.id]
+          ? ["-NoProfile", "-NonInteractive", "-Command", powershell, quotePowerShell(options.url), quotePowerShell(hookTokenFile(home, options.id)), MARKER + options.id]
           : ["ELECTRON_RUN_AS_NODE=1", options.executable, options.script, options.url, hookTokenFile(home, options.id), MARKER + options.id],
       }],
     });
@@ -93,10 +93,14 @@ function managedHandlers(root: JsonObject): { id: string; url: string; credentia
         if (!Array.isArray(args)) continue;
         const markerIndex = args.findIndex((arg) => typeof arg === "string" && arg.startsWith(MARKER));
         if (markerIndex < 2) continue;
+        // PowerShell -Command reparses all remaining arguments as source.
+        // Accept older definitions with unquoted metadata as well.
+        const arg = (value: string) => handler.command === "powershell.exe" && /^'.*'$/.test(value)
+          ? value.slice(1, -1).replace(/''/g, "'") : value;
         out.push({
           id: String(args[markerIndex]).slice(MARKER.length),
-          url: String(args[markerIndex - 2] ?? ""),
-          credential: String(args[markerIndex - 1] ?? ""),
+          url: arg(String(args[markerIndex - 2] ?? "")),
+          credential: arg(String(args[markerIndex - 1] ?? "")),
         });
       }
     }

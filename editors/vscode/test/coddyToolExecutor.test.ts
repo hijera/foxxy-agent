@@ -20,7 +20,16 @@ vi.mock("vscode", () => {
     WorkspaceEdit,
     workspace: {
       openTextDocument: async (uri: any) => state.documents.get(uri.fsPath),
-      applyEdit: async (edit: any) => { state.applied.push(edit); return true; },
+      applyEdit: async (edit: any) => { state.applied.push(edit);
+        for (const op of edit.operations) {
+          const doc = state.documents.get(op.uri.fsPath);
+          if (doc && op.kind === "replace") {
+            doc.version++;
+            doc.text = op.text;
+            doc.afterApply?.();
+          }
+        }
+        return true; },
       fs: { createDirectory: async () => undefined },
     },
   };
@@ -45,7 +54,7 @@ function deferred<T>() {
 }
 
 function document(file: string, text: string, dirty = false) {
-  const doc = { uri: { fsPath: file }, version: 1, getText: () => text, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
+  const doc = { uri: { fsPath: file }, version: 1, text, afterApply: undefined as (() => void) | undefined, getText() { return this.text; }, isDirty: dirty, lineCount: text.split("\n").length, lineAt: (line: number) => ({ text: text.split("\n")[line] ?? "" }), save: vi.fn(async () => true) };
   state.documents.set(file, doc);
   return doc;
 }
@@ -109,6 +118,19 @@ describe("CoddyToolExecutor", () => {
     expect(answer.hookSpecificOutput.toolError).toContain("original text was restored");
     expect(state.applied).toHaveLength(2);
     expect(state.applied[1].operations[0]).toMatchObject({ kind: "replace", text: "one\ntwo\n" });
+  });
+
+  it("leaves typing during applyEdit untouched before save or rollback", async () => {
+    const file = path.join(root, "typing.txt");
+    writeFileSync(file, "disk");
+    const doc = document(file, "disk");
+    doc.afterApply = () => { doc.version++; doc.text += " + USER"; };
+    doc.save.mockResolvedValue(false);
+    const answer = await executor.execute(payload("write", { path: file, content: "agent" })) as any;
+    expect(answer.hookSpecificOutput.toolError).toContain("inspect");
+    expect(doc.text).toBe("agent + USER");
+    expect(doc.save).not.toHaveBeenCalled();
+    expect(state.applied).toHaveLength(1);
   });
 
   it("preserves newer user edits when a save fails", async () => {

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,6 +38,30 @@ describe("Coddy hook definitions", () => {
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("/extension/out/hooks/hookProcess.js"))).toBe(true);
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("ELECTRON_RUN_AS_NODE"))).toBe(true);
     expect(existsSync(path.join(dir, ".foxxycode-hooks.lock"))).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")("passes a literal token path through Windows PowerShell", async () => {
+    const dir = path.join(home(), "First Last & O'Brien");
+    const script = path.join(dir, "check args.js");
+    const opts = { ...options("one"), executable: process.execPath, script };
+    await installHooks(dir, opts);
+    writeFileSync(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)))");
+    const hook = JSON.parse(readFileSync(path.join(dir, "hooks.json"), "utf8")).hooks.ToolExecute[0].hooks[0];
+    const result = execFileSync(hook.command, hook.args, { encoding: "utf8", windowsHide: true });
+    expect(JSON.parse(result)).toEqual([opts.url, path.join(dir, ".foxxycode-hook-one.token"), "--foxxycode-hook=one"]);
+  });
+
+  it("quotes Windows credentials and recovers them when probing a live hook", async () => {
+    const dir = path.join(home(), "First Last & O'Brien");
+    const opts = { ...options("one"), platform: "win32" as const };
+    await installHooks(dir, opts);
+    const args = JSON.parse(readFileSync(path.join(dir, "hooks.json"), "utf8")).hooks.ToolExecute[0].hooks[0].args;
+    expect(args.at(-2)).toBe("'" + path.join(dir, ".foxxycode-hook-one.token").replace(/'/g, "''") + "'");
+    await installHooks(dir, { ...options("two"), isAlive: async (url, token) => {
+      expect(url).toBe(opts.url);
+      expect(token).toBe(opts.token);
+      return true;
+    } });
   });
 
   it("reclaims an old lock even when its pid is still alive", async () => {

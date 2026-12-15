@@ -3,6 +3,7 @@
 package ideenv
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,7 @@ type Snapshot struct {
 }
 
 type promptSnapshot struct {
+	at        time.Time
 	id        string
 	workspace string
 	buffers   []Buffer
@@ -57,7 +59,7 @@ type promptSnapshot struct {
 var (
 	mu      sync.RWMutex
 	current Snapshot
-	pending *promptSnapshot
+	pending []promptSnapshot
 )
 
 // Set stores editor state without buffer contents.
@@ -73,32 +75,38 @@ func SetWithBuffers(openFiles []string, activeFile string, sel *Selection, buffe
 
 // SetWithBuffersForWorkspace stores a pre-send buffer snapshot bound to one IDE project.
 func SetWithBuffersForWorkspace(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
-	store(workspace, openFiles, activeFile, sel, buffers, true)
+	store(workspace, openFiles, activeFile, sel, buffers, true, "")
 }
 
 // SetWithBuffersForPrompt stores one submission's buffer snapshot independently
-// of ambient tab updates. A newer pre-send replaces the older pending snapshot.
+// of ambient tab updates and other concurrent submissions.
 func SetWithBuffersForPrompt(id, workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer) {
-	id = strings.TrimSpace(id)
-	store(workspace, openFiles, activeFile, sel, buffers, true)
-	cleaned := cleanBuffers(buffers)
-	mu.Lock()
-	if id == "" {
-		pending = nil
-	} else {
-		pending = &promptSnapshot{id: id, workspace: strings.TrimSpace(workspace), buffers: cleaned}
+	store(workspace, openFiles, activeFile, sel, buffers, true, strings.TrimSpace(id))
+}
+
+const maxPending = 64
+
+func prunePending(now time.Time) {
+	for len(pending) > 0 && now.Sub(pending[0].at) >= 5*time.Minute {
+		pending = slices.Delete(pending, 0, 1)
 	}
-	current.SnapshotID = id
-	mu.Unlock()
+}
+
+func workspaceKey(path string) string {
+	key := workpath.Canonical(path)
+	if workpath.CaseInsensitive() {
+		return strings.ToLower(key)
+	}
+	return key
 }
 
 // SetForWorkspace updates tabs and selection while preserving a pre-send buffer
 // snapshot from the same project. A buffers field is intentionally absent here.
 func SetForWorkspace(workspace string, openFiles []string, activeFile string, sel *Selection) {
-	store(workspace, openFiles, activeFile, sel, nil, false)
+	store(workspace, openFiles, activeFile, sel, nil, false, "")
 }
 
-func store(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer, buffersPresent bool) {
+func store(workspace string, openFiles []string, activeFile string, sel *Selection, buffers []Buffer, buffersPresent bool, id string) {
 	cleaned := make([]string, 0, len(openFiles))
 	for _, f := range openFiles {
 		if f = strings.TrimSpace(f); f != "" {
@@ -106,6 +114,11 @@ func store(workspace string, openFiles []string, activeFile string, sel *Selecti
 		}
 	}
 	workspace = strings.TrimSpace(workspace)
+	var key string
+	if id != "" {
+		key = workspaceKey(workspace)
+	}
+	content := cleanBuffers(buffers)
 	mu.Lock()
 	next := Snapshot{
 		OpenFiles:  cleaned,
@@ -114,8 +127,23 @@ func store(workspace string, openFiles []string, activeFile string, sel *Selecti
 		Workspace:  workspace,
 		At:         time.Now().UTC(),
 	}
-	if buffersPresent {
-		next.Buffers = cleanBuffers(buffers)
+	if id != "" {
+		next.SnapshotID = id
+		prunePending(next.At)
+		for i, entry := range pending {
+			if entry.workspace == key && entry.id == id {
+				pending = slices.Delete(pending, i, i+1)
+				break
+			}
+		}
+		if key != "" && len(content) > 0 {
+			if len(pending) == maxPending {
+				pending = slices.Delete(pending, 0, 1)
+			}
+			pending = append(pending, promptSnapshot{id: id, workspace: key, buffers: content, at: next.At})
+		}
+	} else if buffersPresent {
+		next.Buffers = content
 	} else if current.Workspace == workspace && current.SnapshotID == "" {
 		next.Buffers = current.Buffers
 	}
@@ -135,7 +163,7 @@ func cleanBuffers(buffers []Buffer) []Buffer {
 		if path == "" || len(out) >= maxBuffers {
 			continue
 		}
-		originalBytes := len(b.Text)
+		originalBytes := max(b.OriginalBytes, len(b.Text))
 		text := textutil.TailBytes(b.Text, maxBufferBytes)
 		if strings.TrimSpace(text) == "" || total+len(text) > maxBufferTotal {
 			continue
@@ -191,14 +219,17 @@ func TakeBuffersForPrompt(workspace, id string) []Buffer {
 	if id == "" {
 		return nil
 	}
+	key := workspaceKey(workspace)
 	mu.Lock()
 	defer mu.Unlock()
-	if pending == nil || pending.id != id || strings.TrimSpace(pending.workspace) == "" || !workpath.Same(pending.workspace, workspace) {
-		return nil
+	prunePending(time.Now())
+	for i, entry := range pending {
+		if entry.id == id && entry.workspace == key {
+			pending = slices.Delete(pending, i, i+1)
+			return entry.buffers
+		}
 	}
-	out := append([]Buffer(nil), pending.buffers...)
-	pending = nil
-	return out
+	return nil
 }
 
 // Reset clears the stored snapshot. Intended for tests.

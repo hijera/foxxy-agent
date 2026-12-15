@@ -20,9 +20,10 @@ type ideEditorSelection struct {
 }
 
 type ideEditorBuffer struct {
-	Path  string `json:"path"`
-	Text  string `json:"text"`
-	Dirty bool   `json:"dirty"`
+	Path          string `json:"path"`
+	Text          string `json:"text"`
+	OriginalBytes int    `json:"originalBytes"`
+	Dirty         bool   `json:"dirty"`
 }
 
 const maxIDEEditorStateBody = 128 * 1024
@@ -63,7 +64,7 @@ func (s *Server) foxxycodeIdeEditorState(w http.ResponseWriter, r *http.Request)
 	if body.Buffers != nil {
 		buffers := make([]ideenv.Buffer, 0, min(len(*body.Buffers), 8))
 		for _, b := range *body.Buffers {
-			buffers = append(buffers, ideenv.Buffer{Path: b.Path, Text: b.Text, Dirty: b.Dirty})
+			buffers = append(buffers, ideenv.Buffer{Path: b.Path, Text: b.Text, Dirty: b.Dirty, OriginalBytes: b.OriginalBytes})
 		}
 		if strings.TrimSpace(body.SnapshotID) != "" {
 			ideenv.SetWithBuffersForPrompt(body.SnapshotID, body.Workspace, body.OpenFiles, body.ActiveFile, sel, buffers)

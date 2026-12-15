@@ -591,25 +591,14 @@ class FoxxyCodeToolExecutor(private val project: Project) {
 
     /** VfsUtil.deleteRecursively is not on the 2022.2 floor; plain VirtualFile recursion is. */
     private fun deleteRecursively(vf: com.intellij.openapi.vfs.VirtualFile) {
-        if (vf.isDirectory && !isLinkOrReparsePoint(vf)) {
+        if (unlinkIfLink(Path.of(vf.path))) {
+            vf.parent?.let { VfsUtil.markDirtyAndRefresh(false, false, false, it) }
+            return
+        }
+        if (vf.isDirectory) {
             for (child in vf.children) deleteRecursively(child)
         }
         vf.delete(this)
-    }
-
-    private fun isLinkOrReparsePoint(vf: com.intellij.openapi.vfs.VirtualFile): Boolean {
-        val path = Path.of(vf.path)
-        if (java.nio.file.Files.isSymbolicLink(path)) return true
-        if (!com.intellij.openapi.util.SystemInfo.isWindows) return false
-        return try {
-            java.nio.file.Files.readAttributes(
-                path,
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                java.nio.file.LinkOption.NOFOLLOW_LINKS,
-            ).isOther
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun apply(ev: FoxxyCodeEditEvent, doc: Document) {
@@ -709,4 +698,14 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             }
         }
     }
+}
+
+/** Never hand a junction to a recursive VFS delete. Fail closed on attribute errors. */
+internal fun unlinkIfLink(path: Path): Boolean {
+    val attributes = java.nio.file.Files.readAttributes(
+        path, java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS,
+    )
+    if (!attributes.isSymbolicLink && !(com.intellij.openapi.util.SystemInfo.isWindows && attributes.isOther)) return false
+    java.nio.file.Files.delete(path)
+    return true
 }

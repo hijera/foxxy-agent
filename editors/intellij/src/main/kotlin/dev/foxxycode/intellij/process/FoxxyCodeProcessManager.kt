@@ -167,22 +167,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             throw IllegalStateException(FoxxyCodeBundle.message("process.error.portInUse", port.toString()))
         }
 
-        val command = if (backendKind == BackendKind.CODDY) "serve" else "http"
         val cmd = GeneralCommandLine(binary.absolutePath)
-            .withParameters(command, "-H", host, "-P", port.toString())
+            .withParameters("http", "-H", host, "-P", port.toString())
         project.basePath?.let { cmd.addParameters("--cwd", it) }
         if (settings.foxxycodeHome.isNotBlank()) cmd.addParameters("--home", settings.foxxycodeHome)
-        // Coddy serve has no plan-no-self-run flag; FoxxyCode panels default to guarded planning.
-        if (backendKind == BackendKind.FOXXYCODE) {
-            cmd.addParameters("--plan-no-self-run=" + settings.planNoSelfRun)
-        } else if (FoxxyCodeBinaryResolver.supportsFrontendExtensions(binary)) {
-            val extension = CoddyFrontendExtension.packagedFile()
-            if (extension != null) {
-                cmd.addParameters("--add-extension", extension.absolutePath)
-            } else {
-                log.warn("Coddy frontend compatibility package is missing from the plugin distribution")
-            }
-        }
+        cmd.addParameters("--plan-no-self-run=" + settings.planNoSelfRun)
         if (settings.extraArgs.isNotBlank()) cmd.addParameters(ParametersListUtil.parse(settings.extraArgs))
         stage("proxy_resolution_start")
         val proxy = ProxyEnvironment.resolveProxyEnvironment()
@@ -263,7 +252,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     ): String {
         val host = settings.host.ifBlank { "127.0.0.1" }
         val port = coddyDaemonPort(settings.fixedPort)
-        indicator.text = FoxxyCodeBundle.message("process.indicator.launching", host, port.toString())
+        indicator.text = FoxxyCodeBundle.message("process.indicator.launchingCoddy", host, port.toString())
         val extension = if (FoxxyCodeBinaryResolver.supportsFrontendExtensions(binary)) {
             CoddyFrontendExtension.packagedFile().also {
                 if (it == null) log.warn("Coddy frontend compatibility package is missing from the plugin distribution")

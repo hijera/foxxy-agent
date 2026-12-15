@@ -7,6 +7,29 @@ import org.junit.Test
 
 class VfsArgsTest {
     @Test
+    fun unlinkWindowsJunctionPreservesTarget() {
+        org.junit.Assume.assumeTrue(com.intellij.openapi.util.SystemInfo.isWindows)
+        val root = java.nio.file.Files.createTempDirectory("foxxy-junction")
+        val target = java.nio.file.Files.createDirectory(root.resolve("target"))
+        val marker = java.nio.file.Files.writeString(target.resolve("marker"), "keep")
+        val link = root.resolve("link")
+        try {
+            val process = ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", "link", "target")
+                .directory(root.toFile()).start()
+            assertEquals(0, process.waitFor())
+            assertEquals(false, unlinkIfLink(target))
+            assertEquals(true, unlinkIfLink(link))
+            assertEquals("keep", java.nio.file.Files.readString(marker))
+        } finally {
+            java.nio.file.Files.deleteIfExists(link)
+            java.nio.file.Files.deleteIfExists(marker)
+            java.nio.file.Files.deleteIfExists(target)
+            java.nio.file.Files.deleteIfExists(root)
+        }
+    }
+
+
+    @Test
     fun `required path cannot silently become the workspace root`() {
         val args = JsonObject().apply { addProperty("path", " ") }
         assertThrows(IllegalArgumentException::class.java) { VfsArgs.required(args, "path", "rm") }

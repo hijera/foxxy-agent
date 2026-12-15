@@ -17,6 +17,19 @@ object FoxxyCodeTerminalCommandRunner {
     private const val SHELL_STARTUP_MS = 800L
 
     fun run(project: Project, command: String, workDir: String?, timeoutMs: Long, deadlineMs: Long = 0): Result {
+        // Only submit commands when the configured shell's quoting rules are known.
+        val shell = runCatching {
+            val cls = Class.forName("org.jetbrains.plugins.terminal.TerminalProjectOptionsProvider")
+            val options = cls.getMethod("getInstance", Project::class.java).invoke(null, project)
+            val path = cls.getMethod("getShellPath").invoke(options) as String
+            path.trim().trim('"').substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe")
+        }.getOrNull()
+        val powershell = when (shell) {
+            "powershell", "pwsh" -> true
+            "sh", "bash", "zsh", "dash" -> false
+            else -> return Result(handled = false)
+        }
+        if (command.any { it.isISOControl() }) return Result(handled = false)
         val widget: Component = try {
             createWidget(project, command, workDir)
         } catch (t: Throwable) {
@@ -24,43 +37,55 @@ object FoxxyCodeTerminalCommandRunner {
             return Result(handled = false)
         }
         Thread.sleep(SHELL_STARTUP_MS)
-        return runWidget(widget, command, timeoutMs, deadlineMs)
+        return runWidget(widget, command, timeoutMs, deadlineMs, powershell)
     }
 
-    internal fun runWidget(widget: Component, command: String, timeoutMs: Long, deadlineMs: Long = 0): Result {
+    internal fun runWidget(widget: Component, command: String, timeoutMs: Long, deadlineMs: Long = 0, powershell: Boolean = false): Result {
         if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
             return Result(handled = true, error = "command was not submitted: the IDE execution deadline expired")
         }
         val suffix = UUID.randomUUID().toString().replace("-", "")
         val doneMarker = "FOXXYCODE_DONE_$suffix"
         val exitMarker = "FOXXYCODE_EXIT_${suffix}_"
-        var submitted = false
+        val startMarker = "FOXXYCODE_START_$suffix"
+        // One parsed statement: a program reading stdin cannot eat the status commands.
+        val line = if (powershell) {
+            val quoted = command.replace("'", "''")
+            "echo $startMarker; & ([scriptblock]::Create('$quoted')); echo \"`n$exitMarker\$?\"; echo $doneMarker"
+        } else {
+            val quoted = command.replace("'", "'\\''")
+            "echo $startMarker; (eval '$quoted'); printf '\\n$exitMarker%s\\n$doneMarker\\n' \"\$?\""
+        }
+        val submit = try {
+            widget.javaClass.getMethod("executeCommand", String::class.java)
+        } catch (_: NoSuchMethodException) {
+            return Result(handled = false)
+        }
         try {
             if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
                 return Result(handled = true, error = "command was not submitted: the IDE execution deadline expired")
             }
-            typeInto(widget, command)
-            submitted = true
-            if (deadlineMs > 0 && System.currentTimeMillis() >= deadlineMs) {
-                return Result(handled = true, error = "command was submitted but its completion markers were not sent; check the terminal before retrying")
-            }
-            typeInto(widget, "echo $exitMarker" + "$?")
-            typeInto(widget, "echo $doneMarker")
+            submit.invoke(widget, line)
         } catch (t: Throwable) {
             log.debug("terminal command send failed: $t")
-            return if (submitted) {
-                Result(handled = true, error = "command was submitted to the IDE terminal but its completion marker failed; check the terminal before retrying")
-            } else {
-                Result(handled = false)
-            }
+            return Result(handled = true, error = "terminal submission outcome unknown; inspect the terminal before retrying")
         }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             val screen = readScreen(widget)
             if (TerminalCommandOutput.completed(screen, doneMarker)) {
-                return Result(handled = true, output = TerminalCommandOutput.extract(screen, command, doneMarker, exitMarker))
+                val rows = screen.lines()
+                val start = rows.indexOfLast { it.trim() == startMarker }
+                val body = rows.drop(start + 1).joinToString("\n")
+                val prefix = if (start < 0) "[terminal history truncated]\n" else ""
+                return Result(handled = true, output = prefix + TerminalCommandOutput.extract(body, startMarker, doneMarker, exitMarker))
             }
-            Thread.sleep(POLL_MS)
+            try {
+                Thread.sleep(POLL_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return Result(handled = true, error = "terminal wait interrupted; inspect the terminal before retrying")
+            }
         }
         return Result(
             handled = true,
@@ -80,14 +105,16 @@ object FoxxyCodeTerminalCommandRunner {
         return widget ?: throw IllegalStateException("no terminal widget")
     }
 
-    private fun typeInto(widget: Component, line: String) {
-        widget.javaClass.getMethod("executeCommand", String::class.java).invoke(widget, line)
-    }
-
     private fun readScreen(widget: Component): String {
         return try {
             val buffer = widget.javaClass.getMethod("getTerminalTextBuffer").invoke(widget) ?: return ""
-            buffer.javaClass.getMethod("getScreenLines").invoke(buffer) as? String ?: ""
+            val visible = buffer.javaClass.getMethod("getScreenLines").invoke(buffer) as? String ?: ""
+            if (!visible.contains("FOXXYCODE_DONE_")) return visible
+            val history = runCatching {
+                val lines = buffer.javaClass.getMethod("getHistoryBuffer").invoke(buffer)
+                lines.javaClass.getMethod("getLines").invoke(lines) as String
+            }.getOrDefault("")
+            history + "\n" + visible
         } catch (t: Throwable) {
             ""
         }

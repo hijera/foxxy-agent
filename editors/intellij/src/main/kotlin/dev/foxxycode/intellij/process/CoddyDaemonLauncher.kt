@@ -143,16 +143,17 @@ internal class CoddyDaemonLauncher(
 ) {
     fun attachOrStart(host: String, fixedPort: Int, rejectAttached: Boolean = false, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
-        if (ready(url)) {
+        fun attach(): String {
             if (rejectAttached) {
                 throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
             }
             syncExtension(url)
             return url
         }
+        if (ready(url)) return attach()
         val port = coddyDaemonPort(fixedPort)
         if (!portAvailable(port, host)) {
-            if (waitUntilReady(url, now() + 3_000, checkCancelled)) return url
+            if (waitUntilReady(url, now() + 3_000, checkCancelled)) return attach()
             throw IllegalStateException(FoxxyCodeBundle.message("process.error.portInUse", port.toString()))
         }
         val output = runCommand(launchCommand(host, fixedPort))
@@ -213,31 +214,26 @@ internal class CoddyDaemonLauncher(
         "http://$host:${coddyDaemonPort(fixedPort)}/"
 }
 
-private fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyEnvironment: Map<String, String>): String {
+internal fun runCoddyDaemonProcess(args: List<String>, workspace: String?, proxyEnvironment: Map<String, String>): String {
     val outputFile = if (SystemInfo.isWindows) {
         java.nio.file.Files.createTempFile("foxxycode-coddy-launch-", ".log").toFile()
     } else {
         null
     }
-    val process = if (SystemInfo.isWindows) {
-        val redirect = com.intellij.util.execution.ParametersListUtil.join(args) + " > " +
-            com.intellij.util.execution.ParametersListUtil.join(listOf(outputFile!!.absolutePath)) + " 2>&1"
-        WindowsHiddenProcess.start(listOf("cmd.exe", "/d", "/c", redirect), workspace, proxyEnvironment, hideDescendantConsoles = true)
-    } else {
-        val builder = ProcessBuilder(args)
-        builder.directory(File(workspace ?: System.getProperty("user.home")))
-        builder.environment().putAll(proxyEnvironment)
-        builder.redirectErrorStream(true)
-        builder.start()
-    }
-    val output = if (outputFile == null) {
-        java.util.concurrent.CompletableFuture.supplyAsync {
-            process.inputStream.bufferedReader().use { it.readText() }
-        }
-    } else {
-        null
-    }
     try {
+        // Keep the argument vector intact, including shell metacharacters in paths.
+        val builder = ProcessBuilder(args)
+            .directory(File(workspace ?: System.getProperty("user.home")))
+            .redirectErrorStream(true)
+        builder.environment().putAll(proxyEnvironment)
+        if (outputFile != null) builder.redirectOutput(outputFile)
+        val process = builder.start()
+        if (SystemInfo.isWindows) WindowsHiddenProcess.watchDescendantConsoles(process.pid().toInt())
+        val output = if (outputFile == null) {
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                process.inputStream.bufferedReader().use { it.readText() }
+            }
+        } else null
         if (!process.waitFor(30, TimeUnit.SECONDS)) {
             process.destroyForcibly()
             throw IllegalStateException(FoxxyCodeBundle.message("process.error.notReady", "command timeout"))

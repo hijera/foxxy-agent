@@ -11,6 +11,41 @@ import org.junit.Test
 
 class CoddyDaemonLauncherTest {
     @Test
+    fun daemonArgumentsAreNotExpandedByTheWindowsShell() {
+        org.junit.Assume.assumeTrue(com.intellij.openapi.util.SystemInfo.isWindows)
+        val java = File(System.getProperty("java.home"), "bin/java.exe")
+        val value = "First Last & %PATH%"
+        val output = runCoddyDaemonProcess(
+            listOf(java.absolutePath, "-Dfoxxy.path=$value", "-XshowSettings:properties", "-version"),
+            null, emptyMap(),
+        )
+        assertTrue(output.contains("foxxy.path = $value"))
+    }
+
+    @Test
+    fun lateDaemonHonorsLaunchSettingsAndSyncsOnce() {
+        for (reject in listOf(false, true)) {
+            var probes = 0
+            var syncs = 0
+            val launcher = launcher(
+                ready = { ++probes > 1 },
+                portAvailable = { _, _ -> false },
+                runCommand = { error("must attach") },
+                syncExtension = { _, _ -> syncs++ },
+            )
+            if (reject) {
+                assertThrows(IllegalStateException::class.java) {
+                    launcher.attachOrStart("127.0.0.1", 16001, true) {}
+                }
+                assertEquals(0, syncs)
+            } else {
+                launcher.attachOrStart("127.0.0.1", 16001) {}
+                assertEquals(1, syncs)
+            }
+        }
+    }
+
+    @Test
     fun `configured port finds the daemon and zero uses the shared default`() {
         assertEquals(12345, coddyDaemonPort(0))
         assertEquals(16001, coddyDaemonPort(16001))

@@ -1,13 +1,15 @@
 package dev.foxxycode.intellij.terminal
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import javax.swing.JPanel
 
 class TerminalCommandRunnerTest {
     class FakeTextBuffer(var text: String = "") {
+        var history = ""
+        fun getHistoryBuffer() = this
+        fun getLines() = history
         fun getScreenLines(): String = text
     }
 
@@ -17,18 +19,9 @@ class TerminalCommandRunnerTest {
 
         fun executeCommand(line: String) {
             commands += line
-            buffer.text += when {
-                line == "echo native-terminal-ok" -> "user@box$ $line\nnative terminal output\n"
-                line.startsWith("echo FOXXYCODE_EXIT_") -> {
-                    val marker = line.removePrefix("echo ").removeSuffix("\$?")
-                    "user@box$ $line\n${marker}0\n"
-                }
-                line.startsWith("echo FOXXYCODE_DONE_") -> {
-                    val marker = line.removePrefix("echo ")
-                    "user@box$ $line\n$marker\n"
-                }
-                else -> ""
-            }
+            val suffix = line.substringAfter("echo FOXXYCODE_START_").substringBefore(";")
+            buffer.history = "user@box$ $line\nFOXXYCODE_START_$suffix\nnative terminal output"
+            buffer.text = "FOXXYCODE_EXIT_${suffix}_0\nFOXXYCODE_DONE_$suffix\n"
         }
 
         fun getTerminalTextBuffer(): FakeTextBuffer = buffer
@@ -59,9 +52,8 @@ class TerminalCommandRunnerTest {
         fun getTerminalTextBuffer(): FakeTextBuffer {
             reads++
             if (reads == 2) {
-                val exit = commands[1].removePrefix("echo ").removeSuffix("\$?")
-                val done = commands[2].removePrefix("echo ")
-                buffer.text += "delayed output\n${exit}0\n$done\n"
+                val suffix = commands.single().substringAfter("FOXXYCODE_START_").substringBefore(";")
+                buffer.text += "FOXXYCODE_START_$suffix\ndelayed output\nFOXXYCODE_EXIT_${suffix}_0\nFOXXYCODE_DONE_$suffix\n"
             }
             return buffer
         }
@@ -78,10 +70,16 @@ class TerminalCommandRunnerTest {
         assertTrue(result.handled)
         assertEquals("", result.error)
         assertEquals("native terminal output\n(exit code 0)", result.output)
-        assertEquals(3, widget.commands.size)
-        assertEquals("echo native-terminal-ok", widget.commands[0])
-        assertTrue(widget.commands[1].startsWith("echo FOXXYCODE_EXIT_"))
-        assertTrue(widget.commands[2].startsWith("echo FOXXYCODE_DONE_"))
+        assertEquals(1, widget.commands.size)
+        assertTrue(widget.commands.single().contains("echo native-terminal-ok"))
+    }
+
+    @Test
+    fun powershellSendsOneStatementAndQuotesApostrophes() {
+        val widget = FakeWidget()
+        val result = FoxxyCodeTerminalCommandRunner.runWidget(widget, "echo 'hi'", 1000, powershell = true)
+        assertTrue(widget.commands.single().contains("echo ''hi''"))
+        assertEquals("native terminal output\n(exit code 0)", result.output)
     }
 
     @Test
@@ -99,7 +97,7 @@ class TerminalCommandRunnerTest {
         val result = FoxxyCodeTerminalCommandRunner.runWidget(widget, "sleep 120", 1)
         assertTrue(result.handled)
         assertTrue(result.error.contains("command still running in the IDE terminal"))
-        assertEquals(3, widget.commands.size)
+        assertEquals(1, widget.commands.size)
     }
 
     @Test
@@ -112,8 +110,9 @@ class TerminalCommandRunnerTest {
     }
 
     @Test
-    fun `a changed terminal API declines before local execution takes over`() {
+    fun `an ambiguous submission never falls back to local execution`() {
         val result = FoxxyCodeTerminalCommandRunner.runWidget(BrokenWidget(), "echo hi", 1_000)
-        assertFalse(result.handled)
+        assertTrue(result.handled)
+        assertTrue(result.error.contains("unknown"))
     }
 }

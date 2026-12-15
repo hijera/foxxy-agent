@@ -83,16 +83,20 @@ export class CoddyToolExecutor {
       return failed(`IDE edit outcome is unknown (${(error as Error).message}); inspect the document before retrying`);
     }
     if (!applied) return failed("the editor rejected the workspace edit; inspect the document before retrying");
-    const editedVersion = document?.version ?? 0;
-    const editedText = document?.getText() ?? "";
-
-    if (exists) {
+    const expected = normalizeEol(stripBom(after));
+    if (document) {
+      // A single replacement advances the version once. A later change may
+      // already be visible by the time the extension receives the result.
+      const editedVersion = version + 1;
+      if (document.version !== editedVersion || normalizeEol(document.getText()) !== expected) {
+        return failed("document changed during the IDE edit; inspect the buffer before retrying");
+      }
       try {
-        if (await document!.save()) return handled("applied through the IDE document");
+        if (await document.save()) return handled("applied through the IDE document");
       } catch {
         // Roll back below.
       }
-      const restored = await this.restore(document!, before, editedVersion, editedText);
+      const restored = await this.restore(document, before, editedVersion, expected);
       return failed(restored
         ? "could not save the editor document; the original text was restored"
         : "could not save the editor document; inspect the mutated buffer before retrying");
@@ -100,7 +104,7 @@ export class CoddyToolExecutor {
 
     try {
       const created = await vscode.workspace.openTextDocument(uri);
-      if (created && await created.save()) return handled(`created ${file}`);
+      if (created && normalizeEol(created.getText()) === expected && await created.save()) return handled(`created ${file}`);
     } catch {
       // The creation may already be visible in the editor or on disk.
     }
@@ -108,7 +112,7 @@ export class CoddyToolExecutor {
   }
 
   private async restore(document: vscode.TextDocument, before: string, editedVersion: number, editedText: string): Promise<boolean> {
-    if (document.version !== editedVersion || document.getText() !== editedText) return false;
+    if (document.version !== editedVersion || normalizeEol(document.getText()) !== editedText) return false;
     try {
       const rollback = new vscode.WorkspaceEdit();
       rollback.replace(vscode.Uri.file(document.uri.fsPath), fullRange(document), before);
