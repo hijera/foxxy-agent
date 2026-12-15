@@ -7,7 +7,7 @@ import (
 
 	"github.com/jezek/xgb/xproto"
 
-	"github.com/hijera/foxxycode-agent/external/cli/markup"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/markup"
 )
 
 func TestKeymapTypesBothGroupsAndBothCases(t *testing.T) {

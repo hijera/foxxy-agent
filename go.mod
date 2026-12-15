@@ -5,6 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
+	github.com/EvilFreelancer/coddy-agent v0.0.0-20261018182257-d20b67354531
 	github.com/EvilFreelancer/tgfake v1.1.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.1
 	github.com/VictoriaMetrics/metrics v1.44.1
@@ -23,10 +24,8 @@ require (
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 	github.com/jedib0t/go-pretty/v6 v6.5.9
 	github.com/jezek/xgb v1.3.1
-	github.com/mattn/go-runewidth v0.0.15
 	github.com/ncruces/zenity v0.10.14
 	github.com/openai/openai-go v1.12.0
-	github.com/rivo/uniseg v0.4.7
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/tidwall/gjson v1.18.0
 	github.com/yuin/goldmark v1.8.5
@@ -70,8 +69,10 @@ require (
 	github.com/josephspurrier/goversioninfo v1.4.1 // indirect
 	github.com/kevinburke/ssh_config v1.2.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
+	github.com/mattn/go-runewidth v0.0.15 // indirect
 	github.com/pjbgf/sha1cd v0.6.0 // indirect
 	github.com/randall77/makefat v0.0.0-20210315173500-7ddd0e42c844 // indirect
+	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/sergi/go-diff v1.4.0 // indirect
 	github.com/skeema/knownhosts v1.3.1 // indirect
 	github.com/spf13/pflag v1.0.7 // indirect
@@ -86,3 +87,5 @@ require (
 )
 
 tool github.com/EvilFreelancer/tgfake/cmd/tgfake
+
+replace github.com/EvilFreelancer/coddy-agent => github.com/coddy-project/coddy-agent v0.0.0-20261018182257-d20b67354531

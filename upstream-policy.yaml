@@ -2,11 +2,45 @@ version: 1
 rules:
   - action: generated
     paths:
+      - external/ui/index.html
       - external/ui/app.js
       - external/ui/events-worker.js
       - external/ui/styles.css
       - external/ui/chunks/**
+      - external/ui/manifest.webmanifest
+      - external/ui/sw.js
+      - external/ui/icon-*.png
     reason: Rebuild embedded SPA assets from the adapted sources; do not merge generated output.
+    cost: false
+  - action: skip
+    paths:
+      - editors/**
+      - site/**
+      - UPSTREAM_PACKAGES.md
+      - scripts/brand/**
+      - internal/brand/**
+      - internal/idecopy/**
+      - internal/ideenv/**
+      - internal/ideterm/**
+      - internal/netx/proxytest/**
+      - internal/project/**
+      - internal/textutil/**
+      - internal/tools/browser/**
+      - internal/workcopy/**
+      - internal/idehost/**
+      - internal/desktop/**
+      - internal/autocomplete/**
+      - internal/svn/**
+      - internal/svnws/**
+      - internal/tools/svn/**
+      - internal/export/**
+      - internal/forkguard/**
+      - external/httpserver/foxxy_extensions.go
+      - external/ui/src/styles/fork/**
+      - external/ui/src/ui/onboarding/**
+      - scripts/upstream*.py
+      - scripts/test_upstream*.py
+    reason: FoxxyCode extensions and sync tooling are maintained locally.
     cost: false
   - action: manual
     paths:

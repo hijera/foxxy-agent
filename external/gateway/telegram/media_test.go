@@ -22,7 +22,7 @@ import (
 	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
-	"github.com/hijera/foxxycode-agent/external/gateway/replyquote"
+	"github.com/EvilFreelancer/coddy-agent/external/gateway/replyquote"
 	"github.com/hijera/foxxycode-agent/external/gateway/sessionstore"
 	"github.com/hijera/foxxycode-agent/internal/config"
 )

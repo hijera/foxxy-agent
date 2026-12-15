@@ -11,7 +11,7 @@ import (
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 
-	"github.com/hijera/foxxycode-agent/external/cli/xutil"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/xutil"
 	"github.com/hijera/foxxycode-agent/external/cli/xutil/xvfbtest"
 )
 

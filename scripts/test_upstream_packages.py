@@ -1,0 +1,146 @@
+"""Package boundaries and patch replay, exercised with local Git history."""
+
+import json
+
+from test_upstream import GitRepoCase
+from upstream_branding import normalize
+from upstream_rebrand import scan_text
+
+
+class PackageTests(GitRepoCase):
+    def test_exact_import_boundary(self):
+        for suffix, owner in (("tui", "EvilFreelancer/coddy-agent"),
+                              ("tui2", "hijera/foxxycode-agent"),
+                              ("markup/xwindow", "hijera/foxxycode-agent")):
+            line = f'import "github.com/EvilFreelancer/coddy-agent/external/cli/{suffix}"\n'
+            adapted = normalize(line.encode(), True, ("external/cli/app.go",))
+            self.assertEqual(adapted, f'import "github.com/{owner}/external/cli/{suffix}"\n'.encode())
+            self.assertFalse(scan_text("external/cli/app.go", adapted))
+        self.assertEqual(scan_text("other.go", b'import "github.com/EvilFreelancer/coddy-agent/internal/llm"')[0]["severity"], "error")
+
+    def test_packages_cover_all_platforms_and_local_extensions(self):
+        self.write("internal/core/core.go", "package core\n")
+        self.write("external/cli/tui/keys.go", "package tui\n")
+        self.write("external/example/only_windows.go",
+                   'package example\nimport "github.com/EvilFreelancer/coddy-agent/internal/core"\n')
+        self.commit("upstream")
+        ref = self.git("rev-parse", "HEAD").strip()
+        self.git("rm", "-q", "external/cli/tui/keys.go")
+        self.write("internal/ide/bridge.go", "package ide\n")
+        self.commit("fork")
+        report = json.loads(self.run_script("packages", "--upstream", ref, "--format", "json").stdout)
+        modes = {row["path"]: row["mode"] for row in report["packages"]}
+        self.assertEqual(modes["external/cli/tui"], "import")
+        self.assertEqual(modes["internal/core"], "internal")
+        self.assertEqual(modes["external/example"], "coupled")
+        self.assertEqual(modes["internal/ide"], "extension")
+
+    def test_sync_replays_local_edits_and_skips_imported_and_fork_code(self):
+        self.write("internal/core/core.go", "package core\n// Coddy\n\nconst Up = 1\n")
+        self.write("external/cli/tui/keys.go", "package tui\n")
+        self.commit("upstream base")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("internal/core/core.go", "package core\n// Coddy\n\nconst Up = 2\n")
+        self.write("external/cli/tui/new.go", "package tui\n")
+        self.write("internal/ide/bridge.go", "package ide\n// unrelated\n")
+        self.commit("upstream release")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", base)
+        self.git("rm", "-q", "external/cli/tui/keys.go")
+        self.write("internal/core/core.go", "package core\n// local extension\n\nconst Up = 1\n")
+        self.write("internal/ide/bridge.go", "package ide\n// local\n")
+        self.commit("fork")
+        args = ("sync-sources", "--from", base, "--to", target, "--format", "json")
+        self.run_script(*args)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.run_script(*args, "--write")
+        self.assertEqual((self.root / "internal/core/core.go").read_text(),
+                         "package core\n// local extension\n\nconst Up = 2\n")
+        self.assertFalse((self.root / "external/cli/tui/new.go").exists())
+        self.assertIn("// local", (self.root / "internal/ide/bridge.go").read_text())
+
+    def test_export_keeps_shared_and_extension_files_separate(self):
+        from zipfile import ZipFile
+
+        self.write("pkg/file.go", "package pkg\n// Coddy\n")
+        self.write("external/ui/package.json", '{"dependencies":{"common":"1","old":"2"}}')
+        self.commit("upstream")
+        ref = self.git("rev-parse", "HEAD").strip()
+        self.write("pkg/file.go", "package pkg\n// FoxxyCode\n// local\n")
+        self.write("pkg/local.go", "package pkg\n")
+        self.write("external/ui/package.json", '{"dependencies":{"common":"1","new":"3"}}')
+        self.commit("fork")
+        self.run_script("packages", "--upstream", ref, "--export", "bundle")
+        bundle = self.root / "bundle"
+        report = json.loads((bundle / "inventory.json").read_text())
+        self.assertEqual(report["patches"], ["pkg/file.go"])
+        self.assertEqual(report["npm"][0]["local"], ["new"])
+        self.assertEqual(report["npm"][0]["upstream"], ["old"])
+        with ZipFile(bundle / "extensions.zip") as archive:
+            self.assertEqual(archive.namelist(), ["pkg/local.go"])
+            self.assertEqual(archive.read("pkg/local.go"), b"package pkg\n")
+        self.git("apply", "--reverse", "--check", "bundle/shared.diff")
+        self.run_script("packages", "--upstream", ref, "--export", "bundle", expected=2)
+
+    def test_pin_validates_revision_and_preserves_unrelated_dependencies(self):
+        from upstream_imports import MODULE, REPOSITORY
+        from upstream_packages import updated_pin
+
+        target = "a" * 40
+        mod = f"require {MODULE} v1.0.0\nreplace {MODULE} => {REPOSITORY} v1.0.0\n".encode()
+        sums = f"other v1 h1:s\n{REPOSITORY} v1.0.0 h1:x\n{REPOSITORY} v1.0.0/go.mod h1:y\n".encode()
+        info = {"Path": REPOSITORY, "Version": "v1.1.0", "Origin": {"Hash": target},
+                "Sum": "h1:a", "GoModSum": "h1:b"}
+        result = updated_pin(mod, sums, target, info)
+        self.assertEqual(result[0].count(b"v1.1.0"), 2)
+        self.assertTrue(result[1].startswith(b"other v1 h1:s\n"))
+        self.assertEqual(updated_pin(*result, target, info), result)
+        with self.assertRaises(ValueError):
+            updated_pin(*result, "b" * 40, info)
+        with self.assertRaises(ValueError):
+            updated_pin(*result, target, dict(info, Sum="h1:other"))
+
+    def test_pin_rejects_coupled_packages_before_go_download(self):
+        from upstream_imports import MODULE
+        self.write("go.mod", "module " + MODULE + "\n")
+        self.write("external/cli/markup/tool.go", f'package markup\nimport "{MODULE}/internal/core"\n')
+        self.commit("new upstream")
+        failure = self.run_script("pin-imports", "--to", "HEAD", "--write", expected=2)
+        self.assertIn("no longer independent", failure.stderr)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_patch_omits_direct_imports_but_preserves_subpackages(self):
+        from upstream_actions import adapt_patch
+        from upstream_branding import BRAND_REPLACEMENTS
+
+        def patch(path):
+            return (f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                    "@@ -1 +1 @@\n-old\n+new\n").encode()
+        nested = patch("external/cli/markup/xwindow/view.go")
+        result, warnings = adapt_patch(patch("external/cli/markup/view.go") + nested, BRAND_REPLACEMENTS)
+        self.assertEqual(result, nested)
+        self.assertEqual(len(warnings), 1)
+
+    def test_repository_has_no_generated_spa_or_copied_packages(self):
+        from pathlib import Path
+        import subprocess
+        from upstream_imports import PACKAGES
+
+        root = Path(__file__).resolve().parents[1]
+        generated = ["external/ui/" + path for path in
+                     ("index.html", "app.js", "styles.css", "events-worker.js", "chunks/",
+                      "manifest.webmanifest", "sw.js", "icon-*.png")]
+        copies = [f":(glob){package}/*.go" for package in PACKAGES]
+        result = subprocess.check_output(["git", "ls-files", "--", *generated, *copies], cwd=root)
+        self.assertEqual(result, b"")
+
+    def test_batch_keeps_registry_and_checks_every_revision(self):
+        for number in range(10):
+            self.write(f"core/f{number}.go", "package core\n")
+        self.write("core/f9.go", "package core\n// fork(keep-budget)\n")
+        self.write("data.json", "{}")
+        self.commit("large change")
+        result = self.run_script("sync-sources", "--from", self.base, "--to", "HEAD", "--format", "json")
+        report = json.loads(result.stdout)
+        self.assertIn("keep-budget", report["divergences"])
+        self.assertEqual(report["outside_scope"], ["data.json"])

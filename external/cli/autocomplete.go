@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/mention"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )

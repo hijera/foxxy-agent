@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/external/cli/xutil"
 	"github.com/hijera/foxxycode-agent/external/cli/clipimage"
 	"github.com/hijera/foxxycode-agent/external/cli/markup/xwindow"
-	"github.com/hijera/foxxycode-agent/external/cli/xutil"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 )
 

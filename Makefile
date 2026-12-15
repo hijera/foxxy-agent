@@ -380,16 +380,20 @@ TEST_TAG_SETS := \
 	gateway,metrics \
 	$(FULL_TAGS_CSV)
 
+.PHONY: test-imports
+test-imports:
+	python scripts/upstream_imports.py
+
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
 # the one gate a change is expected to pass before it leaves this machine.
-test: test-agent-rules ui-build ui-test
+test: test-agent-rules ui-build ui-test test-imports
 	go test -tags=$(FULL_TAGS_CSV) ./...
 
 # Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run
 # it locally only when a build-tag boundary moved and one combination is not
 # enough.
-test-matrix: test-agent-rules ui-build ui-test
+test-matrix: test-agent-rules ui-build ui-test test-imports
 	go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
 		echo "go test -tags=$$tags ./..."; \

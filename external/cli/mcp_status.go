@@ -9,7 +9,7 @@ package cli
 // session.MCPConnectUpdate, a control update that never reaches the ACP wire.
 
 import (
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 

@@ -13,8 +13,8 @@ import (
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 
-	"github.com/hijera/foxxycode-agent/external/cli/markup"
-	"github.com/hijera/foxxycode-agent/external/cli/xutil"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/markup"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/xutil"
 )
 
 // Title is the window's title.

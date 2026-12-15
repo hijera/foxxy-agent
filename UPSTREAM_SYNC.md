@@ -1,12 +1,73 @@
 # Upstream sync tracker
 
-Operational index for manual ports from `https://github.com/coddy-project/coddy-agent`
+Operational index for reviewed ports from `https://github.com/coddy-project/coddy-agent`
 (remote `upstream`) into FoxxyCode. A direct `git merge upstream/main` is not used.
 
 - **Per-commit decisions:** `ports.yaml` is the authoritative ledger.
 - **Current state and standing divergences:** this file.
 - **Detailed wave reports, validation logs and old follow-ups:**
   `docs/plans/upstream-sync-history.md`; read them on demand, not for every sync.
+
+## Package imports and source synchronization
+
+[Package audit](UPSTREAM_PACKAGES.md) covers the Go directories across build tags
+and the npm manifests. The module still declares `github.com/EvilFreelancer/coddy-agent`.
+A versioned `replace` resolves that name from `github.com/coddy-project/coddy-agent`.
+The four public leaves in `scripts/upstream_imports.py` share one revision. Their
+tests run with `make test-imports`. Go downloads the whole module into its cache.
+The fork keeps its branded X11 window and the Xvfb helper using local platform code.
+Go's internal visibility and distinct types at the session and configuration
+boundaries keep the other integrations local.
+
+The UI imports npm dependencies from `external/ui/package.json`. Build with
+`make ui-build` before using the Go UI tag. Keep the emitted entry points, workers,
+styles and lazy chunks out of Git. The production binary embeds these files.
+
+Use a clean checkout with committed fork changes. Install the helper requirements
+from `scripts/requirements-upstream.txt`. Fetch both upstream revisions first.
+`BASE` is the actual source revision already ported on this branch. `NEXT` is
+the chosen newer commit on the same line of history. Use the full hashes when
+tag names overlap with fork releases.
+
+```bash
+git fetch upstream main
+python scripts/upstream.py packages --upstream "$BASE" --export build/overlay-before
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT"
+python scripts/upstream.py pin-imports --to "$NEXT"
+```
+
+The export directory must be new. It contains a file inventory, `extensions.zip`
+with fork-only Go and UI sources, and `shared.diff` against a path- and
+brand-normalized base. The committed fork sources remain authoritative.
+Changes outside Go and `external/ui/src` (including assets, test data, manifests
+and build scripts) need their own review. The export is a review aid and covers
+only the source set listed in the inventory.
+
+Both update commands preview by default. Source sync uses a three-way merge
+between the normalized upstream base, fork HEAD and upstream target. Check the
+outside-scope list and each skipped path. Policy protects local extensions,
+direct imports, generated files and registered divergences. Keep new HTTP
+registrations in `external/httpserver/foxxy_extensions.go`. Place new independent
+features in their own packages or files and register dedicated paths in
+`upstream-policy.yaml`. The pin command asks Go for the exact revision and sums,
+and stops for a changed module name, missing package or new in-module coupling.
+
+```bash
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT" --write
+python scripts/upstream.py pin-imports --to "$NEXT" --write
+go mod tidy -diff
+go mod verify
+git diff --check
+make test
+make lint
+make docs-check
+```
+
+Resolve skipped items by hand, format changed Go sources and review the diff.
+After committing the source changes, refresh the audit from HEAD with
+`python scripts/upstream.py packages --upstream "$NEXT"` and compare the new
+inventory with the original export. Follow the wave verification and ledger
+steps below. Source synchronization never updates the checkpoint or ledger.
 
 ## Current synchronization campaign
 

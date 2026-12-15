@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 )
 
 // Theme role names follow pi's theme schema (theme/dark.json).
