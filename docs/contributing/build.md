@@ -307,6 +307,28 @@ $env:FOXXYCODE_HOME = $smokeHome
 # The onboarding modal stays closed. Remove only $smokeHome afterwards.
 ```
 
+### Desktop MSI
+
+On Windows, **`make msi`** builds the WebView2 desktop app and the full CLI, then creates
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. The per-user package installs
+**`foxxycode.exe`** and **`foxxycode-desktop.exe`** under **`%LOCALAPPDATA%\Programs\foxxycode`**, adds that directory
+to the user's **`Path`**, and creates a Start menu shortcut for the desktop binary. No administrator rights are
+required, and uninstall leaves **`~/.foxxycode`** intact.
+
+```bash
+make msi
+# Override the output directory or the version embedded in the package:
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+**`packaging/windows/product.wxs`** defines the package. **`scripts/build-msi.ps1`** copies both binaries to a
+temporary directory and invokes WiX v3. Set **`WIX`** to the installation root or the directory containing
+**`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
+If it cannot find them there, the script downloads portable WiX 3.14.1
+into **`build/tools/wix-3.14.1`**, verifies its pinned SHA-256, and never installs a global tool. The MSI version is
+the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build), while the artifact name
+keeps the full version string.
+
 ## Distribution packages
 
 **`make deb`** and **`make rpm`** build the Linux packages a release publishes; **`make brew`**

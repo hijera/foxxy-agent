@@ -200,12 +200,38 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ## Windows
 
+### MSI для текущего пользователя
+
+В Windows можно собрать установщик MSI для настольного приложения на WebView2.
+
+```bash
+make msi
+# -> dist/foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+Откройте MSI двойным щелчком или запустите установку из PowerShell.
+
+```powershell
+msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+Установщик помещает два бинарника в **`%LOCALAPPDATA%\Programs\foxxycode`**. В **`foxxycode.exe`** входит полная
+версия CLI с **`-p`**, интерактивной консолью и **`acp`**. Файл **`foxxycode-desktop.exe`** запускает графический
+интерфейс на WebView2. Установщик создаёт ярлык в меню "Пуск" и добавляет каталог в начало пользовательской
+переменной **`Path`**. Права администратора не нужны. Откройте новый терминал и выполните **`foxxycode -p "..."`**
+для разового запроса. Для запуска настольного приложения используйте ярлык.
+
+Чтобы обновить оба бинарника, установите более новый MSI. Команда **`foxxycode update`** обновляет только CLI.
+Не запускайте **`foxxycode-desktop update`**, иначе команда заменит настольное приложение бинарником CLI.
+Для удаления воспользуйтесь параметрами Windows или командой **`msiexec /x <path-to-the-msi>`**.
+Windows удалит оба бинарника, ярлык и запись в **`Path`**. Настройки и сессии останутся в **`%USERPROFILE%\.foxxycode`**.
 
 ### Куда ставится FoxxyCode
 
 | Что | Путь |
 |------|------|
-| Бинарник | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| CLI | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| Настольное приложение | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode-desktop.exe` |
 | Конфигурация | `%USERPROFILE%\.foxxycode\config.yaml` |
 | Сессии и память | `%USERPROFILE%\.foxxycode\sessions\` |
 
@@ -249,4 +275,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=0762c519fc9f920a -->
+<!-- docsgen:source sha256=bd929398d882ae86 -->

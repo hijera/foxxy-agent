@@ -238,6 +238,28 @@ $env:FOXXYCODE_HOME = $smokeHome
 # The onboarding modal stays closed. Remove only $smokeHome afterwards.
 ```
 
+### MSI для настольного приложения
+
+В Windows команда **`make msi`** собирает настольное приложение на WebView2 и полную версию CLI, затем создаёт
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. Установщик помещает **`foxxycode.exe`** и
+**`foxxycode-desktop.exe`** в **`%LOCALAPPDATA%\Programs\foxxycode`**, добавляет этот каталог в пользовательскую
+переменную **`Path`** и создаёт ярлык приложения в меню "Пуск". Права администратора не нужны.
+При удалении приложения каталог **`~/.foxxycode`** сохраняется.
+
+```bash
+make msi
+# Override the output directory or the version embedded in the package:
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+Файл **`packaging/windows/product.wxs`** описывает пакет. Скрипт **`scripts/build-msi.ps1`** копирует оба бинарника
+во временный каталог и запускает WiX v3. Укажите в **`WIX`** корень установки или каталог с **`candle.exe`** и
+**`light.exe`**. Если **`WIX`** не задана, скрипт ищет обе утилиты в **`PATH`**. Если найти их не удалось,
+скрипт загружает переносную версию WiX 3.14.1 в **`build/tools/wix-3.14.1`** и проверяет SHA-256 по эталонному
+значению. Глобальная установка не требуется. Версия MSI берётся из начальной части **`X.Y.Z`** строки
+**`VERSION`**. Для сборок разработки без версии SemVer скрипт использует **`0.0.0`**.
+В имени файла сохраняется полная строка версии.
+
 ## Пакеты распространения
 
 **`make deb`** и **`make rpm`** собирают пакеты Linux, которые публикует релиз; **`make brew`** рендерит Homebrew cask для одного.
@@ -616,4 +638,4 @@ go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=33cbb813e054e233 -->
+<!-- docsgen:source sha256=1b9959b625d6faac -->
