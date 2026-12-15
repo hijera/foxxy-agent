@@ -52,6 +52,10 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     private val terminating = CopyOnWriteArrayList<KillableProcessHandler>()
 
     @Volatile
+    var executorToken: String = ""
+        private set
+
+    @Volatile
     var baseUrl: String? = null
         private set
 
@@ -178,6 +182,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         stage("proxy_resolution_end")
         log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
         cmd.withEnvironment(proxy.env)
+        val token = java.util.UUID.randomUUID().toString()
+        cmd.withEnvironment("FOXXYCODE_IDE_EXECUTOR_TOKEN", token)
         cmd.withWorkDirectory(project.basePath ?: System.getProperty("user.home"))
 
         indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.indicator.launching"), host, port.toString())
@@ -235,7 +241,10 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         stage("readiness_start")
         waitForReady(url, indicator)
         stage("readiness_end")
-        launchGate.run(ticket) { baseUrl = url }
+        launchGate.run(ticket) {
+            executorToken = token
+            baseUrl = url
+        }
         stage("locale_start")
         adoptBackendLocale(url)
         stage("ready")
@@ -295,6 +304,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             }
             launchGate.run(ticket) {
                 coddyLaunchSignature = launchSignature
+                executorToken = ""
                 baseUrl = url
             }
             adoptBackendLocale(url)

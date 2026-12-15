@@ -32,7 +32,7 @@ func TestTryDelegateToolCallKeepsUnknownOutcomeWhenTurnIsCancelled(t *testing.T)
 		cancel: cancel,
 	}
 	ag := newDelegateTestAgent(t, sender)
-	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "run_command", InputJSON: `{"command":"echo once"}`}, nil, "sess", nil)
+	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "touch", InputJSON: `{"path":"once"}`}, nil, "sess", nil)
 	if !handled {
 		t.Fatal("a dispatched call must not fall back after cancellation")
 	}
@@ -45,12 +45,12 @@ func TestTryDelegateToolCallKeepsUnknownOutcomeWhenTurnIsCancelled(t *testing.T)
 }
 
 func TestDelegableToolKeepsRuntimeOwnedToolsLocal(t *testing.T) {
-	for _, name := range []string{"read", "write", "edit", "apply_patch", "plan_write", "mkdir", "rm", "mv", "touch", "run_command", "server__tool"} {
+	for _, name := range []string{"read", "write", "edit", "apply_patch", "plan_write", "mkdir", "rm", "mv", "touch", "server__tool"} {
 		if !delegableTool(name) {
 			t.Errorf("%s must be delegable", name)
 		}
 	}
-	for _, name := range []string{"question", "todo_write", "background_output", "spawn_agent", "config_commit", "switch_model", ""} {
+	for _, name := range []string{"run_command", "question", "todo_write", "background_output", "spawn_agent", "config_commit", "switch_model", ""} {
 		if delegableTool(name) {
 			t.Errorf("%s must stay local", name)
 		}

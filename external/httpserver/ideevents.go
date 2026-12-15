@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +17,15 @@ import (
 type ideEvent = idehost.Event
 
 var ideEvents = idehost.NewHub()
+
+// Consume the launch credential before any shell, MCP or hook children start.
+// It grants executor registration only, never general HTTP API access.
+var ideExecutorToken = func() string {
+	const key = "FOXXYCODE_IDE_EXECUTOR_TOKEN"
+	token := os.Getenv(key)
+	_ = os.Unsetenv(key)
+	return token
+}()
 
 // ideHandlesFromQuery reads the comma-separated tool names a subscriber can
 // execute from ?handles=... on the SSE stream ("*" means all of them). A
@@ -46,9 +56,15 @@ func (s *Server) foxxycodeIdeEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"streaming unsupported"}}`, http.StatusInternalServerError)
 		return
 	}
+	handles := ideHandlesFromQuery(r)
+	if len(handles) > 0 && !acceptBearer([]string{ideExecutorToken}, r.Header.Get("X-FoxxyCode-IDE-Token")) &&
+		!acceptBearer(s.authPolicyNow().tokens, bearerToken(r)) {
+		http.Error(w, "IDE executor credential required", http.StatusUnauthorized)
+		return
+	}
 	writeSSEHeaders(w)
 
-	ch := ideEvents.SubscribeHandled(ideHandlesFromQuery(r), strings.TrimSpace(r.URL.Query().Get("workspace")))
+	ch := ideEvents.SubscribeHandled(handles, strings.TrimSpace(r.URL.Query().Get("workspace")))
 	defer ideEvents.Unsubscribe(ch)
 
 	// Prime the stream so clients see a response immediately.

@@ -21,8 +21,9 @@ import java.nio.charset.StandardCharsets
  */
 class FoxxyCodeIdeEventClient(
     private val baseUrl: String,
-    private val handles: String = "write,edit,apply_patch,run_command,read,plan_write,mkdir,rm,mv,touch",
+    private val handles: String = "write,edit,apply_patch,read,plan_write,mkdir,rm,mv,touch",
     private val workspace: String = "",
+    val executorToken: String = "",
     private val onEvent: (FoxxyCodeEditEvent) -> Unit,
 ) {
     private val log = logger<FoxxyCodeIdeEventClient>()
@@ -78,6 +79,10 @@ class FoxxyCodeIdeEventClient(
 
     private fun readStream() {
         val conn = URI.create(eventsUrl()).toURL().openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        if (executorToken.isNotEmpty() && handles.isNotBlank()) {
+            conn.setRequestProperty("X-FoxxyCode-IDE-Token", executorToken)
+        }
         conn.connectTimeout = 3000
         conn.readTimeout = 0 // stream stays open
         conn.requestMethod = "GET"

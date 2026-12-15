@@ -16,7 +16,6 @@ import dev.foxxycode.intellij.process.FoxxyCodeProcessManager
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import dev.foxxycode.intellij.terminal.FoxxyCodeTerminalCommandRunner
 import dev.foxxycode.intellij.terminal.TerminalCommandTiming
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -261,7 +260,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         // its event carries the path/before/after preview like a plain write.
         when (ev.tool) {
             "run_command" -> {
-                if (settings.ideExecTerminal) runInTerminal(ev) else respond(ev, notHandled())
+                if (ev.hook && settings.ideExecTerminal) runInTerminal(ev) else respond(ev, notHandled())
                 return
             }
             "read" -> {
@@ -663,13 +662,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         }
         val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/ide/tool-result"
-        val body = JsonObject().apply {
-            addProperty("toolCallId", ev.toolCallId)
-            addProperty("nonce", ev.nonce)
-            addProperty("status", outcome.status)
-            outcome.output?.let { addProperty("output", it) }
-            outcome.error?.let { addProperty("error", it) }
-        }.toString()
+        val body = toolResultBody(ev.toolCallId, ev.nonce, outcome.status, outcome.output, outcome.error)
         // Fire-and-forget on a background thread; the response is a 204 when the
         // call resolved. A non-2xx means the answer never reached the agent (a
         // stale nonce, the server stopped waiting) - the applied change is then
@@ -682,7 +675,8 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 conn.readTimeout = 5000
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
                 val code = conn.responseCode
                 if (code < 200 || code > 299) {
                     val detail = try {
@@ -698,6 +692,23 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             }
         }
     }
+}
+
+// Match the HTTP limit on the complete JSON envelope after escaping and UTF-8 encoding.
+internal fun toolResultBody(id: String, nonce: String, status: String, output: String?, error: String?): ByteArray {
+    val result = JsonObject().apply {
+        addProperty("toolCallId", id)
+        addProperty("nonce", nonce)
+        addProperty("status", status)
+        output?.let { addProperty("output", it) }
+        error?.let { addProperty("error", it) }
+    }
+    val bytes = result.toString().toByteArray(StandardCharsets.UTF_8)
+    if (bytes.size <= 4 * 1024 * 1024) return bytes
+    result.remove("output")
+    result.addProperty("status", "handled")
+    result.addProperty("error", "IDE result exceeds 4 MiB. For read, retry with a smaller limit and offset.")
+    return result.toString().toByteArray(StandardCharsets.UTF_8)
 }
 
 /** Never hand a junction to a recursive VFS delete. Fail closed on attribute errors. */

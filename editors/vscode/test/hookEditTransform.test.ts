@@ -12,6 +12,13 @@ describe("applyHookEdit", () => {
     expect(() => applyHookEdit("edit", { oldString: "missing", newString: "x" }, "body")).toThrow("oldString not found");
   });
 
+  it("rejects malformed ranges before replacing the document", () => {
+    for (const oldString of [123, null, false, undefined]) {
+      expect(() => applyHookEdit("edit", { oldString, newString: "new" }, "keep 123 keep")).toThrow("oldString");
+    }
+    expect(applyHookEdit("edit", { oldString: "", newString: "new" }, "")).toBe("new");
+  });
+
   it("applies a unified patch", () => {
     const diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+2\n";
     expect(applyHookEdit("apply_patch", { patch: diff }, "one\ntwo\n")).toBe("one\n2\n");

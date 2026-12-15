@@ -918,7 +918,9 @@ test("a failed Stop of a watched turn resumes the relay after the frame it showe
   expect(stopAlert).toHaveTextContent(/stop.*try again/i);
   await waitFor(() => expect(backend.relays).toHaveLength(2));
   const rejoin = backend.requests
-    .filter((r) => r.path.startsWith(`/foxxycode/sessions/${A}/composer-stream`))
+    .filter((r) =>
+      r.path.startsWith(`/foxxycode/sessions/${A}/composer-stream`),
+    )
     .at(-1)!;
   expect(new Headers(rejoin.init.headers).get("Last-Event-ID")).toBe("1");
   await act(async () => {
@@ -993,7 +995,9 @@ test("a failed Stop does not bring an answered permission prompt back", async ()
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }));
   await waitFor(() =>
-    expect(backend.count(`/foxxycode/sessions/${A}/permission`, "POST")).toBe(1),
+    expect(backend.count(`/foxxycode/sessions/${A}/permission`, "POST")).toBe(
+      1,
+    ),
   );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull(),
@@ -1078,7 +1082,9 @@ test("a turn stopped at its permission prompt leaves nothing waiting for the rea
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument(),
   );
   await waitFor(() =>
-    expect(backend.count(`/foxxycode/sessions/${A}/messages`)).toBeGreaterThan(2),
+    expect(backend.count(`/foxxycode/sessions/${A}/messages`)).toBeGreaterThan(
+      2,
+    ),
   );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2033,12 +2039,56 @@ describe("a send the server never took keeps the prompt and its images", () => {
   });
 });
 
-
 describe("paste-chip recovery", () => {
+  test("accepting one send preserves a new paste of the same range", async () => {
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    const admitted = deferred<Response>();
+    backend.override = (r) => {
+      if (r.path === "/foxxycode/ide/paste-classify")
+        return json({
+          kind: "file",
+          pathRel: "a.go",
+          startLine: 1,
+          endLine: 1,
+        });
+      if (r.path === "/v1/responses" && !backend.posts.length) {
+        backend.posts.push({
+          sid: A,
+          stream: new ControlledStream(r.init.signal),
+        });
+        return admitted.promise;
+      }
+      return undefined;
+    };
+    await mount();
+    for (const literal of ["first pasted fragment", "second pasted fragment"]) {
+      fireEvent.paste(composer(), {
+        clipboardData: { getData: () => literal },
+      });
+      await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+      if (literal === "first pasted fragment") {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(backend.posts).toHaveLength(1));
+      }
+    }
+    await act(async () => {
+      admitted.resolve(backend.posts[0]!.stream.response);
+      backend.posts[0]!.stream.end();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(2));
+    const requests = backend.requests.filter((r) => r.path === "/v1/responses");
+    expect(
+      JSON.parse(String(requests[1]!.init.body)).attachments[0].source.literal,
+    ).toBe("second pasted fragment");
+  });
+
   test("Stop during the pre-send wait preserves the copied literal for retry", async () => {
     const gate = deferred<void>();
     const beforeSend = vi.fn(() => gate.promise);
-    (window as unknown as { foxxycodeBeforeSend?: typeof beforeSend }).foxxycodeBeforeSend = beforeSend;
+    (
+      window as unknown as { foxxycodeBeforeSend?: typeof beforeSend }
+    ).foxxycodeBeforeSend = beforeSend;
     window.sessionStorage.setItem("foxxycode.embed", "intellij");
     backend.override = (r) =>
       r.path === "/foxxycode/ide/paste-classify"
@@ -2062,7 +2112,8 @@ describe("paste-chip recovery", () => {
     const body = JSON.parse(String(request.init.body));
     expect(body.attachments[0].source.literal).toBe("copied literal body");
     expect(body.metadata.ideSnapshotId).toBeTruthy();
-    delete (window as unknown as { foxxycodeBeforeSend?: unknown }).foxxycodeBeforeSend;
+    delete (window as unknown as { foxxycodeBeforeSend?: unknown })
+      .foxxycodeBeforeSend;
     window.sessionStorage.removeItem("foxxycode.embed");
   });
 });

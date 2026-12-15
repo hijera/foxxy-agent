@@ -59,12 +59,14 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
      * call repeatedly; a no-op when already connected to the current base URL.
      */
     fun startIfNeeded() {
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val manager = FoxxyCodeProcessManager.getInstance(project)
+        val base = manager.baseUrl ?: return
+        val token = manager.executorToken
         val handles = FoxxyCodeSettings.delegatedHandles(FoxxyCodeSettings.getInstance().state)
-        if (client != null && clientBase == base && clientHandles == handles) return
+        if (client?.executorToken == token && clientBase == base && clientHandles == handles) return
         stop()
         // Declare exactly what the switches allow and which project this window owns.
-        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty()) { ev -> onEvent(ev) }
+        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty(), token) { ev -> onEvent(ev) }
         client = c
         clientBase = base
         clientHandles = handles

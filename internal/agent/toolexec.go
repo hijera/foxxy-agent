@@ -20,9 +20,11 @@ const toolDelegateTimeout = 60 * time.Second
 
 func delegableTool(name string) bool {
 	switch name {
-	case "read", "write", "edit", "apply_patch", "plan_write", "mkdir", "rm", "mv", "touch", "run_command":
+	case "read", "write", "edit", "apply_patch", "plan_write", "mkdir", "rm", "mv", "touch":
 		return true
 	}
+	// Only the native shell can adopt a timed-out process or terminate its
+	// process group when the task pool is disabled. Keep run_command local.
 	// MCP tools are explicit external capabilities; runtime-owned tools such as
 	// todos, questions, background tasks and session configuration stay local.
 	return strings.Contains(name, "__")
@@ -45,11 +47,6 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	}
 	if err := ctx.Err(); err != nil {
 		return true, "", err
-	}
-	// Only the native runner can adopt a timed-out command into the
-	// session's task pool and return its ID for output and cancellation.
-	if tc.Name == "run_command" && env != nil && env.Background != nil && env.BackgroundEnabled {
-		return false, "", nil
 	}
 	cwd := ""
 	if env != nil {

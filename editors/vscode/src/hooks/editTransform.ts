@@ -25,7 +25,10 @@ export function applyHookEdit(tool: string, args: HookToolInput, current: string
 }
 
 function edit(current: string, args: HookToolInput): string {
-  let old = typeof args.oldString === "string" ? args.oldString : "";
+  let old = requiredString(args, "oldString", "edit");
+  if ("replaceAll" in args && typeof args.replaceAll !== "boolean") {
+    throw new Error("edit: replaceAll must be a boolean");
+  }
   let replacement = requiredString(args, "newString", "edit");
   if (old) {
     const ending = detectLineEnding(current);

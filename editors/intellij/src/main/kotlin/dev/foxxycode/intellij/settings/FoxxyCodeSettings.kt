@@ -84,7 +84,7 @@ class FoxxyCodeSettings : PersistentStateComponent<FoxxyCodeSettings.State> {
         fun delegatedHandles(state: State): String {
             if (!state.ideToolExecution) return ""
             val on = mutableListOf("write", "edit", "apply_patch")
-            if (state.ideExecTerminal) on.add("run_command")
+            // Only Coddy hooks intercept commands. FoxxyCode owns process timeouts.
             if (state.ideExecRead) on.add("read")
             if (state.ideExecPlanWrite) on.add("plan_write")
             if (state.ideExecMkdir) on.add("mkdir")

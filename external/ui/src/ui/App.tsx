@@ -634,7 +634,7 @@ export function App() {
   // Paste-to-chip literals: `path:start-end` → the exact text the user pasted,
   // attached verbatim at send time. Lost on reload — the backend then re-reads
   // the line range from the file instead. Capped; cleared after an accepted send.
-  const pasteLiteralsRef = useRef<Map<string, string>>(new Map());
+  const pasteLiteralsRef = useRef(new Map<string, { literal: string }>());
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
@@ -7040,6 +7040,7 @@ export function App() {
       // The "@" mentions of the text are resolved by the server, when the
       // message is sent (internal/session/mentions.go): one grammar for
       // every surface, so nothing is derived here but the recent picks.
+      const sentPastes = new Map<string, { literal: string }>();
       const profileModel = (PROFILE_MODES as readonly string[]).includes(mode);
       if (profileModel) {
         const atts = extractAtFileAttachments(text);
@@ -7055,9 +7056,10 @@ export function App() {
         );
         if (literalAtts.length > 0) {
           reqBody.attachments = literalAtts.map((a) => {
-            const literal = pasteLiteralsRef.current.get(
-              `${a.path}:${a.startLine}-${a.endLine}`,
-            );
+            const key = `${a.path}:${a.startLine}-${a.endLine}`;
+            const paste = pasteLiteralsRef.current.get(key)!;
+            sentPastes.set(key, paste);
+            const { literal } = paste;
             return {
               path: a.path,
               source: {
@@ -7189,7 +7191,12 @@ export function App() {
       });
       responded = true;
       if (res.ok) {
-        pasteLiteralsRef.current.clear();
+        // A later paste can reuse the same range and even the same text.
+        for (const [key, paste] of sentPastes) {
+          if (pasteLiteralsRef.current.get(key) === paste) {
+            pasteLiteralsRef.current.delete(key);
+          }
+        }
         opts?.onAccepted?.();
       }
       // The server took the session's first message, and with it the pick.
@@ -9972,7 +9979,7 @@ export function App() {
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
             onPasteChipCaptured={(key, literal) => {
               const m = pasteLiteralsRef.current;
-              m.set(key, literal);
+              m.set(key, { literal });
               // Bound the map: drop oldest entries past 32 (Map keeps insertion order).
               while (m.size > 32) {
                 const oldest = m.keys().next().value;

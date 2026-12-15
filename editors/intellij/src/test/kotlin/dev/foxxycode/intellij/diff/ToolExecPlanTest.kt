@@ -10,6 +10,18 @@ import org.junit.Test
  * JUnit4 `test` task.
  */
 class ToolExecPlanTest {
+    @Test
+    fun `large escaped results send a small correlated error`() {
+        val bytes = toolResultBody("call", "key", "handled", "\"".repeat(2100000), null)
+        assertTrue(bytes.size < 1024)
+        val reply = com.google.gson.JsonParser.parseString(bytes.decodeToString()).asJsonObject
+        assertEquals("call", reply["toolCallId"].asString)
+        assertEquals("key", reply["nonce"].asString)
+        assertEquals("handled", reply["status"].asString)
+        assertTrue(reply["error"].asString.contains("offset"))
+        assertTrue(!reply.has("output"))
+    }
+
 
     @Test
     fun `clean document matching before applies after`() {
