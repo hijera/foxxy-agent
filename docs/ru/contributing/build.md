@@ -658,10 +658,12 @@ gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z
 
 ## **`go install` из upstream**
 
+Запускайте команду из корня клона. Так Go учитывает директиву `replace` в `go.mod`, которая указывает на текущее расположение модуля Coddy. Установка с суффиксом `@latest` её не поддерживает.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (или **`go build -tags=...`**, как выше).
+Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=29808041e0d0afc6 -->
+<!-- docsgen:source sha256=3a710a6fe05cc0a5 -->

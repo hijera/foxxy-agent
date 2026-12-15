@@ -1104,8 +1104,10 @@ land in **`dist/security/`**. Runner, gate knobs and triage:
 
 ## **`go install` from upstream**
 
+Run this from the checkout root so Go uses the `replace` directive in `go.mod` that points to the current Coddy repository. Installation with the `@latest` suffix does not support this directive.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), clone the repo and use **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), use **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (or **`go build -tags=...`** as above).
