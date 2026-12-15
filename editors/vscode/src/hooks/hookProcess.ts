@@ -38,6 +38,11 @@ async function main(): Promise<void> {
         },
         timeout: 58_000,
       }, (res) => {
+        res.on("error", reject);
+        res.on("aborted", () => reject(new Error("hook response aborted")));
+        res.on("close", () => {
+          if (!res.complete) reject(new Error("incomplete hook response"));
+        });
         if (res.statusCode !== 200) {
           res.resume();
           if (res.statusCode === 400 || res.statusCode === 401 || res.statusCode === 413) {
@@ -60,8 +65,15 @@ async function main(): Promise<void> {
       delivered = true;
       req.end(payload);
     });
-    if (answer.length) process.stdout.write(answer);
-    else if (delivered) unknownOutcome();
+    if (!delivered) return;
+    const parsed = JSON.parse(answer.toString("utf8"));
+    // Only an explicit empty object declines a dispatched tool.
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+        (Object.keys(parsed).length === 0 || parsed.hookSpecificOutput?.handled === true)) {
+      process.stdout.write(answer);
+    } else {
+      unknownOutcome();
+    }
   } catch {
     if (delivered) unknownOutcome();
   }

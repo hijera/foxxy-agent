@@ -21,6 +21,7 @@ class HookDefinitionInstallerTest {
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("ToolExecute").size())
         val terminalHook = root.getAsJsonObject("hooks").getAsJsonArray("ToolExecute")[0].asJsonObject
         assertEquals("write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", terminalHook.get("matcher").asString)
+        assertTrue(terminalHook.getAsJsonArray("hooks")[0].asJsonObject.get("failClosed").asBoolean)
         assertFalse(terminalHook.getAsJsonArray("hooks")[0].asJsonObject.has("async"))
         assertEquals(1, root.getAsJsonObject("hooks").getAsJsonArray("FirstPrompt").size())
         assertFalse(File(home, ".foxxycode-hooks.lock").exists())

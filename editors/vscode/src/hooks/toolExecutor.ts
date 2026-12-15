@@ -66,9 +66,11 @@ export class CoddyToolExecutor {
     if (signal?.aborted) return {};
     const edit = new vscode.WorkspaceEdit();
     if (!exists) {
+      // Document insertion cannot reliably set the new file's encoding.
+      if (after.startsWith("\uFEFF")) return {};
       await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(file)));
       edit.createFile(uri);
-      edit.insert(uri, new vscode.Position(0, 0), stripBom(after));
+      edit.insert(uri, new vscode.Position(0, 0), after);
     } else {
       if (document!.isDirty || (document!.version ?? 0) !== version) {
         return failed("the editor document changed while the edit was prepared; re-read and retry");

@@ -54,12 +54,13 @@ object HookDefinitionInstaller {
 
     fun remove(home: File, id: String) {
         val file = File(home, "hooks.json")
-        if (!file.isFile) return
+        if (!home.isDirectory) return
         withLock(home) {
-            if (!file.isFile) return@withLock
-            val root = read(file)
-            removeManaged(root, id)
-            write(file, root)
+            if (file.isFile) {
+                val root = read(file)
+                removeManaged(root, id)
+                write(file, root)
+            }
             tokenFile(home, id).delete()
         }
     }
@@ -76,6 +77,7 @@ object HookDefinitionInstaller {
     ) {
         val handler = JsonObject().apply {
             addProperty("type", "command")
+            if (event == "ToolExecute") addProperty("failClosed", true)
             addProperty("command", java.absolutePath)
             add("args", JsonArray().apply {
                 add("-cp")

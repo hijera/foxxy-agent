@@ -642,7 +642,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                 val parent = VfsUtil.createDirectoryIfMissing(p.parent.toString())
                     ?: throw IllegalStateException("cannot create the parent directory")
                 val file = parent.createChildData(this, p.fileName.toString())
-                file.setBinaryContent(ToolExecPlan.stripBom(ev.after).toByteArray(StandardCharsets.UTF_8))
+                file.setBinaryContent(ev.after.toByteArray(StandardCharsets.UTF_8))
             })
             respond(ev, handled("created " + ev.path))
         } catch (e: Throwable) {

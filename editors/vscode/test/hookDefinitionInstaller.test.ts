@@ -25,6 +25,14 @@ const options = (id: string) => ({
 });
 
 describe("Coddy hook definitions", () => {
+  it("removes the token even if hooks.json was deleted", async () => {
+    const dir = home();
+    await installHooks(dir, options("one"));
+    rmSync(path.join(dir, "hooks.json"));
+    await removeHooks(dir, "one");
+    expect(existsSync(path.join(dir, ".foxxycode-hook-one.token"))).toBe(false);
+  });
+
   it("preserves user hooks and is idempotent", async () => {
     const dir = home();
     writeFileSync(path.join(dir, "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "mine" }] }] }, other: true }));
@@ -34,6 +42,7 @@ describe("Coddy hook definitions", () => {
     expect(root.other).toBe(true);
     expect(root.hooks.PreToolUse).toHaveLength(1);
     expect(root.hooks.ToolExecute).toHaveLength(1);
+    expect(root.hooks.ToolExecute[0].hooks[0].failClosed).toBe(true);
     expect(root.hooks.ToolExecute[0].matcher).toBe("write|edit|apply_patch");
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("/extension/out/hooks/hookProcess.js"))).toBe(true);
     expect(root.hooks.ToolExecute[0].hooks[0].args.some((arg: string) => arg.includes("ELECTRON_RUN_AS_NODE"))).toBe(true);

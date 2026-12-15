@@ -73,6 +73,12 @@ describe("CoddyToolExecutor", () => {
     expect(doc.save).toHaveBeenCalledOnce();
   });
 
+  it("leaves a new file with an explicit BOM to the local encoder", async () => {
+    const file = path.join(root, "bom.txt");
+    expect(await executor.execute(payload("write", { path: file, content: "\uFEFFtext" }))).toEqual({});
+    expect(state.applied).toHaveLength(0);
+  });
+
   it("creates a new file through a workspace edit", async () => {
     const file = path.join(root, "new.txt");
     const answer = await executor.execute(payload("write", { path: file, content: "created\n" })) as any;

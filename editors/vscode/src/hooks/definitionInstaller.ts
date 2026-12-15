@@ -52,6 +52,7 @@ export async function installHooks(home: string, options: HookInstallOptions): P
       matcher: "write|edit|apply_patch",
       hooks: [{
         type: "command",
+        failClosed: true,
         command: windows ? "powershell.exe" : "/usr/bin/env",
         args: windows
           ? ["-NoProfile", "-NonInteractive", "-Command", powershell, quotePowerShell(options.url), quotePowerShell(hookTokenFile(home, options.id)), MARKER + options.id]
@@ -66,12 +67,13 @@ export async function installHooks(home: string, options: HookInstallOptions): P
 
 export async function removeHooks(home: string, id: string): Promise<void> {
   const file = path.join(home, HOOKS_FILE);
-  if (!existsSync(file)) return;
+  if (!existsSync(home)) return;
   await withLock(home, async () => {
-    if (!existsSync(file)) return;
-    const root = read(file);
-    removeManaged(root, (markerId) => markerId === id);
-    write(file, root);
+    if (existsSync(file)) {
+      const root = read(file);
+      removeManaged(root, (markerId) => markerId === id);
+      write(file, root);
+    }
     try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
   });
 }

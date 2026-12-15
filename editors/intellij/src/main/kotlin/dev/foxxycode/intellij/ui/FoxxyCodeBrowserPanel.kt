@@ -227,8 +227,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
                     dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService.getInstance(project).pushWithBuffers(snapshotId)
                 }
-                notifyBeforeSendDone()
-                null
+                JBCefJSQuery.Response("ok")
             }
             Disposer.register(it, before)
             beforeSendQuery = before
@@ -403,30 +402,15 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 window.__foxxycodeBeforeSendBridge = true;
                 window.foxxycodeBeforeSend = function (snapshotId) {
                   return new Promise(function (resolve) {
-                    window.__foxxycodeBeforeSendDone = function () { resolve(true); };
-                    setTimeout(function () { resolve(true); }, 3000);
-                    ${query.inject("snapshotId || ''")};
+                    const timer = setTimeout(function () { resolve(true); }, 3000);
+                    const done = function () { clearTimeout(timer); resolve(true); };
+                    ${query.inject("snapshotId || ''", "done", "done")};
                   });
                 };
               }
             } catch (e) {} })();
         """.trimIndent()
         b.cefBrowser.executeJavaScript(js, b.cefBrowser.url ?: "", 0)
-    }
-
-    /** Resolves the SPA's foxxycodeBeforeSend promise once the snapshot is pushed. */
-    private fun notifyBeforeSendDone() {
-        val b = browser ?: return
-        ApplicationManager.getApplication().invokeLater {
-            try {
-                b.cefBrowser.executeJavaScript(
-                    "window.__foxxycodeBeforeSendDone && window.__foxxycodeBeforeSendDone();",
-                    b.cefBrowser.url ?: "",
-                    0,
-                )
-            } catch (_: Exception) {
-            }
-        }
     }
 
     private fun injectDropBridge() {

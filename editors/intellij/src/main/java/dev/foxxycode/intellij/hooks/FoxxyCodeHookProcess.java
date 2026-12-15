@@ -38,7 +38,15 @@ public final class FoxxyCodeHookProcess {
                 return;
             }
             try (InputStream in = connection.getInputStream()) {
-                in.transferTo(System.out);
+                // The IDE sends a fixed-length JSON object. Never publish a prefix:
+                // the runner must see either the entire answer or an unknown outcome.
+                byte[] answer = readAll(in);
+                if (answer.length < 2 || answer.length != connection.getContentLengthLong()
+                        || answer[0] != '{' || answer[answer.length - 1] != '}') {
+                    unknownOutcome(payload);
+                    return;
+                }
+                System.out.write(answer);
             }
         } catch (Exception ignored) {
             unknownOutcome(delivered ? payload : new byte[0]);

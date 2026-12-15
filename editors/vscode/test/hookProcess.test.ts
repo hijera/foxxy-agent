@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -19,6 +20,32 @@ function runHelper(url: string, tokenFile: string): Promise<string> {
 }
 
 describe("Coddy hook process", () => {
+  it.each(["aborted", "malformed", "declined"])("handles a %s response", async (mode) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "foxxycode-hook-process-"));
+    const token = path.join(dir, "token");
+    writeFileSync(token, "secret");
+    const server = createServer((req, res) => {
+      req.resume();
+      if (mode === "aborted") {
+        res.writeHead(200, { "Content-Length": 100 });
+        res.write('{"hookSpecificOutput":', () => res.destroy());
+      } else {
+        res.end(mode === "declined" ? "{}" : '{"bad":');
+      }
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("expected TCP server");
+      const reply = JSON.parse(await runHelper("http://127.0.0.1:" + address.port, token));
+      if (mode === "declined") expect(reply).toEqual({});
+      else expect(reply.hookSpecificOutput).toMatchObject({ handled: true, toolError: expect.stringContaining("unknown") });
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("declines when the credential is missing before dispatch", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "foxxycode-hook-process-"));
     try {

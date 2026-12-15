@@ -69,6 +69,29 @@ class FoxxyCodeHookProcessTest {
         }
     }
 
+    @Test
+    fun truncatedResponseDoesNotDecline() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.requestBody.readBytes()
+            exchange.responseHeaders.set("Connection", "close")
+            exchange.sendResponseHeaders(200, 100)
+            exchange.responseBody.write("{}".toByteArray())
+            exchange.close()
+        }
+        server.start()
+        try {
+            val process = startHook("http://127.0.0.1:" + server.address.port + "/", "secret")
+            process.outputStream.use { it.write("""{"hook_event_name":"ToolExecute"}""".toByteArray()) }
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            val output = process.inputStream.bufferedReader().readText()
+            assertTrue(output.startsWith("""{"hookSpecificOutput":"""))
+            assertTrue(output.contains("outcome is unknown"))
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun startHook(url: String, token: String): Process {
         val java = File(File(System.getProperty("java.home"), "bin"), if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
         val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
