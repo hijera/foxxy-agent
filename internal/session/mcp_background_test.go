@@ -492,10 +492,12 @@ func TestHeldServerIsReportedNotDialed(t *testing.T) {
 // the snapshot the surface shows says the connect it was following is over,
 // ordered after every snapshot read before it.
 func TestReloadClearsTheConnectRecord(t *testing.T) {
-	f := newBackgroundFixture(t, nil, func(m *Manager) { m.SetMCPConnectTimeoutForTest(300 * time.Millisecond) })
+	// The fixture waits for the child to start. Keep its handshake pending
+	// until the reload cancels it, even on a slow process launch.
+	f := newBackgroundFixture(t, nil, nil)
 	first, _ := f.st.MCPConnectSnapshot()
-	if first.Generation == 0 {
-		t.Fatal("the first snapshot carries no generation")
+	if first.Done || first.Generation == 0 {
+		t.Fatalf("expected a pending connect with a generation, got %+v", first)
 	}
 	replaceMCPServers(t, f.mgr, reloadTestMCPServer("good"))
 	if _, recorded := f.st.MCPConnectSnapshot(); recorded {

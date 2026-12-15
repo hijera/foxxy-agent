@@ -355,7 +355,9 @@ func TestServerThatNeverAnswersIsTriedTwiceAtMost(t *testing.T) {
 	entered := make(chan []string, 4)
 	mgr := NewManager(reloadTestConfig(t, gatedMCPServer("hung", started, filepath.Join(dir, "never")), reloadTestMCPServer("good")),
 		mcpTestSender{}, namesRunner(entered), slog.Default(), t.TempDir(), nil)
-	mgr.SetMCPConnectTimeoutForTest(2 * time.Second)
+	// Count actual child starts. The dial budget includes launching the
+	// test binary, so allow the same startup window as the gated tests.
+	mgr.SetMCPConnectTimeoutForTest(5 * time.Second)
 	res, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
 	if err == nil {
 		err = mgr.SessionByID(res.SessionID).WaitMCPReady(context.Background())
@@ -365,13 +367,16 @@ func TestServerThatNeverAnswersIsTriedTwiceAtMost(t *testing.T) {
 	}
 	st := mgr.SessionByID(res.SessionID)
 	t.Cleanup(st.CloseAll)
+	if n := spawns(started); n != 1 {
+		t.Fatalf("the initial dial started %d processes, want 1", n)
+	}
 	for turn := 1; turn <= 3; turn++ {
 		if names := promptNames(t, mgr, res.SessionID, entered); len(names) != 1 || names[0] != "good" {
 			t.Fatalf("turn %d found %v, want [good]", turn, names)
 		}
-	}
-	if n := spawns(started); n != 2 {
-		t.Fatalf("the server that never answers was started %d times over the start and three turns, want 2", n)
+		if n := spawns(started); n != 2 {
+			t.Fatalf("after turn %d the server was started %d times, want 2", turn, n)
+		}
 	}
 	mgr.RefreshMCPServer(context.Background(), "hung")
 	if n := spawns(started); n != 3 {
