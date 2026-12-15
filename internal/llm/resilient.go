@@ -29,6 +29,11 @@ const (
 
 // ResilientOptions configures retry and pacing for LLM calls.
 type ResilientOptions struct {
+	// Name and Model say which provider row the wrapper calls
+	// (ProviderInput.Name and .Model): they label the CallEvent of every
+	// attempt. A bare wrapper leaves them empty.
+	Name, Model string
+
 	RetryMax int
 	// RetryDisabled means retries were explicitly turned off (llm_retry_max: 0):
 	// a zero RetryMax alone still falls back to the default, so the zero value
@@ -118,7 +123,7 @@ func (p *resilientProvider) Unwrap() Provider { return p.inner }
 func (p *resilientProvider) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
 	ctx, finish := startDiagnosticCall(ctx, "complete")
 	defer finish()
-	resp, err := p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	resp, err := p.callWithRetry(ctx, func(ctx context.Context, _ *attemptClock) (*Response, error) {
 		return p.inner.Complete(ctx, messages, tools)
 	})
 	if !isVisionRejection(err, messages) {
@@ -126,7 +131,7 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, _ *attemptClock) (*Response, error) {
 		return p.inner.Complete(ctx, stripped, tools)
 	})
 }
@@ -151,18 +156,18 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 			onChunk(c)
 		}
 	}
-	resp, err := p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	resp, err := p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, messages, tools, guarded)
+		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded))
 	})
 	if emitted.Load() || !isVisionRejection(err, messages) {
 		return resp, err
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, stripped, tools, guarded)
+		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded))
 	})
 }
 
@@ -174,7 +179,7 @@ func (p *resilientProvider) logVisionFallback(ctx context.Context, err error) {
 		"error", err)
 }
 
-func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.Context) (*Response, error)) (*Response, error) {
+func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.Context, *attemptClock) (*Response, error)) (*Response, error) {
 	var lastErr error
 	start := time.Now()
 	// What the caller's unit of work had spent on limits before this call:
@@ -195,7 +200,9 @@ func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.C
 		attemptStart := time.Now()
 		diagnosticEvent(ctx, "llm.attempt.start", "attempt", attempt+1)
 		allowance.recordAttempt(attempt > 0)
-		resp, err := fn(ctx)
+		clock := &attemptClock{began: time.Now(), retry: attempt > 0}
+		resp, err := fn(ctx, clock)
+		p.observeAttempt(clock, resp, err)
 		diagnosticEvent(ctx, "llm.attempt.end", "attempt", attempt+1, "elapsed_ms", time.Since(attemptStart).Milliseconds(), "status", httpStatusFromError(err), "failed", err != nil)
 		p.markCallFinished()
 		if err == nil {
@@ -534,6 +541,13 @@ func isRetryableLLMError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
+	// A request the provider refused for its size is refused again the same
+	// way. Typed statuses already keep it out of the switch below, but an
+	// error that reached this far as text is read for a status by its digits,
+	// and "your messages resulted in 4500 tokens" holds a "500 ".
+	if IsContextOverflow(err) {
+		return false
+	}
 	// Ahead of the deadline gate: a dial that ran out of time matches
 	// context.DeadlineExceeded just like the caller's own timer does, and
 	// the caller's timer is already ruled out by the ctx.Err() check in
@@ -767,6 +781,8 @@ func WithAgentResilience(in ProviderInput, retryMax, retryBaseMS, minIntervalMS 
 
 func applyResilientWrap(p Provider, in ProviderInput) Provider {
 	return wrapResilient(p, ResilientOptions{
+		Name:           in.Name,
+		Model:          in.Model,
 		RetryMax:       in.RetryMax,
 		RetryDisabled:  in.RetryDisabled,
 		RetryBase:      in.RetryBase,

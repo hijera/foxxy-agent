@@ -10,6 +10,7 @@ import tempfile
 
 from upstream_ledger import load_ledger, validate_ledger
 from upstream_branding import content_replacements
+from upstream_imports import PACKAGES, restore_imports
 from upstream_apply import annotate_preview
 from upstream_policy import DEFAULT_POLICY, load_policy
 from upstream_preview import build_preview, check_mappings, tree, write_bundle
@@ -43,6 +44,9 @@ def adapt_patch(patch: bytes, replacements: dict) -> tuple[bytes, list[str]]:
         file_headers = part.split(b"\n@@", 1)[0].splitlines()
         paths = [line[4:].rstrip(b"\t").strip(b'"').decode("utf-8", errors="surrogateescape")
                  for line in file_headers if line.startswith((b"--- ", b"+++ "))]
+        if any(path[2:].rpartition("/")[0] in PACKAGES for path in paths if path.startswith(("a/", "b/"))):
+            warnings.append(f"Direct module import omitted from adapted patch: {header}")
+            continue
         content_mapping = content_replacements(*paths)
         if not content_mapping and utf8 and not binary:
             warnings.append(f"README content is not rebranded; review prose and examples manually: {header}")
@@ -56,6 +60,8 @@ def adapt_patch(patch: bytes, replacements: dict) -> tuple[bytes, list[str]]:
             if not payload or (utf8 and not binary):
                 for source, replacement in (content_mapping if payload else replacements).items():
                     line = line.replace(source.encode("ascii"), replacement.encode("ascii"))
+                if payload and content_mapping:
+                    line = restore_imports(line.decode("utf-8"), paths).encode("utf-8")
             output.append(line)
     return b"".join(output), warnings
 

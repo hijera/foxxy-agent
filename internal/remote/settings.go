@@ -97,6 +97,9 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if ch.Reasoning != nil {
 		body["selectedReasoning"] = *ch.Reasoning
 	}
+	if ch.Toolset != nil {
+		body["selectedToolset"] = *ch.Toolset
+	}
 	if ch.Mode != nil {
 		body["mode"] = *ch.Mode
 	}
@@ -121,6 +124,9 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 			}
 			if ch.Reasoning != nil {
 				st.reasoning = *ch.Reasoning
+			}
+			if ch.Toolset != nil {
+				st.toolset = *ch.Toolset
 			}
 			if ch.Mode != nil {
 				st.mode = *ch.Mode
@@ -212,6 +218,9 @@ func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 	// empty list clears what an older one offered.
 	st.reasoningChoices = append([]string(nil), snap.ReasoningChoices...)
 	st.choicesModel = snap.Model
+	// No choices means the server has no preset: no toolset selector.
+	st.toolset = snap.Toolset
+	st.toolsetChoices = append([]string(nil), snap.ToolsetChoices...)
 	st.overrides = append([]acp.TurnOverride(nil), snap.Overrides...)
 	// A snapshot that already arms a setting this client held for a session
 	// the server had not created speaks for the server: the change is armed
@@ -331,6 +340,7 @@ func (h *Handler) localSettingsLocked(sessionID string, st *sessionState) acp.Se
 		Mode:           st.mode,
 		PermissionMode: st.permissionMode,
 	}
+	snap.Toolset, snap.ToolsetChoices = h.toolsetLocked(st)
 	for _, m := range h.models {
 		if m.ID == model {
 			snap.ReasoningChoices = append([]string(nil), m.ReasoningLevels...)
@@ -362,7 +372,7 @@ func (h *Handler) localSettingsLocked(sessionID string, st *sessionState) acp.Se
 // settingNames are the settings an override can name, in the order they are
 // listed in (the session package's settingOrder).
 var settingNames = []string{
-	session.SettingModel, session.SettingReasoning, session.SettingMode, session.SettingPermissionMode,
+	session.SettingModel, session.SettingReasoning, session.SettingToolset, session.SettingMode, session.SettingPermissionMode,
 }
 
 // settingValue is the value ch names for setting, nil when it leaves it
@@ -373,6 +383,8 @@ func settingValue(ch session.SettingsChange, setting string) *string {
 		return ch.Model
 	case session.SettingReasoning:
 		return ch.Reasoning
+	case session.SettingToolset:
+		return ch.Toolset
 	case session.SettingMode:
 		return ch.Mode
 	case session.SettingPermissionMode:

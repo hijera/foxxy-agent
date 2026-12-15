@@ -77,7 +77,7 @@ jobs:
       FOXXYCODE_HOME: ${{ runner.temp }}/foxxycode
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -117,3 +117,5 @@ jobs:
 ```
 
 <!-- docsgen:source sha256=2bd82fb63f0aa9da -->
+
+<!-- docsgen:source sha256=1e91498f98608ca6 -->

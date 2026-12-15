@@ -7,11 +7,7 @@ import {
   readUiLocaleFromConfigDoc,
   type UiLocalePreference,
 } from "../i18n/localeConfig";
-import {
-  UI_THEME_IDS,
-  LIGHT_THEMES,
-  type UiThemeMode,
-} from "./themeCookie";
+import { UI_THEME_IDS, LIGHT_THEMES, type UiThemeMode } from "./themeCookie";
 import { readAppliedUiTheme, setUiTheme } from "./uiTheme";
 import {
   persistUiEffectsPreference,
@@ -21,9 +17,16 @@ import {
   type UiEffects,
 } from "./uiEffects";
 import { SwitchField } from "../settings/SwitchField";
-import { setEditsPresentation, useEditsPresentation } from "../changes/editsPresentation";
-import { readEditsStartExpanded, writeEditsStartExpanded } from "../changes/diffViewPrefs";
+import {
+  setEditsPresentation,
+  useEditsPresentation,
+} from "../changes/editsPresentation";
+import {
+  readEditsStartExpanded,
+  writeEditsStartExpanded,
+} from "../changes/diffViewPrefs";
 import { NotificationsSetting } from "../pwa/NotificationsSetting";
+import { SETTINGS_TEXTS, landmarkAnchor } from "../settings/settingsSections";
 
 function subscribeTheme(onStoreChange: () => void): () => void {
   const obs = new MutationObserver(onStoreChange);
@@ -35,14 +38,17 @@ function subscribeTheme(onStoreChange: () => void): () => void {
 }
 
 /** Accent colours shown in each theme's swatch — approximates the CSS --accent + canvas background. */
-const SWATCH_COLORS: Record<UiThemeMode, { bg: string; accent: string; text: string }> = {
-  dark:             { bg: "#121212", accent: "#9333ea", text: "#ffffff" },
-  light:            { bg: "#f8f8fa", accent: "#7c3aed", text: "#18181b" },
-  midnight:         { bg: "#0d1117", accent: "#5865f2", text: "#e6edf3" },
+const SWATCH_COLORS: Record<
+  UiThemeMode,
+  { bg: string; accent: string; text: string }
+> = {
+  dark: { bg: "#121212", accent: "#9333ea", text: "#ffffff" },
+  light: { bg: "#f8f8fa", accent: "#7c3aed", text: "#18181b" },
+  midnight: { bg: "#0d1117", accent: "#5865f2", text: "#e6edf3" },
   "solarized-dark": { bg: "#002b36", accent: "#268bd2", text: "#839496" },
-  monokai:          { bg: "#272822", accent: "#fd971f", text: "#f8f8f2" },
-  nord:             { bg: "#2e3440", accent: "#88c0d0", text: "#eceff4" },
-  "rose-pine":      { bg: "#191724", accent: "#c4a7e7", text: "#e0def4" },
+  monokai: { bg: "#272822", accent: "#fd971f", text: "#f8f8f2" },
+  nord: { bg: "#2e3440", accent: "#88c0d0", text: "#eceff4" },
+  "rose-pine": { bg: "#191724", accent: "#c4a7e7", text: "#e0def4" },
 };
 
 function ThemeSwatch(props: {
@@ -72,25 +78,29 @@ function ThemeSwatch(props: {
         <span
           className="appearance-swatch-bar"
           style={{
-            background: isLight
-              ? "rgba(0,0,0,0.06)"
-              : "rgba(255,255,255,0.06)",
+            background: isLight ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.06)",
           }}
         />
         <span
           className="appearance-swatch-dot"
           style={{ background: colors.accent }}
         />
-        <span
-          className="appearance-swatch-lines"
-          aria-hidden
-        >
-          <span style={{ background: colors.text, opacity: 0.45, width: "60%" }} />
-          <span style={{ background: colors.text, opacity: 0.25, width: "40%" }} />
-          <span style={{ background: colors.accent, opacity: 0.55, width: "50%" }} />
+        <span className="appearance-swatch-lines" aria-hidden>
+          <span
+            style={{ background: colors.text, opacity: 0.45, width: "60%" }}
+          />
+          <span
+            style={{ background: colors.text, opacity: 0.25, width: "40%" }}
+          />
+          <span
+            style={{ background: colors.accent, opacity: 0.55, width: "50%" }}
+          />
         </span>
       </span>
-      <span className="appearance-swatch-label" style={{ color: colors.text, background: colors.bg }}>
+      <span
+        className="appearance-swatch-label"
+        style={{ color: colors.text, background: colors.bg }}
+      >
         {label}
       </span>
     </button>
@@ -124,7 +134,11 @@ export function AppearanceLanguagePicker(props: {
   setDoc?: ((next: Record<string, unknown>) => void) | undefined;
 }) {
   const { t } = useT();
-  const activeLocale = useSyncExternalStore(onLocaleChange, getLocale, () => "en");
+  const activeLocale = useSyncExternalStore(
+    onLocaleChange,
+    getLocale,
+    () => "en",
+  );
   const docLoaded = !!props.doc && Object.keys(props.doc).length > 0;
   const [fetchedPref, setFetchedPref] = useState<UiLocalePreference>("");
   const [fetchLoaded, setFetchLoaded] = useState(false);
@@ -186,12 +200,13 @@ export function AppearanceLanguagePicker(props: {
     <div
       className="appearance-lang-block"
       data-testid="appearance-language-picker"
+      data-settings-anchor={landmarkAnchor("appearance", "language")}
     >
       <label
         className="appearance-section-label"
         htmlFor="appearance-language-select"
       >
-        {t("appearance.languageLabel")}
+        {t(SETTINGS_TEXTS.appearanceLanguage.label)}
       </label>
       <div className="appearance-language-select-wrap">
         <select
@@ -236,22 +251,29 @@ export function AppearanceThemePicker(props: {
   }, []);
 
   return (
-    <div className="appearance-sheet-body" data-testid="appearance-theme-picker">
-      <p className="appearance-section-label">{t("settings.themePickerLabel")}</p>
-      <div
-        className="appearance-swatch-grid"
-        role="group"
-        aria-label={t("settings.themePickerAriaLabel")}
-      >
-        {UI_THEME_IDS.map((id) => (
-          <ThemeSwatch
-            key={id}
-            id={id}
-            active={current === id}
-            label={themeLabel(id)}
-            onClick={() => pick(id)}
-          />
-        ))}
+    <div
+      className="appearance-sheet-body"
+      data-testid="appearance-theme-picker"
+    >
+      <div data-settings-anchor={landmarkAnchor("appearance", "theme")}>
+        <p className="appearance-section-label">
+          {t("settings.themePickerLabel")}
+        </p>
+        <div
+          className="appearance-swatch-grid"
+          role="group"
+          aria-label={t("settings.themePickerAriaLabel")}
+        >
+          {UI_THEME_IDS.map((id) => (
+            <ThemeSwatch
+              key={id}
+              id={id}
+              active={current === id}
+              label={themeLabel(id)}
+              onClick={() => pick(id)}
+            />
+          ))}
+        </div>
       </div>
       <AppearanceLanguagePicker doc={props.doc} setDoc={props.setDoc} />
       <NotificationsSetting />
@@ -267,8 +289,14 @@ function EditsPresentationPicker() {
   const presentation = useEditsPresentation();
 
   return (
-    <div className="appearance-lang-block">
-      <label className="appearance-section-label" htmlFor="appearance-edits-presentation">
+    <div
+      className="appearance-lang-block"
+      data-settings-anchor={landmarkAnchor("appearance", "edits_presentation")}
+    >
+      <label
+        className="appearance-section-label"
+        htmlFor="appearance-edits-presentation"
+      >
         {t("appearance.editsPresentation.label")}
       </label>
       <div className="appearance-language-select-wrap">
@@ -277,9 +305,15 @@ function EditsPresentationPicker() {
           className="appearance-language-select"
           data-testid="appearance-edits-presentation"
           value={presentation}
-          onChange={(event) => setEditsPresentation(event.currentTarget.value === "card" ? "card" : "workspace")}
+          onChange={(event) =>
+            setEditsPresentation(
+              event.currentTarget.value === "card" ? "card" : "workspace",
+            )
+          }
         >
-          <option value="workspace">{t("appearance.editsPresentation.workspace")}</option>
+          <option value="workspace">
+            {t("appearance.editsPresentation.workspace")}
+          </option>
           <option value="card">{t("appearance.editsPresentation.card")}</option>
         </select>
       </div>

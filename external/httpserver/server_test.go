@@ -3139,7 +3139,7 @@ func TestFoxxyCodeCommandsEndpoint(t *testing.T) {
 	if items[0]["hint"] != "<model id> [--once|--count=N]" {
 		t.Fatalf("model hint = %v", items[0]["hint"])
 	}
-	if items[10]["name"] != "goal" || items[10]["hint"] != "[-m|--model <id>] [-r|--reasoning <level>] [<objective>|pause|resume|clear]" {
+	if items[10]["name"] != "goal" || items[10]["hint"] != "[-m|--model <id>] [-r|--reasoning <level>] [--then-file <path>] [<objective>|pause|resume|clear]" {
 		t.Fatalf("goal command = %v", items[10])
 	}
 	for _, it := range items {
@@ -3626,6 +3626,168 @@ agent:
 	}
 }
 
+// TestConfigSchemaHidesUnbuiltSections: the form of a binary that cannot run a
+// section does not offer it. Serve takes the list from its Options, as foxxycode
+// serve passes it, and the server answers GET /foxxycode/config/schema without it.
+func TestConfigSchemaHidesUnbuiltSections(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(cfgPath, []byte("agent: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return "", nil
+	}
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), home, nil)
+	sections := func(srv *Server) map[string]interface{} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/foxxycode/config/schema", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("schema status %d: %s", rec.Code, rec.Body.String())
+		}
+		var doc map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc["properties"].(map[string]interface{})
+	}
+
+	if _, ok := sections(New(cfg, mgr, slog.Default(), home))["metrics"]; !ok {
+		t.Fatal("a server with nothing unbuilt must offer the metrics section")
+	}
+
+	served := make(chan *Server, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, Options{
+			Cfg: cfg, Mgr: mgr, Log: slog.Default(), DefaultCWD: home, Home: home,
+			ListenAddr:      "127.0.0.1:0",
+			UnbuiltSections: []string{"metrics"},
+			OnServer: func(s *Server) {
+				if s != nil {
+					served <- s
+				}
+			},
+		})
+	}()
+	var srv *Server
+	select {
+	case srv = <-served:
+	case err := <-done:
+		t.Fatalf("Serve returned before it offered the server: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not offer its server")
+	}
+	props := sections(srv)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	if _, ok := props["metrics"]; ok {
+		t.Fatal("the schema offers a section the binary cannot run")
+	}
+	if _, ok := props["logger"]; !ok {
+		t.Fatal("hiding metrics dropped another section")
+	}
+}
+
+// TestFoxxyCodeConfigPutKeepsProviderProxySetting saves provider rows through the
+// settings route the way the settings screen does and reads them back: the
+// "Ignore system proxy" switch writes none, and the value reaches the file,
+// the live config and the next GET unchanged. A word the setting does not
+// know is refused with the ones it does.
+func TestFoxxyCodeConfigPutKeepsProviderProxySetting(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, "config.yaml")
+	yml := "providers:\n  - name: local\n    type: openai\n    api_base: http://127.0.0.1:8080/v1\n" +
+		"models:\n  - model: local/m\nagent:\n  model: local/m\n"
+	if err := os.WriteFile(cfgPath, []byte(yml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return "", nil
+	}
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), home, nil)
+	srv := New(cfg, mgr, slog.Default(), home)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	put := func(proxy string) (int, string) {
+		t.Helper()
+		body := `{"providers":[{"name":"local","type":"openai","api_base":"http://127.0.0.1:8080/v1","proxy":` + strconv.Quote(proxy) + `},` +
+			`{"name":"corp","type":"openai","api_key":"k"}],` +
+			`"models":[{"model":"local/m"}],"agent":{"model":"local/m"}}`
+		req, _ := http.NewRequest(http.MethodPut, ts.URL+"/foxxycode/config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := ioReadAllClose(res.Body)
+		return res.StatusCode, string(b)
+	}
+
+	if code, b := put("none"); code != http.StatusOK {
+		t.Fatalf("put none: status %d %s", code, b)
+	}
+	if got := srv.activeCfg().FindProvider("local").Proxy; got != "none" {
+		t.Fatalf("live proxy after the save = %q, want none", got)
+	}
+	if got := srv.activeCfg().FindProvider("corp").Proxy; got != "" {
+		t.Fatalf("a row saved without the key got proxy %q", got)
+	}
+	onDisk, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(onDisk), "proxy: none") {
+		t.Fatalf("config.yaml does not carry proxy: none:\n%s", onDisk)
+	}
+	res, err := http.Get(ts.URL + "/foxxycode/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gb, _ := ioReadAllClose(res.Body)
+	var doc struct {
+		Providers []struct {
+			Name  string `json:"name"`
+			Proxy string `json:"proxy"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(gb, &doc); err != nil {
+		t.Fatalf("GET /foxxycode/config: %v\n%s", err, gb)
+	}
+	got := map[string]string{}
+	for _, p := range doc.Providers {
+		got[p.Name] = p.Proxy
+	}
+	if got["local"] != "none" || got["corp"] != "" {
+		t.Fatalf("GET /foxxycode/config proxies = %v, want local none and corp unset", got)
+	}
+
+	code, b := put("direct")
+	if code != http.StatusBadRequest {
+		t.Fatalf("put direct: status %d %s, want 400", code, b)
+	}
+	if !strings.Contains(b, `use \"none\"`) && !strings.Contains(b, `use "none"`) {
+		t.Fatalf("the refusal does not name the keyword to use: %s", b)
+	}
+}
+
+// TestFoxxyCodeConfigPutAgentModelOptional covers foxxycode-project/foxxycode-agent#336:
+// agent.model is optional, so saving from the settings screen a document that
+// lists models but leaves the field empty (it sits in another tab) validates
+// and writes - the file records the field as the operator left it: unset.
+
 // TestResponsesInlineFilesDirectModel verifies that inline_files reach the
 // provider as ImageParts on the user message for a direct YAML model call.
 func TestResponsesInlineFilesDirectModel(t *testing.T) {
@@ -4065,6 +4227,25 @@ func TestHTTPAuthExtraTokensEnableAuth(t *testing.T) {
 	}
 	if got := authGET(t, ts.URL+"/v1/models", "cli-token"); got != http.StatusOK {
 		t.Fatalf("cli token: %d want 200", got)
+	}
+}
+
+// The scrape token of the metrics exporter is a credential of its own listener: the
+// API neither accepts it nor turns its gate on because one is set.
+func TestHTTPAuthIgnoresTheMetricsToken(t *testing.T) {
+	gated := cfgWithAuth("s3cret")
+	gated.Metrics.Token = "scrape-me"
+	_, ts := authTestServer(t, gated)
+	for _, path := range []string{"/v1/models", "/foxxycode/config", "/foxxycode/sessions"} {
+		if got := authGET(t, ts.URL+path, "scrape-me"); got != http.StatusUnauthorized {
+			t.Errorf("GET %s with the metrics token: %d, want 401", path, got)
+		}
+	}
+	open := cfgWithAuth("")
+	open.Metrics.Token = "scrape-me"
+	_, ts = authTestServer(t, open)
+	if got := authGET(t, ts.URL+"/v1/models", ""); got != http.StatusOK {
+		t.Errorf("a metrics token alone gated the API: %d, want 200", got)
 	}
 }
 

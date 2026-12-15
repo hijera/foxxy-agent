@@ -78,9 +78,25 @@ type Message struct {
 	// reproduces Reasoning / Content. Stored only when that order is not one
 	// of the trivial ones the flat fields already reconstruct - nothing, one
 	// run, reasoning then content - so an ordinary message stays a flat pair.
-	Segments   []MessageSegment `json:"segments,omitempty"`
-	ToolCalls  []ToolCall       `json:"tool_calls,omitempty"`
-	ToolCallID string           `json:"tool_call_id,omitempty"` // for RoleTool messages
+	Segments []MessageSegment `json:"segments,omitempty"`
+	// ReasoningTokens is what the reasoning of this step cost, as the provider
+	// reported it (OpenAI-compatible usage.completion_tokens_details.reasoning_tokens,
+	// the Codex backend's output_tokens_details.reasoning_tokens). It is there when
+	// the provider kept the reasoning text to itself too; zero when it reported
+	// nothing, which Anthropic and Devin never break out of the output.
+	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	// Truncated marks an assistant message that stops partway through its text:
+	// the model's output limit cut it off, and the assistant message after it,
+	// when there is one, goes on from its last character, the model having been
+	// asked to. The two are stored exactly as they were streamed at the join,
+	// with the whitespace there left alone, and a history built from them, like
+	// a reloaded transcript, joins them with nothing between. An answer of its
+	// own a provider failure cut off is not marked, since the step run again
+	// may start it over; a part of a continued answer a provider failure cut
+	// off is, the step run again being asked to go on from it.
+	Truncated  bool       `json:"truncated,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
 	// Rules, on a RoleTool message, are the project rules the call brought
 	// into play for the first time, rendered as the model reads them after
 	// Content. They are kept apart from the output, which every surface shows
@@ -97,9 +113,16 @@ type Message struct {
 	// Compacted is a legacy OpenCode transcript flag for a message superseded
 	// by a summary. Keep decoding it so archived rows stay out of model requests.
 	Compacted bool `json:"compacted,omitempty"`
-	// CompactionSummary marks the synthetic message holding a concise summary of earlier turns
-	// produced by auto-compaction. Unlike Compacted messages, it IS sent to the model.
+	// CompactionSummary marks a generated summary of earlier conversation history.
+	// The messages the summary rows cover stay in the persisted transcript for
+	// UI replay but are excluded from LLM prompts (see session.MessagesForLLM).
 	CompactionSummary bool `json:"compaction_summary,omitempty"`
+	// CompactionBlock marks a summary row that continues the summaries before
+	// it instead of replacing them: it covers only the messages between the
+	// previous summary row and itself, and the model reads it after them (see
+	// session.LLMWindow). A summary row without it starts the chain, which is
+	// what every row written before the chain existed does.
+	CompactionBlock bool `json:"compaction_block,omitempty"`
 	// Queued marks a user message the operator wrote while a turn was running, which that
 	// turn read later (the message queue). It is sent to the model like any user message; a
 	// client re-attaching to the turn uses it to tell the prompt the turn started from apart
@@ -115,6 +138,11 @@ type Message struct {
 	// or failed turn. Surfaces show a one-line row instead of the text, which
 	// the model reads like any other user message.
 	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
+	// FollowUp marks a user-role message the user queued while a turn ran: it
+	// belongs to that turn and does not open one of its own, so a compaction
+	// never takes it for the prompt being answered (session.OpeningPromptIndex).
+	// Persisted with the transcript, so the distinction survives a restart.
+	FollowUp bool `json:"follow_up,omitempty"`
 }
 
 type Artifact struct {
@@ -195,6 +223,9 @@ type Response struct {
 	// cache_read_input_tokens). Zero when the provider reports nothing, which
 	// is not the same as a miss - most OpenAI-compatible servers omit it.
 	CachedInputTokens int
+	// ReasoningTokens is the part of OutputTokens the model spent reasoning, when
+	// the provider breaks it out (see Message.ReasoningTokens); zero otherwise.
+	ReasoningTokens int
 }
 
 // StreamChunk is a single chunk streamed from the LLM.
@@ -263,9 +294,18 @@ type ProviderInput struct {
 	// a set temperature is sent as is, zero included, and next to a reasoning
 	// level too, where a configured one is left out.
 	TemperatureSet bool
-	// ReasoningEffort is the reasoning level name ("minimal"|"low"|"medium"|"high"), "off" to turn thinking off, or empty.
-	// OpenAI maps it to reasoning_effort; Anthropic maps it to an extended-thinking token budget.
+	// ReasoningEffort is the reasoning level name, "off" to disable thinking where
+	// the model supports it, or empty to keep the backend default.
+	// OpenAI maps it to reasoning_effort; Anthropic maps it to an extended-thinking
+	// token budget, or to output_config.effort for adaptive-thinking models.
 	ReasoningEffort string
+	// SupportedParameters is what the provider's model listing says the model
+	// takes (supported_parameters, which OpenRouter-style aggregators publish),
+	// nil when nothing is known. An OpenAI-compatible request reads it to send
+	// the reasoning level the way the model takes it: the unified reasoning
+	// object where reasoning_effort is not listed, and the Qwen3 chat-template
+	// switch only where it is listed or nothing is known.
+	SupportedParameters []string
 	// RetryMax is the number of retries after the first failed attempt (default 3).
 	RetryMax int
 	// RetryDisabled turns retries off entirely (config llm_retry_max: 0). A zero
@@ -368,6 +408,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 	case "openai":
 		op := newOpenAIProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent).withTuning(p)
 		op.tempSet = p.TemperatureSet
+		op.modelParams = p.SupportedParameters
 		inner = op
 	case "anthropic":
 		ap := newAnthropicProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent).withTuning(p)
@@ -376,6 +417,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 	case "neuraldeep":
 		op := newOpenAIProvider(p.Model, neuralDeepEffectiveKey(p.APIKey, p.AuthPath), providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "").withTuning(p)
 		op.tempSet = p.TemperatureSet
+		op.modelParams = p.SupportedParameters
 		inner = op
 	case "codex":
 		// Codex uses ChatGPT OAuth credentials. APIKey and the configured BaseURL are

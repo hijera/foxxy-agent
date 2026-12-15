@@ -130,6 +130,10 @@
             "type": "boolean",
             "description": "Transport used to talk to this model. Omit (or true) to stream over SSE. false issues one blocking completion request and delivers the whole answer at once, for servers or proxies that handle event streams badly. Rejected for providers of type codex, whose backend is streaming-only.",
             "default": true
+          },
+          "toolset": {
+            "type": "string",
+            "description": "Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls."
           }
         }
       }
@@ -425,7 +429,16 @@
         "max_nudges": {"type": ["integer", "null"], "description": "Recovery turns after a stall, a tool loop or a failed turn, per run of the supervisor.", "default": 2, "minimum": 0},
         "max_continuations": {"type": ["integer", "null"], "description": "Automatic continuation turns one goal may use; when they run out the goal gets one wrap-up turn and stops as limited.", "default": 10, "minimum": 0},
         "loop_repeat": {"type": ["integer", "null"], "description": "How many times a repeating cycle of identical tool operations (same call, same result) may come round before the watchdog cuts the turn. 0 disables loop detection.", "default": 3, "minimum": 0},
-        "token_budget": {"type": ["integer", "null"], "description": "Uncached input plus output tokens one goal's turns may spend; 0 means no cap.", "default": 0, "minimum": 0}
+        "token_budget": {"type": ["integer", "null"], "description": "Uncached input plus output tokens one goal's turns may spend; 0 means no cap.", "default": 0, "minimum": 0},
+        "max_chain_sessions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sessions one goal chain (/goal --then-file) may open one after another; when the goal of the last one is met, the chain stops. 0 turns goal chains off.",
+          "default": 10,
+          "minimum": 0
+        }
       }
     },
     "prompts": {
@@ -803,6 +816,38 @@
               },
               "description": "Headers every http_request call sends unless the call names the header itself: a browser User-Agent for a site that turns tools away, an Accept an internal service expects. They take the place of the tool's own defaults (its foxxycode-agent User-Agent), a call's headers take the place of them - an empty value in the call removes one - and an empty value here leaves the header out of every call that does not set it. A name is letters, digits, - and _, starting with a letter. Host, Content-Type, Content-Length and Transfer-Encoding describe a single request and are refused, and so are the hop-by-hop headers (Connection, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade) and Proxy-Authorization, which an https request would carry through the proxy's tunnel to every origin. The headers go to every destination the tool reaches, so a credential here reaches all of them; the permission prompt names them and shows the value only of one that describes the client (User-Agent, Accept...), config_get keeps their values from the model, and webfetch, URL mentions and the model providers never send them. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md#default-headers.",
               "default": {}
+            }
+          }
+        },
+        "canvas": {
+          "type": "object",
+          "title": "Canvas",
+          "description": "The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox, put there by the agent with canvas_show or by the person from the Files window; canvas_inspect reads what the browser saw. See https://foxxycode.dev/docs/features/canvas.",
+          "additionalProperties": false,
+          "properties": {
+            "enable": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Offer the canvas_show and canvas_inspect tools, serve frames and show the canvas in the web UI.",
+              "default": true
+            },
+            "allow_cdn": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Let a frame load libraries, styles and fonts from the common CDNs: cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, cdn.tailwindcss.com, fonts.googleapis.com and fonts.gstatic.com.",
+              "default": true
+            },
+            "allowed_sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^https?://(\\*\\.)?[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$"
+              },
+              "description": "Further hosts a frame may load from and connect to, as https://host or https://*.host with an optional port and path. A page on the canvas can send what it reads under its folder to any of them."
             }
           }
         }
@@ -1210,8 +1255,8 @@
         },
         "result_eviction": {
           "type": "object",
-          "title": "Read/grep result eviction",
-          "description": "Collapses superseded read/grep results in the LLM projection while keeping the persisted transcript complete.",
+          "title": "Tool result eviction",
+          "description": "Collapses superseded tool results to short placeholders when building the LLM request (the persisted transcript is never rewritten), so paging a large file, a wide search or a fan-out of directory listings cannot pin dead lines in every later turn. Read and grep results survive while the model marks them (keep_result, or keep:true) or they are among the most recent; the listings of glob, print_tree, websearch and webfetch survive within the latest three steps that hold one (a step is one assistant message with every result of its tool calls). A write invalidates earlier reads, greps and file listings that covered what it changed.",
           "additionalProperties": false,
           "properties": {
             "enable": {
@@ -1238,7 +1283,7 @@
             },
             "start_percent": {
               "type": "integer",
-              "description": "Evict only once the estimated context reaches this percent of the effective model's max_context_tokens. Below it the replayed history is sent untouched, so the provider's prompt cache keeps it; a placeholder appearing mid-history invalidates every cached token behind it. 0 evicts from the first result; a model without max_context_tokens always does.",
+              "description": "Evict only once the estimated context reaches this percent of the model's context window. Below it the replayed history is sent untouched, so the provider's prompt cache keeps it; a placeholder appearing mid-history invalidates every cached token behind it. 0 evicts from the first result. Read and grep results of a model without max_context_tokens are evicted from the first result; listing results measure against the window its provider reports, or the default 128000.",
               "default": 50,
               "minimum": 0,
               "maximum": 100
@@ -1250,7 +1295,7 @@
             "boolean",
             "null"
           ],
-          "description": "Enable automatic compaction at threshold_percent. Set false to keep manual /compact and the Context popover action available without automatic compaction. Defaults to true.",
+          "description": "Compact automatically: at threshold_percent, older turns are folded into a summary, or, when the window holds no earlier turn, the earlier steps of the turn being answered (the summary row then starts with the prompt itself, verbatim, and at most the four latest steps stay); and a request the provider refuses as larger than its context window is compacted once and asked again. Set false to keep manual /compact and the Context popover action available without any of this. Defaults to true.",
           "default": true
         }
       }
@@ -2123,6 +2168,67 @@
           "type": "boolean",
           "description": "Log raw LLM HTTP request/response bodies at debug level. Unset (default) follows enable; set to false to keep debug logs while suppressing large bodies.",
           "default": true
+        }
+      }
+    },
+    "toolsets": {
+      "type": "array",
+      "description": "Named presets of tool lists. A models[] row names one with toolset, and a session can pick one with /toolset <name>, on its own or after /model on the same line. A preset only narrows: a tool the mode, a subagent definition or a switch already hides stays hidden, and a call to a tool outside the set is refused without a permission prompt. It is a context optimization, not a security boundary.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the preset: letters, digits, '.', '_' and '-'. default is reserved: a session picks it to be offered every tool the mode offers."
+          },
+          "tools": {
+            "type": "array",
+            "description": "Allowlist: tool names, a bare *, or a prefix* (context7__* admits every tool of that MCP server). Absent or empty admits every tool the mode would. foxxycode -t warns about an entry that matches no tool.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disallowed_tools": {
+            "type": "array",
+            "description": "Denylist applied after tools, with the same names and patterns; a name in both lists is removed. foxxycode -t warns about an entry that matches no tool.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "title": "Metrics",
+      "description": "Prometheus exporter: GET /metrics on a port of its own, run by foxxycode serve. It takes effect only in a binary built with -tags metrics; other binaries refuse metrics.enable. Off by default.",
+      "additionalProperties": false,
+      "properties": {
+        "enable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run the exporter in this process. Needs the metrics build tag."
+        },
+        "host": {
+          "type": "string",
+          "description": "Bind address of the exporter. Empty falls back to 127.0.0.1, which only this machine can reach.",
+          "default": ""
+        },
+        "port": {
+          "type": "integer",
+          "description": "Listen port of the exporter. 0 falls back to 12347.",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "token": {
+          "type": "string",
+          "description": "Bearer credential a scrape must present in its Authorization header. ${ENV} references are expanded at load. Empty means no authentication, so set one before binding off loopback. Never echoed back.",
+          "default": ""
         }
       }
     }

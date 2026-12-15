@@ -14,7 +14,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -22,6 +25,9 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go"
+	"github.com/tidwall/gjson"
+
+	"github.com/hijera/foxxycode-agent/internal/devinfake"
 )
 
 type stubProvider struct {
@@ -525,5 +531,817 @@ func TestStreamTruncationRetryClassification(t *testing.T) {
 	}
 	if IsStreamTruncated(errors.New("stream truncated")) {
 		t.Fatal("IsStreamTruncated must not match by message text")
+	}
+}
+
+// A server-requested pause the remaining retries could never cover fails
+// fast as a typed quota reset error after one call; a pause inside the
+// budget is retried as before. The budget is RetryMaxDelay per wait still
+// available (RetryMax - attempt), capped by RetryBudget when set; retries
+// disabled have no waits, so every named pause is a reset.
+func TestResilientProviderFailsFastPastTheRetryBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		retryMax  int
+		disabled  bool
+		budget    time.Duration
+		pauseMS   string
+		wantCalls int32
+		wantReset bool
+		wantDelay time.Duration
+	}{
+		{name: "past the budget", retryMax: 3, pauseMS: "500", wantCalls: 1, wantReset: true, wantDelay: 500 * time.Millisecond},
+		{name: "inside the budget", retryMax: 3, pauseMS: "150", wantCalls: 2},
+		{name: "retries disabled have no budget", disabled: true, pauseMS: "150", wantCalls: 1, wantReset: true, wantDelay: 150 * time.Millisecond},
+		{name: "the caller's budget caps the ladder", retryMax: 3, budget: 120 * time.Millisecond, pauseMS: "150", wantCalls: 1, wantReset: true, wantDelay: 150 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			cause := retryHTTPError(t, "openai", 429, map[string]string{"Retry-After-Ms": tc.pauseMS})
+			inner := &stubProvider{
+				streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+					if calls.Add(1) == 1 {
+						return nil, cause
+					}
+					return &Response{Content: "done", StopReason: "end_turn"}, nil
+				},
+			}
+			p := wrapResilient(inner, ResilientOptions{
+				RetryMax:       tc.retryMax,
+				RetryDisabled:  tc.disabled,
+				RetryBase:      5 * time.Millisecond,
+				RetryMaxDelay:  100 * time.Millisecond,
+				RetryBudget:    tc.budget,
+				RetryBudgetSet: tc.budget > 0,
+			})
+			before := time.Now()
+			_, err := p.Stream(context.Background(), nil, nil, nil)
+			if calls.Load() != tc.wantCalls {
+				t.Fatalf("calls=%d want %d (err %v)", calls.Load(), tc.wantCalls, err)
+			}
+			var reset *QuotaResetError
+			if got := errors.As(err, &reset); got != tc.wantReset {
+				t.Fatalf("QuotaResetError=%v want %v (err %v)", got, tc.wantReset, err)
+			}
+			if !tc.wantReset {
+				if err != nil {
+					t.Fatalf("Stream: %v", err)
+				}
+				return
+			}
+			if reset.Delay != tc.wantDelay {
+				t.Fatalf("Delay=%v want %v", reset.Delay, tc.wantDelay)
+			}
+			if reset.ResetAt.Before(before.Add(tc.wantDelay - 50*time.Millisecond)) {
+				t.Fatalf("ResetAt=%v is earlier than the pause implies", reset.ResetAt)
+			}
+			if !errors.Is(err, cause) {
+				t.Fatalf("the cause must stay reachable through errors.Is: %v", err)
+			}
+			if isRetryableLLMError(err) {
+				t.Fatal("a quota reset error must not be retryable itself")
+			}
+			if time.Since(before) > 80*time.Millisecond {
+				t.Fatalf("the wrapper waited %v instead of failing fast", time.Since(before))
+			}
+			if !strings.Contains(err.Error(), "resets") {
+				t.Fatalf("error text should name the reset: %q", err.Error())
+			}
+		})
+	}
+}
+
+// The caller's RetryBudget bounds the whole call, so the sleeps already taken
+// count, and the request after a pause keeps a quarter of a small budget as
+// headroom: three pauses of 100 ms under a 350 ms budget are slept twice
+// (263 ms and then 158 ms left) and then reported as a reset (53 ms left),
+// with the third request never repeated.
+func TestResilientProviderBudgetCountsTheTimeAlreadySlept(t *testing.T) {
+	var calls atomic.Int32
+	cause := retryHTTPError(t, "openai", 429, map[string]string{"Retry-After-Ms": "100"})
+	inner := &stubProvider{
+		streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			calls.Add(1)
+			return nil, cause
+		},
+	}
+	p := wrapResilient(inner, ResilientOptions{
+		RetryMax:       5,
+		RetryBase:      5 * time.Millisecond,
+		RetryMaxDelay:  100 * time.Millisecond,
+		RetryBudget:    350 * time.Millisecond,
+		RetryBudgetSet: true,
+	})
+	before := time.Now()
+	_, err := p.Stream(context.Background(), nil, nil, nil)
+	var reset *QuotaResetError
+	if !errors.As(err, &reset) {
+		t.Fatalf("want a QuotaResetError once the budget is spent, got %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("calls=%d want 3 (two sleeps inside the budget, then the verdict)", calls.Load())
+	}
+	if took := time.Since(before); took < 200*time.Millisecond || took > 400*time.Millisecond {
+		t.Fatalf("the wrapper slept %v, want about 200 ms", took)
+	}
+}
+
+// A budget set to zero means no sleep on a limit at all: the first named
+// pause is reported, the request never repeated.
+func TestResilientProviderZeroBudgetNeverSleeps(t *testing.T) {
+	var calls atomic.Int32
+	cause := retryHTTPError(t, "openai", 429, map[string]string{"Retry-After-Ms": "10"})
+	inner := &stubProvider{
+		streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			calls.Add(1)
+			return nil, cause
+		},
+	}
+	p := wrapResilient(inner, ResilientOptions{RetryMax: 3, RetryBase: time.Millisecond, RetryMaxDelay: 100 * time.Millisecond, RetryBudgetSet: true})
+	_, err := p.Stream(context.Background(), nil, nil, nil)
+	var reset *QuotaResetError
+	if !errors.As(err, &reset) || calls.Load() != 1 {
+		t.Fatalf("want a reset after one call, got calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+// testLimitLedger is the caller's account of limit time in the tests.
+type testLimitLedger struct {
+	mu    sync.Mutex
+	spent time.Duration
+}
+
+func (l *testLimitLedger) Spent() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.spent
+}
+
+func (l *testLimitLedger) Charge(d time.Duration) {
+	l.mu.Lock()
+	l.spent += d
+	l.mu.Unlock()
+}
+
+// With a ledger attached the wrapper charges every sleep after a 429 and
+// judges a new pause against what the ledger held before the call plus
+// this call's own time, never booking a sleep twice: the same three 100 ms
+// pauses under a 350 ms budget still give two sleeps and then the verdict,
+// and the ledger ends up holding the two sleeps.
+func TestResilientProviderLedgerCountsEachSleepOnce(t *testing.T) {
+	var calls atomic.Int32
+	cause := retryHTTPError(t, "openai", 429, map[string]string{"Retry-After-Ms": "100"})
+	inner := &stubProvider{
+		streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			calls.Add(1)
+			return nil, cause
+		},
+	}
+	ledger := &testLimitLedger{}
+	p := wrapResilient(inner, ResilientOptions{
+		RetryMax:       5,
+		RetryBase:      5 * time.Millisecond,
+		RetryMaxDelay:  100 * time.Millisecond,
+		RetryBudget:    350 * time.Millisecond,
+		RetryBudgetSet: true,
+		Ledger:         ledger,
+	})
+	_, err := p.Stream(context.Background(), nil, nil, nil)
+	var reset *QuotaResetError
+	if !errors.As(err, &reset) {
+		t.Fatalf("want a QuotaResetError once the budget is spent, got %v", err)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("calls=%d want 3 (two sleeps inside the budget, then the verdict)", calls.Load())
+	}
+	if spent := ledger.Spent(); spent < 200*time.Millisecond || spent > 300*time.Millisecond {
+		t.Fatalf("ledger holds %v, want the two sleeps (about 200 ms)", spent)
+	}
+	// What the ledger held before a call counts: a second call with the
+	// same budget finds nothing left and reports the first pause at once.
+	calls.Store(0)
+	_, err = p.Stream(context.Background(), nil, nil, nil)
+	if !errors.As(err, &reset) || calls.Load() != 1 {
+		t.Fatalf("a call after a spent ledger must fail at once, got calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+// A 429 that names no pause takes the ordinary backoff only while the
+// caller's budget allows, and never becomes a reset: an empty budget ends
+// the call with the provider's own error at once, a small one lets the
+// backoff run until it is spent and then ends the call the same way.
+func TestResilientProviderUnnamed429HonoursTheBudget(t *testing.T) {
+	var calls atomic.Int32
+	cause := retryHTTPError(t, "openai", 429, nil)
+	inner := &stubProvider{
+		streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			calls.Add(1)
+			return nil, cause
+		},
+	}
+	zero := wrapResilient(inner, ResilientOptions{RetryMax: 3, RetryBase: 50 * time.Millisecond, RetryMaxDelay: 100 * time.Millisecond, RetryBudgetSet: true})
+	_, err := zero.Stream(context.Background(), nil, nil, nil)
+	var reset *QuotaResetError
+	if errors.As(err, &reset) || !errors.Is(err, cause) || calls.Load() != 1 {
+		t.Fatalf("an empty budget must end an unnamed 429 with the provider's error at once, got calls=%d err=%v", calls.Load(), err)
+	}
+	calls.Store(0)
+	small := wrapResilient(inner, ResilientOptions{
+		RetryMax:       5,
+		RetryBase:      100 * time.Millisecond,
+		RetryMaxDelay:  100 * time.Millisecond,
+		RetryBudget:    350 * time.Millisecond,
+		RetryBudgetSet: true,
+	})
+	before := time.Now()
+	_, err = small.Stream(context.Background(), nil, nil, nil)
+	if errors.As(err, &reset) || !errors.Is(err, cause) || calls.Load() != 3 {
+		t.Fatalf("a small budget lets two backoffs run and then ends with the provider's error, got calls=%d err=%v", calls.Load(), err)
+	}
+	if took := time.Since(before); took < 200*time.Millisecond || took > 400*time.Millisecond {
+		t.Fatalf("the wrapper slept %v, want about 200 ms", took)
+	}
+	plain := wrapResilient(inner, ResilientOptions{RetryMax: 1, RetryBase: time.Millisecond, RetryMaxDelay: 100 * time.Millisecond})
+	calls.Store(0)
+	if _, err := plain.Stream(context.Background(), nil, nil, nil); errors.As(err, &reset) || calls.Load() != 2 {
+		t.Fatalf("without a budget an unnamed 429 keeps the ordinary retry, got calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+// The call's own bound (the caller's timer) counts this call's time only:
+// a turn that spent its ledger elsewhere still retries a short pause under
+// it, while a pause the timer would cut fails fast.
+func TestResilientProviderCallBudgetIsPerCall(t *testing.T) {
+	var calls atomic.Int32
+	cause := retryHTTPError(t, "openai", 429, map[string]string{"Retry-After-Ms": "100"})
+	inner := &stubProvider{
+		streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			if calls.Add(1) == 1 {
+				return nil, cause
+			}
+			return &Response{Content: "done", StopReason: "end_turn"}, nil
+		},
+	}
+	ledger := &testLimitLedger{spent: time.Hour}
+	p := wrapResilient(inner, ResilientOptions{
+		RetryMax:      3,
+		RetryBase:     5 * time.Millisecond,
+		RetryMaxDelay: 100 * time.Millisecond,
+		CallBudget:    time.Second,
+		Ledger:        ledger,
+	})
+	if _, err := p.Stream(context.Background(), nil, nil, nil); err != nil || calls.Load() != 2 {
+		t.Fatalf("a short pause under the call's bound is retried whatever the ledger holds: calls=%d err=%v", calls.Load(), err)
+	}
+	calls.Store(0)
+	tight := wrapResilient(inner, ResilientOptions{RetryMax: 3, RetryBase: 5 * time.Millisecond, RetryMaxDelay: 100 * time.Millisecond, CallBudget: 120 * time.Millisecond})
+	_, err := tight.Stream(context.Background(), nil, nil, nil)
+	var reset *QuotaResetError
+	if !errors.As(err, &reset) || calls.Load() != 1 {
+		t.Fatalf("a pause the caller's timer would cut fails fast: calls=%d err=%v", calls.Load(), err)
+	}
+	// An unnamed 429 under the call's bound alone: its backoff runs while
+	// the bound allows and the call otherwise ends with the provider's own
+	// error, never a reset and never a sleep into the caller's timer.
+	unnamed := retryHTTPError(t, "openai", 429, nil)
+	inner.streamFn = func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+		if calls.Add(1) == 1 {
+			return nil, unnamed
+		}
+		return &Response{Content: "done", StopReason: "end_turn"}, nil
+	}
+	calls.Store(0)
+	roomy := wrapResilient(inner, ResilientOptions{RetryMax: 3, RetryBase: 100 * time.Millisecond, RetryMaxDelay: 100 * time.Millisecond, CallBudget: time.Second})
+	if _, err := roomy.Stream(context.Background(), nil, nil, nil); err != nil || calls.Load() != 2 {
+		t.Fatalf("a backoff under the call's bound is taken: calls=%d err=%v", calls.Load(), err)
+	}
+	calls.Store(0)
+	cut := wrapResilient(inner, ResilientOptions{RetryMax: 3, RetryBase: 100 * time.Millisecond, RetryMaxDelay: 100 * time.Millisecond, CallBudget: 120 * time.Millisecond})
+	_, err = cut.Stream(context.Background(), nil, nil, nil)
+	if errors.As(err, &reset) || !errors.Is(err, unnamed) || calls.Load() != 1 {
+		t.Fatalf("a backoff past the call's bound ends with the provider's error at once: calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+// TestUpstreamStatus: the status a provider answered with is read from the
+// typed errors only, so a digit inside a message never passes for one.
+func TestUpstreamStatusFromProviderErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"openai 400", retryHTTPError(t, "openai", 400, nil), 400},
+		{"anthropic 529", retryHTTPError(t, "anthropic", 529, nil), 529},
+		{"devin 400", fmt.Errorf("devin chat: %w", &devinAPIError{status: 400, code: "invalid_argument"}), 400},
+		{"stream error after text", fmt.Errorf("openai stream: %w", &streamServerError{code: 500, emitted: true}), 500},
+		{"quota reset", &QuotaResetError{Cause: retryHTTPError(t, "openai", 429, nil)}, 429},
+		{"plain text", errors.New("dial failed after 500 ms"), 0},
+		{"nil", nil, 0},
+	}
+	for _, c := range cases {
+		if got := UpstreamStatus(c.err); got != c.want {
+			t.Errorf("%s: UpstreamStatus = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestUpstreamRetryAfterFromProviderErrors(t *testing.T) {
+	d, ok := UpstreamRetryAfter(retryHTTPError(t, "openai", 429, map[string]string{"Retry-After": "7"}))
+	if !ok || d != 7*time.Second {
+		t.Fatalf("UpstreamRetryAfter = %v, %v; want 7s", d, ok)
+	}
+	reset := &QuotaResetError{Delay: 90 * time.Second, Cause: errors.New("limit")}
+	if d, ok := UpstreamRetryAfter(reset); !ok || d != 90*time.Second {
+		t.Fatalf("UpstreamRetryAfter(quota reset) = %v, %v; want 90s", d, ok)
+	}
+	if _, ok := UpstreamRetryAfter(retryHTTPError(t, "openai", 400, nil)); ok {
+		t.Fatal("a 400 without a hint named a pause")
+	}
+}
+
+// TestIsTransientProviderError: what the agent may run again after a pause -
+// a lane failure, whether or not text had already streamed - and what it
+// must not: a request the provider refused, a cancel, a limit with a reset.
+func TestIsTransientProviderErrorFromProviderErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"server error after text", fmt.Errorf("openai stream: %w", &streamServerError{code: 500, msg: "litellm.MidStreamFallbackError", emitted: true}), true},
+		{"server error before text", fmt.Errorf("openai stream: %w", &streamServerError{code: 502}), true},
+		{"truncated after text", fmt.Errorf("openai stream: %w", &streamTruncatedError{emitted: true}), true},
+		{"truncated inside a JSON event after text", fmt.Errorf("codex stream: %w", &streamTruncatedError{emitted: true, cause: jsonCutError()}), true},
+		{"truncated inside a JSON event before text", fmt.Errorf("codex stream: %w", &streamTruncatedError{cause: jsonCutError()}), true},
+		// Records that no global JSON retry was added: the same decoder error
+		// outside the truncation type is not transient.
+		{"JSON syntax error in a transport wrapper", fmt.Errorf("codex stream: %w", &streamTransportError{cause: jsonCutError(), emitted: true}), false},
+		{"undecodable frame with a status in its text", fmt.Errorf("openai stream: %w", &streamUndecodableError{snippet: "<html><title>502 Bad Gateway</title></html>"}), false},
+		{"connection reset after text", fmt.Errorf("openai stream: %w", &streamTransportError{cause: syscall.ECONNRESET, emitted: true}), true},
+		{"Windows connection reset after text", fmt.Errorf("openai stream: %w", &streamTransportError{cause: windowsSocketError(10054), emitted: true}), true},
+		{"Windows connection aborted before text", fmt.Errorf("openai stream: %w", &streamTransportError{cause: windowsSocketError(10053)}), true},
+		{"stalled", &streamStalledError{idle: time.Minute}, true},
+		{"upstream 503", retryHTTPError(t, "openai", 503, nil), true},
+		{"upstream 429", retryHTTPError(t, "openai", 429, nil), false},
+		{"limit in the stream", fmt.Errorf("openai stream: %w", &streamServerError{code: 429, emitted: true}), false},
+		{"bad request", retryHTTPError(t, "openai", 400, nil), false},
+		{"refusal after text", fmt.Errorf("openai stream: %w", &streamServerError{code: 400, emitted: true}), false},
+		{"codex failure after text", fmt.Errorf("codex stream: %w", &streamServerError{msg: "content policy", emitted: true}), false},
+		{"transport error that is not transient", fmt.Errorf("openai stream: %w", &streamTransportError{cause: errors.New("x509: certificate signed by unknown authority"), emitted: true}), false},
+		{"cancelled", context.Canceled, false},
+		{"deadline", context.DeadlineExceeded, false},
+		{"quota reset", &QuotaResetError{Cause: retryHTTPError(t, "openai", 429, nil)}, false},
+		{"nil", nil, false},
+	}
+	for _, c := range cases {
+		if got := IsTransientProviderError(c.err); got != c.want {
+			t.Errorf("%s: IsTransientProviderError = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// recordCalls attaches a call observer for the rest of the test and returns
+// what it has seen of the provider row called name; the observer is process
+// wide, so other tests' rows are not its business.
+func recordCalls(t *testing.T, name string) func() []CallEvent {
+	t.Helper()
+	var mu sync.Mutex
+	var got []CallEvent
+	remove := AddCallObserver(func(ev CallEvent) {
+		if ev.Provider != name {
+			return
+		}
+		mu.Lock()
+		got = append(got, ev)
+		mu.Unlock()
+	})
+	t.Cleanup(remove)
+	return func() []CallEvent {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// The tokens every stand-in backend of TestCallObserverOneEventPerAttempt
+// reports for its finished answer, as the Response of the call holds them.
+const (
+	standInputTokens  = 11
+	standOutputTokens = 4
+	standCachedTokens = 3
+)
+
+// callStand is a stand-in backend for one provider type: its first failures
+// requests are answered with a 503 (an unavailable trailer for Devin), every
+// later one with a finished answer that reports the stand* tokens.
+type callStand struct {
+	input    ProviderInput
+	requests func() int
+}
+
+func newCallStand(t *testing.T, kind string, failures int32) callStand {
+	t.Helper()
+	var left atomic.Int32
+	left.Store(failures)
+	failNext := func() bool { return left.Add(-1) >= 0 }
+	in := ProviderInput{
+		Name: "call-" + kind, Type: kind, Model: "test-model", APIKey: "test-key",
+		RetryMax: 2, RetryBase: time.Millisecond, RetryMaxDelay: time.Millisecond,
+	}
+	if kind == "devin" {
+		stand := devinfake.New(devinfake.Options{
+			Models: []devinfake.Model{
+				{UID: "fam-low", Family: "fam", FamilyLabel: "Fam", ContextWindow: 100000, MaxOutput: 8000},
+				{UID: "fam-high", Family: "fam", FamilyLabel: "Fam", Default: true, ContextWindow: 100000, MaxOutput: 8000},
+			},
+			Reply: func(devinfake.ChatRequest, int) devinfake.Turn {
+				if failNext() {
+					return devinfake.Turn{ErrorCode: "unavailable", ErrorMessage: "overloaded"}
+				}
+				return devinfake.Turn{Text: "hi", StopReason: 2,
+					Input: standInputTokens - standCachedTokens, Output: standOutputTokens, CacheRead: standCachedTokens}
+			},
+		})
+		srv := httptest.NewServer(stand)
+		t.Cleanup(srv.Close)
+		devinTestEnv(t, srv.URL)
+		in.Model, in.ReasoningEffort, in.APIKey = "fam", "low", "devin-session-token$stand-token"
+		return callStand{input: in, requests: func() int { return len(stand.Chats()) }}
+	}
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests.Add(1)
+		if failNext() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"message":"overloaded","type":"server_error"}}`)
+			return
+		}
+		writeStandAnswer(t, w, kind, gjson.GetBytes(body, "stream").Bool())
+	}))
+	t.Cleanup(srv.Close)
+	switch kind {
+	case "neuraldeep":
+		t.Setenv(EnvNeuralDeepBaseURL, srv.URL)
+	case "codex":
+		t.Setenv(EnvCodexBaseURL, srv.URL)
+		in.APIKey = ""
+		in.AuthPath = writeCodexAuth(t, t.TempDir(), codexAuthFile{
+			AuthMode: codexAuthModeChatGPT,
+			Tokens:   codexTokens{AccessToken: makeJWT(time.Now().Add(time.Hour)), RefreshToken: "rt", AccountID: "acct-1"},
+		})
+		in.NoCLILogin = true
+	default:
+		in.BaseURL = srv.URL
+	}
+	return callStand{input: in, requests: func() int { return int(requests.Load()) }}
+}
+
+// writeStandAnswer writes the finished answer of a provider type in the shape
+// the request asked for: a stream, or one blocking body.
+func writeStandAnswer(t *testing.T, w http.ResponseWriter, kind string, stream bool) {
+	t.Helper()
+	switch kind {
+	case "codex":
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(w, "response.output_text.delta", map[string]any{"delta": "hi"})
+		sse(w, "response.completed", map[string]any{"response": map[string]any{
+			"status": "completed",
+			"usage": map[string]any{
+				"input_tokens": standInputTokens, "output_tokens": standOutputTokens,
+				"input_tokens_details": map[string]any{"cached_tokens": standCachedTokens},
+			},
+		}})
+	case "anthropic":
+		// The prompt is 8 uncached tokens plus 3 read from the cache.
+		start := `{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"test-model","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":8,"cache_read_input_tokens":3,"output_tokens":0}}}`
+		if !stream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"test-model","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":8,"cache_read_input_tokens":3,"output_tokens":4}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		events := append([]string{start}, anthropicTextBlock(0, "hi")...)
+		events = append(events,
+			`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":4}}`,
+			`{"type":"message_stop"}`)
+		_, _ = io.WriteString(w, anthropicSSE(t, events...))
+	default:
+		usage := `"usage":{"prompt_tokens":11,"completion_tokens":4,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":3}}`
+		if !stream {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"hi"}}],`+usage+`}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"delta\":{}}]}\n\n"+
+			"data: {\"choices\":[],"+usage+"}\n\n"+
+			"data: [DONE]\n\n")
+	}
+}
+
+// TestCallObserverOneEventPerAttempt: the observer hears one event for every
+// invocation attempt of a provider, retries included, whatever the type of
+// the provider and the transport it was asked to use.
+func TestCallObserverOneEventPerAttempt(t *testing.T) {
+	rows := []struct {
+		name          string
+		failures      int32
+		disableStream bool
+		retryDisabled bool
+		want          []string
+	}{
+		{"an answer on the first try", 0, false, false, []string{"ok"}},
+		{"a retried 5xx", 1, false, false, []string{"server_error", "ok"}},
+		{"a retried 5xx on the blocking transport", 1, true, false, []string{"server_error", "ok"}},
+		{"retries disabled", 3, false, true, []string{"server_error"}},
+	}
+	for _, kind := range []string{"openai", "anthropic", "neuraldeep", "codex", "devin"} {
+		for _, row := range rows {
+			t.Run(kind+"/"+row.name, func(t *testing.T) {
+				stand := newCallStand(t, kind, row.failures)
+				stand.input.DisableStream = row.disableStream
+				stand.input.RetryDisabled = row.retryDisabled
+				calls := recordCalls(t, stand.input.Name)
+				p, err := NewProvider(stand.input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+				if (err == nil) != (row.want[len(row.want)-1] == "ok") {
+					t.Fatalf("Stream error = %v, want outcomes %v", err, row.want)
+				}
+				events := calls()
+				var outcomes []string
+				for _, ev := range events {
+					outcomes = append(outcomes, ev.Outcome)
+					if ev.Provider != stand.input.Name || ev.Model != stand.input.Model {
+						t.Errorf("event names %q/%q, want %q/%q", ev.Provider, ev.Model, stand.input.Name, stand.input.Model)
+					}
+				}
+				if !slices.Equal(outcomes, row.want) {
+					t.Fatalf("outcomes = %v, want %v", outcomes, row.want)
+				}
+				if got := stand.requests(); got != len(row.want) {
+					t.Fatalf("the backend saw %d requests for %d events", got, len(row.want))
+				}
+				for i, ev := range events {
+					if ev.Outcome != "ok" {
+						if ev.InputTokens != 0 || ev.OutputTokens != 0 || ev.CachedInputTokens != 0 {
+							t.Errorf("event %d (%s) carries tokens without a response: %+v", i, ev.Outcome, ev)
+						}
+						continue
+					}
+					if ev.InputTokens != standInputTokens || ev.OutputTokens != standOutputTokens || ev.CachedInputTokens != standCachedTokens {
+						t.Errorf("event %d tokens = %d/%d/%d, want %d/%d/%d", i, ev.InputTokens, ev.OutputTokens, ev.CachedInputTokens,
+							standInputTokens, standOutputTokens, standCachedTokens)
+					}
+					if resp == nil || ev.InputTokens != resp.InputTokens || ev.OutputTokens != resp.OutputTokens || ev.CachedInputTokens != resp.CachedInputTokens {
+						t.Errorf("event %d tokens differ from the response: %+v vs %+v", i, ev, resp)
+					}
+				}
+			})
+		}
+	}
+
+	opts := ResilientOptions{Name: "call-stub", Model: "m", RetryMax: 2, RetryBase: time.Millisecond}
+	t.Run("a stream cut by the caller reports what it delivered", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		partial := &Response{Content: "par", InputTokens: 7, OutputTokens: 2, CachedInputTokens: 1}
+		p := wrapResilient(&stubProvider{streamFn: func(context.Context, []Message, []ToolDefinition, func(StreamChunk)) (*Response, error) {
+			return partial, context.Canceled
+		}}, opts)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if _, err := p.Stream(ctx, nil, nil, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+		events := calls()
+		if len(events) != 1 || events[0].Outcome != "canceled" || events[0].InputTokens != 7 || events[0].OutputTokens != 2 || events[0].CachedInputTokens != 1 {
+			t.Fatalf("events = %+v", events)
+		}
+	})
+	t.Run("the duration spans the whole stream", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+			onChunk(StreamChunk{TextDelta: "a"})
+			time.Sleep(40 * time.Millisecond)
+			onChunk(StreamChunk{TextDelta: "b"})
+			return &Response{Content: "ab"}, nil
+		}}, opts)
+		if _, err := p.Stream(context.Background(), nil, nil, func(StreamChunk) {}); err != nil {
+			t.Fatal(err)
+		}
+		if events := calls(); len(events) != 1 || events[0].Duration < 40*time.Millisecond {
+			t.Fatalf("events = %+v, want one that lasted the whole stream", events)
+		}
+	})
+	t.Run("a retried attempt says it is a retry", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		var n atomic.Int32
+		p := wrapResilient(&stubProvider{completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+			if n.Add(1) == 1 {
+				return nil, errors.New("503 Service Unavailable")
+			}
+			return &Response{}, nil
+		}}, opts)
+		if _, err := p.Complete(context.Background(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		events := calls()
+		if len(events) != 2 || events[0].Retry || !events[1].Retry {
+			t.Fatalf("events = %+v, want a first attempt and then a retry", events)
+		}
+	})
+	t.Run("the first token is the first chunk that carries content", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+			onChunk(StreamChunk{InputTokens: 3})
+			time.Sleep(30 * time.Millisecond)
+			onChunk(StreamChunk{ReasoningDelta: "hm"})
+			time.Sleep(30 * time.Millisecond)
+			onChunk(StreamChunk{TextDelta: "a"})
+			return &Response{Content: "a"}, nil
+		}}, opts)
+		if _, err := p.Stream(context.Background(), nil, nil, func(StreamChunk) {}); err != nil {
+			t.Fatal(err)
+		}
+		events := calls()
+		if len(events) != 1 || events[0].FirstContent < 30*time.Millisecond || events[0].FirstContent >= events[0].Duration-20*time.Millisecond {
+			t.Fatalf("events = %+v, want the first content after the usage chunk and before the text", events)
+		}
+	})
+	t.Run("an attempt with no content has no first token", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		p := wrapResilient(&stubProvider{
+			streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+				// As the adapters do: nothing is streamed to a caller that passed no callback.
+				if onChunk != nil {
+					onChunk(StreamChunk{StopReason: "stop", OutputTokens: 1})
+				}
+				return &Response{}, nil
+			},
+			completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+				return &Response{Content: "x"}, nil
+			},
+		}, opts)
+		if _, err := p.Stream(context.Background(), nil, nil, func(StreamChunk) {}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Stream(context.Background(), nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Complete(context.Background(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		events := calls()
+		if len(events) != 3 {
+			t.Fatalf("events = %+v, want three", events)
+		}
+		for _, ev := range events {
+			if ev.FirstContent != 0 {
+				t.Fatalf("event %+v has a first token", ev)
+			}
+		}
+	})
+	t.Run("a call that never reaches the provider is not an attempt", func(t *testing.T) {
+		calls := recordCalls(t, opts.Name)
+		var reached atomic.Int32
+		inner := &stubProvider{completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+			reached.Add(1)
+			return &Response{}, nil
+		}}
+		paced := opts
+		paced.MinInterval = time.Hour
+		p := wrapResilient(inner, paced)
+		if _, err := p.Complete(context.Background(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := p.Complete(ctx, nil, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a call made after its context ended: %v", err)
+		}
+		waiting, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer stop()
+		if _, err := p.Complete(waiting, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a call cut off in the minimum interval wait: %v", err)
+		}
+		if events := calls(); len(events) != 1 || reached.Load() != 1 {
+			t.Fatalf("events = %+v after %d real attempts, want one of each", events, reached.Load())
+		}
+	})
+}
+
+// TestCallObserverRegistry: every registered observer is told, one that was
+// removed is not, and removing twice or registering nothing is harmless.
+func TestCallObserverRegistry(t *testing.T) {
+	var first, second atomic.Int32
+	removeFirst := AddCallObserver(func(CallEvent) { first.Add(1) })
+	removeSecond := AddCallObserver(func(CallEvent) { second.Add(1) })
+	AddCallObserver(nil)()
+	defer removeSecond()
+	p := wrapResilient(&stubProvider{completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+		return &Response{}, nil
+	}}, ResilientOptions{Name: "call-registry"})
+	call := func() {
+		t.Helper()
+		if _, err := p.Complete(context.Background(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call()
+	removeFirst()
+	removeFirst()
+	call()
+	if first.Load() != 1 || second.Load() != 2 {
+		t.Fatalf("first heard %d events, second %d; want 1 and 2", first.Load(), second.Load())
+	}
+}
+
+func TestCallOutcome(t *testing.T) {
+	overflow := fmt.Errorf("openai complete: %w", &openai.Error{StatusCode: 400, Code: "context_length_exceeded",
+		Request:  httptest.NewRequest(http.MethodPost, "https://api.example.test/v1/chat/completions", nil),
+		Response: &http.Response{StatusCode: 400}})
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no error", nil, "ok"},
+		{"a cancel", context.Canceled, "canceled"},
+		{"a cancel inside a stream", fmt.Errorf("openai stream: %w", &streamTransportError{cause: context.Canceled, emitted: true}), "canceled"},
+		{"a deadline", fmt.Errorf("openai stream: %w", context.DeadlineExceeded), "timeout"},
+		{"a dial that ran out of time", &net.OpError{Op: "dial", Err: context.DeadlineExceeded}, "timeout"},
+		{"a stall", fmt.Errorf("openai stream: %w", &streamTransportError{cause: &streamStalledError{idle: time.Minute}}), "timeout"},
+		{"openai 429", retryHTTPError(t, "openai", 429, nil), "rate_limited"},
+		{"anthropic 429", retryHTTPError(t, "anthropic", 429, nil), "rate_limited"},
+		{"a limit inside a stream", fmt.Errorf("openai stream: %w", &streamServerError{code: 429, emitted: true}), "rate_limited"},
+		{"devin resource exhausted", fmt.Errorf("devin chat: %w", &devinAPIError{status: 429, code: "resource_exhausted"}), "rate_limited"},
+		{"a status flattened into text", errors.New("codex stream: 429 Too Many Requests"), "rate_limited"},
+		{"openai 401", retryHTTPError(t, "openai", 401, nil), "auth"},
+		{"anthropic 403", retryHTTPError(t, "anthropic", 403, nil), "auth"},
+		{"devin unauthenticated", fmt.Errorf("devin chat: %w", &devinAPIError{status: 401, code: "unauthenticated"}), "auth"},
+		{"a context window that is too small, as a 400", overflow, "context_overflow"},
+		{"an overflow phrase that holds a 5xx in its digits", errors.New("prompt is too long: 4500 tokens"), "context_overflow"},
+		{"openai 400", retryHTTPError(t, "openai", 400, nil), "client_error"},
+		{"anthropic 404", retryHTTPError(t, "anthropic", 404, nil), "client_error"},
+		{"devin invalid argument", fmt.Errorf("devin chat: %w", &devinAPIError{status: 400, code: "invalid_argument"}), "client_error"},
+		{"a refusal inside a stream", fmt.Errorf("openai stream: %w", &streamServerError{code: 400, emitted: true}), "client_error"},
+		{"openai 503", retryHTTPError(t, "openai", 503, nil), "server_error"},
+		{"anthropic 529", retryHTTPError(t, "anthropic", 529, nil), "server_error"},
+		{"devin unavailable", fmt.Errorf("devin chat: %w", &devinAPIError{status: 503, code: "unavailable"}), "server_error"},
+		{"a failure inside a stream after text", fmt.Errorf("openai stream: %w", &streamServerError{code: 500, emitted: true}), "server_error"},
+		{"a status flattened into text, 5xx", errors.New("codex stream: 503 Service Unavailable"), "server_error"},
+		{"a connection reset", fmt.Errorf("openai stream: %w", &streamTransportError{cause: syscall.ECONNRESET}), "server_error"},
+		{"a connection nobody answers", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "server_error"},
+		{"a truncated stream", fmt.Errorf("openai stream: %w", &streamTruncatedError{emitted: true}), "server_error"},
+		{"a corrupt stream", fmt.Errorf("openai stream: %w", &streamUndecodableError{snippet: "<html>"}), "error"},
+		{"a failure without a status", fmt.Errorf("codex stream: %w", &streamServerError{msg: "response.failed"}), "error"},
+		{"a transport error that is not a drop", fmt.Errorf("openai stream: %w", &streamTransportError{cause: errors.New("x509: certificate signed by unknown authority")}), "error"},
+		{"an error of FoxxyCode's own", errors.New("boom"), "error"},
+	}
+	seen := map[string]bool{}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CallOutcome(c.err); got != c.want {
+				t.Fatalf("CallOutcome = %q, want %q", got, c.want)
+			}
+		})
+		seen[c.want] = true
+	}
+	all := CallOutcomes()
+	want := []string{"ok", "canceled", "timeout", "rate_limited", "auth", "context_overflow", "client_error", "server_error", "error"}
+	if !slices.Equal(all, want) {
+		t.Fatalf("CallOutcomes = %v, want %v", all, want)
+	}
+	all[0] = "changed"
+	if CallOutcomes()[0] != "ok" {
+		t.Fatal("CallOutcomes hands out its own slice")
+	}
+	for _, outcome := range want {
+		if !seen[outcome] {
+			t.Errorf("no case yields %q", outcome)
+		}
+	}
+}
+
+// TestCallEventHoldsNoRequestReference: an event is a plain value. A
+// field that could hold the request, a message, a tool or the response would
+// keep a prompt alive in an observer, and this is the check that holds for
+// every provider, Devin's regenerated identifiers included.
+func TestCallEventHoldsNoRequestReference(t *testing.T) {
+	typ := reflect.TypeFor[CallEvent]()
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		switch {
+		case field.Type.Kind() == reflect.String, field.Type.Kind() == reflect.Int, field.Type.Kind() == reflect.Bool,
+			field.Type == reflect.TypeFor[time.Duration]():
+		default:
+			t.Errorf("CallEvent.%s is a %s; only strings, ints, bools and a time.Duration may be fields", field.Name, field.Type)
+		}
 	}
 }

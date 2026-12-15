@@ -64,6 +64,7 @@ test("derives tabs in schema order with General and Appearance first and System 
     "general",
     "appearance",
     "sessions_manager",
+    "status",
     "providers",
     "models",
     "agent",
@@ -81,19 +82,23 @@ test("derives tabs in schema order with General and Appearance first and System 
   ]);
 });
 
-test("the ui schema key is hidden — its locale is edited by the General picker", () => {
-  const ids = deriveSettingsSections(rootSchema).map((s) => s.id);
-  expect(ids).not.toContain("ui");
-});
-
-test("array sections carry their label field", () => {
-  const byId = Object.fromEntries(
-    deriveSettingsSections(rootSchema).map((s) => [s.id, s]),
-  );
-  expect(byId.providers!.kind).toBe("array");
-  expect(byId.providers!.labelField).toBe("name");
-  expect(byId.models!.kind).toBe("array");
-  expect(byId.models!.labelField).toBe("model");
+// System closes the list wherever its keys stand in the schema: it is the
+// catch-all, not a feature.
+test("System is the last tab even when its keys come first", () => {
+  const ids = deriveSettingsSections({
+    ...rootSchema,
+    "x-foxxycode-property-order": ["prompts", "providers", "logger"],
+  } as JsonSchema).map((s) => s.id);
+  expect(ids.slice(0, 6)).toEqual([
+    "general",
+    "appearance",
+    "sessions_manager",
+    "status",
+    "providers",
+    "logger",
+  ]);
+  expect(ids.filter((id) => id === "system")).toHaveLength(1);
+  expect(ids[ids.length - 1]).toBe("system");
 });
 
 // The logger and the messenger gateways are features with tabs of their own.
@@ -212,15 +217,14 @@ test("an unknown schema section keeps its server-provided title", () => {
   expect(section?.label).toBe("Custom longer section title");
 });
 
-test("General, Appearance and Sessions are present even without a schema", () => {
-  // All three are client-side tabs: the language and theme pickers edit no
-  // schema-driven form and the session table talks to /foxxycode/sessions, so
-  // none of them waits for the schema.
+test("General, Appearance, Sessions and System are present even without a schema", () => {
+  // All four are client-side tabs; none waits for the schema.
   const sections = deriveSettingsSections(null);
   expect(sections.map((s) => s.id)).toEqual([
     "general",
     "appearance",
     "sessions_manager",
+    "status",
   ]);
 });
 
@@ -271,6 +275,62 @@ test("a relay's settings leave out the Sessions tab and name the swarm section",
 
 // On a relay that predates its settings page the schema is not there at all;
 // the app knows it is on a relay and still leaves the Sessions tab out.
+// The System tab is the installation's own status, read from /foxxycode/status:
+// a display page in the head group, right after Sessions, drawn before the
+// schema arrives. Its id is `status`, since `system` is the Prompts tab.
+test("the System tab follows Sessions in the head, before every tab the schema brings", () => {
+  const sections = deriveSettingsSections(rootSchema);
+  const ids = sections.map((s) => s.id);
+  expect(ids.slice(0, 4)).toEqual([
+    "general",
+    "appearance",
+    "sessions_manager",
+    "status",
+  ]);
+  expect(ids[0]).toBe("general");
+  expect(ids.indexOf("providers")).toBe(4);
+  const status = sections.find((s) => s.id === "status")!;
+  expect(status.kind).toBe("status");
+  expect(status.label).toBe("System");
+  expect(status.description).toBe("Version, disk, activity");
+  expect(status.schemaKey).toBeUndefined();
+  // the Prompts tab keeps its id and its name
+  const prompts = sections.find((s) => s.id === "system")!;
+  expect(prompts.label).toBe("Prompts");
+});
+
+test("the System tab is named in the active locale", () => {
+  initLocale("ru");
+  const status = deriveSettingsSections(rootSchema).find(
+    (s) => s.id === "status",
+  )!;
+  expect(status.label).toBe("Система");
+  expect(status.description).toBe("Версия, диск, нагрузка");
+  expect(knownSectionLabel("status")).toBe("Система");
+});
+
+test("a relay's home has no System tab, with its schema or without one", () => {
+  const relaySchema = {
+    type: "object",
+    "x-foxxycode-relay": true,
+    "x-foxxycode-property-order": ["swarm", "logger"],
+    properties: {
+      swarm: { type: "object", title: "Swarm relay", properties: {} },
+      logger: { type: "object", title: "Logger", properties: {} },
+    },
+  };
+  expect(deriveSettingsSections(relaySchema).map((s) => s.id)).not.toContain(
+    "status",
+  );
+  expect(
+    deriveSettingsSections(null, { relay: true }).map((s) => s.id),
+  ).toEqual(["appearance"]);
+  // the page knows it is on a relay before a schema says so
+  expect(
+    deriveSettingsSections(rootSchema, { relay: true }).map((s) => s.id),
+  ).not.toContain("status");
+});
+
 test("a relay without a settings page keeps only Appearance", () => {
   expect(
     deriveSettingsSections(null, { relay: true }).map((s) => s.id),

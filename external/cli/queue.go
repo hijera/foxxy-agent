@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/remote"
@@ -257,6 +257,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
+	images = append(images, a.imagePartsFor(body)...)
 	a.runQueueRequest(sessionID, func() queueResult {
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {

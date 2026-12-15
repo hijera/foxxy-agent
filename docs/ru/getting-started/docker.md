@@ -1,6 +1,6 @@
 # Docker
 
-Запускайте FoxxyCode как **`foxxycode serve`** внутри минимального образа **`scratch`**. Образ по умолчанию содержит встроенный веб-интерфейс (тег сборки **`ui`**), OpenAI-совместимый REST (**`http`**), планировщик (**`scheduler`**), долговременную память (**`memory`**), консоль (**`cli`**), инструменты браузера (**`browser`**), шлюзы мессенджеров (**`gateway`**) и релей роя (**`swarm`**).
+Запускайте FoxxyCode как **`foxxycode serve`** внутри минимального образа **`scratch`**. Образ по умолчанию содержит встроенный веб-интерфейс (тег сборки **`ui`**), OpenAI-совместимый REST (**`http`**), планировщик (**`scheduler`**), долговременную память (**`memory`**), консоль (**`cli`**), шлюзы мессенджеров (**`gateway`**), релей роя (**`swarm`**) и экспортёр Prometheus (**`metrics`**).
 
 Связанные файлы:
 
@@ -155,7 +155,7 @@ docker compose -f docker-compose.dev.yml logs -f foxxycode   # expect: "telegram
 
 Примечания:
 
-- **опубликованный образ GHCR содержит тег `gateway`** (CI [`docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml) задаёт **`BUILD_TAGS=http,scheduler,ui,memory,cli,browser,gateway,swarm`**), поэтому **`docker-compose.yml`** с **`FOXXYCODE_COMMAND=gateway`** работает на стандартном образе, и собственный **`FOXXYCODE_IMAGE`** не нужен;
+- **опубликованный образ GHCR содержит тег `gateway`** (CI [`docker-build-push.yaml`](../../../.github/workflows/docker-build-push.yaml) задаёт **`BUILD_TAGS=http,scheduler,ui,memory,cli,browser,gateway,swarm,metrics`**), поэтому **`docker-compose.yml`** с **`FOXXYCODE_COMMAND=gateway`** работает на стандартном образе, и собственный **`FOXXYCODE_IMAGE`** не нужен;
 - токен бота читается из **`TELEGRAM_BOT_TOKEN`** (его пробрасывают оба файла compose) или из **`$FOXXYCODE_HOME/.env`**; не кладите его в git;
 - если ваш **`gateways.telegram.proxy`** указывает на прокси на самом хосте (например, **`socks5://127.0.0.1:7890`**), изнутри контейнера он недоступен - используйте **`host.docker.internal`** или добавьте **`network_mode: host`** в **`docker-compose.override.yml`**;
 - режим шлюза не использует входящий порт (Telegram long-polling), поэтому проброшенный **`12345`** просто остаётся незанятым.
@@ -248,7 +248,7 @@ docker compose logs -f foxxycode
 
 ## Что входит в образ по умолчанию
 
-**`Dockerfile`** в **`ARG BUILD_TAGS`** по умолчанию равен **`http,scheduler,ui,memory,gateway,cli,browser,swarm`** (через запятую, в том же значении, что и **`go build -tags=`**) - это набор, который несут бинарники релиза.
+**`ARG BUILD_TAGS`** в **`Dockerfile`** по умолчанию равен **`http,scheduler,ui,memory,gateway,cli,swarm,metrics`** (через запятую, в том же значении, что и **`go build -tags=`**) - это набор, который несут бинарники релиза.
 
 - **`http`** - **`foxxycode serve`** и REST-шлюз (см. **[docs/reference/http-api.md](../reference/http-api.md)**);
 - **`ui`** - встроенное SPA на **`/`** (нужен **`http`**);
@@ -257,7 +257,8 @@ docker compose logs -f foxxycode
 - **`gateway`** - боты Telegram и Pachca (**[docs/surfaces/gateway.md](../surfaces/gateway.md)**), каждый под своим ключом **`enable`**;
 - **`browser`** - интерактивные инструменты браузера (**[docs/features/browser-tool.md](../features/browser-tool.md)**), выключенные до установки **`browser.enable`**. **В образе нет Chrome**, поэтому первый вызов инструмента, которому нужен браузер, завершится ошибкой: создайте производный образ с Chromium и укажите **`browser.executable_path`**, или запускайте инструмент вне Docker;
 - **`cli`** - интерактивная консоль (**[docs/surfaces/console.md](../surfaces/console.md)**) для **`docker run -it ... foxxycode`**;
-- **`swarm`** - релей, который объединяет узлы (**[docs/operate/swarm.md](../operate/swarm.md)**), под **`swarm.enable`**.
+- **`swarm`** - релей, который объединяет узлы (**[docs/operate/swarm.md](../operate/swarm.md)**), под **`swarm.enable`**;
+- **`metrics`** - экспортёр Prometheus (**[docs/operate/monitoring.md](../operate/monitoring.md)**), выключенный, пока не задан **`metrics.enable`**. Он слушает loopback, до которого не дотянется опубликованный порт контейнера: чтобы снимать метрики снаружи контейнера, задайте **`metrics.host`** равным **`0.0.0.0`** вместе с **`metrics.token`** и опубликуйте **`metrics.port`** (по умолчанию 12347).
 
 Чтобы собрать образ **без** памяти или встроенного интерфейса, переопределите **`BUILD_TAGS`** (например, **`http,scheduler,ui`** или **`http,scheduler`**) через **`docker compose` `args`** или **`docker build --build-arg`**.
 
@@ -266,7 +267,7 @@ docker compose logs -f foxxycode
 ## Как работают этапы Dockerfile
 
 1. **`ui-builder` (Node)** - запускает **`npm ci`** и **`npm run build:go`** в **`external/ui`** и создаёт статический бандл, который копируется в дерево Go для **`go:embed`**, если **`ui`** входит в **`BUILD_TAGS`**. Этот этап выполняется на платформе сборки (**`FROM --platform=$BUILDPLATFORM`**) - бандл одинаков для всех платформ, поэтому мультиархитектурная сборка создаёт его один раз и нативно;
-2. **`build` (Go)** - тоже выполняется на платформе сборки и кросс-компилирует с **`CGO_ENABLED=0`** и **`GOOS`/`GOARCH`** из **`TARGETOS`/`TARGETARCH`** BuildKit (CI собирает **`linux/amd64`** и **`linux/arm64`**), запускает **`go build -tags="$BUILD_TAGS"`** с **`-trimpath`** и **`-ldflags "-s -w -X ...Version=..."`**, записывает **`/out/foxxycode`** и копирует **`ca-certificates.crt`** для HTTPS-клиентов. **`TARGETOS`** и **`TARGETARCH`** намеренно объявлены без значения по умолчанию - такое значение подменяет то, что передаёт BuildKit, и именно так образ **`linux/arm64`** поставлялся с бинарником **x86-64** (upstream [issue #482](https://github.com/coddy-project/coddy-agent/issues/482));
+2. **`build` (Go)** - тоже выполняется на платформе сборки и кросс-компилирует с **`CGO_ENABLED=0`** и **`GOOS`/`GOARCH`** из **`TARGETOS`/`TARGETARCH`** BuildKit (CI собирает **`linux/amd64`** и **`linux/arm64`**), запускает **`go build -tags="$BUILD_TAGS"`** с **`-trimpath`** и **`-ldflags "-s -w -X ...Version=..."`**, записывает **`/out/foxxycode`** и копирует **`ca-certificates.crt`** для HTTPS-клиентов. **`TARGETOS`** и **`TARGETARCH`** намеренно объявлены без значения по умолчанию - такое значение подменяет то, что передаёт BuildKit, и именно так образ **`linux/arm64`** поставлялся с бинарником **x86-64** (upstream [issue #482](https://github.com/hijera/foxxy-agent/issues/482));
 3. **`scratch`** - только бинарник, набор сертификатов CA и папки, в которые пишет пользователь (**`/home/user`**, **`/workspace`**, **`/tmp`**, владелец **1000:1000**); **`USER 1000:1000`**, **`HEALTHCHECK`** **`/bin/foxxycode --version`**, **`ENTRYPOINT`** **`/bin/foxxycode`**, **`CMD`** по умолчанию **`serve -H 0.0.0.0 -P 12345`** ([Пользователь контейнера](#пользователь-контейнера)). Синхронизации маркетплейса и установке плагинов не нужны ни `/tmp`, ни исполняемый файл Git - промежуточные файлы удалённых источников хранятся в доступной на запись папке `${FOXXYCODE_HOME}/tmp`, а для источников Git используется go-git. Источники HTTPS и `file://` в этом режиме работают; источникам SSH нужен механизм аутентификации, которым go-git может воспользоваться в контейнере.
 
 ## Проверка платформ образа
@@ -291,3 +292,5 @@ make check-image IMAGE_PLATFORMS=linux/arm64
 Скрипт создаёт временный **`config.yaml`**, поднимает **`foxxycode`** через **`docker-compose.dev.yml`**, ждёт **`/v1/models`** и запускает **`examples/httpserver/http_smoke_gateway.py`**.
 
 <!-- docsgen:source sha256=0d924ffc9f4bff7c -->
+
+<!-- docsgen:source sha256=a1c0ae330208353f -->

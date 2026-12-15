@@ -10,6 +10,7 @@ import (
 type ConfigJSON struct {
 	Providers    []ProviderJSON   `json:"providers,omitempty"`
 	Models       []ModelJSON      `json:"models,omitempty"`
+	Toolsets     []ToolsetJSON    `json:"toolsets,omitempty"`
 	Agent        AgentJSON        `json:"agent,omitempty"`
 	Supervisor   Supervisor       `json:"supervisor,omitempty"`
 	Autocomplete AutocompleteJSON `json:"autocomplete,omitempty"`
@@ -29,9 +30,10 @@ type ConfigJSON struct {
 	Decisions    DecisionsJSON    `json:"decisions,omitempty"`
 	HTTPServer   HTTPServerJSON   `json:"httpserver,omitempty"`
 	Swarm        SwarmJSON        `json:"swarm,omitempty"`
+	Metrics      MetricsJSON      `json:"metrics,omitempty"`
+	UI           UIJSON           `json:"ui,omitempty"`
 	Scheduler    SchedulerJSON    `json:"scheduler,omitempty"`
 	Gateways     GatewaysJSON     `json:"gateways,omitempty"`
-	UI           UIJSON           `json:"ui,omitempty"`
 	Browser      BrowserJSON      `json:"browser,omitempty"`
 	VCS          VCSJSON          `json:"vcs,omitempty"`
 	Debug        DebugJSON        `json:"debug,omitempty"`
@@ -169,7 +171,16 @@ type ModelJSON struct {
 	AllowReasoningOff bool      `json:"allow_reasoning_off,omitempty"`
 	// Stream keeps the unset/explicit distinction of ModelEntry.Stream: a settings
 	// round trip must not turn an omitted key into an explicit false.
-	Stream *bool `json:"stream,omitempty"`
+	Stream  *bool  `json:"stream,omitempty"`
+	Toolset string `json:"toolset,omitempty"`
+}
+
+// ToolsetJSON mirrors Toolset. Empty and absent lists mean the same (no
+// restriction), so plain slices with omitempty round-trip them losslessly.
+type ToolsetJSON struct {
+	Name            string   `json:"name"`
+	Tools           []string `json:"tools,omitempty"`
+	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 }
 
 // AgentJSON mirrors Agent for JSON APIs. Pointer fields keep the unset/explicit
@@ -249,9 +260,10 @@ type ToolsJSON struct {
 	// omitempty does not apply to structs; all-nil limits serialize as {}.
 	OutputLimits  ToolOutputLimitsJSON  `json:"output_limits"`
 	Background    ToolBackgroundJSON    `json:"background"`
+	PreviewServer ToolPreviewServerJSON `json:"preview_server,omitempty"`
+	Canvas        ToolCanvasJSON        `json:"canvas,omitempty"`
 	WebSearch     ToolWebSearchJSON     `json:"websearch,omitempty"`
 	HTTPRequest   ToolHTTPRequestJSON   `json:"http_request,omitempty"`
-	PreviewServer ToolPreviewServerJSON `json:"preview_server,omitempty"`
 }
 
 // ToolWebSearchJSON mirrors ToolWebSearch for JSON APIs. BraveAPIKey travels
@@ -296,6 +308,15 @@ type ToolPreviewServerJSON struct {
 	PublicHost string `json:"public_host,omitempty"`
 }
 
+// ToolCanvasJSON mirrors ToolCanvas for JSON APIs.
+type ToolCanvasJSON struct {
+	Enabled        *bool    `json:"enable,omitempty"`
+	AllowCDN       *bool    `json:"allow_cdn,omitempty"`
+	AllowedSources []string `json:"allowed_sources,omitempty"`
+}
+
+// ToolOutputLimitsJSON mirrors ToolOutputLimits. Pointer fields keep the
+// unset (default) versus explicit-zero (unlimited) distinction.
 type ToolOutputLimitsJSON struct {
 	Read          *int `json:"read,omitempty"`
 	Grep          *int `json:"grep,omitempty"`
@@ -373,6 +394,8 @@ type CompactionJSON struct {
 	ResultEviction ResultEvictionJSON `json:"result_eviction"`
 }
 
+// ResultEvictionJSON mirrors ResultEviction. Pointer fields keep the
+// unset/explicit distinction (enabled defaults to true, keep_recent to 2).
 type ResultEvictionJSON struct {
 	Enabled        *bool `json:"enable,omitempty"`
 	KeepRecent     *int  `json:"keep_recent,omitempty"`
@@ -486,6 +509,16 @@ type SwarmJSON struct {
 	Join                     []SwarmJoinJSON     `json:"join,omitempty"`
 }
 
+// MetricsJSON mirrors MetricsConfig. The token is write-only, the way the
+// swarm credentials are: reading the config reports only whether one is set.
+type MetricsJSON struct {
+	Enable          bool   `json:"enable,omitempty"`
+	Host            string `json:"host,omitempty"`
+	Port            int    `json:"port,omitempty"`
+	Token           string `json:"token,omitempty"`
+	TokenConfigured bool   `json:"token_configured,omitempty"`
+}
+
 // SwarmTLSJSON mirrors SwarmTLSConfig.
 type SwarmTLSJSON struct {
 	CertFile string `json:"cert_file,omitempty"`
@@ -576,6 +609,11 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		mj.Stream = cloneBoolPtr(m.Stream)
 		out.Models = append(out.Models, mj)
 	}
+	for _, ts := range c.Toolsets {
+		out.Toolsets = append(out.Toolsets, ToolsetJSON{Name: ts.Name,
+			Tools:           append([]string(nil), ts.Tools...),
+			DisallowedTools: append([]string(nil), ts.DisallowedTools...)})
+	}
 	out.Agent = AgentJSON{
 		QueueMode:                     c.Agent.QueueMode,
 		Model:                         c.Agent.Model,
@@ -647,6 +685,11 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 			Enabled:    cloneBoolPtr(c.Tools.PreviewServer.Enabled),
 			Host:       c.Tools.PreviewServer.Host,
 			PublicHost: c.Tools.PreviewServer.PublicHost,
+		},
+		Canvas: ToolCanvasJSON{
+			Enabled:        cloneBoolPtr(c.Tools.Canvas.Enabled),
+			AllowCDN:       cloneBoolPtr(c.Tools.Canvas.AllowCDN),
+			AllowedSources: append([]string(nil), c.Tools.Canvas.AllowedSources...),
 		},
 		HTTPRequest: ToolHTTPRequestJSON{
 			Allowlist:      append([]string(nil), c.Tools.HTTPRequest.Allowlist...),
@@ -764,6 +807,13 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 			Dial:                   swarmDialToJSON(j.Dial),
 		})
 	}
+	out.Metrics = MetricsJSON{
+		Enable:          c.Metrics.Enable,
+		Host:            c.Metrics.Host,
+		Port:            c.Metrics.Port,
+		TokenConfigured: strings.TrimSpace(c.Metrics.Token) != "",
+	}
+	out.UI = UIJSON{Enabled: cloneBoolPtr(c.UI.Enabled)}
 	out.Scheduler = SchedulerJSON{
 		Enabled: c.Scheduler.Enabled, MaxQueue: c.Scheduler.MaxQueue,
 		Timeout: c.Scheduler.Timeout, RetainSessions: c.Scheduler.RetainSessions,
@@ -881,6 +931,11 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		me.Stream = cloneBoolPtr(m.Stream)
 		cfg.Models = append(cfg.Models, me)
 	}
+	for _, ts := range j.Toolsets {
+		cfg.Toolsets = append(cfg.Toolsets, Toolset{Name: ts.Name,
+			Tools:           append([]string(nil), ts.Tools...),
+			DisallowedTools: append([]string(nil), ts.DisallowedTools...)})
+	}
 	cfg.Agent = Agent{
 		QueueMode:                     j.Agent.QueueMode,
 		Model:                         j.Agent.Model,
@@ -955,6 +1010,11 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 			Enabled:    cloneBoolPtr(j.Tools.PreviewServer.Enabled),
 			Host:       j.Tools.PreviewServer.Host,
 			PublicHost: j.Tools.PreviewServer.PublicHost,
+		},
+		Canvas: ToolCanvas{
+			Enabled:        cloneBoolPtr(j.Tools.Canvas.Enabled),
+			AllowCDN:       cloneBoolPtr(j.Tools.Canvas.AllowCDN),
+			AllowedSources: append([]string(nil), j.Tools.Canvas.AllowedSources...),
 		},
 		HTTPRequest: ToolHTTPRequest{
 			Allowlist:      append([]string(nil), j.Tools.HTTPRequest.Allowlist...),
@@ -1067,6 +1127,13 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 			Dial:   swarmDialFromJSON(jn.Dial),
 		})
 	}
+	cfg.Metrics = MetricsConfig{
+		Enable: j.Metrics.Enable,
+		Host:   j.Metrics.Host,
+		Port:   j.Metrics.Port,
+		Token:  j.Metrics.Token,
+	}
+	cfg.UI = UIConfig{Enabled: cloneBoolPtr(j.UI.Enabled)}
 	cfg.Scheduler = SchedulerConfig{
 		Enabled: j.Scheduler.Enabled, MaxQueue: j.Scheduler.MaxQueue,
 		Timeout: j.Scheduler.Timeout, RetainSessions: j.Scheduler.RetainSessions,
@@ -1208,6 +1275,9 @@ func preserveRedactedSecrets(next, current *Config) {
 		next.HTTPServer.Login.PasswordHash = current.HTTPServer.Login.PasswordHash
 	}
 	preserveSwarmSecrets(&next.Swarm, &current.Swarm)
+	if strings.TrimSpace(next.Metrics.Token) == "" && strings.TrimSpace(current.Metrics.Token) != "" {
+		next.Metrics.Token = current.Metrics.Token
+	}
 }
 
 // preserveSwarmSecrets carries a relay's credentials across a save.

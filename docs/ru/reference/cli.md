@@ -7,7 +7,7 @@
 ## Экраны справки
 
 <!-- docsgen:cli:start -->
-Help screens of a binary built with `-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm`, the set the release binaries carry.
+Help screens of a binary built with `-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics`, the set the release binaries carry.
 
 ### foxxycode
 

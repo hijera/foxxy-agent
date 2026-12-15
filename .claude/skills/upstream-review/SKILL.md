@@ -35,6 +35,31 @@ are evidence for review, not a passed test suite. Inspect the original diff and
 commit dependencies as well as the net range: changes later reverted, merge
 commits, partial ports and earlier out-of-order ports need separate accounting.
 
+## Check package ownership
+
+Compare `python scripts/upstream.py packages --upstream <source-base-sha> --fork-base <fork-base>`
+with the same report for the reviewed upstream target and committed fork result.
+Use the actual source revision for the first report, even when the ledger
+checkpoint trails a pending wave. Inspect local edits separately.
+
+- Match direct imports against `scripts/upstream_imports.py` by exact path.
+  Missing local copies are expected. Check nested packages separately. Verify
+  the reviewed module SHA, replacement and sums with the read-only preview
+  `python scripts/upstream.py pin-imports --to <reviewed-pin-sha>` and the
+  results of `go mod tidy -diff`, `go mod verify` and `make test-imports`.
+  Flag unrelated module updates in selective ports. Check whether newly copied
+  public packages can be used unchanged through a direct import.
+- Check the `sync-sources` report for skipped paths, unresolved conflicts and
+  outside-scope files. Compare changes to shared patches and fork-only sources.
+  Pay particular attention to extension paths in `upstream-policy.yaml` and
+  HTTP registrations in `external/httpserver/foxxy_extensions.go`.
+- Inspect the final diff against the PR base for reordered keys, wholesale
+  formatting changes and duplicate fixtures. Check parsed values, significant
+  ordering and required published copies before accepting a smaller diff.
+- Check npm manifest and lockfile changes together. Require a rebuilt UI for
+  UI changes and flag any tracked generated output, including `external/ui/chunks/`.
+  The exports, package pin and successful source merge do not close a wave.
+
 ## Compare behavior, not just matching hunks
 
 - Account for each selected upstream change as implemented, deliberately
@@ -48,7 +73,8 @@ commits, partial ports and earlier out-of-order ports need separate accounting.
   before proposing that a divergence be retired.
 - Verify rebranding in code and paths: `coddy` -> `foxxycode`, `Coddy` ->
   `FoxxyCode`, `CODDY` -> `FOXXYCODE`. Check callers, imports, package/module
-  owners, routes, environment names, fixtures and docs together. Keep explicit
+  owners, routes, environment names, fixtures and docs together. Preserve exact
+  direct imports and their Go module metadata during this check. Keep explicit
   compatibility contracts and provenance. Mechanical patches can rename
   semantic values such as `engine: coddy` incorrectly; review those hunks.
 - Check binary and non-UTF-8 files against the original patch; preparation keeps

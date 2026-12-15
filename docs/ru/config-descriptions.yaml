@@ -1,6 +1,6 @@
 agent:
   en: Defaults for the main agent loop (model id and safety caps).
-  ru: Значения по умолчанию для основного цикла агента (id модели и защитные пределы).
+  ru: Настройки по умолчанию для основного цикла агента (id модели и предохранительные лимиты).
 agent.llm_continue:
   en: 'Carry on an answer the provider cut short: when a stream stalls (llm_stream_idle_timeout_ms), drops or fails with a 5xx after it delivered text, the text is kept and the model is asked to continue from where it stopped. Off, the turn ends at the cut, keeps the text and says why.'
   ru: 'Продолжать ответ, который провайдер оборвал: когда поток зависает (llm_stream_idle_timeout_ms), обрывается или получает 5xx после передачи текста, текст сохраняется, а модели предлагается продолжить с места остановки. При выключении ход завершается на обрыве, сохраняет текст и сообщает причину.'
@@ -33,7 +33,7 @@ agent.llm_retry_base_ms:
   ru: Начальная пауза между повторами LLM в миллисекундах. Пауза, которую назначил сервер (заголовки Retry-After-Ms / Retry-After, фразы "Limit resets at" / "retry in Ns" в теле ответа), заменяет экспоненциальную паузу, но не дольше 60 с.
 agent.llm_retry_max:
   en: Extra attempts shared by transport retries, empty-answer recovery and first-token re-issues until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits. Interrupted-answer continuations keep their separate llm_continue_max budget and do not consume max_turns.
-  ru: Дополнительные попытки, общие для повторов транспорта, восстановления после пустого ответа и повторной отправки без первого токена, пока инструменты не продвинут работу или не придёт новое сообщение. 0 отключает эти повторы. У защиты от зацикливания, Stop-хуков, резервных моделей и ожидания сброса квоты отдельные пределы. Продолжения оборванных ответов используют отдельный бюджет llm_continue_max и не расходуют max_turns.
+  ru: Дополнительные попытки, общие для повторов транспорта, восстановления после пустого ответа, повторной отправки без первого токена и восстановления после упора в предел вывода (шаг оборвался по max_tokens); они расходуются, пока инструменты не продвинут работу или не придёт новое сообщение. 0 отключает эти повторы. У защиты от зацикливания, Stop-хуков, резервных моделей и ожидания сброса квоты свои пределы.
 agent.llm_stall_retry:
   en: When an LLM call fails without producing any output - a silent provider, a dropped connection (unexpected EOF), a provider-side timeout (Client.Timeout), a 5xx - wait and re-issue the same request instead of failing the turn. A request the endpoint refused (4xx) is not retried, and neither is a call that already streamed something, so no output can be duplicated.
   ru: Если вызов LLM завершился без вывода - молчаливый провайдер, обрыв соединения (unexpected EOF), тайм-аут провайдера (Client.Timeout), 5xx - подождите и повторите тот же запрос вместо сбоя хода. Запрос, отклонённый endpoint (4xx), не повторяется, как и вызов, который уже что-то передал потоком, поэтому вывод не может быть продублирован.
@@ -45,10 +45,10 @@ agent.llm_stall_retry_max_wait_ms:
   ru: Общее время ожидания между повторами одного вызова LLM, после которого ход прекращает попытки и показывает ошибку. Явный 0 повторяет, пока модель не ответит или пользователь не остановит ход.
 agent.llm_stream_idle_timeout_ms:
   en: 'How long a streamed LLM call that has already delivered something may deliver nothing more before the stream is cut as stalled, keeping the partial answer. Every data frame counts - text, reasoning, a fragment of a tool call''s arguments, a usage frame - but keep-alive comments and empty frames do not, so a gateway pinging for a dead model is still cut. Covers the case the first-token guard cannot: it stops at the first token and never re-arms. Applies to the agent''s calls and to compaction, titles, the memory copilot and the direct model routes. An explicit 0 disables the guard; blocking (stream: false) transports are never guarded.'
-  ru: 'Сколько потоковый вызов LLM, уже вернувший данные, может ничего больше не присылать, прежде чем поток будет оборван как зависший с сохранением частичного ответа. Учитывается каждый кадр данных - текст, рассуждение, фрагмент аргументов вызова инструмента, usage - но не keepalive-комментарии и пустые кадры, поэтому шлюз, проверяющий мёртвую модель, всё равно будет оборван. Покрывает случай, недоступный защите первого токена: она останавливается на первом токене и не перезапускается. Применяется к вызовам агента, сжатию, генерации заголовков сессий, memory copilot и прямым маршрутам моделей. Явный 0 отключает защиту; блокирующие транспорты (stream: false) не защищаются.'
+  ru: 'Сколько потоковый ответ LLM может ничего не присылать после первых байтов, прежде чем поток будет оборван как зависший (защита от зависания посреди ответа). Уже полученный текст сохраняется, а ход завершается с указанием на зависание. Явный 0 отключает защиту; ожидание первого байта ограничивает llm_first_token_timeout_ms, а блокирующие транспорты (stream: false) под защиту не попадают.'
 agent.loop_guard:
   en: 'Runaway-loop protection: cut a streamed response that degenerates into repeating itself, block a tool called over and over with identical arguments, and block a sequence of calls the model keeps rotating through.'
-  ru: 'Защита от зацикливания: обрывает потоковый ответ, вырождающийся в повторение, блокирует инструмент, вызываемый снова и снова с одинаковыми аргументами, и блокирует последовательность вызовов, через которую модель постоянно циклится.'
+  ru: Защита от зацикливания - обрывает потоковый ответ, который вырождается в повторение самого себя, и блокирует инструмент, который вызывают снова и снова с одинаковыми аргументами.
 agent.loop_nudge_max:
   en: How many times one turn may be nudged back on track before the loop guard stops it with a notice.
   ru: Сколько раз один ход можно вернуть в нужное русло, прежде чем защита от зацикливания остановит его с уведомлением.
@@ -120,16 +120,16 @@ autocomplete.trigger:
   ru: 'Когда обращаться к модели: "auto" подсказывает во время ввода после паузы debounce; "manual" - только по горячей клавише редактора.'
 browser:
   en: Interactive browser automation tool (requires the browser build tag; drives a local Chrome/Chromium via chromedp).
-  ru: Интерактивный инструмент автоматизации браузера (требует тег сборки browser; управляет локальным Chrome/Chromium через chromedp).
+  ru: Интерактивный инструмент автоматизации браузера (требует build-тег browser; управляет локальным Chrome/Chromium через chromedp).
 browser.enable:
   en: Turns on the interactive browser tools (navigate, click, fill, screenshot, ...) for eligible builds.
-  ru: Включает интерактивные браузерные инструменты (navigate, click, fill, screenshot, ...) для поддерживающих сборок.
+  ru: Включает интерактивные инструменты браузера (navigate, click, fill, screenshot, ...) для поддерживаемых сборок.
 browser.executable_path:
   en: Optional path to a specific Chrome/Chromium binary. Empty lets chromedp auto-detect an installed browser.
-  ru: Необязательный путь к конкретному бинарнику Chrome/Chromium. Пусто позволяет chromedp автоматически найти установленный браузер.
+  ru: Необязательный путь к конкретному бинарю Chrome/Chromium. Пусто - chromedp сам найдёт установленный браузер.
 browser.headless:
   en: Run the browser without a visible window. Enabled by default; disable to watch the automated session.
-  ru: Запускать браузер без видимого окна. Включено по умолчанию; выключите, чтобы наблюдать автоматическую сессию.
+  ru: Запускать браузер без видимого окна. Включено по умолчанию; отключите, чтобы наблюдать за сессией.
 browser.screenshot_settings:
   en: Delivery and capture policy for browser screenshots.
   ru: Политика доставки и съёмки скриншотов браузера.
@@ -144,58 +144,46 @@ browser.screenshots:
   ru: 'Снимать скриншот после каждого действия браузера и показывать его модели. Включено по умолчанию. Выключите для работы только с текстом: действия по-прежнему сообщают URL и журнал страницы, а foxxycode_browser_read_page и foxxycode_browser_evaluate читают страницу как текст - это всё, что модель без vision всё равно может использовать, и это экономит base64-изображение на каждом запросе.'
 browser.timeout_seconds:
   en: Per-action timeout for navigation, clicks, and other browser operations.
-  ru: Тайм-аут каждого действия для навигации, нажатий и других операций браузера.
+  ru: 'Таймаут на каждое действие: навигацию, клики и прочие операции браузера.'
 compaction:
   en: Summarize older turns when the conversation approaches the model's context window.
-  ru: Суммаризирует более старые ходы, когда диалог приближается к окну контекста модели.
+  ru: Сворачивает старую историю диалога в сводку, чтобы длинные сессии продолжали помещаться в окно контекста модели. Ручная команда сжатия и автоматический запуск при заданном проценте окна контекста модели.
 compaction.auto_enable:
-  en: Enable automatic compaction at threshold_percent. Set false to keep manual /compact and the Context popover action available without automatic compaction. Defaults to true.
-  ru: Включает автоматическое сжатие при threshold_percent. false оставляет доступными ручную команду /compact и действие во всплывающей панели "Контекст", но без автоматического сжатия. По умолчанию true.
+  en: 'Compact automatically: at threshold_percent, older turns are folded into a summary, or, when the window holds no earlier turn, the earlier steps of the turn being answered (the summary row then starts with the prompt itself, verbatim, and at most the four latest steps stay); and a request the provider refuses as larger than its context window is compacted once and asked again. Set false to keep manual /compact and the Context popover action available without any of this. Defaults to true.'
+  ru: 'Сжимать автоматически: при threshold_percent старые ходы сворачиваются в сводку, а если более ранних ходов в окне нет, то более ранние шаги хода, на который идёт ответ (строка сводки тогда начинается с самого промпта, дословно, и остаются не больше четырёх последних шагов); запрос, который провайдер отклонил как слишком большой для окна контекста, один раз сжимается и отправляется снова. false оставляет доступными ручную команду /compact и действие во всплывающей панели "Контекст" без всего этого. По умолчанию true.'
 compaction.enable:
   en: Turn on auto-compaction. Unset defaults to true; set false to disable.
-  ru: Включить автоматическое сжатие. По умолчанию true; false отключает.
+  ru: Главный переключатель сжатия контекста (ручная команда и автоматический запуск). По умолчанию true.
 compaction.engine:
   en: Coddy summarizes older turns and replays the session from the most recent summary. The legacy values foxxycode and opencode also resolve to Coddy. Loading opencode prints a migration notice.
-  ru: Coddy суммаризирует более старые ходы и воспроизводит сессию из последней сводки. Унаследованные значения foxxycode и opencode также разрешаются в Coddy. Загрузка opencode печатает уведомление о миграции.
+  ru: FoxxyCode суммаризирует более старые ходы и воспроизводит сессию из последней сводки. Унаследованные значения foxxycode и opencode также разрешаются в FoxxyCode. Загрузка opencode печатает уведомление о миграции.
 compaction.fallback_models:
   en: Summarizer models tried in order when the one before them fails (models[].model ids). The session's own model is the last resort whether or not it is listed, so one unreachable model does not leave a session that ran out of room without a compaction.
-  ru: Модели суммаризатора, которые пробуются по порядку при сбое предыдущей (id models[].model). Собственная модель сессии - последний вариант независимо от наличия в списке, поэтому одна недоступная модель не оставляет сессию без места и без сжатия.
+  ru: Модели для составления сводки, которые пробуются по порядку, если предыдущая не сработала (id из models[].model). Собственная модель сессии - последний вариант, указана она в списке или нет, поэтому одна недоступная модель не блокирует сжатие.
 compaction.keep_recent_turns:
   en: Number of most recent user turns preserved verbatim (never summarized). Default 2.
-  ru: Число последних ходов пользователя, сохраняемых дословно и никогда не суммаризируемых. По умолчанию 2.
+  ru: Сколько последних ходов пользователя (каждый с ответами агента и работой инструментов после него) остаются дословно; в сводку попадает только история до этой границы. 0 сворачивает в сводку всё окно. Если в окне не больше ходов пользователя, чем это число, сжатие оставляет меньше - автоматический запуск вплоть до промпта, на который идёт ответ, ручная команда вплоть до нуля.
 compaction.model:
   en: Exact models[].model id used for the summarization pass; empty falls back to agent.model.
-  ru: Точный id models[].model для прохода суммаризации; пусто означает agent.model.
+  ru: Необязательная модель из models[].model для вызова, который составляет сводку. Пусто - действующая модель сессии.
 compaction.result_eviction:
-  en: Collapses superseded read/grep results in the LLM projection while keeping the persisted transcript complete.
-  ru: Сворачивает заменённые результаты read/grep в проекции LLM, сохраняя записанный транскрипт полным.
+  en: Collapses superseded tool results to short placeholders when building the LLM request (the persisted transcript is never rewritten), so paging a large file, a wide search or a fan-out of directory listings cannot pin dead lines in every later turn. Read and grep results survive while the model marks them (keep_result, or keep:true) or they are among the most recent; the listings of glob, print_tree, websearch and webfetch survive within the latest three steps that hold one (a step is one assistant message with every result of its tool calls). A write invalidates earlier reads, greps and file listings that covered what it changed.
+  ru: При сборке запроса к LLM сворачивает устаревшие результаты инструментов в короткие заглушки (сохранённый транскрипт никогда не переписывается), чтобы постраничное чтение большого файла, широкий поиск или серия просмотров папок не тащили мёртвые строки в каждый следующий ход. Результаты read и grep сохраняются, пока модель их помечает (keep_result или keep:true) или они входят в число последних; результаты просмотров glob, print_tree, websearch и webfetch сохраняются в трёх последних шагах, где они есть (шаг - это одно сообщение ассистента со всеми результатами его вызовов). Запись делает недействительными прежние чтения, поиски grep и списки файлов, которые охватывали изменённое.
 compaction.result_eviction.enable:
   en: Master switch for result eviction.
-  ru: Главный переключатель вытеснения результатов.
+  ru: Главный переключатель вытеснения результатов инструментов (read, grep и инструментов просмотра). По умолчанию true.
 compaction.result_eviction.keep_recent:
   en: Most recent evictable results kept as a working window.
-  ru: Самые последние вытесняемые результаты, сохраняемые как рабочее окно.
+  ru: Сколько последних вытесняемых результатов read и grep (страниц read, выдач grep) остаются нетронутыми как рабочее окно. 0 не оставляет ни одного. Результаты просмотров в него не входят. Значение по умолчанию 2 держит живыми одновременно read и grep; при 1 модель, которая сравнивает два результата, раз за разом запрашивает заново тот, который вытеснил другой.
 compaction.result_eviction.min_result_bytes:
   en: Results at or below this size are never evicted.
-  ru: Результаты такого размера или меньше никогда не вытесняются.
+  ru: Результаты такого размера и меньше никогда не вытесняются (слишком малы, чтобы заменять их заглушкой). 0 делает кандидатом любой результат.
 compaction.result_eviction.start_percent:
-  en: Evict only once the estimated context reaches this percent of the effective model's max_context_tokens. Below it the replayed history is sent untouched, so the provider's prompt cache keeps it; a placeholder appearing mid-history invalidates every cached token behind it. 0 evicts from the first result; a model without max_context_tokens always does.
-  ru: Вытеснять, только когда оценка контекста достигла этого процента max_context_tokens действующей модели. Ниже порога история отправляется без изменений, и кэш промптов провайдера её сохраняет; заглушка, появившаяся посреди истории, делает недействительным каждый закэшированный токен после неё. 0 вытесняет с первого результата; модель без max_context_tokens вытесняет всегда.
+  en: Evict only once the estimated context reaches this percent of the model's context window. Below it the replayed history is sent untouched, so the provider's prompt cache keeps it; a placeholder appearing mid-history invalidates every cached token behind it. 0 evicts from the first result. Read and grep results of a model without max_context_tokens are evicted from the first result; listing results measure against the window its provider reports, or the default 128000.
+  ru: Вытеснять, только когда оценка контекста достигла этого процента окна контекста модели. Ниже порога история отправляется без изменений, и кэш промптов провайдера её сохраняет; заглушка, появившаяся посреди истории, делает недействительным каждый закэшированный токен после неё. 0 вытесняет с первого результата. Результаты read и grep модели без max_context_tokens вытесняются с первого результата; результаты просмотров меряются окном, которое сообщает её провайдер, или окном по умолчанию 128000.
 compaction.threshold_percent:
   en: 'Trigger when context usage exceeds this percent of the model context window: its max_context_tokens, else the window its provider''s model listing reports, else 128000. Default 80. Configurations migrated from OpenCode keep their previous effective threshold.'
-  ru: 'Запускать при превышении этого процента окна контекста модели: её max_context_tokens, иначе окно из списка моделей провайдера, иначе 128000. По умолчанию 80. Конфигурации, мигрированные из OpenCode, сохраняют прежний действующий порог.'
-decisions:
-  en: "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about, or rejected in bypass mode. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/decisions.md."
-  ru: "Спрашивает NeuralDeep decisions API, безопасна ли shell-команда, до того как решает шлюз разрешений: безопасная команда выполняется без запроса, о небезопасной спрашивают, а в режиме bypass её отклоняют. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/decisions.md."
-decisions.enable:
-  en: "Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in ask and accept_edits with the verdict in the prompt, and rejected in bypass mode, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant or a hook's allow approves are not checked, and neither are commands the operator approved in a prompt. Needs a NeuralDeep credential on the first provider row of type neuraldeep: its api_key or api_key_command, its NAME_API_KEY environment variable (NEURALDEEP_API_KEY for a row named neuraldeep or when there is no row) or its stored hub sign-in."
-  ru: "Проверять через decisions-эндпоинт вызовы run_command и ssh_run_command, которые оператор не разрешил явно, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной команде или о команде, по которой проверка не дала вердикта, в режимах ask и accept_edits спрашивают, показывая вердикт в запросе, а в режиме bypass её отклоняют, и отказ возвращается как результат инструмента, поэтому сессия его фиксирует. Команды, разрешённые списком разрешённых команд, грантом сессии или allow-хуком, не проверяются, как и команды, которые оператор одобрил в запросе. Нужны учётные данные NeuralDeep на первой строке провайдера с типом neuraldeep: её api_key или api_key_command, её переменная окружения NAME_API_KEY (NEURALDEEP_API_KEY для строки с именем neuraldeep или когда строки нет) или сохранённый вход в хаб."
-decisions.model:
-  en: "Decisions model to ask: frida-decisions (encoder pass, up to 512 tokens of command text, ~20 ms per request) or clef-flash (up to 8192 tokens, ~150 ms)."
-  ru: "Модель decisions для запроса: frida-decisions (проход энкодера, до 512 токенов текста команды, ~20 мс на запрос) или clef-flash (до 8192 токенов, ~150 мс)."
-decisions.threshold:
-  en: "Probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through. A bare unsafe answer counts as 1."
-  ru: "Вероятность опции unsafe, начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - пропускает пограничные команды. Ответ unsafe без вероятностей считается равным 1."
+  ru: Автоматическое сжатие срабатывает, когда оценка занятого контекста достигает этого процента окна контекста действующей модели (1..100). Окном служит её max_context_tokens, иначе окно из списка моделей провайдера, иначе 128000; это же окно показывает кольцо контекста в веб-интерфейсе.
 debug:
   en: 'Master switch for verbose diagnostics: debug-level logs, raw LLM HTTP capture, and per-session debug trace. The --debug CLI flag forces enable=true at startup.'
   ru: 'Главный переключатель подробной диагностики: журналы уровня debug, захват сырого HTTP LLM и трассировка debug каждой сессии. Флаг CLI --debug принудительно задаёт enable=true при запуске.'
@@ -205,15 +193,27 @@ debug.capture_llm:
 debug.enable:
   en: 'Turn on the whole diagnostics layer: forces the process logger to debug level, captures raw LLM request/response bodies, traces every LLM connection (its route through a proxy, each network step, silences and how the request ended), and emits per-session debug trace events. Toggled at runtime through PUT /foxxycode/config.'
   ru: 'Включить весь слой диагностики: переводит логгер процесса на уровень debug, захватывает сырые тела запросов и ответов LLM, трассирует каждое соединение LLM (маршрут через прокси, каждый сетевой шаг, паузы и завершение запроса) и создаёт события debug-трассировки каждой сессии. Переключается во время работы через PUT /foxxycode/config.'
+decisions:
+  en: 'Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about, or rejected in bypass mode. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/decisions.md.'
+  ru: 'Спрашивает NeuralDeep decisions API, безопасна ли shell-команда, до того как решает шлюз разрешений: безопасная команда выполняется без запроса, о небезопасной спрашивают, а в режиме bypass её отклоняют. См. https://foxxycode.dev/docs/features/decisions.'
+decisions.enable:
+  en: 'Check run_command and ssh_run_command calls the operator did not allow explicitly against the decisions endpoint before the permission gate decides. A safe command runs without a prompt; an unsafe one, or one the check gave no verdict on, is asked about in ask and accept_edits with the verdict in the prompt, and rejected in bypass mode, the rejection returned as the tool result so the session records it. Commands the allowlist, a session grant or a hook''s allow approves are not checked, and neither are commands the operator approved in a prompt. Needs a NeuralDeep credential on the first provider row of type neuraldeep: its api_key or api_key_command, its NAME_API_KEY environment variable (NEURALDEEP_API_KEY for a row named neuraldeep or when there is no row) or its stored hub sign-in.'
+  ru: 'Проверять через decisions-эндпоинт вызовы run_command и ssh_run_command, которые оператор не разрешил явно, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной команде или о команде, по которой проверка не дала вердикта, в режимах ask и accept_edits спрашивают, показывая вердикт в запросе, а в режиме bypass её отклоняют, и отказ возвращается как результат инструмента, поэтому сессия его фиксирует. Команды, разрешённые списком разрешённых команд, грантом сессии или allow-хуком, не проверяются, как и команды, которые оператор одобрил в запросе. Нужны учётные данные NeuralDeep на первой строке провайдера с типом neuraldeep: её api_key или api_key_command, её переменная окружения NAME_API_KEY (NEURALDEEP_API_KEY для строки с именем neuraldeep или когда строки нет) или сохранённый вход в хаб.'
+decisions.model:
+  en: 'Decisions model to ask: frida-decisions (encoder pass, up to 512 tokens of command text, ~20 ms per request) or clef-flash (up to 8192 tokens, ~150 ms).'
+  ru: 'Модель decisions для запроса: frida-decisions (проход энкодера, до 512 токенов текста команды, ~20 мс на запрос) или clef-flash (до 8192 токенов, ~150 мс).'
+decisions.threshold:
+  en: Probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through. A bare unsafe answer counts as 1.
+  ru: Вероятность опции unsafe, начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - пропускает пограничные команды. Ответ unsafe без вероятностей считается равным 1.
 gateways:
   en: Messenger bot adapters (used only by binaries built with -tags gateway, or -tags gateway.telegram / gateway.pachca for one adapter; run with foxxycode serve; the standalone foxxycode gateway command is Telegram-only). See https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md and https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
-  ru: Адаптеры ботов мессенджеров (используются только бинарниками с -tags gateway или -tags gateway.telegram / gateway.pachca для одного адаптера; запускаются через foxxycode serve; отдельная команда foxxycode gateway поддерживает только Telegram). См. https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/gateway.md и https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/pachca.md.
+  ru: Адаптеры ботов мессенджеров (действуют только в бинарниках, собранных с -tags gateway или с -tags gateway.telegram / gateway.pachca для одного адаптера; их запускает foxxycode serve вместе с остальными включёнными подсистемами). См. https://foxxycode.dev/docs/surfaces/gateway и https://foxxycode.dev/docs/surfaces/pachca.
 gateways.pachca:
   en: 'Pachca integration bot adapter: reads the bot''s events history and answers through the Pachca REST API. Turn on Save events history (events_history_enabled) in the bot''s outgoing webhook settings. See https://foxxycode.dev/docs/surfaces/pachca.'
   ru: Адаптер интеграционного бота Pachca - читает историю событий бота и отвечает через REST API Pachca. Включите сохранение истории событий (events_history_enabled) в настройках исходящего вебхука бота. См. https://foxxycode.dev/docs/surfaces/pachca.
 gateways.pachca.admins:
   en: Pachca user IDs with elevated rights; admins always pass access checks.
-  ru: ID пользователей Pachca с расширенными правами; администраторы всегда проходят проверки доступа.
+  ru: Идентификаторы пользователей Пачки с расширенными правами; администраторы всегда проходят проверку доступа.
 gateways.pachca.chats:
   en: Per-chat overrides keyed by the Pachca chat id (a thread has a chat id of its own).
   ru: Переопределения для отдельных чатов по id чата Pachca (у треда свой id чата).
@@ -258,7 +258,7 @@ gateways.telegram:
   ru: Адаптер Telegram-бота.
 gateways.telegram.admins:
   en: Telegram user IDs with elevated rights; admins always pass access checks.
-  ru: ID пользователей Telegram с расширенными правами; администраторы всегда проходят проверки доступа.
+  ru: ID пользователей Telegram с повышенными правами; администраторы всегда проходят проверки доступа.
 gateways.telegram.chats:
   en: Per-chat overrides; chat_id is negative for groups and supergroups.
   ru: Переопределения для отдельных чатов; chat_id отрицательный у групп и супергрупп.
@@ -279,7 +279,7 @@ gateways.telegram.default_isolation:
   ru: Изоляция сессий по умолчанию для групповых чатов - "individual" (сессия на пользователя), "shared" (одна сессия на всех), "admin" (только администраторы, общая сессия).
 gateways.telegram.enable:
   en: Activate the Telegram adapter when foxxycode gateway starts.
-  ru: Активировать адаптер Telegram при запуске foxxycode gateway.
+  ru: Опрашивать Telegram в этом процессе foxxycode serve.
 gateways.telegram.mini_app:
   en: Makes the web UI of this foxxycode serve the bot's Telegram Mini App. The web UI adapts to Telegram by itself; these keys tell the bot where it is, so it can set its menu button and answer /app with a button that opens the chat's own conversation. Telegram opens Mini Apps over https only, so the web UI has to be published behind a TLS proxy, with sign-in on (httpserver.login). See https://foxxycode.dev/docs/surfaces/gateway#mini-app.
   ru: Делает веб-интерфейс этого foxxycode serve Telegram Mini App бота. Веб-интерфейс сам подстраивается под Telegram; эти ключи сообщают боту, где он находится, чтобы бот мог настроить свою кнопку меню и отвечать на /app кнопкой, которая открывает диалог этого чата. Telegram открывает Mini App только по https, поэтому веб-интерфейс нужно опубликовать за TLS-прокси и включить вход (httpserver.login). См. https://foxxycode.dev/docs/surfaces/gateway#mini-app.
@@ -291,7 +291,7 @@ gateways.telegram.mini_app.url:
   ru: Публичный https-адрес, по которому доступен веб-интерфейс, например https://foxxycode.example.com/. Обычный http принимается только для loopback-хоста (офлайн-стенд вроде tgfake). Без фрагмента, потому что туда Telegram кладёт свои параметры запуска. Если пусто, бот не предлагает Mini App и не трогает кнопку меню, заданную в @BotFather.
 gateways.telegram.proxy:
   en: inherit (the default, also empty) follows environment or system proxy settings; none connects directly; or set an http, https, socks5 or socks5h URL for Telegram API requests.
-  ru: inherit (по умолчанию, также пусто) следует настройкам прокси окружения или системы; none подключается напрямую; также можно задать URL http, https, socks5 или socks5h для запросов Telegram API.
+  ru: inherit (по умолчанию, то же, что отсутствие ключа), none или URL прокси со схемой http://, https://, socks5:// или socks5h://; читается так же, как providers[].proxy. inherit следует прокси, который задаёт окружение процесса FoxxyCode, - HTTPS_PROXY, HTTP_PROXY и NO_PROXY, но никогда для loopback-адреса; ALL_PROXY не читается. none подключает бота напрямую и игнорирует эти переменные. URL прокси направляет через этот прокси каждый запрос к Bot API; с SOCKS имена хостов разрешает прокси.
 gateways.telegram.rich_messages:
   en: Use Bot API 10.1 Rich Messages (native Markdown, streamed thinking placeholder, collapsible tool list). Falls back to legacy formatting when unsupported.
   ru: Использовать Rich Messages из Bot API 10.1 (нативный Markdown, потоковая заглушка для рассуждения, сворачиваемый список инструментов). Если они не поддерживаются, используется прежнее форматирование.
@@ -309,7 +309,7 @@ gateways.telegram.user_groups[].user_ids:
   ru: Числовые ID пользователей Telegram в этой группе.
 hooks:
   en: 'Operator commands run at lifecycle points of a session: before and after a tool call, when a prompt is submitted, when the agent stops, on session start and around compaction. Definitions are JSON files in the Claude Code shape (~/.foxxycode/hooks.json, .foxxycode/hooks.json, .claude/settings*.json). See https://github.com/hijera/foxxy-agent/blob/main/docs/features/hooks.md.'
-  ru: 'Команды оператора, выполняемые в точках жизненного цикла сессии: до и после вызова инструмента, при отправке промпта, при остановке агента, при старте сессии и вокруг сжатия. Определения - JSON-файлы в формате Claude Code (~/.foxxycode/hooks.json, .foxxycode/hooks.json, .claude/settings*.json). См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/hooks.md.'
+  ru: Команды оператора, которые выполняются в точках жизненного цикла сессии - до и после вызова инструмента, при отправке промпта, при остановке агента, на старте сессии и вокруг сжатия контекста. Определения - JSON-файлы в формате Claude Code (~/.foxxycode/hooks.json, .foxxycode/hooks.json, .claude/settings*.json). См. https://foxxycode.dev/docs/features/hooks.
 hooks.default_timeout_seconds:
   en: Hard limit for one hook process whose definition gives no timeout. 0 uses the default.
   ru: Жёсткий предел для процесса хука, в определении которого нет тайм-аута. 0 берёт значение по умолчанию.
@@ -330,13 +330,13 @@ hooks.stop_loop_limit:
   ru: Сколько раз за ход хук Stop может вернуть агента к работе. 0 берёт значение по умолчанию.
 httpserver:
   en: OpenAI-compatible HTTP API defaults (used only by binaries built with -tags http; the embedded SPA needs -tags http,ui). See https://github.com/hijera/foxxy-agent/blob/main/docs/reference/http-api.md.
-  ru: Значения по умолчанию OpenAI-совместимого HTTP API (используются только бинарниками с -tags http; встроенному SPA нужны -tags http,ui). См. https://github.com/hijera/foxxy-agent/blob/main/docs/reference/http-api.md.
+  ru: Значения по умолчанию для OpenAI-совместимого HTTP API (действуют только в бинарниках, собранных с -tags http; встроенному SPA нужен -tags http,ui). См. https://foxxycode.dev/docs/reference/http-api.
 httpserver.allow_insecure:
   en: Silence the two startup warnings about a server without authentication - a non-loopback bind, and CORS that admits pages nobody listed (allow_loopback or "*") - and the --dry-run findings that mirror them.
   ru: Подавляет два предупреждения при запуске о сервере без аутентификации - о привязке не к loopback и о CORS, который пускает никем не перечисленные страницы (allow_loopback или "*"), - и соответствующие им находки --dry-run.
 httpserver.auth_token:
   en: Optional bearer credential for the HTTP API. Empty means no authentication. ${ENV} references are expanded at load; prefer --auth-token / FOXXYCODE_HTTP_TOKEN. Redacted from GET /foxxycode/config. See https://github.com/hijera/foxxy-agent/blob/main/docs/operate/remote.md.
-  ru: Необязательные bearer-учётные данные для HTTP API. Пусто означает отсутствие аутентификации. Ссылки ${ENV} раскрываются при загрузке; предпочтительны --auth-token / FOXXYCODE_HTTP_TOKEN. Скрыто из GET /foxxycode/config. См. https://github.com/hijera/foxxy-agent/blob/main/docs/operate/remote.md.
+  ru: Необязательный bearer-токен для HTTP API. Пусто означает отсутствие аутентификации (исторически так по умолчанию). Ссылка "${ENV}" держит секрет вне файла; GET /foxxycode/config его никогда не возвращает. Лучше задавать его через --auth-token / FOXXYCODE_HTTP_TOKEN, чтобы его вообще не было в config.yaml. См. https://foxxycode.dev/docs/operate/remote.
 httpserver.cors:
   en: 'Cross-origin access so a browser UI on another origin can call this API (e.g. the bundled UI pointed at a remote server). Bearer auth still applies: CORS decides whether a browser shows a page the answer, never whether the server gives one.'
   ru: Кросс-доменный доступ, чтобы браузерный интерфейс с другого origin мог вызывать этот API (например, встроенный интерфейс, направленный на удалённый сервер). Bearer-аутентификация продолжает действовать - CORS решает только, покажет ли браузер ответ странице; отдаёт ли сервер ответ, от CORS не зависит.
@@ -345,19 +345,19 @@ httpserver.cors.allow_loopback:
   ru: Также разрешать любую страницу, которую отдаёт машина самого браузера, - origin http или https с хостом localhost, именем *.localhost, 127.0.0.0/8 или [::1] на любом порту. Это случай ноутбука с удалённым foxxycode serve, когда веб-интерфейс приходит от собственного foxxycode serve ноутбука и его порт меняется. Уже, чем "*", и, как "*", безопасно ровно настолько, насколько надёжны токен или вход, которые защищают API.
 httpserver.cors.allowed_origins:
   en: Exact origins permitted to call the API. A single "*" allows any origin (bearer auth still applies).
-  ru: Точные origin, которым разрешено вызывать API. Один "*" разрешает любой origin (bearer-аутентификация по-прежнему применяется).
+  ru: Точные origin, которым разрешено вызывать API, например "http://localhost:5173". Единственный "*" разрешает любой origin.
 httpserver.cors.enable:
   en: Turn on CORS handling (preflight + Access-Control-* headers).
-  ru: Включить обработку CORS (preflight + заголовки Access-Control-*).
+  ru: Обрабатывать предварительные запросы CORS и отдавать заголовки Access-Control-* для разрешённых origin.
 httpserver.enable:
   en: Serve the HTTP API (and the embedded SPA) in this process. Omitted means true; set false on a node that only polls a messenger or relays a swarm.
   ru: Отдавать HTTP API (и встроенное SPA) в этом процессе. Без значения - true; false подходит для узла, который только опрашивает мессенджер или служит релеем роя.
 httpserver.host:
   en: Default bind address when foxxycode http does not pass -H/--host. Empty falls back to 0.0.0.0.
-  ru: Адрес привязки по умолчанию, если foxxycode http не передаёт -H/--host. Пусто означает 0.0.0.0.
+  ru: Адрес привязки HTTP API. Пусто означает 127.0.0.1; 0.0.0.0 принимает подключения с других машин.
 httpserver.login:
   en: Optional password sign-in for the browser, so a server on a network is not readable by everyone who finds the port. Off unless an account exists here or in FOXXYCODE_HTTP_USER / FOXXYCODE_HTTP_PASSWORD. API clients keep using auth_token. See https://github.com/hijera/foxxy-agent/blob/main/docs/operate/remote.md.
-  ru: Необязательный вход по паролю для браузера, чтобы сервер в сети не мог прочитать любой, кто найдёт порт. Выключен, если учётной записи нет здесь или в FOXXYCODE_HTTP_USER / FOXXYCODE_HTTP_PASSWORD. API-клиенты продолжают использовать auth_token. См. https://github.com/hijera/foxxy-agent/blob/main/docs/operate/remote.md.
+  ru: Необязательный вход по паролю для браузера, чтобы сервер в сети не мог прочитать любой, кто найдёт порт. Выключен, если нет учётной записи здесь или в FOXXYCODE_HTTP_USER / FOXXYCODE_HTTP_PASSWORD. API-клиенты по-прежнему используют auth_token. См. https://foxxycode.dev/docs/operate/remote.
 httpserver.login.enable:
   en: 'Turn the sign-in form on or off explicitly. Omitted follows the credentials: an account here or in the environment enables it. false keeps the form off with the variables still set.'
   ru: Явно включает или выключает форму входа. Без значения следует учётным данным - учётная запись здесь или в окружении включает её. false оставляет форму выключенной, даже если переменные заданы.
@@ -375,28 +375,28 @@ httpserver.login.user:
   ru: Имя учётной записи для формы входа. Поддерживает ссылки "${ENV}", например "${FOXXYCODE_HTTP_USER}".
 httpserver.port:
   en: Default listen port when foxxycode http does not pass -P/--port. 0 falls back to 12345.
-  ru: Порт прослушивания по умолчанию, если foxxycode http не передаёт -P/--port. 0 означает 12345.
+  ru: Порт по умолчанию, если foxxycode serve не передаёт -P/--port. 0 сводится к 12345.
 httpserver.public_docs:
   en: Keep /docs and /openapi.* reachable without a token even when auth is enabled.
-  ru: Оставлять /docs и /openapi.* доступными без токена даже при включённой аутентификации.
+  ru: Если аутентификация включена, оставлять /docs и /openapi.* доступными без токена.
 httpserver.remotes:
   en: Remote foxxycode http servers offered in the UI environment selector. Tokens are not stored here; the UI keeps them client-side per remote.
-  ru: Удалённые серверы foxxycode http, предлагаемые в селекторе окружения UI. Токены здесь не хранятся; UI хранит их на стороне клиента отдельно для каждого remote.
+  ru: Удалённые серверы foxxycode serve и релеи роя, которые предлагает меню окружения в интерфейсе и которые разрешает `foxxycode --remote <name>`. Запись может содержать токен для предъявления; без него интерфейс хранит токен в браузере отдельно для каждого удалённого сервера, а консоль читает --remote-token или FOXXYCODE_REMOTE_TOKEN.
 httpserver.remotes[].name:
   en: Display name in the environment selector.
-  ru: Отображаемое имя в селекторе окружения.
+  ru: Отображаемое имя удалённого сервера. Если пусто, веб-интерфейс показывает имя, которое сообщает удалённый сервер (у релея - swarm.name, иначе имя хоста, на котором он работает; у агента - имя хоста), иначе его адрес.
 httpserver.remotes[].token:
   en: 'Bearer token to present to this remote: a relay''s client token (swarm.auth_token) or a server''s httpserver.auth_token, usually a ${ENV} reference. Optional and opt-in: every browser that reads this configuration receives it, and foxxycode --remote <name> uses it when --remote-token is not given. A node mounted under a relay (<url>/swarm/nodes/<name>) takes the relay''s token.'
   ru: Bearer-токен для предъявления этому удалённому серверу - клиентский токен релея (swarm.auth_token) или httpserver.auth_token сервера, обычно ссылка ${ENV}. Необязателен и задаётся только осознанно, потому что его получает каждый браузер, который читает эту конфигурацию, а foxxycode --remote <name> использует его, если не задан --remote-token. Узел, смонтированный под релеем (<url>/swarm/nodes/<name>), принимает токен релея.
 httpserver.remotes[].url:
   en: Base URL of the remote foxxycode http server.
-  ru: Базовый URL удалённого сервера foxxycode http.
+  ru: Базовый URL удалённого сервера foxxycode serve или релея, например "https://box.example:12345".
 httpserver.stream_tickets_only:
   en: Refuse the durable auth token in ?access_token= on the SSE routes, so an EventSource must first mint a single-use ticket via POST /foxxycode/stream-tickets. Keeps the lasting credential out of access logs, proxy logs and browser history; breaks clients that pass the token in the URL.
   ru: Отклонять долговечный auth token в ?access_token= на SSE-маршрутах, поэтому EventSource должен сначала выпустить одноразовый ticket через POST /foxxycode/stream-tickets. Это не даёт постоянным учётным данным попадать в access-журналы, журналы прокси и историю браузера; клиенты, передающие токен в URL, перестанут работать.
 instructions:
   en: 'Files the operator adds to the system prompt (AGENTS.md convention), after the documents every session reads anyway: the AGENTS.md and DESIGN.md of the agent home, then those of the session folder, and the nested ones of a folder a tool enters, none of which is named here or can be turned off. A file already in the prompt is not read twice. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/rules.md.'
-  ru: 'Файлы, которые оператор добавляет в системный промпт (по соглашению AGENTS.md), после документов, которые каждая сессия читает в любом случае: AGENTS.md и DESIGN.md домашнего каталога агента, затем папки сессии и вложенные файлы папки, в которую заходит инструмент; ни один из них здесь не указывается и не отключается. Файл, уже находящийся в промпте, второй раз не читается. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/rules.md.'
+  ru: Файлы, которые оператор добавляет в системный промпт (по соглашению AGENTS.md), после документов, которые каждая сессия читает в любом случае, - AGENTS.md и DESIGN.md домашнего каталога агента, затем те же файлы папки сессии и вложенные файлы папки, в которую заходит инструмент; ни один из них здесь не указывается и не отключается. Файл, который уже есть в промпте, второй раз не читается. См. https://foxxycode.dev/docs/features/rules.
 instructions.files:
   en: Extra instruction files, appended after the AGENTS.md and DESIGN.md documents in the order listed; empty by default. ${FOXXYCODE_HOME}, ${CWD} and a leading ~ expand; an absolute entry is read as it stands, a relative one resolves against the session CWD. An entry naming a document the prompt already carries is skipped.
   ru: Дополнительные файлы инструкций, которые добавляются после документов AGENTS.md и DESIGN.md в порядке списка; по умолчанию список пуст. ${FOXXYCODE_HOME}, ${CWD} и ~ в начале разворачиваются; абсолютная запись читается как есть, относительная разрешается относительно CWD сессии. Запись, которая называет документ, уже попавший в промпт, пропускается.
@@ -453,16 +453,16 @@ memory.additional_prompt_max_chars:
   ru: Предел для additional_prompt в символах; более длинный текст обрезается на этом пределе, об этом сообщают лог агента и foxxycode -t. 0 означает без ограничения.
 memory.copilot_max_tokens:
   en: Completion token cap for memory subagent LLM calls.
-  ru: Предел токенов завершения для вызовов LLM субагента памяти.
+  ru: Предел токенов завершения для вызовов модели памяти.
 memory.dir:
   en: Long-term memory root. Empty resolves to ${FOXXYCODE_HOME}/memory. Supports ${FOXXYCODE_HOME} and ~.
   ru: Корень долговременной памяти. Пусто - ${FOXXYCODE_HOME}/memory. Поддерживает ${FOXXYCODE_HOME} и ~.
 memory.enable:
   en: Turn on the memory subagent.
-  ru: Включить субагента памяти.
+  ru: Запускать субагента памяти на каждом ходе пользователя (нужен тег сборки memory).
 memory.fallback_models:
   en: Memory subagent models tried in order when the one before them fails before answering (models[].model ids). The session's own model is the last resort whether or not it is listed.
-  ru: Модели субагента памяти, которые пробуются по порядку, если предыдущая завершилась ошибкой до ответа (id models[].model). Собственная модель сессии - последний вариант независимо от её наличия в списке.
+  ru: Модели субагента памяти, которые пробуются по порядку, если предыдущая отказала до ответа (id из models[].model). Собственная модель сессии - последний вариант, указана она в списке или нет, поэтому одно недоступное развёртывание не обрушивает запуск памяти.
 memory.keep_runs:
   en: Finished memory runs kept per session, task record and child transcript alike; the oldest beyond this number are removed when a run finishes. An explicit 0 keeps every run.
   ru: Сколько завершённых запусков памяти хранится на сессию, и запись задачи, и дочерний транскрипт; самые старые сверх этого числа удаляются, когда запуск завершается. Явный 0 хранит все запуски.
@@ -477,22 +477,37 @@ memory.model:
   ru: Точный id из models[].model, на котором работает субагент памяти; пусто - модель сессии.
 memory.persist_max_turns:
   en: Bounds the memory subagent's ReAct rounds together with recall_max_turns; the cap is the larger of the two.
-  ru: Вместе с recall_max_turns ограничивает раунды ReAct субагента памяти; пределом является большее из двух.
+  ru: Вместе с recall_max_turns ограничивает раунды ReAct субагента памяти; предел дочернего агента - большее из двух значений.
 memory.recall_max_turns:
   en: Bounds the memory subagent's ReAct rounds together with persist_max_turns; the cap is the larger of the two.
-  ru: Вместе с persist_max_turns ограничивает раунды ReAct субагента памяти; пределом является большее из двух.
+  ru: Вместе с persist_max_turns ограничивает раунды ReAct субагента памяти; предел дочернего агента - большее из двух значений.
 memory.timeout_seconds:
   en: Hard limit of one memory run in seconds, capped by tools.background.max_timeout_seconds like every task of the pool.
   ru: Жёсткий предел одного запуска памяти в секундах; как и любую задачу пула, его ограничивает tools.background.max_timeout_seconds.
 memory.wait_seconds:
   en: 'How long a user turn waits for the memory subagent''s report before its first model call. An explicit 0 never waits: the report then reaches the turn only through a later step, or stays in the Tasks panel.'
   ru: Сколько ход пользователя ждёт отчёт субагента памяти перед первым вызовом модели. Явный 0 не ждёт никогда, и тогда отчёт попадает в ход только на одном из следующих шагов или остаётся в панели задач.
+metrics:
+  en: 'Prometheus exporter: GET /metrics on a port of its own, run by foxxycode serve. It takes effect only in a binary built with -tags metrics; other binaries refuse metrics.enable. Off by default.'
+  ru: 'Экспортёр Prometheus: GET /metrics на отдельном порту, его запускает foxxycode serve. Работает только в бинарнике, собранном с -tags metrics; остальные отвергают metrics.enable. По умолчанию выключен.'
+metrics.enable:
+  en: Run the exporter in this process. Needs the metrics build tag.
+  ru: Запускать экспортёр в этом процессе. Нужен тег сборки metrics.
+metrics.host:
+  en: Bind address of the exporter. Empty falls back to 127.0.0.1, which only this machine can reach.
+  ru: Адрес привязки экспортёра. Пусто - 127.0.0.1, до которого достаёт только эта машина.
+metrics.port:
+  en: Listen port of the exporter. 0 falls back to 12347.
+  ru: Порт экспортёра. 0 - порт 12347.
+metrics.token:
+  en: Bearer credential a scrape must present in its Authorization header. ${ENV} references are expanded at load. Empty means no authentication, so set one before binding off loopback. Never echoed back.
+  ru: Bearer-токен, который сборщик метрик должен передать в заголовке Authorization. Ссылки ${ENV} разворачиваются при загрузке. Пусто - без аутентификации, поэтому задайте токен, прежде чем привязывать экспортёр не к loopback. Никогда не возвращается обратно.
 models:
   en: Named model entries the agent and UI can select.
   ru: Именованные записи моделей, которые могут выбирать агент и интерфейс.
 models[].allow_reasoning_off:
   en: Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically.
-  ru: Показывать Off в выборе уровня рассуждения этой модели. Включайте, только если это развёртывание провайдера и модели выполняет специфичный для провайдера запрос FoxxyCode на отключение рассуждения; автоматически FoxxyCode проверить это не может.
+  ru: Показывает Off в селекторе рассуждения этой модели. Включайте только если это развёртывание провайдера и модели выполняет запрос FoxxyCode на отключение рассуждения; FoxxyCode не может проверить это автоматически.
 models[].max_context_tokens:
   en: 'Context window of the model in tokens: what the web UI context ring, the console context percentage and the automatic compaction trigger measure against. 0 reads it from the provider''s model listing when the provider reports one (the NeuralDeep hub, vLLM, OpenRouter, LM Studio), else 128000.'
   ru: Окно контекста модели в токенах, относительно которого считают кольцо контекста в веб-интерфейсе, процент контекста в консоли и порог автоматического сжатия контекста. 0 берёт его из списка моделей провайдера, если провайдер его сообщает (хаб NeuralDeep, vLLM, OpenRouter, LM Studio), иначе 128000.
@@ -513,13 +528,16 @@ models[].reasoning_default:
   ru: Уровень рассуждения, выбранный заранее для новых чатов; должен быть одним из итоговых уровней, иначе игнорируется.
 models[].reasoning_levels:
   en: Override the reasoning levels offered for this model. Omit to auto-detect from the model id (gpt-5* -> minimal,low,medium,high; OpenAI o-series, gpt-oss*, qwen3*, kimi-* except the non-thinking kimi-k2-instruct checkpoints, including vendor-namespace ids such as moonshotai/kimi-k2-thinking, and Claude extended-thinking models -> low,medium,high). An explicit empty list hides the selector. Settings fills this field from GET /foxxycode/config/reasoning-levels behind its Fetch reasoning levels button.
-  ru: Переопределяет уровни рассуждения, предлагаемые для этой модели. Если не задано, уровни определяются по id модели (gpt-5* -> minimal,low,medium,high; OpenAI o-series, gpt-oss*, qwen3*, kimi-*, кроме не рассуждающих checkpoint kimi-k2-instruct, включая id с namespace вроде moonshotai/kimi-k2-thinking, и модели Claude с extended thinking -> low,medium,high). Явный пустой список скрывает селектор. Settings заполняет поле из GET /foxxycode/config/reasoning-levels по кнопке Fetch reasoning levels.
+  ru: Переопределяет уровни рассуждения, которые предлагаются для этой модели. Если не задано, уровни определяются по id модели (gpt-5* -> minimal,low,medium,high; серия o от OpenAI, gpt-oss*, qwen3* и модели Claude с расширенным мышлением -> low,medium,high), без автора, которого агрегатор ставит перед моделью (qwen/qwen3.8-flash читается как qwen3.8-flash). Явный пустой список скрывает выбор уровня. Экран настроек заполняет это поле из GET /foxxycode/config/reasoning-levels по кнопке "Получить уровни ризонинга".
 models[].stream:
   en: Transport used to talk to this model. Omit (or true) to stream over SSE. false issues one blocking completion request and delivers the whole answer at once, for servers or proxies that handle event streams badly. Rejected for providers of type codex, whose backend is streaming-only.
   ru: Транспорт для обмена с этой моделью. Без значения (или true) ответ передаётся потоком по SSE. false отправляет один блокирующий запрос и выдаёт ответ целиком - для серверов и прокси, которые плохо работают с потоками событий. Для провайдеров типа codex не принимается, их бэкенд работает только в потоковом режиме.
 models[].temperature:
   en: Sampling temperature (0 = deterministic; higher = more random).
   ru: Температура сэмплирования (0 = детерминированно; выше = случайнее).
+models[].toolset:
+  en: Name of the toolsets[] preset a session on this model is offered its tools by, unless the session picks another with /toolset <name>. Absent or empty offers every tool the mode would. Use it to spare a small-context local model the schemas of tools it never calls.
+  ru: Имя пресета из toolsets[], по которому сессия на этой модели получает инструменты, если сама не выбрала другой командой /toolset <name>. Если ключа нет или он пуст, предлагаются все инструменты, которые предложил бы режим. Нужен, чтобы не отправлять локальной модели с небольшим окном схемы инструментов, которые она не вызывает.
 prompts:
   en: Override the built-in system prompt templates (Go text/template).
   ru: Переопределение встроенных шаблонов системного промпта (Go text/template).
@@ -549,7 +567,7 @@ providers:
   ru: Учётные данные API и выбор транспорта для внешних LLM-провайдеров. Если api_key пуст, FoxxyCode читает переменную окружения NAME_API_KEY (NAME - имя провайдера в верхнем регистре, дефисы заменены подчёркиваниями); строка типа "codex" входит через ChatGPT и ключ не читает.
 providers[].api_base:
   en: 'Optional base URL override. For type "openai" include /v1; for type "anthropic" use an Anthropic-compatible gateway. For type "neuraldeep" it selects the deployment: https://api.neuraldeep.ru/v1 (Russia, the default) or https://api.neuraldeep.tech/v1 (the international mirror); any other value falls back to the default. Ignored for types "codex" and "devin", which always use their official endpoints.'
-  ru: 'Необязательное переопределение базового URL. Для типа "openai" включите /v1; для типа "anthropic" используйте Anthropic-совместимый шлюз. Для типа "neuraldeep" значение выбирает развёртывание: https://api.neuraldeep.ru/v1 (Россия, по умолчанию) или https://api.neuraldeep.tech/v1 (международное зеркало); любое другое значение сводится к значению по умолчанию. Для типов "codex" и "devin" игнорируется, они всегда используют официальные эндпоинты.'
+  ru: Необязательное переопределение базового URL. Для типа "openai" включите /v1 (например, http://localhost:11434/v1); для типа "anthropic" укажите Anthropic-совместимый шлюз (по умолчанию https://api.anthropic.com). Для типа "neuraldeep" значение выбирает развёртывание - https://api.neuraldeep.ru/v1 (Россия, по умолчанию) или https://api.neuraldeep.tech/v1 (международное зеркало); любое другое значение сводится к значению по умолчанию. Для типов "codex" и "devin" игнорируется, они всегда используют свои официальные эндпоинты.
 providers[].api_key:
   en: 'Provider secret. A literal key, a "${ENV}" reference expanded at load time, or empty to read NAME_API_KEY at LLM call time. Resolution order: api_key -> api_key_command stdout -> NAME_API_KEY. For type "devin" it is a Devin session token and, when set, wins over the browser login and the Devin CLI login. Ignored for type "codex", which signs in with ChatGPT.'
   ru: Секрет провайдера. Ключ напрямую, ссылка "${ENV}", которая разворачивается при загрузке, или пусто, чтобы читать NAME_API_KEY в момент вызова LLM. Порядок разрешения - api_key -> stdout api_key_command -> NAME_API_KEY. Для типа "devin" это токен сессии Devin, и если он задан, он важнее входа через браузер и входа Devin CLI. Для типа "codex" игнорируется, он входит через ChatGPT.
@@ -561,13 +579,13 @@ providers[].name:
   ru: Логический идентификатор, который служит первым сегментом models[].model. Латинские буквы ASCII, цифры, дефис и подчёркивание; первой должна идти буква.
 providers[].proxy:
   en: inherit (the default, also empty) follows HTTP_PROXY/HTTPS_PROXY and NO_PROXY, or the operating system proxy when no environment proxy is set. none connects directly. An http, https, socks5 or socks5h URL overrides the inherited proxy while preserving NO_PROXY and loopback bypass. The setting covers completions, model lists, account usage and sign-in. Percent-encode special characters in proxy credentials.
-  ru: inherit (по умолчанию, также пустое значение) следует HTTP_PROXY/HTTPS_PROXY и NO_PROXY или системному прокси ОС, если прокси окружения не задан. none подключается напрямую. URL http, https, socks5 или socks5h переопределяет унаследованный прокси с сохранением обхода NO_PROXY и loopback. Настройка покрывает ответы, списки моделей, использование аккаунта и вход. Специальные символы в учётных данных прокси кодируйте через percent-encoding.
+  ru: inherit (по умолчанию, то же, что отсутствие ключа), none или URL прокси со схемой http://, https://, socks5:// или socks5h://. inherit следует прокси, который задаёт окружение процесса FoxxyCode, - HTTPS_PROXY, HTTP_PROXY и NO_PROXY, но никогда для loopback-адреса; ALL_PROXY не читается. none подключается напрямую и игнорирует эти переменные. URL прокси направляет через этот прокси каждый запрос строки, включая адреса из NO_PROXY и loopback; с SOCKS имена хостов разрешает прокси. Настройка покрывает все запросы провайдера - генерацию ответов, список моделей, расход лимитов аккаунта и вход.
 providers[].timeout_ms:
   en: Optional bound on each LLM HTTP request to this provider, including the streamed body read. 0 (the default) sets no client timeout, so slow prompt processing on large contexts is never cut short.
   ru: Необязательный предел для каждого HTTP-запроса к LLM этого провайдера, включая чтение потокового тела ответа. 0 (по умолчанию) не задаёт клиентского тайм-аута, поэтому медленная обработка промпта на больших контекстах никогда не обрывается.
 providers[].type:
   en: Wire protocol for this provider. Use "openai" for configurable OpenAI-compatible endpoints, "anthropic" for Anthropic, "neuraldeep" for NeuralDeep's OpenAI-compatible API at one of its two official deployments (selected with api_base), "codex" for ChatGPT OAuth against the official Codex backend, or "devin" for a Devin account; see https://hijera.github.io/foxxy-agent/features/devin.md.
-  ru: Протокол обмена с этим провайдером. Используйте "openai" для настраиваемых OpenAI-совместимых эндпоинтов, "anthropic" для Anthropic, "neuraldeep" для OpenAI-совместимого API NeuralDeep на одном из двух официальных развёртываний (выбирается через api_base), "codex" для ChatGPT OAuth с официальным backend Codex или "devin" для аккаунта Devin; см. https://hijera.github.io/foxxy-agent/features/devin.md.
+  ru: Протокол обмена с этим провайдером. "openai" - для настраиваемых OpenAI-совместимых эндпоинтов (OpenAI, DeepSeek, Groq, Ollama, llama.cpp, LM Studio), "anthropic" - для Anthropic, "neuraldeep" - для OpenAI-совместимого API NeuralDeep на одном из двух официальных развёртываний (выбирается через api_base), "codex" - для OAuth ChatGPT с официальным бэкендом Codex (Responses API), "devin" - для аккаунта Devin (Cognition) со входом через браузер или Devin CLI, который обслуживает сервер Devin API; см. https://foxxycode.dev/docs/features/devin.
 providers[].usage_limits_panel:
   en: Show this provider's account usage panel (the console footer line and /usage, the usage section and banner in the web UI) and read the provider's usage endpoint for it (GET /v1/limits for type neuraldeep, the Codex backend's usage endpoint for type codex, the seat-management status RPC for type devin). Omit or true keeps the panel on; false hides it and stops those reads for this row. Only providers whose type has a usage source are affected.
   ru: Показывать панель расхода лимитов аккаунта этого провайдера (строку в футере консоли и /usage, раздел лимитов и баннер в веб-интерфейсе) и читать для неё эндпоинт расхода провайдера (GET /v1/limits для типа neuraldeep, эндпоинт расхода бэкенда Codex для типа codex, RPC статуса управления местами для типа devin). Без значения или true панель включена; false скрывает её и прекращает эти чтения для этой строки. Влияет только на провайдеров, у типа которых есть источник данных о расходе.
@@ -576,7 +594,7 @@ providers[].user_agent:
   ru: Идентичность клиента для типов openai и anthropic. Пустое значение (по умолчанию), openai или anthropic сохраняет идентичность текущего SDK провайдера (OpenAI/Go или Anthropic/Go); foxxycode отправляет Foxxycode/<версия запущенного приложения>. Применяется к ответам и списку моделей. Для других типов провайдеров игнорируется.
 rules:
   en: Discovery of rule files from ${FOXXYCODE_HOME}/rules (the operator's own, applied in every workspace) and from one project folder under the session CWD, the first of .foxxycode/rules, .foxxyrules, .foxyrules, .agents/rules, .cursor/rules, .claude/rules, .codex/rules that holds a rule file; .mdc files are Cursor rules, .md files Claude Code rules. The AGENTS.md and DESIGN.md documents are not rules in this sense and none of these settings turns them off. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/rules.md.
-  ru: Поиск файлов правил в ${FOXXYCODE_HOME}/rules (собственные правила оператора, применяемые в каждой рабочей папке) и в одной папке проекта под CWD сессии - первой из .foxxycode/rules, .foxxyrules, .foxyrules, .agents/rules, .cursor/rules, .claude/rules, .codex/rules, в которой есть файл правила; .mdc - правила Cursor, .md - правила Claude Code. Документы AGENTS.md и DESIGN.md не являются правилами в этом смысле, и ни одна из этих настроек их не отключает. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/rules.md.
+  ru: Поиск файлов правил в ${FOXXYCODE_HOME}/rules (собственные правила оператора, действуют в любой рабочей папке) и в одной папке проекта под CWD сессии - первой из .foxxycode/rules, .agents/rules, .cursor/rules, .claude/rules, .codex/rules, в которой есть файл правила; файлы .mdc - правила Cursor, файлы .md - правила Claude Code. Документы AGENTS.md и DESIGN.md не считаются правилами в этом смысле, и ни одна из этих настроек их не отключает. См. https://foxxycode.dev/docs/features/rules.
 rules.auto_discover:
   en: 'Scan the rule folders automatically: ${FOXXYCODE_HOME}/rules and the project folder of the session CWD. The AGENTS.md and DESIGN.md documents are read either way.'
   ru: Автоматически просматривать папки правил - ${FOXXYCODE_HOME}/rules и папку проекта в CWD сессии. Документы AGENTS.md и DESIGN.md читаются в любом случае.
@@ -588,7 +606,7 @@ scheduler:
   ru: Задания по расписанию cron (действуют только в бинарниках, собранных с -tags scheduler). Задания - плоские файлы *.md с YAML-фронтматтером в ${FOXXYCODE_HOME}/scheduler (задания пользователя) и в <workspace>/.foxxycode/scheduler (задания проекта, которые выполняются после одобрения); crontab из пяти полей в UTC. Каждый запуск - фоновая агентная задача в собственной сессии задания, которая и служит историей его запусков.
 scheduler.enable:
   en: Run the scheduler daemon and expose the foxxycode_scheduler_* tools. Can also be forced per process with foxxycode acp|http -scheduler-enabled.
-  ru: Запускать демон планировщика и предоставлять инструменты foxxycode_scheduler_*. Для процесса также можно принудительно включить через foxxycode acp|http -scheduler-enabled.
+  ru: Запускать демон планировщика и открывать инструменты foxxycode_scheduler_*. Можно также включить принудительно для процесса через foxxycode serve --scheduler (или foxxycode acp -scheduler).
 scheduler.max_queue:
   en: Runs in flight across all jobs at once; a due slot past the cap is skipped until a run finishes, and a manual run past it is refused.
   ru: Сколько запусков всех заданий может идти одновременно; слот по расписанию сверх предела пропускается, пока какой-нибудь запуск не завершится, а ручной запуск сверх предела отклоняется.
@@ -612,22 +630,22 @@ skills:
   ru: Каталоги, в которых ищутся скилы (SKILL.md и файлы .md/.mdc в корне).
 skills.auto_discovery:
   en: Offer the model-driven load_skill tool so the agent can pull a catalogued skill's instructions into a turn on its own. Unset defaults to true.
-  ru: Предлагать инструмент load_skill, управляемый моделью, чтобы агент сам подгружал инструкции скилов из каталога в ход. По умолчанию true.
+  ru: 'Предлагать инструмент load_skill: агент сам подтягивает инструкции подходящего скила в ход. По умолчанию включено.'
 skills.dirs:
   en: 'Extra skill directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/skills (shared with every agent, npx skills and npx skillsbd install there), the project''s .agents/skills, ${FOXXYCODE_HOME}/skills (FoxxyCode''s own and installed skills), the project''s .foxxycode/skills; then these entries in their order. A skill found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session''s workspace (the folder a new chat picked included).'
-  ru: Дополнительные каталоги скилов; читаются после четырёх каталогов по умолчанию и важнее их. Каталоги по умолчанию читаются всегда, от низшего приоритета к высшему, - ${HOME}/.agents/skills (общий для всех агентов, туда ставят npx skills и npx skillsbd), .agents/skills проекта, ${FOXXYCODE_HOME}/skills (собственные и установленные скилы FoxxyCode), .foxxycode/skills проекта; затем эти записи по порядку. Скил, найденный в нескольких каталогах, берётся из последнего по этому порядку, а каталог, указанный дважды, читается на последнем своём месте. ${FOXXYCODE_HOME} разворачивается при загрузке файла, ${HOME} и ~ - в вашу домашнюю папку, ${CWD} и относительный путь - относительно рабочей папки сессии (включая папку, выбранную для нового чата).
+  ru: 'Дополнительные каталоги скилов читаются после четырёх стандартных и имеют больший приоритет. Стандартные каталоги всегда читаются: ${HOME}/.agents/skills (общий для агентов, npx skills и npx skillsbd), .agents/skills проекта, ${FOXXYCODE_HOME}/skills (собственные и установленные скилы FoxxyCode), .foxxycode/skills проекта. Затем читаются дополнительные каталоги в указанном порядке. При совпадении имён побеждает последний скил; повторно указанный каталог читается на последнем месте. ${FOXXYCODE_HOME} раскрывается при загрузке, ${HOME} и ~ указывают домашнюю папку, ${CWD} и относительные пути считаются от папки сессии или папки, выбранной для нового чата.'
 skills.project_trust:
   en: 'Trust policy for the project''s .foxxycode/marketplaces.json, which travels with the checkout: "ask" (default) leaves its sources and marketplaces out of every sync until the operator approves that exact entry for that workspace; "allow" treats them like the operator''s own ${FOXXYCODE_HOME}/marketplaces.json; "deny" never uses them (they are listed as switched off). What they install goes to ${FOXXYCODE_HOME}/skills. The project''s skill folders (.foxxycode/skills, .agents/skills) are not affected. Skill marketplaces are not declared in config.yaml: they live in ${FOXXYCODE_HOME}/marketplaces.json and the project''s .foxxycode/marketplaces.json, and an old skills.sources list is moved into the home file on load. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/skills.md#project-marketplaces-and-trust.'
-  ru: 'Политика доверия к .foxxycode/marketplaces.json проекта, приходящего с checkout: "ask" (по умолчанию) не включает его источники и маркетплейсы ни в одну синхронизацию, пока оператор не одобрит именно эту запись для этой рабочей папки; "allow" обращается с ними как с собственным ${FOXXYCODE_HOME}/marketplaces.json оператора; "deny" никогда их не использует (они перечислены как выключенные). Их установки попадают в ${FOXXYCODE_HOME}/skills. Папки скилов проекта (.foxxycode/skills, .agents/skills) это не затрагивает. Маркетплейсы скилов не объявляются в config.yaml: они живут в ${FOXXYCODE_HOME}/marketplaces.json и .foxxycode/marketplaces.json проекта, а старый список skills.sources при загрузке переносится в домашний файл. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/skills.md#project-marketplaces-and-trust.'
+  ru: Политика доверия для файла .foxxycode/marketplaces.json проекта, который приходит вместе с чекаутом. "ask" (по умолчанию) не включает его источники и маркетплейсы ни в одну синхронизацию, пока оператор не одобрит именно эту запись для этой рабочей папки; "allow" обращается с ними как с собственным ${FOXXYCODE_HOME}/marketplaces.json оператора; "deny" не использует их никогда (в списке они показаны выключенными). То, что они устанавливают, попадает в ${FOXXYCODE_HOME}/skills. Папки скилов проекта (.foxxycode/skills, .agents/skills) это не затрагивает. Маркетплейсы скилов не объявляются в config.yaml - они хранятся в ${FOXXYCODE_HOME}/marketplaces.json и в .foxxycode/marketplaces.json проекта, а старый список skills.sources при загрузке переносится в домашний файл. См. https://foxxycode.dev/docs/features/skills#project-marketplaces-and-trust.
 subagents:
   en: User-defined child agents the model can delegate to with spawn_agent. Definitions are markdown files with YAML frontmatter; each run is a background task of the parent session with its own child session and transcript. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/subagents.md.
-  ru: Пользовательские дочерние агенты, которым модель может делегировать работу через spawn_agent. Определения - markdown-файлы с YAML frontmatter; каждый запуск - фоновая задача родительской сессии с собственной дочерней сессией и транскриптом. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/subagents.md.
+  ru: Пользовательские дочерние агенты, которым модель может передать работу через spawn_agent. Определения - markdown-файлы с YAML-фронтматтером; каждый запуск - фоновая задача родительской сессии со своей дочерней сессией и транскриптом. См. https://foxxycode.dev/docs/features/subagents.
 subagents.default_timeout_seconds:
   en: Hard limit for one run whose definition and call give no timeout. Capped by tools.background.max_timeout_seconds. 0 uses the default.
   ru: Жёсткий предел для одного запуска, если ни определение, ни вызов не задают тайм-аут. Не больше tools.background.max_timeout_seconds. 0 берёт значение по умолчанию.
 subagents.dirs:
   en: 'Extra definition directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/agents, the project''s .agents/agents, ${FOXXYCODE_HOME}/agents, the project''s .foxxycode/agents; then these entries in their order. A definition found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session''s workspace. Directories inside the workspace are project scope and follow the trust policy.'
-  ru: Дополнительные каталоги определений; читаются после четырёх каталогов по умолчанию и важнее их. Каталоги по умолчанию читаются всегда, от низшего приоритета к высшему, - ${HOME}/.agents/agents, .agents/agents проекта, ${FOXXYCODE_HOME}/agents, .foxxycode/agents проекта; затем эти записи по порядку. Определение, найденное в нескольких каталогах, берётся из последнего по этому порядку, а каталог, указанный дважды, читается на последнем своём месте. ${FOXXYCODE_HOME} разворачивается при загрузке файла, ${HOME} и ~ - в вашу домашнюю папку, ${CWD} и относительный путь - относительно рабочей папки сессии. Каталоги внутри рабочей папки относятся к проекту и подчиняются политике доверия.
+  ru: 'Дополнительные каталоги определений читаются после четырёх стандартных и имеют больший приоритет. Стандартные каталоги всегда читаются: ${HOME}/.agents/agents, .agents/agents проекта, ${FOXXYCODE_HOME}/agents, .foxxycode/agents проекта. Затем читаются дополнительные каталоги в указанном порядке. При совпадении имён побеждает последнее определение; повторно указанный каталог читается на последнем месте. ${FOXXYCODE_HOME} раскрывается при загрузке, ${HOME} и ~ указывают домашнюю папку, ${CWD} и относительные пути считаются от папки сессии. Каталоги внутри проекта подчиняются его политике доверия.'
 subagents.enable:
   en: Register the spawn_agent tool and list the subagent catalog in the system prompt.
   ru: Регистрировать инструмент spawn_agent и перечислять каталог субагентов в системном промпте.
@@ -645,13 +663,16 @@ subagents.project_trust:
   ru: Политика доверия для определений, найденных внутри рабочей папки, которые приходят вместе с чекаутом. "ask" загружает их, но отказывается запускать определение, пока оператор не одобрит именно этот файл для этой рабочей папки (щит в разделе Настройки -> Субагенты, foxxycode agents trust на машине, где работает foxxycode, или POST /foxxycode/subagents/{name}/trust с рабочей папкой сессии в качестве cwd); "allow" обращается с ними как с собственными файлами оператора; "deny" не читает их никогда.
 supervisor:
   en: Checks a session goal (/goal) after every turn with a second model, continues unfinished work within bounds, and watches for stalled or looping turns; see https://github.com/hijera/foxxy-agent/blob/main/docs/features/session-supervisor.md.
-  ru: Проверяет цель сессии (/goal) после каждого хода второй моделью, продолжает незавершённую работу в заданных пределах и следит за зависшими или зациклившимися ходами; см. https://github.com/hijera/foxxy-agent/blob/main/docs/features/session-supervisor.md.
+  ru: Проверяет цель сессии (/goal) после каждого хода второй моделью, продолжает незавершённую работу в заданных пределах и следит за зависшими и зациклившимися ходами; см. https://foxxycode.dev/docs/features/session-supervisor.
 supervisor.enable:
   en: Check ordinary turns against the latest request even without a /goal. A session goal is checked whatever this switch says.
   ru: Сверять обычные ходы с последним запросом и без /goal. Цель сессии проверяется независимо от этого переключателя.
 supervisor.loop_repeat:
   en: How many times a repeating cycle of identical tool operations (same call, same result) may come round before the watchdog cuts the turn. 0 disables loop detection.
   ru: Сколько раз повторяющийся цикл одинаковых операций инструментов (тот же вызов, тот же результат) может пройти по кругу, прежде чем сторож прервёт ход. 0 отключает обнаружение циклов.
+supervisor.max_chain_sessions:
+  en: Sessions one goal chain (/goal --then-file) may open one after another; when the goal of the last one is met, the chain stops. 0 turns goal chains off.
+  ru: Сколько сессий одна цепочка целей (/goal --then-file) может открыть одну за другой; когда цель последней из них выполнена, цепочка останавливается. 0 отключает цепочки целей.
 supervisor.max_continuations:
   en: Automatic continuation turns one goal may use; when they run out the goal gets one wrap-up turn and stops as limited.
   ru: Сколько автоматических ходов продолжения может использовать одна цель; когда они заканчиваются, цель получает один завершающий ход и останавливается с исчерпанным бюджетом.
@@ -663,7 +684,7 @@ supervisor.model:
   ru: Настроенная модель из models[].model, которая проверяет работу. Пусто - собственная модель сессии, которая тогда оценивает свою же работу; модель другого семейства судит лучше.
 supervisor.stall_seconds:
   en: Seconds of inactivity before the goal watchdog starts recovery. Permission prompts and foreground tools pause the timer. Background work that can wake the session gives at most one additional interval of the same length. 0 disables the stall timer.
-  ru: Секунды без активности до начала восстановления сторожем цели. Запросы разрешений и foreground-инструменты приостанавливают таймер. Фоновая работа, которая может разбудить сессию, даёт не более одного дополнительного интервала той же длины. 0 отключает таймер зависания.
+  ru: Сколько секунд ход цели может обходиться без обновлений, прежде чем сторож прервёт его и начнёт ход восстановления. Запросы разрешений, работающие инструменты и работающие фоновые задачи приостанавливают таймер. 0 отключает его.
 supervisor.token_budget:
   en: Uncached input plus output tokens one goal's turns may spend; 0 means no cap.
   ru: Некэшированные входные плюс выходные токены, которые могут потратить ходы одной цели; 0 означает без ограничения.
@@ -672,7 +693,7 @@ supervisor.verify:
   ru: Подтверждать вердикт о выполнении цели перед её закрытием - субагент goal-verifier читает рабочую папку инструментами только для чтения и проверяет каждое требование. Без значения - true.
 swarm:
   en: Stateless relay that nodes register into and that chains into other relays. The relay itself needs -tags swarm and swarm.enable; the join list below is honoured by any foxxycode serve process, which is what makes an ordinary agent reachable through a relay. See https://github.com/hijera/foxxy-agent/blob/main/docs/operate/swarm.md.
-  ru: Релей без состояния, в котором регистрируются узлы и который связывается с другими релеями. Самому релею нужны -tags swarm и swarm.enable; список join ниже учитывается любым процессом foxxycode serve, благодаря чему обычный агент доступен через релей. См. https://github.com/hijera/foxxy-agent/blob/main/docs/operate/swarm.md.
+  ru: Релей без состояния, в котором регистрируются узлы и который выстраивается в цепочку с другими релеями. Самому релею нужны -tags swarm и swarm.enable; список join ниже учитывает любой процесс foxxycode serve, и именно так обычный агент становится доступен через релей. См. https://foxxycode.dev/docs/operate/swarm.
 swarm.allow_insecure:
   en: Permit binding off loopback without a client token.
   ru: Разрешить привязку не к loopback без клиентского токена.
@@ -795,13 +816,13 @@ title.enable:
   ru: Включить автоматическую генерацию заголовка. По умолчанию true; false отключает.
 title.max_tokens:
   en: Completion token cap for the title generation.
-  ru: Предел токенов завершения для генерации заголовка.
+  ru: Лимит токенов ответа для генерации заголовка.
 title.model:
   en: Exact models[].model id used for the title pass; empty falls back to agent.model. A small, cheap model is a good choice.
   ru: Точный id models[].model для генерации заголовка; пусто означает agent.model. Хороший выбор - небольшая дешёвая модель.
 tools:
   en: Filesystem and shell policy for built-in tools.
-  ru: Политика файловой системы и оболочки для встроенных инструментов.
+  ru: Политика файловой системы и шелла для встроенных инструментов.
 tools.background:
   en: Commands the agent runs detached in the session task pool instead of blocking a turn. The pool dies with the foxxycode process; each task's metadata and captured output stay in the session bundle, and a task interrupted by a restart is reported as orphaned.
   ru: Команды, которые агент запускает отсоединённо в пуле задач сессии, не блокируя ход. Пул завершается вместе с процессом foxxycode; метаданные каждой задачи и её захваченный вывод остаются в бандле сессии, а задача, прерванная перезапуском, помечается как осиротевшая.
@@ -820,23 +841,33 @@ tools.background.max_timeout_seconds:
 tools.background.output_buffer_bytes:
   en: How much of each task's output stays in memory for the status ticker. The full log is still written to the session bundle. 0 uses the default.
   ru: Какая часть вывода каждой задачи остаётся в памяти для тикера статуса. Полный лог всё равно записывается в бандл сессии. 0 берёт значение по умолчанию.
+tools.canvas:
+  en: 'The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox, put there by the agent with canvas_show or by the person from the Files window; canvas_inspect reads what the browser saw. See https://foxxycode.dev/docs/features/canvas.'
+  ru: 'Холст веб-интерфейса: доска живых фреймов рядом с чатом, каждый фрейм - страница рабочей папки, которая работает в песочнице. На холст её кладёт агент через canvas_show или сам человек из окна файлов; canvas_inspect читает, что увидел браузер. См. https://foxxycode.dev/docs/features/canvas.'
+tools.canvas.allow_cdn:
+  en: 'Let a frame load libraries, styles and fonts from the common CDNs: cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, cdn.tailwindcss.com, fonts.googleapis.com and fonts.gstatic.com.'
+  ru: 'Разрешить фрейму загружать библиотеки, стили и шрифты с распространённых CDN: cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, cdn.tailwindcss.com, fonts.googleapis.com и fonts.gstatic.com.'
+tools.canvas.allowed_sources:
+  en: Further hosts a frame may load from and connect to, as https://host or https://*.host with an optional port and path. A page on the canvas can send what it reads under its folder to any of them.
+  ru: 'Дополнительные хосты, с которых фрейм может загружать ресурсы и к которым может подключаться: https://host или https://*.host, с портом и путём по желанию. Страница на холсте может отправить на любой из них всё, что прочитала в своей папке.'
+tools.canvas.enable:
+  en: Offer the canvas_show and canvas_inspect tools, serve frames and show the canvas in the web UI.
+  ru: Предлагать инструменты canvas_show и canvas_inspect, отдавать фреймы и показывать холст в веб-интерфейсе.
 tools.command_allowlist:
   en: Commands that never require permission. Exact or prefix match (prefix + space + any args). "*" allows all commands.
   ru: Команды, которым никогда не нужно разрешение. Точное совпадение или совпадение по префиксу (префикс + пробел + любые аргументы). "*" разрешает все команды.
 tools.http_request:
   en: 'Policy of the http_request tool, the agent''s curl: the destinations it reaches without asking and the headers every request sends. Under the ask and accept_edits permission modes a request asks the operator unless its destination is allowed here or was approved in the session; bypass never asks. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md.'
-  ru: 'Политика инструмента http_request, curl агента: адреса, к которым он обращается без вопроса, и заголовки, которые отправляет каждый запрос. В режимах ask и accept_edits запрос спрашивает оператора, если его адрес не разрешён здесь и не был одобрен в сессии; bypass никогда не спрашивает. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md.'
+  ru: Политика инструмента http_request, curl агента, - адреса, к которым он обращается без вопроса, и заголовки, которые отправляет каждый запрос. В режимах разрешений ask и accept_edits запрос спрашивает оператора, если его адрес не разрешён здесь и не был одобрен в сессии; bypass не спрашивает никогда. См. https://foxxycode.dev/docs/features/http-requests.
 tools.http_request.allowlist:
   en: 'Destinations a request reaches without asking: a host (api.github.com), a subdomain wildcard (*.example.com), either with an optional :port, an origin (http://localhost:8080) or an address prefix (https://api.example.com/v1/). "*" allows every destination. An entry also covers the files a request uploads and an unchecked certificate; a proxy needs an entry of its own, and a file the response is saved to follows the write policy.'
   ru: Адреса, к которым запрос обращается без вопроса, - хост (api.github.com), шаблон поддоменов (*.example.com), оба с необязательным :port, origin (http://localhost:8080) или префикс адреса (https://api.example.com/v1/). "*" разрешает любой адрес. Запись покрывает и файлы, которые запрос загружает, и непроверенный сертификат; прокси нужна своя запись, а файл, в который сохраняется ответ, подчиняется политике записи.
 tools.http_request.default_headers:
-  en: 'Headers every http_request call sends unless the call names the header itself: a browser User-Agent for a site that turns tools away, an Accept an internal service expects. They take the place of the tool''s own defaults (its foxxycode-agent User-Agent), a call''s headers take the place of them - an empty value in the call removes one - and an empty value here leaves the header out of every call that does not set it. A name is letters, digits, - and _, starting with a letter. Host, Content-Type, Content-Length and Transfer-Encoding describe a single request and are refused, and so are the hop-by-hop headers (Connection, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade) and Proxy-Authorization, which an https request would carry through the proxy''s tunnel to every origin. The headers go to every destination the tool reaches, so a credential here reaches all of them; the permission prompt names them and shows the value only of one that describes the client (User-Agent, Accept...),
-    config_get keeps their values from the model, and webfetch, URL mentions and the model providers never send them. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md#default-headers.'
-  ru: 'Заголовки, которые отправляет каждый вызов http_request, если вызов не задаёт заголовок сам: браузерный User-Agent для сайта, который не пускает инструменты, или Accept, ожидаемый внутренним сервисом. Они заменяют собственные default инструмента (его User-Agent foxxycode-agent), заголовки вызова заменяют их - пустое значение в вызове удаляет один - а пустое значение здесь исключает заголовок из каждого вызова без него. Имя состоит из букв, цифр, - и _ и начинается с буквы. Host, Content-Type, Content-Length и Transfer-Encoding описывают один запрос и отклоняются, как и hop-by-hop заголовки (Connection, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade) и Proxy-Authorization, который https-запрос пронёс бы через туннель прокси к каждому origin. Заголовки уходят на каждый адрес инструмента, поэтому учётные данные здесь попадут ко всем; окно разрешения называет их и показывает значение только описывающих клиента (User-Agent, Accept...), config_get скрывает их значения от модели, а webfetch,
-    упоминания URL и провайдеры моделей никогда их не отправляют. См. https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md#default-headers.'
+  en: 'Headers every http_request call sends unless the call names the header itself: a browser User-Agent for a site that turns tools away, an Accept an internal service expects. They take the place of the tool''s own defaults (its foxxycode-agent User-Agent), a call''s headers take the place of them - an empty value in the call removes one - and an empty value here leaves the header out of every call that does not set it. A name is letters, digits, - and _, starting with a letter. Host, Content-Type, Content-Length and Transfer-Encoding describe a single request and are refused, and so are the hop-by-hop headers (Connection, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade) and Proxy-Authorization, which an https request would carry through the proxy''s tunnel to every origin. The headers go to every destination the tool reaches, so a credential here reaches all of them; the permission prompt names them and shows the value only of one that describes the client (User-Agent, Accept...), config_get keeps their values from the model, and webfetch, URL mentions and the model providers never send them. See https://github.com/hijera/foxxy-agent/blob/main/docs/features/http-requests.md#default-headers.'
+  ru: Заголовки, которые отправляет каждый вызов http_request, если вызов не задаёт этот заголовок сам, например браузерный User-Agent для сайта, который не пускает инструменты, или Accept, которого ждёт внутренний сервис. Они заменяют собственные значения инструмента по умолчанию (его User-Agent foxxycode-agent), заголовки вызова заменяют их (пустое значение в вызове убирает заголовок), а пустое значение здесь исключает заголовок из каждого вызова, который его не задаёт. Имя состоит из букв, цифр, - и _ и начинается с буквы. Host, Content-Type, Content-Length и Transfer-Encoding описывают отдельный запрос и не принимаются, как и hop-by-hop-заголовки (Connection, Keep-Alive, Proxy-Connection, TE, Trailer, Upgrade) и Proxy-Authorization, который https-запрос пронёс бы через туннель прокси к каждому origin. Заголовки уходят на каждый адрес, к которому обращается инструмент, поэтому учётные данные здесь попадут ко всем; окно разрешения называет их и показывает значение только тех, что описывают клиента (User-Agent, Accept...), config_get скрывает их значения от модели, а webfetch, упоминания URL и провайдеры моделей их никогда не отправляют. См. https://foxxycode.dev/docs/features/http-requests#default-headers.
 tools.output_limits:
   en: Maximum lines each tool result or error may return into the LLM context. Positive limits also apply a 64 KiB byte ceiling. 0 disables both limits; unset uses the built-in default.
-  ru: Максимум строк, которые результат или ошибка каждого инструмента может вернуть в контекст LLM. Положительные лимиты также применяют потолок 64 КиБ. 0 отключает оба лимита; незаданное значение использует встроенный default.
+  ru: Максимум строк, которые результат или ошибка каждого инструмента может вернуть в контекст LLM. Каждый включённый лимит также накладывает страховочный потолок 64 КиБ на вызов, чтобы огромная одиночная строка не обошла его. 0 отключает оба лимита для этого инструмента. Незаданные поля берут встроенные значения по умолчанию.
 tools.permission_timeout_seconds:
   en: How long a permission prompt may wait for the operator before the tool call is cancelled instead. 0 (default) waits forever; a positive value keeps an unresponsive client from holding the session turn lock indefinitely.
   ru: Сколько запрос разрешения может ждать оператора, прежде чем вызов инструмента будет отменён. 0 (по умолчанию) ждёт бесконечно; положительное значение не даёт неотвечающему клиенту бесконечно удерживать блокировку хода сессии.
@@ -885,39 +916,51 @@ tools.websearch.snippet_chars:
 tools.websearch.total_timeout_seconds:
   en: Seconds the whole search may take, however many engines it asks. 0 uses the default.
   ru: Сколько секунд может занять весь поиск, сколько бы систем он ни опрашивал. 0 берёт значение по умолчанию.
+toolsets:
+  en: 'Named presets of tool lists. A models[] row names one with toolset, and a session can pick one with /toolset <name>, on its own or after /model on the same line. A preset only narrows: a tool the mode, a subagent definition or a switch already hides stays hidden, and a call to a tool outside the set is refused without a permission prompt. It is a context optimization, not a security boundary.'
+  ru: 'Именованные пресеты списков инструментов. Строка models[] называет свой пресет ключом toolset, а сессия может выбрать пресет командой /toolset <name>, отдельно или в одной строке после /model. Пресет только сужает набор: инструмент, скрытый режимом, определением субагента или переключателем, остаётся скрытым, а вызов инструмента вне набора отклоняется без запроса разрешения. Это экономия контекста, а не граница безопасности.'
+toolsets[].disallowed_tools:
+  en: Denylist applied after tools, with the same names and patterns; a name in both lists is removed. foxxycode -t warns about an entry that matches no tool.
+  ru: Чёрный список, который применяется после tools, с теми же именами и шаблонами; имя из обоих списков убирается. foxxycode -t предупреждает о записи, которая не подходит ни к одному инструменту.
+toolsets[].name:
+  en: 'Name of the preset: letters, digits, ''.'', ''_'' and ''-''. default is reserved: a session picks it to be offered every tool the mode offers.'
+  ru: 'Имя пресета: латинские буквы, цифры, ''.'', ''_'' и ''-''. Имя default зарезервировано: его выбирает сессия, чтобы получить все инструменты режима.'
+toolsets[].tools:
+  en: 'Allowlist: tool names, a bare *, or a prefix* (context7__* admits every tool of that MCP server). Absent or empty admits every tool the mode would. foxxycode -t warns about an entry that matches no tool.'
+  ru: 'Белый список: имена инструментов, одиночная * или prefix* (context7__* пропускает все инструменты этого MCP-сервера). Если ключа нет или список пуст, проходят все инструменты, которые предложил бы режим. foxxycode -t предупреждает о записи, которая не подходит ни к одному инструменту.'
 ui:
   en: Embedded SPA preferences for desktop and HTTP UI.
-  ru: Настройки встроенной SPA для desktop и HTTP UI.
+  ru: Настройки встроенного SPA для десктопа и HTTP-интерфейса.
 ui.effects:
   en: 'Show the web UI''s visual effects: the long-lived animations and the translucent frosted-glass panels (off, the panels turn opaque in their own colour). Written by the switch in Settings > Appearance and shared by every client. Unset means each client''s default: off in the IntelliJ panel, which renders off-screen and copies every frame into the IDE (that slows the IDE down, especially without a GPU), on everywhere else.'
-  ru: 'Показывать визуальные эффекты веб-интерфейса: долгоживущие анимации и полупрозрачные frosted-glass панели (при выключении панели становятся непрозрачными в собственном цвете). Записывается переключателем Settings > Appearance и разделяется всеми клиентами. Незаданное значение означает default каждого клиента: выключено в панели IntelliJ, которая рендерит off-screen и копирует каждый кадр в IDE (это замедляет IDE, особенно без GPU), включено в остальных.'
+  ru: 'Показывать визуальные эффекты интерфейса: долгие анимации и полупрозрачные панели с размытием (без них панели становятся непрозрачными своего цвета). Значение пишет переключатель в Настройки → Оформление, оно общее для всех клиентов. Если ключ не задан, действует умолчание клиента: в панели IntelliJ эффекты выключены (она рисуется вне экрана и копирует каждый кадр в IDE, а это тормозит IDE, особенно без GPU), в остальных - включены.'
 ui.enable:
   en: Serve the embedded web UI at GET /. Turn off to run foxxycode http as an API-only server; /v1/* and /foxxycode/* stay available. Unset defaults to true.
-  ru: Обслуживать встроенный веб-интерфейс через GET /. Выключение запускает foxxycode http как сервер только API; /v1/* и /foxxycode/* остаются доступными. По умолчанию true.
+  ru: Отдавать встроенное SPA по GET /. По умолчанию true; false запускает сервер только с API (API по-прежнему требует httpserver.auth_token, если он задан).
 ui.locale:
   en: UI locale for the embedded SPA. Empty means auto-detect from the system or browser locale.
-  ru: Локаль UI для встроенной SPA. Пусто означает автоопределение из локали системы или браузера.
+  ru: Локаль интерфейса встроенного SPA. Пусто - автоопределение из системы или локали браузера.
 ui.send_mode:
   en: 'How the main chat composer submits a message. "enter": Enter sends (Shift/Ctrl+Enter insert a newline). "ctrl_enter": Ctrl/Cmd+Enter sends (Enter inserts a newline). "off": disable keyboard send (Send button only).'
-  ru: 'Как основной композер чата отправляет сообщение. "enter": Enter отправляет (Shift/Ctrl+Enter вставляют новую строку). "ctrl_enter": Ctrl/Cmd+Enter отправляет (Enter вставляет новую строку). "off": клавиатурная отправка выключена (только кнопка Send).'
+  ru: 'Как основное окно чата отправляет сообщение. "enter": отправка по Enter (Shift/Ctrl+Enter - перенос строки). "ctrl_enter": отправка по Ctrl/Cmd+Enter (Enter - перенос строки). "off": отправка с клавиатуры отключена (только кнопкой "Отправить").'
 ui.status_line:
   en: 'Show a live status line next to the typing dots while the agent works: the current tool and its target, waiting for the model, and elapsed time. Set false to show only the animated dots. Unset defaults to true.'
   ru: 'Показывать живую строку статуса рядом с typing dots во время работы агента: текущий инструмент и его цель, ожидание модели и прошедшее время. false оставляет только анимированные точки. По умолчанию true.'
 vcs:
   en: Version control integration. Git works out of the box; Subversion adds the SVN chip next to the git chip and the svn_* tools when a working copy is detected.
-  ru: Интеграция контроля версий. Git работает из коробки; Subversion добавляет чип SVN рядом с чипом Git и инструменты svn_* при обнаружении рабочей копии.
+  ru: Интеграция с системами контроля версий. Git работает из коробки; Subversion добавляет чип SVN рядом с чипом git и инструменты svn_*, когда обнаружена рабочая копия.
 vcs.svn:
   en: Subversion support for SVN working copies and branch folders.
-  ru: Поддержка Subversion для рабочих копий SVN и папок веток.
+  ru: Поддержка Subversion для рабочих копий SVN и папок-веток.
 vcs.svn.binary:
   en: Optional path to the svn client. Empty resolves "svn" on PATH; set it when the client is installed outside PATH.
-  ru: Необязательный путь к клиенту svn. Пусто ищет "svn" в PATH; задайте его, если клиент установлен вне PATH.
+  ru: Необязательный путь к клиенту svn. Пусто - команда "svn" ищется в PATH; укажите путь, если клиент установлен вне PATH.
 vcs.svn.branch_lookup:
   en: Allows listing trunk and branches/ for the SVN chip menu. This contacts the server; turn it off on slow links.
-  ru: Разрешает перечислять trunk и branches/ для меню чипа SVN. Это обращается к серверу; выключите на медленных соединениях.
+  ru: Разрешает получать список trunk и branches/ для меню чипа SVN. Требует обращения к серверу; отключите на медленном канале.
 vcs.svn.enable:
   en: Turns Subversion support on. Enabled by default; turning it off hides the SVN chip and removes every svn_* tool from the model.
-  ru: Включает поддержку Subversion. Включено по умолчанию; выключение скрывает чип SVN и убирает у модели все инструменты svn_*.
+  ru: Включает поддержку Subversion. Включено по умолчанию; при отключении чип SVN скрывается, а все инструменты svn_* перестают передаваться модели.
 vcs.svn.timeout_seconds:
   en: Per-command timeout for svn invocations such as update, commit, and merge.
-  ru: Тайм-аут каждой команды для вызовов svn вроде update, commit и merge.
+  ru: 'Таймаут на каждую команду svn: update, commit, merge и остальные.'

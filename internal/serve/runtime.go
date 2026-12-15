@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"log/slog"
 
@@ -49,6 +51,24 @@ type Runtime struct {
 	// of it (liveconfig.go). Once a manager exists it owns the live pointer,
 	// because every reload path replaces it there.
 	live liveConfig
+
+	// sup is the supervisor whose reading of the live configuration Status
+	// reports (SetSupervisor).
+	sup atomic.Pointer[Supervisor]
+
+	// metrics reads the exporter's block for the status document, nil while
+	// no exporter is registered (SetMetricsSource).
+	metricsMu sync.Mutex
+	metrics   func() *MetricsBlock
+
+	// process is how this process was started, read once by Init: foxxycode serve
+	// clears the role variable for the processes it starts, so nothing could
+	// read it later. Its ConfigFile is the path as the process loaded it.
+	process ProcessDoc
+
+	// diskFree reads the free and total bytes of a folder's disk, nil for
+	// platform.DiskFree. A test lowers the figures through it.
+	diskFree func(path string) (available, size uint64, err error)
 }
 
 // Cfg returns the live configuration.
@@ -222,6 +242,10 @@ func (r *Runtime) Init(opts Options) error {
 	}
 	r.Paths = paths
 	r.Log = log
+	// Before the early return below: a runtime without sessions reports it too.
+	r.process.StartedAt = time.Now()
+	r.process.StartedBy = startedByRole(Role())
+	r.process.ConfigFile = paths.ConfigPath
 	r.live.replace(opts.Cfg)
 	if !opts.NeedsSessions {
 		return nil
@@ -265,6 +289,9 @@ func (r *Runtime) Init(opts Options) error {
 	mgr.SetNewSessionsBackgroundMCP(true)
 	// A met goal is confirmed against the workspace by the goal verifier.
 	mgr.SetGoalVerifier(agent.NewGoalVerifier(mgr, log))
+	// A met goal with a follow-up file hands the next task to a new session,
+	// whose first turn this process runs (goal_chain.go).
+	mgr.SetGoalChainStarter(r.runGoalChainTurn)
 	if pid := strings.TrimSpace(opts.PreferredSessionID); pid != "" {
 		if err := session.ValidateFolderSessionID(pid); err != nil {
 			return fmt.Errorf("--session-id: %w", err)

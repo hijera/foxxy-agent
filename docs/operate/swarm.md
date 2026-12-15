@@ -7,7 +7,7 @@ live view of what the nodes told it.
 
 Built with `-tags swarm`, which is part of the shipped set (`FULL_TAGS` in the **Makefile**), so
 the release binaries, the Docker image, the Linux packages and the Homebrew formula all carry the
-relay. Build it yourself with `make build TAGS="http ui scheduler memory cli gateway swarm"`.
+relay. Build it yourself with `make build TAGS="http ui scheduler memory cli gateway swarm metrics"`.
 
 The relay is not a command of its own: `foxxycode serve` runs it when `swarm.enable` is true, next to
 whatever else the configuration enables. A binary built without the tag refuses `swarm.enable` at
@@ -58,6 +58,9 @@ foxxycode serve --swarm-auth-token "$CLIENT_TOKEN" --swarm-pairing-token "$PAIRI
 
 A relay that should do nothing else adds `--http=false`. One that is also an ordinary agent leaves
 the API on, and then serves both: its own sessions on `httpserver.port`, the fleet on `swarm.port`.
+Such a process registers into each relay of `swarm.join` once, as a relay: the relay speaks for the
+process, so its parents reach the nodes behind it, and its own sessions stay on `httpserver.port`.
+Give its join entries the relay's address, the one on `swarm.port`, as `advertise_url`.
 
 A node joins by listing the relay in its own configuration:
 
@@ -391,6 +394,17 @@ token such a request gets nothing from the relay itself but the gate's plain `40
 relay would refuse (an unknown or unreachable node, a path it does not carry); only the node answers it
 otherwise. A relay that asks no client token hands such a request on the same way, without its own
 credential, so a relay with a gate above it in a chain cannot be walked around through it.
+
+The frames of the [canvas](../features/canvas.md) are the second such request: a `GET` or `HEAD` of a
+node's `/foxxycode/canvas/<capability>/<path>` with no `Authorization` header, through one mount or a
+chain of them. A frame is an iframe whose page runs in an opaque origin and loads its own scripts and
+files from its address, so the capability is in the path: the node signed it for one frame of one
+session, and only the node checks it. The relay carries the request without its own credential,
+answers its CORS itself with `Access-Control-Allow-Origin: *` (a preflight included) and passes the
+node's `Content-Security-Policy` through, which is what keeps the page in its sandbox. Every other
+request whose `Origin` is `null` - what a sandboxed page sends - is refused by the relay with `403`,
+whatever credential it carries, so a page on the canvas cannot reach a node's API through the relay
+either.
 
 Credentials are preserved across a config save by **destination**, not by label: renaming an
 entry keeps its token, pointing it at a new address does not.

@@ -25,6 +25,8 @@ ReAct loop (internal/agent/react.go)
     │
     ├── (agent, plan, or debug mode, never ask or docs) append MCP tool definitions
     │
+    ├── narrow to the session's toolset (its /toolset pick, else models[].toolset)  ← internal/agent/toolsets.go
+    │
     ├── passes tool definitions to LLM via provider.Stream()
     │
     └── on tool_call in LLM response:
@@ -401,3 +403,5 @@ r.Register(gitLogTool())
 инструментов и принцип минимальных привилегий из [модели разрешений MCP](../features/mcp.md#модель-разрешений).
 
 <!-- docsgen:source sha256=8a02f394ab917000 -->
+
+<!-- docsgen:source sha256=236e27eb8ec2d43e -->

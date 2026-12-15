@@ -25,6 +25,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/skills"
+	"github.com/hijera/foxxycode-agent/internal/tools"
 	"github.com/hijera/foxxycode-agent/internal/update"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -84,7 +85,15 @@ func (r *serverRef) RequestQuestion(ctx context.Context, params acp.QuestionRequ
 	return s.RequestQuestion(ctx, params)
 }
 
+// wireToolCatalog tells the config check which tools this build can offer, so
+// a toolsets[].tools or toolsets[].disallowed_tools entry that names nothing is
+// reported by -t, --dry-run and the start-up log. config sits below
+// internal/tools and cannot import it, so the binary hands the catalog down
+// before any command reads a configuration.
+func wireToolCatalog() { config.RegisterToolCatalog(tools.KnownToolNames) }
+
 func main() {
+	wireToolCatalog()
 	// Before any request: net/http reads the proxy environment once, and on
 	// Windows the system proxy (manual, PAC or WPAD) reaches Go only this way.
 	netx.InstallSystemProxy()
@@ -391,6 +400,7 @@ func runACP(args []string) error {
 	llm.LogCodexAuthNotices(log, cfg)
 	llm.LogDevinAuthNotices(log, cfg)
 	cfg.LogUnsentModelSettings(log)
+	cfg.LogUnknownToolsetTools(log)
 	llm.LogNeuralDeepAuthNotices(log, cfg)
 
 	store, err := openSessionStore(*sessionsRoot, cfg)

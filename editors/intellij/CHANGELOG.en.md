@@ -7,7 +7,11 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-15
+
+**Settings search.** Press `/` to focus the search field. The shortcut hint stays visible even in a narrow editor panel when you use a keyboard.
+
+## 0.3.68 — 2026-12-12
 
 **Command safety, files and notifications.** An optional decisions check screens shell commands before asking for permission. The Files window now highlights source code and previews images, SVG, PDFs and sandboxed HTML. The web UI can be installed as an app and can send system notifications when background work finishes.
 

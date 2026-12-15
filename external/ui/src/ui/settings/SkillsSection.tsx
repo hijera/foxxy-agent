@@ -1,13 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SchemaForm, IconTrash, type JsonSchema, type FieldOverride } from "./SchemaForm";
+import {
+  SchemaForm,
+  IconTrash,
+  type JsonSchema,
+  type FieldOverride,
+  type SchemaFormGroup,
+} from "./SchemaForm";
 import { LegendWithHint } from "./FieldHint";
 import { MarketplacesEditor } from "./MarketplacesEditor";
 import { sessionHeaders, withMarketplaceWorkspace } from "./marketplaces";
 import { SwitchField } from "./SwitchField";
+import { filterInstallableMatches } from "./installableMatches";
+import { SETTINGS_TEXTS, landmarkAnchor } from "./settingsSections";
+import { schemaFieldDesc } from "./schemaI18n";
 import { useT } from "../i18n/I18nProvider";
 import { tSchemaText } from "../i18n/schemaStrings";
-import { filterInstallableMatches } from "./installableMatches";
+import { t as translate } from "../i18n/i18n";
 import { useEscapeCloses } from "../components/useEscapeCloses";
+
+/** The field the tab draws by hand, so the generated form leaves it out. */
+export const SKILLS_HAND_DRAWN_FIELD = "auto_discovery";
+
+/** The generated form's fieldsets: the marketplaces trust policy stands apart. */
+export function skillsFormGroups(): SchemaFormGroup[] {
+  return [
+    {
+      id: "skills-marketplace-trust",
+      legend: translate("skills.trust.legend"),
+      description: translate("skills.trust.description"),
+      paths: ["project_trust"],
+    },
+  ];
+}
 
 // Cap the install dropdown so a broad query never floods the menu; anything
 // beyond this is summarized as a "+N more" hint that invites a narrower search.
@@ -110,8 +134,17 @@ async function apiSend(
 // Download-to-tray glyph for the "download update" action.
 function IconDownload() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
-      stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
       <path d="M12 3v12" />
       <polyline points="7 10 12 15 17 10" />
       <path d="M5 21h14" />
@@ -180,15 +213,18 @@ export function SkillsSection(props: {
   // folder is picked) must not paint over the list of the current one.
   const installedGenRef = useRef(0);
   const sessionId = props.activeSessionId;
-  const loadInstalled = useCallback(async (firstLoad = false) => {
-    const gen = ++installedGenRef.current;
-    if (firstLoad) setLoading(true);
-    const rows = await fetchInstalled(sessionId, workspacePath);
-    if (gen !== installedGenRef.current) return;
-    setInstalled(rows);
-    // The latest load ends the placeholder, whichever call started it.
-    setLoading(false);
-  }, [sessionId, workspacePath]);
+  const loadInstalled = useCallback(
+    async (firstLoad = false) => {
+      const gen = ++installedGenRef.current;
+      if (firstLoad) setLoading(true);
+      const rows = await fetchInstalled(sessionId, workspacePath);
+      if (gen !== installedGenRef.current) return;
+      setInstalled(rows);
+      // The latest load ends the placeholder, whichever call started it.
+      setLoading(false);
+    },
+    [sessionId, workspacePath],
+  );
 
   const updatesGenRef = useRef(0);
   const refreshUpdates = useCallback(async () => {
@@ -218,11 +254,18 @@ export function SkillsSection(props: {
     setError(null);
     void (async () => {
       const action = skill.enabled ? "disable" : "enable";
-      const res = await apiSend(`/foxxycode/skills/${encodeURIComponent(skill.name)}/${action}`, "POST");
+      const res = await apiSend(
+        `/foxxycode/skills/${encodeURIComponent(skill.name)}/${action}`,
+        "POST",
+      );
       if (!res.ok) {
         setError(
           res.error ||
-            t(skill.enabled ? "settings.skills.disableFailed" : "settings.skills.enableFailed"),
+            t(
+              skill.enabled
+                ? "settings.skills.disableFailed"
+                : "settings.skills.enableFailed",
+            ),
         );
       } else {
         await loadInstalled();
@@ -314,13 +357,15 @@ export function SkillsSection(props: {
         sessionId,
       );
       if (!res.ok)
-        setError(
-          res.error || t("skills.error.install", { name: p.name }),
-        );
+        setError(res.error || t("skills.error.install", { name: p.name }));
       else {
         setStatus(t("settings.skills.installedStatus", { name: p.name }));
         // Optimistically drop it from the dropdown right away, then refresh.
-        setAvailable((av) => (av ? av.map((a) => (a.name === p.name ? { ...a, installed: true } : a)) : av));
+        setAvailable((av) =>
+          av
+            ? av.map((a) => (a.name === p.name ? { ...a, installed: true } : a))
+            : av,
+        );
         await loadInstalled();
         await refreshUpdates();
         await loadAvailable(true);
@@ -343,8 +388,8 @@ export function SkillsSection(props: {
   const fieldOverride: FieldOverride = ({ path }) => {
     // Auto-discovery is rendered as its own fieldset at the top of the section
     // (see below); suppress the default inline boolean here.
-    if (path === "auto_discovery") {
-      return <></>;
+    if (path === SKILLS_HAND_DRAWN_FIELD) {
+      return false;
     }
     return null;
   };
@@ -354,14 +399,20 @@ export function SkillsSection(props: {
   // uses) so this row is localized like every other schema-driven field.
   const autoDiscoveryDesc =
     tSchemaText(
-      (schema.properties?.["auto_discovery"] as { description?: string } | undefined)
-        ?.description,
+      (
+        schema.properties?.["auto_discovery"] as
+          | { description?: string }
+          | undefined
+      )?.description,
     ) || t("settings.skills.autoDiscoveryDesc");
 
   return (
     <div className="settings-skills-section">
-      <fieldset className="settings-fieldset">
-        <legend>{t("settings.skills.autoDiscoveryLegend")}</legend>
+      <fieldset
+        className="settings-fieldset"
+        data-settings-anchor={landmarkAnchor("skills", "auto_discovery")}
+      >
+        <legend>{t(SETTINGS_TEXTS.skillsAutoDiscovery.label)}</legend>
         <SwitchField
           checked={autoDiscoveryOn}
           onChange={(next) => onChange({ ...value, auto_discovery: next })}
@@ -386,14 +437,8 @@ export function SkillsSection(props: {
         value={value}
         onChange={onChange}
         fieldOverride={fieldOverride}
-        groups={[
-          {
-            id: "skills-marketplace-trust",
-            legend: t("skills.trust.legend"),
-            description: t("skills.trust.description"),
-            paths: ["project_trust"],
-          },
-        ]}
+        i18nDomain="skills"
+        groups={skillsFormGroups()}
       />
 
       <MarketplacesEditor
@@ -406,12 +451,13 @@ export function SkillsSection(props: {
       <fieldset
         className="settings-fieldset skills-installed-box"
         data-testid="skills-installed"
+        data-settings-anchor={landmarkAnchor("skills", "installed")}
       >
         {/* How else a skill gets here is about the whole list, so it is the
             (i) of the legend rather than a line inside the box. */}
         <LegendWithHint
-          label={t("settings.skills.installedLabel")}
-          description={t("skills.install.cliHint")}
+          label={t(SETTINGS_TEXTS.skillsInstalled.label)}
+          description={t(SETTINGS_TEXTS.skillsInstalled.desc)}
         />
 
         <div className="skills-install">
@@ -432,7 +478,10 @@ export function SkillsSection(props: {
           {/* A dropped list hides the menu until the search is used again,
               rather than showing "no matches" for a list nobody fetched. */}
           {installQ && (availableLoading || available !== null) ? (
-            <ul className="skills-install-results" data-testid="skills-install-results">
+            <ul
+              className="skills-install-results"
+              data-testid="skills-install-results"
+            >
               {available === null ? (
                 <li className="skills-install-empty settings-muted">
                   {t("settings.skills.loadingMarketplaces")}
@@ -446,15 +495,22 @@ export function SkillsSection(props: {
               ) : (
                 <>
                   {installMatches.map((p) => (
-                    <li key={`${p.source}/${p.name}`} className="skills-install-result">
+                    <li
+                      key={`${p.source}/${p.name}`}
+                      className="skills-install-result"
+                    >
                       <div className="skills-install-result-text">
                         <div className="skills-list-item-name">
                           {p.name}
                           {p.version ? (
-                            <span className="skills-list-item-version">v{p.version}</span>
+                            <span className="skills-list-item-version">
+                              v{p.version}
+                            </span>
                           ) : null}
                         </div>
-                        <div className="skills-list-item-desc">{p.description || p.source}</div>
+                        <div className="skills-list-item-desc">
+                          {p.description || p.source}
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -462,7 +518,9 @@ export function SkillsSection(props: {
                         disabled={!!installBusy[p.name]}
                         onClick={() => onInstallPlugin(p)}
                         title={t("settings.skills.install", { name: p.name })}
-                        aria-label={t("settings.skills.install", { name: p.name })}
+                        aria-label={t("settings.skills.install", {
+                          name: p.name,
+                        })}
                         data-testid={`skills-install-${p.name}`}
                       >
                         <IconDownload />
@@ -547,46 +605,48 @@ export function SkillsSection(props: {
                       </div>
                     ) : null}
                   </div>
-                {hasUpdate ? (
+                  {hasUpdate ? (
+                    <button
+                      type="button"
+                      className="settings-btn settings-btn-icon settings-btn-primary skills-update-btn"
+                      disabled={!!busy[sk.name]}
+                      onClick={() => onUpdateSkill(sk)}
+                      title={t("settings.skills.updateTitle", {
+                        name: sk.name,
+                        from: upd?.version || sk.version || "?",
+                        to: upd?.latest ?? "",
+                      })}
+                      aria-label={t("settings.skills.updateAria", {
+                        name: sk.name,
+                        to: upd?.latest ?? "",
+                      })}
+                      data-testid={`skills-update-${sk.name}`}
+                    >
+                      <IconDownload />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="settings-btn settings-btn-icon settings-btn-primary skills-update-btn"
-                    disabled={!!busy[sk.name]}
-                    onClick={() => onUpdateSkill(sk)}
-                    title={t("settings.skills.updateTitle", {
+                    className="settings-btn settings-btn-icon settings-btn-danger"
+                    disabled={!!busy[sk.name] || !!sk.readonly}
+                    onClick={() => onRemove(sk)}
+                    title={
+                      sk.readonly
+                        ? t("settings.skills.bundledCannotDelete")
+                        : t("settings.skills.delete")
+                    }
+                    aria-label={t("settings.skills.deleteName", {
                       name: sk.name,
-                      from: upd?.version || sk.version || "?",
-                      to: upd?.latest ?? "",
                     })}
-                    aria-label={t("settings.skills.updateAria", {
-                      name: sk.name,
-                      to: upd?.latest ?? "",
-                    })}
-                    data-testid={`skills-update-${sk.name}`}
+                    data-testid={`skills-delete-${sk.name}`}
                   >
-                    <IconDownload />
+                    <IconTrash />
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="settings-btn settings-btn-icon settings-btn-danger"
-                  disabled={!!busy[sk.name] || !!sk.readonly}
-                  onClick={() => onRemove(sk)}
-                  title={
-                    sk.readonly
-                      ? t("settings.skills.bundledCannotDelete")
-                      : t("settings.skills.delete")
-                  }
-                  aria-label={t("settings.skills.deleteName", { name: sk.name })}
-                  data-testid={`skills-delete-${sk.name}`}
-                >
-                  <IconTrash />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </fieldset>
     </div>
   );

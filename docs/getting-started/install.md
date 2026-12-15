@@ -80,7 +80,7 @@ lists it under *Suggested packages*; add it with **`sudo apt-get install tmux`**
 
 | Path | What |
 |------|------|
-| **`/usr/bin/foxxycode`** | The full binary (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**) |
+| **`/usr/bin/foxxycode`** | The full binary (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**, **`metrics`**) |
 | **`/usr/share/man/man1/foxxycode.1.gz`** | **`man foxxycode`** |
 | **`/usr/share/bash-completion/completions/foxxycode`** | bash completion |
 | **`/usr/share/zsh/site-functions/_foxxycode`** | zsh completion |
@@ -146,34 +146,50 @@ See [build.md](../contributing/build.md#distribution-packages).
 ## macOS (Homebrew)
 
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install foxxycode-project/foxxycode-agent/foxxycode
 ```
 
-Every release publishes **`foxxycode.rb`** beside the archives, rendered with the checksums of the macOS
-archives of that same tag. The cask installs the same **`foxxycode`** binary the macOS archive carries,
-plus **`man foxxycode`** and the bash and zsh completions. It does not install **`tmux`**: its caveats,
-printed after the install and by **`brew info --cask foxxycode`**, recommend **`brew install tmux`**
-for a console session that outlives the terminal. Removal goes through Homebrew:
+The cask lives in FoxxyCode's own tap, [foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent),
+and every release updates it. The command adds the tap, trusts this one cask and installs the
+**`foxxycode`** binary from the macOS archive of the latest release, plus **`man foxxycode`** and the bash and zsh
+completions. It needs macOS 12 or later. It does not install **`tmux`**: its caveats, printed after
+the install and by **`brew info --cask foxxycode`**, recommend **`brew install tmux`** for a console
+session that outlives the terminal.
+
+Upgrades follow the releases:
+
+```bash
+brew upgrade --cask foxxycode
+```
+
+Homebrew 7 loads nothing from a third-party tap until it is trusted. Installing by the full name makes
+Homebrew trust that cask, which is why the later commands accept the short name **`foxxycode`**. To trust the
+whole tap, run **`brew trust foxxycode-project/foxxycode-agent`** once; **`brew install --cask foxxycode`** then works
+by name too. Removal goes through Homebrew:
 
 ```bash
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Upgrading means running the install command again: Homebrew tracks new versions of a cask it got from
-a tap, not of one installed from a URL.
+Homebrew sets the quarantine attribute on every cask download, and the FoxxyCode binary is not
+notarised, so the cask removes that attribute from **`foxxycode`** after the install and macOS lets
+the first run through. If macOS stops the first run all the same, remove it yourself:
+**`xattr -d com.apple.quarantine "$(which foxxycode)"`**.
 
-**`brew install --cask foxxycode`** by name needs FoxxyCode in one of Homebrew's own repositories, and that is
-still open. Homebrew routes open-source command-line software to **homebrew/core** as a formula built
-from source, so the cask above is our own distribution channel rather than a submission - the whole
-path, including what currently blocks it, is in [homebrew.md](homebrew.md).
+The command this page used to give, **`brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb`**,
+no longer works: current Homebrew refuses a cask given by its URL or by a file path and answers
+**`No Cask with this name exists`**. [Troubleshooting](troubleshooting.md#brew-says-no-cask-with-this-name-exists)
+moves a FoxxyCode installed that way to the tap.
+
+On a Mac that has never added the tap, **`brew install foxxycode`** needs FoxxyCode in one of Homebrew's
+own repositories, and that is still open. Homebrew routes open-source command-line software to
+**homebrew/core** as a formula built from source, so the tap is our own distribution channel rather
+than a submission - the whole path, including what currently blocks it, is in [homebrew.md](homebrew.md).
 
 **`foxxycode update`** recognises a Homebrew install and points back at **`brew upgrade`** rather than
 replacing a file Homebrew tracks: **`brew upgrade --cask foxxycode`** for this cask, and
 **`brew upgrade foxxycode`** for a formula. Homebrew refuses to run under **`sudo`**, so there is no
 privileged shortcut there.
-
-If macOS blocks the first run because the binary is not notarised, clear the quarantine flag:
-**`xattr -d com.apple.quarantine "$(which foxxycode)"`**.
 
 ## Android (Termux)
 

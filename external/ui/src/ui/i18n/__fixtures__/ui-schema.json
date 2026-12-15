@@ -88,7 +88,7 @@
         },
         "llm_retry_max": {
           "default": 10,
-          "description": "Extra attempts shared by transport retries, empty-answer recovery and first-token re-issues until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits.",
+          "description": "Extra attempts shared by transport retries, empty-answer recovery, first-token re-issues and output-limit recovery (a step cut off at max_tokens) until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits.",
           "title": "LLM retry max",
           "type": "integer"
         },
@@ -403,16 +403,16 @@
     },
     "compaction": {
       "additionalProperties": false,
-      "description": "Summarize older turns when the conversation approaches the model context window.",
+      "description": "Summarize older conversation history so long sessions keep fitting the model context window.",
       "properties": {
         "auto_enable": {
-          "description": "Enable the threshold trigger while keeping manual compaction available when off. Defaults to true.",
-          "title": "Automatic compaction",
+          "description": "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
+          "title": "Enabled",
           "type": "boolean"
         },
         "enable": {
           "default": true,
-          "description": "Master switch for manual and automatic compaction. Defaults to true.",
+          "description": "Master switch for compaction (manual command and automatic trigger). Defaults to true.",
           "title": "Enabled",
           "type": "boolean"
         },
@@ -427,26 +427,26 @@
         },
         "keep_recent_turns": {
           "default": 2,
-          "description": "Most recent user turns preserved verbatim (default 2). With no more turns than that, automatic compaction keeps only the prompt being answered and the manual command keeps none.",
+          "description": "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
           "title": "Keep recent turns",
           "type": "integer"
         },
         "model": {
-          "description": "Model override for the summary pass; empty uses agent model.",
-          "title": "Compaction model",
+          "description": "Optional models[].model for the summarization call; empty uses the session model.",
+          "title": "Summarizer model",
           "type": "string"
         },
         "result_eviction": {
           "additionalProperties": false,
-          "description": "Collapse superseded read/grep results to placeholders when building the LLM request; the persisted transcript remains untouched.",
+          "description": "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent; listings survive within the latest three steps.",
           "properties": {
             "enable": {
-              "description": "Master switch for result eviction. Defaults to true.",
+              "description": "Master switch for tool result eviction. Defaults to true.",
               "title": "Enabled",
               "type": "boolean"
             },
             "keep_recent": {
-              "description": "Most recent evictable results kept as a working window (default 2).",
+              "description": "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none).",
               "title": "Keep recent results",
               "type": "integer"
             },
@@ -456,12 +456,12 @@
               "type": "integer"
             },
             "start_percent": {
-              "description": "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds.",
+              "description": "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds. Read and grep results of a model without max_context_tokens are evicted from the first result.",
               "title": "Start at (%)",
               "type": "integer"
             }
           },
-          "title": "Read/grep result eviction",
+          "title": "Tool result eviction",
           "type": "object",
           "x-foxxycode-property-order": [
             "enable",
@@ -472,20 +472,19 @@
         },
         "threshold_percent": {
           "default": 80,
-          "description": "Trigger at this percent of the model context window: its max_context_tokens, else the window its provider reports, else 128000. Default 80.",
-          "title": "Threshold percent",
+          "description": "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+          "title": "Threshold (%)",
           "type": "integer"
         }
       },
-      "title": "Automatic context compaction",
+      "title": "Context compaction",
       "type": "object",
       "x-foxxycode-property-order": [
         "enable",
         "auto_enable",
-        "model",
-        "fallback_models",
         "threshold_percent",
         "keep_recent_turns",
+        "model",
         "result_eviction"
       ]
     },
@@ -949,7 +948,7 @@
     },
     "logger": {
       "additionalProperties": false,
-      "description": "Process log level, outputs, and rotation.",
+      "description": "Process log level, per-component overrides, outputs, and rotation.",
       "properties": {
         "file": {
           "description": "Destination file when outputs include file.",
@@ -978,6 +977,40 @@
           ],
           "title": "Level",
           "type": "string"
+        },
+        "levels": {
+          "default": [],
+          "description": "Raise or lower one subsystem on its own. A parent name covers what is nested under it (gateway reaches gateway.telegram), and the longest match wins.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "component": {
+                "description": "Dotted name, for example gateway.telegram.",
+                "title": "Component",
+                "type": "string"
+              },
+              "level": {
+                "description": "Severity for this component; empty inherits the parent level.",
+                "enum": [
+                  "",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  "warning"
+                ],
+                "title": "Level",
+                "type": "string"
+              }
+            },
+            "type": "object",
+            "x-foxxycode-property-order": [
+              "component",
+              "level"
+            ]
+          },
+          "title": "Component levels",
+          "type": "array"
         },
         "outputs": {
           "default": [
@@ -1022,6 +1055,7 @@
       "type": "object",
       "x-foxxycode-property-order": [
         "level",
+        "levels",
         "outputs",
         "file",
         "format",
@@ -1134,6 +1168,42 @@
         "additional_prompt_max_chars"
       ]
     },
+    "metrics": {
+      "additionalProperties": false,
+      "description": "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
+      "properties": {
+        "enable": {
+          "description": "Serve /metrics from this process.",
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "Address to bind. Empty falls back to 127.0.0.1, which only this machine can reach.",
+          "title": "Listen host",
+          "type": "string"
+        },
+        "port": {
+          "description": "Port to bind. 0 falls back to 12347.",
+          "title": "Listen port",
+          "type": "integer"
+        },
+        "token": {
+          "description": "Bearer credential a scrape must present. Write-only: leave it empty to keep the one set. With none set the exporter asks for no credential.",
+          "title": "Token",
+          "type": "string",
+          "writeOnly": true,
+          "x-foxxycode-configured": "token_configured"
+        }
+      },
+      "title": "Metrics",
+      "type": "object",
+      "x-foxxycode-property-order": [
+        "enable",
+        "host",
+        "port",
+        "token"
+      ]
+    },
     "models": {
       "default": [
         {
@@ -1205,6 +1275,11 @@
             "description": "Sampling temperature for this logical model (0 = deterministic, higher = more random).",
             "title": "Temperature",
             "type": "number"
+          },
+          "toolset": {
+            "description": "The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls.",
+            "title": "Toolset",
+            "type": "string"
           }
         },
         "required": [
@@ -1221,7 +1296,8 @@
           "stream",
           "reasoning_levels",
           "reasoning_default",
-          "allow_reasoning_off"
+          "allow_reasoning_off",
+          "toolset"
         ]
       },
       "title": "Logical models",
@@ -1565,6 +1641,12 @@
           "title": "Loop repeat",
           "type": "integer"
         },
+        "max_chain_sessions": {
+          "default": 10,
+          "description": "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.",
+          "title": "Max chain sessions",
+          "type": "integer"
+        },
         "max_continuations": {
           "default": 10,
           "description": "Automatic follow-up turns one goal may use before it stops as limited.",
@@ -1609,6 +1691,7 @@
         "verify",
         "max_continuations",
         "token_budget",
+        "max_chain_sessions",
         "stall_seconds",
         "max_nudges",
         "loop_repeat"
@@ -1686,6 +1769,38 @@
             "default_timeout_seconds",
             "max_timeout_seconds",
             "output_buffer_bytes"
+          ]
+        },
+        "canvas": {
+          "additionalProperties": false,
+          "description": "The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.",
+          "properties": {
+            "allow_cdn": {
+              "description": "Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).",
+              "title": "Allow common CDNs",
+              "type": "boolean"
+            },
+            "allowed_sources": {
+              "default": [],
+              "description": "Further hosts a frame may load from and connect to: https://host or https://*.host. A page on the canvas can send what it reads to any of them.",
+              "items": {
+                "type": "string"
+              },
+              "title": "Allowed sources",
+              "type": "array"
+            },
+            "enable": {
+              "description": "Offer the canvas_show and canvas_inspect tools and show the canvas (default true).",
+              "title": "Enabled",
+              "type": "boolean"
+            }
+          },
+          "title": "Canvas",
+          "type": "object",
+          "x-foxxycode-property-order": [
+            "enable",
+            "allow_cdn",
+            "allowed_sources"
           ]
         },
         "command_allowlist": {
@@ -1908,9 +2023,51 @@
         "output_limits",
         "background",
         "preview_server",
+        "canvas",
         "websearch",
         "http_request"
       ]
+    },
+    "toolsets": {
+      "default": [],
+      "description": "Named presets of the tools a session is offered. A model names one as its own; a session picks one with /toolset.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "disallowed_tools": {
+            "description": "Tools removed from this toolset, applied after the allowed tools, with the same names and patterns. A call to a removed tool is refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Disallowed tools",
+            "type": "array"
+          },
+          "name": {
+            "description": "What models and the /toolset command call it: letters, digits, '.', '_' and '-'. default is reserved: it means every tool the mode offers.",
+            "title": "Name",
+            "type": "string"
+          },
+          "tools": {
+            "description": "Tools offered with this toolset: tool names, * or a prefix* (context7__* is every tool of that MCP server). Empty offers every tool the mode would. It only narrows, and a call to an unlisted tool is refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "x-foxxycode-property-order": [
+          "name",
+          "tools",
+          "disallowed_tools"
+        ]
+      },
+      "title": "Toolsets",
+      "type": "array"
     },
     "ui": {
       "additionalProperties": false,
@@ -2017,6 +2174,7 @@
   "x-foxxycode-property-order": [
     "providers",
     "models",
+    "toolsets",
     "agent",
     "supervisor",
     "compaction",
@@ -2033,6 +2191,7 @@
     "scheduler",
     "gateways",
     "logger",
+    "metrics",
     "sessions",
     "prompts",
     "instructions",

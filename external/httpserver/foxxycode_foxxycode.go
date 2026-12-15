@@ -235,7 +235,6 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.mux.HandleFunc("GET /foxxycode/workspace/folders", s.foxxycodeWorkspaceFoldersGet)
 	s.mux.HandleFunc("POST /foxxycode/workspace/folders", s.foxxycodeWorkspaceFoldersPost)
 	s.mux.HandleFunc("GET /foxxycode/workspace/file", s.foxxycodeWorkspaceFileGet)
-	s.mux.HandleFunc("POST /foxxycode/workspace/relativize", s.foxxycodeWorkspaceRelativizePost)
 	s.mux.HandleFunc("GET /foxxycode/mentions", s.foxxycodeMentionsGet)
 	s.mux.HandleFunc("POST /foxxycode/mentions/check", s.foxxycodeMentionsCheckPost)
 	s.mux.HandleFunc("GET /foxxycode/slash-commands", s.foxxycodeSlashCommandsGet)
@@ -245,14 +244,8 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.mux.HandleFunc("POST /foxxycode/sessions/pins/reorder", s.foxxycodeSessionPinsReorder)
 	s.mux.HandleFunc("POST /foxxycode/describe", s.foxxycodeDescribePost)
 	s.mux.HandleFunc("POST /foxxycode/enhance-prompt", s.foxxycodeEnhancePromptPost)
-	s.mux.HandleFunc("POST /foxxycode/completion", s.foxxycodeCompletionPost)
-	s.mux.HandleFunc("GET /foxxycode/completion/config", s.foxxycodeCompletionConfigGet)
-	s.mux.HandleFunc("GET /foxxycode/completion/stats", s.foxxycodeCompletionStatsGet)
-	s.mux.HandleFunc("POST /foxxycode/completion/feedback", s.foxxycodeCompletionFeedbackPost)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/activity", s.foxxycodeSessionActivityGet)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/messages", s.foxxycodeSessionMessagesGet)
-	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/export", s.foxxycodeSessionExportGet)
-	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/export/file", s.foxxycodeSessionExportFilePost)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/assets/{name}", s.foxxycodeSessionAssetGet)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/artifacts/{artifactID}", s.foxxycodeSessionArtifactGet)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/artifacts/{artifactID}/preview", s.foxxycodeSessionArtifactPreviewGet)
@@ -263,15 +256,12 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/tool-calls", s.foxxycodeToolCallsList)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/tool-calls/{toolCallId}", s.foxxycodeToolCallGet)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/stats", s.foxxycodeSessionStatsGet)
-	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/debug", s.foxxycodeSessionDebugGet)
-	s.mux.HandleFunc("POST /foxxycode/stream-tickets", s.foxxycodeStreamTicketPost)
 	s.mux.HandleFunc("PATCH /foxxycode/sessions/{id}", s.foxxycodeSessionPatch)
 	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/workspace", s.foxxycodeSessionWorkspacePost)
 	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/cancel", s.foxxycodeSessionCancelGeneration)
 	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/compact", s.foxxycodeSessionCompactPost)
 	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/question", s.foxxycodeSessionQuestionPost)
 	s.mux.HandleFunc("POST /foxxycode/sessions/{id}/permission", s.foxxycodeSessionPermissionPost)
-	s.registerIDERoutes()
 	s.mux.HandleFunc("DELETE /foxxycode/sessions/{id}", s.foxxycodeSessionDelete)
 	s.mux.HandleFunc("GET /foxxycode/sessions/{id}/plan", s.foxxycodePlanGet)
 	s.mux.HandleFunc("PUT /foxxycode/sessions/{id}/plan", s.foxxycodePlanPut)
@@ -288,6 +278,7 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.registerRewindRoute()
 	s.registerChangesRoutes()
 	s.registerWorkspaceViewerRoutes()
+	s.registerCanvasRoutes()
 	s.registerSkillsManagementRoutes()
 	s.registerMCPManagementRoutes()
 }
@@ -1518,6 +1509,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
+		if m.ReasoningTokens > 0 {
+			item["reasoning_tokens"] = m.ReasoningTokens
+		}
 		if len(m.Segments) > 0 {
 			segs := make([]map[string]interface{}, 0, len(m.Segments))
 			for _, s := range m.Segments {
@@ -1557,6 +1551,15 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		// OpenCode transcripts additionally set compacted on the folded head.
 		if m.CompactionSummary {
 			item["compaction_summary"] = true
+		}
+		if m.CompactionBlock {
+			item["compaction_block"] = true
+		}
+		if m.Role == llm.RoleAssistant && m.Truncated {
+			// The text stops partway and the assistant row after it goes on from
+			// its last character: a client draws the two as one text, as the
+			// live stream did.
+			item["truncated"] = true
 		}
 		if m.Compacted {
 			item["compacted"] = true
@@ -1948,6 +1951,8 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		MarkActivityRead  bool    `json:"markActivityRead"`
 		SelectedModelID   *string `json:"selectedModelId"`
 		SelectedReasoning *string `json:"selectedReasoning"`
+		// SelectedToolset is a toolsets[] preset by name, or "default".
+		SelectedToolset *string `json:"selectedToolset"`
 		// Mode and PermissionMode are the operating mode and the permission
 		// mode; Turns > 0 changes the settings of this request for that many
 		// turns instead of for the session (the --count of a command).
@@ -2011,6 +2016,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		change.Reasoning = &level
 	}
+	change.Toolset = body.SelectedToolset
 	change.Mode = body.Mode
 	change.PermissionMode = body.PermissionMode
 	if clearModel {
@@ -2047,6 +2053,9 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.SelectedReasoning != nil {
 			resp["selectedReasoning"] = strings.TrimSpace(st.GetSelectedReasoning())
+		}
+		if body.SelectedToolset != nil {
+			resp["selectedToolset"] = st.GetSelectedToolset()
 		}
 	}
 	if body.MarkActivityRead {

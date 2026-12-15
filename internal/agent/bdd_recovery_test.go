@@ -15,17 +15,17 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
-type recoveryProvider struct {
+type bddRecoveryProvider struct {
 	calls   int
 	repeat  bool
 	prompts []string
 }
 
-func (p *recoveryProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+func (p *bddRecoveryProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
 	return &llm.Response{Content: "title"}, nil
 }
 
-func (p *recoveryProvider) Stream(_ context.Context, msgs []llm.Message, _ []llm.ToolDefinition, send func(llm.StreamChunk)) (*llm.Response, error) {
+func (p *bddRecoveryProvider) Stream(_ context.Context, msgs []llm.Message, _ []llm.ToolDefinition, send func(llm.StreamChunk)) (*llm.Response, error) {
 	p.calls++
 	p.prompts = append(p.prompts, msgs[0].Content)
 	if p.repeat {
@@ -39,7 +39,7 @@ func (p *recoveryProvider) Stream(_ context.Context, msgs []llm.Message, _ []llm
 type recoveryFeature struct {
 	t     *testing.T
 	st    *session.State
-	p     *recoveryProvider
+	p     *bddRecoveryProvider
 	err   error
 	store *session.FileStore
 }
@@ -57,7 +57,7 @@ func (s *recoveryFeature) setup(crash bool) error {
 		}
 	})
 	s.st.SetTitlePinned("Recovery test")
-	s.p = &recoveryProvider{repeat: !crash}
+	s.p = &bddRecoveryProvider{repeat: !crash}
 	if crash {
 		return os.WriteFile(filepath.Join(s.st.SessionDir, "execution.json"), []byte(`{"status":"running","lastTool":"read"}`), 0o600)
 	}

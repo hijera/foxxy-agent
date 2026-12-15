@@ -1,7 +1,9 @@
 package config_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,15 +61,15 @@ func TestUISchemaRootPropertyOrder(t *testing.T) {
 	if agent < 0 || supervisor != agent+1 || compaction != supervisor+1 {
 		t.Fatalf("supervisor and compaction must follow agent: order=%v", ord)
 	}
-	// The tabs read in groups of meaning: the models, the loop that runs them,
-	// what the agent can do, what runs it unattended, and the operation of
-	// the process last.
+	// The tabs read in groups of meaning: the models and the toolsets they
+	// name, the loop that runs them, what the agent can do, what runs it
+	// unattended, and the operation of the process last.
 	want := []interface{}{
-		"providers", "models",
+		"providers", "models", "toolsets",
 		"agent", "supervisor", "compaction", "memory", "decisions", "autocomplete", "title",
 		"tools", "skills", "subagents", "hooks", "browser", "vcs",
 		"scheduler", "gateways",
-		"logger", "sessions", "prompts", "instructions", "ui", "debug",
+		"logger", "metrics", "sessions", "prompts", "instructions", "ui", "debug",
 	}
 	if !reflect.DeepEqual(ord, want) {
 		t.Fatalf("root order:\n got %v\nwant %v", ord, want)
@@ -281,6 +283,39 @@ func TestRulesUIAndFallbackModelsSurviveTheJSONDTO(t *testing.T) {
 	}
 }
 
+// The Settings form is drawn from UISchemaMap: compaction has no in_turn
+// section (the fold of the turn and the recovery are part of auto_enable), and
+// result_eviction offers only the read/grep knobs (the listing tools and their
+// step window are fixed in the agent, so the form has no control for them).
+func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
+	doc := config.UISchemaMap()
+	compaction := doc["properties"].(map[string]interface{})["compaction"].(map[string]interface{})
+	props := compaction["properties"].(map[string]interface{})
+
+	order := func(node map[string]interface{}) []string {
+		var got []string
+		raw, _ := node["x-foxxycode-property-order"].([]interface{})
+		for _, v := range raw {
+			got = append(got, v.(string))
+		}
+		return got
+	}
+
+	if _, ok := props["in_turn"]; ok {
+		t.Fatalf("compaction.in_turn = %#v, want no such section", props["in_turn"])
+	}
+	if got, want := order(compaction), []string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "model", "result_eviction"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("compaction field order %v, want %v", got, want)
+	}
+
+	re := props["result_eviction"].(map[string]interface{})
+	reFields := re["properties"].(map[string]interface{})
+	want := []string{"enable", "keep_recent", "min_result_bytes", "start_percent"}
+	if got := order(re); !reflect.DeepEqual(got, want) || len(reFields) != len(want) {
+		t.Fatalf("result_eviction fields %v (order %v), want %v", reFields, got, want)
+	}
+}
+
 // Every yaml-tagged field of Config must have a ConfigJSON counterpart, or a
 // settings save drops it. rules and ui went missing once already at the top
 // level, and compaction.fallback_models / memory.fallback_models one level
@@ -362,5 +397,148 @@ func TestUISchemaDescribesDefaultHeadersAsAStringMap(t *testing.T) {
 	order, _ := section["x-foxxycode-property-order"].([]interface{})
 	if len(order) != 2 || order[0] != "allowlist" || order[1] != "default_headers" {
 		t.Errorf("property order = %v", order)
+	}
+}
+
+var updateTestdata = flag.Bool("update", false, "rewrite the agent and relay UI schema fixtures")
+
+// The web UI's tests read checked copies of the schemas the settings form is
+// served (external/ui/src/ui/settings/settingsServer.fakes.ts), so a schema
+// edit that leaves them behind fails here. Regenerate them with
+//
+//	go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update
+func TestUISchemaTestdataIsCurrent(t *testing.T) {
+	for _, tc := range []struct {
+		path  string
+		build func() ([]byte, error)
+	}{
+		{uiSchemaFixturePath, config.UISchemaJSON},
+		{filepath.Join("testdata", "ui_schema_relay.json"), config.RelayUISchemaJSON},
+	} {
+		t.Run(filepath.Base(tc.path), func(t *testing.T) {
+			compact, err := tc.build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pretty bytes.Buffer
+			if err := json.Indent(&pretty, compact, "", "  "); err != nil {
+				t.Fatal(err)
+			}
+			pretty.WriteByte('\n')
+			if *updateTestdata {
+				if err := os.WriteFile(tc.path, pretty.Bytes(), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			raw, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Fatalf("%v\nregenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", err)
+			}
+			got := strings.ReplaceAll(string(raw), "\r\n", "\n")
+			if got != pretty.String() {
+				t.Fatalf("%s is stale; regenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", tc.path)
+			}
+		})
+	}
+}
+
+// The metrics token is the bearer credential of a scrape, so the settings
+// document reports only that one is set, and a save that sends none back keeps
+// the stored one.
+func TestMetricsSectionSurvivesTheJSONDTO(t *testing.T) {
+	live := &config.Config{Metrics: config.MetricsConfig{Enable: true, Host: "0.0.0.0", Port: 9100, Token: "scrape-secret"}}
+	raw, err := json.Marshal(config.ConfigToJSONDTO(live))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]map[string]interface{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	section := doc["metrics"]
+	if _, leaked := section["token"]; leaked || strings.Contains(string(raw), "scrape-secret") {
+		t.Fatalf("the document carries the token: %s", raw)
+	}
+	if section["token_configured"] != true || section["enable"] != true || section["host"] != "0.0.0.0" || section["port"] != float64(9100) {
+		t.Fatalf("metrics section = %v", section)
+	}
+
+	kept, err := config.ParseConfigJSONPreservingSecrets(raw, config.Paths{}, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.Metrics != live.Metrics {
+		t.Fatalf("a save without a token changed the section: %+v, want %+v", kept.Metrics, live.Metrics)
+	}
+	dropped, err := config.ParseAndValidateConfigJSON(raw, config.Paths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dropped.Metrics.Token != "" {
+		t.Fatalf("a save with nothing to keep it from invented the token %q", dropped.Metrics.Token)
+	}
+	replaced, err := config.ParseConfigJSONPreservingSecrets([]byte(`{"metrics":{"enable":true,"token":"new-secret"}}`), config.Paths{}, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.Metrics.Token != "new-secret" {
+		t.Fatalf("a new token was not taken: %q", replaced.Metrics.Token)
+	}
+}
+
+// The Metrics tab edits the four keys, with the token as a write-only field.
+func TestUISchemaMetricsSection(t *testing.T) {
+	doc := config.UISchemaMap()
+	section, ok := doc["properties"].(map[string]interface{})["metrics"].(map[string]interface{})
+	if !ok {
+		t.Fatal("the UI schema has no metrics section")
+	}
+	if order := section["x-foxxycode-property-order"]; !reflect.DeepEqual(order, []interface{}{"enable", "host", "port", "token"}) {
+		t.Fatalf("metrics property order = %v", order)
+	}
+	token := section["properties"].(map[string]interface{})["token"].(map[string]interface{})
+	if token["writeOnly"] != true || token["x-foxxycode-configured"] != "token_configured" {
+		t.Fatalf("metrics.token is not a write-only field: %v", token)
+	}
+}
+
+// A binary that cannot run the exporter offers no Metrics tab. The section stays
+// in the settings document, so a save from that form still writes it back.
+func TestUISchemaJSONHidingOmitsSection(t *testing.T) {
+	raw, err := config.UISchemaJSONHiding("metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	props := doc["properties"].(map[string]interface{})
+	if _, shown := props["metrics"]; shown {
+		t.Fatal("the hidden section is still among the properties")
+	}
+	if _, kept := props["logger"]; !kept {
+		t.Fatal("hiding metrics dropped another section")
+	}
+	for _, key := range doc["x-foxxycode-property-order"].([]interface{}) {
+		if key == "metrics" {
+			t.Fatalf("the hidden section is still in the tab order: %v", doc["x-foxxycode-property-order"])
+		}
+	}
+
+	whole, err := config.UISchemaJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(whole, []byte(`"metrics"`)) {
+		t.Fatal("the full schema lost the section")
+	}
+	none, err := config.UISchemaJSONHiding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(none, whole) {
+		t.Fatal("hiding nothing must give the full schema")
 	}
 }

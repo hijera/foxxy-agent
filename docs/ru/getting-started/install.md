@@ -1,6 +1,6 @@
 # Установка FoxxyCode
 
-FoxxyCode Agent основан на [coddy-agent](https://github.com/coddy-project/coddy-agent). Скрипты установки upstream `coddy.dev` устанавливают исходный проект, а не этот форк - используйте один из способов ниже.
+FoxxyCode Agent основан на [foxxycode-agent](https://github.com/hijera/foxxy-agent). Скрипты установки upstream `foxxycode.dev` устанавливают исходный проект, а не этот форк - используйте один из способов ниже.
 
 ## Архив релиза
 
@@ -68,7 +68,7 @@ SSH-соединение. **`apt`** показывает его в списке 
 
 | Путь | Что |
 |------|------|
-| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**) |
+| **`/usr/bin/foxxycode`** | Полный бинарник (**`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**, **`metrics`**) |
 | **`/usr/share/man/man1/foxxycode.1.gz`** | **`man foxxycode`** |
 | **`/usr/share/bash-completion/completions/foxxycode`** | автодополнение bash |
 | **`/usr/share/zsh/site-functions/_foxxycode`** | автодополнение zsh |
@@ -135,25 +135,45 @@ make rpm
 ## macOS (Homebrew)
 
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install foxxycode-project/foxxycode-agent/foxxycode
 ```
 
-Каждый релиз рядом с архивами публикует **`foxxycode.rb`**, собранный с контрольными суммами
-macOS-архивов того же тега. Cask ставит тот же бинарник **`foxxycode`**, что лежит в архиве для macOS,
-а также **`man foxxycode`** и автодополнения bash и zsh. **`tmux`** он не ставит. Его caveats, которые
-выводятся после установки и командой **`brew info --cask foxxycode`**, рекомендуют **`brew install tmux`**
-для консольной сессии, которая переживает терминал. Удаление идёт через Homebrew.
+Cask лежит в собственном тапе FoxxyCode, [foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent),
+и каждый релиз его обновляет. Команда добавляет тап, доверяет этому одному cask и ставит бинарник
+**`foxxycode`** из архива для macOS последнего релиза, а также **`man foxxycode`** и автодополнения bash и zsh.
+Нужна macOS 12 или новее. **`tmux`** cask не ставит. Его caveats, которые выводятся после установки
+и командой **`brew info --cask foxxycode`**, рекомендуют **`brew install tmux`** для консольной сессии,
+которая переживает терминал.
+
+Обновления приходят вместе с релизами.
+
+```bash
+brew upgrade --cask foxxycode
+```
+
+Homebrew 7 ничего не загружает из стороннего тапа, пока ему не доверяют. При установке по полному
+имени Homebrew начинает доверять этому cask, поэтому следующие команды принимают короткое имя
+**`foxxycode`**. Чтобы доверять всему тапу, один раз выполните **`brew trust foxxycode-project/foxxycode-agent`**, после
+этого по имени работает и **`brew install --cask foxxycode`**. Удаление идёт через Homebrew.
 
 ```bash
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Чтобы обновиться, снова выполните команду установки. Homebrew отслеживает новые версии cask,
-полученного из tap, но не установленного по URL.
+Homebrew ставит атрибут карантина на каждую загрузку cask, а бинарник FoxxyCode не нотаризован. Поэтому
+после установки cask снимает этот атрибут с **`foxxycode`**, и macOS пропускает первый запуск. Если macOS
+всё же остановит первый запуск, снимите атрибут сами командой
+**`xattr -d com.apple.quarantine "$(which foxxycode)"`**.
 
-Для **`brew install --cask foxxycode`** по имени FoxxyCode должен попасть в один из собственных
-репозиториев Homebrew, и этот вопрос ещё открыт. Открытые консольные программы Homebrew направляет в
-**homebrew/core** как формулу, которая собирается из исходников, поэтому cask выше служит нашим
+Команда, которую эта страница давала раньше,
+**`brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb`**,
+больше не работает. Текущий Homebrew не принимает cask по URL или по пути к файлу и отвечает
+**`No Cask with this name exists`**. Как перевести на тап FoxxyCode, установленный таким способом,
+описано в разделе [Устранение неполадок](troubleshooting.md#brew-сообщает-no-cask-with-this-name-exists).
+
+На Mac, где тап ещё не добавлен, **`brew install foxxycode`** работает, только если FoxxyCode попадёт в
+один из собственных репозиториев Homebrew, и этот вопрос ещё открыт. Открытые консольные программы Homebrew направляет в
+**homebrew/core** как формулу, которая собирается из исходников, поэтому тап служит нашим
 собственным каналом распространения и в Homebrew не подаётся. Весь путь, включая то, что
 сейчас его блокирует, описан в [homebrew.md](homebrew.md).
 
@@ -161,9 +181,6 @@ brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/
 чтобы заменять файл, который отслеживает Homebrew, - **`brew upgrade --cask foxxycode`** для этого cask
 и **`brew upgrade foxxycode`** для формулы. Homebrew отказывается работать под **`sudo`**, так что
 привилегированного обходного пути здесь нет.
-
-Если macOS блокирует первый запуск, потому что бинарник не нотаризован, снимите флаг карантина
-командой **`xattr -d com.apple.quarantine "$(which foxxycode)"`**.
 
 ## Android (Termux)
 
@@ -250,3 +267,5 @@ foxxycode update -y
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
 <!-- docsgen:source sha256=0762c519fc9f920a -->
+
+<!-- docsgen:source sha256=cd9c9af8571d504e -->

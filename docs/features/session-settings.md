@@ -1,6 +1,6 @@
 # Session settings
 
-A session runs on four settings: the model, its reasoning level, the [operating mode](modes.md) and the permission mode. Each of them can be changed from the conversation itself, with a slash command typed in any surface, for the rest of the session or only for the next few turns. The permission dialog can switch the session out of `ask`, and the agent changes the model or the reasoning level itself when the user asks it to, never on its own. Every change goes through one setter in the session manager (`Manager.ApplySessionSettings`, `internal/session/settings.go`), and every surface watching the session - the browser tab, a console, an editor - shows the new values.
+A session runs on four settings: the model, its reasoning level, the [operating mode](modes.md) and the permission mode, and on a fifth, the toolset, while the configuration has a toolset preset. Each of them can be changed from the conversation itself, with a slash command typed in any surface, for the rest of the session or only for the next few turns. The permission dialog can switch the session out of `ask`, and the agent changes the model or the reasoning level itself when the user asks it to, never on its own. Every change goes through one setter in the session manager (`Manager.ApplySessionSettings`, `internal/session/settings.go`), and every surface watching the session - the browser tab, a console, an editor - shows the new values.
 
 ## The commands
 
@@ -12,6 +12,7 @@ A session runs on four settings: the model, its reasoning level, the [operating 
 | `/nothink` (alias `/no_think`) | turns thinking off | none |
 | `/agent`, `/plan`, `/ask`, `/debug` | the operating mode | none; use `/mode docs` or the Mode selector for the documentation editing mode |
 | `/permissions <ask\|accept_edits\|bypass>` | the permission mode: when tools ask for approval | the mode; the console opens a picker without one |
+| `/toolset <name\|default>` | the toolset the session is offered its tools by | a `toolsets[]` preset; `default` for every tool of the mode; the console opens a picker without one |
 
 The fork keeps `/mode` in the console, including `/mode docs`. `/docs` continues to open the built-in documentation on the console and in the web UI.
 
@@ -27,7 +28,7 @@ Commands are read only at the start of what you type, and several may follow one
 
 ## Session or the next turns
 
-A change without a flag is the session's and lasts until the next change. A change with `--once` or `--count=N` is counted in turns you start: each prompt you send takes one turn from every override, and that turn keeps the values for its whole length, including the steps after a queued follow-up and after a permission prompt. A background wake and a subagent's turn take nothing. A change for the session clears that setting's turn override, the running turn's included, so the last command you typed is the one that holds.
+A change without a flag is the session's and lasts until the next change. A change with `--once` or `--count=N` is counted in turns you start: each prompt you send takes one turn from every override, and that turn keeps the values for its whole length, including the steps after a queued follow-up and after a permission prompt. A background wake and a subagent's turn take nothing. A change for the session clears that setting's turn override, the running turn's included, so the last command you typed is the one that holds. Running a saved plan (**Run plan**, `runPlanSlug`) is such a change of the mode: it switches the session to agent mode and ends a mode override, `/plan` or `/ask`, so a plan is carried out in agent mode even while `/plan --count=N` has turns left. A session in ask mode refuses to run a plan, and a plan that an `/ask` turn only mentions stays reading material ([Operating modes](modes.md#plan-mode-and-the-plan-document)).
 
 The model, the reasoning level (thinking switched off included) and the mode of a session are kept in its `session.json`. Its permission mode is kept there too (`sessionPermissionMode`), so a session switched to `bypass` for an unattended run is still in `bypass` after a restart of the console or of `foxxycode serve`. The permission mode is not in `config.yaml`: a new session starts in the mode chosen last on any surface - a session switched with `/permissions`, a selector, the permission dialog or `PATCH /foxxycode/sessions/{id}` - and in `ask` until anything was chosen. FoxxyCode keeps that choice in `${FOXXYCODE_HOME}/permission-mode.json` ([Security and trust](../operate/security.md#permission-modes-and-prompts)). A session keeps its own mode until it is switched itself, so a choice made later in another session does not move it, and a change with `--once` or `--count=N` is not a choice: it leaves the mode new sessions start in alone, and so does the console's `--permission-mode` launch flag, which sets only the session its run opens. `/permissions <mode> --session` applies the same session-only scope explicitly and is how a remote console carries that launch flag into the server's first prompt. Its turn overrides live in the process's memory: a restart forgets them. Until then they stay with the session, also while no surface holds it: the console lets go of a session on `/new` and `/resume`, and coming back to it brings its permission mode and its overrides back.
 
@@ -46,11 +47,19 @@ A model switched to has its context window read at once, the window its provider
 `/nothink` and `/reasoning off` are offered only when the model entry explicitly sets `allow_reasoning_off: true`. The default is `false`: FoxxyCode cannot infer that a provider/model deployment honours the request, so the operator enables the choice only after verifying that deployment.
 
 - Qwen3 models on an OpenAI-compatible server receive `chat_template_kwargs.enable_thinking: false`;
-- Anthropic models receive no thinking block;
+- Anthropic models with a thinking budget receive no thinking block, and Claude Opus 4.7, 4.8 and 5, Sonnet 5 and Haiku 5.5 receive `thinking: {"type": "disabled"}`;
 - the Codex backend receives `none`;
 - another provider/model deployment uses its existing `off` mapping.
 
+Claude Opus 5.5, Sonnet 5.5 and the Fable models always think: on a `type: anthropic` provider they never offer `off`, even with the opt-in, and a lower level is what makes them think less.
+
 Without the opt-in, the command is refused with the levels the model does offer. An explicit empty `reasoning_levels: []` hides the selector and `off` even when the opt-in is set. When you switch to a model that does not offer the stored level, the session runs at that model's default, and the selectors and the snapshot show the level actually used.
+
+## The toolset
+
+A `toolsets[]` preset narrows the tools a session is offered, for a small-window local model that should not carry the schemas of tools it never calls ([Toolsets](../getting-started/configuration.md#toolsets)). A model names the toolset its sessions run with, and `/toolset <name>` picks another one for this session; `/toolset default` picks none, so the session is offered every tool of its mode whatever its model names. The pick is kept in the session's `session.json` and survives a restart and a switch of the model; a new session starts with the toolset of its model. `/model <id> /toolset <name>` switches both on one line.
+
+The toolset is offered only while the configuration has a preset: the snapshot of the session's settings then carries `toolset` and `toolsetChoices`, the web composer shows a **Toolset** chip after the permission chip, the console's `/toolset` opens a picker and its footer names the preset, and an editor sees a **Toolset** option. Without a preset none of them is there, and a preset added to the configuration brings them without a restart: the server publishes the settings of every live session again.
 
 ![The reasoning-off capability in the Logical Models settings](../assets/session-settings/allow-reasoning-off-dark-1280.png)
 
