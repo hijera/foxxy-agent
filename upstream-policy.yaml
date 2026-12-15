@@ -56,6 +56,7 @@ rules:
     paths:
       - go.mod
       - go.sum
+      - external/ui/package.json
       - external/ui/package-lock.json
       - internal/config/config.schema.json
       - docs/config.schema.json

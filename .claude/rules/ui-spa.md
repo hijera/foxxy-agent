@@ -6,7 +6,7 @@ paths:
 
 # Embedded UI (`external/ui`)
 
-- Rebuild **`go:embed`** assets after UI changes: **`make build TAGS="http ui"`** (runs **`ui-build`**).
+- Rebuild **`go:embed`** assets after UI changes with **`make build TAGS="http ui"`**. Commit the edited sources, static inputs and dependency manifests. Keep outputs of `scripts-sync-to-go.mjs` ignored, including `external/ui/chunks/`.
 - **Fork-owned styles** live in **`external/ui/src/styles/fork/`** (SVN cards, provider onboarding and tour, provider import/export, IDE embed) and reach `styles.css` through a top-level **`/* foxxycode:styles <name> */`** marker holding one name — the file `styles/fork/<name>.css`. Edit the feature file and keep its media queries and state rules with it; never move the marker or copy those rules into `styles.css`. A longer comment that only names the mechanism is documentation and stays. Contract: `docs/contributing/build.md` (Fork-owned SPA styles).
 - **Chromium 104 baseline (JCEF / PhpStorm 2022.3.3, see `docs/contributing/intellij-embedding.md`)** — shipped CSS/JS must not use features newer than Chromium 104:
   - **No `:has()`**, **`oklch()`/`oklab()`**, **`@container`**, or native CSS nesting. Where `:has()` would express parent state, set a marker class from React instead (existing examples: **`rail-tip-host--active`** in `NavRail.tsx`, **`chat-bottom--docked`** in `ChatScreen.tsx`).

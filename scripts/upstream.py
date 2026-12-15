@@ -19,6 +19,7 @@ from upstream_branding import BRAND_REPLACEMENTS, MODULE_REPLACEMENTS, REPOSITOR
 from upstream_campaign import campaign_markdown, close_wave, resume_report, state_tag_warnings, status_from_state
 from upstream_equivalence import build_equivalence, equivalence_markdown
 from upstream_overlap import build_overlap, overlap_markdown
+from upstream_imports import IMPORTS
 from upstream_packages import audit, packages_markdown, pin_imports, source_changes
 from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, read_blobs, tree, write_bundle
@@ -249,14 +250,17 @@ def risks(repo: Path, files: list[str], base: str, target: str | None,
 
 def obligations(files: list[str]) -> list[str]:
     result = [
-        "Branding: rename coddy -> foxxycode, Coddy -> FoxxyCode and CODDY -> FOXXYCODE in code and paths, including identifiers, imports, strings, directories and filenames; reconcile references and tests.",
+        "Review packages and upstream-policy.yaml before sync-sources. Keep fork extensions separate and review skipped paths.",
+        "Rebrand fork code and paths. Preserve the listed direct Go imports and their module identity in go.mod and go.sum.",
+        "For a module update, preview pin-imports at the reviewed SHA and run make test-imports after updating. "
+        "A selective port must account for the whole module change before advancing its pin.",
         "Run go test ./internal/forkguard -count=1 (registry integrity, not behavior).",
         "Run the listed guard tests in their owning packages with the required build tags; verify they actually execute.",
         "Finish with make test, make lint and make docs-check; report unavailable checks explicitly.",
     ]
     groups = [
         (("external/httpserver/",), "HTTP: align handlers, OpenAPI and docs/reference/http-api.md; add BDD coverage for changed behavior."),
-        (("external/ui/",), 'UI: preserve i18n, follow DESIGN.md, rebuild with make build TAGS="http ui", and capture changed surfaces.'),
+        (("external/ui/",), 'UI: preserve i18n, follow DESIGN.md, rebuild with make build TAGS="http ui", and capture changed surfaces. Keep generated output including chunks/ out of Git.'),
         (("internal/config/",), "Config: review schema, defaults, aliases, example, UI schema and bundled configuration skill; follow the schema publication rule."),
         (("cmd/foxxycode/", "internal/serve/"), "CLI: reconcile help, man page, completions and usage tests when commands or flags change."),
         (("internal/tools/fs/", "internal/textenc/"), "Encoding: preserve textenc.Decode/Encode and the original file encoding."),
@@ -331,7 +335,7 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
             "target": target, "fork_head": fork_ref or resolve(repo, "HEAD"), "commits": commits,
             "ledger": ledger, "pending_commits": pending, "backlog": backlog,
             "files": ordered_files, "fork_files": fork_files, "path_mappings": mappings,
-            "branding": {"replacements": BRAND_REPLACEMENTS, "scope": "code and paths",
+            "branding": {"replacements": BRAND_REPLACEMENTS, "scope": "code and paths", "preserve_imports": list(IMPORTS),
                          "module_replacements": MODULE_REPLACEMENTS, "repository_replacements": REPOSITORY_REPLACEMENTS},
             "divergences": divergences,
             "obligations": obligations(review_files), "warnings": warnings,
@@ -445,6 +449,8 @@ def markdown(report: dict) -> str:
     lines.extend(["", "Content owner mappings (preview and prepared UTF-8 hunks):", ""])
     for mapping in (report["branding"]["module_replacements"], report["branding"]["repository_replacements"]):
         lines.extend(f"- `{source}` -> `{destination}`" for source, destination in mapping.items())
+    lines.extend(["", "Preserve these exact Go imports. Subpackages are reviewed separately.", ""])
+    lines.extend(f"- `{path}`" for path in report["branding"]["preserve_imports"])
     lines.extend(["", "## Divergences to review", ""])
     if not report["divergences"]:
         lines.append("No direct match. This does not prove behavioral equivalence.")

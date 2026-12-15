@@ -13,8 +13,13 @@ Operational index for reviewed ports from `https://github.com/coddy-project/codd
 [Package audit](UPSTREAM_PACKAGES.md) covers the Go directories across build tags
 and the npm manifests. The module still declares `github.com/EvilFreelancer/coddy-agent`.
 A versioned `replace` resolves that name from `github.com/coddy-project/coddy-agent`.
-The four public leaves in `scripts/upstream_imports.py` share one revision. Their
-tests run with `make test-imports`. Go downloads the whole module into its cache.
+Preserve the exact imports, module identity and checksums during rebranding.
+Use `go install ./cmd/foxxycode` from a checkout. Installation with `@latest`
+does not support this replacement.
+
+The packages in `scripts/upstream_imports.py` share one revision. Run their tests
+with `make test-imports`. Go downloads the whole module into its cache.
+Prefer a direct import for each new independent package that works unchanged.
 The fork keeps its branded X11 window and the Xvfb helper using local platform code.
 Go's internal visibility and distinct types at the session and configuration
 boundaries keep the other integrations local.
@@ -43,7 +48,9 @@ Changes outside Go and `external/ui/src` (including assets, test data, manifests
 and build scripts) need their own review. The export is a review aid and covers
 only the source set listed in the inventory.
 
-Both update commands preview by default. Source sync uses a three-way merge
+Both update commands preview by default. A pin update moves all direct packages
+at once. For a selective port review the full dependency change before updating
+the pin and record any deferred changes. Source sync uses a three-way merge
 between the normalized upstream base, fork HEAD and upstream target. Check the
 outside-scope list and each skipped path. Policy protects local extensions,
 direct imports, generated files and registered divergences. Keep new HTTP
@@ -124,7 +131,9 @@ Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mod
 ## Next sync
 
 Fetch upstream and pin the target SHA. Copy the SHA from the **Upstream checkpoint**
-row in the current-state table into `base` before running the commands below.
+row in the current-state table into `base` for ledger planning. For source merges
+use the actual source base described in [Package imports and source synchronization](#package-imports-and-source-synchronization).
+Verify both revisions when a pending wave has already changed the fork.
 
 ```bash
 git fetch upstream --prune

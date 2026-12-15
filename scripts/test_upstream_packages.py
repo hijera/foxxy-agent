@@ -144,3 +144,26 @@ class PackageTests(GitRepoCase):
         report = json.loads(result.stdout)
         self.assertIn("keep-budget", report["divergences"])
         self.assertEqual(report["outside_scope"], ["data.json"])
+
+    def test_wave_guidance_preserves_package_and_ui_boundaries(self):
+        from upstream_imports import IMPORTS
+
+        self.write("external/cli/tui/keys.go", "package tui\n")
+        self.write("external/ui/src/main.ts", "export {};\n")
+        self.commit("mixed wave")
+        args = ("scan", "--from", self.base, "--to", "HEAD")
+        report = json.loads(self.run_script(*args, "--format", "json").stdout)
+        self.assertEqual(report["branding"]["preserve_imports"], list(IMPORTS))
+        markdown = self.run_script(*args).stdout
+        for term in (*IMPORTS, "sync-sources", "pin-imports", "make test-imports", "chunks/"):
+            self.assertIn(term, markdown)
+        assessment = self.run_script("equivalence", "--commit", "HEAD", "--fork-base", self.base).stdout
+        self.assertIn("pin-imports", assessment)
+
+    def test_repository_reserves_dependency_manifests_for_review(self):
+        from pathlib import Path
+        from upstream_policy import DEFAULT_POLICY, disposition, load_policy
+
+        policy = load_policy(Path(__file__).resolve().parents[1] / DEFAULT_POLICY, required=True)
+        for path in ("go.mod", "go.sum", "external/ui/package.json", "external/ui/package-lock.json"):
+            self.assertEqual(disposition(policy, path)["action"], "manual", path)

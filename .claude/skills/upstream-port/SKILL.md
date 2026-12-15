@@ -52,6 +52,35 @@ The script maps product branding in paths and checks both upstream and fork
 paths for markers and registry sites. Inspect other renames and mapping
 collisions manually. An empty divergence list is not a safety verdict.
 
+## Choose how to carry each change
+
+Follow [the source synchronization procedure](../../../UPSTREAM_SYNC.md#package-imports-and-source-synchronization).
+Distinguish the ledger checkpoint from the upstream revision actually represented
+by the committed fork sources. Selective ports and a wave under review can make
+them differ. Resolve that source base and the reviewed wave target to full SHAs.
+
+```bash
+python scripts/upstream.py packages --upstream <source-base-sha> --fork-base HEAD --export build/<wave>-before
+python scripts/upstream.py packages --upstream <target-sha> --fork-base HEAD
+```
+
+- **Direct imports.** Check the exact paths in `scripts/upstream_imports.py`.
+  Preserve their Go module name during rebranding, including the versioned
+  replacement and checksums. Subpackages such as `markup/xwindow` remain local.
+  Review new public leaves for internal dependencies, build tags, assets and
+  fork-specific behavior. Prefer a direct import when the package works
+  unchanged. Update the import list, callers, audit and test coverage together.
+- **Shared sources.** Use the three-way merge below for a reviewed source range.
+  Keep local patches in the committed files. The exported `shared.diff` and
+  `extensions.zip` are review artifacts. Do not apply them again after merging.
+- **FoxxyCode extensions.** Keep dedicated files and packages separate, protect
+  their paths in `upstream-policy.yaml` and register fork HTTP routes in
+  `external/httpserver/foxxy_extensions.go`. Investigate collisions with new
+  upstream files before moving or replacing any extension.
+- **UI.** Review npm dependencies and the lockfile together. Build from sources
+  with `make build TAGS="http ui"`. Keep generated files including
+  `external/ui/chunks/` out of the index.
+
 ## Port a wave
 
 Prepare a new worktree and review bundle when the wave is ready:
@@ -69,11 +98,30 @@ The printed bundle path contains the original and mechanically rebranded net
 patches, scan reports and pinned SHAs. Patches are not applied. Inspect the
 ledger before selecting hunks: the net patch includes already recorded ports.
 Review binary/non-UTF-8 payloads separately; their contents are not rebranded.
-After manual review, use `git apply --check <bundle>/adapted.patch` in the new
-worktree before applying selected changes. Adapted text patches cannot use
+For a hand-applied change, check the selected hunks with `git apply --check`
+in the new worktree. Respect the same ownership and path policy as `apply`. Adapted text patches cannot use
 `--3way` because their upstream blob IDs no longer describe the rebranded text.
 
-Prefer `preview` and `apply` over hand-applying hunks. `preview` runs the
+In the prepared worktree preview the selected source range. Preview the module
+update only when the whole revision is in scope.
+
+```bash
+python scripts/upstream.py sync-sources --from <source-base-sha> --to <target-sha>
+python scripts/upstream.py pin-imports --to <target-sha>
+```
+
+After reviewing each report, repeat the applicable command with `--write`.
+`sync-sources` writes clean Go and UI source merges. Inspect skipped paths,
+conflicts and the outside-scope list separately. For a selective port, use
+`preview` and `apply` with a narrow `--include` selection on `apply`.
+Avoid applying the same change through both routes. `pin-imports` updates all
+direct packages together. Keep the existing pin when a selective change would
+pull in unreviewed changes and record any outstanding dependency work.
+After a pin change run `go mod tidy -diff`, `go mod verify` and `make test-imports`.
+Confirm the caller tests with the relevant build tags. Refresh `UPSTREAM_PACKAGES.md`
+from committed sources after an ownership change or a complete wave.
+
+`preview` runs the
 normalized three-way merge and reports conflicts as divergence candidates;
 `apply` writes only its clean dispositions into the working tree, never staging
 or committing, and skips paths with uncommitted edits. Structural and conflicted
@@ -99,16 +147,19 @@ Keep substantive project rules there; this skill does not supersede them.
   tests, fixtures and documentation consistently. Use the existing fork's
   module/repository addresses; token replacement alone does not change owners
   such as `coddy-project` into `hijera`.
+  Exempt the exact direct imports and their module metadata from these mappings.
   Keep upstream provenance URLs/SHAs and documented compatibility aliases or
   semantic values intact where the repository contract requires them (for
   example, an existing `engine: coddy` value). These are explicit exceptions,
   not a reason to leave upstream branding in new fork code. Record exceptions
-  in the wave report. The script reports mappings; it does not rewrite files.
+  in the wave report. `scan` reports mappings. `sync-sources --write` applies them.
+- For directly imported changes, record the reviewed module SHA and test evidence.
+  File equivalence alone cannot establish what the pinned dependency provides.
 - Carry tests with the behavior; add a failing reproduction before implementing
   changed behavior as required by the repository workflow. Review dependencies
   on earlier upstream changes instead of copying whole divergent files.
 - When the fork already has a similar feature, run `equivalence --commit <source>`.
-  Default to `adapt_upstream`: take upstream's implementation with minimal intentional
+  For shared sources default to `adapt_upstream`. Take upstream's implementation with minimal intentional
   modifications and adapt its tests. `identical_upstream` requires every changed
   implementation and test file to match after normal normalization; never skip merely
   because the fork has an analogous feature. Keep `ported` for the strict identical case

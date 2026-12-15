@@ -176,9 +176,12 @@ Every reviewer applies this section to changed files. Keep entries behavioral an
 
 ### Embedded UI
 
-- Do not treat a UI change as complete when only `external/ui/src/` moved. The binary serves `go:embed` assets, so unrebuilt sources ship the previous SPA. Safe path: run `make build TAGS="http ui"` and include the regenerated assets in the change.
+- Run `make build TAGS="http ui"` to verify the binary embeds the rebuilt SPA. Commit the edited UI sources, static inputs and dependency manifests. Keep generated files under `external/ui/`, including `chunks/`, out of Git.
 
 ### Upstream ports
+
+- Follow [the source synchronization procedure](UPSTREAM_SYNC.md#package-imports-and-source-synchronization). Audit package ownership with `packages` before porting. Preserve the exact imports in `scripts/upstream_imports.py` during rebranding, update their shared module through `pin-imports`, and run `make test-imports`. Review subpackages independently.
+- Preview `sync-sources` against the actual upstream source base. Isolate FoxxyCode extensions in dedicated files or packages protected by `upstream-policy.yaml`. Review skipped paths and conflicts before recording a wave. Keep the existing ledger and checkpoint process.
 
 - Do not take the upstream side of a site marked `// fork(<id>)`, and do not take an upstream hunk that undoes one without a conflict. Each marker names an entry of **`.claude/rules/upstream-divergences.md`**: a decision the owner made to keep FoxxyCode's behaviour, with the guard tests that pin it and what to do when upstream changes that place again. **`internal/forkguard`** fails when a marker, a guard test or a registry row goes missing. Safe path: follow the entry, and ask the owner before retiring it.
 
