@@ -1,6 +1,6 @@
 /**
  * The two stands the Settings search check drives, started from a binary: an
- * agent (`foxxycode serve` with one `openai` provider `demo`, no key and no model
+ * agent (`foxxycode serve` with one `openai` provider `demo`, a dummy key and no model
  * call, and three logical models, so a setting of a list's row exists once per
  * row) and a relay (`foxxycode serve` with `swarm.enable: true` and no API of its
  * own, whose client token the page needs even on loopback). Each has a home of
@@ -23,6 +23,7 @@ export const AGENT_STAND_CONFIG = `providers:
   - name: demo
     type: openai
     api_base: "http://127.0.0.1:9/v1"
+    api_key: "sk-check"
 models:
   - model: demo/qwen3-27b
     max_context_tokens: 131072

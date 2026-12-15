@@ -16212,8 +16212,7 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
   .docs-header-search {
     max-width: none;
   }
-  .docs-search-kbd,
-  .settings-search-kbd {
+  .docs-header-search .docs-search-kbd {
     display: none;
   }
   .docs-subtitle {

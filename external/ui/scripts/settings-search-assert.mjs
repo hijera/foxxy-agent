@@ -40,9 +40,14 @@ async function until(ms, probe, fail) {
   }
 }
 
-/** A tap where the browser has touch, a click where it has none. */
+const touchOnly = (target) =>
+  target.evaluate(
+    () => matchMedia("(any-hover: none) and (any-pointer: coarse)").matches,
+  );
+
+/** A desktop browser may report touch points even in a mouse-only context. */
 export async function press(target, locator) {
-  const touch = await target.evaluate(() => navigator.maxTouchPoints > 0);
+  const touch = await touchOnly(target);
   await (touch ? locator.tap() : locator.click());
 }
 
@@ -86,9 +91,7 @@ async function optionsOf(target) {
  * app decides that by this very query (`snapshotTouchOnly()`).
  */
 export async function assertTouchOnly(target, expected) {
-  const got = await target.evaluate(
-    () => matchMedia("(any-hover: none) and (any-pointer: coarse)").matches,
-  );
+  const got = await touchOnly(target);
   if (got !== expected) {
     throw new Error(
       `(any-hover: none) and (any-pointer: coarse) is ${got}, the check expects ${expected}`,

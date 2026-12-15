@@ -28,11 +28,11 @@
  * The search scenario drives two stands, each with its own HOME and
  * FOXXYCODE_HOME. With FOXXYCODE_BIN set and FOXXYCODE_SERVE_URL not, it starts them from
  * that binary (`TAGS="http ui swarm"`; settings-search-stands.mjs: an agent
- * with one `openai` provider `demo`, no key and three logical models, and a
+ * with one `openai` provider `demo`, a dummy key and three logical models, and a
  * relay) on free ports and stops them at exit, failures included. With
  * FOXXYCODE_SERVE_URL it uses stands of yours instead:
  *   an agent  FOXXYCODE_SERVE_URL: `foxxycode serve` with one `openai` provider named
- *             `demo` (no key; no model is called) and two or more entries
+ *             `demo` (a dummy key skips onboarding) and two or more entries
  *             under `models:`;
  *   a relay   FOXXYCODE_RELAY_URL: `foxxycode serve` with `swarm.enable: true`, which
  *             asks for its client token even on loopback (FOXXYCODE_RELAY_TOKEN).
@@ -48,8 +48,11 @@
  * FOXXYCODE_AUTH_TOKEN is sent as the bearer token of an agent that asks for one.
  */
 
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   assertAddress,
@@ -87,16 +90,16 @@ if (!SCENARIOS.includes(SCENARIO)) {
   process.exit(2);
 }
 
+const BIN = path.resolve(
+  process.env.FOXXYCODE_BIN ||
+    fileURLToPath(new URL("../../../build/foxxycode", import.meta.url)),
+);
+const PORT = Number(process.env.FOXXYCODE_PORT || 18485);
 let BASE = (
-  process.env.FOXXYCODE_SERVE_URL || "http://127.0.0.1:18485"
+  process.env.FOXXYCODE_SERVE_URL || `http://127.0.0.1:${PORT}`
 ).replace(/\/+$/, "");
 let RELAY = (process.env.FOXXYCODE_RELAY_URL || "").replace(/\/+$/, "");
 let RELAY_TOKEN = process.env.FOXXYCODE_RELAY_TOKEN || "";
-const PORT = Number(process.env.FOXXYCODE_PORT || 18485);
-const KEEP = process.env.FOXXYCODE_E2E_KEEP === "1";
-const BASE = (
-  STAND ? `http://127.0.0.1:${PORT}` : process.env.FOXXYCODE_SERVE_URL
-).replace(/\/+$/, "");
 const ENGINE = process.env.FOXXYCODE_ENGINE || "chromium";
 const BROWSER_PATH = process.env.FOXXYCODE_BROWSER_PATH || "";
 const TOKEN = process.env.FOXXYCODE_AUTH_TOKEN || "";
@@ -110,17 +113,16 @@ if (
   process.env.FOXXYCODE_BIN &&
   !process.env.FOXXYCODE_SERVE_URL
 ) {
-  const bin = path.resolve(process.env.FOXXYCODE_BIN);
-  if (!fs.existsSync(bin)) {
+  if (!fs.existsSync(BIN)) {
     console.error(
-      `${bin} not found; build it with: make build TAGS="http ui swarm"`,
+      `${BIN} not found; build it with: make build TAGS="http ui swarm"`,
     );
     process.exit(2);
   }
   process.on("SIGINT", () => process.exit(130));
   process.on("SIGTERM", () => process.exit(143));
   try {
-    stands = await startStands(bin);
+    stands = await startStands(BIN);
   } catch (err) {
     console.error(String(err.message || err));
     process.exit(2);
@@ -128,7 +130,7 @@ if (
   BASE = stands.agentUrl;
   RELAY = stands.relayUrl;
   RELAY_TOKEN = stands.relayToken;
-  console.log(`stands from ${bin}: agent ${BASE}, relay ${RELAY}`);
+  console.log(`stands from ${BIN}: agent ${BASE}, relay ${RELAY}`);
 }
 
 if (SCENARIO === "search" && !RELAY) {
@@ -220,7 +222,7 @@ process.on("exit", cleanup);
 process.on("SIGINT", () => process.exit(130));
 process.on("SIGTERM", () => process.exit(143));
 
-if (STAND) {
+if (SCENARIO === "unsaved" && !process.env.FOXXYCODE_SERVE_URL) {
   scratch = fs.mkdtempSync(
     path.join(os.tmpdir(), "foxxycode-settings-unsaved-"),
   );
