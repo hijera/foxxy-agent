@@ -60,7 +60,7 @@ func TestMSIIsPerUserX64WithStableUpgradeIdentity(t *testing.T) {
 	if got := attr(product, "Version"); got != "$(var.ProductVersion)" {
 		t.Fatalf("Product Version = %q", got)
 	}
-	if got := attr(product, "UpgradeCode"); len(got) != 36 {
+	if got := attr(product, "UpgradeCode"); got != "A8B5D91C-B023-4DAB-B404-4AF0CBFE888D" {
 		t.Fatalf("Product UpgradeCode = %q, want a stable GUID", got)
 	}
 	pkg := oneElement(t, root, "Package")
@@ -74,6 +74,9 @@ func TestMSIIsPerUserX64WithStableUpgradeIdentity(t *testing.T) {
 		}
 	}
 	upgrade := oneElement(t, root, "MajorUpgrade")
+	if got := attr(upgrade, "Schedule"); got != "afterInstallInitialize" {
+		t.Errorf("MajorUpgrade Schedule = %q, want afterInstallInitialize for rollback", got)
+	}
 	if got := attr(upgrade, "AllowSameVersionUpgrades"); got != "yes" {
 		t.Errorf("MajorUpgrade AllowSameVersionUpgrades = %q, want yes", got)
 	}

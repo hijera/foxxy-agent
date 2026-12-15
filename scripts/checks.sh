@@ -17,9 +17,9 @@
 #   FOXXYCODE_HOOK_DOCS   0|1              (default: 1)   when the commit touches the documentation
 #                                      (docs/, README.md, README.en.md, AGENTS.md, DESIGN.md, CONTRIBUTING.md,
 #                                      the config schema), check the generated pages, the
-#                                      links and the assets with `go run ./cmd/docsgen -skip-cli`
-#                                      (the CLI reference needs a full-tag build and is left
-#                                      to `make docs-check` in CI)
+#                                      links and the assets with `go run ./cmd/docsgen -skip-cli -stale-translations warn`
+#                                      (the CLI reference needs a full-tag build and stale translations
+#                                      stay fatal in CI's `make docs-check`)
 #
 #   FOXXYCODE_HOOK_FORMAT 0|1            (default: 1)   when the commit stages SPA sources
 #                                      (external/ui: .ts, .tsx, .js, .jsx, .mjs, .cjs, .css,
@@ -132,8 +132,12 @@ if [ "$docs" = "1" ]; then
   if git diff --cached --name-only --diff-filter=ACMRD 2>/dev/null \
        | grep -E '^(docs/|README\.md$|README\.en\.md$|AGENTS\.md$|DESIGN\.md$|CONTRIBUTING\.md$|internal/config/config\.schema\.json$|internal/docsgen/|cmd/docsgen/)' >/dev/null; then
     docs_ran=1
-    log "docs: go run ./cmd/docsgen -skip-cli (nav, links, assets, generated pages)"
-    go run ./cmd/docsgen -skip-cli || { status=1; log "docs: run 'make docs' to regenerate, then re-stage"; }
+    # A translation that exists but is behind its English page is a warning
+    # here and an error in CI, so a commit of an English page may come before
+    # its translation - a missing translation stays an error in both, and the
+    # pull request may not come before its translations.
+    log "docs: go run ./cmd/docsgen -skip-cli -stale-translations warn (nav, links, assets, generated pages, translations)"
+    go run ./cmd/docsgen -skip-cli -stale-translations warn || { status=1; log "docs: carry the change into docs/ru/..., run 'make docs-stamp PAGES=...' (and 'make docs' for generated blocks), then re-stage"; }
   fi
 fi
 

@@ -192,9 +192,12 @@ function TypingDotsMessageImpl(props: {
   // Only the ticking component knows how long the wait has run, so the waiting phrase is
   // chosen here rather than in deriveLiveStatus.
   const key =
-    props.statusKind === "waiting" && elapsedMs !== null
-      ? waitingStatusKey(elapsedMs)
-      : props.statusKey || "status.waitingModel";
+    elapsedMs === null
+      ? props.statusKey || "status.waitingModel"
+      : props.statusKind === "waiting" ||
+          (props.statusKind === "preparing" && elapsedMs >= 15_000)
+        ? waitingStatusKey(elapsedMs)
+        : props.statusKey || "status.waitingModel";
   // The waiting phrase is chosen above and takes no slots, so the params only ever
   // reach the key deriveLiveStatus picked.
   const verb =

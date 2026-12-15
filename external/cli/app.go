@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
 	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -104,9 +106,12 @@ type App struct {
 	// them (queue.go).
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
-	editorWrap         *tui.Container
-	editor             *tui.Editor
-	foot               *footer
+	// queueChoiceLine is the open question about the queue mode, removed from
+	// the transcript once the operator answers or dismisses it.
+	queueChoiceLine *statusLine
+	editorWrap      *tui.Container
+	editor          *tui.Editor
+	foot            *footer
 
 	// Local shell state (the `!!` prefix): the running command, its block, and
 	// the most recent block, which ctrl+o expands.
@@ -340,6 +345,9 @@ func (a *App) newCompletion() *completionProvider {
 			Limit:     mentionListLimit,
 			Refresh:   refresh,
 			Wait:      mentionConsoleWait,
+			// The "@foxxycode:" pages and sections are named in the terminal's
+			// language, or inferred from the query when it has no translation.
+			Lang: docs.TurnLangFromEnv(os.Getenv),
 		})
 	}
 	p := newCompletionProvider(a.slashCatalog, search, a.remoteURL != "")
@@ -417,8 +425,10 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 		a.modeID = mode
 	}
 	if permMode != "" {
-		if _, err := a.mgr.HandleSessionSetConfigOption(ctx, acp.SessionSetConfigOptionParams{
-			SessionID: a.sessionID, ConfigID: "permission_mode", Value: permMode,
+		// A launch flag sets the session the console opens; the mode new
+		// sessions start in follows only a choice made inside a session.
+		if _, err := a.mgr.ApplySessionSettings(ctx, a.sessionID, session.SettingsChange{
+			PermissionMode: &permMode, Source: "console", SessionOnly: true,
 		}); err != nil {
 			return fmt.Errorf("--permission-mode: %w", err)
 		}
@@ -752,6 +762,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			}
 			text, alternate, images := a.pendingQueueText, a.pendingQueueAlternate, a.pendingQueueImages
 			a.pendingQueueText, a.pendingQueueAlternate, a.pendingQueueImages = "", false, nil
+			a.dismissQueueChoice()
 			a.queuePreference = mode
 			if alternate {
 				mode = oppositeQueueMode(mode)
@@ -764,6 +775,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			a.restoreDraft(a.pendingQueueText)
 			a.restoreDraftImages(a.pendingQueueImages)
 			a.pendingQueueText, a.pendingQueueAlternate, a.pendingQueueImages = "", false, nil
+			a.dismissQueueChoice()
 			return true
 		}
 	}
@@ -943,11 +955,15 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 	// A goal command answers for itself in its turn (goal.go), so the notice
 	// of the change it makes is not printed a second time.
 	a.expectGoalEcho(text)
+	// The language of the terminal rides on the turn: the documentation the
+	// turn's @foxxycode: mentions attach and its documentation tools read follows
+	// it on the server this console drives. A locale with no translation
+	// sends none, and the server goes by the language of the prompt.
 	a.startTurnWorker(acp.SessionPromptParams{
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, nil, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
+	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv)}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it
@@ -1431,6 +1447,7 @@ func (a *App) resetTranscript() {
 	a.remoteTurnActive, a.remoteActivityRevision = false, 0
 	a.queue.Reset()
 	a.chat.Clear()
+	a.queueChoiceLine = nil
 	a.mcpReported = nil
 	a.plan.SetEntries(nil)
 	a.toolBoxes = map[string]*toolBox{}
@@ -1568,6 +1585,11 @@ func (a *App) ExitHint() string {
 	if a.sessionID == "" {
 		return ""
 	}
+	// A local session that got no prompt was never written: there is nothing
+	// to continue.
+	if st := a.mgr.SessionByID(a.sessionID); a.remoteURL == "" && st != nil && st.BundleDeferred() {
+		return ""
+	}
 	if a.remoteURL != "" {
 		return fmt.Sprintf("session: %s\ncontinue: foxxycode --remote %s --session-id %s  (or: foxxycode --remote %s -c)",
 			a.sessionID, a.remoteURL, a.sessionID, a.remoteURL)
@@ -1578,7 +1600,7 @@ func (a *App) ExitHint() string {
 // StartContinue reopens the most recent session recorded for this folder
 // (the -c/--continue flag).
 func (a *App) StartContinue(ctx context.Context) error {
-	id, err := latestBackendSessionID(ctx, a.mgr, a.config().Paths.CWD)
+	id, err := latestBackendSessionID(ctx, a.mgr, a.config().Paths.CWD, false)
 	if err != nil {
 		return err
 	}

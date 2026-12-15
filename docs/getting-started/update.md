@@ -8,7 +8,7 @@ Every download is checked against the `SHA256SUMS` asset the release publishes b
 
 ## What gets installed
 
-CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**:
+CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**, plus Linux packages and the Homebrew cask:
 
 | Archive | Platform |
 |---------|----------|
@@ -19,8 +19,13 @@ CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**:
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`** | Debian, Ubuntu and derivatives, x86_64 |
+| **`foxxycode_X.Y.Z_linux_arm64.deb`** | Debian, Ubuntu and derivatives, arm64 |
+| **`foxxycode_X.Y.Z_linux_amd64.rpm`** | Fedora, RHEL, openSUSE and derivatives, x86_64 |
+| **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE and derivatives, arm64 |
+| **`foxxycode.rb`** | Homebrew cask, macOS |
 
-Each binary is built with the whole tag set - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`** and **`swarm`** - the same as **`make build TAGS="http ui scheduler memory cli gateway swarm"`** and the default Docker image. See [Build from source](../contributing/build.md#release-binaries-ci) for the release pipeline.
+Each binary is built with the whole tag set - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`** and **`swarm`** - the same as **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** and the default Docker image. See [Build from source](../contributing/build.md#release-binaries-ci) for the release pipeline.
 
 ## Which file is replaced
 
@@ -33,7 +38,7 @@ This differs from **`make install`**, which always copies to **`~/.local/bin`** 
 
 ## The man page and the completions beside it
 
-The Linux, Android and macOS archives carry **`foxxycode.1`**, **`foxxycode.bash`** and **`foxxycode.zsh`** beside the binary, and the install script puts them into the **`share`** directory of the binary's prefix (**`~/.local/bin`** -> **`~/.local/share`**, **`/usr/local/bin`** -> **`/usr/local/share`**; see [Install](install.md)). **`foxxycode update`** refreshes every one of those files it finds there, right after the executable, so **`man foxxycode`** and Tab completion describe the release that is running. A completer left at the previous release keeps offering commands the binary no longer has - that is how a completer went on listing **`http`** and **`gateway`** without **`serve`** after the binary had moved on ([issue #188](https://github.com/hijera/foxxy-agent/issues/188)).
+The Linux, Android and macOS archives carry **`foxxycode.1`**, **`foxxycode.bash`** and **`foxxycode.zsh`** beside the binary; during a manual installation, place them at **`man/man1/foxxycode.1`**, **`bash-completion/completions/foxxycode`** and **`zsh/site-functions/_foxxycode`** under the **`share`** directory of the binary's prefix (**`~/.local/bin`** -> **`~/.local/share`**, **`/usr/local/bin`** -> **`/usr/local/share`**; see [Install](install.md)). **`foxxycode update`** refreshes every one of those files it finds there, right after the executable, so **`man foxxycode`** and Tab completion describe the release that is running. A completer left at the previous release keeps offering commands the binary no longer has - that is how a completer went on listing **`http`** and **`gateway`** without **`serve`** after the binary had moved on ([issue #188](https://github.com/hijera/foxxy-agent/issues/188)).
 
 Nothing is created: a file that was never installed (**`--no-shell-setup`**, a binary copied by hand) is left alone, and an executable outside a **`bin`** directory - a build tree, a bare download - has no **`share`** directory to pair with. A release from before the archives carried those files leaves the installed copies as they are and says so. A file it cannot write is reported after the binary is installed, and the command exits non-zero.
 

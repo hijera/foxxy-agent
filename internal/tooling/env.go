@@ -33,6 +33,11 @@ type Env struct {
 	// search visits, before it reads anything there. Nil means unrestricted.
 	ReadPathAllowed func(string) bool
 
+	// Lang is the language of the surface running the turn (session
+	// PromptRunOpts.Lang): the documentation tools read FoxxyCode's pages in it
+	// unless the call names a language. Empty when the surface named none.
+	Lang string
+
 	// PermissionMode controls when the agent requests user approval before running a tool.
 	// Values mirror config.PermMode* constants: "ask", "accept_edits", "bypass".
 	PermissionMode string

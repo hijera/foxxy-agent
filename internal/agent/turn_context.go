@@ -34,11 +34,11 @@ const (
 // written once, where it is not sent again on every later step
 // (rules_activation.go). A volatile template under prompts.dir prints the clock
 // and the checklist into the system message itself and is re-rendered per
-// step, so its block carries the memory report alone, and nothing at all when
-// there is none; the caller then sends the history alone.
+// step, so its block omits those duplicates but still carries the Git
+// workspace, memory report and running background tasks when present.
 func (a *Agent) buildTurnContext(frozen *systemPromptBuild) string {
 	if frozen != nil && frozen.Volatile {
-		// No template prints these two, so a volatile one gets them here too.
+		// The volatile template already prints these two in the system message.
 		var sections []string
 		for _, section := range []string{a.gitWorkspaceSection(), a.memoryTurnContextSection(), a.backgroundTasksSection()} {
 			if section != "" {

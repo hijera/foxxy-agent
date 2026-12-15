@@ -317,7 +317,7 @@ func TestReloadSessionWorkspaceParksMCPReloadWhileTurnActive(t *testing.T) {
 
 	// Holding the lock through acquireTurnLockWithReloadDrain makes unlock()
 	// drain the parked reload, exactly like a finished prompt turn does.
-	unlock, err := mgr.acquireTurnLockWithReloadDrain(st.GetID(), st)
+	unlock, err := mgr.acquireTurnLockWithReloadDrain(context.Background(), st.GetID(), st, 0)
 	if err != nil {
 		t.Fatalf("hold the turn lock: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestSetSessionWorkspaceDuringTurnReloadsMCPBeforeNextStep(t *testing.T) {
 	mgr, st := newWorkspaceTestManager(t, workspaceTestConfig(t, config.ProjectTrustAllow), alpha)
 	old := st.GetMCPClients()[0]
 
-	unlock, err := mgr.acquireTurnLockWithReloadDrain(st.GetID(), st)
+	unlock, err := mgr.acquireTurnLockWithReloadDrain(context.Background(), st.GetID(), st, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

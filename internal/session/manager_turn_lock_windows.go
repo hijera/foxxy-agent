@@ -3,6 +3,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,25 +44,38 @@ type turnLockMeta struct {
 }
 
 func (m *Manager) acquirePromptTurnLock(sessionID string, st *State) (unlock func(), err error) {
+	return m.acquirePromptTurnLockWithAdmissionWait(context.Background(), sessionID, st, turnAdmissionMaxWait)
+}
+
+func (m *Manager) acquirePromptTurnLockWithAdmissionWait(ctx context.Context, sessionID string, st *State, maxWait time.Duration) (unlock func(), err error) {
 	dir := strings.TrimSpace(st.GetPersistedSessionDir())
 	if dir == "" {
 		// No bundle on disk, so there is nothing for another process to contend over.
 		return m.acquireStubTurnLock(sessionID)
 	}
+	complete, releaseAlias, err := m.beginTurnAdmission(ctx, dir, maxWait)
+	if err != nil {
+		return nil, err
+	}
 	// Both locks: the file lock keeps other processes out, the in-process mutex keeps this
 	// process out of its own lock (a second LockFileEx from the same process would succeed).
 	stubUnlock, err := m.acquireStubTurnLock(sessionID)
 	if err != nil {
+		complete()
+		releaseAlias()
 		return nil, err
 	}
 	fileUnlock, err := acquireTurnLockFile(dir)
+	complete()
 	if err != nil {
 		stubUnlock()
+		releaseAlias()
 		return nil, err
 	}
 	return func() {
 		fileUnlock()
 		stubUnlock()
+		releaseAlias()
 	}, nil
 }
 

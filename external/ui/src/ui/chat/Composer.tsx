@@ -490,6 +490,14 @@ export function Composer(props: {
   /** Known skill names from the catalog — chips confirmed `/name` tokens in the mirror overlay. */
   knownSkillNames?: Set<string>;
   onModeChange: (mode: string) => void;
+  /**
+   * The opened session is still loading, its settings included: the selectors
+   * above name another session's, and a prompt carries the mode, the model and
+   * the level from them while the server keeps what it is given. Send and
+   * Enter wait (the app also refuses any other sender); a message for a
+   * running turn still joins the queue, which carries none of them.
+   */
+  sessionLoading?: boolean | undefined;
   /** The session's permission mode (ask, accept_edits, bypass) and the one a
    *  restart would give back; the chip is hidden without a handler. */
   permissionMode?: string;
@@ -553,7 +561,7 @@ export function Composer(props: {
   onWorktreeToggle?: () => void;
   onWorkspacePickSvnBranch?: (branch: string, separateFolder: boolean) => void;
   onSvnFolderToggle?: () => void;
-  /** Fetches the remotes before the branch list shows; resolves with the outcome. */
+  /** Fetches the remotes while the branch list shows; resolves with the outcome. */
   onWorkspaceRefreshBranches?:
     | (() => Promise<WorkspaceBranchFetch | null>)
     | undefined;
@@ -564,7 +572,7 @@ export function Composer(props: {
    *  a goal): the mark stands on the plate, left of git's count. */
   cardTop?: ReactNode | ((goalMark: ReactNode) => ReactNode);
 }) {
-  const { t, tp } = useT();
+  const { t, tp, locale } = useT();
   const [attachHint, setAttachHint] = useState("");
   const isMobileShell = useSyncExternalStore(
     subscribeShellStack,
@@ -1335,6 +1343,7 @@ export function Composer(props: {
       }
       const scope = workspaceScope(props.sessionId, props.workspacePath);
       applyWorkspaceQuery(sp, scope);
+      sp.set("lang", locale);
       const res = await fetch(`/foxxycode/mentions?${sp.toString()}`, {
         headers: scope.headers,
       });
@@ -1343,7 +1352,7 @@ export function Composer(props: {
       }
       return (await res.json()) as MentionSearchBody;
     },
-    [props.sessionId, props.workspacePath],
+    [props.sessionId, props.workspacePath, locale],
   );
 
   /** Clears the range panel; the composer text is left exactly as typed. */
@@ -1899,7 +1908,7 @@ export function Composer(props: {
       fetch(`/foxxycode/mentions/check${query ? `?${query}` : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...scope.headers },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, lang: locale }),
       })
         .then(async (res) => {
           if (!res.ok) {
@@ -1929,7 +1938,7 @@ export function Composer(props: {
         });
     }, MENTION_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [props.value, props.sessionId, props.workspacePath]);
+  }, [props.value, props.sessionId, props.workspacePath, locale]);
 
   const maskComposerText = props.value.length > 0;
   const codeFenceEditing = inMarkdownFenceBeforeCaret(props.value, caretPos);
@@ -2439,6 +2448,7 @@ export function Composer(props: {
       queueDraft();
       return;
     }
+    if (props.sessionLoading) return;
     const txt = props.value.trim();
     // Attachments alone are a valid send; chips for a non-multimodal model are
     // excluded here as well as from the request.
@@ -2455,6 +2465,7 @@ export function Composer(props: {
     }
   }, [
     props.generating,
+    props.sessionLoading,
     props.editingMessage?.busy,
     props.value,
     props.onSend,
@@ -4133,7 +4144,8 @@ export function Composer(props: {
                 }
                 disabled={
                   props.editingMessage?.busy ||
-                  (!props.generating && idleSendDisabled)
+                  (!props.generating &&
+                    (idleSendDisabled || props.sessionLoading))
                 }
                 onClick={() => {
                   if (queueArmed) {

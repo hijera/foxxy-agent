@@ -28,6 +28,11 @@ type Goal = Record<string, unknown> | null;
 let goal: Goal;
 let version: number;
 let posted: Array<{ input?: string }>;
+let attempted: Array<{ input?: string }>;
+let failNextResponse: boolean;
+let busyNextResponse: boolean;
+let busyActivity: boolean;
+let composerStreamReads: number;
 let goalCalls: Array<{ method: string; body: unknown }>;
 
 function activeGoal(over: Record<string, unknown> = {}): Goal {
@@ -112,6 +117,25 @@ const fetchMock = vi.fn(
     const path = String(input);
     if (path === "/foxxycode/events") return eventsStream();
     if (path === "/v1/responses") {
+      attempted.push(JSON.parse(String(init?.body)));
+      if (busyNextResponse) {
+        busyNextResponse = false;
+        busyActivity = true;
+        return json(
+          {
+            error: {
+              message: "turn already running",
+              code: "session_busy",
+              sessionId: SID,
+            },
+          },
+          409,
+        );
+      }
+      if (failNextResponse) {
+        failNextResponse = false;
+        return json({ error: { message: "not ready" } }, 500);
+      }
       posted.push(JSON.parse(String(init?.body)));
       return emptyStream();
     }
@@ -140,12 +164,15 @@ const fetchMock = vi.fn(
         if (method === "DELETE") goal = null;
         return json(envelope());
       }
-      if (suffix === "/composer-stream") return emptyStream();
+      if (suffix === "/composer-stream") {
+        composerStreamReads++;
+        return emptyStream();
+      }
       if (suffix === "/tool-calls") return json({ toolCalls: [] });
       if (suffix === "/stats") return json({ stats: {} });
       if (suffix === "/background-tasks") return json({ data: [], running: 0 });
       if (suffix === "/activity")
-        return json({ sessionId: sid, turnActive: false });
+        return json({ sessionId: sid, turnActive: busyActivity });
       if (!suffix) return json({});
     }
     if (path === "/foxxycode/config") return json({});
@@ -162,6 +189,11 @@ beforeEach(() => {
   goal = activeGoal();
   version = 100;
   posted = [];
+  attempted = [];
+  failNextResponse = false;
+  busyNextResponse = false;
+  busyActivity = false;
+  composerStreamReads = 0;
   goalCalls = [];
   initLocale("en");
   localStorage.clear();
@@ -255,6 +287,32 @@ test("Resume sends /goal resume as a prompt and leaves the draft alone", async (
   expect(goalCalls).toEqual([]);
 });
 
+test("a refused Resume does not turn the machine command into draft text", async () => {
+  goal = activeGoal({ status: "paused", statusReason: "usage limit" });
+  await mountSession();
+  const field = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "a draft in progress" } });
+  failNextResponse = true;
+  fireEvent.click(mark());
+  fireEvent.click(screen.getByTestId("goal-resume"));
+  await settle();
+  expect(posted).toEqual([]);
+  expect((field as HTMLTextAreaElement).value).toBe("a draft in progress");
+});
+
+test("a busy Resume reattaches without inserting the machine command", async () => {
+  goal = activeGoal({ status: "paused", statusReason: "usage limit" });
+  await mountSession();
+  const field = screen.getByRole("textbox", { name: "Message" });
+  busyNextResponse = true;
+  fireEvent.click(mark());
+  fireEvent.click(screen.getByTestId("goal-resume"));
+  await waitFor(() => expect(attempted.length).toBe(1));
+  expect(attempted[0]!.input).toBe("/goal resume");
+  await waitFor(() => expect(composerStreamReads).toBeGreaterThan(0));
+  expect((field as HTMLTextAreaElement).value).toBe("");
+});
+
 test("the events stream moves the mark; an older or another session's snapshot does not", async () => {
   await mountSession();
   await pushEvent("session_goal", {
@@ -334,6 +392,35 @@ test("a new chat forgets the goal version, so a restarted server's snapshot is r
   });
   await act(async () => {
     history.replaceState(null, "", `/#/s/${SID}?r=1`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await screen.findByText("Fixed the lexer too.");
+  await settle();
+  await waitFor(() =>
+    expect(mark()).toHaveAttribute("aria-label", "Goal: paused"),
+  );
+});
+
+test("Back navigation also forgets a pre-restart goal version", async () => {
+  await mountSession();
+  await pushEvent("session_goal", {
+    object: "foxxycode.session_goal",
+    sessionId: SID,
+    goal: activeGoal({ status: "blocked", statusReason: "Which branch?" }),
+    version: 5000,
+  });
+  await waitFor(() =>
+    expect(mark()).toHaveAttribute("aria-label", "Goal: needs you"),
+  );
+  await act(async () => {
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await settle();
+  version = 1;
+  goal = activeGoal({ status: "paused", statusReason: "paused" });
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${SID}?back=1`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   await screen.findByText("Fixed the lexer too.");

@@ -69,6 +69,8 @@ The adapter is behind the `gateway` build tag (or `gateway.pachca` for this adap
 make build TAGS="gateway.pachca"
 ```
 
+A gateway-only build also needs the `http` tag while `httpserver.enable` is true (the default), otherwise `serve` stops before starting the bot. For a bot-only process set `httpserver.enable: false` or pass `--http=false`; for a browser build the full tag set.
+
 ```bash
 foxxycode serve --dry-run
 ```
@@ -84,7 +86,7 @@ The banner names the bot (`gateway     pachca`), and the log says `pachca bot co
 ## How the bot behaves
 
 - **Direct chat**: every message is for the bot, with or without a mention or a reply.
-- **Group chat or channel**: a group is where many people talk, so the bot answers only a message that mentions it (`@nickname`, or `<@id>`) or replies to one of its messages. A command needs the mention too, and so does a message in a thread opened under the bot's message. Everything else is left to the people in the chat.
+- **Group chat or channel**: a group is where many people talk, so the bot answers only a message that mentions it (`@nickname`, or `<@id>`) or replies to one of its messages. A command needs the same mention or a direct reply to the bot's message, and so does a message in a thread opened under it. Everything else is left to the people in the chat.
 - **Replies**: a person who replies to a message asks about it. The agent receives the replied-to message quoted in front of what the person wrote, the first line naming its author (`> Anna:`), in a direct chat and in a group alike, for the bot's own answer and for a colleague's message. A mention alone under a reply asks the agent to deal with the quoted message. The quote stays in the session's transcript; a settings command is never quoted. Naming the author needs the `users:read` scope; without it the quote has no author line.
 - **Order and catch-up**: the bot reads the events history every `poll_interval_seconds`, newest first, down to the last event it handled, and hands the new ones over oldest first. The position is kept in `<sessions>/gateway_pachca_state.json`, so a restart answers what was written while the bot was down. The very first start begins after the newest event in the history and leaves older ones alone.
 - **One turn at a time per session**: messages of one conversation queue up behind the running turn, and a stop or a restart waits up to 20 seconds for the running turn and the queued ones before the bot goes. A message that finds the queue full (32 waiting) is not taken, and the chat is told to send it again.

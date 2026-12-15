@@ -13,7 +13,8 @@
              Platform="x64"
              Description="FoxxyCode Agent desktop application"
              Comments="Installs FoxxyCode Agent and adds foxxycode to the user PATH" />
-    <MajorUpgrade AllowSameVersionUpgrades="yes"
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of FoxxyCode Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 

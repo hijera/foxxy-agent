@@ -44,10 +44,16 @@ New-Item -ItemType Directory -Force -Path $outputPath | Out-Null
 $candle = ""
 $light = ""
 if (![string]::IsNullOrWhiteSpace($env:WIX)) {
-    $candle = Join-Path $env:WIX "candle.exe"
-    $light = Join-Path $env:WIX "light.exe"
-    if (!(Test-Path -LiteralPath $candle -PathType Leaf) -or !(Test-Path -LiteralPath $light -PathType Leaf)) {
-        throw "WIX is set to '$env:WIX', but candle.exe or light.exe is missing there."
+    foreach ($directory in @($env:WIX, (Join-Path $env:WIX "bin"))) {
+        $candle = Join-Path $directory "candle.exe"
+        $light = Join-Path $directory "light.exe"
+        if ((Test-Path -LiteralPath $candle -PathType Leaf) -and (Test-Path -LiteralPath $light -PathType Leaf)) {
+            break
+        }
+        $candle = ""
+    }
+    if (!$candle) {
+        throw "Expected candle.exe and light.exe in '$env:WIX' or its bin subdirectory."
     }
 } else {
     $candleCommand = Get-Command "candle.exe" -ErrorAction SilentlyContinue
@@ -81,11 +87,8 @@ if ([string]::IsNullOrWhiteSpace($candle)) {
             Remove-Item -LiteralPath $extractPath -Recurse -Force
         }
         New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-        $tar = Join-Path $env:SystemRoot "System32\tar.exe"
-        & $tar -xf $zipPath -C $extractPath
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not extract portable WiX with tar.exe (exit code $LASTEXITCODE)."
-        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractPath)
         if (Test-Path -LiteralPath $wixPath) {
             Remove-Item -LiteralPath $wixPath -Recurse -Force
         }
@@ -111,25 +114,26 @@ if ([string]::IsNullOrWhiteSpace($safeVersion)) {
     $safeVersion = "dev"
 }
 $target = Join-Path $outputPath "foxxycode-desktop_${safeVersion}_windows_amd64.msi"
-$workPath = Join-Path $root "build\msi"
+$workPath = Join-Path $root ("build\msi-" + [guid]::NewGuid().ToString("N"))
 $stagePath = Join-Path $workPath "stage"
-if (Test-Path -LiteralPath $workPath) {
+New-Item -ItemType Directory -Path $stagePath | Out-Null
+try {
+    Copy-Item -LiteralPath $cliPath -Destination (Join-Path $stagePath "foxxycode.exe")
+    Copy-Item -LiteralPath $desktopPath -Destination (Join-Path $stagePath "foxxycode-desktop.exe")
+
+    $objectPath = Join-Path $workPath "product.wixobj"
+    $wxsPath = Join-Path $root "packaging\windows\product.wxs"
+    & $candle -nologo -arch x64 "-dProductVersion=$msiVersion" "-dSourceDir=$stagePath" -out $objectPath $wxsPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "WiX compiler failed with exit code $LASTEXITCODE."
+    }
+
+    & $light -nologo -sice:ICE61 -sice:ICE69 -sice:ICE91 -out $target -pdbout (Join-Path $workPath "foxxycode.wixpdb") $objectPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "WiX linker failed with exit code $LASTEXITCODE."
+    }
+} finally {
     Remove-Item -LiteralPath $workPath -Recurse -Force
-}
-New-Item -ItemType Directory -Force -Path $stagePath | Out-Null
-Copy-Item -LiteralPath $cliPath -Destination (Join-Path $stagePath "foxxycode.exe")
-Copy-Item -LiteralPath $desktopPath -Destination (Join-Path $stagePath "foxxycode-desktop.exe")
-
-$objectPath = Join-Path $workPath "product.wixobj"
-$wxsPath = Join-Path $root "packaging\windows\product.wxs"
-& $candle -nologo -arch x64 "-dProductVersion=$msiVersion" "-dSourceDir=$stagePath" -out $objectPath $wxsPath
-if ($LASTEXITCODE -ne 0) {
-    throw "WiX compiler failed with exit code $LASTEXITCODE."
-}
-
-& $light -nologo -sice:ICE61 -sice:ICE69 -sice:ICE91 -out $target -pdbout (Join-Path $workPath "foxxycode.wixpdb") $objectPath
-if ($LASTEXITCODE -ne 0) {
-    throw "WiX linker failed with exit code $LASTEXITCODE."
 }
 
 $artifact = Get-Item -LiteralPath $target

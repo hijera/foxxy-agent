@@ -85,7 +85,17 @@ func TestSearchFindsEveryPageByItsTitle(t *testing.T) {
 
 func testLibrary(t *testing.T, ver string) *Library {
 	t.Helper()
-	fsys := fstest.MapFS{
+	lib, err := Load(testFS(), ver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lib
+}
+
+// testFS is a small documentation tree: two groups, a page outside the tree,
+// links of every kind, a repeated heading and a heading inside code.
+func testFS() fstest.MapFS {
+	return fstest.MapFS{
 		"nav.yaml": {Data: []byte(`groups:
   - id: guide
     title: Guide
@@ -109,14 +119,9 @@ func testLibrary(t *testing.T, ver string) *Library {
         summary: Every configuration key.
 `)},
 		"guide/start.md": {Data: []byte("# Getting going\n\nRun `foxxycode` after the [install](../ref/keys.md#agentmax_turns).\n\n## Install\n\nDownload the archive. See [proxies](proxy.md) and [above](#install).\n\n![shot](../assets/start.png)\n\n```bash\n# not a heading\necho \"[x](proxy.md)\"\n```\n\n### Install\n\nThe second install heading.\n\n## Telegram bot\n\nThe bot talks to Telegram through the proxy of the gateway.\n")},
-		"guide/proxy.md": {Data: []byte("# Proxies\n\nEvery provider has a proxy setting: inherit, none or a URL.\n\n## Provider proxy\n\nThe proxy of a provider row routes its completions.\n\n## Environment\n\nHTTPS_PROXY is read when the setting is inherit. Code lives in [proxy.go](../../internal/llm/proxy.go).\n")},
+		"guide/proxy.md": {Data: []byte("# Proxies\n\nEvery provider has a proxy setting: inherit, none or a URL.\n\n## Provider proxy\n\nThe proxy of a provider row routes its completions.\n\n## Environment\n\nHTTPS_PROXY is read when the setting is inherit. Code lives in [proxy.go](../../internal/llm/proxy.go) and [`proxy_test.go`](../../internal/llm/proxy_test.go), not in `[x](y.md)`.\n")},
 		"ref/keys.md":    {Data: []byte("# Keys\n\n## agent.max_turns\n\nThe cap on ReAct rounds, max_turns for short.\n\n## gateways.telegram.proxy\n\nThe route of the Telegram bot.\n")},
 	}
-	lib, err := Load(fsys, ver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lib
 }
 
 func TestLoadSkipsPagesOutsideTheTreeAndKeepsMapOrder(t *testing.T) {
@@ -176,8 +181,15 @@ func TestLinksAreRewrittenForAReaderOutsideTheRepository(t *testing.T) {
 			}
 		}
 		proxy, _ := lib.Page("guide/proxy")
-		if want := "[proxy.go](https://github.com/hijera/foxxy-agent/blob/" + tc.ref + "/internal/llm/proxy.go)"; !strings.Contains(proxy.Markdown, want) {
-			t.Errorf("version %s: repository link not rewritten: %s", tc.ver, proxy.Markdown)
+		for _, want := range []string{
+			"[proxy.go](https://github.com/hijera/foxxy-agent/blob/" + tc.ref + "/internal/llm/proxy.go)",
+			// A link whose text is code is a link all the same.
+			"[`proxy_test.go`](https://github.com/hijera/foxxy-agent/blob/" + tc.ref + "/internal/llm/proxy_test.go)",
+			"not in `[x](y.md)`.",
+		} {
+			if !strings.Contains(proxy.Markdown, want) {
+				t.Errorf("version %s: repository link not rewritten (%s): %s", tc.ver, want, proxy.Markdown)
+			}
 		}
 	}
 }
@@ -186,13 +198,18 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 	lib := testLibrary(t, "dev")
 	for _, tc := range []struct{ in, slug, anchor string }{
 		{"guide/proxy", "guide/proxy", ""},
+		{"https://foxxycode.dev/docs/guide/proxy", "guide/proxy", ""},
+		{"https://www.foxxycode.dev/docs/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"guide/proxy.md", "guide/proxy", ""},
 		{"docs/guide/proxy.md", "guide/proxy", ""},
 		{"foxxycode:guide/proxy#environment", "guide/proxy", "environment"},
 		{"@foxxycode:guide/proxy#Environment", "guide/proxy", "environment"},
+		{"https://hijera.github.io/foxxy-agent/guide/proxy.md", "guide/proxy", ""},
 		{"https://foxxycode.dev/docs/guide/proxy", "guide/proxy", ""},
+		{"https://www.foxxycode.dev/docs/guide/proxy#environment", "guide/proxy", "environment"},
+		{"https://github.com/hijera/foxxy-agent/blob/main/docs/guide/proxy.md#environment", "guide/proxy", "environment"},
 		{"https://hijera.github.io/foxxy-agent/guide/proxy.md#environment", "guide/proxy", "environment"},
-		{"foxxycode.dev/docs/ref/keys#agentmax_turns", "ref/keys", "agentmax_turns"},
+		{"hijera.github.io/foxxy-agent/ref/keys.md#agentmax_turns", "ref/keys", "agentmax_turns"},
 		{" proxy ", "guide/proxy", ""},
 		{"Getting going", "guide/start", ""},
 		{"GUIDE/PROXY", "guide/proxy", ""},
@@ -205,6 +222,36 @@ func TestResolveTakesEverySpellingOfAPage(t *testing.T) {
 		if p.Slug != tc.slug || anchor != tc.anchor {
 			t.Errorf("Resolve(%q) = %s#%s, want %s#%s", tc.in, p.Slug, anchor, tc.slug, tc.anchor)
 		}
+	}
+}
+
+func TestRewriteLineTargetsLeavesAClosingBracketWithoutAnOpener(t *testing.T) {
+	line := rewriteLineTargets("Prose ](foo) is not a link.", "docs/features/start.md", "features/start", "main", nil)
+	if line != "Prose ](foo) is not a link." {
+		t.Fatalf("plain text was rewritten as a link: %s", line)
+	}
+}
+
+func TestRewriteLineTargetsMatchesTheActualOpeningBracket(t *testing.T) {
+	for _, tc := range []struct{ name, line, want string }{
+		{"linked image", "[![alt](img.png)](mcp.md)", "[![alt](https://raw.githubusercontent.com/hijera/foxxy-agent/main/docs/features/img.png)](foxxycode:features/mcp)"},
+		{"stray delimiter after a link", "[Proxy](proxy.md), then the literal ](example.md).", "[Proxy](foxxycode:features/proxy), then the literal ](example.md)."},
+		{"escaped closing bracket", `[Literal \]](mcp.md)`, `[Literal \]](foxxycode:features/mcp)`},
+		{"escaped candidate", `[literal \](mcp.md)`, `[literal \](mcp.md)`},
+		{"escaped image marker", `\![MCP](mcp.md)`, `\![MCP](foxxycode:features/mcp)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rewriteLineTargets(tc.line, "docs/features/start.md", "features/start", "main", nil); got != tc.want {
+				t.Fatalf("got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHeadingAnchorsDoNotCollideWithGeneratedSuffixes(t *testing.T) {
+	got := HeadingAnchors("## Setup\n\n## Setup\n\n## Setup-1\n")
+	if want := []string{"setup", "setup-1", "setup-1-1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("anchors = %v, want %v", got, want)
 	}
 }
 
@@ -285,7 +332,7 @@ func TestSnippetMarksTheMatchedWords(t *testing.T) {
 
 func TestTokenize(t *testing.T) {
 	got := tokenize("The agent.max_turns key, Sessions and Proxies; Сессии")
-	want := []string{"agent", "max_turns", "max", "turn", "key", "session", "proxy", "сессии"}
+	want := []string{"agent", "max_turns", "max", "turn", "key", "session", "proxy", "сесс"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tokenize = %v, want %v", got, want)
 	}
@@ -301,14 +348,14 @@ func TestReadSectionsAndContinuations(t *testing.T) {
 	if r.Heading == nil || r.Heading.Text != "Install" || !strings.HasPrefix(r.Text, "## Install") || !strings.Contains(r.Text, "The second install heading.") || strings.Contains(r.Text, "Telegram") {
 		t.Fatalf("section reading: %+v", r)
 	}
-	r, err = p.Read(ReadOptions{MaxBytes: 40})
+	r, err = p.Read(ReadOptions{MaxChars: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.From != 1 || r.Next == 0 || r.To >= r.Total {
 		t.Fatalf("a bounded reading does not continue: %+v", r)
 	}
-	next, err := p.Read(ReadOptions{Offset: r.Next, MaxBytes: -1})
+	next, err := p.Read(ReadOptions{Offset: r.Next, MaxChars: -1})
 	if err != nil || next.To != next.Total || next.Next != 0 || !strings.HasSuffix(next.Text, "the proxy of the gateway.") {
 		t.Fatalf("continuation: %+v %v", next, err)
 	}

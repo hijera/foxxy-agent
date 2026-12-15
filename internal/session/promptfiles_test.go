@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -850,7 +851,7 @@ func TestDocMentionIsBoundedWithTheWayToReadTheRest(t *testing.T) {
 		return nil
 	}
 	long := resolve("see @foxxycode:surfaces/web-ui")
-	if len(long.Text) > 70<<10 || !strings.Contains(long.Text, "foxxycode_docs_read") || !strings.Contains(long.Text, "#sessions  Sessions") {
+	if utf8.RuneCountInString(long.Text) > 70<<10 || !strings.Contains(long.Text, "foxxycode_docs_read") || !strings.Contains(long.Text, "#sessions  Sessions") {
 		t.Fatalf("a long page is cut with the way on (%d bytes):\n%s", len(long.Text), long.Text[max(0, len(long.Text)-600):])
 	}
 	short := resolve("see @foxxycode:mentions")

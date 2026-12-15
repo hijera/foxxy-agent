@@ -138,7 +138,7 @@ stands in for:
 go 1.26.0
 
 use (
-	./foxxycode-agent
+	./foxxy-agent
 	./tgfake
 )
 

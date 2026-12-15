@@ -39,6 +39,19 @@ type ImagePart struct {
 	Size     int    `json:"size,omitempty"`
 }
 
+// MessageSegment is one run of an assistant message's streamed text: what the
+// model produced on one channel consecutively, before the stream switched.
+type MessageSegment struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// Segment kinds of MessageSegment.Kind.
+const (
+	SegmentKindReasoning = "reasoning"
+	SegmentKindContent   = "content"
+)
+
 // Message is a single turn in a conversation.
 type Message struct {
 	Role    Role   `json:"role"`
@@ -59,9 +72,15 @@ type Message struct {
 	ReasoningSignature string `json:"reasoning_signature,omitempty"`
 	// ReasoningDurationMs wall clock between first streamed reasoning delta and UI-equivalent finish
 	// (first non-whitespace text delta or first tool-call chunk); omitted when unset or zero.
-	ReasoningDurationMs int64      `json:"reasoning_duration_ms,omitempty"`
-	ToolCalls           []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID          string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	ReasoningDurationMs int64 `json:"reasoning_duration_ms,omitempty"`
+	// Segments are the reasoning and content runs of an assistant message in
+	// the order the stream produced them; concatenating the runs of one kind
+	// reproduces Reasoning / Content. Stored only when that order is not one
+	// of the trivial ones the flat fields already reconstruct - nothing, one
+	// run, reasoning then content - so an ordinary message stays a flat pair.
+	Segments   []MessageSegment `json:"segments,omitempty"`
+	ToolCalls  []ToolCall       `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"` // for RoleTool messages
 	// Rules, on a RoleTool message, are the project rules the call brought
 	// into play for the first time, rendered as the model reads them after
 	// Content. They are kept apart from the output, which every surface shows

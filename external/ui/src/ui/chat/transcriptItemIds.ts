@@ -49,13 +49,18 @@ export function stableGoalTurnItemId(userTurnIndex: number): string {
  * of: how many of each the turn had before the page is not known there, so
  * they are named after their message's index in the history. The older page
  * holding the start of the turn numbers its own rows `th_<turn>_<k>`, so the
- * two never collide once both are on screen.
+ * two never collide once both are on screen. One message can carry several
+ * reasoning runs (a provider that resumes thinking after text), so a run past
+ * the first is named after its place in the message.
  */
 export function partialTurnThinkingItemId(
   userTurnIndex: number,
   messageIndex: number,
+  indexInMessage = 0,
 ): string {
-  return `th_${userTurnIndex}_m${messageIndex}`;
+  return indexInMessage === 0
+    ? `th_${userTurnIndex}_m${messageIndex}`
+    : `th_${userTurnIndex}_m${messageIndex}_${indexInMessage}`;
 }
 
 export function partialTurnAssistantItemId(

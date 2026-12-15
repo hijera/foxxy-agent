@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/docs"
@@ -16,6 +17,7 @@ const ToolDocsRead = "foxxycode_docs_read"
 type docsReadArgs struct {
 	Page   string `json:"page"`
 	Offset int    `json:"offset"`
+	Lang   string `json:"lang"`
 }
 
 // DocsReadTool reads a page or a section of FoxxyCode's own documentation,
@@ -44,6 +46,7 @@ func DocsReadTool() *tooling.Tool {
 						"type":        "integer",
 						"description": "Line to continue at, from 1, counted within the page or the section; the previous part names it.",
 					},
+					"lang": docsLangProperty(),
 				},
 			},
 		},
@@ -51,12 +54,12 @@ func DocsReadTool() *tooling.Tool {
 	}
 }
 
-func executeDocsRead(_ context.Context, argsJSON string, _ *tooling.Env) (string, error) {
+func executeDocsRead(_ context.Context, argsJSON string, env *tooling.Env) (string, error) {
 	args, err := tooling.ParseArgs[docsReadArgs](argsJSON)
 	if err != nil {
 		return "", err
 	}
-	lib, err := docs.Default()
+	lib, err := docs.For(docsLang(args.Lang, env, docs.English))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", ToolDocsRead, err)
 	}
@@ -87,9 +90,11 @@ func formatDocsReading(version string, r docs.Reading) string {
 	}
 	ref := docs.Ref(r.Page.Slug, anchor)
 	fmt.Fprintf(&b, "[FoxxyCode %s documentation] %s\n", version, title)
+	// One address family: the public Pages URL of the page, with the heading's
+	// own-language fragment when the reading is a section.
 	publicURL := r.Page.SiteURL()
-	if anchor != "" {
-		publicURL += "#" + anchor
+	if r.Heading != nil {
+		publicURL += "#" + url.PathEscape(r.Heading.Local)
 	}
 	fmt.Fprintf(&b, "reference: %s, lines %d-%d of %d; public address: %s\n\n", ref, r.From, r.To, r.Total, publicURL)
 	b.WriteString(r.Text)
@@ -101,7 +106,7 @@ func formatDocsReading(version string, r docs.Reading) string {
 	if r.Heading != nil {
 		what = "section"
 	}
-	fmt.Fprintf(&b, "\n[The %s continues at line %d of %d: call %s with page %q and offset=%d", what, r.Next, r.Total, ToolDocsRead, ref, r.Next)
+	fmt.Fprintf(&b, "\n[The %s continues at line %d of %d: call %s with page %q, offset=%d and lang=%q", what, r.Next, r.Total, ToolDocsRead, ref, r.Next, r.Page.Lang)
 	if r.Heading == nil && len(r.Page.Sections()) > 0 {
 		fmt.Fprintf(&b, ", or read one section with page \"%s#<anchor>\". The sections of the page:\n%s]\n", r.Page.Slug, r.Page.Outline())
 		return b.String()

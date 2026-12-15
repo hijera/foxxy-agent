@@ -23,6 +23,7 @@ import {
 import { SwitchField } from "../settings/SwitchField";
 import { setEditsPresentation, useEditsPresentation } from "../changes/editsPresentation";
 import { readEditsStartExpanded, writeEditsStartExpanded } from "../changes/diffViewPrefs";
+import { NotificationsSetting } from "../pwa/NotificationsSetting";
 
 function subscribeTheme(onStoreChange: () => void): () => void {
   const obs = new MutationObserver(onStoreChange);
@@ -217,7 +218,8 @@ export function AppearanceLanguagePicker(props: {
 /** AppearanceThemePicker renders the theme swatch grid (no panel chrome) so it can
  * be embedded as a Settings tab. Theme selection applies immediately and is
  * client-side only (no config save). The language picker sits right under it and
- * does persist, so the config doc is threaded through to it. */
+ * does persist, so the config doc is threaded through to it. The system
+ * notifications switch follows it. */
 export function AppearanceThemePicker(props: {
   doc?: Record<string, unknown>;
   setDoc?: (next: Record<string, unknown>) => void;
@@ -252,6 +254,7 @@ export function AppearanceThemePicker(props: {
         ))}
       </div>
       <AppearanceLanguagePicker doc={props.doc} setDoc={props.setDoc} />
+      <NotificationsSetting />
       <EditsPresentationPicker />
       <EditsStartExpandedSwitch />
       <AppearanceEffectsSwitch doc={props.doc} setDoc={props.setDoc} />

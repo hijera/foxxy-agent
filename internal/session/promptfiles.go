@@ -137,6 +137,9 @@ func sliceLines(text string, startLine, endLine int) (string, error) {
 // ErrFolderAttach means a path refers to a directory; only file content may be attached.
 var ErrFolderAttach = errors.New("folder paths cannot be attached as file content")
 
+// ErrNotRegularFile rejects FIFOs, sockets and devices before opening them can block.
+var ErrNotRegularFile = errors.New("only regular files can be attached as file content")
+
 // ErrNotDecodableText means a file is binary, or text in an encoding that could
 // not be identified, so there is nothing meaningful to inline into a prompt.
 var ErrNotDecodableText = errors.New("file is not text: it is binary or its encoding could not be detected (UTF-8 and common legacy encodings are supported)")
@@ -163,10 +166,13 @@ func ReadWorkspaceUTF8(cwdAbs, relPath string) (content string, mime string, err
 	if st.IsDir() {
 		return "", "", ErrFolderAttach
 	}
+	if !st.Mode().IsRegular() {
+		return "", "", ErrNotRegularFile
+	}
 	if st.Size() > MaxPromptAttachmentBytes {
 		return "", "", fmt.Errorf("file too large (max %d bytes)", MaxPromptAttachmentBytes)
 	}
-	f, err := os.Open(abs)
+	f, err := openAttachmentFile(abs)
 	if err != nil {
 		return "", "", err
 	}

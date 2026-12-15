@@ -143,11 +143,15 @@ func TestSubagentHTTPRewindingAChildIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != rig.parent {
-		names := make([]string, 0, len(entries))
-		for _, e := range entries {
-			names = append(names, e.Name())
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			if _, err := os.Stat(filepath.Join(rig.store.Root, e.Name(), "session.json")); err == nil {
+				names = append(names, e.Name())
+			}
 		}
+	}
+	if len(names) != 1 || names[0] != rig.parent {
 		t.Fatalf("session bundles after the refusals = %v, want only the parent", names)
 	}
 	want := filepath.Join(rig.store.SessionPath(rig.parent), session.ChildSessionsDirName, childID)

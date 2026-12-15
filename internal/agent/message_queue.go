@@ -43,7 +43,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 				a.log.Warn("save queued files to assets", "error", err)
 			}
 		}
-		content := a.resolveQueuedMessage(q.Text)
+		content := a.resolveQueuedMessage(q.Text, q.Lang)
 		if note := filePathsNote(images); note != "" {
 			content += "\n\n" + note
 		}

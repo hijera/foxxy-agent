@@ -136,7 +136,8 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   }
   if (path.startsWith("/foxxycode/scheduler/jobs/nightly")) return json(job);
   if (path.startsWith("/foxxycode/scheduler/jobs")) return json({ scheduler, jobs: [job] });
-  if (path === "/foxxycode/docs") return json(docsContents);
+  if (path === "/foxxycode/docs" || path.startsWith("/foxxycode/docs?"))
+    return json(docsContents);
   if (path.startsWith("/foxxycode/docs/page")) return json(docsPage);
   if (path === "/foxxycode/config/schema") return json(configSchema);
   if (path === "/foxxycode/config") return json({ models: [{ model: "fake/alpha" }] });

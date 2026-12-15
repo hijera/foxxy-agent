@@ -264,6 +264,10 @@ func TestFoxxyCodeMentionsCheckPost(t *testing.T) {
 	if code, body := post(`{"text":"no mentions here"}`); code != http.StatusOK || !strings.Contains(body, `"mentions":[]`) {
 		t.Fatalf("a draft without mentions: %d %s", code, body)
 	}
+	if code, body := post(`{"text":"Explain @foxxycode:features/sessions#git-worktree","lang":"ru"}`); code != http.StatusOK ||
+		!strings.Contains(body, `"kind":"doc"`) {
+		t.Fatalf("a Russian section anchor from an English draft: %d %s", code, body)
+	}
 	if code, _ := post(`{"text":`); code != http.StatusBadRequest {
 		t.Fatalf("broken JSON: status %d, want 400", code)
 	}

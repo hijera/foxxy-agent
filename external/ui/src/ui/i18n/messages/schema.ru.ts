@@ -933,6 +933,17 @@ export const schemaTextRu: Record<string, string> = {
   "Verify before closing": "Подтверждать перед закрытием",
   "Before a goal is closed, a read-only subagent opens the workspace and confirms every requirement the check found met.":
     "Прежде чем закрыть цель, субагент с инструментами только на чтение открывает рабочую папку и подтверждает каждое требование, которое проверка сочла выполненным.",
+  "Command safety (decisions)": "Безопасность команд (decisions)",
+  "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about, or rejected in bypass mode.":
+    "До проверки разрешения спрашивать у API decisions NeuralDeep, безопасна ли shell-команда. Безопасная выполняется без запроса; о небезопасной спрашивают или отклоняют её в режиме bypass.",
+  "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in ask and accept_edits and rejected in bypass. The allowlist, session grants, a hook's allow and commands you approved in a prompt are not checked.":
+    "Проверять вызовы run_command и ssh_run_command, которые вы не разрешили явно, до проверки разрешения. Безопасная команда выполняется без запроса; о небезопасной спрашивают в режимах ask и accept_edits, а в bypass её отклоняют. Команды из списка разрешённых, с грантом сессии, с allow от хука или одобренные вами в запросе не проверяются.",
+  "Decisions model": "Модель decisions",
+  "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request. clef-flash: up to 8192 tokens, ~150 ms.":
+    "frida-decisions: проход энкодера, до 512 токенов текста команды, около 20 мс на запрос. clef-flash: до 8192 токенов, около 150 мс.",
+  "Unsafe threshold": "Порог небезопасности",
+  "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.":
+    "Вероятность варианта unsafe, начиная с которой команда считается небезопасной. 0 использует значение по умолчанию (0,5); меньший порог строже, больший пропускает пограничные команды.",
   "Allow disabling reasoning": "Разрешить отключение рассуждения",
   "Expose Off in the reasoning selector for this model. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically.":
     "Показывает Off в селекторе рассуждения этой модели. Включайте только если это развёртывание провайдера и модели выполняет запрос FoxxyCode на отключение рассуждения; FoxxyCode не может проверить это автоматически.",
@@ -1004,4 +1015,6 @@ export const schemaEnumLabelRu: Record<string, string> = {
   ddg: "DuckDuckGo",
   google: "Google",
   searxng: "SearXNG",
+  "frida-decisions": "frida-decisions",
+  "clef-flash": "clef-flash",
 };

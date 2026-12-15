@@ -20,6 +20,7 @@ type PendingPermissionRecord struct {
 	Options   []acp.PermissionOption `json:"options"`
 	ToolName  string                 `json:"toolName,omitempty"`
 	ArgsJSON  string                 `json:"argsJson,omitempty"`
+	TurnLang  string                 `json:"turnLang,omitempty"`
 }
 
 // WritePendingPermission stores an in-flight permission gate on disk (survives process restart).
@@ -39,6 +40,7 @@ func WritePendingPermission(sessionDir string, params acp.PermissionRequestParam
 		Options:   params.Options,
 		ToolName:  strings.TrimSpace(toolName),
 		ArgsJSON:  argsJSON,
+		TurnLang:  params.TurnLang,
 	}
 	return writeJSONAtomic(filepath.Join(dir, pendingPermissionFileName), rec)
 }
