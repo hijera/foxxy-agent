@@ -13,8 +13,9 @@ source is the **repo root** (this plugin lives at `editors/intellij/`); there is
 
 **Coddy alternative.** Select a full **Coddy 1.4.60+** executable under **Settings | Tools |
 FoxxyCode | Binary path**. The first window starts `coddy serve -d` on the configured port (12345
-when the port setting is 0); later windows attach to that daemon and closing a window leaves it
-running. The plugin reports a port already occupied by a non-Coddy listener. It executes file
+when the port setting is 0). Other windows attach only when the live dispatcher recorded in
+`<home>/serve.json` has the same home, project directory, host and port. Use a separate home and
+port for another project. Closing a window leaves the daemon running. The plugin reports a port already occupied by a non-Coddy listener. It executes file
 operations through Coddy's synchronous `ToolExecute` hook and supplies open-buffer context through
 `FirstPrompt`. It also bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF
 polyfills and legacy CSS, and installs it through `serve --add-extension`. On every attachment it

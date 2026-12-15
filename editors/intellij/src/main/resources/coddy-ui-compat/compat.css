@@ -17,12 +17,12 @@ html[data-coddy-engine="legacy"] .appearance-swatch-label {
   box-sizing: border-box;
 }
 
-html[data-coddy-engine="legacy"] button[data-testid="composer-workspace-chip"] {
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] button[data-testid="composer-workspace-chip"] {
   pointer-events: none;
   cursor: default;
 }
 
-html[data-coddy-engine="legacy"] .workspace-open-folder,
-html[data-coddy-engine="legacy"] .workspace-modal {
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] .workspace-open-folder,
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] .workspace-modal {
   display: none !important;
 }

@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
-import { ProcessManager, StartCancelledError } from "./process/processManager";
+import { ProcessManager, StartCancelledError, type StartResult } from "./process/processManager";
 import { BackendKind, hasNativeIdeApi } from "./process/backendKind";
-import { CoddyHookService, resolveCoddyHome } from "./hooks/hookService";
+import { CoddyHookService } from "./hooks/hookService";
 import type { ProxyEnv } from "./process/proxyEnv";
 import { IdeDiffService } from "./diff/ideDiffService";
 import { EditorStateService } from "./ide/editorStateService";
@@ -323,8 +323,8 @@ async function configureBackend(kind: BackendKind, notifySharedServices = false)
   try {
     if (kind === BackendKind.CODDY) {
       if (notifySharedServices) void warn(t("process.warning.coddySubsystems"));
-      const home = activeCoddyHome ?? resolveCoddyHome(readSettings().home, currentWorkspaceRoot());
-      await coddyHookService.start(home);
+      if (activeCoddyHome) await coddyHookService.start(activeCoddyHome);
+      else await coddyHookService.stop();
     } else {
       await coddyHookService.stop();
     }
@@ -362,7 +362,7 @@ function stopNativeServices(): void {
 }
 
 /** Start or restart the server with a notification progress indicator. */
-async function startServer(mode: "start" | "restart"): Promise<{ baseUrl: string; kind: BackendKind }> {
+async function startServer(mode: "start" | "restart"): Promise<StartResult> {
   if (!processManager) throw new Error(t("process.error.startFailed"));
   const pm = processManager;
   let progressReport: ((increment: number, message?: string) => void) | null = null;
@@ -384,9 +384,9 @@ async function startController(controller: FoxxyCodePanelController): Promise<vo
   const generation = backendGeneration;
   controller.showStatus(t("process.status.starting"));
   try {
-    const { baseUrl, kind } = await startServer("start");
+    const { baseUrl, kind, coddyHome } = await startServer("start");
     if (generation !== backendGeneration) return;
-    activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
+    activeCoddyHome = coddyHome ?? null;
     await configureBackend(kind, true);
     activeBackendKind = kind;
     if (generation !== backendGeneration) return;
@@ -414,9 +414,13 @@ async function restartActive(): Promise<void> {
   const generation = ++backendGeneration;
   for (const controller of panelControllers()) controller.showStatus(t("process.status.restarting"));
   try {
-    const { baseUrl, kind } = await startServer("restart");
+    activeBackendKind = null;
+    activeCoddyHome = null;
+    await coddyHookService?.stop();
     if (generation !== backendGeneration) return;
-    activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
+    const { baseUrl, kind, coddyHome } = await startServer("restart");
+    if (generation !== backendGeneration) return;
+    activeCoddyHome = coddyHome ?? null;
     await configureBackend(kind, true);
     activeBackendKind = kind;
     if (generation !== backendGeneration) return;
@@ -528,9 +532,9 @@ class FoxxyCodeViewProvider implements vscode.WebviewViewProvider {
     const generation = backendGeneration;
     controller.showStatus(t("process.status.starting"));
     try {
-      const { baseUrl, kind } = await startServer("start");
+      const { baseUrl, kind, coddyHome } = await startServer("start");
       if (generation !== backendGeneration) return;
-      activeCoddyHome = kind === BackendKind.CODDY ? resolveCoddyHome(readSettings().home, currentWorkspaceRoot()) : null;
+      activeCoddyHome = coddyHome ?? null;
       await configureBackend(kind, true);
       activeBackendKind = kind;
       if (generation !== backendGeneration) return;

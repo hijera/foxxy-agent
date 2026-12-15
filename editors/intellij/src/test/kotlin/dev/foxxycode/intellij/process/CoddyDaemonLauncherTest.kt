@@ -11,6 +11,41 @@ import org.junit.Test
 
 class CoddyDaemonLauncherTest {
     @Test
+    fun rejectsForeignDaemonBeforeSyncOrRestart() {
+        var synced = false
+        var restarted = false
+        val launcher = launcher(ready = { true }, owns = { false },
+            runCommand = { restarted = true; "" }, syncExtension = { _, _ -> synced = true })
+        assertThrows(IllegalStateException::class.java) { launcher.attachOrStart("127.0.0.1", 16001) {} }
+        assertThrows(IllegalStateException::class.java) { launcher.restart("127.0.0.1", 16001) {} }
+        assertFalse(synced)
+        assertFalse(restarted)
+    }
+
+    @Test
+    fun dispatcherMustOwnEndpointHomeAndProject() {
+        val home = java.nio.file.Files.createTempDirectory("coddy-test").toFile()
+        val project = File(home, "a=b").apply { mkdir() }
+        val url = "http://127.0.0.1:12345/"
+        val record = File(home, "serve.json")
+        val args = listOf("-H=127.0.0.1", "-P=12345", "-home=$home", "-cwd=$project")
+        fun save(pid: Long, flags: List<String>, worker: Long = ProcessHandle.current().pid()) {
+            record.writeText(com.google.gson.Gson().toJson(mapOf("pid" to pid, "worker_pid" to worker, "args" to flags)))
+        }
+        assertFalse(matchesCoddyDaemon(home, project.path, url))
+        save(ProcessHandle.current().pid(), args)
+        assertTrue(matchesCoddyDaemon(home, project.path, url))
+        assertFalse(matchesCoddyDaemon(home, home.path, url))
+        assertFalse(matchesCoddyDaemon(home, project.path, "http://127.0.0.1:12346/"))
+        save(ProcessHandle.current().pid(), args + "-home=$project")
+        assertFalse(matchesCoddyDaemon(home, project.path, url))
+        save(ProcessHandle.current().pid(), args, worker = 0)
+        assertFalse(matchesCoddyDaemon(home, project.path, url))
+        save(-1, args)
+        assertFalse(matchesCoddyDaemon(home, project.path, url))
+    }
+
+    @Test
     fun daemonArgumentsAreNotExpandedByTheWindowsShell() {
         org.junit.Assume.assumeTrue(com.intellij.openapi.util.SystemInfo.isWindows)
         val java = File(System.getProperty("java.home"), "bin/java.exe")
@@ -177,6 +212,7 @@ class CoddyDaemonLauncherTest {
     private fun launcher(
         ready: (String) -> Boolean,
         runCommand: (List<String>) -> String,
+        owns: (String) -> Boolean = { true },
         syncExtension: (String, File) -> Unit = { _, _ -> },
         portAvailable: (Int, String) -> Boolean = { _, _ -> true },
         now: () -> Long = System::currentTimeMillis,
@@ -191,6 +227,7 @@ class CoddyDaemonLauncherTest {
         syncExtension = syncExtension,
         portAvailable = portAvailable,
         ready = ready,
+        owns = owns,
         runCommand = runCommand,
         now = now,
         sleep = sleep,

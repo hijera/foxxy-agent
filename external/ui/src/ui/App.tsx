@@ -631,10 +631,21 @@ export function App() {
     const row = readClientDraftSessions().find((r) => r.localId === id);
     return row?.draftText || "";
   });
-  // Paste-to-chip literals: `path:start-end` → the exact text the user pasted,
-  // attached verbatim at send time. Lost on reload — the backend then re-reads
-  // the line range from the file instead. Capped; cleared after an accepted send.
-  const pasteLiteralsRef = useRef(new Map<string, { literal: string }>());
+  // Bind pasted text to the draft that owns the chip. After a reload the
+  // backend falls back to reading the line range from disk.
+  const pasteLiteralsRef = useRef(new Map<string, string>());
+  function rememberPaste(key: string, literal: string) {
+    const pastes = pasteLiteralsRef.current;
+    pastes.set(key, literal);
+    if (pastes.size > 32) pastes.delete(pastes.keys().next().value!);
+  }
+  function restorePastes(owner: string, sent: Map<string, string>) {
+    for (const [range, literal] of sent) {
+      const key = owner + "\0" + range;
+      // The next draft may already contain a newer paste of the same range.
+      if (!pasteLiteralsRef.current.has(key)) rememberPaste(key, literal);
+    }
+  }
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
@@ -1405,6 +1416,7 @@ export function App() {
   }, [generating, sessionId]);
 
   const sidebarActiveId = sessionId.trim() || activeDraftId.trim();
+  const pastePrefix = `${sidebarActiveId}\0`;
 
   const sessionsForSidebar = useMemo(() => {
     const rows = mergeSessionsWithDrafts(sessions, clientDraftSessions);
@@ -1945,9 +1957,11 @@ export function App() {
   const [startNotice, setStartNotice] = useState("");
   // What the start screen gets back when a first send returns to it: set just
   // before the route leaves the chat, taken by the effect that sees it go.
-  const startScreenRestoreRef = useRef<{ text: string; files: File[] } | null>(
-    null,
-  );
+  const startScreenRestoreRef = useRef<{
+    text: string;
+    files: File[];
+    pastes: Map<string, string>;
+  } | null>(null);
   const heroAccentVerb = useMemo(
     () => pickHeroAccentVerb(sessionId, heroHomeGeneration),
     [sessionId, heroHomeGeneration],
@@ -5080,6 +5094,15 @@ export function App() {
       return;
     }
     const localId = existing || newClientDraftId();
+    if (!existing) {
+      const pastes = pasteLiteralsRef.current;
+      for (const [key, paste] of pastes) {
+        if (key.startsWith(pastePrefix)) {
+          pastes.delete(key);
+          pastes.set(localId + key, paste);
+        }
+      }
+    }
     const rows = upsertClientDraftSession({
       localId,
       draftText: text,
@@ -5718,6 +5741,7 @@ export function App() {
       const back = startScreenRestoreRef.current;
       startScreenRestoreRef.current = null;
       setItems([]);
+      if (back) restorePastes("", back.pastes);
       setDraft(back ? back.text : "");
       if (back && back.files.length > 0) setComposerFiles(back.files);
       setSessionLoading(false);
@@ -6689,6 +6713,16 @@ export function App() {
   ) {
     // One key per intentional submission; reconnects attach to the existing stream.
     const requestId = randomSessionId();
+    // Transfer the submitted draft to this request before any await. A
+    // refused first send may restore it under a newly assigned session id.
+    const sentPastes = new Map<string, string>();
+    if (opts?.restoreOnRefusal) {
+      for (const [key, literal] of pasteLiteralsRef.current) {
+        if (!key.startsWith(pastePrefix)) continue;
+        sentPastes.set(key.slice(pastePrefix.length), literal);
+        pasteLiteralsRef.current.delete(key);
+      }
+    }
     const abortCtl = new AbortController();
     let postSessionKey = "";
     let completedNormally = false;
@@ -6722,7 +6756,8 @@ export function App() {
     // never admitted the bubble goes away without the transcript merge that
     // would have revoked them, so giveBack returns them here.
     let optimisticBlobUrls: string[] = [];
-    const restoreToComposer = () => {
+    const restoreToComposer = (owner: string) => {
+      restorePastes(owner, sentPastes);
       setDraft((current) =>
         !current.trim() || current.trim() === text.trim()
           ? text
@@ -6735,7 +6770,7 @@ export function App() {
           ...prev.filter((f) => !files.includes(f)),
         ]);
     };
-    const giveBack = () => {
+    const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
       if (userItemId)
         applyStreamItemsForSession(key, (prev) =>
@@ -6748,7 +6783,7 @@ export function App() {
         (key && viewedSessionIdRef.current.trim() !== key)
       )
         return;
-      restoreToComposer();
+      restoreToComposer(returningHome ? "" : key || sidebarActiveId);
     };
     // The opened session's settings are still being read, so the selectors
     // name another session's, and what a prompt takes from them (the mode as
@@ -6988,7 +7023,7 @@ export function App() {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still
           // made and the text in the composer, and says why nothing was sent.
-          giveBack();
+          giveBack(true);
           // The folder may already have created an empty bundle before the
           // branch failed; do not leave it hidden in History.
           void fetch(
@@ -7018,10 +7053,11 @@ export function App() {
           const viewing = viewedSessionIdRef.current.trim();
           if (opts?.restoreOnRefusal) {
             if (!viewing) {
-              restoreToComposer();
+              restoreToComposer("");
             } else {
               startScreenRestoreRef.current = {
                 text,
+                pastes: sentPastes,
                 files: opts.files ?? [],
               };
             }
@@ -7040,7 +7076,6 @@ export function App() {
       // The "@" mentions of the text are resolved by the server, when the
       // message is sent (internal/session/mentions.go): one grammar for
       // every surface, so nothing is derived here but the recent picks.
-      const sentPastes = new Map<string, { literal: string }>();
       const profileModel = (PROFILE_MODES as readonly string[]).includes(mode);
       if (profileModel) {
         const atts = extractAtFileAttachments(text);
@@ -7050,16 +7085,12 @@ export function App() {
           (a) =>
             a.startLine != null &&
             a.endLine != null &&
-            pasteLiteralsRef.current.has(
-              `${a.path}:${a.startLine}-${a.endLine}`,
-            ),
+            sentPastes.has(`${a.path}:${a.startLine}-${a.endLine}`),
         );
         if (literalAtts.length > 0) {
           reqBody.attachments = literalAtts.map((a) => {
             const key = `${a.path}:${a.startLine}-${a.endLine}`;
-            const paste = pasteLiteralsRef.current.get(key)!;
-            sentPastes.set(key, paste);
-            const { literal } = paste;
+            const literal = sentPastes.get(key)!;
             return {
               path: a.path,
               source: {
@@ -7190,15 +7221,7 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
-      if (res.ok) {
-        // A later paste can reuse the same range and even the same text.
-        for (const [key, paste] of sentPastes) {
-          if (pasteLiteralsRef.current.get(key) === paste) {
-            pasteLiteralsRef.current.delete(key);
-          }
-        }
-        opts?.onAccepted?.();
-      }
+      if (res.ok) opts?.onAccepted?.();
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");
@@ -9869,7 +9892,20 @@ export function App() {
             {...(subagentTranscript
               ? {}
               : { goal: viewedSessionGoal, goalActions })}
-            onDraftChange={setDraft}
+            onDraftChange={(value) => {
+              const pastes = pasteLiteralsRef.current;
+              if (pastes.size) {
+                const keys = new Set(
+                  extractAtFileAttachments(value).map(
+                    (a) => `${pastePrefix}${a.path}:${a.startLine}-${a.endLine}`,
+                  ),
+                );
+                for (const key of pastes.keys()) {
+                  if (key.startsWith(pastePrefix) && !keys.has(key)) pastes.delete(key);
+                }
+              }
+              setDraft(value);
+            }}
             onMentionArtifact={(path: string) =>
               setDraft((current) => {
                 // The mention grammar needs a quoted path when it carries
@@ -9977,18 +10013,9 @@ export function App() {
                 }
               : {})}
             {...(knownSkillNames.size > 0 ? { knownSkillNames } : {})}
-            onPasteChipCaptured={(key, literal) => {
-              const m = pasteLiteralsRef.current;
-              m.set(key, { literal });
-              // Bound the map: drop oldest entries past 32 (Map keeps insertion order).
-              while (m.size > 32) {
-                const oldest = m.keys().next().value;
-                if (oldest == null) {
-                  break;
-                }
-                m.delete(oldest);
-              }
-            }}
+            onPasteChipCaptured={(key, literal) =>
+              rememberPaste(pastePrefix + key, literal)
+            }
             onDocsCommand={openDocsCommand}
             onMCPCommand={() => {
               setDraft("");

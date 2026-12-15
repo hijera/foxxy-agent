@@ -81,17 +81,22 @@ class FoxxyCodeSettings : PersistentStateComponent<FoxxyCodeSettings.State> {
          * the switches per call, so a mid-session toggle costs a round trip at
          * most until the stream reconnects.
          */
-        fun delegatedHandles(state: State): String {
-            if (!state.ideToolExecution) return ""
+        fun delegatedHandles(state: State): String = enabledTools(state, false).joinToString(",")
+
+        fun coddyMatcher(state: State): String = enabledTools(state, true).joinToString("|")
+
+        private fun enabledTools(state: State, coddy: Boolean): List<String> {
+            if (!state.ideToolExecution) return emptyList()
             val on = mutableListOf("write", "edit", "apply_patch")
             // Only Coddy hooks intercept commands. FoxxyCode owns process timeouts.
+            if (coddy && state.ideExecTerminal) on.add("run_command")
             if (state.ideExecRead) on.add("read")
-            if (state.ideExecPlanWrite) on.add("plan_write")
+            if (!coddy && state.ideExecPlanWrite) on.add("plan_write")
             if (state.ideExecMkdir) on.add("mkdir")
             if (state.ideExecRm) on.add("rm")
             if (state.ideExecMv) on.add("mv")
             if (state.ideExecTouch) on.add("touch")
-            return on.joinToString(",")
+            return on
         }
     }
 }

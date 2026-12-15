@@ -13,7 +13,12 @@ class TerminalInterceptionSettingTest {
         assertFalse(state.ideExecTerminal)
         assertFalse(FoxxyCodeSettings.delegatedHandles(state).split(',').contains("run_command"))
 
+        assertFalse(FoxxyCodeSettings.coddyMatcher(state).contains("run_command"))
         state.ideExecTerminal = true
+        state.ideExecRm = false
+        assertEquals("write|edit|apply_patch|run_command|read|mkdir|mv|touch", FoxxyCodeSettings.coddyMatcher(state))
+        state.ideToolExecution = false
+        assertEquals("", FoxxyCodeSettings.coddyMatcher(state))
         assertFalse(FoxxyCodeSettings.delegatedHandles(state).split(',').contains("run_command"))
     }
 

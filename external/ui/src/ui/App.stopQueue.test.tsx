@@ -2083,6 +2083,45 @@ describe("paste-chip recovery", () => {
     ).toBe("second pasted fragment");
   });
 
+  test("a refused first post returns the literal to the newly opened chat", async () => {
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    history.replaceState(null, "", "/#/");
+    let refused = false;
+    backend.override = (r) => {
+      if (r.path === "/foxxycode/ide/paste-classify")
+        return json({
+          kind: "file",
+          pathRel: "a.go",
+          startLine: 1,
+          endLine: 1,
+        });
+      if (r.path === "/v1/responses" && !refused) {
+        refused = true;
+        return json({ error: { message: "too large" } }, 413);
+      }
+      return undefined;
+    };
+    render(
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.paste(composer(), {
+      clipboardData: { getData: () => "unsaved first paste" },
+    });
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    const requests = backend.requests.filter((r) => r.path === "/v1/responses");
+    expect(
+      JSON.parse(String(requests[1]!.init.body)).attachments?.[0].source
+        .literal,
+    ).toBe("unsaved first paste");
+  });
+
   test("Stop during the pre-send wait preserves the copied literal for retry", async () => {
     const gate = deferred<void>();
     const beforeSend = vi.fn(() => gate.promise);
@@ -2116,4 +2155,32 @@ describe("paste-chip recovery", () => {
       .foxxycodeBeforeSend;
     window.sessionStorage.removeItem("foxxycode.embed");
   });
+});
+
+test("a discarded paste stays out of a later typed mention in another chat", async () => {
+  window.sessionStorage.setItem("foxxycode.embed", "intellij");
+  backend.override = (r) =>
+    r.path === "/foxxycode/ide/paste-classify"
+      ? json({ kind: "file", pathRel: "a.go", startLine: 1, endLine: 1 })
+      : undefined;
+  await mount();
+  fireEvent.paste(composer(), {
+    clipboardData: { getData: () => "DISCARDED ORIGINAL" },
+  });
+  await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+  await send("unrelated prompt");
+  backend.activity.set(A, false);
+  await act(async () => {
+    backend.posts[0]!.stream.end();
+  });
+  await navigate(B);
+  fireEvent.change(composer(), { target: { value: "show current @a.go:1-1" } });
+  await screen.findByRole("button", { name: "Send" });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(backend.posts).toHaveLength(2));
+  const bodies = backend.requests
+    .filter((r) => r.path === "/v1/responses")
+    .map((r) => JSON.parse(String(r.init.body)));
+  expect(bodies[0].attachments).toBeUndefined();
+  expect(bodies[1].attachments).toBeUndefined();
 });

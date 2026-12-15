@@ -3,6 +3,7 @@ package dev.foxxycode.intellij.editor
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.EditorFactory
@@ -68,16 +69,17 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     // lands on the Swing thread and only the HTTP POST moves to the pool.
     private val alarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
 
-    private var connected = false
+    private var listeners: Disposable? = null
     private var lastPayload: String? = null
     private val postLock = Object()
 
     /** Subscribes to editor changes (idempotent) and pushes an initial snapshot. */
     fun startIfNeeded() {
         lastPayload = null
-        if (!connected) {
-            connected = true
-            val conn = project.messageBus.connect(this)
+        if (listeners == null) {
+            val owner = Disposer.newDisposable()
+            listeners = owner
+            val conn = project.messageBus.connect(owner)
             conn.subscribe(
                 FileEditorManagerListener.FILE_EDITOR_MANAGER,
                 object : FileEditorManagerListener {
@@ -94,13 +96,17 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
                         if (e.editor.project === project) schedule()
                     }
                 },
-                this,
+                owner,
             )
         }
         schedule()
     }
 
-    override fun dispose() {
+    override fun dispose() = stop()
+
+    fun stop() {
+        listeners?.let { Disposer.dispose(it) }
+        listeners = null
         alarm.cancelAllRequests()
     }
 
@@ -122,7 +128,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     fun pushWithBuffers(snapshotId: String = "") {
         if (project.isDisposed) return
         if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         var payload: String? = null
         val capture = {
             if (!project.isDisposed) {
@@ -207,7 +213,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     private fun report() {
         if (project.isDisposed) return
         if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
 
         val fem = FileEditorManager.getInstance(project)
         val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }

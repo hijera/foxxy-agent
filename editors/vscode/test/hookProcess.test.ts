@@ -3,18 +3,34 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { build } from "esbuild";
+
+const buildDir = mkdtempSync(path.join(tmpdir(), "foxxycode-hook-build-"));
+const helper = path.join(buildDir, "hookProcess.js");
+beforeAll(async () => {
+  await build({
+    entryPoints: [path.resolve(__dirname, "../src/hooks/hookProcess.ts")],
+    bundle: true, platform: "node", format: "cjs", outfile: helper,
+  });
+});
+afterAll(() => rmSync(buildDir, { recursive: true, force: true }));
 
 function runHelper(url: string, tokenFile: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(process.cwd(), "out", "hooks", "hookProcess.js"), url, tokenFile], {
+    const child = spawn(process.execPath, [helper, url, tokenFile], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     let output = "";
     child.stdout.on("data", (chunk) => { output += chunk.toString(); });
     child.on("error", reject);
-    child.on("close", () => resolve(output));
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    child.on("close", (code) => {
+      if (code !== 0) reject(new Error(`hookProcess exited with ${code}: ${stderr}`));
+      else resolve(output);
+    });
     child.stdin.end(JSON.stringify({ hook_event_name: "ToolExecute", tool_name: "write", tool_input: {} }));
   });
 }

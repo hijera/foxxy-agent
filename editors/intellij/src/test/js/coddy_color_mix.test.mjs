@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { restrictCoddyWorkspaceProjects, transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
+import { activate, restrictCoddyWorkspaceProjects, transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
 
 test("keeps a stylesheet without color-mix unchanged", () => {
   const css = ":root{--text:#fff}.card{color:var(--text)}";
@@ -74,4 +74,30 @@ test("keeps only the current project and disables folder picking", () => {
   assert.equal(chip["aria-disabled"], "true");
   assert.equal(chip.tabindex, "-1");
   assert.deepEqual(removed, ["other-project", "open-folder", "modal"]);
+});
+
+test("only the embedded page observes and restricts workspace selection", async () => {
+  const dataset = {};
+  let observations = 0;
+  globalThis.document = {
+    documentElement: { dataset },
+    location: { search: "?theme=dark" },
+    querySelector: () => null,
+  };
+  globalThis.MutationObserver = class {
+    observe() { observations++; }
+  };
+  try {
+    activate();
+    assert.equal(observations, 0);
+    assert.equal(dataset.foxxycodeIntellij, undefined);
+    document.location.search += "&embed=intellij";
+    activate();
+    await Promise.resolve();
+    assert.equal(observations, 1);
+    assert.equal(dataset.foxxycodeIntellij, "true");
+  } finally {
+    delete globalThis.MutationObserver;
+    delete globalThis.document;
+  }
 });

@@ -42,7 +42,10 @@ let legacyStylesStarted = false;
 
 export function activate() {
   if (typeof document === "undefined") return;
-  installCoddyWorkspaceRestrictions();
+  if (new URLSearchParams(document.location.search).get("embed") === "intellij") {
+    document.documentElement.dataset.foxxycodeIntellij = "true";
+    installCoddyWorkspaceRestrictions();
+  }
   if (legacyStylesStarted || document.documentElement.dataset.coddyEngine !== "legacy") return;
   const link = document.querySelector('link[rel="stylesheet"][href$="/styles.css"]');
   if (!link) return;

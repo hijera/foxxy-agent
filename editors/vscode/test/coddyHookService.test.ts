@@ -12,6 +12,18 @@ afterEach(() => {
 });
 
 describe("CoddyHookService", () => {
+  it("removes registrations when interception is disabled", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "foxxycode-hook-service-"));
+    dirs.push(home);
+    let enabled = true;
+    const service = new CoddyHookService("/extension", home, () => enabled);
+    try {
+      await service.start(home);
+      enabled = false;
+      await service.start(home);
+      expect(readFileSync(path.join(home, "hooks.json"), "utf8")).not.toContain("ToolExecute");
+    } finally { await service.stop(); }
+  });
   it("serializes concurrent starts and removes only this window's hooks", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "foxxycode-hook-service-"));
     dirs.push(home);

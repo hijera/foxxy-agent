@@ -124,8 +124,15 @@ object ReadSlice {
 
 object VfsArgs {
     fun required(args: JsonObject, key: String, tool: String): String =
-        args.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+        args.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("$tool: $key is required")
+
+    fun boolean(args: JsonObject, key: String, default: Boolean): Boolean {
+        val value = args.get(key) ?: return default
+        if (value.isJsonNull) return default
+        require(value.isJsonPrimitive && value.asJsonPrimitive.isBoolean) { "$key must be a boolean" }
+        return value.asBoolean
+    }
 }
 
 /**
@@ -477,8 +484,8 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     }
 
     private fun shouldDeclineMoveToNative(ev: FoxxyCodeEditEvent, args: com.google.gson.JsonObject): Boolean {
-        val srcText = args.get("src")?.takeIf { it.isJsonPrimitive }?.asString ?: return false
-        val dstText = args.get("dst")?.takeIf { it.isJsonPrimitive }?.asString ?: return false
+        val srcText = VfsArgs.required(args, "src", ev.tool)
+        val dstText = VfsArgs.required(args, "dst", ev.tool)
         val src = resolveInProject(srcText, ev.cwd)
         val dst = resolveInProject(dstText, ev.cwd)
         if (src == dst) return false
@@ -492,7 +499,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         val lfs = LocalFileSystem.getInstance()
         fun required(key: String) = VfsArgs.required(args, key, ev.tool)
         fun bool(key: String, default: Boolean = false) =
-            args.get(key)?.takeIf { it.isJsonPrimitive }?.asBoolean ?: default
+            VfsArgs.boolean(args, key, default)
         fun resolve(p: String) = resolveInProject(p, ev.cwd)
         return when (ev.tool) {
             "mkdir" -> {
@@ -512,6 +519,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             }
             "touch" -> {
                 val target = resolve(required("path"))
+                val createParents = bool("create_parents", true)
                 val existing = lfs.refreshAndFindFileByNioFile(target)
                 if (existing != null) {
                     val now = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis())
@@ -521,7 +529,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                     ).setTimes(now, now, null)
                     return "updated timestamps for $target"
                 }
-                if (bool("create_parents", true)) {
+                if (createParents) {
                     VfsUtil.createDirectoryIfMissing(target.parent.toString())
                         ?: throw IllegalStateException("touch: cannot create ${target.parent}")
                 }
@@ -532,9 +540,10 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             }
             "rm" -> {
                 val target = resolve(required("path"))
+                val recursive = bool("recursive")
                 val vf = lfs.refreshAndFindFileByNioFile(target)
                     ?: throw IllegalStateException("rm: $target not found")
-                val tree = vf.isDirectory && bool("recursive")
+                val tree = recursive && vf.isDirectory
                 if (tree) {
                     deleteRecursively(vf)
                 } else {
@@ -660,7 +669,7 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             }
             return
         }
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/ide/tool-result"
         val body = toolResultBody(ev.toolCallId, ev.nonce, outcome.status, outcome.output, outcome.error)
         // Fire-and-forget on a background thread; the response is a 204 when the

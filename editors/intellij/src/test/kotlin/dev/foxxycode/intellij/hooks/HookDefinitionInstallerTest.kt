@@ -10,6 +10,22 @@ import org.junit.Test
 
 class HookDefinitionInstallerTest {
     @Test
+    fun preservesEditsDuringProbeAndReplacedRegistrations() {
+        val home = createTempDir()
+        install(home, "one")
+        val file = File(home, "hooks.json")
+        install(home, "two") { _, _, _ ->
+            val root = JsonParser.parseString(file.readText()).asJsonObject
+            root.addProperty("userEdit", "preserved")
+            file.writeText(root.toString().replace(":1/one", ":1/replacement"))
+            false
+        }
+        assertTrue(file.readText().contains("preserved"))
+        assertTrue(file.readText().contains(":1/replacement"))
+        assertTrue(File(home, ".foxxycode-hook-one.token").exists())
+    }
+
+    @Test
     fun `install preserves user hooks and is idempotent`() {
         val home = createTempDir()
         File(home, "hooks.json").writeText("""{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"mine"}]}]},"other":true}""")
@@ -73,8 +89,27 @@ class HookDefinitionInstallerTest {
         assertTrue(text, text.contains(":1/two"))
     }
 
-    private fun install(home: File, id: String, isAlive: (String, String, String) -> Boolean = { _, _, _ -> true }) =
-        HookDefinitionInstaller.install(home, id, File("java"), File("plugin.jar"), "http://127.0.0.1:1/$id", "token-$id", isAlive)
+    @Test
+    fun slowSiblingSurvivesAndTrackingCanRunAlone() {
+        val home = createTempDir()
+        install(home, "one")
+        install(home, "two") { _, _, _ -> null }
+        val file = File(home, "hooks.json")
+        assertTrue(file.readText().contains(":1/one"))
+        HookDefinitionInstaller.remove(home, "one")
+        HookDefinitionInstaller.install(home, "two", File("java"), File("plugin.jar"), "http://127.0.0.1:1/two", "token-two",
+            tools = "", firstPrompt = true)
+        assertFalse(file.readText().contains("ToolExecute"))
+        assertTrue(file.readText().contains("FirstPrompt"))
+        HookDefinitionInstaller.install(home, "two", File("java"), File("plugin.jar"), "http://127.0.0.1:1/two", "token-two",
+            tools = "", firstPrompt = false)
+        assertFalse(file.readText().contains("FirstPrompt"))
+        assertFalse(File(home, ".foxxycode-hook-two.token").exists())
+    }
+
+    private fun install(home: File, id: String, isAlive: (String, String, String) -> Boolean? = { _, _, _ -> true }) =
+        HookDefinitionInstaller.install(home, id, File("java"), File("plugin.jar"), "http://127.0.0.1:1/$id", "token-$id", isAlive,
+            tools = "write|edit|apply_patch|run_command|read|mkdir|rm|mv|touch", firstPrompt = true)
 
     private fun createTempDir(): File = Files.createTempDirectory("foxxycode-hooks-test").toFile()
 }

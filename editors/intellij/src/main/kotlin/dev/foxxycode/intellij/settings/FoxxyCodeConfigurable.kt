@@ -13,6 +13,7 @@ import com.intellij.util.ui.FormBuilder
 import dev.foxxycode.intellij.FoxxyCodeBundle
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
 import dev.foxxycode.intellij.diff.FoxxyCodeIdeDiffService
+import dev.foxxycode.intellij.process.FoxxyCodeProcessManager
 import java.io.File
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -175,7 +176,9 @@ class FoxxyCodeConfigurable : Configurable {
         s.planNoSelfRun = planNoSelfRunCheckBox.isSelected
         s.firstRunCompleted = true
         ProjectManager.getInstance().openProjects.forEach { project ->
-            FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+            val process = project.getServiceIfCreated(FoxxyCodeProcessManager::class.java) ?: return@forEach
+            if (process.backendKind.hasNativeIdeApi) FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+            else process.refreshCoddyHooks()
         }
         reset()
     }

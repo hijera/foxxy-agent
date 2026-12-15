@@ -16,6 +16,33 @@ internal const val DEFAULT_CODDY_DAEMON_PORT = 12345
 internal fun coddyDaemonPort(fixedPort: Int): Int =
     if (fixedPort in 1..65535) fixedPort else DEFAULT_CODDY_DAEMON_PORT
 
+// Coddy records the flags it actually starts with as -name=value entries.
+// A healthy /coddy/config alone can belong to another project's dispatcher.
+internal fun matchesCoddyDaemon(home: File, workspace: String?, url: String): Boolean {
+    return try {
+        val record = JsonParser.parseString(File(home, "serve.json").readText()).asJsonObject
+        // The dispatcher stays alive between failed worker launches. During
+        // that gap a healthy endpoint can already belong to another project.
+        fun live(field: String): Boolean {
+            val pid = record.get(field)?.asLong ?: return false
+            return pid > 0 && ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+        }
+        if (!live("pid") || !live("worker_pid")) return false
+        val args = record.getAsJsonArray("args")?.map { it.asString } ?: return false
+        fun flag(vararg names: String): String? = args.lastOrNull {
+            it.substringBefore('=').trimStart('-') in names
+        }?.substringAfter('=')
+        val endpoint = URI.create(url)
+        val recordedHome = flag("home") ?: return false
+        val cwd = flag("cwd")
+        flag("H", "host") == endpoint.host && flag("P", "port")?.toIntOrNull() == endpoint.port &&
+            File(recordedHome).canonicalFile == home.canonicalFile &&
+            workspace != null && cwd != null && File(cwd).canonicalFile == File(workspace).canonicalFile
+    } catch (_: Exception) {
+        false
+    }
+}
+
 internal fun coddyDaemonReady(baseUrl: String): Boolean {
     return try {
         val conn = URI.create(baseUrl + "coddy/config").toURL().openConnection() as HttpURLConnection
@@ -135,18 +162,24 @@ internal class CoddyDaemonLauncher(
     private val portAvailable: (Int, String) -> Boolean = PortUtil::isAvailable,
     private val syncExtension: (String, File) -> Unit = ::syncCoddyFrontendExtension,
     private val ready: (String) -> Boolean = ::coddyDaemonReady,
+    private val owns: (String) -> Boolean = { matchesCoddyDaemon(home, workspace, it) },
     private val runCommand: (List<String>) -> String = { args ->
         runCoddyDaemonProcess(args, workspace, proxyEnvironment)
     },
     private val now: () -> Long = System::currentTimeMillis,
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
+    private fun requireOwner(url: String) {
+        if (!owns(url)) throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
+    }
+
     fun attachOrStart(host: String, fixedPort: Int, rejectAttached: Boolean = false, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
         fun attach(): String {
             if (rejectAttached) {
                 throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
             }
+            requireOwner(url)
             syncExtension(url)
             return url
         }
@@ -158,15 +191,18 @@ internal class CoddyDaemonLauncher(
         }
         val output = runCommand(launchCommand(host, fixedPort))
         val readyUrl = awaitReady(url, output, checkCancelled)
+        requireOwner(readyUrl)
         syncExtension(readyUrl)
         return readyUrl
     }
 
     fun restart(host: String, fixedPort: Int, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
+        requireOwner(url)
         val command = mutableListOf(binary.absolutePath, "serve", "restart", "--home", home.absolutePath)
         val output = runCommand(command)
         val readyUrl = awaitReady(url, output, checkCancelled)
+        requireOwner(readyUrl)
         syncExtension(readyUrl)
         return readyUrl
     }

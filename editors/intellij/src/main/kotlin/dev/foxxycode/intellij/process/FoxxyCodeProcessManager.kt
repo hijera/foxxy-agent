@@ -43,7 +43,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     private var handler: KillableProcessHandler? = null
 
     @Volatile
-    private var coddyAttached = false
+    private var activeCoddyHome: File? = null
+    private val coddyAttached: Boolean get() = activeCoddyHome != null
 
     @Volatile
     private var coddyLaunchSignature: String? = null
@@ -76,13 +77,9 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         val ticket = launchGate.ticket()
         if (!launchGate.isCurrent(ticket) || project.isDisposed) return
         val url = baseUrl
-        if (isRunning && url != null) {
-            if (!coddyAttached || coddyDaemonReady(url)) {
-                onReady(url)
-                return
-            }
-            coddyAttached = false
-            baseUrl = null
+        if (isRunning && url != null && !coddyAttached) {
+            onReady(url)
+            return
         }
         ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message(backendKind.messageKey("process.task.starting")), false) {
             override fun run(indicator: ProgressIndicator) {
@@ -123,11 +120,17 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         restartCoddyDaemon: Boolean,
     ): String {
         launchGate.run(ticket) { indicator.checkCanceled() }
-        baseUrl?.let { if (isRunning) return it }
+        baseUrl?.let { url ->
+            val home = activeCoddyHome
+            if (isRunning && (home == null || (matchesCoddyDaemon(home, project.basePath, url) && coddyDaemonReady(url)))) {
+                return url
+            }
+        }
         val started = System.nanoTime()
         fun stage(name: String) = log.info("[foxxycode] startup stage=$name elapsed_ms=${(System.nanoTime() - started) / 1_000_000}")
         stage("start")
         launchGate.run(ticket) { signalStop() }
+        syncCoddyHooks()
         // A backend still holding the port would make the fresh one die on bind, and on Windows
         // one still holding its image file would block the next plugin update. This is the
         // background task, so waiting here is free.
@@ -149,14 +152,6 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             }
         }
         if (backendKind == BackendKind.CODDY) {
-            try {
-                FoxxyCodeHookService.getInstance(project).start(coddyHome(settings.foxxycodeHome))
-            } catch (e: Exception) {
-                // A broken user hooks.json must not brick the panel: IDE-side
-                // execution degrades to the agent's own tools, the way every
-                // other hook failure here fails open.
-                log.warn("Coddy IDE hooks unavailable; continuing without them", e)
-            }
             return startCoddyDaemon(indicator, ticket, settings, binary, restartCoddyDaemon)
         }
 
@@ -271,10 +266,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         }
         val proxy = ProxyEnvironment.resolveProxyEnvironment()
         log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
+        val home = coddyHome(settings.foxxycodeHome)
         val launcher = CoddyDaemonLauncher(
             binary = binary,
             workspace = project.basePath,
-            home = coddyHome(settings.foxxycodeHome),
+            home = home,
             extraArgs = ParametersListUtil.parse(settings.extraArgs),
             frontendExtension = extension,
             proxyEnvironment = proxy.env,
@@ -282,12 +278,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         val launchSignature = listOf(
             host,
             port.toString(),
-            coddyHome(settings.foxxycodeHome).absolutePath,
+            home.absolutePath,
             project.basePath.orEmpty(),
             settings.extraArgs,
             extension?.absolutePath.orEmpty(),
         ).joinToString("\u0000")
-        launchGate.run(ticket) { coddyAttached = true }
         try {
             val url = if (restart && coddyLaunchSignature == launchSignature) {
                 launcher.restart(host, settings.fixedPort) {
@@ -303,21 +298,42 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
                 }
             }
             launchGate.run(ticket) {
+                activeCoddyHome = home
                 coddyLaunchSignature = launchSignature
                 executorToken = ""
                 baseUrl = url
             }
+            syncCoddyHooks()
             adoptBackendLocale(url)
             log.info("Coddy daemon ready at $url")
             return url
         } catch (e: Exception) {
-            launchGate.run(ticket) {
-                coddyAttached = false
-                baseUrl = null
-            }
+            activeCoddyHome = null
+            baseUrl = null
+            syncCoddyHooks()
             throw e
         }
     }
+
+    // Serialize with startAndWait. A delayed cleanup or settings refresh always
+    // sees the current launch, never the home configured for the next launch.
+    @Synchronized
+    private fun syncCoddyHooks() {
+        if (project.isDisposed) return
+        val home = activeCoddyHome
+        try {
+            if (home == null) project.getServiceIfCreated(FoxxyCodeHookService::class.java)?.stop()
+            else FoxxyCodeHookService.getInstance(project).start(home)
+        } catch (e: Exception) {
+            log.warn("Coddy IDE hooks unavailable; continuing without them", e)
+        }
+    }
+
+    fun refreshCoddyHooks() {
+        ApplicationManager.getApplication().executeOnPooledThread { syncCoddyHooks() }
+    }
+
+    val nativeBaseUrl: String? get() = baseUrl?.takeIf { backendKind.hasNativeIdeApi }
 
     private fun coddyHome(configured: String): File {
         val raw = configured.ifBlank { System.getenv("CODDY_HOME").orEmpty() }
@@ -440,12 +456,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      * probe runs, and dispose()/restart call this from the EDT.
      */
     private fun signalStop() {
-        if (coddyAttached) {
-            coddyAttached = false
-            handler = null
-            baseUrl = null
-            return
-        }
+        activeCoddyHome = null
+        executorToken = ""
         val h = handler
         handler = null
         baseUrl = null
@@ -471,6 +483,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      */
     fun stop() {
         launchGate.cancel { signalStop() }
+        refreshCoddyHooks()
         ApplicationManager.getApplication().executeOnPooledThread { awaitTerminated(DISPOSE_WAIT_MS) }
     }
 

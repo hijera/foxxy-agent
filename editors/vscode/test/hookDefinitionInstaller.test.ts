@@ -25,6 +25,25 @@ const options = (id: string) => ({
 });
 
 describe("Coddy hook definitions", () => {
+  it("keeps a slow sibling and its token on an inconclusive probe", async () => {
+    const dir = home();
+    await installHooks(dir, options("one"));
+    await installHooks(dir, { ...options("two"), isAlive: async () => undefined });
+    expect(readFileSync(path.join(dir, "hooks.json"), "utf8")).toContain(":1/one");
+    expect(existsSync(path.join(dir, ".foxxycode-hook-one.token"))).toBe(true);
+  });
+
+  it("preserves a registration replaced while probes were pending", async () => {
+    const dir = home();
+    const file = path.join(dir, "hooks.json");
+    await installHooks(dir, options("one"));
+    await installHooks(dir, { ...options("two"), isAlive: async () => {
+      writeFileSync(file, readFileSync(file, "utf8").replace(":1/one", ":1/replacement"));
+      return false;
+    } });
+    expect(readFileSync(file, "utf8")).toContain(":1/replacement");
+    expect(existsSync(path.join(dir, ".foxxycode-hook-one.token"))).toBe(true);
+  });
   it("removes the token even if hooks.json was deleted", async () => {
     const dir = home();
     await installHooks(dir, options("one"));

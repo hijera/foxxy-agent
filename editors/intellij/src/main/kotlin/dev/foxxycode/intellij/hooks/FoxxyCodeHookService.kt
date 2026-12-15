@@ -10,6 +10,7 @@ import com.intellij.openapi.util.SystemInfo
 import com.sun.net.httpserver.HttpServer
 import dev.foxxycode.intellij.diff.FoxxyCodeToolExecutor
 import dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService
+import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
@@ -26,13 +27,21 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
 
     @Synchronized
     fun start(coddyHome: File) {
+        val settings = FoxxyCodeSettings.getInstance().state
+        val matcher = FoxxyCodeSettings.coddyMatcher(settings)
+        if (matcher.isEmpty() && !settings.trackOpenFiles) return stop()
+        fun install(http: HttpServer) {
+            val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
+            val executable = if (SystemInfo.isWindows) "java.exe" else "java"
+            val java = File(File(System.getProperty("java.home"), "bin"), executable)
+            val url = "http://127.0.0.1:${http.address.port}/"
+            HookDefinitionInstaller.install(coddyHome, id, java, classPath, url, token,
+                tools = matcher, firstPrompt = settings.trackOpenFiles)
+        }
         val current = server
         if (current != null && home == coddyHome) {
             try {
-                val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
-                val executable = if (SystemInfo.isWindows) "java.exe" else "java"
-                val java = File(File(System.getProperty("java.home"), "bin"), executable)
-                HookDefinitionInstaller.install(coddyHome, id, java, classPath, "http://127.0.0.1:${current.address.port}/", token)
+                install(current)
             } catch (e: Exception) {
                 stop()
                 throw e
@@ -90,11 +99,7 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
         server = http
         home = coddyHome
         try {
-            val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
-            val executable = if (SystemInfo.isWindows) "java.exe" else "java"
-            val java = File(File(System.getProperty("java.home"), "bin"), executable)
-            val url = "http://127.0.0.1:${http.address.port}/"
-            HookDefinitionInstaller.install(coddyHome, id, java, classPath, url, token)
+            install(http)
         } catch (e: Exception) {
             stop()
             throw e

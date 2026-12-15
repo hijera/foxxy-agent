@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { ChildProcess, spawn } from "child_process";
 import { httpGet } from "../util/http";
 import { awaitPortAvailable, pickFreePort } from "./portUtil";
@@ -26,6 +28,7 @@ export interface ProcessManagerOptions {
 export interface StartResult {
   baseUrl: string;
   kind: BackendKind;
+  coddyHome?: string;
 }
 
 /** A newer start or an explicit stop superseded this launch. */
@@ -40,7 +43,7 @@ export class StartCancelledError extends Error {
  *  readiness polling, restart, shutdown. Mirrors the IntelliJ process manager. */
 export class ProcessManager {
   private child: ChildProcess | null = null;
-  private _baseUrl: string | null = null;
+  private launch: StartResult | null = null;
   private _backendKind = BackendKind.FOXXYCODE;
   private starting: Promise<StartResult> | null = null;
   private launchGeneration = 0;
@@ -54,7 +57,7 @@ export class ProcessManager {
   }
 
   get baseUrl(): string | null {
-    return this._baseUrl;
+    return this.launch?.baseUrl ?? null;
   }
 
   get isRunning(): boolean {
@@ -67,7 +70,7 @@ export class ProcessManager {
 
   /** Resolves once the server is ready; concurrent callers share the same in-flight start. */
   async start(): Promise<StartResult> {
-    if (this.isRunning && this._baseUrl) return { baseUrl: this._baseUrl, kind: this._backendKind };
+    if (this.isRunning && this.launch) return this.launch;
     if (this.starting) return this.starting;
     this.stopInternal();
     const generation = this.launchGeneration;
@@ -131,6 +134,18 @@ export class ProcessManager {
       args.push(...splitArgs(settings.extraArgs));
     }
 
+    // Capture the effective --home, including overrides in extraArgs, once
+    // for the process shared by the sidebar and the editor panel.
+    let coddyHome: string | undefined;
+    if (kind === BackendKind.CODDY) {
+      let home = process.env.CODDY_HOME || path.join(homedir(), ".coddy");
+      for (const [i, arg] of args.entries()) {
+        if (/^--?home$/.test(arg)) home = args[i + 1] || home;
+        else if (/^--?home=/.test(arg)) home = arg.slice(arg.indexOf("=") + 1) || home;
+      }
+      coddyHome = path.resolve(workspaceRoot ?? process.cwd(), home);
+    }
+
     log?.(`[foxxycode] launching ${binary} ${args.join(" ")}`);
     const child = spawn(binary, args, {
       cwd: workspaceRoot ?? undefined,
@@ -157,7 +172,7 @@ export class ProcessManager {
         log?.(`[foxxycode] spawn error: ${err.message}`);
         if (this.child === child) {
           this.child = null;
-          this._baseUrl = null;
+          this.launch = null;
         }
         reject(
           new Error(`${t("process.error.exitedBeforeReady")} — ${err.message}`),
@@ -169,7 +184,7 @@ export class ProcessManager {
         // Its callback owns only its own launch, never the replacement's state.
         if (this.child === child) {
           this.child = null;
-          this._baseUrl = null;
+          this.launch = null;
         }
         reject(new Error(t("process.error.exitedBeforeReady")));
       });
@@ -177,13 +192,13 @@ export class ProcessManager {
       void this.waitForReady(baseUrl, child, generation)
         .then(() => {
           this.assertLiveChild(child, generation);
-          this._baseUrl = baseUrl;
-          resolve({ baseUrl, kind });
+          this.launch = { baseUrl, kind, coddyHome };
+          resolve(this.launch);
         })
         .catch((e: Error) => {
           if (this.child === child) {
             this.child = null;
-            this._baseUrl = null;
+            this.launch = null;
             if (!child.killed) {
               try {
                 child.kill();
@@ -242,7 +257,7 @@ export class ProcessManager {
     cancel?.();
     const c = this.child;
     this.child = null;
-    this._baseUrl = null;
+    this.launch = null;
     if (c && !c.killed) {
       try {
         c.kill();

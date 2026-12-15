@@ -7,6 +7,20 @@ import org.junit.Test
 
 class VfsArgsTest {
     @Test
+    fun rejectsStringRecursion() {
+        val args = JsonObject().apply { addProperty("recursive", "true") }
+        assertThrows(IllegalArgumentException::class.java) { VfsArgs.boolean(args, "recursive", false) }
+        args.addProperty("recursive", true)
+        assertEquals(true, VfsArgs.boolean(args, "recursive", false))
+    }
+
+    @Test
+    fun rejectsNonStringPaths() {
+        val args = JsonObject().apply { addProperty("path", 123) }
+        assertThrows(IllegalArgumentException::class.java) { VfsArgs.required(args, "path", "rm") }
+    }
+
+    @Test
     fun unlinkWindowsJunctionPreservesTarget() {
         org.junit.Assume.assumeTrue(com.intellij.openapi.util.SystemInfo.isWindows)
         val root = java.nio.file.Files.createTempDirectory("foxxy-junction")

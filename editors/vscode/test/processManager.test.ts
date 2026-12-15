@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProcessManager } from "../src/process/processManager";
 import { BackendKind } from "../src/process/backendKind";
@@ -127,11 +128,14 @@ describe("backend launch ownership", () => {
     manager = new ProcessManager({
       extensionPath: "/extension",
       workspaceRoot: "/workspace",
-      settings: { binaryPath: "", host: "127.0.0.1", port: 0, home: "", extraArgs: "", planNoSelfRun: true } as FoxxyCodeSettings,
+      settings: { binaryPath: "", host: "127.0.0.1", port: 0, home: "first-home", extraArgs: "", planNoSelfRun: true } as FoxxyCodeSettings,
       detectBackend: async () => BackendKind.CODDY,
     });
     const result = await manager.start();
     expect(result.kind).toBe(BackendKind.CODDY);
+    manager.updateLaunchOptions({ home: "other-home" } as FoxxyCodeSettings);
+    expect(result.coddyHome).toBe(path.resolve("/workspace", "first-home"));
+    expect((await manager.start()).coddyHome).toBe(result.coddyHome);
     expect(stubs.spawn).toHaveBeenCalledOnce();
     const [binary, args, options] = stubs.spawn.mock.calls[0];
     expect(binary).toBe("/fake/foxxycode");

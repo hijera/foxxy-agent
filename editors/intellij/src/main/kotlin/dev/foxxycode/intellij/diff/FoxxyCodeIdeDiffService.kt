@@ -60,13 +60,15 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
      */
     fun startIfNeeded() {
         val manager = FoxxyCodeProcessManager.getInstance(project)
-        val base = manager.baseUrl ?: return
+        val base = manager.nativeBaseUrl ?: return stop()
         val token = manager.executorToken
         val handles = FoxxyCodeSettings.delegatedHandles(FoxxyCodeSettings.getInstance().state)
         if (client?.executorToken == token && clientBase == base && clientHandles == handles) return
         stop()
         // Declare exactly what the switches allow and which project this window owns.
-        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty(), token) { ev -> onEvent(ev) }
+        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty(), token) { ev ->
+            if (manager.nativeBaseUrl == base && manager.executorToken == token) onEvent(ev)
+        }
         client = c
         clientBase = base
         clientHandles = handles
@@ -293,7 +295,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
 
     private fun respondPermission(sessionId: String, toolCallId: String, optionId: String) {
         if (sessionId.isBlank() || toolCallId.isBlank()) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/sessions/$sessionId/permission"
         val body = JsonObject().apply {
             addProperty("toolCallId", toolCallId)

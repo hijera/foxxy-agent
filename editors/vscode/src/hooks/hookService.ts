@@ -1,6 +1,5 @@
 import * as http from "node:http";
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import path from "node:path";
 import { installHooks, removeHooks } from "./definitionInstaller";
 import { CoddyToolExecutor, type HookPayload } from "./toolExecutor";
@@ -18,7 +17,7 @@ export class CoddyHookService {
   constructor(
     extensionPath: string,
     workspaceRoot: string | undefined,
-    enabled: () => boolean,
+    private readonly enabled: () => boolean,
     private readonly log?: (line: string) => void,
     private readonly script = path.join(extensionPath, "out", "hooks", "hookProcess.js"),
   ) {
@@ -26,7 +25,7 @@ export class CoddyHookService {
   }
 
   start(home: string): Promise<void> {
-    return this.enqueue(() => this.startNow(home));
+    return this.enqueue(() => this.enabled() ? this.startNow(home) : this.stopNow());
   }
 
   stop(): Promise<void> {
@@ -153,9 +152,4 @@ export class CoddyHookService {
       req.off("aborted", abort);
     }
   }
-}
-
-export function resolveCoddyHome(configured: string, workspaceRoot: string | undefined): string {
-  const raw = configured.trim() || process.env.CODDY_HOME || path.join(homedir(), ".coddy");
-  return path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(workspaceRoot ?? homedir(), raw);
 }

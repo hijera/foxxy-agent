@@ -101,6 +101,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
 
     @Volatile
     private var currentUrl: String? = null
+    private var embeddedUrl: String? = null
 
     /** Last status/error message key for re-localization on language change. */
     private var statusMessageKey: String? = null
@@ -178,11 +179,19 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         )
     }
 
-    private fun stopBackend() {
-        FoxxyCodeProcessManager.getInstance(project).stop()
+    private fun stopNativeServices() {
+        FoxxyCodeEditorContextService.getInstance(project).stop()
+        FoxxyCodeTerminalContextService.getInstance(project).stop()
+        FoxxyCodeCopyBufferService.getInstance(project).stop()
         FoxxyCodeAutocompleteService.getInstance(project).stop()
         FoxxyCodeIdeDiffService.getInstance(project).stop()
+    }
+
+    private fun stopBackend() {
+        stopNativeServices()
+        FoxxyCodeProcessManager.getInstance(project).stop()
         currentUrl = null
+        embeddedUrl = null
         markPageNavigating()
         // Release the page's HTTP streams and timers while retaining the reusable browser.
         if (!disposed) browser?.loadURL("about:blank")
@@ -193,16 +202,16 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         // (contract: docs/contributing/intellij-embedding.md). Avoid duplicating the param.
         val themeParam = if (url.contains("theme=")) url
         else url + (if (url.contains("?")) "&" else "?") + "theme=${FoxxyCodeThemeBridge.currentFoxxyCodeTheme()}"
-        // Signal the embed mode so the SPA adopts a flatter, more native host-IDE
-        // look (data-embed="intellij" on <html>; see docs/contributing/intellij-embedding.md).
-        var finalUrl = if (themeParam.contains("embed=")) themeParam
-        else themeParam + (if (themeParam.contains("?")) "&" else "?") + "embed=intellij"
-        finalUrl = appendLangParam(finalUrl)
-        currentUrl = finalUrl
+        // Browser launches, including the no-JCEF fallback, must keep the
+        // ordinary workspace picker. Only the embedded page gets IDE mode.
+        val browserUrl = appendLangParam(themeParam)
+        currentUrl = browserUrl
         if (!JBCefApp.isSupported()) {
-            showFallback(finalUrl)
+            showFallback(browserUrl)
             return
         }
+        val finalUrl = if (browserUrl.contains("embed=")) browserUrl else "$browserUrl&embed=intellij"
+        embeddedUrl = finalUrl
         val b = browser ?: JBCefBrowser(finalUrl).also {
             browser = it
             Disposer.register(this, it)
@@ -264,7 +273,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             // After each page load: install compatibility shims/error overlay, then sync theme + locale.
             it.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
                 override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
-                    if (frame?.isMain == true && frame.url == currentUrl) {
+                    if (frame?.isMain == true && frame.url == embeddedUrl) {
                         injectBootstrap()
                         injectLocaleBridge()
                         injectDropBridge()
@@ -710,6 +719,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             override fun actionPerformed(e: AnActionEvent) {
                 val process = FoxxyCodeProcessManager.getInstance(project)
                 showStatusMessage(process.backendKind.messageKey("process.status.restarting"))
+                stopNativeServices()
                 process.restart(
                     onReady = { url ->
                         loadUrl(url)

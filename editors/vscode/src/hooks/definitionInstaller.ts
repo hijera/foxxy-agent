@@ -12,7 +12,7 @@ export interface HookInstallOptions {
   script: string;
   url: string;
   token: string;
-  isAlive?: (url: string, token: string, id: string) => Promise<boolean>;
+  isAlive?: (url: string, token: string, id: string) => Promise<boolean | undefined>;
   platform?: NodeJS.Platform;
 }
 
@@ -31,19 +31,17 @@ export async function installHooks(home: string, options: HookInstallOptions): P
     for (const handler of managedHandlers(inspected)) {
       let token = "";
       try { token = readFileSync(handler.credential, "utf8").trim(); } catch { /* stale credential */ }
-      let healthy = false;
-      for (let attempt = 0; attempt < 2 && !healthy; attempt++) {
-        healthy = !!handler.url && await alive(handler.url, token, handler.id);
-      }
-      if (!healthy) stale.push(handler.id);
+      if (handler.id === options.id) continue;
+      // Only a definitive failure twice proves a registration is stale.
+      if (!handler.url || (await alive(handler.url, token, handler.id) === false &&
+          await alive(handler.url, token, handler.id) === false)) stale.push(handler.id);
     }
     // Probes can take a full second. Re-read immediately before mutation so a
     // concurrent user edit is merged instead of overwritten by the old snapshot.
     const root = read(file);
+    const revision = JSON.stringify(root);
+    if (revision !== JSON.stringify(inspected)) stale.length = 0;
     removeManaged(root, (id) => id === options.id || stale.includes(id));
-    for (const id of stale) {
-      try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
-    }
     const hooks = objectAt(root, "hooks");
     const groups = arrayAt(hooks, "ToolExecute");
     const windows = (options.platform ?? process.platform) === "win32";
@@ -61,7 +59,10 @@ export async function installHooks(home: string, options: HookInstallOptions): P
     });
     writeFileSync(hookTokenFile(home, options.id), options.token, { encoding: "utf8", mode: 0o600 });
     try { chmodSync(hookTokenFile(home, options.id), 0o600); } catch { /* filesystem without POSIX modes */ }
-    write(file, root);
+    write(file, root, revision);
+    for (const id of stale) {
+      try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
+    }
   });
 }
 
@@ -71,8 +72,9 @@ export async function removeHooks(home: string, id: string): Promise<void> {
   await withLock(home, async () => {
     if (existsSync(file)) {
       const root = read(file);
+      const revision = JSON.stringify(root);
       removeManaged(root, (markerId) => markerId === id);
-      write(file, root);
+      write(file, root, revision);
     }
     try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
   });
@@ -161,18 +163,13 @@ function read(file: string): JsonObject {
   return parsed;
 }
 
-function write(file: string, root: JsonObject): void {
-  if (existsSync(file)) {
-    try {
-      if (JSON.stringify(read(file)) === JSON.stringify(root)) return;
-    } catch {
-      // The malformed file remains untouched by the caller's earlier parse.
-    }
-  }
+function write(file: string, root: JsonObject, revision: string): void {
+  if (JSON.stringify(root) === revision) return;
   const mode = existsSync(file) ? statSync(file).mode : 0o600;
   const temp = path.join(path.dirname(file), `.hooks-${process.pid}-${Date.now()}.tmp`);
   try {
     writeFileSync(temp, JSON.stringify(root, null, 2) + "\n", { encoding: "utf8", mode });
+    if (JSON.stringify(read(file)) !== revision) throw new Error("hooks.json changed during update");
     renameSync(temp, file);
   } finally {
     if (existsSync(temp)) unlinkSync(temp);
@@ -221,9 +218,10 @@ async function withLock(home: string, block: () => Promise<void>): Promise<void>
   }
 }
 
-async function probeAlive(url: string, token: string, id: string): Promise<boolean> {
+async function probeAlive(url: string, token: string, id: string): Promise<boolean | undefined> {
   return new Promise((resolve) => {
     const req = http.get(url, { timeout: 500, headers: { "X-FoxxyCode-Token": token } }, (res) => {
+      res.on("error", () => resolve(undefined));
       const chunks: Buffer[] = [];
       res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
       res.on("end", () => {
@@ -235,7 +233,7 @@ async function probeAlive(url: string, token: string, id: string): Promise<boole
         }
       });
     });
-    req.on("timeout", () => { req.destroy(); resolve(false); });
-    req.on("error", () => resolve(false));
+    req.on("timeout", () => { resolve(undefined); req.destroy(); });
+    req.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ECONNREFUSED" ? false : undefined));
   });
 }
