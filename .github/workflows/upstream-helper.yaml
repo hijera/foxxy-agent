@@ -5,6 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
+      - "internal/config/testdata/ui_schema.json"
       - "external/ui/chunks/**"
       - "external/ui/*.js"
       - "external/ui/*.css"

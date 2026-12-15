@@ -53,6 +53,9 @@ checkpoint trails a pending wave. Inspect local edits separately.
   outside-scope files. Compare changes to shared patches and fork-only sources.
   Pay particular attention to extension paths in `upstream-policy.yaml` and
   HTTP registrations in `external/httpserver/foxxy_extensions.go`.
+- Inspect the final diff against the PR base for reordered keys, wholesale
+  formatting changes and duplicate fixtures. Check parsed values, significant
+  ordering and required published copies before accepting a smaller diff.
 - Check npm manifest and lockfile changes together. Require a rebuilt UI for
   UI changes and flag any tracked generated output, including `external/ui/chunks/`.
   The exports, package pin and successful source merge do not close a wave.

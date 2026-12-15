@@ -39,6 +39,12 @@ reports no conflict.
   in separate files or packages and register their paths in `upstream-policy.yaml`.
   Preserve local patches in shared files. Review conflicts, skips and changes
   outside the source set separately.
+- Preserve the fork's key order, comments and formatting in dictionaries,
+  schemas and translation files. Merge changed entries by key and place new
+  entries with related keys. Keep ordered arrays and behavior-sensitive order
+  intact. Verify parsed values and compare the final diff with the PR base.
+  Reuse identical test fixtures across consumers. Keep required publication
+  copies in sync.
 - Update direct imports through `pin-imports` at a reviewed upstream SHA.
   It moves all imports together. A selective port does not authorize unrelated
   module changes. Check `go mod tidy -diff`, `go mod verify` and `make test-imports`.

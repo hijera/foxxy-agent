@@ -131,6 +131,8 @@ class PackageTests(GitRepoCase):
                      ("index.html", "app.js", "styles.css", "events-worker.js", "chunks/",
                       "manifest.webmanifest", "sw.js", "icon-*.png")]
         copies = [f":(glob){package}/*.go" for package in PACKAGES]
+        # Settings and translation tests share the SPA's existing UI schema snapshot.
+        copies.append("internal/config/testdata/ui_schema.json")
         result = subprocess.check_output(["git", "ls-files", "--", *generated, *copies], cwd=root)
         self.assertEqual(result, b"")
 
@@ -155,7 +157,7 @@ class PackageTests(GitRepoCase):
         report = json.loads(self.run_script(*args, "--format", "json").stdout)
         self.assertEqual(report["branding"]["preserve_imports"], list(IMPORTS))
         markdown = self.run_script(*args).stdout
-        for term in (*IMPORTS, "sync-sources", "pin-imports", "make test-imports", "chunks/"):
+        for term in (*IMPORTS, "sync-sources", "pin-imports", "make test-imports", "chunks/", "local key order"):
             self.assertIn(term, markdown)
         assessment = self.run_script("equivalence", "--commit", "HEAD", "--fork-base", self.base).stdout
         self.assertIn("pin-imports", assessment)

@@ -73,6 +73,10 @@ python scripts/upstream.py packages --upstream <target-sha> --fork-base HEAD
 - **Shared sources.** Use the three-way merge below for a reviewed source range.
   Keep local patches in the committed files. The exported `shared.diff` and
   `extensions.zip` are review artifacts. Do not apply them again after merging.
+- **Dictionaries and schemas.** Merge entries by key, preserving local formatting,
+  comments and order unless behavior requires a change. Reuse existing test
+  fixtures. Compare parsed content before and after cleanup and check
+  `git diff --stat <pr-base>...HEAD` after committing.
 - **FoxxyCode extensions.** Keep dedicated files and packages separate, protect
   their paths in `upstream-policy.yaml` and register fork HTTP routes in
   `external/httpserver/foxxy_extensions.go`. Investigate collisions with new

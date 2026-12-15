@@ -59,6 +59,7 @@ rules:
       - external/ui/package.json
       - external/ui/package-lock.json
       - internal/config/config.schema.json
+      - internal/config/testdata/ui_schema.json
       - docs/config.schema.json
       - external/httpserver/openapi.go
     reason: Reconcile dependencies and public contracts explicitly, including fork compatibility rules.

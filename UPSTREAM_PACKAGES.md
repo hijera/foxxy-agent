@@ -126,8 +126,8 @@ Counts cover direct dependencies and development, peer and optional dependencies
 Go and UI sources after path and brand normalization. This includes tests. A patch is a textual difference and may include formatting changes.
 
 - Imported вЂ” 30
-- Unchanged вЂ” 1132
-- Patches вЂ” 1046
+- Unchanged вЂ” 1131
+- Patches вЂ” 1047
 - Extensions вЂ” 703
 - Omitted вЂ” 17
 

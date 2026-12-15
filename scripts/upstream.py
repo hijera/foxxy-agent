@@ -251,6 +251,8 @@ def risks(repo: Path, files: list[str], base: str, target: str | None,
 def obligations(files: list[str]) -> list[str]:
     result = [
         "Review packages and upstream-policy.yaml before sync-sources. Keep fork extensions separate and review skipped paths.",
+        "Preserve local key order and formatting in dictionaries and schemas. Check parsed values, reuse fixtures "
+        "and review the diff against the PR base for unrelated rewrites.",
         "Rebrand fork code and paths. Preserve the listed direct Go imports and their module identity in go.mod and go.sum.",
         "For a module update, preview pin-imports at the reviewed SHA and run make test-imports after updating. "
         "A selective port must account for the whole module change before advancing its pin.",

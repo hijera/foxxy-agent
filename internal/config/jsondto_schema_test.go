@@ -400,7 +400,7 @@ func TestUISchemaDescribesDefaultHeadersAsAStringMap(t *testing.T) {
 	}
 }
 
-var updateTestdata = flag.Bool("update", false, "rewrite testdata/ui_schema*.json from the builders")
+var updateTestdata = flag.Bool("update", false, "rewrite the agent and relay UI schema fixtures")
 
 // The web UI's tests read checked copies of the schemas the settings form is
 // served (external/ui/src/ui/settings/settingsServer.fakes.ts), so a schema
@@ -409,13 +409,13 @@ var updateTestdata = flag.Bool("update", false, "rewrite testdata/ui_schema*.jso
 //	go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update
 func TestUISchemaTestdataIsCurrent(t *testing.T) {
 	for _, tc := range []struct {
-		file  string
+		path  string
 		build func() ([]byte, error)
 	}{
-		{"ui_schema.json", config.UISchemaJSON},
-		{"ui_schema_relay.json", config.RelayUISchemaJSON},
+		{uiSchemaFixturePath, config.UISchemaJSON},
+		{filepath.Join("testdata", "ui_schema_relay.json"), config.RelayUISchemaJSON},
 	} {
-		t.Run(tc.file, func(t *testing.T) {
+		t.Run(filepath.Base(tc.path), func(t *testing.T) {
 			compact, err := tc.build()
 			if err != nil {
 				t.Fatal(err)
@@ -425,20 +425,19 @@ func TestUISchemaTestdataIsCurrent(t *testing.T) {
 				t.Fatal(err)
 			}
 			pretty.WriteByte('\n')
-			path := filepath.Join("testdata", tc.file)
 			if *updateTestdata {
-				if err := os.WriteFile(path, pretty.Bytes(), 0o644); err != nil {
+				if err := os.WriteFile(tc.path, pretty.Bytes(), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return
 			}
-			raw, err := os.ReadFile(path)
+			raw, err := os.ReadFile(tc.path)
 			if err != nil {
 				t.Fatalf("%v\nregenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", err)
 			}
 			got := strings.ReplaceAll(string(raw), "\r\n", "\n")
 			if got != pretty.String() {
-				t.Fatalf("%s is stale; regenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", path)
+				t.Fatalf("%s is stale; regenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", tc.path)
 			}
 		})
 	}

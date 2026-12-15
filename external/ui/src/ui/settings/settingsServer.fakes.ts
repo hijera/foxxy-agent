@@ -19,21 +19,20 @@ import {
   resetSettingsConfigForTests,
 } from "./settingsConfigStore";
 
-// The schemas foxxycode serve hands the settings form, as the Go builders print
-// them (internal/config/testdata, kept current by TestUISchemaTestdataIsCurrent).
-const testdata = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../../internal/config/testdata",
-);
-
-function readSchema(name: string): JsonSchema {
-  return JSON.parse(readFileSync(join(testdata, name), "utf8")) as JsonSchema;
+// TestUISchemaTestdataIsCurrent checks both snapshots against the Go builders.
+function readSchema(relativePath: string): JsonSchema {
+  const path = join(dirname(fileURLToPath(import.meta.url)), relativePath);
+  return JSON.parse(readFileSync(path, "utf8")) as JsonSchema;
 }
 
 /** The schema of an agent's Settings (config.UISchemaJSON). */
-export const AGENT_SCHEMA: JsonSchema = readSchema("ui_schema.json");
+export const AGENT_SCHEMA: JsonSchema = readSchema(
+  "../i18n/__fixtures__/ui-schema.json",
+);
 /** The schema of a swarm relay's Settings (config.RelayUISchemaJSON). */
-export const RELAY_SCHEMA: JsonSchema = readSchema("ui_schema_relay.json");
+export const RELAY_SCHEMA: JsonSchema = readSchema(
+  "../../../../../internal/config/testdata/ui_schema_relay.json",
+);
 
 /**
  * The schema foxxycode serve hands the form of a binary that cannot run some
@@ -51,9 +50,9 @@ export function schemaWithout(
     properties: Object.fromEntries(
       Object.entries(schema.properties ?? {}).filter(([k]) => !hidden.has(k)),
     ),
-    "x-foxxycode-property-order": (schema["x-foxxycode-property-order"] ?? []).filter(
-      (k) => !hidden.has(k),
-    ),
+    "x-foxxycode-property-order": (
+      schema["x-foxxycode-property-order"] ?? []
+    ).filter((k) => !hidden.has(k)),
   };
 }
 
@@ -226,13 +225,16 @@ export function stubServer(source: ServerState | (() => ServerState)) {
     if (route === "/foxxycode/providers/models") {
       return reply(200, { ok: true, models: [] });
     }
-    if (/^\/foxxycode\/providers\/[^/]+\/(codex|neuraldeep)-auth$/.test(route)) {
+    if (
+      /^\/foxxycode\/providers\/[^/]+\/(codex|neuraldeep)-auth$/.test(route)
+    ) {
       return reply(200, { connected: false });
     }
     if (route === "/foxxycode/mcp") {
       return reply(200, { items: [], project_trust: "ask", workspace: "" });
     }
-    if (route === "/foxxycode/mcp/project-trust") return reply(200, { ok: true });
+    if (route === "/foxxycode/mcp/project-trust")
+      return reply(200, { ok: true });
     if (route === "/foxxycode/skills") return reply(200, { items: [] });
     if (route === "/foxxycode/skills/sources") {
       return reply(200, {
@@ -243,7 +245,8 @@ export function stubServer(source: ServerState | (() => ServerState)) {
       });
     }
     if (route === "/foxxycode/skills/updates") return reply(200, { items: [] });
-    if (route === "/foxxycode/skills/available") return reply(200, { items: [] });
+    if (route === "/foxxycode/skills/available")
+      return reply(200, { items: [] });
     if (route === "/foxxycode/subagents") {
       return reply(200, { items: [], workspace: "", policy: "ask" });
     }

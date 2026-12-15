@@ -70,6 +70,12 @@ make lint
 make docs-check
 ```
 
+Merge dictionary and schema changes by key. Keep local formatting, comments and
+key order unless the change requires a different order. Check parsed values and
+ordered arrays. Reuse the UI schema fixture for settings and translation tests.
+Keep the published and embedded configuration schemas byte-identical with
+`make site-schema-check`. Review `git diff --stat <pr-base>...HEAD` after committing.
+
 Resolve skipped items by hand, format changed Go sources and review the diff.
 After committing the source changes, refresh the audit from HEAD with
 `python scripts/upstream.py packages --upstream "$NEXT"` and compare the new
