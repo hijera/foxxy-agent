@@ -27,6 +27,13 @@ type ToolExecutionRequest struct {
 	// it with its own workspace: a session that moved (a worktree switch) is not
 	// offered to a client attached to another checkout.
 	Cwd string
+	// Preview is the read-only snapshot used for both dispatch and edit history.
+	Preview *ToolEditPreview
+}
+
+type ToolEditPreview struct {
+	Path          string
+	Before, After []byte
 }
 
 // ToolExecutionResult is the client's verdict on a ToolExecutionRequest.

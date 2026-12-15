@@ -86,7 +86,11 @@ func Main(args []string) bool {
 		emit(specific(map[string]interface{}{"additionalContext": param(0)}))
 	case "handle":
 		// The handler performed the call itself and answers for it.
-		emit(specific(map[string]interface{}{"handled": true, "toolResult": param(0)}))
+		answer := specific(map[string]interface{}{"handled": true, "toolResult": param(0)})
+		if msg := param(1); msg != "" {
+			answer["systemMessage"] = msg
+		}
+		emit(answer)
 	case "handle-error":
 		// The handler performed the call itself and the call failed.
 		emit(specific(map[string]interface{}{"handled": true, "toolError": param(0)}))

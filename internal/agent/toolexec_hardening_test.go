@@ -32,7 +32,7 @@ func TestTryDelegateToolCallKeepsUnknownOutcomeWhenTurnIsCancelled(t *testing.T)
 		cancel: cancel,
 	}
 	ag := newDelegateTestAgent(t, sender)
-	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "run_command", InputJSON: `{"command":"echo once"}`}, nil, "sess")
+	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "run_command", InputJSON: `{"command":"echo once"}`}, nil, "sess", nil)
 	if !handled {
 		t.Fatal("a dispatched call must not fall back after cancellation")
 	}

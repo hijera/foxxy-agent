@@ -69,17 +69,24 @@ func (s *Sender) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionReque
 	// Filesystem write tools carry the resolved diff, so the client applies
 	// exactly what the local write would have produced (and can refuse on a
 	// buffer that no longer matches `before`).
-	absPath, before, after, hasPreview, previewErr := toolfs.EditPreview(name, req.ArgsJSON, cwd, sd)
-	if previewErr != nil {
-		return notHandled, nil
-	}
-	if hasPreview {
-		if !utf8.Valid(before) || !utf8.Valid(after) {
+	preview := req.Preview
+	if preview == nil {
+		// Direct senders may not have computed an agent-side preview.
+		path, before, after, ok, err := toolfs.EditPreview(name, req.ArgsJSON, cwd, sd)
+		if err != nil {
 			return notHandled, nil
 		}
-		ev.Path = absPath
-		ev.Before = string(before)
-		ev.After = string(after)
+		if ok {
+			preview = &acp.ToolEditPreview{Path: path, Before: before, After: after}
+		}
+	}
+	if preview != nil {
+		if !utf8.Valid(preview.Before) || !utf8.Valid(preview.After) {
+			return notHandled, nil
+		}
+		ev.Path = preview.Path
+		ev.Before = string(preview.Before)
+		ev.After = string(preview.After)
 	}
 	if err := ctx.Err(); err != nil {
 		return acp.ToolExecutionResult{Status: acp.ToolExecHandled, Err: "cancelled before IDE dispatch"}, err

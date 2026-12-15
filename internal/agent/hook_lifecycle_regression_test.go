@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -40,36 +41,39 @@ func TestNoFirstPromptDoesNotAddEmptyHookContext(t *testing.T) {
 	}
 }
 
-// cancelledAfterAnswerContext makes cancellation visible only after the
-// executor has answered. Done stays open so the runner cannot abort the
-// completed external call before its result reaches the agent.
-type cancelledAfterAnswerContext struct {
-	context.Context
-	done chan struct{}
-}
-
-func (c *cancelledAfterAnswerContext) Done() <-chan struct{} { return c.done }
-func (c *cancelledAfterAnswerContext) Err() error            { return context.Canceled }
-
 func TestToolExecuteHandledResultSurvivesCancellationAfterAnswer(t *testing.T) {
 	s := &hooksFeatureState{}
 	if err := s.reset(); err != nil {
 		t.Fatal(err)
 	}
 	defer s.close()
-	if err := s.addHook(hooks.EventToolExecute, "run_command", hooktest.Handler("handle", "external result")); err != nil {
+	if err := s.addHook(hooks.EventToolExecute, "run_command", hooktest.Handler("handle", "external result", "executor answered")); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.agentSession(); err != nil {
 		t.Fatal(err)
 	}
-	ag := NewAgent(s.cfg, s.sess, s.client, slog.Default())
-	ctx := &cancelledAfterAnswerContext{Context: context.Background(), done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// reportHookOutcome logs the message after parsing the handler's answer,
+	// before executeToolCall decides between the answer and cancellation.
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == "message" && attr.Value.String() == "executor answered" {
+				cancel()
+			}
+			return attr
+		},
+	}))
+	ag := NewAgent(s.cfg, s.sess, s.client, logger)
 	result, err := ag.executeToolCall(ctx, llm.ToolCall{
 		ID: "call-external-cancel", Name: "run_command", InputJSON: `{"command":"echo must-not-run-locally"}`,
 	}, ag.buildToolEnv(string(session.ModeAgent), s.cwd), string(session.ModeAgent), s.sess.ID, true, 1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatal("executor answer did not trigger cancellation")
 	}
 	if result != "external result" {
 		t.Fatalf("handled result was lost after cancellation: %q", result)
@@ -125,7 +129,7 @@ func TestToolExecuteRefusalsDoNotFallBackToLocalExecution(t *testing.T) {
 			name: "deny before handled",
 			entries: []hooktest.Entry{
 				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("deny", "must-not-run")}},
-				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("handle", "external result")}},
+				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("handle", "external result", "executor answered")}},
 			},
 			want: "destructive command",
 		},
@@ -133,7 +137,7 @@ func TestToolExecuteRefusalsDoNotFallBackToLocalExecution(t *testing.T) {
 			name: "stop before handled",
 			entries: []hooktest.Entry{
 				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("continue-false", "executor stopped")}},
-				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("handle", "external result")}},
+				{Event: hooks.EventToolExecute, Matcher: "run_command", Handlers: []hooks.Handler{hooktest.Handler("handle", "external result", "executor answered")}},
 			},
 			want: "executor stopped", wantErr: true,
 		},

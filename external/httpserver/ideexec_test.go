@@ -39,6 +39,7 @@ func TestIdeExecuteToolCallRoundTrip(t *testing.T) {
 			ToolName:   "write",
 			ArgsJSON:   `{"path":"f.txt","content":"hello"}`,
 			Cwd:        dir,
+			Preview:    &acp.ToolEditPreview{Path: path, Before: []byte("agent snapshot"), After: []byte("hello")},
 		})
 		done <- ideExecOutcome{res, err}
 	}()
@@ -59,7 +60,7 @@ func TestIdeExecuteToolCallRoundTrip(t *testing.T) {
 	if !strings.Contains(ev.ArgsJSON, "hello") {
 		t.Fatalf("args = %q", ev.ArgsJSON)
 	}
-	if ev.Path != path || ev.After != "hello" {
+	if ev.Path != path || ev.Before != "agent snapshot" || ev.After != "hello" {
 		t.Fatalf("preview wrong: path=%q after=%q", ev.Path, ev.After)
 	}
 	// Offering the call must not write anything: the client (or the local

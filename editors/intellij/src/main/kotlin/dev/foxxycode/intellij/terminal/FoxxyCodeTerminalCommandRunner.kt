@@ -50,8 +50,13 @@ object FoxxyCodeTerminalCommandRunner {
         val startMarker = "FOXXYCODE_START_$suffix"
         // One parsed statement: a program reading stdin cannot eat the status commands.
         val line = if (powershell) {
+            // The invocation can succeed even when a native program failed.
+            // Read status within the block, on a fresh line after any comment.
             val quoted = command.replace("'", "''")
-            "echo $startMarker; & ([scriptblock]::Create('$quoted')); echo \"`n$exitMarker\$?\"; echo $doneMarker"
+            val script = "'\$global:LASTEXITCODE = 0; $quoted' + [char]10 + " +
+                "'if (\$?) { \$code = 0 } elseif (\$LASTEXITCODE) { \$code = \$LASTEXITCODE } else { \$code = 1 }; " +
+                "echo \"`n$exitMarker\$code\"'"
+            "echo $startMarker; & ([scriptblock]::Create($script)); echo $doneMarker"
         } else {
             val quoted = command.replace("'", "'\\''")
             "echo $startMarker; (eval '$quoted'); printf '\\n$exitMarker%s\\n$doneMarker\\n' \"\$?\""

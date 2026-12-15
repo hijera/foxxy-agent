@@ -4,7 +4,7 @@ package httpserver
 
 import (
 	"context"
-	"sync"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,40 +12,34 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 )
 
-type cancelAfterInitialCheckContext struct {
+// Reading the dispatch deadline happens after registration but before delivery.
+type cancelAtDeadlineRead struct {
 	context.Context
-	done chan struct{}
-	once sync.Once
+	cancel context.CancelFunc
 }
 
-func (c *cancelAfterInitialCheckContext) Done() <-chan struct{} { return c.done }
-func (c *cancelAfterInitialCheckContext) Err() error {
-	first := false
-	c.once.Do(func() {
-		first = true
-		time.AfterFunc(time.Millisecond, func() { close(c.done) })
-	})
-	if first {
-		return nil
-	}
-	return context.Canceled
+func (c cancelAtDeadlineRead) Deadline() (time.Time, bool) {
+	c.cancel()
+	return c.Context.Deadline()
 }
 
 func TestIdeExecuteToolCallDoesNotDispatchAfterCancellation(t *testing.T) {
 	ch := ideEvents.SubscribeHandled([]string{"write"})
 	defer ideEvents.Unsubscribe(ch)
 	s := NewSender(&config.Config{}, nil, false, "m")
-	ctx := &cancelAfterInitialCheckContext{Context: context.Background(), done: make(chan struct{})}
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := cancelAtDeadlineRead{parent, cancel}
 	res, err := s.ExecuteToolCall(ctx, acp.ToolExecutionRequest{
 		SessionID: "sess-cancel", ToolCallID: "call-cancel", ToolName: "write",
 		ArgsJSON: `{"path":"f.txt","content":"must not run"}`,
 	})
-	if err == nil || res.Status != acp.ToolExecHandled {
+	if !errors.Is(err, context.Canceled) || res.Status != acp.ToolExecHandled {
 		t.Fatalf("result = %+v, err = %v", res, err)
 	}
 	select {
 	case ev := <-ch:
 		t.Fatalf("cancelled call was dispatched: %+v", ev)
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 }

@@ -75,6 +75,27 @@ class TerminalCommandRunnerTest {
     }
 
     @Test
+    fun powershellReportsNativeFailureInsideScriptBlock() {
+        val widget = FakeWidget()
+        FoxxyCodeTerminalCommandRunner.runWidget(widget, "pwsh -NoProfile -Command 'exit 7'", 1000, powershell = true)
+        val line = widget.commands.single()
+        val process = try {
+            ProcessBuilder("pwsh", "-NoProfile", "-NonInteractive", "-Command", line)
+                .redirectErrorStream(true).start()
+        } catch (e: java.io.IOException) {
+            org.junit.Assume.assumeNoException("pwsh unavailable", e)
+            return
+        }
+        val screen = process.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(screen, 0, process.waitFor())
+        val suffix = line.substringAfter("echo FOXXYCODE_START_").substringBefore(";")
+        val output = TerminalCommandOutput.extract(
+            screen, "FOXXYCODE_START_$suffix", "FOXXYCODE_DONE_$suffix", "FOXXYCODE_EXIT_${suffix}_",
+        )
+        assertTrue(screen, output.endsWith("(exit code 7)"))
+    }
+
+    @Test
     fun powershellSendsOneStatementAndQuotesApostrophes() {
         val widget = FakeWidget()
         val result = FoxxyCodeTerminalCommandRunner.runWidget(widget, "echo 'hi'", 1000, powershell = true)

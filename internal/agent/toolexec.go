@@ -33,7 +33,7 @@ func delegableTool(name string) bool {
 // locally: no delegate on this surface, the client declined the call, or the
 // delegate failed before taking it. A turn cancelled while the delegate was
 // deciding is not a fallback - the call ends cancelled like any other.
-func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *tooling.Env, sessionID string) (handled bool, result string, err error) {
+func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *tooling.Env, sessionID string, preview *acp.ToolEditPreview) (handled bool, result string, err error) {
 	ex, ok := a.server.(acp.ToolExecutor)
 	if !ok || ex == nil {
 		return false, "", nil
@@ -46,23 +46,14 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	if err := ctx.Err(); err != nil {
 		return true, "", err
 	}
-	// The edit preview is computed before the client runs the call: afterwards
-	// the disk may already hold the new content and the transforms would read
-	// it as their input. On success it stands in for the notifyFileEdit the
-	// executing tool would have fired, so the transcript row and the
-	// edit_applied event are the same either way.
-	cwd := ""
-	sessionDir := ""
-	if env != nil {
-		cwd = env.CWD
-		sessionDir = env.SessionDir
-	}
-	absPath, before, after, isEdit, previewErr := toolfs.EditPreview(tc.Name, tc.InputJSON, cwd, sessionDir)
-	if previewErr != nil {
+	// Only the native runner can adopt a timed-out command into the
+	// session's task pool and return its ID for output and cancellation.
+	if tc.Name == "run_command" && env != nil && env.Background != nil && env.BackgroundEnabled {
 		return false, "", nil
 	}
-	if err := ctx.Err(); err != nil {
-		return true, "", err
+	cwd := ""
+	if env != nil {
+		cwd = env.CWD
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, toolDelegateTimeout)
@@ -73,6 +64,7 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 		ToolName:   tc.Name,
 		ArgsJSON:   tc.InputJSON,
 		Cwd:        cwd,
+		Preview:    preview,
 	})
 	if derr != nil {
 		if res.Status == acp.ToolExecHandled {
@@ -100,8 +92,8 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	// the plan document and its update. Everything else has none.
 	switch tc.Name {
 	case "write", "edit", "apply_patch":
-		if isEdit {
-			toolfs.NotifyFileEdit(env, tc.Name, absPath, before, after)
+		if preview != nil {
+			toolfs.NotifyFileEdit(env, tc.Name, preview.Path, preview.Before, preview.After)
 		}
 	case "plan_write":
 		tools.NotifyPlanWrite(env, tc.InputJSON)

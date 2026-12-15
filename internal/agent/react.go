@@ -2782,6 +2782,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 
 	previewPath, previewBefore, previewAfter, hasPreview, previewErr := fstools.EditPreview(tc.Name, tc.InputJSON, env.CWD, env.SessionDir)
+	var preview *acp.ToolEditPreview
+	if hasPreview && previewErr == nil {
+		preview = &acp.ToolEditPreview{Path: previewPath, Before: previewBefore, After: previewAfter}
+	}
 	if external, ran := a.runToolExecuteHooks(ctx, tc, mode); ran {
 		switch {
 		case external.Stop:
@@ -2798,10 +2802,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				execErr = tools.ApplyOutputLimitError(errors.New(msg), tc.Name, env)
 			} else {
 				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
-				if hasPreview && previewErr == nil {
+				if preview != nil {
 					switch tc.Name {
 					case "write", "edit", "apply_patch":
-						fstools.NotifyFileEdit(env, tc.Name, previewPath, previewBefore, previewAfter)
+						fstools.NotifyFileEdit(env, tc.Name, preview.Path, preview.Before, preview.After)
 					case "plan_write":
 						tools.NotifyPlanWrite(env, tc.InputJSON)
 					}
@@ -2817,8 +2821,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 
 	// A connected IDE client gets the call after the generic external-execution
 	// hooks and before local dispatch. A declined call still runs locally.
-	if handled, dres, derr := a.tryDelegateToolCall(ctx, tc, env, sessionID); handled {
-		result, execErr = dres, derr
+	var handled bool
+	if previewErr == nil {
+		handled, result, execErr = a.tryDelegateToolCall(ctx, tc, env, sessionID, preview)
+	}
+	if handled {
 		if execErr == nil {
 			result = tools.ApplyOutputLimit(result, tc.Name, env)
 		} else {

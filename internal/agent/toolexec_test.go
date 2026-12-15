@@ -3,12 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -51,7 +51,7 @@ func newDelegateTestAgent(t *testing.T, sender acp.UpdateSender) *Agent {
 
 func TestTryDelegateToolCallFallsBackWhenTheDelegateFails(t *testing.T) {
 	ag := newDelegateTestAgent(t, &delegateFailSender{err: errors.New("stream is gone")})
-	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess")
+	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess", nil)
 	if handled || err != nil {
 		t.Fatalf("handled=%v err=%v, want a quiet fallback", handled, err)
 	}
@@ -59,7 +59,7 @@ func TestTryDelegateToolCallFallsBackWhenTheDelegateFails(t *testing.T) {
 
 func TestTryDelegateToolCallSurfacesAClientError(t *testing.T) {
 	ag := newDelegateTestAgent(t, &delegateFailSender{res: acp.ToolExecutionResult{Status: acp.ToolExecHandled, Err: "conflict: buffer changed"}})
-	handled, result, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess")
+	handled, result, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess", nil)
 	if !handled {
 		t.Fatal("a handled error must not fall back to a local run")
 	}
@@ -72,7 +72,7 @@ func TestTryDelegateToolCallPropagatesTurnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	ag := newDelegateTestAgent(t, delegateHangSender{})
-	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess")
+	handled, _, err := ag.tryDelegateToolCall(ctx, llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess", nil)
 	if !handled {
 		t.Fatal("a cancelled turn must not fall back to a local run")
 	}
@@ -85,7 +85,7 @@ func TestTryDelegateToolCallSkipsSubagentChildren(t *testing.T) {
 	sender := &delegateFailSender{res: acp.ToolExecutionResult{Status: acp.ToolExecHandled, Output: "from client"}}
 	ag := newDelegateTestAgent(t, sender)
 	ag.subagent = &session.SubagentMeta{}
-	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess")
+	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "write", InputJSON: "{}"}, nil, "sess", nil)
 	if handled || err != nil {
 		t.Fatalf("handled=%v err=%v, want the child's call to run locally", handled, err)
 	}
@@ -97,9 +97,7 @@ func TestTryDelegateToolCallSkipsSubagentChildren(t *testing.T) {
 func TestTryDelegateToolCallFiresOnFileEdit(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
-	if err := os.WriteFile(path, []byte("old body"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	preview := &acp.ToolEditPreview{Path: path, Before: []byte("old body"), After: []byte("new body")}
 	sender := &delegateFailSender{res: acp.ToolExecutionResult{Status: acp.ToolExecHandled, Output: "applied"}}
 	ag := newDelegateTestAgent(t, sender)
 
@@ -113,11 +111,20 @@ func TestTryDelegateToolCallFiresOnFileEdit(t *testing.T) {
 		},
 	}
 	args := `{"path":"f.txt","oldString":"old","newString":"new"}`
-	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "edit", InputJSON: args}, env, "sess")
+	handled, _, err := ag.tryDelegateToolCall(context.Background(), llm.ToolCall{ID: "c1", Name: "edit", InputJSON: args}, env, "sess", preview)
 	if !handled || err != nil {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 	if gotTool != "edit" || gotPath != path || gotBefore != "old body" || gotAfter != "new body" {
 		t.Fatalf("OnFileEdit got tool=%q path=%q before=%q after=%q", gotTool, gotPath, gotBefore, gotAfter)
+	}
+}
+
+func TestManagedCommandsStayLocalForTimeoutAdoption(t *testing.T) {
+	ag := newDelegateTestAgent(t, &delegateFailSender{res: acp.ToolExecutionResult{Status: acp.ToolExecHandled}})
+	env := &tooling.Env{Background: &bgtask.Pool{}, BackgroundEnabled: true}
+	tc := llm.ToolCall{ID: "cmd", Name: "run_command", InputJSON: `{"command":"sleep 60","timeout_seconds":1}`}
+	if handled, _, err := ag.tryDelegateToolCall(context.Background(), tc, env, "sess", nil); handled || err != nil {
+		t.Fatalf("managed command delegated: handled=%v err=%v", handled, err)
 	}
 }
