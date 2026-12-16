@@ -66,6 +66,7 @@ export function SettingsArraySection(props: {
   backLabel?: string | undefined;
   /** Fieldsets of the item form (SchemaForm groups). */
   groups?: SchemaFormGroup[] | undefined;
+  i18nDomain?: string | undefined;
   /** The row the address names (`?id=<label>`): the form opens on it, and a
    * name that matches no row sends the view back to the list. */
   routeItem?: string | null | undefined;
@@ -88,7 +89,8 @@ export function SettingsArraySection(props: {
     | undefined;
 }) {
   const { t } = useT();
-  const { schema, value, onChange, labelField, fieldOverride } = props;
+  const { schema, value, onChange, labelField, fieldOverride, i18nDomain } =
+    props;
   // Field path to focus once after opening an item form (set by appendItems).
   const [pendingFocusPath, setPendingFocusPath] = useState<string | null>(null);
   const itemSchema = schema.items;
@@ -227,14 +229,24 @@ export function SettingsArraySection(props: {
   if (view.mode === "edit") {
     const index = view.index;
     const item =
-      index >= 0 && index < arr.length && arr[index] !== null && typeof arr[index] === "object"
+      index >= 0 &&
+      index < arr.length &&
+      arr[index] !== null &&
+      typeof arr[index] === "object"
         ? (arr[index] as Record<string, unknown>)
         : (defaultForSchema(itemSchema) as Record<string, unknown>);
     return (
       // Keyed by the row: a form opened on another row (the address can switch
       // rows without passing through the list) starts afresh, so nothing a
       // field remembers - the proxy URL, a filter, a fold - crosses rows.
-      <div className="settings-detail" key={index}>
+      <div
+        className="settings-detail"
+        key={index}
+        data-settings-anchor={`row:${i18nDomain ?? ""}`}
+        data-settings-row={labelOf(item)}
+        role="group"
+        aria-label={labelOf(item) || rowLabel(item, labelField, index)}
+      >
         {props.hideBackLink ? null : (
           <div className="settings-detail-head">
             <button
@@ -242,7 +254,10 @@ export function SettingsArraySection(props: {
               className="settings-back-link"
               data-testid="settings-detail-back"
               title={t("settings.backToList")}
-              onClick={() => { setPendingFocusPath(null); setView({ mode: "list" }); }}
+              onClick={() => {
+                setPendingFocusPath(null);
+                setView({ mode: "list" });
+              }}
             >
               <Chevron pointing="left" />
               <span>{props.backLabel ?? t("settings.backToList")}</span>
@@ -253,6 +268,7 @@ export function SettingsArraySection(props: {
           schema={itemSchema}
           value={item}
           fieldOverride={fieldOverride}
+          i18nDomain={i18nDomain}
           focusPath={pendingFocusPath ?? undefined}
           groups={props.groups}
           onChange={(nv) => {

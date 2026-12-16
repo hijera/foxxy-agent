@@ -8,6 +8,7 @@ import {
   DEFAULT_SEND_MODE,
   type SendMode,
 } from "../i18n/sendModeConfig";
+import { landmarkAnchor } from "./settingsSections";
 import {
   DEFAULT_STATUS_LINE,
   getStatusLineEnabled,
@@ -96,8 +97,14 @@ export function GeneralSendModePicker(props: {
   const effective = loaded ? mode : activeMode;
 
   return (
-    <div className="appearance-sheet-body" data-testid="general-send-mode-picker">
-      <p className="appearance-section-label">{t("settings.general.sendMode")}</p>
+    <div
+      className="appearance-sheet-body"
+      data-testid="general-send-mode-picker"
+      data-settings-anchor={landmarkAnchor("general", "send_mode")}
+    >
+      <p className="appearance-section-label">
+        {t("settings.general.sendMode")}
+      </p>
       <div
         className="appearance-locale-row"
         role="group"
@@ -199,6 +206,7 @@ export function GeneralStatusLinePicker(props: {
     <div
       className="appearance-sheet-body"
       data-testid="general-status-line-picker"
+      data-settings-anchor={landmarkAnchor("general", "status_line")}
     >
       <p className="appearance-section-label">
         {t("settings.general.statusLine")}

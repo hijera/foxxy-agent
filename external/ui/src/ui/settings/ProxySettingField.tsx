@@ -2,6 +2,7 @@ import React from "react";
 
 import { FieldLabel } from "./FieldHint";
 import { SwitchField } from "./SwitchField";
+import type { OverrideTexts } from "./settingsSections";
 import { ProxyUrlField } from "./ProxyUrlField";
 import { useT } from "../i18n/I18nProvider";
 
@@ -26,15 +27,10 @@ export function isProxyKeyword(value: string, kw: "none" | "inherit"): boolean {
 export function ProxySettingField(props: {
   value: unknown;
   onChange: (next: unknown) => void;
-  /** Label and description of the URL field (the schema's, localized). */
-  label: string;
-  description?: string | undefined;
-  /** Dictionary key of the switch description, naming whose requests go direct. */
-  switchDescriptionKey?: string | undefined;
+  /** The URL field's name and description (primary), the switch's (second). */
+  texts: OverrideTexts;
 }) {
-  const { value, onChange, label, description } = props;
-  const switchDescriptionKey =
-    props.switchDescriptionKey ?? "settings.providerProxy.ignoreSystemDesc";
+  const { value, onChange, texts } = props;
   const { t } = useT();
   const stored = typeof value === "string" ? value : "";
   const direct = isProxyKeyword(stored, "none");
@@ -50,23 +46,23 @@ export function ProxySettingField(props: {
       <SwitchField
         checked={direct}
         onChange={(on) => onChange(on ? "none" : beforeDirect.current)}
-        label={t("settings.providerProxy.ignoreSystem")}
-        description={t(switchDescriptionKey)}
+        label={texts.second}
+        description={texts.secondDesc}
         dataTestId="proxy-setting-direct"
       />
       <div className="settings-row">
-        <FieldLabel label={label} description={description} />
+        <FieldLabel label={texts.primary} description={texts.primaryDesc} />
         <ProxyUrlField
           value={urlText}
           onChange={(next) => onChange(next)}
-          ariaLabel={label}
+          ariaLabel={texts.primary}
           disabled={direct}
           placeholder={
             direct
               ? t("settings.providerProxy.placeholderDirect")
               : t("settings.providerProxy.placeholderSystem")
           }
-          title={description}
+          title={texts.primaryDesc}
           inputClassName="settings-input"
           rowClassName="settings-key-row"
           buttonClassName="settings-key-toggle settings-proxy-edit"

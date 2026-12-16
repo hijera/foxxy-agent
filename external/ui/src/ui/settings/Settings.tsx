@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -16,10 +17,28 @@ import {
   type SectionDescriptor,
 } from "./settingsSections";
 import { SettingsNav } from "./SettingsNav";
+import {
+  createSettingsSearch,
+  SettingsSearchField,
+  SettingsSearchResults,
+  useResultsShowing,
+} from "./SettingsSearchView";
+import {
+  buildSettingsSearchIndex,
+  settingsIndexRowsKey,
+  type SettingsSearchEntry,
+} from "./settingsSearch";
+import { revealWhenReady } from "./settingsReveal";
 import { SettingsSection } from "./SettingsSection";
 import type { SessionsProjectScope } from "../sessions/SessionsManager";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { SettingsTileGrid } from "./SettingsTileGrid";
+import { RestartNotice } from "./RestartNotice";
+import {
+  pendingAddresses,
+  readSystemStatus,
+  useSystemStatus,
+} from "./systemStatusApi";
 import {
   ensureSettingsConfig,
   noteSettingsConfigSaved,
@@ -31,6 +50,7 @@ import {
 import {
   serverSnapshotShellStack,
   snapshotShellStack,
+  snapshotTouchOnly,
   subscribeShellStack,
 } from "../shellBreakpoint";
 import {
@@ -40,6 +60,7 @@ import {
 } from "../scheduler/hashRoute";
 import { useRailCloseGuard, useRailEscapeStep } from "../nav/railEscape";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PaneHidden } from "../components/PanePortal";
 import { environmentKey, getEnv } from "../env/remoteEnv";
 import { useT } from "../i18n/I18nProvider";
 import { settingsFormDirty } from "./settingsDirty";
@@ -144,10 +165,42 @@ function itemFormTitle(section: SectionDescriptor): string {
   return hasTranslation(key) ? translate(key) : section.label;
 }
 
+/** Whether a node takes typed text, so a "/" typed there is a character. */
+function takesTypedText(node: Element | null): boolean {
+  if (
+    node instanceof HTMLTextAreaElement ||
+    node instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  if (node instanceof HTMLInputElement) {
+    return !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/.test(
+      node.type,
+    );
+  }
+  return node instanceof HTMLElement && node.isContentEditable;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 /** Whether the address keeps the history sidebar open (`?history=1`). */
 function historyOpenInAddress(): boolean {
   const route = parseAppHash();
   return "historyOpen" in route && route.historyOpen;
+}
+
+/** Names a setting the address can take the operator to: tab, list row, box anchor. */
+function settingKey(
+  section: string | null,
+  row: string | null,
+  anchor: string,
+): string {
+  return JSON.stringify([section ?? "", row ?? "", anchor]);
 }
 
 export function Settings(props: {
@@ -160,6 +213,12 @@ export function Settings(props: {
   onRestartOnboarding?: () => void;
   /** The open row from the settings deep link. */
   initialItem?: string | null;
+  /** The setting the deep link names, from `?field=` (the anchor of its box). */
+  initialField?: string | null;
+  /** The conversation on screen; the session table keeps it out of "delete all". */
+  activeSessionId?: string;
+  /** Session ids the table removed, so the shell can drop them from History. */
+  onSessionsDeleted?: (ids: string[]) => void;
   /**
    * Workspace of the viewed session. The Subagents tab lists the definitions
    * of that workspace and writes its approvals there, because a receipt is
@@ -168,9 +227,6 @@ export function Settings(props: {
    */
   workspacePath?: string | undefined;
   /** The conversation on screen; the session table protects it from a delete. */
-  activeSessionId?: string | undefined;
-  /** Session ids the table removed, so the shell can drop them from History. */
-  onSessionsDeleted?: ((ids: string[]) => void) | undefined;
   /** The History "this project only" scope, which the session table follows. */
   sessionsScope?: SessionsProjectScope | undefined;
   /** Reports labels edited here, so the drawer behind the panel agrees. */
@@ -254,6 +310,14 @@ export function Settings(props: {
     () => environmentKey(getEnv()) !== formEnv,
     [formEnv],
   );
+  // The query lives in a store outside the render, so typing never re-renders
+  // the tab under the results: this component hears only when the results
+  // start or stop showing.
+  const [search] = useState(createSettingsSearch);
+  const showing = useResultsShowing(search);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
+  const resultsId = useId();
   const [activeTab, setActiveTab] = useState<string>(
     props.initialSection ?? "",
   );
@@ -319,24 +383,104 @@ export function Settings(props: {
     : null;
   const mobilePending = pendingTab(mobileDetailId);
 
+  // The status the System tab shows is read once when the drawer opens, for the
+  // number on its rail entry and tile, and then follows every read the tab or a
+  // save makes (systemStatusApi.ts). A relay's home has no such tab and reads
+  // nothing; nothing is read while the drawer is closed. The read waits for the
+  // schema, which says whether the server is a relay: App learns it from the
+  // relay itself and may open the drawer before it knows.
+  const hasStatusTab = sections.some((s) => s.kind === "status");
+  const schemaRead = schema !== null;
+  useEffect(() => {
+    if (hasStatusTab && schemaRead) {
+      void readSystemStatus();
+    }
+  }, [hasStatusTab, schemaRead]);
+  const attention = useSystemStatus((s) => s.doc?.attention?.length ?? 0);
+  const badges = useMemo(
+    (): Record<string, number> => (attention > 0 ? { status: attention } : {}),
+    [attention],
+  );
+  // A restart the saved settings wait for: null when none does, the refusal
+  // (empty when nothing refused) when one does.
+  const restart = useSystemStatus((s) => {
+    const d = s.doc;
+    return d && (d.restartRequired === true || d.restartRefused)
+      ? (d.restartRefused ?? "")
+      : null;
+  });
+  const restartAddress = useSystemStatus((s) =>
+    s.doc ? pendingAddresses(s.doc) : "",
+  );
+  // Said over the tabs once a save has been made, unless the System tab is on
+  // screen and says it itself.
+  const [savedOnce, setSavedOnce] = useState(false);
+  const statusOpen =
+    (isMobileShell ? mobileSection : activeSection)?.kind === "status";
+
+  // Editing a value never rebuilds the index, only the row names do.
+  const rowsKey = settingsIndexRowsKey(doc);
+  const index = useMemo(
+    () => buildSettingsSearchIndex({ sections, schema, doc }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sections, schema, rowsKey, locale],
+  );
+
+  // A trip to a setting: a result opened or an address that names one. Each
+  // request is a new object, so choosing the same result again goes again.
+  // Opening a result opens its tab and row through the address, which also
+  // names the setting; the effect below then takes the operator to it. A trip
+  // outlives a second when its tab is a chunk still loading, so ordinary
+  // navigation ends it (navigateTo, backToGrid, the address below): coming
+  // back to the tab must not revive a reveal the operator walked away from.
+  const [trip, setTrip] = useState<{ entry: SettingsSearchEntry } | null>(null);
+
   // Reflect the `#/settings/<section>` deep link (initial load and browser
   // back/forward) into local tab state; writing the hash below re-enters here
-  // with the same value, so this is a no-op on self-initiated changes.
+  // with the same value, so this is a no-op on self-initiated changes. An
+  // address that names another section than the trip's ends the trip.
   const routeSection = props.initialSection ?? null;
   useEffect(() => {
     setActiveTab(routeSection ?? "");
     setMobileDetailId(routeSection);
+    setTrip((t) => (t !== null && t.entry.section !== routeSection ? null : t));
   }, [routeSection]);
 
-  // Selecting a section (desktop tab or mobile tile) anchors it in the URL.
-  const selectSection = useCallback((id: string) => {
-    setActiveTab(id);
-    setMobileDetailId(id);
-    setSettingsSectionHash(id);
-  }, []);
+  // Selecting a section, a list row or a setting anchors it in the URL and puts
+  // the search results away, keeping the query. A rail click or a tile names
+  // neither a row nor a setting, so the address loses both.
+  const selectSection = useCallback(
+    (id: string, row?: string, field?: string) => {
+      search.hide();
+      setActiveTab(id);
+      setMobileDetailId(id);
+      if (row === undefined && field === undefined) {
+        setSettingsSectionHash(id);
+      } else {
+        setSettingsSectionHash(id, {
+          item: row ?? null,
+          field: field ?? null,
+          historySidebar: historyOpenInAddress(),
+        });
+      }
+    },
+    [search],
+  );
+
+  // A rail entry or a tile is ordinary navigation: it ends a trip still waiting
+  // for its tab. selectSection itself must not, since openResult sets the trip
+  // and then calls it.
+  const navigateTo = useCallback(
+    (id: string) => {
+      setTrip(null);
+      selectSection(id);
+    },
+    [selectSection],
+  );
 
   // Mobile back to the tile grid drops the section anchor.
   const backToGrid = useCallback(() => {
+    setTrip(null);
     setMobileDetailId(null);
     setSettingsHash();
   }, []);
@@ -360,20 +504,139 @@ export function Settings(props: {
     props.onClose();
   }, [dirty, props]);
 
-  // Escape takes the step the head's arrow takes while the head shows one,
-  // asks before it closes over unsaved edits, and closes the drawer otherwise
-  // (nav/railEscape.ts).
+  // Escape clears the search while its results show, takes the step the head's
+  // arrow takes while the head shows one, asks before it closes over unsaved
+  // edits, and closes the drawer otherwise (nav/railEscape.ts).
   useRailEscapeStep(
     "settings",
-    rowTitle && headSection
-      ? closeRowForm
-      : isMobileShell && (mobileSection || mobilePending)
-        ? backToGrid
-        : dirty
-          ? requestClose
-          : null,
+    showing
+      ? search.clear
+      : rowTitle && headSection
+        ? closeRowForm
+        : isMobileShell && (mobileSection || mobilePending)
+          ? backToGrid
+          : dirty
+            ? requestClose
+            : null,
   );
 
+  // The setting last taken to: the address read back after a choice names it
+  // again and is no second trip.
+  const takenTo = useRef<string | null>(null);
+  const openResult = useCallback(
+    (entry: SettingsSearchEntry) => {
+      search.choose(entry.id);
+      setTrip({ entry });
+      takenTo.current =
+        entry.anchor === null
+          ? null
+          : settingKey(entry.section, entry.row, entry.anchor);
+      selectSection(
+        entry.section,
+        entry.row ?? undefined,
+        entry.anchor ?? undefined,
+      );
+    },
+    [search, selectSection],
+  );
+  useEffect(() => {
+    const root = rootRef.current;
+    if (trip === null || root === null) {
+      return undefined;
+    }
+    return revealWhenReady(root, trip.entry, {
+      touchOnly: snapshotTouchOnly(),
+      reducedMotion: prefersReducedMotion(),
+    });
+  }, [trip]);
+
+  // An address that names a setting (a pasted link, a reload, the Mini App's
+  // launch) is followed like a choice. The index may not hold it yet, so this
+  // asks again when the index changes; an unknown setting leaves the tab open.
+  const routeItem = props.initialItem ?? null;
+  const routeField = props.initialField ?? null;
+  const routeSetting =
+    routeField === null
+      ? null
+      : settingKey(routeSection, routeItem, routeField);
+  useEffect(() => {
+    if (routeField === null || routeSetting === null) {
+      takenTo.current = null;
+      return;
+    }
+    if (takenTo.current === routeSetting) {
+      return;
+    }
+    const entry = index.find(
+      (e) =>
+        e.anchor === routeField &&
+        e.section === routeSection &&
+        e.row === routeItem,
+    );
+    if (entry === undefined) {
+      return;
+    }
+    takenTo.current = routeSetting;
+    // A link followed while results show puts them away, as a choice does,
+    // or the setting would wait under them until the reveal gives up.
+    search.hide();
+    setTrip({ entry });
+  }, [routeSetting, routeField, routeSection, routeItem, index, search]);
+
+  // "/" puts the cursor in the search unless a field has it or a dialog is
+  // open. On the narrow shell with a tab open the field is not drawn: go back
+  // to the tiles first and focus it once it is.
+  const tabOpenOnStack = Boolean(
+    isMobileShell && (mobileSection || mobilePending),
+  );
+  const focusSearchPending = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key !== "/" ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.defaultPrevented ||
+        takesTypedText(document.activeElement) ||
+        document.querySelector('[aria-modal="true"]') !== null
+      ) {
+        return;
+      }
+      if (tabOpenOnStack) {
+        e.preventDefault();
+        focusSearchPending.current = true;
+        backToGrid();
+        return;
+      }
+      const input = inputRef.current;
+      if (input !== null && !input.disabled) {
+        e.preventDefault();
+        input.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [tabOpenOnStack, backToGrid]);
+  useEffect(() => {
+    if (!focusSearchPending.current) {
+      return;
+    }
+    const input = inputRef.current;
+    if (input !== null) {
+      focusSearchPending.current = false;
+      input.focus();
+    }
+  });
+
+  // Results are drawn over the tiles only; a tab opened meanwhile puts them away.
+  useEffect(() => {
+    if (showing && tabOpenOnStack) {
+      search.hide();
+    }
+  }, [showing, tabOpenOnStack, search]);
+
+  // The backdrop beside the drawer closes it like its close button does.
   // Keep the requested destination until the user saves or keeps editing.
   useRailCloseGuard(
     "settings",
@@ -509,6 +772,12 @@ export function Settings(props: {
       props.onConfigSaved?.();
       setBusy(false);
       void refreshSettingsConfig();
+      // A saved address or port waits for a restart: the tab says so, and a
+      // server that does not know the route says nothing at all.
+      if (hasStatusTab) {
+        setSavedOnce(true);
+        void readSystemStatus({ fresh: true });
+      }
       // The form is saved as it stands only when nothing was typed meanwhile:
       // Save and close keeps the drawer open over edits the save did not take.
       return edits.current === editsAtSend;
@@ -522,7 +791,15 @@ export function Settings(props: {
     } finally {
       setBusy(false);
     }
-  }, [doc, draft.replaced, clearSaved, flashSaved, props, onOtherServer]);
+  }, [
+    doc,
+    draft.replaced,
+    clearSaved,
+    flashSaved,
+    props,
+    onOtherServer,
+    hasStatusTab,
+  ]);
 
   const saveAndClose = useCallback(async () => {
     setCloseAction(null);
@@ -543,68 +820,88 @@ export function Settings(props: {
   // Renders the content panel for a section, reusing the schema-present and
   // appearance-without-schema paths for both the desktop rail and the mobile
   // tile-grid detail view.
-  const renderSectionBody = (section: SectionDescriptor) => {
+  const renderSectionBody = (section: SectionDescriptor, hidden = false) => {
     if (schema) {
       return (
-        <div className="settings-scroll">
+        <div
+          className="settings-scroll"
+          data-settings-tab={section.id}
+          hidden={hidden}
+        >
           <div
             className={`settings-body${reloadKey > 0 ? " settings-form-anim" : ""}`}
             key={reloadKey}
           >
-            {section ? (
-              <SettingsSection
-                section={section}
-                schema={schema}
-                doc={doc}
-                setDoc={setDoc}
-                isMobileShell={isMobileShell}
-                onRestartOnboarding={props.onRestartOnboarding}
-                // The address names a row of one section. For the render in
-                // which the tab has not caught up with a new address yet,
-                // another section must not take that name for its own (it
-                // would find no such row and rewrite the address to its list).
-                routeItem={
-                  section.id === (props.initialSection ?? "")
-                    ? (props.initialItem ?? null)
-                    : null
-                }
-                // Only the section the address names writes it back: in the
-                // render where the tab lags a new address, the old section
-                // would otherwise report its closed form and undo the jump.
-                onRouteItemChange={
-                  section.id === (props.initialSection ?? "")
-                    ? (item) =>
-                        setSettingsSectionHash(section.id, {
-                          item,
-                          historySidebar: historyOpenInAddress(),
-                        })
-                    : undefined
-                }
-                hideBackLink
-                onEditingChange={setRowOpen}
-                closeSignal={closeRowSignal}
-                replacedSignal={draft.replaced}
-                workspacePath={props.workspacePath}
-                activeSessionId={props.activeSessionId}
-                onSessionsDeleted={props.onSessionsDeleted}
-                sessionsScope={props.sessionsScope}
-                onSessionTagsChanged={props.onSessionTagsChanged}
-              />
-            ) : null}
+            <SettingsSection
+              section={section}
+              schema={schema}
+              doc={doc}
+              setDoc={setDoc}
+              // The address names a row of one section. For the render in
+              // which the tab has not caught up with a new address yet,
+              // another section must not take that name for its own (it
+              // would find no such row and rewrite the address to its list).
+              routeItem={
+                section.id === (props.initialSection ?? "")
+                  ? (props.initialItem ?? null)
+                  : null
+              }
+              // Only the section the address names writes it back: in the
+              // render where the tab lags a new address, the old section
+              // would otherwise report its closed form and undo the jump.
+              onRouteItemChange={
+                section.id === (props.initialSection ?? "")
+                  ? (item) => {
+                      // Only the row a search or link opened keeps the setting.
+                      const at = parseAppHash();
+                      setSettingsSectionHash(section.id, {
+                        item,
+                        field:
+                          at.branch === "settings" &&
+                          at.section === section.id &&
+                          at.item === item
+                            ? at.field
+                            : null,
+                        historySidebar: historyOpenInAddress(),
+                      });
+                    }
+                  : undefined
+              }
+              hideBackLink
+              onEditingChange={setRowOpen}
+              closeSignal={closeRowSignal}
+              replacedSignal={draft.replaced}
+              isMobileShell={isMobileShell}
+              onRestartOnboarding={props.onRestartOnboarding}
+              sessionsScope={props.sessionsScope}
+              {...(props.activeSessionId
+                ? { activeSessionId: props.activeSessionId }
+                : {})}
+              {...(props.onSessionsDeleted
+                ? { onSessionsDeleted: props.onSessionsDeleted }
+                : {})}
+              workspacePath={props.workspacePath}
+              {...(props.onSessionTagsChanged
+                ? { onSessionTagsChanged: props.onSessionTagsChanged }
+                : {})}
+            />
           </div>
         </div>
       );
     }
-    // Appearance and Sessions are client-side content (the theme picker, the
-    // session table), available before the config schema loads, and they render
-    // in the normal scroll flow like any other tab.
+    // Appearance, General, Sessions and System are client-side content.
     if (
       section.kind === "appearance" ||
       section.kind === "general" ||
-      section.kind === "sessions"
+      section.kind === "sessions" ||
+      section.kind === "status"
     ) {
       return (
-        <div className="settings-scroll">
+        <div
+          className="settings-scroll"
+          data-settings-tab={section.id}
+          hidden={hidden}
+        >
           <div className="settings-body">
             <SettingsSection
               section={section}
@@ -630,15 +927,27 @@ export function Settings(props: {
     return loading ? <SettingsSkeleton /> : null;
   };
 
+  const searchField = () => (
+    <SettingsSearchField
+      search={search}
+      index={index}
+      inputRef={inputRef}
+      resultsId={resultsId}
+      disabled={loading}
+      onOpen={openResult}
+    />
+  );
+
   return (
     <aside
+      ref={rootRef}
       className="sessions settings drawer"
       aria-label={t("settings.title")}
       data-testid="settings-screen"
       data-variant="drawer"
     >
       <div className="sessions-head">
-        {rowTitle && headSection ? (
+        {rowTitle && headSection && !showing ? (
           <span className="settings-head-titlegroup">
             <button
               type="button"
@@ -688,7 +997,7 @@ export function Settings(props: {
 
       {/* The status band says what went wrong, in words; a save that went
           through says so on the Save button alone. */}
-      {copy.error || error ? (
+      {copy.error || error || (savedOnce && !statusOpen && restart !== null) ? (
         <div className="settings-lead-pane">
           {copy.error ? (
             <p className="settings-error">
@@ -696,6 +1005,9 @@ export function Settings(props: {
             </p>
           ) : null}
           {error ? <p className="settings-error">{error}</p> : null}
+          {savedOnce && !statusOpen && restart !== null ? (
+            <RestartNotice refused={restart} address={restartAddress} />
+          ) : null}
         </div>
       ) : null}
 
@@ -710,24 +1022,51 @@ export function Settings(props: {
               <SettingsSkeleton />
             </div>
           ) : (
-            <SettingsTileGrid
-              sections={sections}
-              onSelect={selectSection}
-              placeholders={loading ? PLACEHOLDER_TABS : 0}
-            />
+            <div className="settings-grid-view">
+              <div className="settings-grid-search">{searchField()}</div>
+              {showing ? (
+                <SettingsSearchResults
+                  id={resultsId}
+                  search={search}
+                  index={index}
+                  onOpen={openResult}
+                />
+              ) : (
+                <SettingsTileGrid
+                  sections={sections}
+                  onSelect={navigateTo}
+                  placeholders={loading ? PLACEHOLDER_TABS : 0}
+                  badges={badges}
+                />
+              )}
+            </div>
           )
         ) : (
           <div className="settings-tabs-layout">
             <SettingsNav
               sections={sections}
-              active={activeSection ? activeSection.id : ""}
-              onSelect={selectSection}
+              active={showing || !activeSection ? "" : activeSection.id}
+              onSelect={navigateTo}
               placeholders={loading ? PLACEHOLDER_TABS : 0}
+              search={searchField()}
+              badges={badges}
             />
-            {activeSection ? (
-              renderSectionBody(activeSection)
-            ) : loading ? (
-              <SettingsSkeleton />
+            {/* The tab stays mounted under the results, hidden and deaf
+                (PaneHidden), so its edits survive a query cleared unchosen. */}
+            <PaneHidden.Provider value={showing}>
+              {activeSection ? (
+                renderSectionBody(activeSection, showing)
+              ) : loading ? (
+                <SettingsSkeleton />
+              ) : null}
+            </PaneHidden.Provider>
+            {showing ? (
+              <SettingsSearchResults
+                id={resultsId}
+                search={search}
+                index={index}
+                onOpen={openResult}
+              />
             ) : null}
           </div>
         )}
