@@ -1,6 +1,6 @@
 import { usePrefs, type Messages } from "../app/prefs";
 import { cellText, compare, type Cell, type CompareTable, type Harness } from "../app/compare";
-import { links, pages } from "../app/data";
+import { format, links, pages } from "../app/data";
 import { Text } from "../components/Inline";
 import { ArrowIcon, ExternalIcon } from "../components/Icons";
 import "../styles/compare.css";
@@ -15,7 +15,7 @@ export function Compare() {
           <div className="section-head compare-head">
             <p className="eyebrow">{c.eyebrow}</p>
             <h1>{c.title}</h1>
-            <p className="lead">{c.lead}</p>
+            <p className="lead">{format(c.lead, { count: compare.harnesses.length })}</p>
             <p className="compiled">
               <Text>{c.compiled}</Text>
             </p>

@@ -1,12 +1,12 @@
 {
   "meta": {
     "landing": {
-      "title": "FoxxyCode — AI coding agent for VS Code, JetBrains IDEs and the desktop",
-      "description": "FoxxyCode is an open-source coding agent with native VS Code and JetBrains plugins, a Windows desktop app and a web UI. Bring your own models. A fork of coddy-agent."
+      "title": "FoxxyCode — AI agent for files, documents and code",
+      "description": "FoxxyCode is an open-source AI agent for planning tasks, drafting documents and working with code. Use your own models on Windows, in a browser or in your IDE."
     },
     "compare": {
       "title": "FoxxyCode vs other agent harnesses — 2026 comparison",
-      "description": "FoxxyCode, Coddy and 23 other agent harnesses and IDE agents side by side: delivery, surfaces, extensibility, context and trust, IDE and desktop."
+      "description": "Compare FoxxyCode, Coddy and other AI agents by platform, IDE integration, extensions, memory and permissions."
     },
     "changelog": {
       "title": "FoxxyCode changelog — recent plugin releases",
@@ -28,19 +28,23 @@
     "toDark": "Switch to the dark theme",
     "latestRelease": "Latest release {version}"
   },
+  "brand": {
+    "name": "Foxxy",
+    "suffix": "Code"
+  },
   "hero": {
-    "title": "A coding agent that lives",
-    "titleAccent": "in your IDE and on your desktop",
-    "lead": "FoxxyCode brings a full agent into VS Code, JetBrains IDEs and a native Windows window: chat, plans, inline diffs you accept or reject in the editor, the IDE's open files and terminal in context, a browser the agent can drive, and a Russian or English interface. One Go binary underneath, your own API keys or local models.",
-    "chips": ["/vscode", "/jetbrains", "/desktop", "/inline-diffs", "/ide-context", "/browser-tool", "/svn", "/ru-en"],
-    "primary": "Download",
-    "secondary": "See what it adds over coddy",
-    "basedOn": "A fork of [coddy-agent](https://github.com/coddy-project/coddy-agent) by the Coddy project, MIT"
+    "license": "Open source · MIT",
+    "subtitle": "An AI agent for your projects",
+    "lead": "Find files, draft a report or review code changes. Work in the Windows app, your browser or your IDE with a local model or your own API key.",
+    "primary": "Download FoxxyCode",
+    "secondary": "View demo",
+    "basedOn": "A fork of [coddy-agent](https://github.com/coddy-project/coddy-agent)",
+    "office": "Three white foxes with purple streaks in their fur and dark sunglasses stand between server racks. One works on a laptop while another touches his earpiece."
   },
   "install": {
-    "eyebrow": "Downloads",
-    "title": "Pick your surface",
-    "lead": "Every merge into main is a release. The links below always point at the newest build of each package.",
+    "eyebrow": "Installation",
+    "title": "Choose where to work",
+    "guide": "How to install",
     "download": "Download",
     "version": "Version {version}",
     "unavailable": "Not in the latest releases — see all releases",
@@ -52,13 +56,13 @@
       "vscode": {
         "title": "VS Code",
         "tag": "Extension",
-        "text": "The whole agent in a VS Code panel, with the binary for every OS bundled inside the VSIX.",
+        "text": "Chat and review edits in VS Code. One VSIX includes builds for all supported platforms.",
         "steps": ["Download the `.vsix`.", "In the Command Palette run **Extensions: Install from VSIX…** and pick the file."]
       },
       "intellij": {
         "title": "JetBrains IDEs",
         "tag": "Plugin",
-        "text": "IntelliJ IDEA, PyCharm, WebStorm, GoLand, PhpStorm and other IDEs from 2022.2 on. Updates itself from the plugin repository.",
+        "text": "For IntelliJ IDEA, PyCharm, WebStorm and other JetBrains IDEs from version 2022.2.",
         "steps": [
           "Open **Settings → Plugins → ⚙ → Manage Plugin Repositories** and add the address below.",
           "Search the **Marketplace** tab for **FoxxyCode** and install it. Or install the `.zip` from disk."
@@ -68,13 +72,13 @@
       "desktop": {
         "title": "Desktop",
         "tag": "Windows x64",
-        "text": "A native WebView2 window around the same UI: notifications, a first-run tour, projects opened as folders.",
+        "text": "A standalone app with notifications and a guided tour. Open your project folder to start a chat.",
         "steps": ["Download and unzip.", "Run `foxxycode-desktop.exe`."]
       },
       "cliWindows": {
         "title": "Windows console",
         "tag": ".exe",
-        "text": "`foxxycode.exe` for the terminal: the console UI, the web UI with `foxxycode http`, ACP for other editors.",
+        "text": "Work in the terminal, start the web interface or connect your editor via ACP.",
         "steps": ["Download and unzip somewhere on your `PATH`.", "Run `foxxycode`, or `foxxycode http` for the web UI."]
       }
     }
@@ -97,15 +101,16 @@
     "missing": "No screenshot of this view yet."
   },
   "about": {
-    "title": "What FoxxyCode is",
+    "title": "What can FoxxyCode do?",
     "paragraphs": [
-      "FoxxyCode is a fork of [coddy-agent](https://github.com/coddy-project/coddy-agent), a general-purpose agent harness in one static Go binary. It keeps everything upstream has — the ReAct loop, sessions, MCP, rules, skills, subagents, hooks, the scheduler, memory, the swarm — and follows upstream closely.",
-      "What the fork adds is the part you touch every day: plugins that make the agent a native citizen of VS Code and JetBrains IDEs, a desktop window for Windows, and agent capabilities that matter inside a real project — inline diff review, the IDE's context, SVN, a browser tool, document export, and a complete Russian interface."
+      "Ask the agent to read your project notes, list open questions and draft a plan. Save the conversation as a PDF or DOCX to share it with your team.",
+      "Enable the scheduler for recurring tasks. For example, have the agent summarize the week’s notes every Friday.",
+      "For code reviews, open the project in VS Code or a JetBrains IDE. The agent can use your open files and terminal output for context. Accept or reject each change in the editor."
     ]
   },
   "features": {
-    "title": "What the fork adds",
-    "lead": "Everything below exists in FoxxyCode and not in upstream coddy-agent. The full list, with links to the code, is in the documentation.",
+    "title": "Features",
+    "lead": "FoxxyCode builds on [coddy-agent](https://github.com/coddy-project/coddy-agent). Use it from your IDE or the Windows app, control a browser and export conversations as documents.",
     "more": "Full list in the docs",
     "groups": [
       {
@@ -124,12 +129,12 @@
           },
           {
             "title": "The IDE's context in the prompt",
-            "text": "Open tabs and the active file, readable `.vscode` and `.idea` project settings, and the terminal output reach the model; `@terminal` quotes it explicitly.",
+            "text": "The agent sees your open files and active editor. Use `@terminal` to include terminal output.",
             "doc": "docs/getting-started/foxxycode-and-coddy.md"
           },
           {
             "title": "Drag a file into the chat",
-            "text": "Dropping a file from the project tree adds a short `@` mention, while the model gets the full relative path.",
+            "text": "Drag files or folders from the project tree to add `@` mentions. In VS Code, hold **Shift** as you drag.",
             "doc": "docs/getting-started/foxxycode-and-coddy.md"
           },
           {
@@ -150,7 +155,7 @@
         "items": [
           {
             "title": "Interactive browser tool",
-            "text": "The agent opens pages in real Chrome, clicks, fills and scrolls, and sees screenshots — or page text when the model has no vision.",
+            "text": "Enable `browser.enable` to let the agent navigate Chrome or Chromium, fill in forms and read pages as screenshots or text.",
             "doc": "docs/features/browser-tool.md"
           },
           {
@@ -204,18 +209,18 @@
     ],
     "inherited": {
       "title": "Inherited from coddy-agent",
-      "text": "The harness underneath: one static Go binary, the terminal console, ACP for Zed and other editors, the OpenAI-compatible HTTP API, MCP, rules and `AGENTS.md`, skills, subagents, hooks, background tasks, the cron scheduler, long-term memory, the swarm relay and a Telegram gateway.",
+      "text": "The Go binary includes a console, ACP, an OpenAI-compatible HTTP API, MCP, rules, skills, subagents and hooks. Full builds also include scheduling, memory, a swarm relay and gateways for Telegram and Pachca.",
       "site": "coddy.dev",
       "repo": "coddy-agent on GitHub"
     }
   },
   "compareTeaser": {
     "title": "How FoxxyCode compares",
-    "lead": "Twenty-five harnesses and IDE agents side by side, Coddy among them: what they are written in, where you can talk to them, how you extend them, what they do with a long session, what stops them, and how they live in an IDE.",
+    "lead": "Compare FoxxyCode with Coddy and other agents by IDE support, installation, memory, automation and permissions.",
     "points": [
-      "In this set, FoxxyCode is the only open harness that ships as a single static binary and also has native VS Code and JetBrains plugins and a desktop app.",
-      "It keeps everything Coddy carries in that binary — the web UI, the scheduler, memory, the swarm and a messenger gateway.",
-      "Where it loses: no kernel sandbox, no LSP, and file checkpoints only through the IDE's inline diffs."
+      "The VS Code and JetBrains plugins bundle the agent and let you review edits directly in the editor.",
+      "You can schedule tasks and work through the web UI, the terminal, Telegram or Pachca.",
+      "The desktop app runs on Windows. The plugins, console and web UI also work on macOS and Linux."
     ],
     "cta": "Read the full comparison"
   },
@@ -224,7 +229,7 @@
     "items": [
       {
         "q": "How is FoxxyCode related to Coddy?",
-        "a": "FoxxyCode is a fork of [coddy-agent](https://github.com/coddy-project/coddy-agent), MIT-licensed like upstream. It regularly ports upstream changes and adds IDE plugins, the desktop app and the capabilities listed above. If you want the agent in a container, a terminal or Telegram without the IDE story, upstream Coddy at [coddy.dev](https://coddy.dev) may be all you need."
+        "a": "FoxxyCode is an MIT-licensed fork of [coddy-agent](https://github.com/coddy-project/coddy-agent). It adds native VS Code and JetBrains plugins with inline edit review. [Coddy](https://coddy.dev) also offers a desktop app and connects to editors via ACP."
       },
       {
         "q": "Which IDEs are supported?",
@@ -236,7 +241,7 @@
       },
       {
         "q": "Which models does it work with?",
-        "a": "Any OpenAI-compatible API plus Anthropic: OpenAI, Anthropic, Ollama, llama.cpp, vLLM, NeuralDeep or your own gateway, always with your keys. With a local model no prompt leaves your machine."
+        "a": "FoxxyCode supports OpenAI-compatible APIs, Anthropic and NeuralDeep. You can sign in with ChatGPT or run a model locally with Ollama, llama.cpp or vLLM. External tools and other configured providers may still use the network."
       },
       {
         "q": "Is the desktop app available for macOS or Linux?",
@@ -277,24 +282,24 @@
   },
   "compare": {
     "eyebrow": "Comparison",
-    "title": "FoxxyCode vs the 2026 agent harnesses",
-    "lead": "Twenty-five harnesses and IDE agents side by side: what they are written in, where you can talk to them, how you extend them, what happens to a long session, what stops them from running something you did not ask for, and how they fit into an IDE. FoxxyCode is one row among them, and so is Coddy, the project it forks.",
-    "compiled": "Compiled in September 2026. FoxxyCode was read from its own source at 0.2.93. The twenty rows shared with the [Coddy comparison](https://coddy.dev/compare/) start from that page and were checked against each project's documentation, which updated several of them; FoxxyCode, Kilo Code, Roo Code, Continue and Cursor were added from their own documentation. Sources are at the bottom.",
+    "title": "FoxxyCode and other AI agents",
+    "lead": "Compare {count} entries across six tables covering IDEs, installation, interfaces, extensions, memory and permissions.",
+    "compiled": "Updated in December 2026 for FoxxyCode 0.3.68. Archived projects and the former Cursor editor are included for reference. Sources are listed below.",
     "glanceTitle": "FoxxyCode at a glance",
     "glance": [
       { "value": "2 IDE plugins", "label": "VS Code and JetBrains, both native, both with inline diffs" },
-      { "value": "6 surfaces", "label": "IDE, desktop, web UI, terminal, ACP, Telegram" },
-      { "value": "1 binary", "label": "static Go, bundled in every plugin" },
+      { "value": "2 messengers", "label": "Telegram and Pachca, with a Mini App for Telegram" },
+      { "value": "1 engine", "label": "the same Go agent in each plugin" },
       { "value": "RU + EN", "label": "the whole interface in both languages" }
     ],
     "camps": {
-      "title": "How the field splits",
+      "title": "How the tools differ",
       "paragraphs": [
-        "**Lab agents** — Claude Code, Codex CLI, Antigravity, Grok Build — come from the model vendors and set the conventions everyone else adopts: `AGENTS.md`, MCP, skills.",
-        "**Open harnesses** — Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Crush, Reasonix, CodeWhale — compete on features, mostly in the terminal.",
-        "**IDE agents** — Cline, Kilo Code, Roo Code, Continue, Cursor, Koda — live in the editor, where the diff you accept is the unit of work.",
-        "**Personal assistants** — OpenClaw, Hermes Agent, Drift — build the gateway first and attach the model to it.",
-        "FoxxyCode sits between the open harnesses and the IDE agents: Coddy's harness, delivered through the IDE and the desktop."
+        "**Model providers** build Claude Code, Codex CLI, Antigravity and Grok Build TUI.",
+        "**Open source agents** include Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Crush, Reasonix and CodeWhale.",
+        "**Editor integrations** are central to Cline, Kilo Code and Koda. The tables also cover Roo Code, Continue and the former Cursor editor.",
+        "**Personal assistants** such as OpenClaw and Hermes Agent can handle tasks through messaging apps.",
+        "**FoxxyCode** combines the Coddy platform with native plugins for VS Code and JetBrains IDEs."
       ]
     },
     "legend": {
@@ -304,7 +309,7 @@
       "no": "no",
       "unknown": "no data",
       "na": "n/a",
-      "note": "Cells read “no data” where a project does not document the answer; a guess would be worse than an honest gap. Tables scroll sideways on narrow screens."
+      "note": "“No data” means we could not confirm the capability in the sources we checked. Scroll tables sideways on narrow screens."
     },
     "harness": "Harness",
     "upstreamBadge": "upstream",
@@ -328,7 +333,7 @@
         },
         {
           "title": "Windows as a first-class platform",
-          "text": "A native desktop window, no console flashes, Cyrillic-safe SVN output. Most harnesses treat Windows as an afterthought."
+          "text": "The Windows app uses WebView2, supports notifications and handles Cyrillic SVN output."
         },
         {
           "title": "A Russian interface",
@@ -338,23 +343,23 @@
       "gapItems": [
         {
           "title": "No kernel-level sandbox",
-          "text": "Protection comes from the permission gate, the modes and, when you want it, a container. Codex CLI enforces Landlock, seccomp and Seatbelt in the process."
+          "text": "FoxxyCode checks permissions before actions according to the selected mode. You can run it in a container for additional isolation."
         },
         {
           "title": "No LSP",
-          "text": "The agent reads files as text; OpenCode and OMP wire a language server into every edit."
+          "text": "FoxxyCode has no built-in language server client. OpenCode can use LSP diagnostics."
         },
         {
           "title": "No marketplace listing",
-          "text": "Cline, Kilo Code and Continue install from the VS Code and JetBrains marketplaces in one click; FoxxyCode needs a `.vsix` or a plugin repository address."
+          "text": "Install the VS Code extension from a `.vsix` file. In JetBrains, add the plugin repository or install the `.zip` file from disk."
         },
         {
           "title": "Desktop on Windows only",
-          "text": "Cline, Goose, Claude Code and Koda have desktop apps on more systems."
+          "text": "Coddy offers desktop builds for Linux and macOS as well. FoxxyCode users on those systems can use the web UI, console or IDE plugins."
         },
         {
-          "title": "A small community",
-          "text": "Orders of magnitude fewer users than the popular IDE agents, so fewer shared skills and fewer eyes on edge cases."
+          "title": "Undoing a message edit",
+          "text": "Undoing a message edit in the web UI restores the conversation. Files changed during the removed turns keep their changes."
         }
       ]
     },
@@ -362,17 +367,17 @@
       "title": "When to pick which",
       "paragraphs": [
         "**Pick FoxxyCode** when you want one agent in VS Code, a JetBrains IDE and a desktop window at once, with your own models, sessions that move between those surfaces, inline review of every edit, and an interface in Russian.",
-        "**Pick Coddy** when the agent should live in a container, a terminal or Telegram and the IDE plugins are not the point — it is the same harness without the fork's additions.",
-        "**Pick something else** when a marketplace install and a large community matter most (Cline, Kilo Code), when you want an AI-first editor rather than a plugin (Cursor), or when unfamiliar code must run under a kernel sandbox (Codex CLI)."
+        "**Choose Coddy** for its Linux or macOS desktop app or if an ACP connection to your editor is enough.",
+        "**Consider Cline or Kilo Code** for installation from an IDE marketplace, or **Codex CLI** for a built-in command sandbox."
       ]
     },
     "sources": {
       "title": "Method and sources",
-      "text": "FoxxyCode was read from its repository at 0.2.93: the README, `docs/getting-started/foxxycode-and-coddy.md`, the plugin sources under `editors/`. Rows shared with the Coddy comparison follow [coddy.dev/compare](https://coddy.dev/compare/) as of September 2026. The added rows come from each project's own documentation.",
+      "text": "We checked FoxxyCode against the source and documentation for version 0.3.68. Other entries draw on the [Coddy comparison](https://coddy.dev/compare/) and project documentation. GitHub stars are a December 2026 snapshot. The tables compare documented features and do not measure performance.",
       "fix": "Spotted something wrong or out of date about your project? [Open an issue](https://github.com/hijera/foxxy-agent/issues) and the row gets fixed."
     },
     "cta": {
-      "title": "Try the row you just read about",
+      "title": "Try FoxxyCode",
       "text": "Install the plugin for your IDE or the desktop app, bring your own key or point it at a local model.",
       "install": "Downloads",
       "source": "Source on GitHub"

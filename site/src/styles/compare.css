@@ -24,6 +24,12 @@
   }
 }
 
+@media (max-width: 460px) {
+  .glance {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .glance li {
   display: flex;
   flex-direction: column;

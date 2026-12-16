@@ -1,5 +1,5 @@
 {
-  "compiled": "2026-09",
+  "compiled": "2026-12",
   "harnesses": [
     {
       "id": "foxxycode",
@@ -41,15 +41,19 @@
       "url": "https://github.com/continuedev/continue",
       "role": "other",
       "note": {
-        "en": "read-only since 2.0.0",
-        "ru": "только чтение после 2.0.0"
+        "en": "maintenance ended with 2.0.0",
+        "ru": "поддержка завершена на версии 2.0.0"
       }
     },
     {
       "id": "cursor",
       "name": "Cursor",
       "url": "https://cursor.com",
-      "role": "other"
+      "role": "other",
+      "note": {
+        "en": "editor before the Grok Build rebrand",
+        "ru": "редактор до переименования в Grok Build"
+      }
     },
     {
       "id": "claude",
@@ -139,24 +143,22 @@
       "id": "reasonix",
       "name": "Reasonix",
       "url": "https://github.com/esengine/DeepSeek-Reasonix",
-      "role": "other"
+      "role": "other",
+      "note": {
+        "en": "repository archived",
+        "ru": "репозиторий в архиве"
+      }
     },
     {
       "id": "codewhale",
       "name": "CodeWhale",
-      "url": "https://github.com/Hmbown/Codewhale",
+      "url": "https://github.com/codewhale-hq/Codewhale",
       "role": "other"
     },
     {
       "id": "grok",
-      "name": "Grok Build",
+      "name": "Grok Build TUI",
       "url": "https://docs.x.ai/build",
-      "role": "other"
-    },
-    {
-      "id": "drift",
-      "name": "Drift (NeuralDeep)",
-      "url": "https://neuraldeep.ru",
       "role": "other"
     }
   ],
@@ -251,8 +253,8 @@
           },
           "browser": {
             "s": "yes",
-            "en": "Chrome via chromedp, screenshots",
-            "ru": "Chrome через chromedp, скриншоты"
+            "en": "Chrome/Chromium, opt-in",
+            "ru": "Chrome/Chromium, включается в настройках"
           },
           "ruUi": {
             "s": "yes",
@@ -272,7 +274,8 @@
             "ru": "через ACP"
           },
           "desktop": {
-            "s": "no"
+            "s": "yes",
+            "t": "Linux, macOS, Windows"
           },
           "inlineDiff": {
             "s": "partial",
@@ -283,7 +286,9 @@
             "s": "no"
           },
           "browser": {
-            "s": "no"
+            "s": "yes",
+            "en": "shared tabs via extension",
+            "ru": "доступ к выбранным вкладкам через расширение"
           },
           "ruUi": {
             "s": "yes",
@@ -304,8 +309,7 @@
           },
           "desktop": {
             "s": "yes",
-            "en": "macOS; Windows in beta",
-            "ru": "macOS; Windows в бете"
+            "t": "macOS, Windows"
           },
           "inlineDiff": {
             "s": "yes",
@@ -338,7 +342,8 @@
             "ru": "нативный плагин"
           },
           "desktop": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "Kilo Desktop"
           },
           "inlineDiff": {
             "s": "partial",
@@ -607,8 +612,7 @@
           },
           "desktop": {
             "s": "yes",
-            "en": "own IDE, macOS",
-            "ru": "своя IDE, macOS"
+            "t": "macOS, Windows, Linux"
           },
           "inlineDiff": {
             "s": "yes",
@@ -616,7 +620,9 @@
             "ru": "построчные правки"
           },
           "ideContext": {
-            "s": "unknown"
+            "s": "yes",
+            "en": "selected code",
+            "ru": "выделенный код"
           },
           "browser": {
             "s": "yes",
@@ -670,7 +676,8 @@
             "s": "unknown"
           },
           "desktop": {
-            "s": "unknown"
+            "s": "partial",
+            "t": "p4, macOS"
           },
           "inlineDiff": {
             "s": "unknown"
@@ -852,7 +859,8 @@
             "ru": "через ACP"
           },
           "desktop": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "Electron"
           },
           "inlineDiff": {
             "s": "unknown"
@@ -976,31 +984,6 @@
           "ruUi": {
             "s": "unknown"
           }
-        },
-        "drift": {
-          "vscode": {
-            "s": "no",
-            "en": "API usable from other agents",
-            "ru": "API подключается к другим агентам"
-          },
-          "jetbrains": {
-            "s": "no"
-          },
-          "desktop": {
-            "s": "unknown"
-          },
-          "inlineDiff": {
-            "s": "no"
-          },
-          "ideContext": {
-            "s": "unknown"
-          },
-          "browser": {
-            "s": "unknown"
-          },
-          "ruUi": {
-            "s": "unknown"
-          }
         }
       }
     },
@@ -1046,8 +1029,8 @@
         {
           "id": "stars",
           "label": {
-            "en": "Stars, Sep 2026",
-            "ru": "Звёзды, сен 2026"
+            "en": "GitHub stars, Dec 2026",
+            "ru": "Звёзды GitHub, декабрь 2026"
           }
         }
       ],
@@ -1060,8 +1043,8 @@
           },
           "language": {
             "s": "info",
-            "en": "Go; Kotlin and TypeScript plugins",
-            "ru": "Go; плагины на Kotlin и TypeScript"
+            "en": "Go, Kotlin and TypeScript plugins",
+            "ru": "Go, плагины на Kotlin и TypeScript"
           },
           "license": {
             "s": "info",
@@ -1074,7 +1057,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "<0.01k"
+            "t": "5"
           }
         },
         "coddy": {
@@ -1092,12 +1075,12 @@
           },
           "delivery": {
             "s": "info",
-            "en": "one static binary, build tags, distroless",
-            "ru": "один статический бинарник, build-теги, distroless"
+            "en": "Go binary, packages, Docker",
+            "ru": "бинарник Go, пакеты, Docker"
           },
           "stars": {
             "s": "info",
-            "t": "~0.14k"
+            "t": "224"
           }
         },
         "cline": {
@@ -1120,7 +1103,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~68k"
+            "t": "72 206"
           }
         },
         "kilo": {
@@ -1138,12 +1121,11 @@
           },
           "delivery": {
             "s": "info",
-            "en": "VS Code and JetBrains marketplaces, CLI (npm, brew, binaries)",
-            "ru": "маркетплейсы VS Code и JetBrains, CLI (npm, brew, бинарники)"
+            "t": "VS Code, JetBrains, CLI, Kilo Desktop"
           },
           "stars": {
             "s": "info",
-            "t": "~27k"
+            "t": "28 324"
           }
         },
         "roo": {
@@ -1166,7 +1148,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~24k"
+            "t": "24 214"
           }
         },
         "continue": {
@@ -1189,7 +1171,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~36k"
+            "t": "36 689"
           }
         },
         "cursor": {
@@ -1227,8 +1209,8 @@
           },
           "license": {
             "s": "info",
-            "en": "source-available",
-            "ru": "исходники открыты, не OSS"
+            "en": "proprietary",
+            "ru": "проприетарная"
           },
           "delivery": {
             "s": "info",
@@ -1237,7 +1219,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~144k"
+            "t": "159 462"
           }
         },
         "codex": {
@@ -1260,17 +1242,17 @@
           },
           "stars": {
             "s": "info",
-            "t": "~122k"
+            "t": "138 775"
           }
         },
         "opencode": {
           "maintainer": {
             "s": "info",
-            "t": "SST"
+            "t": "Anomaly"
           },
           "language": {
             "s": "info",
-            "t": "TypeScript"
+            "t": "Rust, TypeScript"
           },
           "license": {
             "s": "info",
@@ -1282,7 +1264,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~206k"
+            "t": "233 519"
           }
         },
         "koda": {
@@ -1297,8 +1279,8 @@
           },
           "license": {
             "s": "info",
-            "en": "proprietary, on Apache-2.0 forks",
-            "ru": "проприетарная, на форках под Apache-2.0"
+            "en": "proprietary",
+            "ru": "проприетарная"
           },
           "delivery": {
             "s": "info",
@@ -1356,7 +1338,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~54k"
+            "t": "57 748"
           }
         },
         "pi": {
@@ -1379,7 +1361,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~103k"
+            "t": "127 386"
           }
         },
         "omp": {
@@ -1402,7 +1384,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~30k"
+            "t": "41 254"
           }
         },
         "deepseek": {
@@ -1425,7 +1407,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~203-215k"
+            "t": "295 963"
           }
         },
         "openclaw": {
@@ -1449,7 +1431,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~375-389k"
+            "t": "396 302"
           }
         },
         "hermes": {
@@ -1472,7 +1454,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~243k"
+            "t": "273 439"
           }
         },
         "aider": {
@@ -1490,11 +1472,11 @@
           },
           "delivery": {
             "s": "info",
-            "t": "pip"
+            "t": "pip, Docker"
           },
           "stars": {
             "s": "info",
-            "t": "~49k"
+            "t": "50 486"
           }
         },
         "openhands": {
@@ -1504,7 +1486,7 @@
           },
           "language": {
             "s": "info",
-            "t": "Python"
+            "t": "TypeScript, Python"
           },
           "license": {
             "s": "info",
@@ -1512,11 +1494,11 @@
           },
           "delivery": {
             "s": "info",
-            "t": "pip, Docker"
+            "t": "Agent Canvas, npm, Docker"
           },
           "stars": {
             "s": "info",
-            "t": "~86k"
+            "t": "95 677"
           }
         },
         "crush": {
@@ -1539,7 +1521,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~28k"
+            "t": "29 734"
           }
         },
         "reasonix": {
@@ -1563,7 +1545,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~35k"
+            "t": "35 944"
           }
         },
         "codewhale": {
@@ -1582,12 +1564,12 @@
           },
           "delivery": {
             "s": "info",
-            "en": "binary",
-            "ru": "бинарник"
+            "en": "npm, Cargo, binary",
+            "ru": "npm, Cargo, бинарник"
           },
           "stars": {
             "s": "info",
-            "t": "~41k"
+            "t": "41 273"
           }
         },
         "grok": {
@@ -1610,32 +1592,7 @@
           },
           "stars": {
             "s": "info",
-            "t": "~26k"
-          }
-        },
-        "drift": {
-          "maintainer": {
-            "s": "info",
-            "t": "NeuralDeep, V. Kovalskii"
-          },
-          "language": {
-            "s": "info",
-            "t": "Python"
-          },
-          "license": {
-            "s": "info",
-            "en": "proprietary SaaS, open source announced",
-            "ru": "проприетарный SaaS, открытие исходников анонсировано"
-          },
-          "delivery": {
-            "s": "info",
-            "en": "hosted, part of a NeuralDeep subscription",
-            "ru": "хостинг, входит в подписку NeuralDeep"
-          },
-          "stars": {
-            "s": "info",
-            "en": "no public repo",
-            "ru": "нет публичного репозитория"
+            "t": "28 302"
           }
         }
       }
@@ -1723,8 +1680,8 @@
           },
           "messengers": {
             "s": "yes",
-            "en": "Telegram, extensible",
-            "ru": "Telegram, расширяемо"
+            "en": "Telegram, Pachca",
+            "ru": "Telegram, Пачка"
           },
           "headless": {
             "s": "yes",
@@ -1732,7 +1689,8 @@
           },
           "remote": {
             "s": "yes",
-            "t": "--remote"
+            "en": "--remote, swarm relay",
+            "ru": "--remote, релей роя"
           }
         },
         "coddy": {
@@ -1751,12 +1709,13 @@
             "ru": "встроенное SPA"
           },
           "desktop": {
-            "s": "no"
+            "s": "yes",
+            "t": "Linux, macOS, Windows"
           },
           "messengers": {
             "s": "yes",
-            "en": "Telegram, extensible",
-            "ru": "Telegram, расширяемо"
+            "en": "Telegram, Pachca",
+            "ru": "Telegram, Пачка"
           },
           "headless": {
             "s": "yes",
@@ -1764,7 +1723,8 @@
           },
           "remote": {
             "s": "yes",
-            "t": "--remote"
+            "en": "--remote, swarm relay",
+            "ru": "--remote, релей роя"
           }
         },
         "cline": {
@@ -1779,13 +1739,11 @@
           },
           "web": {
             "s": "partial",
-            "en": "local Kanban board",
-            "ru": "локальная Kanban-доска"
+            "t": "Hub, Kanban"
           },
           "desktop": {
             "s": "yes",
-            "en": "macOS; Windows beta",
-            "ru": "macOS; Windows в бете"
+            "t": "macOS, Windows"
           },
           "messengers": {
             "s": "yes",
@@ -1797,9 +1755,8 @@
             "ru": "--json, ввод через пайп"
           },
           "remote": {
-            "s": "partial",
-            "en": "Kanban over tunnels",
-            "ru": "Kanban через туннели"
+            "s": "yes",
+            "t": "SSH, Hub"
           }
         },
         "kilo": {
@@ -1816,7 +1773,8 @@
             "t": "Cloud Agent"
           },
           "desktop": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "Kilo Desktop"
           },
           "messengers": {
             "s": "yes",
@@ -1932,9 +1890,9 @@
             "s": "yes"
           },
           "editor": {
-            "s": "partial",
-            "en": "via adapter",
-            "ru": "через адаптер"
+            "s": "yes",
+            "en": "IDE plugins, ACP adapter",
+            "ru": "плагины IDE, адаптер ACP"
           },
           "web": {
             "s": "partial",
@@ -1955,8 +1913,7 @@
           },
           "remote": {
             "s": "yes",
-            "en": "cloud",
-            "ru": "облако"
+            "t": "Remote Control"
           }
         },
         "codex": {
@@ -1964,9 +1921,9 @@
             "s": "yes"
           },
           "editor": {
-            "s": "partial",
-            "en": "via adapter",
-            "ru": "через адаптер"
+            "s": "yes",
+            "en": "VS Code, JetBrains, ACP adapter",
+            "ru": "VS Code, JetBrains, адаптер ACP"
           },
           "web": {
             "s": "partial",
@@ -1974,17 +1931,21 @@
             "ru": "облачный продукт, отдельно"
           },
           "desktop": {
-            "s": "no"
+            "s": "yes",
+            "en": "inside the ChatGPT app",
+            "ru": "внутри приложения ChatGPT"
           },
           "messengers": {
-            "s": "no"
+            "s": "unknown"
           },
           "headless": {
             "s": "yes",
             "t": "codex exec"
           },
           "remote": {
-            "s": "no"
+            "s": "partial",
+            "en": "experimental remote control",
+            "ru": "экспериментальное удалённое управление"
           }
         },
         "opencode": {
@@ -2005,15 +1966,14 @@
             "s": "yes"
           },
           "messengers": {
-            "s": "no"
+            "s": "unknown"
           },
           "headless": {
             "s": "yes"
           },
           "remote": {
             "s": "yes",
-            "en": "server",
-            "ru": "сервер"
+            "t": "opencode pair --remote"
           }
         },
         "koda": {
@@ -2028,14 +1988,11 @@
             "ru": "koda --acp, плагины VS Code и JetBrains"
           },
           "web": {
-            "s": "no",
-            "en": "the API is closed",
-            "ru": "API закрыт"
+            "s": "unknown"
           },
           "desktop": {
             "s": "yes",
-            "en": "Koda Desktop, beta",
-            "ru": "Koda Desktop, бета"
+            "t": "Koda Desktop"
           },
           "messengers": {
             "s": "yes",
@@ -2062,23 +2019,23 @@
             "ru": "своя IDE, расширения"
           },
           "web": {
-            "s": "unknown"
+            "s": "partial",
+            "t": "Remote Control"
           },
           "desktop": {
             "s": "yes",
-            "en": "own IDE",
-            "ru": "своя IDE"
+            "t": "macOS, Windows, Linux"
           },
           "messengers": {
-            "s": "no"
+            "s": "unknown"
           },
           "headless": {
-            "s": "yes"
+            "s": "yes",
+            "t": "agy -p"
           },
           "remote": {
             "s": "yes",
-            "en": "cloud",
-            "ru": "облако"
+            "t": "--remote-agent"
           }
         },
         "goose": {
@@ -2091,13 +2048,14 @@
             "ru": "нативно"
           },
           "web": {
-            "s": "no"
+            "s": "unknown"
           },
           "desktop": {
             "s": "yes"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "Telegram"
           },
           "headless": {
             "s": "yes",
@@ -2105,7 +2063,8 @@
             "ru": "рецепты"
           },
           "remote": {
-            "s": "no"
+            "s": "yes",
+            "t": "goose serve"
           }
         },
         "pi": {
@@ -2117,13 +2076,16 @@
             "t": "RPC"
           },
           "web": {
-            "s": "no"
+            "s": "partial",
+            "t": "p4"
           },
           "desktop": {
-            "s": "no"
+            "s": "partial",
+            "t": "p4, macOS"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "pi-chat"
           },
           "headless": {
             "s": "yes",
@@ -2143,13 +2105,15 @@
             "t": "omp acp"
           },
           "web": {
-            "s": "no"
+            "s": "partial",
+            "en": "guest UI",
+            "ru": "гостевой интерфейс"
           },
           "desktop": {
-            "s": "no"
+            "s": "unknown"
           },
           "messengers": {
-            "s": "no"
+            "s": "unknown"
           },
           "headless": {
             "s": "yes",
@@ -2165,7 +2129,8 @@
             "s": "yes"
           },
           "editor": {
-            "s": "no"
+            "s": "yes",
+            "t": "dsh acp"
           },
           "web": {
             "s": "yes",
@@ -2178,13 +2143,16 @@
             "ru": "оболочка на Electron"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "Lark, QQ"
           },
           "headless": {
-            "s": "yes"
+            "s": "yes",
+            "t": "dsh headless"
           },
           "remote": {
-            "s": "no"
+            "s": "partial",
+            "t": "SSH"
           }
         },
         "openclaw": {
@@ -2206,8 +2174,7 @@
           },
           "messengers": {
             "s": "yes",
-            "en": "25+ channels",
-            "ru": "25+ каналов"
+            "t": "Telegram, Discord, WhatsApp"
           },
           "headless": {
             "s": "yes"
@@ -2235,8 +2202,7 @@
           },
           "messengers": {
             "s": "yes",
-            "en": "8 channels",
-            "ru": "8 каналов"
+            "t": "Telegram, Discord, Slack, Signal, WhatsApp"
           },
           "headless": {
             "s": "yes"
@@ -2251,7 +2217,9 @@
             "s": "yes"
           },
           "editor": {
-            "s": "no"
+            "s": "partial",
+            "en": "file watcher",
+            "ru": "отслеживание файлов"
           },
           "web": {
             "s": "partial",
@@ -2282,13 +2250,16 @@
             "t": "ACP"
           },
           "web": {
-            "s": "yes"
+            "s": "yes",
+            "t": "Agent Canvas"
           },
           "desktop": {
-            "s": "no"
+            "s": "yes",
+            "t": "Electron"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "Slack"
           },
           "headless": {
             "s": "yes"
@@ -2305,19 +2276,23 @@
             "s": "no"
           },
           "web": {
-            "s": "no"
+            "s": "partial",
+            "t": "HTTP API"
           },
           "desktop": {
-            "s": "no"
+            "s": "unknown"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "MCP Channels"
           },
           "headless": {
-            "s": "partial"
+            "s": "yes",
+            "t": "crush run"
           },
           "remote": {
-            "s": "no"
+            "s": "yes",
+            "t": "crush server"
           }
         },
         "reasonix": {
@@ -2354,12 +2329,12 @@
             "s": "yes"
           },
           "editor": {
-            "s": "partial",
-            "en": "community extension",
-            "ru": "расширение сообщества"
+            "s": "yes",
+            "t": "codewhale serve --acp"
           },
           "web": {
-            "s": "no"
+            "s": "yes",
+            "t": "codewhale web"
           },
           "desktop": {
             "s": "no",
@@ -2367,14 +2342,16 @@
             "ru": "в разработке"
           },
           "messengers": {
-            "s": "no"
+            "s": "partial",
+            "t": "Telegram, DingTalk"
           },
           "headless": {
             "s": "yes",
             "t": "codewhale exec"
           },
           "remote": {
-            "s": "no"
+            "s": "yes",
+            "t": "SSH, Tailscale"
           }
         },
         "grok": {
@@ -2386,49 +2363,21 @@
             "t": "ACP"
           },
           "web": {
-            "s": "no"
+            "s": "partial",
+            "t": "ACP WebSocket"
           },
           "desktop": {
-            "s": "no"
+            "s": "unknown"
           },
           "messengers": {
-            "s": "no"
+            "s": "unknown"
           },
           "headless": {
             "s": "yes"
           },
           "remote": {
-            "s": "no"
-          }
-        },
-        "drift": {
-          "terminal": {
-            "s": "no"
-          },
-          "editor": {
-            "s": "no"
-          },
-          "web": {
             "s": "yes",
-            "en": "web app plus an OpenAI-compatible API",
-            "ru": "веб-приложение и API, совместимый с OpenAI"
-          },
-          "desktop": {
-            "s": "no"
-          },
-          "messengers": {
-            "s": "yes",
-            "t": "Telegram, Bitrix24"
-          },
-          "headless": {
-            "s": "yes",
-            "en": "API, webhook-triggered agents",
-            "ru": "API, агенты по вебхукам"
-          },
-          "remote": {
-            "s": "yes",
-            "en": "hosted, everything is remote",
-            "ru": "хостинг, всё удалённо"
+            "t": "grok agent serve"
           }
         }
       }
@@ -2532,22 +2481,20 @@
           },
           "subagents": {
             "s": "yes",
-            "en": "capabilities only narrow",
-            "ru": "права только сужаются"
+            "en": "parallel, optional worktrees",
+            "ru": "параллельно, с отдельными worktree по выбору"
           },
           "hooks": {
             "s": "yes",
-            "en": "11 events, Claude Code format",
-            "ru": "11 событий, формат Claude Code"
+            "t": "hooks.json"
           },
           "rules": {
             "s": "yes",
             "t": ".cursor, .claude, .codex, .coddy, AGENTS.md"
           },
           "plugins": {
-            "s": "partial",
-            "en": "skill marketplaces",
-            "ru": "маркетплейсы скилов"
+            "s": "yes",
+            "t": "JavaScript, WebAssembly"
           }
         },
         "cline": {
@@ -2565,9 +2512,7 @@
             "ru": "субагенты только для чтения, команды агентов"
           },
           "hooks": {
-            "s": "partial",
-            "en": "through SDK plugins",
-            "ru": "через плагины SDK"
+            "s": "yes"
           },
           "rules": {
             "s": "yes",
@@ -2725,12 +2670,13 @@
             "ru": "клиент и сервер"
           },
           "skills": {
-            "s": "no",
-            "en": "none of its own",
-            "ru": "своих нет"
+            "s": "yes",
+            "t": "SKILL.md"
           },
           "subagents": {
-            "s": "no"
+            "s": "yes",
+            "en": "built-in and custom agents",
+            "ru": "встроенные и пользовательские агенты"
           },
           "hooks": {
             "s": "yes"
@@ -2741,9 +2687,8 @@
             "ru": "AGENTS.md, автор формата"
           },
           "plugins": {
-            "s": "partial",
-            "en": "profiles",
-            "ru": "профили"
+            "s": "yes",
+            "t": "codex plugin"
           }
         },
         "opencode": {
@@ -2751,20 +2696,21 @@
             "s": "yes"
           },
           "skills": {
-            "s": "no",
-            "en": "none of its own",
-            "ru": "своих нет"
+            "s": "yes",
+            "t": "SKILL.md"
           },
           "subagents": {
             "s": "yes",
-            "t": "build, plan, general"
+            "t": "mode: subagent"
           },
           "hooks": {
-            "s": "no"
+            "s": "partial",
+            "en": "via plugins",
+            "ru": "через плагины"
           },
           "rules": {
             "s": "yes",
-            "t": "AGENTS.md"
+            "t": "AGENTS.md, CLAUDE.md"
           },
           "plugins": {
             "s": "yes"
@@ -2782,10 +2728,12 @@
             "ru": "SKILL.md, каталог KodaSkills"
           },
           "subagents": {
-            "s": "no"
+            "s": "yes",
+            "en": "opt-in",
+            "ru": "по выбору"
           },
           "hooks": {
-            "s": "no"
+            "s": "unknown"
           },
           "rules": {
             "s": "yes",
@@ -2793,29 +2741,29 @@
             "ru": "KODA.md или AGENTS.md, .kodarules"
           },
           "plugins": {
-            "s": "partial",
-            "en": "CLI extensions",
-            "ru": "расширения CLI"
+            "s": "yes"
           }
         },
         "antigravity": {
           "mcp": {
-            "s": "unknown"
+            "s": "yes"
           },
           "skills": {
-            "s": "unknown"
+            "s": "yes"
           },
           "subagents": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "/agents, /swarm"
           },
           "hooks": {
-            "s": "unknown"
+            "s": "yes"
           },
           "rules": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "GEMINI.md, AGENTS.md"
           },
           "plugins": {
-            "s": "unknown"
+            "s": "yes"
           }
         },
         "goose": {
@@ -2825,9 +2773,7 @@
             "ru": "70+ расширений"
           },
           "skills": {
-            "s": "partial",
-            "en": "YAML recipes",
-            "ru": "YAML-рецепты"
+            "s": "yes"
           },
           "subagents": {
             "s": "yes",
@@ -2835,7 +2781,9 @@
             "ru": "отдельные процессы"
           },
           "hooks": {
-            "s": "no"
+            "s": "partial",
+            "en": "via plugins",
+            "ru": "через плагины"
           },
           "rules": {
             "s": "yes",
@@ -2852,9 +2800,7 @@
             "s": "yes"
           },
           "skills": {
-            "s": "partial",
-            "en": "through app code",
-            "ru": "через код приложения"
+            "s": "yes"
           },
           "subagents": {
             "s": "partial",
@@ -2862,12 +2808,13 @@
             "ru": "через SDK"
           },
           "hooks": {
-            "s": "no"
+            "s": "partial",
+            "en": "extension events",
+            "ru": "события расширений"
           },
           "rules": {
-            "s": "partial",
-            "en": "minimal",
-            "ru": "минимально"
+            "s": "yes",
+            "t": "AGENTS.md, CLAUDE.md"
           },
           "plugins": {
             "s": "yes",
@@ -2902,8 +2849,7 @@
           },
           "plugins": {
             "s": "yes",
-            "en": "TypeScript extensions",
-            "ru": "расширения на TypeScript"
+            "t": "omp plugin install"
           }
         },
         "deepseek": {
@@ -2916,9 +2862,8 @@
             "ru": "плагин"
           },
           "subagents": {
-            "s": "partial",
-            "en": "plugin, delegation to Claude Code and Codex",
-            "ru": "плагин, делегирование в Claude Code и Codex"
+            "s": "yes",
+            "t": "fork, send_message"
           },
           "hooks": {
             "s": "partial",
@@ -2926,7 +2871,8 @@
             "ru": "плагин (циклы)"
           },
           "rules": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "AGENTS.md"
           },
           "plugins": {
             "s": "yes",
@@ -2950,7 +2896,8 @@
             "s": "yes"
           },
           "rules": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "AGENTS.md"
           },
           "plugins": {
             "s": "yes",
@@ -2972,11 +2919,11 @@
             "ru": "изолированные"
           },
           "hooks": {
-            "s": "unknown"
+            "s": "yes"
           },
           "rules": {
             "s": "yes",
-            "t": "SOUL.md, MEMORY.md, USER.md"
+            "t": ".hermes.md, AGENTS.md, CLAUDE.md"
           },
           "plugins": {
             "s": "yes",
@@ -2994,7 +2941,9 @@
             "s": "no"
           },
           "hooks": {
-            "s": "no"
+            "s": "partial",
+            "en": "lint and test callbacks",
+            "ru": "вызовы линтера и тестов"
           },
           "rules": {
             "s": "partial",
@@ -3010,15 +2959,14 @@
             "s": "yes"
           },
           "skills": {
-            "s": "partial",
-            "en": "microagents",
-            "ru": "микроагенты"
+            "s": "yes"
           },
           "subagents": {
             "s": "yes"
           },
           "hooks": {
-            "s": "no"
+            "s": "yes",
+            "t": ".openhands/hooks.json"
           },
           "rules": {
             "s": "partial",
@@ -3026,7 +2974,8 @@
             "ru": "микроагенты"
           },
           "plugins": {
-            "s": "yes"
+            "s": "yes",
+            "t": "Canvas Extensions"
           }
         },
         "crush": {
@@ -3034,20 +2983,21 @@
             "s": "yes"
           },
           "skills": {
-            "s": "no"
+            "s": "yes"
           },
           "subagents": {
-            "s": "no"
+            "s": "yes",
+            "t": "agent_dispatch"
           },
           "hooks": {
-            "s": "no"
+            "s": "yes"
           },
           "rules": {
             "s": "yes",
-            "t": "CRUSH.md"
+            "t": "CRUSH.md, AGENTS.md"
           },
           "plugins": {
-            "s": "no"
+            "s": "yes"
           }
         },
         "reasonix": {
@@ -3056,9 +3006,7 @@
             "t": "stdio, SSE, HTTP"
           },
           "skills": {
-            "s": "partial",
-            "en": "markdown playbooks",
-            "ru": "плейбуки в markdown"
+            "s": "yes"
           },
           "subagents": {
             "s": "unknown"
@@ -3082,21 +3030,21 @@
             "s": "yes"
           },
           "skills": {
-            "s": "no"
+            "s": "yes"
           },
           "subagents": {
-            "s": "partial",
-            "en": "role fleets",
-            "ru": "группы ролей"
+            "s": "yes",
+            "t": "/subagents"
           },
           "hooks": {
-            "s": "no"
+            "s": "yes"
           },
           "rules": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "AGENTS.md, constitution.json"
           },
           "plugins": {
-            "s": "no"
+            "s": "yes"
           }
         },
         "grok": {
@@ -3104,7 +3052,7 @@
             "s": "yes"
           },
           "skills": {
-            "s": "no"
+            "s": "yes"
           },
           "subagents": {
             "s": "yes",
@@ -3112,41 +3060,14 @@
             "ru": "параллельно, на git worktree"
           },
           "hooks": {
-            "s": "no"
+            "s": "yes"
           },
           "rules": {
             "s": "yes",
             "t": "AGENTS.md"
           },
           "plugins": {
-            "s": "no"
-          }
-        },
-        "drift": {
-          "mcp": {
-            "s": "yes",
-            "en": "remote HTTP and SSE servers",
-            "ru": "удалённые серверы HTTP и SSE"
-          },
-          "skills": {
-            "s": "yes",
-            "t": "SKILL.md, skills.sh"
-          },
-          "subagents": {
-            "s": "no"
-          },
-          "hooks": {
-            "s": "no"
-          },
-          "rules": {
-            "s": "partial",
-            "en": "custom instructions, nothing from a repo",
-            "ru": "свои инструкции, ничего из репозитория"
-          },
-          "plugins": {
-            "s": "partial",
-            "en": "no-code hosted agents",
-            "ru": "агенты без кода на хостинге"
+            "s": "yes"
           }
         }
       }
@@ -3209,8 +3130,8 @@
         "foxxycode": {
           "compaction": {
             "s": "yes",
-            "en": "/compact plus auto",
-            "ru": "/compact и автоматически"
+            "en": "/compact, automatic at 80% by default",
+            "ru": "/compact, по умолчанию автоматически при 80%"
           },
           "eviction": {
             "s": "yes",
@@ -3224,18 +3145,18 @@
           },
           "scheduler": {
             "s": "yes",
-            "en": "cron inside the binary",
-            "ru": "cron внутри бинарника"
+            "en": "user and project cron jobs",
+            "ru": "задачи cron для пользователя и проекта"
           },
           "background": {
             "s": "yes",
-            "en": "adopts timed-out work",
-            "ru": "подхватывает зависшую работу"
+            "en": "commands and subagents",
+            "ru": "команды и субагенты"
           },
           "checkpoints": {
             "s": "partial",
-            "en": "revert in the IDE, session branches",
-            "ru": "откат в IDE, ветки сессий"
+            "en": "IDE checkpoints, chat rewind and undo",
+            "ru": "контрольные точки в IDE, откат и восстановление диалога"
           }
         },
         "coddy": {
@@ -3266,8 +3187,8 @@
           },
           "checkpoints": {
             "s": "partial",
-            "en": "config snapshots, session branches",
-            "ru": "снимки настроек, ветки сессий"
+            "en": "chat rewind, Git worktrees",
+            "ru": "откат диалога, worktree Git"
           }
         },
         "cline": {
@@ -3405,9 +3326,8 @@
             "s": "partial"
           },
           "memory": {
-            "s": "partial",
-            "en": "file-based memory",
-            "ru": "память в файлах"
+            "s": "yes",
+            "t": "Auto memory"
           },
           "scheduler": {
             "s": "yes",
@@ -3415,10 +3335,13 @@
             "ru": "планировщик задач"
           },
           "background": {
-            "s": "yes"
+            "s": "yes",
+            "en": "commands and agents",
+            "ru": "команды и агенты"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "yes",
+            "t": "/rewind, /undo"
           }
         },
         "codex": {
@@ -3428,20 +3351,26 @@
             "ru": "автоматически"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
-            "s": "partial",
-            "t": "AGENTS.md"
+            "s": "yes",
+            "t": "/memories"
           },
           "scheduler": {
-            "s": "no"
+            "s": "partial",
+            "en": "scheduled tasks in the app",
+            "ru": "задачи по расписанию в приложении"
           },
           "background": {
-            "s": "no"
+            "s": "yes",
+            "en": "background terminals",
+            "ru": "фоновые терминалы"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "partial",
+            "en": "session forks",
+            "ru": "ветвление сессий"
           }
         },
         "opencode": {
@@ -3451,19 +3380,22 @@
             "ru": "автоматически"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
-            "s": "no"
+            "s": "unknown"
           },
           "scheduler": {
-            "s": "no"
+            "s": "unknown"
           },
           "background": {
-            "s": "no"
+            "s": "partial",
+            "en": "background summaries",
+            "ru": "фоновые сводки"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "yes",
+            "t": "/undo, /redo"
           }
         },
         "koda": {
@@ -3473,7 +3405,7 @@
             "ru": "/compress, автоматически на 75%"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
             "s": "partial",
@@ -3486,9 +3418,7 @@
             "ru": "задачи по расписанию в десктопе"
           },
           "background": {
-            "s": "partial",
-            "en": "scheduled runs only",
-            "ru": "только запуски по расписанию"
+            "s": "yes"
           },
           "checkpoints": {
             "s": "partial",
@@ -3498,22 +3428,26 @@
         },
         "antigravity": {
           "compaction": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "/compact"
           },
           "eviction": {
             "s": "unknown"
           },
           "memory": {
-            "s": "unknown"
+            "s": "partial",
+            "t": "/learn"
           },
           "scheduler": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "schedule"
           },
           "background": {
-            "s": "unknown"
+            "s": "yes"
           },
           "checkpoints": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "/rewind"
           }
         },
         "goose": {
@@ -3521,10 +3455,11 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
-            "s": "no"
+            "s": "partial",
+            "t": "MCP"
           },
           "scheduler": {
             "s": "yes",
@@ -3534,33 +3469,30 @@
             "s": "yes"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "unknown"
           }
         },
         "pi": {
           "compaction": {
-            "s": "partial",
-            "en": "through the app",
-            "ru": "через приложение"
+            "s": "yes",
+            "t": "/compact"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
-            "s": "partial",
-            "en": "through the app",
-            "ru": "через приложение"
+            "s": "unknown"
           },
           "scheduler": {
-            "s": "no"
+            "s": "unknown"
           },
           "background": {
-            "s": "no"
+            "s": "unknown"
           },
           "checkpoints": {
             "s": "partial",
-            "en": "session replay",
-            "ru": "повтор сессии"
+            "en": "session tree",
+            "ru": "дерево сессий"
           }
         },
         "omp": {
@@ -3569,52 +3501,47 @@
             "t": "snapcompact"
           },
           "eviction": {
-            "s": "unknown"
+            "s": "yes"
           },
           "memory": {
             "s": "yes",
             "t": "retain/recall, SQLite"
           },
           "scheduler": {
-            "s": "no"
+            "s": "partial",
+            "t": "/schedule"
           },
           "background": {
-            "s": "partial",
-            "en": "parallel subagents",
-            "ru": "параллельные субагенты"
+            "s": "yes"
           },
           "checkpoints": {
             "s": "partial",
-            "en": "edit previews",
-            "ru": "предпросмотр правок"
+            "t": "omp wt"
           }
         },
         "deepseek": {
           "compaction": {
-            "s": "partial",
-            "en": "plugin",
-            "ru": "плагин"
+            "s": "yes",
+            "t": "/compact"
           },
           "eviction": {
-            "s": "unknown"
+            "s": "yes"
           },
           "memory": {
             "s": "partial",
-            "en": "storage plugin",
-            "ru": "плагин хранения"
+            "t": "MCP"
           },
           "scheduler": {
-            "s": "partial",
-            "en": "scheduling plugin",
-            "ru": "плагин расписания"
+            "s": "yes",
+            "t": "schedule_create"
           },
           "background": {
-            "s": "partial",
-            "en": "loops plugin",
-            "ru": "плагин циклов"
+            "s": "yes"
           },
           "checkpoints": {
-            "s": "unknown"
+            "s": "partial",
+            "en": "worktree bundle",
+            "ru": "пакет worktree"
           }
         },
         "openclaw": {
@@ -3622,7 +3549,7 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "yes"
           },
           "memory": {
             "s": "partial",
@@ -3636,7 +3563,9 @@
             "s": "yes"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "yes",
+            "en": "worktree snapshots",
+            "ru": "снимки worktree"
           }
         },
         "hermes": {
@@ -3644,7 +3573,7 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "yes"
           },
           "memory": {
             "s": "yes",
@@ -3660,7 +3589,8 @@
             "s": "yes"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "yes",
+            "t": "/rollback, /worktree"
           }
         },
         "aider": {
@@ -3669,7 +3599,7 @@
             "t": "repomap"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
             "s": "no"
@@ -3682,8 +3612,7 @@
           },
           "checkpoints": {
             "s": "yes",
-            "en": "git commits",
-            "ru": "git-коммиты"
+            "t": "Git, /undo"
           }
         },
         "openhands": {
@@ -3691,7 +3620,7 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "unknown"
           },
           "memory": {
             "s": "partial",
@@ -3699,13 +3628,15 @@
             "ru": "микроагенты"
           },
           "scheduler": {
-            "s": "no"
+            "s": "yes"
           },
           "background": {
             "s": "yes"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "partial",
+            "en": "worktrees",
+            "ru": "worktree Git"
           }
         },
         "crush": {
@@ -3713,7 +3644,7 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "yes"
           },
           "memory": {
             "s": "no"
@@ -3722,10 +3653,10 @@
             "s": "no"
           },
           "background": {
-            "s": "no"
+            "s": "yes"
           },
           "checkpoints": {
-            "s": "no"
+            "s": "unknown"
           }
         },
         "reasonix": {
@@ -3761,21 +3692,22 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "yes"
           },
           "memory": {
-            "s": "no"
+            "s": "yes",
+            "t": "/memory"
           },
           "scheduler": {
-            "s": "no"
+            "s": "partial",
+            "t": "send_later"
           },
           "background": {
-            "s": "no"
+            "s": "yes"
           },
           "checkpoints": {
             "s": "yes",
-            "en": "workspace snapshots",
-            "ru": "снимки рабочей папки"
+            "t": "/undo, /worktree"
           }
         },
         "grok": {
@@ -3783,52 +3715,22 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "no"
+            "s": "yes"
           },
           "memory": {
-            "s": "no"
+            "s": "partial",
+            "t": "/memory"
           },
           "scheduler": {
-            "s": "no"
+            "s": "partial",
+            "t": "/loop"
           },
           "background": {
-            "s": "partial",
-            "en": "worktree parallelism",
-            "ru": "параллельно на worktree"
+            "s": "yes"
           },
           "checkpoints": {
-            "s": "partial",
-            "t": "worktree"
-          }
-        },
-        "drift": {
-          "compaction": {
             "s": "yes",
-            "en": "semantic summary",
-            "ru": "смысловая выжимка"
-          },
-          "eviction": {
-            "s": "no"
-          },
-          "memory": {
-            "s": "yes",
-            "en": "MEMORY.md per user, recall",
-            "ru": "MEMORY.md на пользователя, поиск по чатам"
-          },
-          "scheduler": {
-            "s": "yes",
-            "en": "cron and one-off tasks",
-            "ru": "cron и разовые задачи"
-          },
-          "background": {
-            "s": "yes",
-            "en": "runs survive a dropped connection",
-            "ru": "работа переживает обрыв связи"
-          },
-          "checkpoints": {
-            "s": "partial",
-            "en": "per-file versions",
-            "ru": "версии файлов"
+            "t": "/rewind"
           }
         }
       }
@@ -3887,8 +3789,8 @@
           },
           "projectTrust": {
             "s": "yes",
-            "en": "digest-bound receipts for MCP, subagents, hooks",
-            "ru": "подтверждения по дайджесту для MCP, субагентов и хуков"
+            "en": "file hashes for MCP, subagents, hooks and jobs",
+            "ru": "хеши файлов MCP, субагентов, хуков и задач по расписанию"
           },
           "subagentLimits": {
             "s": "yes",
@@ -3909,8 +3811,8 @@
           },
           "projectTrust": {
             "s": "yes",
-            "en": "digest-bound receipts for MCP, subagents, hooks",
-            "ru": "подтверждения по дайджесту для MCP, субагентов и хуков"
+            "en": "file hashes for MCP, subagents, hooks and jobs",
+            "ru": "хеши файлов MCP, субагентов, хуков и задач по расписанию"
           },
           "subagentLimits": {
             "s": "yes",
@@ -3920,7 +3822,9 @@
         },
         "cline": {
           "sandbox": {
-            "s": "unknown"
+            "s": "partial",
+            "en": "cloud sessions",
+            "ru": "облачные сессии"
           },
           "permissions": {
             "s": "yes",
@@ -3928,7 +3832,9 @@
             "ru": "автоодобрение по категориям, YOLO"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "yes",
+            "en": "folder trust",
+            "ru": "доверие к папке"
           },
           "subagentLimits": {
             "s": "partial",
@@ -4030,8 +3936,7 @@
         "codex": {
           "sandbox": {
             "s": "yes",
-            "en": "kernel level: Landlock, seccomp, Seatbelt",
-            "ru": "уровень ядра: Landlock, seccomp, Seatbelt"
+            "t": "codex sandbox"
           },
           "permissions": {
             "s": "yes",
@@ -4044,25 +3949,26 @@
             "ru": "доверие к папке"
           },
           "subagentLimits": {
-            "s": "na",
-            "en": "no subagents",
-            "ru": "нет субагентов"
+            "s": "yes",
+            "en": "thread limit",
+            "ru": "лимит параллельных потоков"
           }
         },
         "opencode": {
           "sandbox": {
-            "s": "no"
+            "s": "unknown"
           },
           "permissions": {
-            "s": "partial",
-            "en": "plan blocks edits, asks before bash",
-            "ru": "plan запрещает правки, спрашивает перед bash"
+            "s": "yes",
+            "t": "allow, deny, ask"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "unknown"
           },
           "subagentLimits": {
-            "s": "unknown"
+            "s": "yes",
+            "en": "delegation rules",
+            "ru": "правила делегирования"
           }
         },
         "koda": {
@@ -4082,20 +3988,22 @@
             "ru": "доверие к папке, выключено по умолчанию"
           },
           "subagentLimits": {
-            "s": "na",
-            "en": "no subagents",
-            "ru": "нет субагентов"
+            "s": "yes",
+            "en": "read-only by default",
+            "ru": "по умолчанию только чтение"
           }
         },
         "antigravity": {
           "sandbox": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "--sandbox"
           },
           "permissions": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "allow, deny, ask"
           },
           "projectTrust": {
-            "s": "unknown"
+            "s": "yes"
           },
           "subagentLimits": {
             "s": "unknown"
@@ -4103,13 +4011,13 @@
         },
         "goose": {
           "sandbox": {
-            "s": "no"
+            "s": "unknown"
           },
           "permissions": {
             "s": "yes"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "unknown"
           },
           "subagentLimits": {
             "s": "yes",
@@ -4128,7 +4036,7 @@
             "ru": "через приложение"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "yes"
           },
           "subagentLimits": {
             "s": "partial",
@@ -4161,20 +4069,22 @@
             "ru": "плагин песочницы"
           },
           "permissions": {
-            "s": "unknown"
+            "s": "yes",
+            "t": "ask, never"
           },
           "projectTrust": {
             "s": "unknown"
           },
           "subagentLimits": {
-            "s": "unknown"
+            "s": "yes",
+            "en": "depth and concurrency",
+            "ru": "глубина и число параллельных запусков"
           }
         },
         "openclaw": {
           "sandbox": {
-            "s": "no",
-            "en": "none by default",
-            "ru": "нет по умолчанию"
+            "s": "partial",
+            "t": "Docker, SSH"
           },
           "permissions": {
             "s": "yes"
@@ -4185,7 +4095,7 @@
             "ru": "скилы ClawHub"
           },
           "subagentLimits": {
-            "s": "unknown"
+            "s": "yes"
           }
         },
         "hermes": {
@@ -4197,7 +4107,8 @@
             "s": "yes"
           },
           "projectTrust": {
-            "s": "unknown"
+            "s": "partial",
+            "t": "MCP"
           },
           "subagentLimits": {
             "s": "yes",
@@ -4225,15 +4136,16 @@
         },
         "openhands": {
           "sandbox": {
-            "s": "yes",
-            "en": "Docker required",
-            "ru": "обязателен Docker"
+            "s": "partial",
+            "t": "Docker"
           },
           "permissions": {
             "s": "yes"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "partial",
+            "en": "apps and marketplace",
+            "ru": "приложения и маркетплейс"
           },
           "subagentLimits": {
             "s": "yes"
@@ -4241,18 +4153,18 @@
         },
         "crush": {
           "sandbox": {
-            "s": "no"
+            "s": "unknown"
           },
           "permissions": {
             "s": "yes"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "yes"
           },
           "subagentLimits": {
-            "s": "na",
-            "en": "no subagents",
-            "ru": "нет субагентов"
+            "s": "yes",
+            "en": "read-only by default",
+            "ru": "по умолчанию только чтение"
           }
         },
         "reasonix": {
@@ -4275,7 +4187,8 @@
         },
         "codewhale": {
           "sandbox": {
-            "s": "no"
+            "s": "yes",
+            "t": "Seatbelt, bubblewrap"
           },
           "permissions": {
             "s": "yes",
@@ -4283,48 +4196,29 @@
             "ru": "три режима одобрения"
           },
           "projectTrust": {
-            "s": "no"
+            "s": "yes"
           },
           "subagentLimits": {
-            "s": "no"
+            "s": "yes",
+            "en": "depth and concurrency",
+            "ru": "глубина и число параллельных запусков"
           }
         },
         "grok": {
           "sandbox": {
             "s": "partial",
-            "t": "worktree"
+            "t": "Landlock, Seatbelt"
           },
           "permissions": {
             "s": "yes"
           },
           "projectTrust": {
-            "s": "unknown"
+            "s": "yes"
           },
           "subagentLimits": {
-            "s": "partial",
-            "t": "worktree"
-          }
-        },
-        "drift": {
-          "sandbox": {
             "s": "yes",
-            "en": "Docker container per user",
-            "ru": "Docker-контейнер на пользователя"
-          },
-          "permissions": {
-            "s": "partial",
-            "en": "blocked command patterns, no per-action approval",
-            "ru": "запрещённые шаблоны команд, без подтверждения действий"
-          },
-          "projectTrust": {
-            "s": "na",
-            "en": "nothing loads from a checkout",
-            "ru": "ничего не грузится из репозитория"
-          },
-          "subagentLimits": {
-            "s": "na",
-            "en": "no subagents",
-            "ru": "нет субагентов"
+            "en": "depth and concurrency",
+            "ru": "глубина и число параллельных запусков"
           }
         }
       }
@@ -4337,11 +4231,11 @@
     },
     {
       "label": "FoxxyCode — what the fork adds",
-      "url": "https://github.com/hijera/foxxy-agent/blob/main/docs/getting-started/foxxycode-and-coddy.md"
+      "url": "https://github.com/hijera/foxxy-agent/blob/0.3.68/docs/getting-started/foxxycode-and-coddy.md"
     },
     {
       "label": "FoxxyCode — editor plugins",
-      "url": "https://github.com/hijera/foxxy-agent/blob/main/docs/surfaces/editors.md"
+      "url": "https://github.com/hijera/foxxy-agent/blob/0.3.68/docs/surfaces/editors.md"
     },
     {
       "label": "Cline documentation",
@@ -4377,7 +4271,7 @@
     },
     {
       "label": "Cursor documentation",
-      "url": "https://cursor.com/docs"
+      "url": "https://docs.grok.com/build"
     },
     {
       "label": "Claude Code documentation",
@@ -4429,15 +4323,87 @@
     },
     {
       "label": "CodeWhale repository",
-      "url": "https://github.com/Hmbown/Codewhale"
+      "url": "https://github.com/codewhale-hq/Codewhale"
     },
     {
       "label": "Grok Build reference",
       "url": "https://docs.x.ai/build/cli/reference"
     },
     {
-      "label": "NeuralDeep documentation",
-      "url": "https://neuraldeep.ru/llms-full.txt"
+      "label": "FoxxyCode 0.3.68",
+      "url": "https://github.com/hijera/foxxy-agent/releases/tag/0.3.68"
+    },
+    {
+      "label": "FoxxyCode · Pachca",
+      "url": "https://github.com/hijera/foxxy-agent/blob/0.3.68/docs/surfaces/pachca.md"
+    },
+    {
+      "label": "FoxxyCode · Telegram",
+      "url": "https://github.com/hijera/foxxy-agent/blob/0.3.68/docs/surfaces/gateway.md"
+    },
+    {
+      "label": "FoxxyCode · Sessions",
+      "url": "https://github.com/hijera/foxxy-agent/blob/0.3.68/docs/features/sessions.md"
+    },
+    {
+      "label": "Coddy",
+      "url": "https://coddy.dev/"
+    },
+    {
+      "label": "Codex · Skills",
+      "url": "https://developers.openai.com/codex/skills/"
+    },
+    {
+      "label": "Codex · Subagents",
+      "url": "https://developers.openai.com/codex/subagents/"
+    },
+    {
+      "label": "Codex · Memories",
+      "url": "https://developers.openai.com/codex/memories/"
+    },
+    {
+      "label": "Codex · Sandbox",
+      "url": "https://developers.openai.com/codex/concepts/sandboxing/"
+    },
+    {
+      "label": "Claude Code · Checkpoints",
+      "url": "https://code.claude.com/docs/en/checkpointing"
+    },
+    {
+      "label": "OpenCode · Skills",
+      "url": "https://opencode.ai/docs/skills/"
+    },
+    {
+      "label": "OpenCode · Permissions",
+      "url": "https://opencode.ai/docs/permissions/"
+    },
+    {
+      "label": "OpenCode · TUI",
+      "url": "https://opencode.ai/docs/cli/tui/"
+    },
+    {
+      "label": "Pi",
+      "url": "https://github.com/earendil-works/pi"
+    },
+    {
+      "label": "OMP",
+      "url": "https://github.com/can1357/oh-my-pi"
+    },
+    {
+      "label": "DeepSeek Harness",
+      "url": "https://github.com/deepseek-ai/deepseek-harness"
+    },
+    {
+      "label": "Grok Build",
+      "url": "https://github.com/xai-org/grok-build"
+    },
+    {
+      "label": "Kilo Desktop",
+      "url": "https://kilo.ai/docs/desktop/overview"
+    },
+    {
+      "label": "Cursor → Grok Build",
+      "url": "https://forum.cursor.com/t/cursor-is-now-grok-build/179623"
     }
   ]
 }

@@ -67,7 +67,7 @@ h3,
 h4 {
   line-height: 1.2;
   margin: 0;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.025em;
 }
 
 p {
@@ -101,7 +101,7 @@ p {
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 64px;
+  min-height: 74px;
 }
 
 .brand {
@@ -110,7 +110,8 @@ p {
   gap: 10px;
   color: var(--text);
   font-weight: 700;
-  font-size: 1.05rem;
+  font-size: 1.25rem;
+  letter-spacing: -0.035em;
 }
 
 .brand:hover {
@@ -130,15 +131,16 @@ p {
 .site-nav {
   display: flex;
   align-items: center;
-  gap: 18px;
-  margin-left: auto;
+  flex: 1;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .site-nav ul {
   display: flex;
   gap: 4px;
   list-style: none;
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
 }
 
@@ -223,7 +225,7 @@ p {
   margin-left: auto;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1120px) {
   .menu-btn {
     display: inline-grid;
   }
@@ -231,9 +233,11 @@ p {
   .site-nav {
     display: none;
     position: absolute;
-    top: 64px;
+    top: 100%;
     left: 0;
     right: 0;
+    max-height: calc(100dvh - 75px);
+    overflow-y: auto;
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
@@ -248,6 +252,7 @@ p {
   }
 
   .site-nav ul {
+    margin: 0;
     flex-direction: column;
   }
 
@@ -262,7 +267,7 @@ p {
   }
 }
 
-/* ---- Buttons, cards, chips ---- */
+/* ---- Buttons and cards ---- */
 
 .btn {
   display: inline-flex;
@@ -283,7 +288,8 @@ p {
 }
 
 .btn-primary {
-  background: var(--accent);
+  background: linear-gradient(110deg, var(--accent-hover), var(--accent));
+  box-shadow: inset 0 1px 0 #ffffff35, 0 6px 24px var(--bg-glow-1);
   color: var(--accent-contrast);
 }
 
@@ -299,10 +305,6 @@ p {
 
 .btn-ghost:hover {
   background: var(--surface-2);
-}
-
-.btn-block {
-  width: 100%;
 }
 
 .card {
@@ -322,31 +324,11 @@ p {
   white-space: nowrap;
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.chip {
-  padding: 4px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
 
 /* ---- Sections ---- */
 
 .section {
-  padding-block: 72px;
+  padding-block: 52px;
 }
 
 .page-top {
@@ -403,92 +385,272 @@ p {
 /* ---- Hero ---- */
 
 .hero {
-  padding-block: 88px 56px;
-  text-align: center;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding-block: clamp(52px, 5.4vw, 88px);
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(ellipse 52% 85% at 75% 55%, var(--bg-glow-1), transparent);
+}
+
+/* Extend the office floor into the page, fading before the text. */
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(30deg, var(--border) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(-30deg, var(--border) 0 1px, transparent 1px 48px);
+  mask-image: radial-gradient(ellipse 46% 65% at 76% 57%, black 15%, transparent);
 }
 
 .hero-inner {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 44% 56%;
   align-items: center;
-  gap: 24px;
+}
+
+.hero-office {
+  width: 106%;
+  max-width: none;
+  filter: drop-shadow(0 26px 26px var(--bg-glow-1));
+}
+
+.hero-license {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 13px;
+  font-size: 0.83rem;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.hero-license::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--yes);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--yes) 55%, transparent);
 }
 
 .hero h1 {
-  max-width: 1000px;
-  font-size: clamp(2.1rem, 5.6vw, 3.4rem);
-  text-wrap: balance;
-  font-weight: 800;
+  margin-block: 18px 12px;
+  font-size: clamp(3.75rem, 7.1vw, 5.6rem);
+  line-height: 1.07;
+  font-weight: 700;
+  letter-spacing: -0.018em;
 }
 
-.hero-accent {
-  display: block;
+.brand-suffix {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.hero .brand-name {
   color: var(--hero-accent);
 }
 
+:root[data-theme="light"] .hero-office {
+  filter: drop-shadow(0 16px 14px rgba(49, 28, 93, 0.16));
+}
+
+.hero-subtitle {
+  font-size: clamp(1.5rem, 2.45vw, 2rem);
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
 .hero-lead {
-  max-width: 760px;
+  margin-top: 16px;
+  max-width: 26em;
   color: var(--text-2);
-  font-size: 1.08rem;
+  font-size: 1.1rem;
+  text-wrap: pretty;
 }
 
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
   gap: 12px;
+  margin-top: 28px;
+}
+
+.hero-actions .btn {
+  min-height: 50px;
+  padding-inline: 22px;
+  font-size: 1rem;
+}
+
+.hero-actions .btn-ghost {
+  background: var(--surface);
+}
+
+.hero-actions .btn-ghost:hover {
+  background: var(--surface-hover);
 }
 
 .hero-based {
-  color: var(--muted);
+  margin-top: 18px;
   font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.hero-based svg {
+  vertical-align: -3px;
+  margin-right: 4px;
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 1060px) {
+  .hero-inner {
+    grid-template-columns: 49% 51%;
+  }
+
+  .hero-actions .btn {
+    padding-inline: 14px;
+    font-size: 0.925rem;
+  }
+}
+
+@media (max-width: 820px) {
+  .hero {
+    padding-block: 38px;
+    text-align: center;
+    background: radial-gradient(ellipse 75% 36% at 50% 77%, var(--bg-glow-1), transparent);
+  }
+
+  .hero::before {
+    mask-image: radial-gradient(ellipse 75% 36% at 50% 77%, black, transparent);
+  }
+
+  .hero-inner {
+    grid-template-columns: 100%;
+    justify-items: center;
+    gap: 30px;
+  }
+
+  .hero-office {
+    width: min(100%, 560px);
+  }
+
+  .hero h1 {
+    font-size: clamp(3rem, 15vw, 4.75rem);
+  }
+
+  .hero-lead {
+    font-size: 1rem;
+    margin-inline: auto;
+  }
+
+  .hero-actions {
+    justify-content: center;
+    gap: 8px;
+    margin-top: 22px;
+  }
+
+  .hero-actions .btn {
+    padding-inline: 10px;
+    font-size: 0.875rem;
+    min-height: 46px;
+  }
+}
+
+@media (max-width: 374px) {
+  .hero-actions .btn {
+    width: 100%;
+  }
 }
 
 /* ---- Install ---- */
 
+.section-install .section-head {
+  margin-bottom: 26px;
+}
+
+.eyebrow::before {
+  content: "//";
+  margin-right: 7px;
+  font-family: var(--mono);
+  color: var(--hero-accent);
+}
+
 .install-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 1120px) {
+  .install-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
   .install-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .install-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 20px;
+  --platform: #21a9ff;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 4;
+  padding: 22px;
+  background: radial-gradient(ellipse at top left, color-mix(in srgb, var(--platform) 9%, transparent), transparent 62%),
+    var(--surface);
+}
+
+.install-card[data-kind="intellij"] {
+  --platform: #ec539c;
+}
+
+.install-card[data-kind="desktop"] {
+  --platform: #3395ff;
+}
+
+.install-card[data-kind="cliWindows"] {
+  --platform: var(--hero-accent);
 }
 
 .install-card-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .install-card-head h3 {
-  font-size: 1.1rem;
+  font-size: 1.16rem;
+}
+
+.install-format {
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .install-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   border-radius: 12px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: color-mix(in srgb, var(--platform) 12%, transparent);
+  color: var(--platform);
 }
 
 .install-icon svg {
-  width: 22px;
-  height: 22px;
+  width: 27px;
+  height: 27px;
 }
 
 .install-text {
@@ -508,16 +670,9 @@ p {
 }
 
 .install-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin-top: auto;
-  padding-top: 4px;
-}
-
-.install-foot .btn-block {
-  width: auto;
+  display: grid;
+  gap: 8px;
+  text-align: center;
 }
 
 .install-meta {
@@ -525,10 +680,54 @@ p {
   font-size: 0.82rem;
 }
 
-@media (max-width: 420px) {
-  .install-foot .btn-block {
-    width: 100%;
-  }
+.install-guide {
+  align-self: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.install-guide summary,
+.faq-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.install-guide summary::-webkit-details-marker,
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.install-guide summary {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.install-guide summary::after,
+.faq-item summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.install-guide[open] summary::after,
+.faq-item[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.install-guide .steps,
+.install-guide .copy-field {
+  margin-top: 12px;
 }
 
 .install-other {
@@ -562,7 +761,7 @@ p {
 
 .copy-row {
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   overflow: hidden;
@@ -581,12 +780,13 @@ p {
 .copy-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   border: 0;
-  border-left: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-strong);
   background: transparent;
   color: var(--text);
-  padding: 0 10px;
+  padding: 8px;
   font: 600 0.78rem var(--font);
   cursor: pointer;
 }
@@ -794,10 +994,11 @@ p {
 }
 
 .faq-item summary {
-  padding: 16px 0;
+  margin-inline: -20px;
+  padding: 16px 20px;
   font-weight: 600;
-  cursor: pointer;
-  list-style-position: outside;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
 }
 
 .faq-item[open] summary {
@@ -951,10 +1152,6 @@ p {
 @media (max-width: 600px) {
   .section {
     padding-block: 52px;
-  }
-
-  .hero {
-    padding-block: 56px 36px;
   }
 
   .compare-teaser {
