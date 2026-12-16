@@ -8,7 +8,17 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-16
+
+**Coddy startup and plans.** The extension recognizes Coddy in folders with spaces in their names, including `Program Files`. Plans written by external handlers now appear in chat even when session storage is disabled.
+
+**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown. Unsaved buffers produce a conflict and are never overwritten; non-UTF-8 files, subagents and other workspaces decline to native tools. `foxxycode.ideToolExecution` controls the behavior.
+
+**Hooks and notifications.** After permission checks, a `ToolExecute` hook can run a tool and return its result or an error. `FirstPrompt` adds context to the first message. Use `Question` and `TurnEnd` to set up notifications about questions and turn completion.
+
+**Protecting edits.** VS Code reports its workspace to the agent. If a save fails, the extension preserves newer user edits. Cancelled calls stay out of execution, and losing a reply after dispatch to the editor no longer runs the tool twice.
+
+## 0.3.68 — 2026-12-12
 
 **Files and notifications.** The Files window colours source code, renders images, SVG, PDFs and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. An optional decisions check screens unsafe shell commands before asking for permission.
 

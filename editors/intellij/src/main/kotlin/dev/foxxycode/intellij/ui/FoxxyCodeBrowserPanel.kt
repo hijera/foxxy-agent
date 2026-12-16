@@ -1,6 +1,7 @@
 package dev.foxxycode.intellij.ui
 
 import com.google.gson.JsonArray
+import com.google.gson.Gson
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.dnd.DnDDropHandler
@@ -53,9 +54,11 @@ import org.cef.callback.CefDownloadItem
 import org.cef.handler.CefDownloadHandlerAdapter
 import org.cef.handler.CefLifeSpanHandlerAdapter
 import org.cef.handler.CefLoadHandlerAdapter
+import org.cef.network.CefRequest
 import java.awt.BorderLayout
 import java.awt.datatransfer.DataFlavor
 import java.io.File
+import java.net.URLEncoder
 import java.util.Vector
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -101,6 +104,13 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
 
     @Volatile
     private var currentUrl: String? = null
+    private var embeddedUrl: String? = null
+    private var coddyHandoffUrl: String? = null
+
+    private fun isEmbeddedPage(url: String): Boolean {
+        val page = url.substringBefore('#')
+        return page == embeddedUrl || page == coddyHandoffUrl
+    }
 
     /** Last status/error message key for re-localization on language change. */
     private var statusMessageKey: String? = null
@@ -160,31 +170,38 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
     }
 
     private fun start() {
-        showStatusMessage("process.status.starting")
-        FoxxyCodeProcessManager.getInstance(project).ensureStarted(
+        val process = FoxxyCodeProcessManager.getInstance(project)
+        showStatusMessage(process.backendKind.messageKey("process.status.starting"))
+        process.ensureStarted(
             onReady = { url ->
                 loadUrl(url)
-                // Wire native inline diffs once the server (and its /foxxycode/ide/events stream) is up.
-                FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
-                // Start reporting open tabs / active file to the agent.
-                FoxxyCodeEditorContextService.getInstance(project).startIfNeeded()
-                // Start reporting open terminals + recent output to the agent.
-                FoxxyCodeTerminalContextService.getInstance(project).startIfNeeded()
-                // Start reporting in-IDE copies for the composer's paste-to-chip flow.
-                FoxxyCodeCopyBufferService.getInstance(project).startIfNeeded()
-                // Pick up the backend's autocomplete settings; inline suggestions stay off
-                // until config.autocomplete enables them.
-                FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
+                if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
+                    FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+                    FoxxyCodeEditorContextService.getInstance(project).startIfNeeded()
+                    FoxxyCodeTerminalContextService.getInstance(project).startIfNeeded()
+                    FoxxyCodeCopyBufferService.getInstance(project).startIfNeeded()
+                    FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
+                }
             },
-            onError = { msg -> showError(msg) }
+            onError = { msg -> showError(msg) },
+            onBackendKind = { kind -> showStatusMessage(kind.messageKey("process.status.starting")) },
         )
     }
 
-    private fun stopBackend() {
-        FoxxyCodeProcessManager.getInstance(project).stop()
+    private fun stopNativeServices() {
+        FoxxyCodeEditorContextService.getInstance(project).stop()
+        FoxxyCodeTerminalContextService.getInstance(project).stop()
+        FoxxyCodeCopyBufferService.getInstance(project).stop()
         FoxxyCodeAutocompleteService.getInstance(project).stop()
         FoxxyCodeIdeDiffService.getInstance(project).stop()
+    }
+
+    private fun stopBackend() {
+        stopNativeServices()
+        FoxxyCodeProcessManager.getInstance(project).stop()
         currentUrl = null
+        embeddedUrl = null
+        coddyHandoffUrl = null
         markPageNavigating()
         // Release the page's HTTP streams and timers while retaining the reusable browser.
         if (!disposed) browser?.loadURL("about:blank")
@@ -195,17 +212,22 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         // (contract: docs/contributing/intellij-embedding.md). Avoid duplicating the param.
         val themeParam = if (url.contains("theme=")) url
         else url + (if (url.contains("?")) "&" else "?") + "theme=${FoxxyCodeThemeBridge.currentFoxxyCodeTheme()}"
-        // Signal the embed mode so the SPA adopts a flatter, more native host-IDE
-        // look (data-embed="intellij" on <html>; see docs/contributing/intellij-embedding.md).
-        var finalUrl = if (themeParam.contains("embed=")) themeParam
-        else themeParam + (if (themeParam.contains("?")) "&" else "?") + "embed=intellij"
-        finalUrl = appendLangParam(finalUrl)
-        currentUrl = finalUrl
+        // Browser launches, including the no-JCEF fallback, must keep the
+        // ordinary workspace picker. Only the embedded page gets IDE mode.
+        val browserUrl = appendLangParam(themeParam)
+        currentUrl = browserUrl
         if (!JBCefApp.isSupported()) {
-            showFallback(finalUrl)
+            showFallback(browserUrl)
             return
         }
-        val b = browser ?: JBCefBrowser(finalUrl).also {
+        val finalUrl = if (browserUrl.contains("embed=")) browserUrl else "$browserUrl&embed=intellij"
+        embeddedUrl = finalUrl
+        // Coddy consumes this per-tab handoff before reading browser-wide preferences,
+        // then removes it from the address. Both forms refer to this embedded page.
+        coddyHandoffUrl = project.basePath?.takeIf {
+            !FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi
+        }?.let { path -> finalUrl + "&desktop_workspace=" + URLEncoder.encode(path, "UTF-8") }
+        val b = browser ?: JBCefBrowser().also {
             browser = it
             Disposer.register(this, it)
             // JS→Kotlin channel for SPA-originated locale changes. Created before
@@ -219,6 +241,20 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             drop.addHandler { _ -> onHostDrop(); null }
             Disposer.register(it, drop)
             dropQuery = drop
+            // JS→Kotlin channel for the pre-send context snapshot: the SPA calls
+            // window.foxxycodeBeforeSend() before posting a message, the plugin
+            // pushes an editor-state snapshot with buffer contents and answers.
+            // Created once with the reusable browser. The handler checks the
+            // current backend so a Coddy -> FoxxyCode switch cannot lose it.
+            val before = JBCefJSQuery.create(it as JBCefBrowserBase)
+            before.addHandler { snapshotId ->
+                if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
+                    dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService.getInstance(project).pushWithBuffers(snapshotId)
+                }
+                JBCefJSQuery.Response("ok")
+            }
+            Disposer.register(it, before)
+            beforeSendQuery = before
             installBrowserDragHandler(it)
             // CEF drops every download nobody claims, which is why a plain
             // `<a download>` in the panel used to do nothing at all. Claiming it
@@ -251,11 +287,22 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             }, it.cefBrowser)
             // After each page load: install compatibility shims/error overlay, then sync theme + locale.
             it.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
+                override fun onLoadStart(b: CefBrowser?, frame: CefFrame?, transitionType: CefRequest.TransitionType?) {
+                    if (frame?.isMain == true && coddyHandoffUrl != null && isEmbeddedPage(frame.url)) {
+                        // Subsequent new chats read the last folder again in the same document.
+                        val path = Gson().toJson(project.basePath)
+                        frame.executeJavaScript("$CODDY_WORKSPACE_JS($path)", frame.url, 0)
+                    }
+                }
+
                 override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
-                    if (frame?.isMain == true && frame.url == currentUrl) {
+                    if (frame?.isMain == true && isEmbeddedPage(frame.url)) {
                         injectBootstrap()
                         injectLocaleBridge()
                         injectDropBridge()
+                        if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
+                            injectBeforeSendBridge()
+                        }
                         syncTheme()
                         syncLocale()
                         browserReady = true
@@ -265,7 +312,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             }, it.cefBrowser)
         }
         markPageNavigating()
-        b.loadURL(finalUrl)
+        b.loadURL(coddyHandoffUrl ?: finalUrl)
         setCenter(b.component)
         installFileDropTarget(b.component)
         panelMode = PanelMode.BROWSER
@@ -328,6 +375,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
 
     /** JS→Kotlin channel telling us the page received a drop (see [installBrowserDragHandler]). */
     private var dropQuery: JBCefJSQuery? = null
+    private var beforeSendQuery: JBCefJSQuery? = null
 
     /** Absolute paths of the files the current drag carries, as reported by CEF. */
     @Volatile
@@ -370,6 +418,33 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
      * what stops the browser from navigating to the dropped file, this one only reports that a
      * drop happened so the paths CEF captured can be turned into mentions.
      */
+    /**
+     * Publishes `window.foxxycodeBeforeSend()`: the SPA awaits it before posting
+     * a message so the editor-state snapshot (open buffers included) lands in
+     * the backend before the turn reads it. The promise resolves when the
+     * handler returns, or after a short timeout if the host is slow - a send is
+     * never blocked on the IDE.
+     */
+    private fun injectBeforeSendBridge() {
+        val b = browser ?: return
+        val query = beforeSendQuery ?: return
+        val js = """
+            (function(){ try {
+              if (!window.__foxxycodeBeforeSendBridge) {
+                window.__foxxycodeBeforeSendBridge = true;
+                window.foxxycodeBeforeSend = function (snapshotId) {
+                  return new Promise(function (resolve) {
+                    const timer = setTimeout(function () { resolve(true); }, 3000);
+                    const done = function () { clearTimeout(timer); resolve(true); };
+                    ${query.inject("snapshotId || ''", "done", "done")};
+                  });
+                };
+              }
+            } catch (e) {} })();
+        """.trimIndent()
+        b.cefBrowser.executeJavaScript(js, b.cefBrowser.url ?: "", 0)
+    }
+
     private fun injectDropBridge() {
         val b = browser ?: return
         val query = dropQuery ?: return
@@ -665,17 +740,22 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 e.presentation.description = FoxxyCodeBundle.message("toolbar.action.restart.desc")
             }
             override fun actionPerformed(e: AnActionEvent) {
-                showStatusMessage("process.status.restarting")
-                FoxxyCodeProcessManager.getInstance(project).restart(
+                val process = FoxxyCodeProcessManager.getInstance(project)
+                showStatusMessage(process.backendKind.messageKey("process.status.restarting"))
+                stopNativeServices()
+                process.restart(
                     onReady = { url ->
                         loadUrl(url)
-                        FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
-                        FoxxyCodeEditorContextService.getInstance(project).startIfNeeded()
-                        FoxxyCodeTerminalContextService.getInstance(project).startIfNeeded()
-                        FoxxyCodeCopyBufferService.getInstance(project).startIfNeeded()
-                        FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
+                        if (FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi) {
+                            FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+                            FoxxyCodeEditorContextService.getInstance(project).startIfNeeded()
+                            FoxxyCodeTerminalContextService.getInstance(project).startIfNeeded()
+                            FoxxyCodeCopyBufferService.getInstance(project).startIfNeeded()
+                            FoxxyCodeAutocompleteService.getInstance(project).startIfNeeded()
+                        }
                     },
-                    onError = { msg -> showError(msg) }
+                    onError = { msg -> showError(msg) },
+                    onBackendKind = { kind -> showStatusMessage(kind.messageKey("process.status.restarting")) },
                 )
             }
         })
@@ -774,6 +854,10 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
 
         /** The panel hosting the FoxxyCode tool window for [project], if it is open. */
         fun forProject(project: Project): FoxxyCodeBrowserPanel? = panelsByProject[project]
+
+        private val CODDY_WORKSPACE_JS by lazy {
+            checkNotNull(FoxxyCodeBrowserPanel::class.java.getResource("/coddy-workspace.js")).readText()
+        }
 
         private val BOOTSTRAP_JS = """
             (function () {
