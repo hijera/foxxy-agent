@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FieldLabel } from "./FieldHint";
+import type { OverrideTexts } from "./settingsSections";
 import { useT } from "../i18n/I18nProvider";
 import { translate } from "../i18n/i18n";
 import { providerAPIKeyEnvVarName } from "./providerApiKeyPlaceholder";
@@ -68,6 +69,8 @@ export function NeuralDeepAuthField(props: {
   onConnectedChange?: (connected: boolean) => void;
   /** Current unsaved provider proxy; undefined keeps the saved row route. */
   proxy?: string;
+  /** The account's name and description (second); primary is the endpoint's. */
+  texts?: OverrideTexts;
 }) {
   const providerName = props.providerName.trim();
   const apiBase = props.apiBase.trim();
@@ -298,10 +301,14 @@ export function NeuralDeepAuthField(props: {
   return (
     <div className="settings-row" data-testid="neuraldeep-auth-field">
       <FieldLabel
-        label={t(props.fieldLabelKey ?? "settings.neuralDeepAuth.fieldLabel")}
-        description={t(
-          props.descriptionKey ?? "settings.neuralDeepAuth.description",
-        )}
+        label={
+          props.texts?.second ??
+          t(props.fieldLabelKey ?? "settings.neuralDeepAuth.fieldLabel")
+        }
+        description={
+          props.texts?.secondDesc ??
+          t(props.descriptionKey ?? "settings.neuralDeepAuth.description")
+        }
       />
       {status.connected ? (
         <p className="settings-muted codex-auth-status">

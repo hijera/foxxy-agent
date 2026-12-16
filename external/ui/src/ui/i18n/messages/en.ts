@@ -1,6 +1,9 @@
 /** English UI strings for the FoxxyCode SPA. Keys use dot notation grouped by area. */
 export const messagesEn: Record<string, string> = {
   "common.cancel": "Cancel",
+  "common.confirm": "Confirm",
+  "common.confirmAction": "Confirm action",
+  "common.delete": "Delete",
   "settings.userAgent.anthropic": "Anthropic/Go (default)",
   "settings.userAgent.openai": "OpenAI/Go (default)",
   "settings.userAgent.foxxycode": "Foxxycode/version",
@@ -56,7 +59,6 @@ export const messagesEn: Record<string, string> = {
   "messages.svn.operation.switch": "SVN · Switch branch",
   "messages.svn.operation.merge": "SVN · Merge branch",
   "messages.svn.operation.checkout": "SVN · Check out branch",
-
   // The wordmark says "FoxxyCode agent" in the image; this is what a screen
   // reader says in its place.
   "auth.signIn.logoAlt": "FoxxyCode agent",
@@ -82,11 +84,47 @@ export const messagesEn: Record<string, string> = {
     "This server runs no Telegram bot, so the Mini App cannot open FoxxyCode here.",
   "auth.signOut.action": "Sign out",
   "auth.signOut.tooltipUser": "Sign out ({user})",
-
   "settings.save.saved": "Saved",
   "settings.schema.agent.queue_mode.label": "Queue mode",
   "settings.schema.agent.queue_mode.desc":
     "What Enter does with a message written while a turn runs: steer joins the running turn at its next step, after_turn starts a prompt of its own after the answer. Tab sends the other way. Unset, the browser and the console ask on the first such message.",
+  "settings.schema.agent.max_turns.label": "Max turns",
+  "settings.schema.agent.model.label": "Default model",
+  "settings.schema.agent.model.desc":
+    "Logical model id from the models list used when the client omits a model.",
+  "settings.schema.agent.max_turns.desc":
+    "Cap on ReAct iterations (LLM calls plus tool rounds) for one user request. The default is 165; 0 disables the cap.",
+  "settings.schema.agent.llm_retry_max.label": "LLM retry max",
+  "settings.schema.agent.llm_retry_max.desc":
+    "Extra attempts shared by transport retries, empty-answer recovery, first-token re-issues and output-limit recovery (a step cut off at max_tokens) until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits.",
+  "settings.schema.agent.llm_retry_base_ms.label": "LLM retry base ms",
+  "settings.schema.agent.llm_retry_base_ms.desc":
+    "Initial backoff between LLM retries in milliseconds; a server-provided pause (Retry-After) overrides it.",
+  "settings.schema.agent.llm_min_interval_ms.label": "LLM min interval ms",
+  "settings.schema.agent.llm_min_interval_ms.desc":
+    "Minimum gap between consecutive LLM calls in milliseconds, retries included (0 disables pacing).",
+  "settings.schema.agent.llm_first_token_timeout_ms.label":
+    "LLM first token timeout ms",
+  "settings.schema.agent.llm_first_token_timeout_ms.desc":
+    "How long a streamed LLM call may stay silent before the turn cancels it (an explicit 0 disables the guard).",
+  "settings.schema.agent.llm_stream_idle_timeout_ms.label":
+    "LLM stream idle timeout ms",
+  "settings.schema.agent.llm_stream_idle_timeout_ms.desc":
+    "How long a streamed LLM response may send nothing after its first bytes before it is cut as stalled, the delivered text kept (an explicit 0 disables the guard).",
+  "settings.schema.agent.loop_guard.label": "Loop guard",
+  "settings.schema.agent.loop_guard.desc":
+    "Stop a response that degenerates into repeating itself, and block a tool called over and over with identical arguments.",
+  "settings.schema.agent.loop_tool_repeat_limit.label":
+    "Loop tool repeat limit",
+  "settings.schema.agent.loop_tool_repeat_limit.desc":
+    "Consecutive identical tool calls in successive ReAct responses before the loop guard steps in (0 disables the check).",
+  "settings.schema.agent.loop_stream_repeat_cycles.label":
+    "Loop stream repeat cycles",
+  "settings.schema.agent.loop_stream_repeat_cycles.desc":
+    "Identical back-to-back output cycles inside one streamed response before it is cut (0 disables the check).",
+  "settings.schema.agent.loop_nudge_max.label": "Loop nudge max",
+  "settings.schema.agent.loop_nudge_max.desc":
+    "How many times one turn may be nudged back on track before the loop guard stops it.",
   "mcp.error.load": "Could not load the MCP servers: {message}",
   "nav.ariaLabel": "Nav",
   "nav.useNarrowSidebar": "Use narrow sidebar",
@@ -105,7 +143,6 @@ export const messagesEn: Record<string, string> = {
   "nav.schedulerAriaLabel": "Scheduler jobs",
   "nav.settings": "Settings",
   "nav.more": "More",
-
   "composer.messageLabel": "Message",
   "composer.placeholderEmpty": "Plan, Build, / for skills, @ for files",
   "composer.placeholderFollowUp": "Add a follow-up",
@@ -213,7 +250,6 @@ export const messagesEn: Record<string, string> = {
   "composer.bytesKB": "{n} KB",
   "composer.bytesMB": "{n} MB",
   "composer.attachmentTooltip": "{fileName}\n{label} · {size}",
-
   "composer.env.ariaLabel": "Environment",
   "composer.env.title": "Environment (local or remote foxxycode serve)",
   "composer.env.local": "Local",
@@ -226,7 +262,6 @@ export const messagesEn: Record<string, string> = {
   "composer.env.connect": "Connect",
   "composer.env.cancel": "Cancel",
   "composer.env.addRemote": "Connect to…",
-
   "composer.workspace.recent": "Recent",
   "composer.workspace.openFolder": "Open folder…",
   "composer.workspace.noBranches": "No branches",
@@ -241,7 +276,6 @@ export const messagesEn: Record<string, string> = {
   "composer.workspace.svnFolder": "branch folder",
   "composer.workspace.svnFolderToggleTitle":
     "Check the branch out into its own folder instead of switching in place",
-
   "composer.folderModal.title": "Open folder",
   "composer.folderModal.close": "Close folder browser",
   "composer.folderModal.pathLabel": "Folder path",
@@ -259,7 +293,6 @@ export const messagesEn: Record<string, string> = {
   "composer.folderModal.open": "Open",
   "composer.folderModal.go": "Go",
   "composer.folderModal.cannotList": "Cannot list {path}",
-
   "env.banner.down":
     "{name} does not answer. Check that it is running and that its address is right.",
   "env.banner.unauthorizedAgent":
@@ -285,7 +318,6 @@ export const messagesEn: Record<string, string> = {
   "env.error.requestFailedRemote":
     "Request to remote {host} failed ({status}).",
   "env.error.requestFailedLocal": "Request failed ({status}).",
-
   "files.type.image": "Image",
   "files.type.video": "Video",
   "files.type.audio": "Audio",
@@ -293,7 +325,6 @@ export const messagesEn: Record<string, string> = {
   "files.type.text": "Text",
   "files.type.archive": "Archive",
   "files.type.file": "File",
-
   "chat.heroTitle": "What do you want to {verb}?",
   "chat.heroVerb.know": "know",
   "chat.heroVerb.build": "build",
@@ -342,7 +373,6 @@ export const messagesEn: Record<string, string> = {
   "chat.contextSegment.summary": "Summary",
   "chat.contextSegmentTooltip": "{label}: {count}",
   "chat.runPlanMessage": "Implement the plan.",
-
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
   "sessions.searchPlaceholder": "Search by title or first message",
@@ -366,7 +396,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.projectOnly": "This project only",
   "sessions.projectOnlyHint":
     "Show only conversations started in {project}. Turn off to list every project.",
-
   "sessions.manage.lead":
     "Every stored conversation with what it cost. Tick the rows you no longer need, or tick the header to take the whole page; the conversation you have open is protected.",
   "sessions.manage.loadFailed": "Could not load the sessions: {error}",
@@ -398,7 +427,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.manage.shown.other": "{count} conversations",
   "sessions.manage.selectedSuffix": "· {count} selected",
   "sessions.manage.loadMore": "Load more",
-
   "settings.title": "Settings",
   "settings.close": "Close settings",
   "settings.lead":
@@ -626,11 +654,9 @@ export const messagesEn: Record<string, string> = {
     "DeepSeek, Groq, Together, custom api_base",
   "onboarding.provider.codex.description":
     "Use your ChatGPT subscription through OAuth",
-
   "settings.restartOnboarding": "Restart onboarding",
   "settings.restartOnboardingDesc":
     "Reopen the provider setup form and replay the guided tour.",
-
   "tour.next": "Next",
   "tour.back": "Back",
   "tour.skip": "Skip",
@@ -657,12 +683,14 @@ export const messagesEn: Record<string, string> = {
   "tour.step.send.title": "Start coding",
   "tour.step.send.body":
     "Send your message to run the agent. While a turn is in progress the same button stops it, or, with text in the field, queues that message for the agent to read at its next step.",
-
   "settings.themeDark": "Dark",
   "settings.themeLight": "Light",
   "settings.nav.scrollLeft": "Scroll sections left",
   "settings.nav.scrollRight": "Scroll sections right",
   "settings.nav.sectionsAriaLabel": "Settings sections",
+  "settings.nav.aria.scrollLeft": "Scroll sections left",
+  "settings.nav.aria.scrollRight": "Scroll sections right",
+  "settings.nav.aria.sections": "Settings sections",
   "settings.unsupportedSchema": "Unsupported schema root (expected object).",
   "settings.noItemSchema": "This section has no item schema.",
   "settings.nothingYet": "Nothing here yet. Use Add to create one.",
@@ -686,7 +714,6 @@ export const messagesEn: Record<string, string> = {
   "settings.section.vcs.label": "Git and SVN",
   "settings.section.debug.label": "Debug",
   "settings.section.system.label": "Prompts",
-
   "settings.section.general.desc": "Language & basics",
   "settings.section.appearance.desc": "Theme & color mode",
   "settings.section.sessions_manager.desc": "Stored chats & cleanup",
@@ -706,7 +733,6 @@ export const messagesEn: Record<string, string> = {
   "settings.section.vcs.desc": "Git built-in, SVN per working copy",
   "settings.section.debug.desc": "Logs, raw LLM capture, trace",
   "settings.section.system.desc": "Templates and instruction files",
-
   "settings.sectionSchemaUnavailable": "Section schema unavailable.",
   "settings.toggleOptions": "Toggle options",
   "settings.backToList": "Back to list",
@@ -759,7 +785,7 @@ export const messagesEn: Record<string, string> = {
   "settings.providerProxy.placeholderSystem": "Follows the system proxy",
   "settings.providerProxy.placeholderDirect": "Direct connection",
   "settings.gatewayProxy.ignoreSystemDesc":
-    "Connect directly: the Telegram bot ignores the environment and operating system proxy. Saved as proxy: none.",
+    "Connect directly: the bot's requests ignore the environment and operating system proxy. Saved as proxy: none.",
   "settings.removeItem": "Remove {name}",
   "settings.unnamedItem": "(unnamed #{index})",
   "settings.modelIdLabel": "Model id",
@@ -790,7 +816,7 @@ export const messagesEn: Record<string, string> = {
   "settings.codexAuth.signingOut": "Signing out…",
   "settings.codexAuth.signOut": "Sign out",
   "settings.codexAuth.waitingChatGPT": "Waiting for ChatGPT…",
-  "settings.codexAuth.signIn": "Sign in with ChatGPT",
+  "settings.codexAuth.signIn": "Sign In with ChatGPT",
   "settings.codexAuth.providerNameRequired":
     "Enter a provider name before signing in.",
   "settings.mcp.legend": "MCP servers",
@@ -824,7 +850,6 @@ export const messagesEn: Record<string, string> = {
   "settings.neuralDeepAuth.signIn": "Sign In with NeuralDeep",
   "settings.neuralDeepAuth.enterProviderName":
     "Enter a provider name before signing in.",
-
   "settings.mcp.description.start":
     "Model Context Protocol servers from three levels:",
   "settings.mcp.description.global": "the global file",
@@ -1086,7 +1111,6 @@ export const messagesEn: Record<string, string> = {
   "settings.providers.importFailed": "Could not read providers",
   "settings.providers.secretsExcludedHint":
     "API keys and proxy are not included",
-
   "scheduler.title": "Scheduler",
   "scheduler.close": "Close scheduler",
   "scheduler.searchPlaceholder": "Search by description or job id",
@@ -1156,6 +1180,7 @@ export const messagesEn: Record<string, string> = {
     "Only letters, digits, and hyphens (example: daily-report)",
   "scheduler.cron.empty": "Enter a cron expression (5 fields, UTC).",
   "scheduler.cron.invalid": "Invalid cron expression",
+  "scheduler.cron.required": "Enter a cron expression (5 fields, UTC).",
   "scheduler.confirmDelete": 'Delete scheduler job "{jobId}"?',
   "scheduler.confirmDeleteBody":
     "The job and its schedule are removed permanently.",
@@ -1166,7 +1191,6 @@ export const messagesEn: Record<string, string> = {
     "Scheduler API is not available in this build (rebuild with http,scheduler).",
   "scheduler.disabled":
     "Scheduler is disabled (set scheduler.enable or run foxxycode serve --scheduler).",
-
   "messages.copyMessage": "Copy message",
   "messages.copyErrorMessage": "Copy error message",
   "messages.systemLabel": "System",
@@ -1188,7 +1212,6 @@ export const messagesEn: Record<string, string> = {
   "messages.toolArgumentsAriaLabel": "Tool arguments",
   "messages.toolResultAriaLabel": "Tool result",
   "messages.toolDefaultName": "tool",
-
   // Human labels for the tool ids that reach the transcript. The row then reads as
   // what the agent is doing rather than as the function it called; a tool without an
   // entry (an MCP server's own tools, the browser and SVN tools with labels of their
@@ -1259,13 +1282,11 @@ export const messagesEn: Record<string, string> = {
   "tool.name.foxxycode_scheduler_job_cancel": "cancelling a scheduled job",
   "tool.name.foxxycode_scheduler_job_run": "running a scheduled job",
   "tool.name.foxxycode_scheduler_job_runs": "reading job runs",
-
   "toolAction.running": "Running\u2026",
   "toolAction.done": "Done",
   "toolAction.failed": "Failed",
   "toolAction.cancelled": "Cancelled",
   "toolAction.ariaLabel": "Tool action",
-
   "messages.browserActionAriaLabel": "Browser action",
   "messages.browserShotAlt": "Browser screenshot",
   "messages.browserShotExpand": "Enlarge screenshot",
@@ -1351,7 +1372,6 @@ export const messagesEn: Record<string, string> = {
   "messages.compactionLabel": "context compacted",
   "messages.compactionSummaryAriaLabel": "Context compacted summary",
   "messages.compactionBodyAriaLabel": "Compacted context summary",
-
   // Live status line next to the typing dots. Rendered as "<verb> <target> · <elapsed>",
   // so verbs stay short and take no trailing ellipsis (a target follows most of them).
   "status.spawnAgent": "Running a subagent",
@@ -1391,11 +1411,9 @@ export const messagesEn: Record<string, string> = {
   "status.waitingStuck": "Still no response from the server",
   "status.reconnecting": "Reconnecting to the server",
   "status.connectingMcp": "Connecting MCP servers",
-
   "chat.branchPrev": "Previous branch",
   "chat.branchNext": "Next branch",
   "chat.branchLabel": "Branch {current} of {total}",
-
   "prompts.questions": "Questions",
   "prompts.skipped": "Skipped",
   "prompts.answered": "Answered",
@@ -1474,7 +1492,6 @@ export const messagesEn: Record<string, string> = {
   "prompts.planPreviewEmpty": "Nothing to preview yet.",
   "prompts.planBodyAriaLabel": "Plan body (markdown)",
   "prompts.planBodyPlaceholder": "Plan steps and notes…",
-
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.midnight": "Midnight",
@@ -1482,12 +1499,19 @@ export const messagesEn: Record<string, string> = {
   "theme.monokai": "Monokai",
   "theme.nord": "Nord",
   "theme.rosePine": "Rosé Pine",
-
   // Shared confirmation dialog (ui/components/ConfirmDialog.tsx)
   "confirm.cancel": "Cancel",
   "confirm.confirm": "Confirm",
   "confirm.ariaLabel": "Confirm action",
-
+  "confirm.session.deleteDraft.title": "Delete draft?",
+  "confirm.session.deleteDraft.message":
+    "This draft conversation will be removed.",
+  "confirm.session.deleteChat.title": "Delete chat?",
+  "confirm.session.deleteChat.message":
+    "This conversation will be permanently deleted.",
+  "confirm.scheduler.deleteJob.title": 'Delete scheduler job "{id}"?',
+  "confirm.scheduler.deleteJob.message":
+    "This scheduled job will be permanently deleted.",
   "app.confirmDeleteDraft": "Delete draft?",
   "app.confirmDeleteDraftBody":
     "This chat was never sent, so nothing is stored on the server.",
@@ -1736,7 +1760,6 @@ export const messagesEn: Record<string, string> = {
   "scheduler.permission.acceptEdits": "accept_edits",
   "scheduler.permission.ask": "ask",
   "scheduler.permission.bypass": "bypass",
-
   "changes.offline": "FoxxyCode is not reachable",
   "changes.invalidResponse": "Could not read the server response.",
   "changes.skipped.one": "{count} new file is not shown.",
@@ -1823,7 +1846,6 @@ export const messagesEn: Record<string, string> = {
   "changes.viewer.loadingFile": "Loading the diff...",
   "changes.viewer.noMatches": "No file matches",
   "changes.viewer.noVcs": "Edits requires a Git or Subversion working copy.",
-
   "tasks.tag.shell": "shell",
   "tasks.tag.agent": "agent",
   "tasks.tag.memory": "memory",
@@ -1871,6 +1893,7 @@ export const messagesEn: Record<string, string> = {
   "docs.lightbox.zoomOut": "Zoom out (-)",
   "docs.lightbox.fit": "Fit to the window (0)",
   "docs.lightbox.close": "Close the image (Esc)",
+  "docs.lightbox.zoom": "Zoom",
   "docs.title": "Documentation",
   "docs.subtitle": "FoxxyCode {version}",
   "docs.loading": "Loading…",
@@ -1908,6 +1931,7 @@ export const messagesEn: Record<string, string> = {
   "composer.overrideNextTurns.other": "{value}, {count} turns left",
   "prompts.allowSessionBypass": "Bypass permissions for this session",
   "prompts.allowSessionAcceptEdits": "Allow edits for this session",
+  "prompts.questionsCount": "{count} questions",
   "settings.schema.tools.preview_server.label": "Preview server",
   "settings.schema.tools.preview_server.desc":
     "The preview_server tool: a static file server the agent starts over a project directory, on a free port, so you can open the work in a browser.",
@@ -1917,10 +1941,11 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.tools.preview_server.host.label": "Bind host",
   "settings.schema.tools.preview_server.host.desc":
     "Address the server binds, without a port (default 127.0.0.1). Anything that is not loopback exposes the served directory.",
+  "settings.schema.tools.preview_server.host.ph": "127.0.0.1",
   "settings.schema.tools.preview_server.public_host.label": "Public host",
   "settings.schema.tools.preview_server.public_host.desc":
     "Host written into the URL the agent hands out, when the browser is on another machine. Empty uses the bind host.",
-
+  "settings.schema.tools.preview_server.public_host.ph": "The bind host",
   "tasks.tag.server": "server",
   "tasks.openServer": "Open in a new tab",
   "tool.name.preview_server": "starting a preview server",
@@ -1956,6 +1981,7 @@ export const messagesEn: Record<string, string> = {
   "settings.group.hooks.mainDesc":
     "How hooks run: whether files that came with the checkout may run, how long one hook process may take when its definition gives no timeout, how many times a Stop hook may send the agent back to work, and how much text one hook may hand over.",
   "settings.group.compaction.summary": "Summarization",
+  "settings.group.compaction.auto": "Automatic compaction",
   "settings.group.memory.model": "Model and storage",
   "settings.group.memory.runs": "Runs",
   "settings.group.memory.limits": "Limits",
@@ -1966,10 +1992,26 @@ export const messagesEn: Record<string, string> = {
   "settings.group.sessions.storageDesc":
     "Where session bundles are stored on the machine running foxxycode.",
   "settings.array.backTo": "Back to {list}",
+  "settings.array.add": "Add",
+  "settings.array.removeTitle": "Remove",
+  "settings.array.removeAria": "Remove",
+  "settings.array.removeRowAria": "Remove {name}",
+  "settings.array.unnamed": "(unnamed #{n})",
+  "settings.array.back": "Back to list",
+  "settings.array.backTitle": "Back to list",
+  "settings.array.empty": "Nothing here yet. Use Add to create one.",
   "settings.item.providers": "Provider settings",
   "settings.item.models": "Model settings",
   "settings.field.provider": "Provider",
   "settings.field.modelPlaceholder": "model-id",
+  "settings.field.defaultModelFallback": "Default model",
+  "settings.field.providerPlaceholder": "provider",
+  "settings.field.fetching": "Fetching…",
+  "settings.field.fetchModels": "Fetch models",
+  "settings.field.apiKeyPlaceholder":
+    "If empty, reads from {env} at run time, or set a literal key (YAML may use {varToken} at load)",
+  "settings.field.apiKeyPlaceholderInvalid":
+    "Provider id must start with a letter. When the id is valid, leave empty to read the NAME_API_KEY variable (NAME is uppercase, hyphens become underscores).",
   "settings.contextWindow.fetch": "Fetch the context window from the provider",
   "settings.contextWindow.reported": "{tokens}, reported by {provider}",
   "settings.contextWindow.default": "{tokens}, the default",
@@ -1982,6 +2024,10 @@ export const messagesEn: Record<string, string> = {
   "settings.models.group.model": "Model",
   "settings.models.group.generation": "Generation",
   "settings.models.group.reasoning": "Reasoning",
+  "settings.models.group.tools": "Tools",
+  "settings.models.group.toolsDesc":
+    "The toolset a session on this model is offered its tools by, a preset of the Toolsets tab. Without one the model is offered every tool the mode would. A session can pick another toolset in the composer or with /toolset.",
+  "settings.models.toolsetNone": "None: every tool",
   "settings.providerModels.legend": "Models",
   "settings.providerModels.needsNameAndType":
     "Give the provider an id and pick its type to list its models.",
@@ -2001,6 +2047,10 @@ export const messagesEn: Record<string, string> = {
     "The Codex CLI login on this server is used by the row {row}. Sign in to give this row an account of its own.",
   "neuralDeepApiBase.description":
     "NeuralDeep runs the same API at two deployments: api.neuraldeep.ru serves Russia, api.neuraldeep.tech is the mirror for everywhere else. The choice also decides which hub the sign-in below talks to. The model list below is fetched with the row as it stands in the form.",
+  "neuralDeepApiBase.optionRu": "api.neuraldeep.ru — Russia",
+  "neuralDeepApiBase.optionTech": "api.neuraldeep.tech — international mirror",
+  "neuralDeepApiBase.unknown":
+    "The saved api_base {value} is not a NeuralDeep endpoint, so requests go to {fallback}. Pick an endpoint to replace it.",
   "settings.neuralDeepAuth.shadowedByEnv":
     "The {env} environment variable is set on the FoxxyCode server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
   "subagents.settings.legend": "Subagent settings",
@@ -2017,6 +2067,8 @@ export const messagesEn: Record<string, string> = {
   "chat.transcriptEarlier.failed": "Earlier messages did not load.",
   "chat.transcriptEarlier.retry": "Retry",
   "tool.name.switch_model": "switching the model",
+  "tool.name.canvas_show": "putting a page on the canvas",
+  "tool.name.canvas_inspect": "reading the canvas report",
   "structuredTool.modelChange": "Model change",
   "structuredTool.model": "Model",
   "structuredTool.reasoning": "Reasoning",
@@ -2077,13 +2129,19 @@ export const messagesEn: Record<string, string> = {
   "structuredTool.emptyDirectory": "Empty folder",
   "structuredTool.kindFile": "file",
   "structuredTool.kindDir": "folder",
+  "structuredTool.size": "size",
   "skills.install.cliHint":
     "You can also install skills via npx skills or npx skillsbd - they land in ~/.agents/skills/ and are picked up automatically.",
+  "skills.install.searchPlaceholder": "Search marketplace skills to install:",
+  "skills.install.loadingMarketplaces": "Loading marketplaces:",
+  "skills.install.noMatches": "No matching marketplace skills.",
+  "skills.install.moreHint": "+{count} more - refine your search",
+  "skills.install.installTitle": "Install {name}",
+  "skills.install.installAria": "Install {name}",
   "skills.switch.enabledTitle": "Enabled - click to disable",
   "skills.switch.disabledTitle": "Disabled - click to enable",
   "skills.switch.disableAria": "Disable {name}",
   "skills.switch.enableAria": "Enable {name}",
-
   "settings.map.namePlaceholder": "Name",
   "settings.map.valuePlaceholder": "Value",
   "settings.map.nameAria": "{label} {n}: name",
@@ -2097,9 +2155,99 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.tools.http_request.default_headers.label": "Default headers",
   "settings.schema.tools.http_request.default_headers.desc":
     "Headers every request sends unless the call names them itself, such as a browser User-Agent for a site that turns tools away. A call's own headers win, and an empty value leaves a header out. They go to every destination, so keep credentials out unless that is the intent; Host, Content-Type, Content-Length, Transfer-Encoding, the hop-by-hop headers and Proxy-Authorization are refused, and webfetch and the model providers never send these.",
+  "settings.schema.tools.command_allowlist.label": "Command allowlist",
+  "settings.schema.tools.command_allowlist.desc":
+    "If non-empty, only these shell command prefixes may run without extra policy.",
+  "settings.schema.tools.output_limits.label": "Tool output limits",
+  "settings.schema.tools.output_limits.desc":
+    "Maximum lines each tool result or error may return into the LLM context. Enabled limits also apply a 64 KiB per-call byte safety ceiling. 0 disables both limits; unset uses the built-in default.",
+  "settings.schema.tools.output_limits.read.desc":
+    "Max lines for a read file page or directory listing (default 1000).",
+  "settings.schema.tools.output_limits.grep.desc":
+    "Max path:line:content records from grep (default 200).",
+  "settings.schema.tools.output_limits.glob.desc":
+    "Max paths from glob (default 300).",
+  "settings.schema.tools.output_limits.print_tree.desc":
+    "Max lines of a directory tree (default 400).",
+  "settings.schema.tools.output_limits.run_command.desc":
+    "Max stdout+stderr lines of a shell command (default 500).",
+  "settings.schema.tools.output_limits.ssh_run_command.desc":
+    "Max stdout+stderr lines of a remote SSH command (default 500).",
+  "settings.schema.tools.output_limits.webfetch.desc":
+    "Max lines of fetched page markdown (default 800).",
+  "settings.schema.tools.output_limits.websearch.desc":
+    "Max lines of search results (default 200).",
+  "settings.schema.tools.output_limits.default.desc":
+    "Applies to any unlisted tool, including MCP (default 1000; 0 = unlimited).",
+  "settings.schema.tools.background.label": "Background tasks",
+  "settings.schema.tools.background.desc":
+    "Commands the agent runs detached in the session task pool instead of blocking a turn.",
+  "settings.schema.tools.background.enable.label": "Enabled",
+  "settings.schema.tools.background.enable.desc":
+    "Offer the background option on run_command and the background task tools (default true).",
+  "settings.schema.tools.background.max_concurrent.label": "Max concurrent",
+  "settings.schema.tools.background.max_concurrent.desc":
+    "How many background tasks one session may run at once (default 5).",
+  "settings.schema.tools.background.default_timeout_seconds.label":
+    "Default timeout (s)",
+  "settings.schema.tools.background.default_timeout_seconds.desc":
+    "Hard limit for a task started without a timeout or a duration estimate (default 900).",
+  "settings.schema.tools.background.max_timeout_seconds.label":
+    "Max timeout (s)",
+  "settings.schema.tools.background.max_timeout_seconds.desc":
+    "Ceiling applied to any requested or estimated timeout (default 3600).",
+  "settings.schema.tools.background.output_buffer_bytes.label":
+    "Output buffer (bytes)",
+  "settings.schema.tools.background.output_buffer_bytes.desc":
+    "How much of each task's output stays in memory for the ticker; the full log still goes to the session bundle (default 262144).",
+  "settings.schema.tools.websearch.brave_api_key.ph": "Read from BRAVE_API_KEY",
+  "settings.schema.tools.websearch.searxng_url.ph": "http://localhost:8888",
   "settings.schema.memory.max_note_chars.label": "Note size cap (characters)",
   "settings.schema.memory.max_note_chars.desc":
     "Longest body one saved note may have, in characters; 0 means no cap (default 900).",
+  "settings.schema.memory.dir.label": "Memory directory",
+  "settings.schema.memory.enable.label": "Enabled",
+  "settings.schema.memory.enable.desc":
+    "Runs the memory subagent on every user turn (binaries built with the memory tag).",
+  "settings.schema.memory.model.label": "Memory model",
+  "settings.schema.memory.model.desc":
+    "Model the memory subagent runs on; empty uses the session's model.",
+  "settings.schema.memory.fallback_models.label": "Fallback memory models",
+  "settings.schema.memory.fallback_models.desc":
+    "Tried in order when the model before them fails before answering; the session's own model is the last resort.",
+  "settings.schema.memory.dir.desc":
+    "Filesystem root for memory markdown; empty uses ${FOXXYCODE_HOME}/memory.",
+  "settings.schema.memory.dir.ph": "${FOXXYCODE_HOME}/memory",
+  "settings.schema.memory.wait_seconds.label": "Wait for the report (seconds)",
+  "settings.schema.memory.wait_seconds.desc":
+    "How long a turn waits for the memory subagent's report before its first model call; 0 never waits (default 20).",
+  "settings.schema.memory.timeout_seconds.label": "Run timeout (seconds)",
+  "settings.schema.memory.timeout_seconds.desc":
+    "Hard limit of one memory run, capped by the background task pool's maximum (default 300).",
+  "settings.schema.memory.keep_runs.label": "Runs kept per session",
+  "settings.schema.memory.keep_runs.desc":
+    "Finished memory runs kept in the Tasks panel per session, task record and child transcript alike; 0 keeps all (default 20).",
+  "settings.schema.memory.recall_max_turns.label": "Recall max turns",
+  "settings.schema.memory.recall_max_turns.desc":
+    "Bounds the memory subagent's rounds together with persist max turns; the cap is the larger of the two.",
+  "settings.schema.memory.persist_max_turns.label": "Persist max turns",
+  "settings.schema.memory.persist_max_turns.desc":
+    "Bounds the memory subagent's rounds together with recall max turns; the cap is the larger of the two.",
+  "settings.schema.memory.copilot_max_tokens.label": "Max tokens per call",
+  "settings.schema.memory.copilot_max_tokens.desc":
+    "Completion token cap for the memory model's calls.",
+  "settings.schema.memory.max_search_hits.label": "Max search hits",
+  "settings.schema.memory.max_search_hits.desc":
+    "Maximum snippets returned by memory search tools.",
+  "settings.schema.memory.additional_prompt.label": "Additional instructions",
+  "settings.schema.memory.additional_prompt.desc":
+    "Your own instructions for the memory subagent, a section of its system prompt; the main agent never sees them.",
+  "settings.schema.memory.additional_prompt.ph":
+    "Save what I decide about this project's architecture",
+  "settings.schema.memory.additional_prompt_max_chars.label":
+    "Additional instructions cap (characters)",
+  "settings.schema.memory.additional_prompt_max_chars.desc":
+    "Longer instructions are cut at this many characters, with a warning in the log; 0 means no cap.",
   "settings.section.swarm.label": "Swarm relay",
   "settings.section.swarm.desc": "Address, tokens, CORS, nodes",
   "settings.secret.keep": "Set. Leave empty to keep it",
@@ -2220,12 +2368,59 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.swarm.insecure_open_registration.label": "Open registration",
   "settings.schema.swarm.insecure_open_registration.desc":
     "Let any node join without a pairing token. For a lab only.",
-  "settings.schema.compaction.auto_enable.label": "Automatic compaction",
+  "settings.schema.compaction.auto_enable.label": "Enabled",
   "settings.schema.compaction.auto_enable.desc":
-    "Enable the threshold trigger while keeping manual compaction available when off. Defaults to true.",
+    "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.",
+  "settings.schema.compaction.fallback_models.label":
+    "Fallback summarizer models",
+  "settings.schema.compaction.fallback_models.desc":
+    "Summarizer models tried in order when the one before them fails. The session's own model is the last resort whether or not it is listed here.",
+  "settings.schema.compaction.result_eviction.start_percent.label":
+    "Start at (%)",
+  "settings.schema.compaction.result_eviction.start_percent.desc":
+    "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds. Read and grep results of a model without max_context_tokens are evicted from the first result.",
+  "settings.schema.compaction.enable.label": "Enabled",
+  "settings.schema.compaction.threshold_percent.label": "Threshold (%)",
+  "settings.schema.compaction.keep_recent_turns.label": "Keep recent turns",
+  "settings.schema.compaction.model.label": "Summarizer model",
+  "settings.schema.compaction.enable.desc":
+    "Master switch for compaction (manual command and automatic trigger). Defaults to true.",
+  "settings.schema.compaction.threshold_percent.desc":
+    "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.",
+  "settings.schema.compaction.keep_recent_turns.desc":
+    "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
+  "settings.schema.compaction.model.desc":
+    "Optional models[].model for the summarization call; empty uses the session model.",
+  "settings.schema.compaction.result_eviction.label": "Tool result eviction",
+  "settings.schema.compaction.result_eviction.desc":
+    "Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent; listings survive within the latest three steps.",
+  "settings.schema.compaction.result_eviction.enable.label": "Enabled",
+  "settings.schema.compaction.result_eviction.enable.desc":
+    "Master switch for tool result eviction. Defaults to true.",
+  "settings.schema.compaction.result_eviction.keep_recent.label":
+    "Keep recent results",
+  "settings.schema.compaction.result_eviction.keep_recent.desc":
+    "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none).",
+  "settings.schema.compaction.result_eviction.min_result_bytes.label":
+    "Min result bytes",
+  "settings.schema.compaction.result_eviction.min_result_bytes.desc":
+    "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate).",
   "settings.schema.scheduler.project_trust.label": "Project jobs",
   "settings.schema.scheduler.project_trust.desc":
     'Jobs in a workspace\'s .foxxycode/scheduler travel with the checkout. "ask": list them but run nothing until that exact job is approved for this workspace (the shield in the scheduler drawer). "allow": run them like your own jobs. "deny": never run them.',
+  "settings.schema.scheduler.label": "Scheduler",
+  "settings.schema.scheduler.enable.label": "Enabled",
+  "settings.schema.scheduler.enable.desc":
+    "When true, this process may run the scheduler daemon and REST.",
+  "settings.schema.scheduler.max_queue.label": "Max queue",
+  "settings.schema.scheduler.max_queue.desc":
+    "Maximum concurrent scheduled agent runs.",
+  "settings.schema.scheduler.timeout.label": "Job timeout",
+  "settings.schema.scheduler.timeout.desc":
+    "Per-job wall-clock limit, e.g. 30m or 1h30m.",
+  "settings.schema.scheduler.retain_sessions.label": "Retain sessions",
+  "settings.schema.scheduler.retain_sessions.desc":
+    "How many completed scheduler session folders to keep per job id.",
   "mcp.error.request": "MCP request failed: {message}",
   "subagents.fact.spawns": "may spawn",
   "chat.contextCompactAt": "Compact at {percent}%",
@@ -2254,6 +2449,7 @@ export const messagesEn: Record<string, string> = {
   "swarm.viewport.zoomIn": "Zoom in",
   "swarm.viewport.zoomOut": "Zoom out",
   "swarm.viewport.fit": "Fit graph",
+  "swarm.viewport.zoom": "Zoom",
   "swarm.tier.client": "this machine",
   "swarm.results.nodes": "Nodes",
   "swarm.results.sessions": "Sessions",
@@ -2305,8 +2501,31 @@ export const messagesEn: Record<string, string> = {
   "markdown.math.copySource": "Copy the formula source",
   "markdown.math.inlineTitle": "{source} (click to copy)",
   "settings.error.failedToLoad": "Failed to load: {error}",
+  "settings.error.schemaLoadFailed": "schema",
+  "settings.error.configLoadFailed": "config",
+  "settings.error.unsupportedSchemaRoot":
+    "Unsupported schema root (expected object).",
+  "settings.error.skillsSchemaUnavailable": "Skills schema unavailable.",
+  "settings.error.sectionSchemaUnavailable": "Section schema unavailable.",
+  "settings.error.noItemSchema": "This section has no item schema.",
   "codexAuth.cliLoginOtherRow":
     "The Codex CLI login on this server is used by the row {row}. Sign in to give this row an account of its own.",
+  "codexAuth.fieldLabel": "ChatGPT account",
+  "codexAuth.description": "Sign in with ChatGPT for this provider row.",
+  "codexAuth.error.signInFailed": "ChatGPT sign in failed.",
+  "codexAuth.error.incompleteResponse":
+    "The OAuth server returned an incomplete sign-in response.",
+  "codexAuth.connected.viaCli":
+    "Connected via the Codex CLI login on this server.",
+  "codexAuth.connected.withChatGpt": "Connected with ChatGPT.",
+  "codexAuth.enterCode": "Enter this one-time code in the ChatGPT page:",
+  "codexAuth.openSignInPage": "Open sign-in page",
+  "codexAuth.waiting": "Waiting for confirmation…",
+  "codexAuth.signingOut": "Signing Out…",
+  "codexAuth.signOut": "Sign Out",
+  "codexAuth.waitingForChatGpt": "Waiting for ChatGPT…",
+  "codexAuth.signInWithChatGpt": "Sign In with ChatGPT",
+  "codexAuth.enterProviderName": "Enter a provider name before signing in.",
   "mcp.discovery.legend": "MCP discovery",
   "mcp.discovery.projectServersLabel": "Project servers",
   "mcp.switch.enabledTitle": "Enabled — click to disable",
@@ -2318,6 +2537,21 @@ export const messagesEn: Record<string, string> = {
   "messages.spawnAgentPrompt": "Agent prompt",
   "messages.spawnAgentTimeout": "Timeout {seconds}s",
   "messages.spawnAgentTimeoutHint": "Maximum agent execution time",
+  "messages.thinkingHidden": "The provider did not return the reasoning text.",
+  "messages.thinkingTokensTitle.one": "{shown} reasoning token",
+  "messages.thinkingTokensTitle.other": "{shown} reasoning tokens",
+  "messages.refresh": "Refresh",
+  "messages.retryLastMessage": "Retry the last message",
+  "messages.spawnAgentDetails": "Agent details",
+  "messages.fileType.image": "Image",
+  "messages.fileType.video": "Video",
+  "messages.fileType.audio": "Audio",
+  "messages.fileType.pdf": "PDF",
+  "messages.fileType.text": "Text",
+  "messages.fileType.archive": "Archive",
+  "messages.fileType.file": "File",
+  "messages.requestFailed": "Request failed",
+  "messages.streamEnded": "Stream ended",
   "workspace.noBranches": "No branches",
   "workspace.fetchingBranches": "Fetching branches from the remotes…",
   "workspace.fetchFailed":
@@ -2327,12 +2561,95 @@ export const messagesEn: Record<string, string> = {
     "Not checked out here yet: picking it creates a local branch that tracks the remote one",
   "mcp.error.saveChanged":
     "The entry changed in its file since this editor opened. Cancel and open it again to see what it holds now.",
+  "mcp.error.toggleServer": "Failed to {action} {name}",
+  "mcp.error.toggleTool": "Failed to {action} {tool}",
+  "mcp.error.changeTrustPolicy": "Failed to change the project trust policy",
+  "mcp.error.toggleTrust": "Failed to {action} {name}",
+  "mcp.error.delete": "Failed to delete {name}",
+  "mcp.error.invalidEntry": "Invalid entry.",
+  "mcp.error.saveServer": "Failed to save server",
   "mcp.edit.title": "Edit entry ({origin})",
   "mcp.edit.aria": "Edit {name}",
   "mcp.delete.title": "Delete from {origin}",
   "mcp.delete.aria": "Delete {name}",
   "mcp.editor.valuesHint":
     "Env and header values are never shown. {placeholder} keeps the saved value, a new value replaces it, and a key you remove is deleted from the entry.",
+  "mcp.servers.legend": "MCP servers",
+  "mcp.servers.description": "MCP servers available to the agent.",
+  "mcp.status.connectedOne": "Connected — {count} tool",
+  "mcp.status.connectedMany": "Connected — {count} tools",
+  "mcp.status.probeFailed": "Probe failed",
+  "mcp.status.disabled": "Disabled",
+  "mcp.status.needsApproval":
+    "Waiting for your approval — not started, not contacted",
+  "mcp.status.denied":
+    "Project MCP servers are switched off by mcp.project_trust: deny",
+  "mcp.status.unsupported": "Transport not supported",
+  "mcp.addServer": "Add server",
+  "mcp.refresh.title": "Re-probe all servers",
+  "mcp.refresh.aria": "Refresh MCP servers",
+  "mcp.loading": "Loading…",
+  "mcp.expand.collapse": "Collapse tools",
+  "mcp.expand.expand": "Expand tools",
+  "mcp.expand.aria": "{action} {name} tools",
+  "mcp.badge.definedIn": "Defined in {origin}",
+  "mcp.trust.approvedTitle":
+    "Approved for this workspace ({fingerprint}) — click to withdraw",
+  "mcp.trust.approveTitle": 'Approve running "{target}" in this workspace',
+  "mcp.trust.withdrawAria": "Withdraw approval of MCP server {name}",
+  "mcp.trust.approveAria": "Approve MCP server {name}",
+  "mcp.note.denied":
+    "Project MCP servers are switched off by mcp.project_trust: deny. This entry is never started.",
+  "mcp.fact.in": "in",
+  "mcp.tools.emptyConnected": "This server advertises no tools.",
+  "mcp.tools.notReachable": "No tool list — the server is not reachable.",
+  "mcp.toolSwitch.serverDisabled": "Server is disabled",
+  "mcp.toolSwitch.disableAria": "Disable tool {tool} of {server}",
+  "mcp.toolSwitch.enableAria": "Enable tool {tool} of {server}",
+  "mcp.editor.namePlaceholder": "server-name",
+  "mcp.editor.nameAria": "Server name",
+  "mcp.editor.scopeAria": "Server scope",
+  "mcp.editor.scopeLocal": "Local — ./.foxxycode/mcp.json",
+  "mcp.editor.scopeGlobal": "Global — ~/.foxxycode/mcp.json",
+  "mcp.editor.jsonAria": "Server entry JSON",
+  "mcp.editor.save": "Save",
+  "mcp.editor.cancel": "Cancel",
+  "mcp.empty":
+    "No MCP servers configured. Add one here: it is saved to the project's ./.foxxycode/mcp.json or the global ~/.foxxycode/mcp.json.",
+  "mcp.note.declaredBy":
+    "Declared by {path}, which travels with the checkout, so it is neither started nor contacted yet. Approving covers exactly this declaration:",
+  "mcp.note.namesOnly":
+    "Environment and header names are listed, never their values. Editing the entry asks again.",
+  "mcp.note.workspaceFallback": "the session workspace",
+  "mcp.editor.formatDescription":
+    "One mcpServers entry in Cursor format: command/args/env (object), optional disabled and disabledTools. Saved to {path}.",
+  "mcp.trustOption.ask": "Ask — approve each project server once",
+  "mcp.trustOption.allow": "Allow — start project servers automatically",
+  "mcp.trustOption.deny": "Deny — never load project servers",
+  "mcp.fact.transport": "transport",
+  "mcp.fact.runs": "runs",
+  "mcp.fact.contacts": "contacts",
+  "mcp.fact.env": "env",
+  "mcp.fact.headers": "headers",
+  "mcp.fact.reads": "reads",
+  "mcp.origin.home": "~/.foxxycode/mcp.json",
+  "mcp.origin.project": "./.foxxycode/mcp.json",
+  "mcp.validation.nameRequired": "Server name is required.",
+  "mcp.validation.noDoubleUnderscore": 'Server name must not contain "__".',
+  "mcp.validation.noSpacesOrSeparators":
+    "Server name must not contain spaces or path separators.",
+  "mcp.parse.invalidJson": "Invalid JSON.",
+  "mcp.parse.mustBeObject": "Entry must be a JSON object.",
+  "mcp.parse.typeString": '"type" must be a string.',
+  "mcp.parse.commandString": '"command" must be a string.',
+  "mcp.parse.urlString": '"url" must be a string.',
+  "mcp.parse.commandOrUrlRequired": 'Either "command" or "url" is required.',
+  "mcp.parse.argsStringArray": '"args" must be an array of strings.',
+  "mcp.parse.envStringMap": '"env" must be an object of string values.',
+  "mcp.parse.headersStringMap": '"headers" must be an object of string values.',
+  "mcp.parse.disabledBoolean": '"disabled" must be a boolean.',
+  "mcp.parse.disabledToolsStringArray":
+    '"disabledTools" must be an array of strings.',
   "subagents.trust.approveTitle": "Approve spawning {name} in this workspace",
   "subagents.trust.approvedTitle":
     "Approved for this workspace, click to withdraw",
@@ -2341,6 +2658,9 @@ export const messagesEn: Record<string, string> = {
   "subagents.error.trust": "Could not change the approval of {name}.",
   "skills.error.sync": "Sync failed",
   "skills.error.install": "Failed to install {name}",
+  "skills.error.toggle": "Failed to {action}",
+  "skills.error.delete": "Failed to delete",
+  "skills.error.update": "Update failed",
   "skills.trust.legend": "Marketplace discovery",
   "skills.trust.description":
     "The project's .foxxycode/marketplaces.json arrives with the checkout, so the repository - not you - picks what a sync installs into ~/.foxxycode/skills. On ask its entries are neither synced nor offered until you approve each one for this workspace (the shield in the list below); rewriting an approved entry asks again. Entries you add to the project here are approved as you write them, and ~/.foxxycode/marketplaces.json is yours and never gated. Saved with the rest of the settings.",
@@ -2389,7 +2709,25 @@ export const messagesEn: Record<string, string> = {
   "skills.sources.description":
     'Where remote skills come from. A source installs every plugin it publishes and keeps them in sync; a catalog (foxxycode plugin marketplace add) installs its plugins one by one. Yours are kept in ~/.foxxycode/marketplaces.json, the project\'s in its .foxxycode/marketplaces.json, which travels with the checkout: under "ask" a project entry is synced only once you approve it with the shield. Everything installs into ~/.foxxycode/skills, and nothing is fetched until you sync. The built-in rpa-skills marketplace is always in effect and always trusted.',
   "skills.sources.placeholder": "owner/repo  ·  https://…/marketplace.json",
+  "skills.autoDiscovery.legend": "Skill auto-discovery",
+  "skills.installed.legend": "Installed skills",
 
+  "skills.state.enabled": "Enabled",
+  "skills.state.disabled": "Disabled",
+  "skills.badge.remote": "remote",
+  "skills.loading": "Loading:",
+  "skills.autoDiscovery.aria": "Skill auto-discovery",
+  "skills.autoDiscovery.fallbackDesc":
+    "Let the agent load a matching skill's full instructions on its own (model-driven load_skill tool), instead of only when you type /name.",
+  "skills.status.updated": "Updated {name}.",
+  "skills.status.installed": "Installed {name}.",
+  "skills.empty": "No skills found. Use npx skills or npx skillsbd to install.",
+  "skills.delete.title": "Delete",
+  "skills.delete.bundledTitle": "Bundled skill - cannot be deleted",
+  "skills.delete.aria": "Delete {name}",
+  "skills.update.title": "Download update: {name} v{from} → v{to}",
+  "skills.update.aria": "Download update for {name} to version {version}",
+  "skills.badge.syncedFrom": "Synced from {source}",
   "settings.section.supervisor.label": "Session goal",
   "settings.section.supervisor.desc": "Goal checks, budgets, watchdog",
   "settings.group.supervisor.checks": "Goal checks",
@@ -2418,6 +2756,9 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.supervisor.loop_repeat.label": "Loop repeat",
   "settings.schema.supervisor.loop_repeat.desc":
     "How many times a repeating cycle of identical tool operations with identical results may come round. 0 disables loop detection.",
+  "settings.schema.supervisor.max_chain_sessions.label": "Max chain sessions",
+  "settings.schema.supervisor.max_chain_sessions.desc":
+    "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.",
   "composer.commandArgSummaryReasoningTitle": "Reasoning level of the summary",
   "composer.commandArgSummaryReasoningFlagDesc":
     "The reasoning level the summary is written at",
@@ -2426,6 +2767,34 @@ export const messagesEn: Record<string, string> = {
   "composer.commandArgReasoningFlagDesc":
     "The reasoning level the goal is checked at",
   "composer.commandArgGoalModelFlagDesc": "The model that checks this goal",
+  "composer.markupAttachment": "Mark up {fileName}",
+  "composer.markup.title": "Mark up the picture",
+  "composer.markup.tools": "Markup tools",
+  "composer.markup.tool.pen": "Pencil",
+  "composer.markup.tool.ellipse": "Ellipse",
+  "composer.markup.tool.rect": "Rectangle",
+  "composer.markup.tool.arrow": "Arrow",
+  "composer.markup.tool.text": "Text",
+  "composer.markup.tool.crop": "Crop",
+  "composer.markup.rotate": "Rotate a quarter turn",
+  "composer.markup.undo": "Undo",
+  "composer.markup.colors": "Color",
+  "composer.markup.color.red": "Red",
+  "composer.markup.color.orange": "Orange",
+  "composer.markup.color.yellow": "Yellow",
+  "composer.markup.color.green": "Green",
+  "composer.markup.color.blue": "Blue",
+  "composer.markup.color.white": "White",
+  "composer.markup.color.black": "Black",
+  "composer.markup.done": "Done",
+  "composer.markup.failed": "The picture could not be opened or saved.",
+  "composer.toolset": "Toolset",
+  "composer.toolsetTitle":
+    "The toolset this session is offered its tools by: a preset of the configuration, or All tools for every tool of the mode",
+  "composer.toolsetDefault": "All tools",
+  "composer.toolsetDefaultHint": "No preset: every tool the mode offers",
+  "composer.noMatchingSkills": "No matching skills",
+  "composer.commandsTitle": "Commands",
   "goal.title": "Goal",
   "goal.close": "Close the goal",
   "goal.chipLabel": "Goal: {status}",
@@ -2498,7 +2867,16 @@ export const messagesEn: Record<string, string> = {
     "Notifications need a secure connection. Open FoxxyCode over https or on localhost.",
   "appearance.notifications.unsupported":
     "This browser shows no notifications from web pages.",
-
+  "appearance.themeLabel": "Theme",
+  "appearance.themeGroupAria": "Theme",
+  "appearance.toggleLabel": "Appearance",
+  "appearance.theme.dark": "Dark",
+  "appearance.theme.light": "Light",
+  "appearance.theme.midnight": "Midnight",
+  "appearance.theme.solarizedDark": "Solarized Dark",
+  "appearance.theme.monokai": "Monokai",
+  "appearance.theme.nord": "Nord",
+  "appearance.theme.rosePine": "Rosé Pine",
   "notify.untitled": "FoxxyCode",
   "notify.turnFinished": "The agent finished its turn.",
   "notify.turnFailed": "The turn ended with an error: {error}",
@@ -2508,11 +2886,16 @@ export const messagesEn: Record<string, string> = {
   "notify.questionWithText": "The agent asks: {question}",
   "notify.subagentPermission": "{agent} needs permission: {tool}",
   "notify.subagentUnnamed": "A subagent",
-
   // The wordmark says "FoxxyCode agent" in the image; this is what a screen
   // reader says in its place.
   "settings.section.decisions.label": "Command safety (decisions)",
   "settings.section.decisions.desc": "Unsafe command screening",
+  "settings.section.toolsets.label": "Toolsets",
+  "settings.section.toolsets.desc": "Tool presets for models",
+  "settings.section.metrics.label": "Metrics",
+  "settings.section.metrics.desc": "Prometheus exporter, own port",
+  "settings.section.status.label": "System",
+  "settings.section.status.desc": "Version, disk, activity",
   "settings.group.decisions.verdict": "Model and threshold",
   "settings.group.decisions.verdictDesc":
     "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
@@ -2525,16 +2908,310 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.decisions.threshold.label": "Unsafe threshold",
   "settings.schema.decisions.threshold.desc":
     "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.",
+  "settings.search.placeholder": "Search settings",
+  "settings.search.results": "Matching settings",
+  "settings.search.empty": "No matching settings; try other or fewer words",
+  "settings.search.found.one": "{count} setting found",
+  "settings.search.found.other": "{count} settings found",
+  "settings.search.more.one":
+    "{count} more setting matches - add a word to narrow the list",
+  "settings.search.more.other":
+    "{count} more settings match - add a word to narrow the list",
+  "settings.schema.models.toolset.label": "Toolset",
+  "settings.schema.models.toolset.desc":
+    "The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls.",
+  "settings.schema.toolsets.name.label": "Name",
+  "settings.schema.toolsets.name.desc":
+    "What models and the /toolset command call it: letters, digits, '.', '_' and '-'. default is reserved: it means every tool the mode offers.",
+  "settings.schema.toolsets.tools.label": "Allowed tools",
+  "settings.schema.toolsets.tools.desc":
+    "Tools offered with this toolset: tool names, * or a prefix* (context7__* is every tool of that MCP server). Empty offers every tool the mode would. It only narrows, and a call to an unlisted tool is refused.",
+  "settings.schema.toolsets.disallowed_tools.label": "Disallowed tools",
+  "settings.schema.toolsets.disallowed_tools.desc":
+    "Tools removed from this toolset, applied after the allowed tools, with the same names and patterns. A call to a removed tool is refused.",
+  "settings.schema.metrics.label": "Metrics",
+  "settings.schema.metrics.desc":
+    "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
+  "settings.schema.metrics.enable.label": "Enabled",
+  "settings.schema.metrics.enable.desc": "Serve /metrics from this process.",
+  "settings.schema.metrics.host.label": "Listen host",
+  "settings.schema.metrics.host.desc":
+    "Address to bind. Empty falls back to 127.0.0.1, which only this machine can reach.",
+  "settings.schema.metrics.port.label": "Listen port",
+  "settings.schema.metrics.port.desc": "Port to bind. 0 falls back to 12347.",
+  "settings.schema.metrics.token.label": "Token",
+  "settings.schema.metrics.token.desc":
+    "Bearer credential a scrape must present. With none set the exporter asks for no credential.",
+  "settings.aria.panel": "Settings",
+  "settings.aria.close": "Close settings",
+  "settings.reload.title": "Reload from server",
+  "settings.reload.aria": "Reload configuration from server",
+  "settings.tileGrid.aria": "Settings sections",
+  "settings.schema.providers.desc":
+    "API credentials and transport selection for upstream LLM vendors.",
+  "settings.schema.providers.name.label": "Provider id",
+  "settings.schema.providers.name.ph": "my-provider",
+  "settings.schema.providers.name.desc":
+    "Prefix of this provider's model ids, as in provider/model-id. Letters, digits, hyphen and underscore, starting with a letter.",
+  "settings.schema.providers.type.label": "Provider type",
+  "settings.schema.providers.type.desc":
+    "Wire protocol for this provider entry.",
+  "settings.schema.providers.api_base.label": "API base URL",
+  "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
+  "settings.schema.providers.api_base.desc":
+    "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); ignored by codex and devin, which use their official endpoints.",
+  "settings.schema.providers.api_key.label": "API key",
+  "settings.schema.providers.api_key.desc":
+    "A literal key, a ${ENV} reference expanded when the file is loaded, or empty to read the environment variable the placeholder names at call time.",
+  "settings.schema.providers.api_key_command.label": "API key command",
+  "settings.schema.providers.api_key_command.ph": "pass show foxxycode/api-key",
+  "settings.schema.providers.api_key_command.desc":
+    "Optional credential helper, run through the host shell when the API key is empty; its trimmed stdout is the key, like git or docker credential helpers. On failure the environment variable is read instead.",
+  "settings.schema.providers.proxy.label": "Proxy URL",
+  "settings.schema.providers.proxy.desc":
+    "Optional proxy for this provider only: http:// or https:// for an HTTP proxy, socks5:// or socks5h:// for SOCKS5 (with SOCKS the proxy resolves host names). A URL here replaces the system proxy for this provider. Left empty, the provider follows the system proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.providers.timeout_ms.label": "Request timeout ms",
+  "settings.schema.providers.timeout_ms.desc":
+    "Optional bound on each LLM HTTP request to this provider, including the streamed body read. 0 (the default) sets no client timeout.",
+  "settings.schema.providers.usage_limits_panel.label": "Usage limits panel",
+  "settings.schema.providers.usage_limits_panel.desc":
+    "Show the account usage of this NeuralDeep, Codex or Devin provider here, in the console footer and in /usage, reading its usage endpoint for it. Off hides the panel and stops those reads for this row.",
+  "settings.schema.models.desc":
+    "Named model entries the agent and UI can select; ids reference provider prefixes.",
+  "settings.schema.models.model.label": "Model id",
+  "settings.schema.models.model.desc":
+    "Logical id in the form provider/api-model-id; must match a provider name prefix.",
+  "settings.schema.models.max_tokens.label": "Max tokens",
+  "settings.schema.models.max_tokens.desc":
+    "Upper bound on completion tokens the model may emit for one assistant message. Ignored by Codex because its backend does not accept max_output_tokens.",
+  "settings.schema.models.temperature.label": "Temperature",
+  "settings.schema.models.temperature.desc":
+    "Sampling temperature for this logical model (0 = deterministic, higher = more random).",
+  "settings.schema.models.max_context_tokens.label": "Context window (tokens)",
+  "settings.schema.models.max_context_tokens.desc":
+    "The model's context window: what the composer context ring and automatic compaction measure against. 0 reads it from the provider's model listing when it reports one, else 128000.",
+  "settings.schema.models.multimodal.label": "Multimodal",
+  "settings.schema.models.multimodal.desc":
+    "When true, the model accepts image or file inputs in addition to text. The UI will offer file attachment for messages sent with this model, and read shows it the picture in a PNG, JPEG, GIF or WebP file.",
+  "settings.schema.models.reasoning_levels.label": "Reasoning levels",
+  "settings.schema.models.reasoning_levels.desc":
+    "Optional override of the reasoning levels offered for this model (e.g. low, medium, high). Leave empty to auto-detect from the model id; an explicit empty list hides the reasoning selector.",
+  "settings.schema.models.reasoning_default.label": "Default reasoning level",
+  "settings.schema.models.reasoning_default.desc":
+    "Reasoning level pre-selected for new chats with this model. Must be one of the resolved reasoning levels; ignored otherwise.",
+  "settings.schema.models.reasoning_default.ph":
+    "medium when offered, else the first level",
+  "settings.schema.models.allow_reasoning_off.label":
+    "Allow disabling reasoning",
+  "settings.schema.models.allow_reasoning_off.desc":
+    "Show Off in this model's reasoning selector. Enable it only when this provider/model deployment honours FoxxyCode's provider-specific request that disables reasoning; FoxxyCode cannot verify that capability automatically.",
+  "settings.schema.models.stream.label": "Stream responses",
+  "settings.schema.models.stream.desc":
+    "Leave on to receive the answer token by token over SSE. Turn off to send one blocking request and wait for the whole answer, for servers or proxies that handle event streams badly; the transcript then fills in at once instead of typing out. Not available for codex models, whose backend is streaming-only.",
+  "settings.schema.subagents.desc":
+    "User-defined child agents the model can delegate to with spawn_agent. Definitions are markdown files with YAML frontmatter; each run is a background task of the parent session with its own child session and transcript.",
+  "settings.schema.subagents.enable.label": "Enabled",
+  "settings.schema.subagents.enable.desc":
+    "Register the spawn_agent tool and list the subagent catalog in the system prompt (default true).",
+  "settings.schema.subagents.dirs.label": "Definition directories",
+  "settings.schema.subagents.dirs.desc":
+    "Extra definition directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/agents, the project's .agents/agents, ${FOXXYCODE_HOME}/agents, the project's .foxxycode/agents; then these entries in their order. A definition found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session's workspace. Directories inside the workspace are project scope and follow the trust policy.",
+  "settings.schema.subagents.project_trust.label": "Project definitions",
+  "settings.schema.subagents.project_trust.desc":
+    'Definitions found inside the workspace travel with the checkout. "ask": load them but refuse to spawn one until it is approved for this workspace (the shield of its row in Definitions, foxxycode agents trust on the machine running foxxycode, or POST /foxxycode/subagents/{name}/trust). "allow": treat them like your own files. "deny": never read them.',
+  "settings.schema.subagents.max_concurrent.label": "Max concurrent",
+  "settings.schema.subagents.max_concurrent.desc":
+    "How many subagent runs the whole process may have in flight at once (default 4). Extra spawns are refused, not queued.",
+  "settings.schema.subagents.max_depth.label": "Max depth",
+  "settings.schema.subagents.max_depth.desc":
+    "How deep spawning may nest: 1 lets a session spawn subagents that cannot spawn further (default), 0 forbids spawning everywhere.",
+  "settings.schema.subagents.default_timeout_seconds.label":
+    "Default timeout (s)",
+  "settings.schema.subagents.default_timeout_seconds.desc":
+    "Hard limit for one run whose definition and call give no timeout (default 1800); capped by the background max timeout.",
+  "settings.schema.subagents.max_turns.label": "Max turns",
+  "settings.schema.subagents.max_turns.desc":
+    "ReAct rounds a child may take; 0 follows agent.max_turns.",
+  "settings.schema.hooks.desc":
+    "Your own commands run at lifecycle points of a session: before and after a tool call, when a prompt is submitted, when the agent stops, on session start and around compaction. Definitions are JSON files in the Claude Code shape; files found inside the workspace follow the trust policy.",
+  "settings.schema.hooks.enable.label": "Enabled",
+  "settings.schema.hooks.enable.desc":
+    "Load and run hooks at all (default true).",
+  "settings.schema.hooks.files.label": "Definition files",
+  "settings.schema.hooks.files.desc":
+    "Lowest priority first; every matching hook runs. ${FOXXYCODE_HOME} and ${CWD} expand. Files inside the workspace are project scope and follow the trust policy; only the hooks key of a Claude Code settings file is read.",
+  "settings.schema.hooks.project_trust.label": "Project hooks",
+  "settings.schema.hooks.project_trust.desc":
+    'Hook files found inside the workspace travel with the checkout. "ask": list them but run nothing until the file is approved for this workspace on the machine running foxxycode (foxxycode hooks trust there, or POST /foxxycode/hooks/trust). "allow": treat them like your own file. "deny": never read them.',
+  "settings.schema.hooks.default_timeout_seconds.label": "Default timeout (s)",
+  "settings.schema.hooks.default_timeout_seconds.desc":
+    "Hard limit for one hook process whose definition gives no timeout (default 60).",
+  "settings.schema.hooks.stop_loop_limit.label": "Stop loop limit",
+  "settings.schema.hooks.stop_loop_limit.desc":
+    "How many times per turn a Stop hook may send the agent back to work (default 5).",
+  "settings.schema.hooks.max_output_chars.label": "Max output chars",
+  "settings.schema.hooks.max_output_chars.desc":
+    "Cap on the context, messages and reasons one hook may hand to the model or the user; longer values are truncated with a marker (default 10000).",
+  "settings.schema.skills.dirs.label": "Skill directories",
+  "settings.schema.skills.dirs.desc":
+    "Extra skill directories, read after the four default folders and stronger than them. The defaults are always read, lowest priority first: ${HOME}/.agents/skills (shared with every agent, npx skills and npx skillsbd install there), the project's .agents/skills, ${FOXXYCODE_HOME}/skills (FoxxyCode's own and installed skills), the project's .foxxycode/skills; then these entries in their order. A skill found in several directories is taken from the last one in this order, and a directory named twice is read at its last place. ${FOXXYCODE_HOME} expands when the file is loaded, ${HOME} and ~ to your home folder, ${CWD} and a relative path against the session's workspace (the folder a new chat picked included).",
+  "settings.schema.skills.project_trust.label": "Project marketplaces",
+  "settings.schema.skills.project_trust.desc":
+    'The project\'s .foxxycode/marketplaces.json travels with the checkout. "ask": leave its sources and marketplaces out of every sync until each entry is approved for this workspace (the shield in the list below, or foxxycode plugin marketplace trust). "allow": treat them like your own ~/.foxxycode/marketplaces.json. "deny": never use them; they are listed as switched off. What they install goes to ~/.foxxycode/skills; the project\'s skill folders are not affected.',
+  "settings.schema.skills.auto_discovery.desc":
+    "Let the agent load a matching skill's full instructions on its own (model-driven load_skill tool), instead of only when you type /name. Defaults to on.",
+  "settings.schema.system.prompts.label": "Prompt templates",
+  "settings.schema.system.prompts.dir.label": "Prompts directory",
+  "settings.schema.system.prompts.dir.desc":
+    "Optional override directory for prompt markdown files.",
+  "settings.schema.system.prompts.dir.ph": "Built-in prompts",
+  "settings.schema.system.prompts.agent_prompt.label": "Agent prompt file",
+  "settings.schema.system.prompts.agent_prompt.desc":
+    "Filename for the main agent system prompt.",
+  "settings.schema.system.prompts.plan_prompt.label": "Plan prompt file",
+  "settings.schema.system.prompts.plan_prompt.desc":
+    "Filename for plan-mode system prompt.",
+  "settings.schema.system.prompts.ask_prompt.label": "Ask prompt file",
+  "settings.schema.system.prompts.ask_prompt.desc":
+    "Filename for ask-mode system prompt.",
+  "settings.schema.system.instructions.label": "Instructions",
+  "settings.schema.system.instructions.files.label": "Instruction files",
+  "settings.schema.system.instructions.files.desc":
+    "Extra files added to the prompt after the AGENTS.md and DESIGN.md documents, which are always read (the agent home's, the session folder's, the nested ones). Empty by default; a relative path is read from the session folder, and a file already in the prompt is not read twice.",
+  "settings.schema.logger.label": "Logger",
+  "settings.schema.logger.level.label": "Level",
+  "settings.schema.logger.level.desc":
+    "Minimum severity written to configured outputs.",
+  "settings.schema.logger.levels.label": "Component levels",
+  "settings.schema.logger.levels.desc":
+    "Raise or lower one subsystem on its own. A parent name covers what is nested under it (gateway reaches gateway.telegram), and the longest match wins.",
+  "settings.schema.logger.outputs.label": "Outputs",
+  "settings.schema.logger.outputs.desc": "Where log lines are written.",
+  "settings.schema.logger.file.label": "Log file path",
+  "settings.schema.logger.file.desc":
+    "Destination file when outputs include file.",
+  "settings.schema.logger.file.ph": "${FOXXYCODE_HOME}/logs/foxxycode.log",
+  "settings.schema.logger.format.label": "Format",
+  "settings.schema.logger.format.desc":
+    "text for human logs; json for structured logs.",
+  "settings.schema.logger.rotation.label": "Rotation",
+  "settings.schema.logger.rotation.desc":
+    "Size-based rotation when logging to a file.",
+  "settings.schema.logger.rotation.max_size_mb.label": "Max file size (MB)",
+  "settings.schema.logger.rotation.max_size_mb.desc":
+    "Rotate after the file reaches this size; 0 uses logger defaults.",
+  "settings.schema.logger.rotation.max_files.label": "Max files",
+  "settings.schema.logger.rotation.max_files.desc":
+    "How many rotated segments to retain; 0 uses logger defaults.",
+  "settings.schema.sessions.label": "Sessions",
+  "settings.schema.sessions.dir.label": "Sessions directory",
+  "settings.schema.sessions.dir.desc":
+    "Override sessions root; empty resolves under FOXXYCODE_HOME.",
+  "settings.schema.sessions.dir.ph": "${FOXXYCODE_HOME}/sessions",
+  "settings.schema.gateways.label": "Messenger gateways",
+  "settings.schema.gateways.telegram.label": "Telegram",
+  "settings.schema.gateways.telegram.desc": "Telegram bot adapter settings.",
+  "settings.schema.gateways.telegram.enable.label": "Enabled",
+  "settings.schema.gateways.telegram.enable.desc":
+    "Run the Telegram bot (requires the gateway or gateway.telegram build tag).",
+  "settings.schema.gateways.telegram.token.label": "Bot token",
+  "settings.schema.gateways.telegram.token.desc":
+    "BotFather token. Optional here — leave empty to read it from the TELEGRAM_BOT_TOKEN environment variable (e.g. via .env). Secret: when set it is stored in config.yaml and shown in full.",
+  "settings.schema.gateways.telegram.rich_messages.label": "Rich messages",
+  "settings.schema.gateways.telegram.rich_messages.desc":
+    "Use Bot API 10.1 Rich Messages: the agent's native Markdown renders verbatim, tool activity streams as a Thinking placeholder, and executed tools show in a collapsible block. Falls back to legacy formatting if unsupported.",
+  "settings.schema.gateways.telegram.proxy.label": "Proxy URL",
+  "settings.schema.gateways.telegram.proxy.desc":
+    "Optional proxy for the Bot API requests: http:// or https:// for an HTTP proxy, socks5:// or socks5h:// for SOCKS5 (with SOCKS the proxy resolves host names). A URL here replaces the system proxy for the bot. Left empty, the bot follows the system proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.gateways.telegram.admins.label": "Admins",
+  "settings.schema.gateways.telegram.admins.desc":
+    "Telegram user IDs with elevated rights; admins always pass access checks.",
+  "settings.schema.gateways.telegram.default_access.label": "Default access",
+  "settings.schema.gateways.telegram.default_access.desc":
+    "Fallback access level for chats without an override: all, admins, or group:<name>.",
+  "settings.schema.gateways.telegram.default_isolation.label":
+    "Default isolation",
+  "settings.schema.gateways.telegram.default_isolation.desc":
+    "Fallback session isolation for group chats.",
+  "settings.schema.gateways.telegram.user_groups.label": "User groups",
+  "settings.schema.gateways.telegram.user_groups.desc":
+    "Named sets of user IDs referenced by access as group:<name>.",
+  "settings.schema.gateways.telegram.user_groups.name.label": "Group name",
+  "settings.schema.gateways.telegram.user_groups.name.desc":
+    "Name referenced by access as group:<name>.",
+  "settings.schema.gateways.telegram.user_groups.user_ids.label": "User IDs",
+  "settings.schema.gateways.telegram.user_groups.user_ids.desc":
+    "Telegram numeric user IDs that belong to this group.",
+  "settings.schema.gateways.telegram.chats.label": "Per-chat overrides",
+  "settings.schema.gateways.telegram.chats.desc":
+    "Override isolation and access for specific chats.",
+  "settings.schema.gateways.telegram.chats.chat_id.label": "Chat ID",
+  "settings.schema.gateways.telegram.chats.chat_id.desc":
+    "Telegram chat id; negative for groups and supergroups.",
+  "settings.schema.gateways.telegram.chats.isolation.label": "Isolation",
+  "settings.schema.gateways.telegram.chats.isolation.desc":
+    "Per-chat session isolation override.",
+  "settings.schema.gateways.telegram.chats.access.label": "Access",
+  "settings.schema.gateways.telegram.chats.access.desc":
+    "Per-chat access override: all, admins, or group:<name>.",
+  "settings.schema.gateways.pachca.label": "Pachca",
+  "settings.schema.gateways.pachca.desc": "Pachca integration bot settings.",
+  "settings.schema.gateways.pachca.enable.label": "Enabled",
+  "settings.schema.gateways.pachca.enable.desc":
+    "Run the Pachca bot (requires the gateway or gateway.pachca build tag).",
+  "settings.schema.gateways.pachca.token.label": "Bot token",
+  "settings.schema.gateways.pachca.token.desc":
+    "The access token of a Pachca integration bot. Optional here: leave empty to read it from the PACHCA_BOT_TOKEN environment variable (e.g. via .env). Secret: when set it is stored in config.yaml and shown in full.",
+  "settings.schema.gateways.pachca.proxy.label": "Proxy URL",
+  "settings.schema.gateways.pachca.proxy.desc":
+    "Optional proxy for the Pachca API requests: http:// or https:// for an HTTP proxy, socks5:// or socks5h:// for SOCKS5. A URL here replaces the system proxy for the bot. Left empty, the bot follows the system proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.gateways.pachca.poll_interval_seconds.label":
+    "Poll interval, seconds",
+  "settings.schema.gateways.pachca.poll_interval_seconds.desc":
+    "How often the bot reads its events history, 1 to 60 seconds (default 2).",
+  "settings.schema.gateways.pachca.admins.label": "Admins",
+  "settings.schema.gateways.pachca.admins.desc":
+    "Pachca user IDs with elevated rights; admins always pass access checks.",
+  "settings.schema.gateways.pachca.default_access.label": "Default access",
+  "settings.schema.gateways.pachca.default_access.desc":
+    "Fallback access level for chats without an override: all, admins, or group:<name>.",
+  "settings.schema.gateways.pachca.default_isolation.label":
+    "Default isolation",
+  "settings.schema.gateways.pachca.default_isolation.desc":
+    "Fallback session isolation for group chats.",
+  "settings.schema.gateways.pachca.user_groups.label": "User groups",
+  "settings.schema.gateways.pachca.user_groups.desc":
+    "Named sets of user IDs referenced by access as group:<name>.",
+  "settings.schema.gateways.pachca.user_groups.name.label": "Group name",
+  "settings.schema.gateways.pachca.user_groups.name.desc":
+    "Name referenced by access as group:<name>.",
+  "settings.schema.gateways.pachca.user_groups.user_ids.label": "User IDs",
+  "settings.schema.gateways.pachca.user_groups.user_ids.desc":
+    "Pachca user IDs that belong to this group.",
+  "settings.schema.gateways.pachca.chats.label": "Per-chat overrides",
+  "settings.schema.gateways.pachca.chats.desc":
+    "Override isolation and access for specific chats.",
+  "settings.schema.gateways.pachca.chats.chat_id.label": "Chat ID",
+  "settings.schema.gateways.pachca.chats.chat_id.desc":
+    "Pachca chat id: a conversation, a channel, a direct chat or a thread's own chat.",
+  "settings.schema.gateways.pachca.chats.isolation.label": "Isolation",
+  "settings.schema.gateways.pachca.chats.isolation.desc":
+    "Per-chat session isolation override.",
+  "settings.schema.gateways.pachca.chats.access.label": "Access",
+  "settings.schema.gateways.pachca.chats.access.desc":
+    "Per-chat access override: all, admins, or group:<name>.",
+  "settings.combobox.toggleAria": "Toggle options",
   "app.workspacePrepareFailed":
     "The workspace could not be prepared: {reason}. The message was not sent.",
   "app.workspacePrepareFailedUnknown": "network error",
-
+  "app.backendUnavailable": "Backend is unavailable ({status})",
   "sessions.naming": "Naming the chat…",
   "sessions.manage.printBadge": "CLI run",
   "sessions.manage.origin.label": "Source",
   "sessions.manage.origin.all": "All sources",
   "sessions.filter.env.print": "CLI runs",
-
+  "sessions.draftPrefix": "Draft: {title}",
+  "sessions.draftEmpty": "Draft: New chat",
   "chat.namingChat": "Naming the chat…",
   "files.preview": "Preview",
   "files.htmlTooLarge":
@@ -2548,4 +3225,208 @@ export const messagesEn: Record<string, string> = {
   "tasks.startedTitle": "Started {time}",
   "tasks.finishedTitle": "Finished {time}",
   "status.preparingSession": "Preparing the session…",
+  "canvas.title": "Canvas",
+  "canvas.mode": "What a click does",
+  "canvas.interact": "Interact",
+  "canvas.interactTitle": "Clicks go to the pages",
+  "canvas.comment": "Comment",
+  "canvas.commentTitle": "A click picks an element to tell the agent about",
+  "canvas.zoom": "Zoom",
+  "canvas.zoomOut": "Zoom out (-)",
+  "canvas.zoomIn": "Zoom in (+)",
+  "canvas.fitTitle": "Fit everything on the canvas (0)",
+  "canvas.emptyTitle": "Nothing on this canvas yet",
+  "canvas.emptyHint":
+    "Ask the agent to build a page or a mockup on it, or open an HTML file here in Files and choose Open on canvas in the menu.",
+  "canvas.fileError": "Cannot read {file}: {error}",
+  "canvas.popoverTitle": "Comment on an element",
+  "canvas.notePlaceholder": "What should change here?",
+  "canvas.cancel": "Cancel",
+  "canvas.addPick": "Add",
+  "canvas.picks": "Picked elements",
+  "canvas.pickRemove": "Remove this element",
+  "canvas.chat": "Chat",
+  "canvas.toChat": "Back to the conversation",
+  "canvas.placeholder": "Tell the agent what to change",
+  "canvas.placeholderBusy": "The agent is working; a message waits for it",
+  "canvas.stop": "Stop",
+  "canvas.send": "Send",
+  "canvas.queue": "Queue for the agent",
+  "canvas.frame.errors.one": "{count} error in the console",
+  "canvas.frame.errors.other": "{count} errors in the console",
+  "canvas.frame.size": "Size",
+  "canvas.frame.reload": "Reload",
+  "canvas.frame.remove": "Remove from canvas",
+  "canvas.frame.left": "This page left the canvas.",
+  "canvas.frame.back": "Back to the page",
+  "canvas.device.desktop": "Desktop 1280×800",
+  "canvas.device.tablet": "Tablet 820×1180",
+  "canvas.device.phone": "Phone 390×844",
+  "canvas.node.link": "Link",
+  "canvas.node.file": "File",
+  "canvas.node.openInFiles": "Open in Files",
+  "canvas.node.unreadable": "The file cannot be read",
+  "canvas.card.file": "Canvas file",
+  "canvas.promptsTitle": "The agent is waiting for your answer",
+  "canvas.openOnCanvas": "Open on canvas",
+  "canvas.card.open": "Open on canvas",
+  "system.attention.count.one": "{count} needs attention",
+  "system.attention.count.other": "{count} need attention",
+  "system.partial": "Some data is not available:",
+  "system.stale": "Can't refresh. Showing the last values read.",
+  "system.notFound":
+    "This server doesn't report its status (version {version}).",
+  "system.refused": "This server refused the request.",
+  "system.offline": "{node} is offline.",
+  "system.lastSeen": "Last seen {ago}.",
+  "system.failed": "Can't read the status.",
+  "system.unknown": "unknown",
+  "system.item.diskLow": "Disk low",
+  "system.item.diskFull": "Disk full",
+  "system.item.restart": "Restart pending",
+  "system.item.down": "{name} stopped",
+  "system.item.provider": "{name} failing",
+  "system.item.relay": "Relay unreachable",
+  "system.relay.down": "Not registered with the relay {relay}",
+  "system.relay.for": "for {duration}",
+  "system.restart.applies": "A saved change applies after FoxxyCode restarts.",
+  "system.restart.address":
+    "Saved address {address} applies after FoxxyCode restarts.",
+  "system.restart.refused": "The saved settings can't start: {reason}",
+  "system.restart.how": "How to restart",
+  "system.installation": "This installation",
+  "system.version": "Version",
+  "system.tags": "Built with",
+  "system.platform": "Platform",
+  "system.running": "Running for",
+  "system.startedBy": "Started by",
+  "system.startedBy.systemd": "systemd service",
+  "system.startedBy.daemon": "background daemon",
+  "system.startedBy.foreground": "foreground",
+  "system.config": "Config file",
+  "system.copy": "Copy",
+  "system.copied": "Copied",
+  "system.subsystems": "Subsystems",
+  "system.kind.httpserver": "HTTP server",
+  "system.kind.gateway": "Telegram bot",
+  "system.kind.gateway.pachca": "Pachca bot",
+  "system.kind.metrics": "Metrics exporter",
+  "system.state.running": "running",
+  "system.state.starting": "starting",
+  "system.state.stopped": "stopped",
+  "system.state.retained": "kept",
+  "system.afterRestart": "→ {address} after restart",
+  "system.token.set": "token set",
+  "system.token.none": "no token",
+  "system.disk": "Disk",
+  "system.disk.sessions": "Sessions",
+  "system.disk.used": "Sessions disk used",
+  "system.disk.free": "{free} free of {size}",
+  "system.na": "Not available",
+  "system.activity": "Activity",
+  "system.turns": "Turns running",
+  "system.oldest": "Oldest turn",
+  "system.tasks": "Unfinished tasks",
+  "system.task.command": "commands",
+  "system.task.agent": "subagents",
+  "system.task.server": "servers",
+  "system.task.running.one": "{count} running",
+  "system.task.running.other": "{count} running",
+  "system.task.queued": "{count} queued",
+  "system.prompts.permission": "Awaiting permission",
+  "system.prompts.question": "Awaiting an answer",
+  "system.none": "None",
+  "system.last": "Last hour",
+  "system.last.note": "in memory, cleared on restart",
+  "system.chart.attempts": "Attempts per minute",
+  "system.chart.time": "Attempt time",
+  "system.chart.tokens": "Tokens per minute",
+  "system.chart.load": "Load",
+  "system.w.ok": "ok",
+  "system.w.errors": "errors",
+  "system.w.in": "in",
+  "system.w.out": "out",
+  "system.w.turns": "turns",
+  "system.w.tasks": "tasks",
+  "system.providers": "Model providers since start",
+  "system.col.provider": "Provider",
+  "system.col.attempts": "Attempts",
+  "system.col.errors": "Errors",
+  "system.col.time": "Avg time",
+  "system.col.last": "Last failure",
+  "system.updated": "Updated {ago}",
+  "system.docs": "Monitoring docs",
+  "system.loadFailed": "This page failed to load. Reload the page.",
+  "neuralDeepAuth.fieldLabel": "NeuralDeep account",
+  "neuralDeepAuth.description": "Sign in to NeuralDeep for this provider row.",
+  "neuralDeepAuth.error.signInFailed": "NeuralDeep sign in failed.",
+  "neuralDeepAuth.error.incompleteResponse":
+    "The hub returned an incomplete sign-in response.",
+  "neuralDeepAuth.connected": "Signed in to NeuralDeep ({masked}).",
+  "neuralDeepAuth.shadowedByKey":
+    "An explicit API key is configured, so requests use it instead of this login. Clear the api_key field to use the login.",
+  "neuralDeepAuth.shadowedByEnv":
+    "The {env} environment variable is set on the FoxxyCode server, so requests use it instead of this login. Unset it, or give the provider a name whose variable is not set.",
+  "neuralDeepAuth.hubMismatch":
+    "This login was issued by {hub}, but {endpoint} is served by a different hub, so requests with it are rejected. Sign in again to get a key for this endpoint.",
+  "neuralDeepAuth.enterCode":
+    "Enter this one-time code on the NeuralDeep page:",
+  "neuralDeepAuth.openSignInPage": "Open sign-in page",
+  "neuralDeepAuth.waiting": "Waiting for confirmation…",
+  "neuralDeepAuth.signingOut": "Signing Out…",
+  "neuralDeepAuth.signOut": "Sign Out",
+  "neuralDeepAuth.waitingForHub": "Waiting for NeuralDeep…",
+  "neuralDeepAuth.signIn": "Sign In with NeuralDeep",
+  "neuralDeepAuth.enterProviderName":
+    "Enter a provider name before signing in.",
+  "todo.preview.updatedItem": "Updated item",
+  "todo.preview.plan": "Todo plan",
+  "todo.preview.position": "{index} of {total}",
+  "todo.preview.completed.one": "{count} completed",
+  "todo.preview.completed.other": "{count} completed",
+  "todo.preview.items.one": "{count} item",
+  "todo.preview.items.other": "{count} items",
+  "todo.status.pending": "Pending",
+  "todo.status.inProgress": "In progress",
+  "todo.status.completed": "Completed",
+  "todo.status.failed": "Failed",
+  "todo.status.cancelled": "Cancelled",
+  "permission.preview.patch": "Patch preview",
+  "permission.preview.edit": "Edit preview",
+  "permission.preview.more": "More…",
+  "permission.preview.less": "Less",
+  "permission.question.runCommand": "Run this command?",
+  "permission.question.writeFile": "Write this file?",
+  "permission.question.editFile": "Edit this file?",
+  "permission.question.applyPatch": "Apply this patch?",
+  "permission.question.createDirectory": "Create this directory?",
+  "permission.question.createOrUpdateFile": "Create or update this file?",
+  "permission.question.movePath": "Move this path?",
+  "permission.question.removeDirectoryTree": "Remove this directory tree?",
+  "permission.question.removePath": "Remove this path?",
+  "permission.question.removeEmptyDirectory": "Remove this empty directory?",
+  "permission.question.allowAction": "Allow this action?",
+  "permission.question.httpRequest": "Send this HTTP request?",
+  "permission.header.shell": "Shell",
+  "permission.header.sshShell": "SSH shell",
+  "permission.header.move": "Move",
+  "permission.header.workspace": "Workspace",
+  "permission.meta.timeout": "timeout {seconds}s",
+  "permission.meta.replaceAll": "replace all",
+  "permission.meta.chars.one": "{count} char",
+  "permission.meta.chars.other": "{count} chars",
+  "permission.meta.createParents": "create parents",
+  "permission.meta.directParentOnly": "direct parent only",
+  "permission.meta.existingParentsOnly": "existing parents only",
+  "permission.meta.recursive": "recursive",
+  "permission.meta.emptyDirectoryOnly": "empty directory only",
+  "permission.meta.fromLine": "from line {line}",
+  "permission.meta.lines.one": "{count} line",
+  "permission.meta.lines.other": "{count} lines",
+  "permission.meta.hiddenFiles": "hidden files",
+  "permission.meta.caseSensitive": "case sensitive",
+  "permission.meta.maxResults": "max {count}",
+  "permission.meta.page": "page {page}",
+  "permission.meta.site": "site {site}",
+  "permission.meta.depth": "depth {depth}",
 };

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FieldLabel } from "./FieldHint";
+import type { OverrideTexts } from "./settingsSections";
 import { useT } from "../i18n/I18nProvider";
 
 type AuthStatus = {
@@ -34,7 +35,12 @@ async function responseError(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-export function CodexAuthField(props: { providerName: string; proxy?: string }) {
+export function CodexAuthField(props: {
+  providerName: string;
+  proxy?: string;
+  /** The account's name and description (primary). */
+  texts?: OverrideTexts;
+}) {
   const { t } = useT();
   const providerName = props.providerName.trim();
   const endpoint = `/foxxycode/providers/${encodeURIComponent(providerName)}/codex-auth`;
@@ -169,8 +175,10 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
   return (
     <div className="settings-row" data-testid="codex-auth-field">
       <FieldLabel
-        label={t("settings.codexAuth.accountLabel")}
-        description={t("settings.codexAuth.description")}
+        label={props.texts?.primary ?? t("settings.codexAuth.accountLabel")}
+        description={
+          props.texts?.primaryDesc ?? t("settings.codexAuth.description")
+        }
       />
       {status.connected ? (
         <p className="settings-muted codex-auth-status">{connectedLabel}</p>

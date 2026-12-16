@@ -1,6 +1,9 @@
 /** Russian UI strings for the FoxxyCode SPA. */
 export const messagesRu: Record<string, string> = {
   "common.cancel": "Отмена",
+  "common.confirm": "Подтвердить",
+  "common.confirmAction": "Подтвердить",
+  "common.delete": "Удалить",
   "settings.userAgent.anthropic": "Anthropic/Go (по умолчанию)",
   "settings.userAgent.openai": "OpenAI/Go (по умолчанию)",
   "settings.userAgent.foxxycode": "Foxxycode/версия",
@@ -56,7 +59,6 @@ export const messagesRu: Record<string, string> = {
   "messages.svn.operation.switch": "SVN · Переключение ветки",
   "messages.svn.operation.merge": "SVN · Слияние ветки",
   "messages.svn.operation.checkout": "SVN · Получение ветки",
-
   "auth.signIn.logoAlt": "FoxxyCode agent",
   "auth.signIn.title": "Вход",
   "auth.signIn.user": "Пользователь",
@@ -80,11 +82,47 @@ export const messagesRu: Record<string, string> = {
     "На этом сервере нет бота Telegram, поэтому Mini App не может открыть FoxxyCode.",
   "auth.signOut.action": "Выйти",
   "auth.signOut.tooltipUser": "Выйти ({user})",
-
   "settings.save.saved": "Сохранено",
   "settings.schema.agent.queue_mode.label": "Режим очереди",
   "settings.schema.agent.queue_mode.desc":
     "Определяет, что делает Enter с сообщением, написанным во время хода. В режиме steer сообщение встраивается в текущий ход на ближайшем шаге, в режиме after_turn запускает отдельный промпт после ответа. Tab отправляет в другом режиме. Если режим не задан, браузер и консоль спросят при первом таком сообщении.",
+  "settings.schema.agent.max_turns.label": "Лимит шагов",
+  "settings.schema.agent.model.label": "Модель по умолчанию",
+  "settings.schema.agent.model.desc":
+    "Логический идентификатор модели из списка моделей, используемый, когда клиент не указал модель.",
+  "settings.schema.agent.max_turns.desc":
+    "Предел итераций ReAct, включая вызовы LLM и раунды инструментов, на один запрос пользователя. По умолчанию 165, а 0 явно снимает предел.",
+  "settings.schema.agent.llm_retry_max.label": "Максимум повторов LLM",
+  "settings.schema.agent.llm_retry_max.desc":
+    "Общий лимит повторов после ошибок соединения, пустых ответов, тайм-аута первого токена и упора в предел вывода (шаг оборвался по max_tokens). Сбрасывается после вызова инструмента или нового сообщения. 0 отключает эти повторы. Защита от циклов, Stop-хуки, резервные модели и ожидание квоты имеют отдельные лимиты.",
+  "settings.schema.agent.llm_retry_base_ms.label": "База повтора LLM, мс",
+  "settings.schema.agent.llm_retry_base_ms.desc":
+    "Начальная пауза между повторами LLM в миллисекундах; серверная пауза (Retry-After) имеет приоритет.",
+  "settings.schema.agent.llm_min_interval_ms.label": "Мин. интервал LLM, мс",
+  "settings.schema.agent.llm_min_interval_ms.desc":
+    "Минимальный интервал между последовательными вызовами LLM в миллисекундах, повторы включены (0 отключает троттлинг).",
+  "settings.schema.agent.llm_first_token_timeout_ms.label":
+    "Таймаут первого токена LLM, мс",
+  "settings.schema.agent.llm_first_token_timeout_ms.desc":
+    "Как долго потоковый вызов LLM может оставаться без ответа, прежде чем шаг будет отменён (явный 0 отключает защиту).",
+  "settings.schema.agent.llm_stream_idle_timeout_ms.label":
+    "Таймаут простоя потока LLM, мс",
+  "settings.schema.agent.llm_stream_idle_timeout_ms.desc":
+    "Как долго потоковый ответ LLM может ничего не присылать после первых байтов, прежде чем поток будет обрезан как зависший с сохранением уже полученного текста (явный 0 отключает защиту).",
+  "settings.schema.agent.loop_guard.label": "Защита от зацикливания",
+  "settings.schema.agent.loop_guard.desc":
+    "Останавливает ответ, вырождающийся в повторение самого себя, и блокирует инструмент, вызываемый раз за разом с одинаковыми аргументами.",
+  "settings.schema.agent.loop_tool_repeat_limit.label":
+    "Предел повторов инструмента",
+  "settings.schema.agent.loop_tool_repeat_limit.desc":
+    "Сколько одинаковых вызовов инструмента в последовательных ответах ReAct допустимо, прежде чем защита от зацикливания вмешается (0 отключает проверку).",
+  "settings.schema.agent.loop_stream_repeat_cycles.label":
+    "Циклы повтора в потоке",
+  "settings.schema.agent.loop_stream_repeat_cycles.desc":
+    "Сколько одинаковых подряд идущих циклов вывода внутри одного потокового ответа допустимо, прежде чем он будет обрезан (0 отключает проверку).",
+  "settings.schema.agent.loop_nudge_max.label": "Максимум поправок",
+  "settings.schema.agent.loop_nudge_max.desc":
+    "Сколько раз за один шаг модель можно вернуть на путь, прежде чем защита от зацикливания остановит его.",
   "mcp.error.load": "Не удалось загрузить серверы MCP: {message}",
   "nav.ariaLabel": "Навигация",
   "nav.useNarrowSidebar": "Узкая боковая панель",
@@ -103,7 +141,6 @@ export const messagesRu: Record<string, string> = {
   "nav.schedulerAriaLabel": "Задачи планировщика",
   "nav.settings": "Настройки",
   "nav.more": "Ещё",
-
   "composer.messageLabel": "Сообщение",
   "composer.placeholderEmpty": "План, сборка, / для скилов, @ для файлов",
   "composer.placeholderFollowUp": "Добавить уточнение",
@@ -214,7 +251,6 @@ export const messagesRu: Record<string, string> = {
   "composer.bytesKB": "{n} КБ",
   "composer.bytesMB": "{n} МБ",
   "composer.attachmentTooltip": "{fileName}\n{label} · {size}",
-
   "composer.env.ariaLabel": "Окружение",
   "composer.env.title": "Окружение (локальный или удалённый foxxycode serve)",
   "composer.env.local": "Локальное",
@@ -227,7 +263,6 @@ export const messagesRu: Record<string, string> = {
   "composer.env.connect": "Подключиться",
   "composer.env.cancel": "Отмена",
   "composer.env.addRemote": "Подключиться к…",
-
   "composer.workspace.recent": "Недавние",
   "composer.workspace.openFolder": "Открыть папку…",
   "composer.workspace.noBranches": "Веток нет",
@@ -242,7 +277,6 @@ export const messagesRu: Record<string, string> = {
   "composer.workspace.svnFolder": "папка-ветка",
   "composer.workspace.svnFolderToggleTitle":
     "Выгружать ветку в отдельную папку вместо переключения на месте",
-
   "composer.folderModal.title": "Открыть папку",
   "composer.folderModal.close": "Закрыть обзор папок",
   "composer.folderModal.pathLabel": "Путь к папке",
@@ -260,7 +294,6 @@ export const messagesRu: Record<string, string> = {
   "composer.folderModal.open": "Открыть",
   "composer.folderModal.go": "Перейти",
   "composer.folderModal.cannotList": "Не удалось прочитать {path}",
-
   "env.banner.down":
     "{name} не отвечает. Проверьте, что сервер запущен и адрес указан верно.",
   "env.banner.unauthorizedAgent":
@@ -286,7 +319,6 @@ export const messagesRu: Record<string, string> = {
   "env.error.requestFailedRemote":
     "Запрос к удалённому {host} завершился ошибкой ({status}).",
   "env.error.requestFailedLocal": "Запрос завершился ошибкой ({status}).",
-
   "files.type.image": "Изображение",
   "files.type.video": "Видео",
   "files.type.audio": "Аудио",
@@ -294,7 +326,6 @@ export const messagesRu: Record<string, string> = {
   "files.type.text": "Текст",
   "files.type.archive": "Архив",
   "files.type.file": "Файл",
-
   "chat.heroTitle": "Что вы хотите {verb}?",
   "chat.heroVerb.know": "узнать",
   "chat.heroVerb.build": "создать",
@@ -345,7 +376,6 @@ export const messagesRu: Record<string, string> = {
   "chat.contextSegment.summary": "Сводка",
   "chat.contextSegmentTooltip": "{label}: {count}",
   "chat.runPlanMessage": "Реализуй план.",
-
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
   "sessions.searchPlaceholder": "Поиск по заголовку или первому сообщению",
@@ -370,7 +400,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.projectOnly": "Только этот проект",
   "sessions.projectOnlyHint":
     "Показывать только диалоги из {project}. Выключите, чтобы видеть все проекты.",
-
   "sessions.manage.lead":
     "Все сохранённые диалоги и во что они обошлись. Отметьте ненужные строки или галочку в шапке, чтобы взять всю страницу; открытый диалог защищён.",
   "sessions.manage.loadFailed": "Не удалось загрузить сессии, {error}",
@@ -406,7 +435,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.manage.shown.other": "{count} диалога",
   "sessions.manage.selectedSuffix": "· выбрано {count}",
   "sessions.manage.loadMore": "Показать ещё",
-
   "settings.title": "Настройки",
   "settings.close": "Закрыть настройки",
   "settings.lead":
@@ -654,11 +682,9 @@ export const messagesRu: Record<string, string> = {
     "DeepSeek, Groq, Together, свой api_base",
   "onboarding.provider.codex.description":
     "Используйте подписку ChatGPT через OAuth",
-
   "settings.restartOnboarding": "Перезапустить онбординг",
   "settings.restartOnboardingDesc":
     "Снова открыть форму настройки провайдера и проиграть пошаговый гид.",
-
   "tour.next": "Далее",
   "tour.back": "Назад",
   "tour.skip": "Пропустить",
@@ -685,12 +711,14 @@ export const messagesRu: Record<string, string> = {
   "tour.step.send.title": "Начните кодить",
   "tour.step.send.body":
     "Отправьте сообщение, чтобы запустить агента. Пока идёт ход, эта же кнопка останавливает его, а если в поле есть текст, ставит сообщение в очередь: агент прочитает его на следующем шаге.",
-
   "settings.themeDark": "Dark",
   "settings.themeLight": "Light",
   "settings.nav.scrollLeft": "Прокрутить разделы влево",
   "settings.nav.scrollRight": "Прокрутить разделы вправо",
   "settings.nav.sectionsAriaLabel": "Разделы настроек",
+  "settings.nav.aria.scrollLeft": "Прокрутить разделы влево",
+  "settings.nav.aria.scrollRight": "Прокрутить разделы вправо",
+  "settings.nav.aria.sections": "Разделы настроек",
   "settings.unsupportedSchema":
     "Неподдерживаемая корневая схема (ожидается object).",
   "settings.noItemSchema": "У этого раздела нет схемы элементов.",
@@ -715,7 +743,6 @@ export const messagesRu: Record<string, string> = {
   "settings.section.vcs.label": "Git и SVN",
   "settings.section.debug.label": "Диагностика",
   "settings.section.system.label": "Промпты",
-
   "settings.section.general.desc": "Язык и основное",
   "settings.section.appearance.desc": "Тема и цветовой режим",
   "settings.section.sessions_manager.desc": "Сохранённые чаты и очистка",
@@ -735,7 +762,6 @@ export const messagesRu: Record<string, string> = {
   "settings.section.vcs.desc": "Git сразу, SVN по рабочей копии",
   "settings.section.debug.desc": "Логи, дамп LLM, трассировка",
   "settings.section.system.desc": "Шаблоны и файлы инструкций",
-
   "settings.sectionSchemaUnavailable": "Схема раздела недоступна.",
   "settings.toggleOptions": "Показать варианты",
   "settings.backToList": "К списку",
@@ -788,7 +814,7 @@ export const messagesRu: Record<string, string> = {
   "settings.providerProxy.placeholderSystem": "Через системный прокси",
   "settings.providerProxy.placeholderDirect": "Прямое подключение",
   "settings.gatewayProxy.ignoreSystemDesc":
-    "Подключаться напрямую: бот Telegram игнорирует прокси из окружения и системы. Сохраняется proxy: none.",
+    "Подключаться напрямую: запросы бота игнорируют прокси из окружения и системы. Сохраняется proxy: none.",
   "settings.removeItem": "Удалить {name}",
   "settings.unnamedItem": "(без имени #{index})",
   "settings.modelIdLabel": "Идентификатор модели",
@@ -854,7 +880,6 @@ export const messagesRu: Record<string, string> = {
   "settings.neuralDeepAuth.signIn": "Войти через NeuralDeep",
   "settings.neuralDeepAuth.enterProviderName":
     "Введите имя провайдера перед входом.",
-
   "settings.mcp.description.start":
     "Серверы Model Context Protocol из трёх уровней:",
   "settings.mcp.description.global": "глобальный файл",
@@ -1123,7 +1148,6 @@ export const messagesRu: Record<string, string> = {
   "settings.providers.exportedFile": "Экспортировано в файл",
   "settings.providers.importFailed": "Не удалось прочитать провайдеров",
   "settings.providers.secretsExcludedHint": "API-ключи и прокси не передаются",
-
   "scheduler.title": "Планировщик",
   "scheduler.close": "Закрыть планировщик",
   "scheduler.searchPlaceholder": "Поиск по описанию или id задачи",
@@ -1194,6 +1218,7 @@ export const messagesRu: Record<string, string> = {
     "Только буквы, цифры и дефисы (пример: daily-report)",
   "scheduler.cron.empty": "Введите cron-выражение (5 полей, UTC).",
   "scheduler.cron.invalid": "Некорректное cron-выражение",
+  "scheduler.cron.required": "Введите cron-выражение (5 полей, UTC).",
   "scheduler.confirmDelete": "Удалить задачу планировщика «{jobId}»?",
   "scheduler.confirmDeleteBody":
     "Задача и её расписание будут удалены навсегда.",
@@ -1204,7 +1229,6 @@ export const messagesRu: Record<string, string> = {
     "API планировщика недоступен в этой сборке (пересоберите с http,scheduler).",
   "scheduler.disabled":
     "Планировщик отключён (включите scheduler.enable или запустите foxxycode serve --scheduler).",
-
   "messages.copyMessage": "Копировать сообщение",
   "messages.copyErrorMessage": "Копировать сообщение об ошибке",
   "messages.systemLabel": "Система",
@@ -1226,7 +1250,6 @@ export const messagesRu: Record<string, string> = {
   "messages.toolArgumentsAriaLabel": "Аргументы инструмента",
   "messages.toolResultAriaLabel": "Результат инструмента",
   "messages.toolDefaultName": "инструмент",
-
   // Человеческие названия инструментов: строка читается как действие агента, а не как
   // имя функции. Инструмент без записи (свои инструменты MCP-серверов, браузер и SVN со
   // своими подписями) остаётся с исходным идентификатором.
@@ -1298,13 +1321,11 @@ export const messagesRu: Record<string, string> = {
   "tool.name.foxxycode_scheduler_job_run": "запускаю задачу планировщика",
   "tool.name.foxxycode_scheduler_job_runs":
     "смотрю запуски задачи планировщика",
-
   "toolAction.running": "Выполняется\u2026",
   "toolAction.done": "Готово",
   "toolAction.failed": "Ошибка",
   "toolAction.cancelled": "Отменено",
   "toolAction.ariaLabel": "Действие инструмента",
-
   "messages.browserActionAriaLabel": "Действие браузера",
   "messages.browserShotAlt": "Скриншот браузера",
   "messages.browserShotExpand": "Увеличить скриншот",
@@ -1390,7 +1411,6 @@ export const messagesRu: Record<string, string> = {
   "messages.compactionLabel": "контекст сжат",
   "messages.compactionSummaryAriaLabel": "Сводка сжатого контекста",
   "messages.compactionBodyAriaLabel": "Содержимое сжатого контекста",
-
   // Строка живого статуса рядом с точками: «<глагол> <цель> · <время>».
   "status.spawnAgent": "Запускаю субагента",
   "status.read": "Читаю файл",
@@ -1429,11 +1449,9 @@ export const messagesRu: Record<string, string> = {
   "status.waitingStuck": "Ответа от сервера всё ещё нет",
   "status.reconnecting": "Переподключаюсь к серверу",
   "status.connectingMcp": "Подключаю MCP-серверы",
-
   "chat.branchPrev": "Предыдущая ветка",
   "chat.branchNext": "Следующая ветка",
   "chat.branchLabel": "Ветка {current} из {total}",
-
   "prompts.questions": "Вопросы",
   "prompts.skipped": "Пропущено",
   "prompts.answered": "Отвечено",
@@ -1521,7 +1539,6 @@ export const messagesRu: Record<string, string> = {
   "prompts.planPreviewEmpty": "Пока нечего показывать.",
   "prompts.planBodyAriaLabel": "Тело плана (markdown)",
   "prompts.planBodyPlaceholder": "Шаги и заметки плана…",
-
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.midnight": "Midnight",
@@ -1529,12 +1546,18 @@ export const messagesRu: Record<string, string> = {
   "theme.monokai": "Monokai",
   "theme.nord": "Nord",
   "theme.rosePine": "Rosé Pine",
-
   // Общий диалог подтверждения (ui/components/ConfirmDialog.tsx)
   "confirm.cancel": "Отмена",
   "confirm.confirm": "Подтвердить",
   "confirm.ariaLabel": "Подтверждение действия",
-
+  "confirm.session.deleteDraft.title": "Удалить черновик?",
+  "confirm.session.deleteDraft.message": "Этот черновик будет удалён.",
+  "confirm.session.deleteChat.title": "Удалить чат?",
+  "confirm.session.deleteChat.message":
+    "Этот чат будет удален без возможности восстановления.",
+  "confirm.scheduler.deleteJob.title": "Удалить задачу планировщика «{id}»?",
+  "confirm.scheduler.deleteJob.message":
+    "Эта запланированная задача будет удалена без возможности восстановления.",
   "app.confirmDeleteDraft": "Удалить черновик?",
   "app.confirmDeleteDraftBody":
     "Этот чат ни разу не отправлялся, на сервере ничего не сохранено.",
@@ -1790,7 +1813,6 @@ export const messagesRu: Record<string, string> = {
   "scheduler.permission.acceptEdits": "accept_edits",
   "scheduler.permission.ask": "ask",
   "scheduler.permission.bypass": "bypass",
-
   "changes.offline": "FoxxyCode недоступен",
   "changes.invalidResponse": "Не удалось прочитать ответ сервера.",
   "changes.skipped.one": "{count} новый файл не показан.",
@@ -1885,7 +1907,6 @@ export const messagesRu: Record<string, string> = {
   "changes.viewer.noMatches": "Нет подходящих файлов",
   "changes.viewer.noVcs":
     "Для просмотра правок нужна рабочая копия Git или Subversion.",
-
   "tasks.tag.shell": "shell",
   "tasks.tag.agent": "агент",
   "tasks.tag.memory": "память",
@@ -1937,6 +1958,7 @@ export const messagesRu: Record<string, string> = {
   "docs.lightbox.zoomOut": "Уменьшить (-)",
   "docs.lightbox.fit": "Вписать в окно (0)",
   "docs.lightbox.close": "Закрыть изображение (Esc)",
+  "docs.lightbox.zoom": "Масштаб",
   "docs.title": "Документация",
   "docs.subtitle": "FoxxyCode {version}",
   "docs.loading": "Загрузка…",
@@ -1978,6 +2000,7 @@ export const messagesRu: Record<string, string> = {
   "composer.overrideNextTurns.other": "{value}, осталось {count} хода",
   "prompts.allowSessionBypass": "Без вопросов до конца сессии",
   "prompts.allowSessionAcceptEdits": "Правки без вопросов до конца сессии",
+  "prompts.questionsCount": "Вопросов: {count}",
   "settings.schema.tools.preview_server.label": "Сервер предпросмотра",
   "settings.schema.tools.preview_server.desc":
     "Инструмент preview_server: статический файловый сервер, который агент поднимает над каталогом проекта на свободном порту, чтобы работу можно было открыть в браузере.",
@@ -1987,10 +2010,11 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.tools.preview_server.host.label": "Адрес привязки",
   "settings.schema.tools.preview_server.host.desc":
     "Адрес, на котором слушает сервер, без порта (по умолчанию 127.0.0.1). Любой адрес, кроме loopback, открывает отдаваемый каталог наружу.",
+  "settings.schema.tools.preview_server.host.ph": "127.0.0.1",
   "settings.schema.tools.preview_server.public_host.label": "Публичный хост",
   "settings.schema.tools.preview_server.public_host.desc":
     "Хост, который подставляется в выдаваемую агентом ссылку, когда браузер находится на другой машине. Пусто - используется адрес привязки.",
-
+  "settings.schema.tools.preview_server.public_host.ph": "Адрес привязки",
   "tasks.tag.server": "сервер",
   "tasks.openServer": "Открыть в новой вкладке",
   "tool.name.preview_server": "запускаю сервер предпросмотра",
@@ -2026,6 +2050,7 @@ export const messagesRu: Record<string, string> = {
   "settings.group.hooks.mainDesc":
     "Как выполняются хуки, то есть можно ли запускать файлы, пришедшие с чекаутом, сколько может длиться один процесс хука без своего таймаута, сколько раз хук Stop может вернуть агента к работе и сколько текста может передать один хук.",
   "settings.group.compaction.summary": "Суммаризация",
+  "settings.group.compaction.auto": "Автоматическое сжатие",
   "settings.group.memory.model": "Модель и хранилище",
   "settings.group.memory.runs": "Запуски",
   "settings.group.memory.limits": "Ограничения",
@@ -2036,10 +2061,27 @@ export const messagesRu: Record<string, string> = {
   "settings.group.sessions.storageDesc":
     "Где на машине с foxxycode хранятся бандлы сессий.",
   "settings.array.backTo": "Назад: {list}",
+  "settings.array.add": "Добавить",
+  "settings.array.removeTitle": "Удалить",
+  "settings.array.removeAria": "Удалить",
+  "settings.array.removeRowAria": "Удалить {name}",
+  "settings.array.unnamed": "(без имени #{n})",
+  "settings.array.back": "Назад к списку",
+  "settings.array.backTitle": "Назад к списку",
+  "settings.array.empty":
+    "Здесь пока пусто. Используйте «Добавить», чтобы создать.",
   "settings.item.providers": "Настройки провайдера",
   "settings.item.models": "Настройки модели",
   "settings.field.provider": "Провайдер",
   "settings.field.modelPlaceholder": "идентификатор-модели",
+  "settings.field.defaultModelFallback": "Модель по умолчанию",
+  "settings.field.providerPlaceholder": "провайдер",
+  "settings.field.fetching": "Получение…",
+  "settings.field.fetchModels": "Получить модели",
+  "settings.field.apiKeyPlaceholder":
+    "Если пусто, читается из {env} во время выполнения, либо укажите ключ явно (в YAML можно использовать {varToken} при загрузке)",
+  "settings.field.apiKeyPlaceholderInvalid":
+    "Идентификатор провайдера должен начинаться с буквы. Когда идентификатор корректен, оставьте пустым, чтобы читать переменную NAME_API_KEY (NAME — верхний регистр, дефисы становятся подчёркиваниями).",
   "settings.contextWindow.fetch": "Запросить окно контекста у провайдера",
   "settings.contextWindow.reported": "{tokens}, по данным {provider}",
   "settings.contextWindow.default": "{tokens}, по умолчанию",
@@ -2052,6 +2094,10 @@ export const messagesRu: Record<string, string> = {
   "settings.models.group.model": "Модель",
   "settings.models.group.generation": "Генерация",
   "settings.models.group.reasoning": "Рассуждение",
+  "settings.models.group.tools": "Инструменты",
+  "settings.models.group.toolsDesc":
+    "Набор, из которого сессия на этой модели получает инструменты: пресет с вкладки наборов инструментов. Без него модели доступны все инструменты, которые даёт режим. Сессия может выбрать другой набор в композере или командой /toolset.",
+  "settings.models.toolsetNone": "Нет: все инструменты",
   "settings.providerModels.legend": "Модели",
   "settings.providerModels.needsNameAndType":
     "Укажите ID и тип провайдера, чтобы получить список его моделей.",
@@ -2073,6 +2119,11 @@ export const messagesRu: Record<string, string> = {
     "Вход Codex CLI на этом сервере закреплён за строкой {row}. Войдите, чтобы у этой строки был свой аккаунт.",
   "neuralDeepApiBase.description":
     "NeuralDeep держит одно и то же API в двух развёртываниях: api.neuraldeep.ru обслуживает Россию, а api.neuraldeep.tech служит зеркалом для остальных стран. Выбор определяет и хаб, через который идёт вход ниже. Список моделей ниже запрашивается с настройками из этой формы, сохранять перед этим не нужно.",
+  "neuralDeepApiBase.optionRu": "api.neuraldeep.ru — Россия",
+  "neuralDeepApiBase.optionTech":
+    "api.neuraldeep.tech — зеркало для остального мира",
+  "neuralDeepApiBase.unknown":
+    "Сохранённый api_base {value} не является эндпоинтом NeuralDeep, поэтому запросы пойдут на {fallback}. Выберите эндпоинт, чтобы заменить его.",
   "settings.neuralDeepAuth.shadowedByEnv":
     "На сервере FoxxyCode задана переменная окружения {env}, поэтому запросы используют её, а не этот вход. Уберите её или дайте провайдеру имя, для которого переменная не задана.",
   "subagents.settings.legend": "Настройки субагентов",
@@ -2088,6 +2139,8 @@ export const messagesRu: Record<string, string> = {
   "chat.transcriptEarlier.failed": "Более ранние сообщения не загрузились.",
   "chat.transcriptEarlier.retry": "Повторить",
   "tool.name.switch_model": "переключаю модель",
+  "tool.name.canvas_show": "кладу страницу на холст",
+  "tool.name.canvas_inspect": "читаю отчёт холста",
   "structuredTool.modelChange": "Смена модели",
   "structuredTool.model": "Модель",
   "structuredTool.reasoning": "Уровень рассуждения",
@@ -2150,13 +2203,19 @@ export const messagesRu: Record<string, string> = {
   "structuredTool.emptyDirectory": "Пустая папка",
   "structuredTool.kindFile": "файл",
   "structuredTool.kindDir": "папка",
+  "structuredTool.size": "размер",
   "skills.install.cliHint":
     "Скилы можно также установить через npx skills или npx skillsbd — они попадают в ~/.agents/skills/ и подхватываются автоматически.",
+  "skills.install.searchPlaceholder": "Поиск скилов в маркете для установки:",
+  "skills.install.loadingMarketplaces": "Загрузка маркетов:",
+  "skills.install.noMatches": "Подходящие скилы в маркетплейсе не найдены.",
+  "skills.install.moreHint": "+{count} ещё — уточните запрос",
+  "skills.install.installTitle": "Установить {name}",
+  "skills.install.installAria": "Установить {name}",
   "skills.switch.enabledTitle": "Включён - нажмите, чтобы отключить",
   "skills.switch.disabledTitle": "Отключён - нажмите, чтобы включить",
   "skills.switch.disableAria": "Отключить {name}",
   "skills.switch.enableAria": "Включить {name}",
-
   "settings.map.namePlaceholder": "Имя",
   "settings.map.valuePlaceholder": "Значение",
   "settings.map.nameAria": "{label} {n}, имя",
@@ -2171,10 +2230,104 @@ export const messagesRu: Record<string, string> = {
     "Заголовки по умолчанию",
   "settings.schema.tools.http_request.default_headers.desc":
     "Заголовки, которые уходят с каждым запросом, если вызов не задал их сам. Например, браузерный User-Agent для сайта, который не отдаёт файлы инструментам. Заголовки вызова важнее, пустое значение убирает заголовок. Они уходят на любой адрес, поэтому учётные данные здесь уместны только намеренно. Host, Content-Type, Content-Length, Transfer-Encoding, hop-by-hop заголовки и Proxy-Authorization не принимаются, а webfetch и провайдеры моделей эти заголовки не отправляют.",
+  "settings.schema.tools.command_allowlist.label": "Белый список команд",
+  "settings.schema.tools.command_allowlist.desc":
+    "Если не пуст, без дополнительной политики могут запускаться только команды с этими префиксами.",
+  "settings.schema.tools.output_limits.label": "Лимиты вывода инструментов",
+  "settings.schema.tools.output_limits.desc":
+    "Максимум строк, которые результат или ошибка инструмента может вернуть в контекст LLM. Включённые лимиты также накладывают страховочный потолок 64 КиБ на вызов. 0 отключает оба лимита; не задано — встроенное значение по умолчанию.",
+  "settings.schema.tools.output_limits.read.desc":
+    "Максимум строк страницы чтения файла или листинга каталога (по умолчанию 1000).",
+  "settings.schema.tools.output_limits.grep.desc":
+    "Максимум записей path:line:content от grep (по умолчанию 200).",
+  "settings.schema.tools.output_limits.glob.desc":
+    "Максимум путей от glob (по умолчанию 300).",
+  "settings.schema.tools.output_limits.print_tree.desc":
+    "Максимум строк дерева каталогов (по умолчанию 400).",
+  "settings.schema.tools.output_limits.run_command.desc":
+    "Максимум строк stdout+stderr команды шелла (по умолчанию 500).",
+  "settings.schema.tools.output_limits.ssh_run_command.desc":
+    "Максимум строк stdout+stderr удалённой SSH-команды (по умолчанию 500).",
+  "settings.schema.tools.output_limits.webfetch.desc":
+    "Максимум строк markdown загруженной страницы (по умолчанию 800).",
+  "settings.schema.tools.output_limits.websearch.desc":
+    "Максимум строк результатов поиска (по умолчанию 200).",
+  "settings.schema.tools.output_limits.default.desc":
+    "Применяется к любому не перечисленному инструменту, включая MCP (по умолчанию 1000; 0 = без лимита).",
+  "settings.schema.tools.background.label": "Фоновые задачи",
+  "settings.schema.tools.background.desc":
+    "Команды, которые агент запускает отсоединённо в пуле задач сессии, не блокируя шаг.",
+  "settings.schema.tools.background.enable.label": "Включено",
+  "settings.schema.tools.background.enable.desc":
+    "Показывать фоновую опцию у run_command и инструменты фоновых задач (по умолчанию включено).",
+  "settings.schema.tools.background.max_concurrent.label":
+    "Максимум одновременно",
+  "settings.schema.tools.background.max_concurrent.desc":
+    "Сколько фоновых задач одна сессия может запускать одновременно (по умолчанию 5).",
+  "settings.schema.tools.background.default_timeout_seconds.label":
+    "Таймаут по умолчанию (с)",
+  "settings.schema.tools.background.default_timeout_seconds.desc":
+    "Жёсткий предел для задачи, запущенной без таймаута и оценки длительности (по умолчанию 900).",
+  "settings.schema.tools.background.max_timeout_seconds.label":
+    "Максимум таймаут (с)",
+  "settings.schema.tools.background.max_timeout_seconds.desc":
+    "Потолок для любого запрошенного или оценённого таймаута (по умолчанию 3600).",
+  "settings.schema.tools.background.output_buffer_bytes.label":
+    "Буфер вывода (байт)",
+  "settings.schema.tools.background.output_buffer_bytes.desc":
+    "Какая часть вывода каждой задачи хранится в памяти для тикера; полный лог всё равно попадает в бандл сессии (по умолчанию 262144).",
+  "settings.schema.tools.websearch.brave_api_key.ph":
+    "Берётся из BRAVE_API_KEY",
+  "settings.schema.tools.websearch.searxng_url.ph": "http://localhost:8888",
   "settings.schema.memory.max_note_chars.label":
     "Предел размера заметки (символы)",
   "settings.schema.memory.max_note_chars.desc":
     "Наибольшая длина тела одной сохраняемой заметки в символах; 0 без предела (по умолчанию 900).",
+  "settings.schema.memory.dir.label": "Каталог памяти",
+  "settings.schema.memory.enable.label": "Включено",
+  "settings.schema.memory.enable.desc":
+    "Запускает субагента памяти на каждом ходе пользователя (сборки с тегом memory).",
+  "settings.schema.memory.model.label": "Модель памяти",
+  "settings.schema.memory.model.desc":
+    "Модель, на которой работает субагент памяти; пусто - модель сессии.",
+  "settings.schema.memory.fallback_models.label": "Резервные модели памяти",
+  "settings.schema.memory.fallback_models.desc":
+    "Пробуются по порядку, когда предыдущая модель отказала до ответа; модель сессии остаётся последним вариантом.",
+  "settings.schema.memory.dir.desc":
+    "Файловый корень markdown-файлов памяти; пусто - ${FOXXYCODE_HOME}/memory.",
+  "settings.schema.memory.dir.ph": "${FOXXYCODE_HOME}/memory",
+  "settings.schema.memory.wait_seconds.label": "Ожидание отчёта (секунды)",
+  "settings.schema.memory.wait_seconds.desc":
+    "Сколько ход ждёт отчёт субагента памяти перед первым вызовом модели; 0 не ждёт (по умолчанию 20).",
+  "settings.schema.memory.timeout_seconds.label": "Таймаут прогона (секунды)",
+  "settings.schema.memory.timeout_seconds.desc":
+    "Жёсткий предел одного прогона памяти, не больше максимума пула фоновых задач (по умолчанию 300).",
+  "settings.schema.memory.keep_runs.label": "Прогонов на сессию",
+  "settings.schema.memory.keep_runs.desc":
+    "Сколько завершённых прогонов памяти сессия хранит в панели задач, запись задачи и транскрипт ребёнка вместе; 0 хранит все (по умолчанию 20).",
+  "settings.schema.memory.recall_max_turns.label": "Максимум раундов выборки",
+  "settings.schema.memory.recall_max_turns.desc":
+    "Ограничивает раунды субагента памяти вместе с максимумом раундов сохранения; действует большее из двух.",
+  "settings.schema.memory.persist_max_turns.label":
+    "Максимум раундов сохранения",
+  "settings.schema.memory.persist_max_turns.desc":
+    "Ограничивает раунды субагента памяти вместе с максимумом раундов выборки; действует большее из двух.",
+  "settings.schema.memory.copilot_max_tokens.label":
+    "Максимум токенов на вызов",
+  "settings.schema.memory.copilot_max_tokens.desc":
+    "Предел токенов завершения для вызовов модели памяти.",
+  "settings.schema.memory.max_search_hits.label": "Максимум результатов поиска",
+  "settings.schema.memory.max_search_hits.desc":
+    "Максимум фрагментов, возвращаемых инструментами поиска по памяти.",
+  "settings.schema.memory.additional_prompt.label": "Дополнительные инструкции",
+  "settings.schema.memory.additional_prompt.desc":
+    "Ваши собственные инструкции для субагента памяти, раздел его системного промпта; основной агент их не видит.",
+  "settings.schema.memory.additional_prompt.ph":
+    "Сохраняй решения по архитектуре этого проекта",
+  "settings.schema.memory.additional_prompt_max_chars.label":
+    "Предел дополнительных инструкций (символы)",
+  "settings.schema.memory.additional_prompt_max_chars.desc":
+    "Более длинные инструкции обрезаются до этого числа символов с предупреждением в логе; 0 без предела.",
   "settings.section.swarm.label": "Релей роя",
   "settings.section.swarm.desc": "Адрес, токены, CORS, узлы",
   "settings.secret.keep": "Задан. Оставьте пустым, чтобы не менять",
@@ -2301,12 +2454,61 @@ export const messagesRu: Record<string, string> = {
     "Открытая регистрация",
   "settings.schema.swarm.insecure_open_registration.desc":
     "Разрешить любому узлу присоединяться без токена присоединения. Только для стенда.",
-  "settings.schema.compaction.auto_enable.label": "Автоматическое сжатие",
+  "settings.schema.compaction.auto_enable.label": "Включено",
   "settings.schema.compaction.auto_enable.desc":
-    "Включает сжатие по порогу. При выключении ручное сжатие остаётся доступным. По умолчанию включено.",
+    "Сжимать самостоятельно: сворачивать старые ходы на пороге, а если их нет, более ранние шаги длинного хода, и один раз сжать и повторить запрос, который провайдер отклонил как слишком большой для окна контекста. При выключении ручное сжатие остаётся доступным. По умолчанию включено.",
+  "settings.schema.compaction.fallback_models.label":
+    "Резервные модели суммаризации",
+  "settings.schema.compaction.fallback_models.desc":
+    "Модели суммаризации, которые пробуются по порядку, если предыдущая не сработала. Собственная модель сессии - последний вариант, указана она здесь или нет.",
+  "settings.schema.compaction.result_eviction.start_percent.label":
+    "Начинать с (%)",
+  "settings.schema.compaction.result_eviction.start_percent.desc":
+    "Вытеснять, только когда оценка контекста достигла этого процента окна контекста модели (по умолчанию 50; 0 - с первого результата). Ниже порога история отправляется без изменений, и кэш промптов провайдера сохраняется. Результаты read и grep модели без max_context_tokens вытесняются с первого результата.",
+  "settings.schema.compaction.enable.label": "Включено",
+  "settings.schema.compaction.threshold_percent.label": "Порог (%)",
+  "settings.schema.compaction.keep_recent_turns.label":
+    "Сохранять последние ходы",
+  "settings.schema.compaction.model.label": "Модель суммаризации",
+  "settings.schema.compaction.enable.desc":
+    "Главный выключатель сжатия (ручная команда и автоматический триггер). По умолчанию включено.",
+  "settings.schema.compaction.threshold_percent.desc":
+    "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 80): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
+  "settings.schema.compaction.keep_recent_turns.desc":
+    "Сколько последних ходов пользователя остаются дословными после сжатия (по умолчанию 2; 0 — суммируется всё). Если ходов не больше, автоматическое сжатие всё равно сворачивает более ранние, а запрос, на который идёт ответ, оставляет дословным.",
+  "settings.schema.compaction.model.desc":
+    "Необязательный models[].model для вызова суммаризации; пусто — модель сессии.",
+  "settings.schema.compaction.result_eviction.label":
+    "Вытеснение результатов инструментов",
+  "settings.schema.compaction.result_eviction.desc":
+    "Свёртывает устаревшие результаты инструментов (страницы read, выдачи grep и просмотры glob, print_tree, websearch и webfetch) в плейсхолдеры при сборке запроса LLM; сохранённый транскрипт не меняется. Результаты read и grep выживают, если помечены (keep_result / keep:true) или входят в число самых свежих; просмотры выживают в трёх последних шагах.",
+  "settings.schema.compaction.result_eviction.enable.label": "Включено",
+  "settings.schema.compaction.result_eviction.enable.desc":
+    "Главный выключатель вытеснения результатов инструментов. По умолчанию включено.",
+  "settings.schema.compaction.result_eviction.keep_recent.label":
+    "Сохранять последние результаты",
+  "settings.schema.compaction.result_eviction.keep_recent.desc":
+    "Сколько самых свежих результатов read и grep остаются целыми как рабочее окно (по умолчанию 2 - достаточно для одновременных read и grep; 0 - не сохранять ничего).",
+  "settings.schema.compaction.result_eviction.min_result_bytes.label":
+    "Мин. размер результата, байт",
+  "settings.schema.compaction.result_eviction.min_result_bytes.desc":
+    "Результаты этого размера и меньше никогда не вытесняются (по умолчанию 2000; 0 — кандидат любой результат).",
   "settings.schema.scheduler.project_trust.label": "Проектные задания",
   "settings.schema.scheduler.project_trust.desc":
     'Задания в .foxxycode/scheduler рабочей папки приходят вместе с checkout. "ask": показывать их, но не запускать, пока задание не одобрено для этой папки (щит в панели планировщика). "allow": запускать как свои. "deny": никогда не запускать.',
+  "settings.schema.scheduler.label": "Планировщик",
+  "settings.schema.scheduler.enable.label": "Включено",
+  "settings.schema.scheduler.enable.desc":
+    "Когда включено, этот процесс может запускать демон планировщика и REST API.",
+  "settings.schema.scheduler.max_queue.label": "Максимум очереди",
+  "settings.schema.scheduler.max_queue.desc":
+    "Максимум одновременных запусков агента по расписанию.",
+  "settings.schema.scheduler.timeout.label": "Таймаут задания",
+  "settings.schema.scheduler.timeout.desc":
+    "Предельное время выполнения задания, например 30m или 1h30m.",
+  "settings.schema.scheduler.retain_sessions.label": "Хранить сессий",
+  "settings.schema.scheduler.retain_sessions.desc":
+    "Сколько папок завершённых сессий планировщика хранить на каждый идентификатор задания.",
   "mcp.error.request": "Ошибка запроса MCP: {message}",
   "subagents.fact.spawns": "порождает",
   "chat.contextCompactAt": "Сжимать при {percent}%",
@@ -2335,6 +2537,7 @@ export const messagesRu: Record<string, string> = {
   "swarm.viewport.zoomIn": "Увеличить",
   "swarm.viewport.zoomOut": "Уменьшить",
   "swarm.viewport.fit": "Показать граф целиком",
+  "swarm.viewport.zoom": "Масштаб",
   "swarm.tier.client": "эта машина",
   "swarm.results.nodes": "Узлы",
   "swarm.results.sessions": "Сессии",
@@ -2390,8 +2593,31 @@ export const messagesRu: Record<string, string> = {
   "markdown.math.copySource": "Скопировать исходник формулы",
   "markdown.math.inlineTitle": "{source} (нажмите, чтобы скопировать)",
   "settings.error.failedToLoad": "Не удалось загрузить: {error}",
+  "settings.error.schemaLoadFailed": "схема",
+  "settings.error.configLoadFailed": "конфиг",
+  "settings.error.unsupportedSchemaRoot":
+    "Неподдерживаемый корень схемы (ожидается объект).",
+  "settings.error.skillsSchemaUnavailable": "Схема навыков недоступна.",
+  "settings.error.sectionSchemaUnavailable": "Схема раздела недоступна.",
+  "settings.error.noItemSchema": "У этого раздела нет схемы элементов.",
   "codexAuth.cliLoginOtherRow":
     "Вход Codex CLI на этом сервере закреплён за строкой {row}. Войдите, чтобы у этой строки был свой аккаунт.",
+  "codexAuth.fieldLabel": "Аккаунт ChatGPT",
+  "codexAuth.description": "Войдите через ChatGPT для этой строки провайдера.",
+  "codexAuth.error.signInFailed": "Не удалось войти через ChatGPT.",
+  "codexAuth.error.incompleteResponse":
+    "Сервер OAuth вернул неполный ответ входа.",
+  "codexAuth.connected.viaCli":
+    "Подключено через вход Codex CLI на этом сервере.",
+  "codexAuth.connected.withChatGpt": "Подключено через ChatGPT.",
+  "codexAuth.enterCode": "Введите этот одноразовый код на странице ChatGPT:",
+  "codexAuth.openSignInPage": "Открыть страницу входа",
+  "codexAuth.waiting": "Ожидание подтверждения…",
+  "codexAuth.signingOut": "Выход…",
+  "codexAuth.signOut": "Выйти",
+  "codexAuth.waitingForChatGpt": "Ожидание ChatGPT…",
+  "codexAuth.signInWithChatGpt": "Войти через ChatGPT",
+  "codexAuth.enterProviderName": "Введите имя провайдера перед входом.",
   "mcp.discovery.legend": "Обнаружение MCP",
   "mcp.discovery.projectServersLabel": "Проектные серверы",
   "mcp.switch.enabledTitle": "Включён — нажмите, чтобы отключить",
@@ -2403,6 +2629,23 @@ export const messagesRu: Record<string, string> = {
   "messages.spawnAgentPrompt": "Промпт агента",
   "messages.spawnAgentTimeout": "Таймаут {seconds} с",
   "messages.spawnAgentTimeoutHint": "Максимальное время работы агента",
+  "messages.thinkingHidden": "Провайдер не вернул текст размышлений.",
+  "messages.thinkingTokensTitle.one": "{shown} токен размышлений",
+  "messages.thinkingTokensTitle.few": "{shown} токена размышлений",
+  "messages.thinkingTokensTitle.many": "{shown} токенов размышлений",
+  "messages.thinkingTokensTitle.other": "{shown} токена размышлений",
+  "messages.refresh": "Обновить",
+  "messages.retryLastMessage": "Повторить последнее сообщение",
+  "messages.spawnAgentDetails": "Сведения об агенте",
+  "messages.fileType.image": "Изображение",
+  "messages.fileType.video": "Видео",
+  "messages.fileType.audio": "Аудио",
+  "messages.fileType.pdf": "PDF",
+  "messages.fileType.text": "Текст",
+  "messages.fileType.archive": "Архив",
+  "messages.fileType.file": "Файл",
+  "messages.requestFailed": "Запрос не выполнен",
+  "messages.streamEnded": "Поток завершён",
   "workspace.noBranches": "Веток нет",
   "workspace.fetchingBranches": "Получаю ветки с удалённых репозиториев…",
   "workspace.fetchFailed":
@@ -2412,12 +2655,100 @@ export const messagesRu: Record<string, string> = {
     "Локально этой ветки ещё нет: при выборе будет создана локальная ветка, которая отслеживает удалённую",
   "mcp.error.saveChanged":
     "Запись изменилась в файле после открытия редактора. Закройте его и откройте запись снова, чтобы увидеть, что в ней сейчас.",
+  "mcp.error.toggleServer": "Не удалось {action} {name}",
+  "mcp.error.toggleTool": "Не удалось {action} {tool}",
+  "mcp.error.changeTrustPolicy": "Не удалось изменить политику доверия проекта",
+  "mcp.error.toggleTrust": "Не удалось {action} {name}",
+  "mcp.error.delete": "Не удалось удалить {name}",
+  "mcp.error.invalidEntry": "Некорректная запись.",
+  "mcp.error.saveServer": "Не удалось сохранить сервер",
   "mcp.edit.title": "Изменить запись ({origin})",
   "mcp.edit.aria": "Изменить {name}",
   "mcp.delete.title": "Удалить из {origin}",
   "mcp.delete.aria": "Удалить {name}",
   "mcp.editor.valuesHint":
     "Значения env и заголовков не показываются. {placeholder} оставляет сохранённое значение, новое значение заменяет его, а убранный ключ удаляется из записи.",
+  "mcp.servers.legend": "Серверы MCP",
+  "mcp.servers.description": "Серверы MCP, доступные агенту.",
+  "mcp.status.connectedOne": "Подключён — {count} инструмент",
+  "mcp.status.connectedMany": "Подключён — {count} инструментов",
+  "mcp.status.probeFailed": "Не удалось опросить",
+  "mcp.status.disabled": "Отключён",
+  "mcp.status.needsApproval":
+    "Ожидает вашего одобрения — не запущен, не опрашивался",
+  "mcp.status.denied":
+    "Проектные MCP-серверы выключены параметром mcp.project_trust: deny",
+  "mcp.status.unsupported": "Транспорт не поддерживается",
+  "mcp.addServer": "Добавить сервер",
+  "mcp.refresh.title": "Опросить все серверы заново",
+  "mcp.refresh.aria": "Обновить серверы MCP",
+  "mcp.loading": "Загрузка…",
+  "mcp.expand.collapse": "Свернуть инструменты",
+  "mcp.expand.expand": "Развернуть инструменты",
+  "mcp.expand.aria": "{action} инструменты {name}",
+  "mcp.badge.definedIn": "Определено в {origin}",
+  "mcp.trust.approvedTitle":
+    "Одобрено для этого рабочего пространства ({fingerprint}) — нажмите, чтобы отозвать",
+  "mcp.trust.approveTitle":
+    "Одобрить запуск «{target}» в этом рабочем пространстве",
+  "mcp.trust.withdrawAria": "Отозвать одобрение MCP-сервера {name}",
+  "mcp.trust.approveAria": "Одобрить MCP-сервер {name}",
+  "mcp.note.denied":
+    "Проектные MCP-серверы выключены параметром mcp.project_trust: deny. Эта запись никогда не запускается.",
+  "mcp.fact.in": "в",
+  "mcp.tools.emptyConnected": "Этот сервер не объявляет инструментов.",
+  "mcp.tools.notReachable": "Нет списка инструментов — сервер недоступен.",
+  "mcp.toolSwitch.serverDisabled": "Сервер отключён",
+  "mcp.toolSwitch.disableAria": "Отключить инструмент {tool} сервера {server}",
+  "mcp.toolSwitch.enableAria": "Включить инструмент {tool} сервера {server}",
+  "mcp.editor.namePlaceholder": "имя-сервера",
+  "mcp.editor.nameAria": "Имя сервера",
+  "mcp.editor.scopeAria": "Область сервера",
+  "mcp.editor.scopeLocal": "Локально — ./.foxxycode/mcp.json",
+  "mcp.editor.scopeGlobal": "Глобально — ~/.foxxycode/mcp.json",
+  "mcp.editor.jsonAria": "JSON записи сервера",
+  "mcp.editor.save": "Сохранить",
+  "mcp.editor.cancel": "Отмена",
+  "mcp.empty":
+    "Серверы MCP не настроены. Добавьте сервер здесь, он сохранится в ./.foxxycode/mcp.json проекта или в глобальный ~/.foxxycode/mcp.json.",
+  "mcp.note.declaredBy":
+    "Объявлено в {path}; этот файл передаётся вместе с чекаутом, поэтому сервер пока не запускается и не опрашивается. Одобрение распространяется ровно на это объявление:",
+  "mcp.note.namesOnly":
+    "Перечисляются только имена переменных окружения и заголовков, но не их значения. Изменение записи потребует повторного одобрения.",
+  "mcp.note.workspaceFallback": "рабочее пространство сессии",
+  "mcp.editor.formatDescription":
+    "Одна запись mcpServers в формате Cursor: command/args/env (объект), необязательные disabled и disabledTools. Сохраняется в {path}.",
+  "mcp.trustOption.ask":
+    "Спрашивать — одобрять каждый проектный сервер однократно",
+  "mcp.trustOption.allow":
+    "Разрешать — запускать проектные серверы автоматически",
+  "mcp.trustOption.deny": "Запрещать — никогда не загружать проектные серверы",
+  "mcp.fact.transport": "транспорт",
+  "mcp.fact.runs": "запускает",
+  "mcp.fact.contacts": "обращается",
+  "mcp.fact.env": "env",
+  "mcp.fact.headers": "заголовки",
+  "mcp.fact.reads": "читает",
+  "mcp.origin.home": "~/.foxxycode/mcp.json",
+  "mcp.origin.project": "./.foxxycode/mcp.json",
+  "mcp.validation.nameRequired": "Требуется имя сервера.",
+  "mcp.validation.noDoubleUnderscore": "Имя сервера не должно содержать «__».",
+  "mcp.validation.noSpacesOrSeparators":
+    "Имя сервера не должно содержать пробелов или разделителей пути.",
+  "mcp.parse.invalidJson": "Некорректный JSON.",
+  "mcp.parse.mustBeObject": "Запись должна быть JSON-объектом.",
+  "mcp.parse.typeString": "«type» должен быть строкой.",
+  "mcp.parse.commandString": "«command» должен быть строкой.",
+  "mcp.parse.urlString": "«url» должен быть строкой.",
+  "mcp.parse.commandOrUrlRequired": "Требуется либо «command», либо «url».",
+  "mcp.parse.argsStringArray": "«args» должен быть массивом строк.",
+  "mcp.parse.envStringMap":
+    "«env» должен быть объектом со строковыми значениями.",
+  "mcp.parse.headersStringMap":
+    "«headers» должен быть объектом со строковыми значениями.",
+  "mcp.parse.disabledBoolean": "«disabled» должен быть логическим значением.",
+  "mcp.parse.disabledToolsStringArray":
+    "«disabledTools» должен быть массивом строк.",
   "subagents.trust.approveTitle":
     "Разрешить запуск {name} в этом рабочем пространстве",
   "subagents.trust.approvedTitle":
@@ -2427,6 +2758,9 @@ export const messagesRu: Record<string, string> = {
   "subagents.error.trust": "Не удалось изменить одобрение {name}.",
   "skills.error.sync": "Не удалось синхронизировать",
   "skills.error.install": "Не удалось установить {name}",
+  "skills.error.toggle": "Не удалось {action}",
+  "skills.error.delete": "Не удалось удалить",
+  "skills.error.update": "Не удалось обновить",
   "skills.trust.legend": "Обнаружение маркетплейсов",
   "skills.trust.description":
     "Проектный .foxxycode/marketplaces.json приходит вместе с чекаутом, поэтому то, что синхронизация установит в ~/.foxxycode/skills, выбирает репозиторий, а не вы. При значении ask его записи не синхронизируются и не предлагаются к установке, пока вы не одобрите каждую для этого рабочего пространства (щит в списке ниже); изменение одобренной записи снова потребует одобрения. Записи, которые вы добавляете в проект здесь, одобряются самим фактом записи, а ~/.foxxycode/marketplaces.json ваш и никогда не блокируется. Сохраняется вместе с остальными настройками.",
@@ -2478,7 +2812,26 @@ export const messagesRu: Record<string, string> = {
   "skills.sources.description":
     'Откуда берутся удалённые скилы. Источник ставит все плагины, которые публикует, и держит их в актуальном виде, каталог (foxxycode plugin marketplace add) ставит плагины по одному. Ваши записи хранятся в ~/.foxxycode/marketplaces.json, записи проекта в его .foxxycode/marketplaces.json, который приходит вместе с чекаутом, и при значении "ask" запись проекта синхронизируется только после одобрения щитом. Всё ставится в ~/.foxxycode/skills, и ничего не запрашивается до синхронизации. Встроенный маркетплейс rpa-skills действует всегда и всегда доверенный.',
   "skills.sources.placeholder": "owner/repo  ·  https://…/marketplace.json",
+  "skills.autoDiscovery.legend": "Автопоиск навыков",
+  "skills.installed.legend": "Установленные навыки",
 
+  "skills.state.enabled": "Включён",
+  "skills.state.disabled": "Отключён",
+  "skills.badge.remote": "удалённый",
+  "skills.loading": "Загрузка:",
+  "skills.autoDiscovery.aria": "Автообнаружение скилов",
+  "skills.autoDiscovery.fallbackDesc":
+    "Позволить агенту самостоятельно загружать полные инструкции подходящего скила (инструмент load_skill под управлением модели), а не только по команде /name.",
+  "skills.status.updated": "Обновлено: {name}.",
+  "skills.status.installed": "Установлено: {name}.",
+  "skills.empty":
+    "Скилы не найдены. Используйте npx skills или npx skillsbd для установки.",
+  "skills.delete.title": "Удалить",
+  "skills.delete.bundledTitle": "Встроенный навык - нельзя удалить",
+  "skills.delete.aria": "Удалить {name}",
+  "skills.update.title": "Скачать обновление: {name} v{from} → v{to}",
+  "skills.update.aria": "Скачать обновление для {name} до версии {version}",
+  "skills.badge.syncedFrom": "Синхронизировано из {source}",
   "settings.section.supervisor.label": "Цель сессии",
   "settings.section.supervisor.desc": "Проверки цели, бюджеты, сторож",
   "settings.group.supervisor.checks": "Проверки цели",
@@ -2507,6 +2860,9 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.supervisor.loop_repeat.label": "Повтор операций",
   "settings.schema.supervisor.loop_repeat.desc":
     "Сколько раз может повториться цикл одинаковых вызовов инструментов с одинаковым результатом. 0 отключает поиск циклов.",
+  "settings.schema.supervisor.max_chain_sessions.label": "Сессий в цепочке",
+  "settings.schema.supervisor.max_chain_sessions.desc":
+    "Сколько сессий одна цепочка целей (/goal --then-file) может открыть одну за другой. 0 отключает цепочки.",
   "composer.commandArgSummaryReasoningTitle": "Уровень рассуждений сводки",
   "composer.commandArgSummaryReasoningFlagDesc":
     "Уровень рассуждений, с которым пишется сводка",
@@ -2515,6 +2871,34 @@ export const messagesRu: Record<string, string> = {
   "composer.commandArgReasoningFlagDesc":
     "Уровень рассуждений, с которым проверяется цель",
   "composer.commandArgGoalModelFlagDesc": "Модель, которая проверяет эту цель",
+  "composer.markupAttachment": "Разметить {fileName}",
+  "composer.markup.title": "Разметка картинки",
+  "composer.markup.tools": "Инструменты разметки",
+  "composer.markup.tool.pen": "Карандаш",
+  "composer.markup.tool.ellipse": "Овал",
+  "composer.markup.tool.rect": "Прямоугольник",
+  "composer.markup.tool.arrow": "Стрелка",
+  "composer.markup.tool.text": "Текст",
+  "composer.markup.tool.crop": "Обрезка",
+  "composer.markup.rotate": "Повернуть на 90°",
+  "composer.markup.undo": "Отменить",
+  "composer.markup.colors": "Цвет",
+  "composer.markup.color.red": "Красный",
+  "composer.markup.color.orange": "Оранжевый",
+  "composer.markup.color.yellow": "Жёлтый",
+  "composer.markup.color.green": "Зелёный",
+  "composer.markup.color.blue": "Синий",
+  "composer.markup.color.white": "Белый",
+  "composer.markup.color.black": "Чёрный",
+  "composer.markup.done": "Готово",
+  "composer.markup.failed": "Не удалось открыть или сохранить картинку.",
+  "composer.toolset": "Набор инструментов",
+  "composer.toolsetTitle":
+    "Набор, из которого сессия получает инструменты: пресет из конфигурации или Все инструменты, то есть всё, что даёт режим",
+  "composer.toolsetDefault": "Все инструменты",
+  "composer.toolsetDefaultHint": "Без пресета: все инструменты режима",
+  "composer.noMatchingSkills": "Подходящих скилов нет",
+  "composer.commandsTitle": "Команды",
   "goal.title": "Цель",
   "goal.close": "Закрыть цель",
   "goal.chipLabel": "Цель: {status}",
@@ -2590,7 +2974,16 @@ export const messagesRu: Record<string, string> = {
     "Уведомлениям нужно защищённое соединение. Откройте FoxxyCode по https или на localhost.",
   "appearance.notifications.unsupported":
     "Этот браузер не показывает уведомления веб-страниц.",
-
+  "appearance.themeLabel": "Тема",
+  "appearance.themeGroupAria": "Тема",
+  "appearance.toggleLabel": "Оформление",
+  "appearance.theme.dark": "Dark",
+  "appearance.theme.light": "Light",
+  "appearance.theme.midnight": "Midnight",
+  "appearance.theme.solarizedDark": "Solarized Dark",
+  "appearance.theme.monokai": "Monokai",
+  "appearance.theme.nord": "Nord",
+  "appearance.theme.rosePine": "Rosé Pine",
   "notify.untitled": "FoxxyCode",
   "notify.turnFinished": "Агент закончил ход.",
   "notify.turnFailed": "Ход завершился ошибкой: {error}",
@@ -2600,9 +2993,14 @@ export const messagesRu: Record<string, string> = {
   "notify.questionWithText": "Агент спрашивает: {question}",
   "notify.subagentPermission": "{agent} просит разрешение: {tool}",
   "notify.subagentUnnamed": "Субагент",
-
   "settings.section.decisions.label": "Безопасность команд (decisions)",
   "settings.section.decisions.desc": "Проверка небезопасных команд",
+  "settings.section.toolsets.label": "Наборы инструментов",
+  "settings.section.toolsets.desc": "Пресеты инструментов для моделей",
+  "settings.section.metrics.label": "Метрики",
+  "settings.section.metrics.desc": "Экспортёр Prometheus, свой порт",
+  "settings.section.status.label": "Система",
+  "settings.section.status.desc": "Версия, диск, нагрузка",
   "settings.group.decisions.verdict": "Модель и порог",
   "settings.group.decisions.verdictDesc":
     "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
@@ -2615,16 +3013,321 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.decisions.threshold.label": "Порог небезопасности",
   "settings.schema.decisions.threshold.desc":
     'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
+  "settings.search.placeholder": "Поиск по настройкам",
+  "settings.search.results": "Найденные настройки",
+  "settings.search.empty":
+    "Ничего не нашлось. Попробуйте другие слова или уберите лишние",
+  "settings.search.found.one": "Найдена {count} настройка",
+  "settings.search.found.few": "Найдены {count} настройки",
+  "settings.search.found.many": "Найдено {count} настроек",
+  "settings.search.found.other": "Найдено {count} настройки",
+  "settings.search.more.one": "Ещё {count} совпадение, уточните запрос",
+  "settings.search.more.few": "Ещё {count} совпадения, уточните запрос",
+  "settings.search.more.many": "Ещё {count} совпадений, уточните запрос",
+  "settings.search.more.other": "Ещё {count} совпадения, уточните запрос",
+  "settings.schema.models.toolset.label": "Набор инструментов",
+  "settings.schema.models.toolset.desc":
+    "Набор, из которого сессия на этой модели получает инструменты, если сама не выбрала другой. Пусто - все инструменты, которые даёт режим. Избавляет локальную модель с небольшим контекстом от схем инструментов, которые она не вызывает.",
+  "settings.schema.toolsets.name.label": "Имя",
+  "settings.schema.toolsets.name.desc":
+    "Как набор называют модели и команда /toolset: латинские буквы, цифры, '.', '_' и '-'. Имя default зарезервировано: оно значит все инструменты режима.",
+  "settings.schema.toolsets.tools.label": "Разрешённые инструменты",
+  "settings.schema.toolsets.tools.desc":
+    "Инструменты этого набора: имена, * или префикс* (context7__* - все инструменты этого MCP-сервера). Пусто - все инструменты, которые даёт режим. Список только сужает набор, а вызов инструмента не из списка отклоняется.",
+  "settings.schema.toolsets.disallowed_tools.label": "Запрещённые инструменты",
+  "settings.schema.toolsets.disallowed_tools.desc":
+    "Инструменты, которые убираются из набора после разрешённых; имена и шаблоны те же. Вызов убранного инструмента отклоняется.",
+  "settings.schema.metrics.label": "Метрики",
+  "settings.schema.metrics.desc":
+    "Экспортёр Prometheus на отдельном порту. Работает только в сборке с тегом metrics.",
+  "settings.schema.metrics.enable.label": "Включено",
+  "settings.schema.metrics.enable.desc": "Отдавать /metrics из этого процесса.",
+  "settings.schema.metrics.host.label": "Адрес прослушивания",
+  "settings.schema.metrics.host.desc":
+    "Адрес для привязки. Пусто - 127.0.0.1, он доступен только с этой машины.",
+  "settings.schema.metrics.port.label": "Порт",
+  "settings.schema.metrics.port.desc": "Порт для привязки. 0 - порт 12347.",
+  "settings.schema.metrics.token.label": "Токен",
+  "settings.schema.metrics.token.desc":
+    "Bearer-токен, который Prometheus должен предъявить при сборе метрик. Без токена экспортёр не требует учётных данных.",
+  "settings.aria.panel": "Настройки",
+  "settings.aria.close": "Закрыть настройки",
+  "settings.reload.title": "Перезагрузить с сервера",
+  "settings.reload.aria": "Перезагрузить конфигурацию с сервера",
+  "settings.tileGrid.aria": "Разделы настроек",
+  "settings.schema.providers.desc":
+    "Учётные данные API и выбор транспорта для внешних LLM-провайдеров.",
+  "settings.schema.providers.name.label": "ID провайдера",
+  "settings.schema.providers.name.ph": "my-provider",
+  "settings.schema.providers.name.desc":
+    "Префикс идентификаторов моделей этого провайдера, как в provider/model-id. Латинские буквы, цифры, дефис и подчёркивание, первая буква.",
+  "settings.schema.providers.type.label": "Тип провайдера",
+  "settings.schema.providers.type.desc":
+    "Сетевой протокол для этой записи провайдера.",
+  "settings.schema.providers.api_base.label": "Базовый URL API",
+  "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
+  "settings.schema.providers.api_base.desc":
+    "Необязательное переопределение базового URL API провайдера. Для neuraldeep выбирает развёртывание (Россия или международное зеркало); для codex и devin игнорируется, у них официальные адреса.",
+  "settings.schema.providers.api_key.label": "API-ключ",
+  "settings.schema.providers.api_key.desc":
+    "Ключ напрямую, ссылка ${ENV}, которая разворачивается при загрузке файла, или пусто, чтобы в момент вызова читать переменную окружения из подсказки в поле.",
+  "settings.schema.providers.api_key_command.label":
+    "Команда получения API-ключа",
+  "settings.schema.providers.api_key_command.ph": "pass show foxxycode/api-key",
+  "settings.schema.providers.api_key_command.desc":
+    "Необязательная команда получения ключа, запускается через шелл хоста, когда API-ключ пуст; её вывод без краевых пробелов становится ключом, как у git или docker credential helpers. При ошибке читается переменная окружения.",
+  "settings.schema.providers.proxy.label": "URL прокси",
+  "settings.schema.providers.proxy.desc":
+    "Необязательный прокси только для этого провайдера. Для HTTP-прокси подходят http:// и https://, для SOCKS5 подходят socks5:// и socks5h://, в обоих случаях имена хостов разрешает сам прокси. Указанный URL заменяет системный прокси для этого провайдера. Пока поле пустое, провайдер ходит через системный прокси (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.providers.timeout_ms.label": "Таймаут запроса, мс",
+  "settings.schema.providers.timeout_ms.desc":
+    "Необязательный предел на каждый HTTP-запрос к LLM этого провайдера, включая чтение потокового тела ответа. 0 (по умолчанию) — без клиентского таймаута.",
+  "settings.schema.providers.usage_limits_panel.label": "Панель лимитов",
+  "settings.schema.providers.usage_limits_panel.desc":
+    "Показывать расход лимитов аккаунта этого провайдера NeuralDeep, Codex или Devin здесь, в футере консоли и в /usage, читая для этого его эндпоинт лимитов. Выключено скрывает панель и прекращает эти запросы для данной строки.",
+  "settings.schema.models.desc":
+    "Именованные записи моделей, которые агент и UI могут выбирать; id ссылаются на префиксы провайдеров.",
+  "settings.schema.models.model.label": "Идентификатор модели",
+  "settings.schema.models.model.desc":
+    "Логический идентификатор вида provider/api-model-id; префикс должен совпадать с именем провайдера.",
+  "settings.schema.models.max_tokens.label": "Максимум токенов",
+  "settings.schema.models.max_tokens.desc":
+    "Верхний предел токенов завершения, которые модель может выдать за одно сообщение ассистента. Игнорируется Codex: его бэкенд не принимает max_output_tokens.",
+  "settings.schema.models.temperature.label": "Температура",
+  "settings.schema.models.temperature.desc":
+    "Температура сэмплирования для этой логической модели (0 = детерминированно, выше = более случайно).",
+  "settings.schema.models.max_context_tokens.label": "Окно контекста (токены)",
+  "settings.schema.models.max_context_tokens.desc":
+    "Окно контекста модели: по нему считаются индикатор контекста в композере и автоматическое сжатие. 0 — взять из списка моделей провайдера, если он его сообщает, иначе 128000.",
+  "settings.schema.models.multimodal.label": "Мультимодальная",
+  "settings.schema.models.multimodal.desc":
+    "Если включено, модель принимает изображения или файлы в дополнение к тексту. UI предложит прикрепление файлов для сообщений, отправляемых с этой моделью, а read покажет ей картинку из файла PNG, JPEG, GIF или WebP.",
+  "settings.schema.models.reasoning_levels.label": "Уровни рассуждения",
+  "settings.schema.models.reasoning_levels.desc":
+    "Необязательное переопределение уровней рассуждения для этой модели (например, low, medium, high). Пусто — автоопределение по идентификатору модели; явный пустой список скрывает селектор уровней.",
+  "settings.schema.models.reasoning_default.label":
+    "Уровень рассуждения по умолчанию",
+  "settings.schema.models.reasoning_default.desc":
+    "Уровень рассуждения, предвыбранный для новых чатов с этой моделью. Должен быть одним из разрешённых уровней рассуждения, иначе игнорируется.",
+  "settings.schema.models.reasoning_default.ph":
+    "medium, если он есть, иначе первый уровень",
+  "settings.schema.models.allow_reasoning_off.label":
+    "Разрешить отключение рассуждения",
+  "settings.schema.models.allow_reasoning_off.desc":
+    "Показывает Off в селекторе рассуждения этой модели. Включайте, только если это развёртывание провайдера и модели выполняет запрос FoxxyCode на отключение рассуждения. FoxxyCode не может проверить это автоматически.",
+  "settings.schema.models.stream.label": "Потоковые ответы",
+  "settings.schema.models.stream.desc":
+    "Оставьте включённым, чтобы получать ответ токен за токеном по SSE. Выключите, чтобы отправлять один блокирующий запрос и ждать ответ целиком — для серверов и прокси, которые плохо работают с потоками событий; транскрипт тогда заполнится разом, а не по мере набора. Недоступно для моделей codex: их бэкенд работает только в потоковом режиме.",
+  "settings.schema.subagents.desc":
+    "Пользовательские дочерние агенты, которым модель может делегировать работу через spawn_agent. Определения хранятся в markdown-файлах с YAML-фронтматтером; каждый запуск выполняется как фоновая задача родительской сессии со своей дочерней сессией и транскриптом.",
+  "settings.schema.subagents.enable.label": "Включено",
+  "settings.schema.subagents.enable.desc":
+    "Регистрировать инструмент spawn_agent и перечислять каталог субагентов в системном промпте (по умолчанию включено).",
+  "settings.schema.subagents.dirs.label": "Каталоги определений",
+  "settings.schema.subagents.dirs.desc":
+    "Дополнительные каталоги определений. Четыре каталога по умолчанию читаются всегда, от слабого к сильному, это ${HOME}/.agents/agents, .agents/agents проекта, ${FOXXYCODE_HOME}/agents и .foxxycode/agents проекта. Каталоги из этого списка читаются после них по порядку и сильнее их. Если определение есть в нескольких каталогах, берётся из последнего по этому порядку, а каталог, указанный дважды, читается на последнем месте. ${FOXXYCODE_HOME} разворачивается при загрузке файла, ${HOME} и ~ в домашнюю папку, ${CWD} и относительный путь от папки сессии. Каталоги внутри проекта относятся к проектной области и подчиняются политике доверия.",
+  "settings.schema.subagents.project_trust.label": "Проектные определения",
+  "settings.schema.subagents.project_trust.desc":
+    'Определения, найденные внутри рабочего пространства, приходят вместе с чекаутом. Значение "ask" загружает их, но отказывает в запуске, пока определение не одобрено для этого рабочего пространства на машине, где запущен foxxycode (щитом в его строке в разделе "Определения", командой foxxycode agents trust на машине, где запущен foxxycode, или POST /foxxycode/subagents/{name}/trust). Значение "allow" считает их вашими собственными файлами. Значение "deny" никогда их не читает.',
+  "settings.schema.subagents.max_concurrent.label": "Максимум одновременно",
+  "settings.schema.subagents.max_concurrent.desc":
+    "Сколько запусков субагентов может одновременно выполняться во всём процессе (по умолчанию 4). Лишние запуски отклоняются, а не ставятся в очередь.",
+  "settings.schema.subagents.max_depth.label": "Максимальная глубина",
+  "settings.schema.subagents.max_depth.desc":
+    "Насколько глубоко может вкладываться порождение субагентов. Значение 1 позволяет сессии запускать субагентов, которые сами не могут порождать дальше (по умолчанию), 0 запрещает порождение везде.",
+  "settings.schema.subagents.default_timeout_seconds.label":
+    "Таймаут по умолчанию (с)",
+  "settings.schema.subagents.default_timeout_seconds.desc":
+    "Жёсткий предел для одного запуска, когда ни определение, ни вызов не задают таймаут (по умолчанию 1800); ограничен сверху максимальным таймаутом фоновых задач.",
+  "settings.schema.subagents.max_turns.label": "Максимум итераций",
+  "settings.schema.subagents.max_turns.desc":
+    "Сколько итераций ReAct может сделать дочерний агент; 0 берёт значение agent.max_turns.",
+  "settings.schema.hooks.desc":
+    "Ваши команды в точках жизненного цикла сессии: до и после вызова инструмента, при отправке промпта, при остановке агента, на старте сессии и вокруг сжатия контекста. Определения лежат в JSON-файлах формата Claude Code; файлы внутри рабочей папки подчиняются политике доверия.",
+  "settings.schema.hooks.enable.label": "Включено",
+  "settings.schema.hooks.enable.desc":
+    "Загружать и запускать хуки вообще (по умолчанию включено).",
+  "settings.schema.hooks.files.label": "Файлы определений",
+  "settings.schema.hooks.files.desc":
+    "Сначала файлы с низшим приоритетом; выполняется каждый подходящий хук. ${FOXXYCODE_HOME} и ${CWD} раскрываются. Файлы внутри рабочей папки считаются проектными и подчиняются политике доверия; из файла настроек Claude Code читается только ключ hooks.",
+  "settings.schema.hooks.project_trust.label": "Проектные хуки",
+  "settings.schema.hooks.project_trust.desc":
+    'Файлы хуков внутри рабочей папки приходят вместе с checkout. "ask": показывать их, но ничего не запускать, пока файл не одобрен для этой папки на машине, где работает foxxycode (foxxycode hooks trust там или POST /foxxycode/hooks/trust). "allow": считать их своими. "deny": никогда не читать.',
+  "settings.schema.hooks.default_timeout_seconds.label":
+    "Таймаут по умолчанию (с)",
+  "settings.schema.hooks.default_timeout_seconds.desc":
+    "Жёсткий лимит для процесса хука, у которого в определении нет своего таймаута (по умолчанию 60).",
+  "settings.schema.hooks.stop_loop_limit.label": "Лимит цикла Stop",
+  "settings.schema.hooks.stop_loop_limit.desc":
+    "Сколько раз за ход хук Stop может вернуть агента к работе (по умолчанию 5).",
+  "settings.schema.hooks.max_output_chars.label": "Максимум символов вывода",
+  "settings.schema.hooks.max_output_chars.desc":
+    "Предел для контекста, сообщений и причин, которые один хук передаёт модели или пользователю; более длинные значения обрезаются с пометкой (по умолчанию 10000).",
+  "settings.schema.skills.dirs.label": "Каталоги скилов",
+  "settings.schema.skills.dirs.desc":
+    "Дополнительные каталоги скилов. Четыре каталога по умолчанию читаются всегда, от слабого к сильному, это ${HOME}/.agents/skills (общие для всех агентов, туда ставят npx skills и npx skillsbd), .agents/skills проекта, ${FOXXYCODE_HOME}/skills (собственные и установленные скилы FoxxyCode) и .foxxycode/skills проекта. Каталоги из этого списка читаются после них по порядку и сильнее их. Если скил есть в нескольких каталогах, берётся из последнего по этому порядку, а каталог, указанный дважды, читается на последнем месте. ${FOXXYCODE_HOME} разворачивается при загрузке файла, ${HOME} и ~ в домашнюю папку, ${CWD} и относительный путь от папки сессии, в том числе выбранной для нового чата.",
+  "settings.schema.skills.project_trust.label": "Маркетплейсы проекта",
+  "settings.schema.skills.project_trust.desc":
+    'Файл .foxxycode/marketplaces.json проекта приходит вместе с чекаутом. Значение "ask" не включает его источники и маркетплейсы ни в одну синхронизацию, пока каждая запись не одобрена для этого рабочего пространства (щит в списке ниже или foxxycode plugin marketplace trust). Значение "allow" считает их вашими, как записи ~/.foxxycode/marketplaces.json. Значение "deny" никогда их не использует, они показываются выключенными. Установленное ими попадает в ~/.foxxycode/skills, папок скилов проекта настройка не касается.',
+  "settings.schema.skills.auto_discovery.desc":
+    "Разрешить агенту самостоятельно загружать полные инструкции подходящего скила (инструмент load_skill, управляемый моделью), а не только по команде /скил. По умолчанию включено.",
+  "settings.schema.system.prompts.label": "Шаблоны промптов",
+  "settings.schema.system.prompts.dir.label": "Каталог промптов",
+  "settings.schema.system.prompts.dir.desc":
+    "Необязательный каталог переопределения для markdown-файлов промптов.",
+  "settings.schema.system.prompts.dir.ph": "Встроенные промпты",
+  "settings.schema.system.prompts.agent_prompt.label": "Файл промпта агента",
+  "settings.schema.system.prompts.agent_prompt.desc":
+    "Имя файла системного промпта основного агента.",
+  "settings.schema.system.prompts.plan_prompt.label":
+    "Файл промпта планирования",
+  "settings.schema.system.prompts.plan_prompt.desc":
+    "Имя файла системного промпта режима планирования.",
+  "settings.schema.system.prompts.ask_prompt.label": "Файл промпта вопросов",
+  "settings.schema.system.prompts.ask_prompt.desc":
+    "Имя файла системного промпта режима вопросов.",
+  "settings.schema.system.instructions.label": "Инструкции",
+  "settings.schema.system.instructions.files.label": "Файлы инструкций",
+  "settings.schema.system.instructions.files.desc":
+    "Дополнительные файлы, которые попадают в промпт после документов AGENTS.md и DESIGN.md. Эти документы читаются всегда, из домашнего каталога агента, из папки сессии и из вложенных папок. По умолчанию список пуст, относительный путь читается от папки сессии, а файл, который уже есть в промпте, второй раз не читается.",
+  "settings.schema.logger.label": "Логирование",
+  "settings.schema.logger.level.label": "Уровень",
+  "settings.schema.logger.level.desc":
+    "Минимальная важность, записываемая в настроенные приёмники.",
+  "settings.schema.logger.levels.label": "Уровни компонентов",
+  "settings.schema.logger.levels.desc":
+    "Повышает или понижает уровень одной подсистемы отдельно от остальных. Родительское имя покрывает вложенные (gateway действует и на gateway.telegram), побеждает самое длинное совпадение.",
+  "settings.schema.logger.outputs.label": "Приёмники",
+  "settings.schema.logger.outputs.desc": "Куда записываются строки лога.",
+  "settings.schema.logger.file.label": "Путь к файлу лога",
+  "settings.schema.logger.file.desc":
+    "Файл назначения, когда приёмники включают file.",
+  "settings.schema.logger.file.ph": "${FOXXYCODE_HOME}/logs/foxxycode.log",
+  "settings.schema.logger.format.label": "Формат",
+  "settings.schema.logger.format.desc":
+    "text — человекочитаемые логи; json — структурированные.",
+  "settings.schema.logger.rotation.label": "Ротация",
+  "settings.schema.logger.rotation.desc":
+    "Ротация по размеру при логировании в файл.",
+  "settings.schema.logger.rotation.max_size_mb.label":
+    "Макс. размер файла (МБ)",
+  "settings.schema.logger.rotation.max_size_mb.desc":
+    "Ротировать после достижения файлом этого размера; 0 — значения по умолчанию логгера.",
+  "settings.schema.logger.rotation.max_files.label": "Максимум файлов",
+  "settings.schema.logger.rotation.max_files.desc":
+    "Сколько сегментов ротации хранить; 0 — значения по умолчанию логгера.",
+  "settings.schema.sessions.label": "Сессии",
+  "settings.schema.sessions.dir.label": "Каталог сессий",
+  "settings.schema.sessions.dir.desc":
+    "Переопределение корня сессий; пусто — внутри FOXXYCODE_HOME.",
+  "settings.schema.sessions.dir.ph": "${FOXXYCODE_HOME}/sessions",
+  "settings.schema.gateways.label": "Шлюзы мессенджеров",
+  "settings.schema.gateways.telegram.label": "Telegram",
+  "settings.schema.gateways.telegram.desc": "Настройки адаптера Telegram-бота.",
+  "settings.schema.gateways.telegram.enable.label": "Включено",
+  "settings.schema.gateways.telegram.enable.desc":
+    "Запускать Telegram-бота (требуется сборочный тег gateway или gateway.telegram).",
+  "settings.schema.gateways.telegram.token.label": "Токен бота",
+  "settings.schema.gateways.telegram.token.desc":
+    "Токен от BotFather. Здесь необязателен — оставьте пустым, чтобы читать из переменной окружения TELEGRAM_BOT_TOKEN (например, через .env). Секрет: если задан, хранится в config.yaml и показывается целиком.",
+  "settings.schema.gateways.telegram.rich_messages.label": "Rich messages",
+  "settings.schema.gateways.telegram.rich_messages.desc":
+    "Использовать Rich Messages Bot API 10.1: встроенный Markdown агента рендерится дословно, активность инструментов стримится как плейсхолдер Thinking, а выполненные инструменты показываются сворачиваемым блоком. При отсутствии поддержки откатывается к прежнему форматированию.",
+  "settings.schema.gateways.telegram.proxy.label": "URL прокси",
+  "settings.schema.gateways.telegram.proxy.desc":
+    "Необязательный прокси для запросов к Bot API. Для HTTP-прокси подходят http:// и https://, для SOCKS5 подходят socks5:// и socks5h://, в обоих случаях имена хостов разрешает сам прокси. Указанный URL заменяет системный прокси для бота. Пока поле пустое, бот ходит через системный прокси (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.gateways.telegram.admins.label": "Администраторы",
+  "settings.schema.gateways.telegram.admins.desc":
+    "Идентификаторы пользователей Telegram с расширенными правами; администраторы всегда проходят проверку доступа.",
+  "settings.schema.gateways.telegram.default_access.label":
+    "Доступ по умолчанию",
+  "settings.schema.gateways.telegram.default_access.desc":
+    "Резервный уровень доступа для чатов без переопределения: all, admins или group:<имя>.",
+  "settings.schema.gateways.telegram.default_isolation.label":
+    "Изоляция по умолчанию",
+  "settings.schema.gateways.telegram.default_isolation.desc":
+    "Резервная изоляция сессий для групповых чатов.",
+  "settings.schema.gateways.telegram.user_groups.label": "Группы пользователей",
+  "settings.schema.gateways.telegram.user_groups.desc":
+    "Именованные наборы идентификаторов пользователей, на которые ссылается access как group:<имя>.",
+  "settings.schema.gateways.telegram.user_groups.name.label": "Имя группы",
+  "settings.schema.gateways.telegram.user_groups.name.desc":
+    "Имя, на которое ссылается access как group:<имя>.",
+  "settings.schema.gateways.telegram.user_groups.user_ids.label":
+    "Идентификаторы пользователей",
+  "settings.schema.gateways.telegram.user_groups.user_ids.desc":
+    "Числовые идентификаторы Telegram, входящие в эту группу.",
+  "settings.schema.gateways.telegram.chats.label": "Переопределения по чатам",
+  "settings.schema.gateways.telegram.chats.desc":
+    "Переопределение изоляции и доступа для отдельных чатов.",
+  "settings.schema.gateways.telegram.chats.chat_id.label": "Идентификатор чата",
+  "settings.schema.gateways.telegram.chats.chat_id.desc":
+    "Идентификатор чата Telegram; отрицательный для групп и супергрупп.",
+  "settings.schema.gateways.telegram.chats.isolation.label": "Изоляция",
+  "settings.schema.gateways.telegram.chats.isolation.desc":
+    "Переопределение изоляции сессий для конкретного чата.",
+  "settings.schema.gateways.telegram.chats.access.label": "Доступ",
+  "settings.schema.gateways.telegram.chats.access.desc":
+    "Переопределение доступа для конкретного чата: all, admins или group:<имя>.",
+  "settings.schema.gateways.pachca.label": "Пачка",
+  "settings.schema.gateways.pachca.desc": "Настройки бота интеграции Пачки.",
+  "settings.schema.gateways.pachca.enable.label": "Включено",
+  "settings.schema.gateways.pachca.enable.desc":
+    "Запускать бота Пачки (нужен сборочный тег gateway или gateway.pachca).",
+  "settings.schema.gateways.pachca.token.label": "Токен бота",
+  "settings.schema.gateways.pachca.token.desc":
+    "Токен доступа бота интеграции Пачки. Здесь необязателен: если оставить поле пустым, токен берётся из переменной окружения PACHCA_BOT_TOKEN (например, через .env). Секрет: если задан, хранится в config.yaml и показывается целиком.",
+  "settings.schema.gateways.pachca.proxy.label": "URL прокси",
+  "settings.schema.gateways.pachca.proxy.desc":
+    "Необязательный прокси для запросов к API Пачки. Для HTTP-прокси подходят http:// и https://, для SOCKS5 подходят socks5:// и socks5h://. Указанный URL заменяет системный прокси для бота. Пока поле пустое, бот ходит через системный прокси (HTTPS_PROXY, HTTP_PROXY, NO_PROXY).",
+  "settings.schema.gateways.pachca.poll_interval_seconds.label":
+    "Интервал опроса, секунды",
+  "settings.schema.gateways.pachca.poll_interval_seconds.desc":
+    "Как часто бот читает журнал событий, от 1 до 60 секунд (по умолчанию 2).",
+  "settings.schema.gateways.pachca.admins.label": "Администраторы",
+  "settings.schema.gateways.pachca.admins.desc":
+    "Идентификаторы пользователей Пачки с расширенными правами; администраторы всегда проходят проверку доступа.",
+  "settings.schema.gateways.pachca.default_access.label": "Доступ по умолчанию",
+  "settings.schema.gateways.pachca.default_access.desc":
+    "Резервный уровень доступа для чатов без переопределения: all, admins или group:<имя>.",
+  "settings.schema.gateways.pachca.default_isolation.label":
+    "Изоляция по умолчанию",
+  "settings.schema.gateways.pachca.default_isolation.desc":
+    "Резервная изоляция сессий для групповых чатов.",
+  "settings.schema.gateways.pachca.user_groups.label": "Группы пользователей",
+  "settings.schema.gateways.pachca.user_groups.desc":
+    "Именованные наборы идентификаторов пользователей, на которые ссылается access как group:<имя>.",
+  "settings.schema.gateways.pachca.user_groups.name.label": "Имя группы",
+  "settings.schema.gateways.pachca.user_groups.name.desc":
+    "Имя, на которое ссылается access как group:<имя>.",
+  "settings.schema.gateways.pachca.user_groups.user_ids.label":
+    "Идентификаторы пользователей",
+  "settings.schema.gateways.pachca.user_groups.user_ids.desc":
+    "Идентификаторы пользователей Пачки, входящие в эту группу.",
+  "settings.schema.gateways.pachca.chats.label": "Переопределения по чатам",
+  "settings.schema.gateways.pachca.chats.desc":
+    "Переопределение изоляции и доступа для отдельных чатов.",
+  "settings.schema.gateways.pachca.chats.chat_id.label": "Идентификатор чата",
+  "settings.schema.gateways.pachca.chats.chat_id.desc":
+    "Идентификатор чата Пачки: беседы, канала, личного чата или собственного чата треда.",
+  "settings.schema.gateways.pachca.chats.isolation.label": "Изоляция",
+  "settings.schema.gateways.pachca.chats.isolation.desc":
+    "Переопределение изоляции сессий для конкретного чата.",
+  "settings.schema.gateways.pachca.chats.access.label": "Доступ",
+  "settings.schema.gateways.pachca.chats.access.desc":
+    "Переопределение доступа для конкретного чата: all, admins или group:<имя>.",
+  "settings.combobox.toggleAria": "Показать параметры",
   "app.workspacePrepareFailed":
     "Не удалось подготовить рабочую папку: {reason}. Сообщение не отправлено.",
   "app.workspacePrepareFailedUnknown": "ошибка сети",
-
+  "app.backendUnavailable": "Бэкенд недоступен ({status})",
   "sessions.naming": "Придумываю название чата…",
   "sessions.manage.printBadge": "запуск CLI",
   "sessions.manage.origin.label": "Источник",
   "sessions.manage.origin.all": "Все источники",
   "sessions.filter.env.print": "Запуски CLI",
-
+  "sessions.draftPrefix": "Черновик: {title}",
+  "sessions.draftEmpty": "Черновик: Новый чат",
   "chat.namingChat": "Придумываю название чата…",
   "files.preview": "Просмотр",
   "files.htmlTooLarge":
@@ -2638,4 +3341,223 @@ export const messagesRu: Record<string, string> = {
   "tasks.startedTitle": "Запущена {time}",
   "tasks.finishedTitle": "Завершена {time}",
   "status.preparingSession": "Готовлю сессию…",
+  "canvas.title": "Холст",
+  "canvas.mode": "Что делает клик",
+  "canvas.interact": "Страница",
+  "canvas.interactTitle": "Клики уходят страницам",
+  "canvas.comment": "Комментарий",
+  "canvas.commentTitle": "Клик выбирает элемент, о котором вы скажете агенту",
+  "canvas.zoom": "Масштаб",
+  "canvas.zoomOut": "Уменьшить (-)",
+  "canvas.zoomIn": "Увеличить (+)",
+  "canvas.fitTitle": "Показать весь холст (0)",
+  "canvas.emptyTitle": "На этом холсте пока ничего нет",
+  "canvas.emptyHint":
+    'Попросите агента собрать на нём страницу или макет либо откройте HTML-файл здесь, в окне файлов, и выберите в меню пункт "Открыть на холсте".',
+  "canvas.fileError": "Не удаётся прочитать {file}. {error}",
+  "canvas.popoverTitle": "Комментарий к элементу",
+  "canvas.notePlaceholder": "Что здесь поменять?",
+  "canvas.cancel": "Отмена",
+  "canvas.addPick": "Добавить",
+  "canvas.picks": "Выбранные элементы",
+  "canvas.pickRemove": "Убрать этот элемент",
+  "canvas.chat": "Чат",
+  "canvas.toChat": "Вернуться к диалогу",
+  "canvas.placeholder": "Скажите агенту, что поменять",
+  "canvas.placeholderBusy": "Агент работает, сообщение подождёт его",
+  "canvas.stop": "Остановить",
+  "canvas.send": "Отправить",
+  "canvas.queue": "Поставить в очередь агенту",
+  "canvas.frame.errors.one": "{count} ошибка в консоли",
+  "canvas.frame.errors.few": "{count} ошибки в консоли",
+  "canvas.frame.errors.many": "{count} ошибок в консоли",
+  "canvas.frame.errors.other": "{count} ошибки в консоли",
+  "canvas.frame.size": "Размер",
+  "canvas.frame.reload": "Обновить",
+  "canvas.frame.remove": "Убрать с холста",
+  "canvas.frame.left": "Эта страница ушла с холста.",
+  "canvas.frame.back": "Вернуться к странице",
+  "canvas.device.desktop": "Десктоп 1280×800",
+  "canvas.device.tablet": "Планшет 820×1180",
+  "canvas.device.phone": "Телефон 390×844",
+  "canvas.node.link": "Ссылка",
+  "canvas.node.file": "Файл",
+  "canvas.node.openInFiles": "Открыть в файлах",
+  "canvas.node.unreadable": "Файл не читается",
+  "canvas.card.file": "Файл холста",
+  "canvas.promptsTitle": "Агент ждёт вашего ответа",
+  "canvas.openOnCanvas": "Открыть на холсте",
+  "canvas.card.open": "Открыть на холсте",
+  "system.attention.count.one": "{count} требует внимания",
+  "system.attention.count.few": "{count} требуют внимания",
+  "system.attention.count.many": "{count} требуют внимания",
+  "system.attention.count.other": "{count} требуют внимания",
+  "system.partial": "Часть данных недоступна:",
+  "system.stale": "Не удалось обновить. Показаны последние значения.",
+  "system.notFound": "Сервер не сообщает своё состояние (версия {version}).",
+  "system.refused": "Сервер отклонил запрос.",
+  "system.offline": "{node} не в сети.",
+  "system.lastSeen": "Был в сети {ago}.",
+  "system.failed": "Не удалось прочитать состояние.",
+  "system.unknown": "неизвестна",
+  "system.item.diskLow": "Мало места на диске",
+  "system.item.diskFull": "Диск заполнен",
+  "system.item.restart": "Нужен перезапуск",
+  "system.item.down": "{name} остановлен",
+  "system.item.provider": "{name}: сбои",
+  "system.item.relay": "Релей недоступен",
+  "system.relay.down": "Нет регистрации на релее {relay}",
+  "system.relay.for": "уже {duration}",
+  "system.restart.applies":
+    "Сохранённое изменение применится после перезапуска FoxxyCode.",
+  "system.restart.address":
+    "Сохранённый адрес {address} применится после перезапуска FoxxyCode.",
+  "system.restart.refused": "Сохранённые настройки не запустятся: {reason}",
+  "system.restart.how": "Как перезапустить",
+  "system.installation": "Эта установка",
+  "system.version": "Версия",
+  "system.tags": "Собрано с тегами",
+  "system.platform": "Платформа",
+  "system.running": "Работает уже",
+  "system.startedBy": "Запущен через",
+  "system.startedBy.systemd": "служба systemd",
+  "system.startedBy.daemon": "фоновый процесс",
+  "system.startedBy.foreground": "терминал",
+  "system.config": "Файл конфигурации",
+  "system.copy": "Копировать",
+  "system.copied": "Скопировано",
+  "system.subsystems": "Подсистемы",
+  "system.kind.httpserver": "HTTP-сервер",
+  "system.kind.gateway": "Бот Telegram",
+  "system.kind.gateway.pachca": "Бот Пачки",
+  "system.kind.metrics": "Экспортёр метрик",
+  "system.state.running": "работает",
+  "system.state.starting": "запускается",
+  "system.state.stopped": "остановлена",
+  "system.state.retained": "оставлена",
+  "system.afterRestart": "→ {address} после перезапуска",
+  "system.token.set": "токен задан",
+  "system.token.none": "без токена",
+  "system.disk": "Диск",
+  "system.disk.sessions": "Сессии",
+  "system.disk.used": "Занято на диске сессий",
+  "system.disk.free": "свободно {free} из {size}",
+  "system.na": "Недоступно",
+  "system.activity": "Активность",
+  "system.turns": "Ходов выполняется",
+  "system.oldest": "Самый долгий ход",
+  "system.tasks": "Незавершённые задачи",
+  "system.task.command": "команды",
+  "system.task.agent": "субагенты",
+  "system.task.server": "серверы",
+  "system.task.running.one": "{count} выполняется",
+  "system.task.running.few": "{count} выполняются",
+  "system.task.running.many": "{count} выполняются",
+  "system.task.running.other": "{count} выполняются",
+  "system.task.queued": "{count} в очереди",
+  "system.prompts.permission": "Ожидание разрешения",
+  "system.prompts.question": "Ожидание ответа",
+  "system.none": "Нет",
+  "system.last": "Последний час",
+  "system.last.note": "в памяти, сбрасывается при перезапуске",
+  "system.chart.attempts": "Попыток в минуту",
+  "system.chart.time": "Время попытки",
+  "system.chart.tokens": "Токенов в минуту",
+  "system.chart.load": "Нагрузка",
+  "system.w.ok": "успешно",
+  "system.w.errors": "ошибки",
+  "system.w.in": "вход",
+  "system.w.out": "выход",
+  "system.w.turns": "ходы",
+  "system.w.tasks": "задачи",
+  "system.providers": "Провайдеры моделей с запуска",
+  "system.col.provider": "Провайдер",
+  "system.col.attempts": "Попытки",
+  "system.col.errors": "Ошибки",
+  "system.col.time": "Среднее время",
+  "system.col.last": "Последний сбой",
+  "system.updated": "Обновлено {ago}",
+  "system.docs": "Документация по мониторингу",
+  "system.loadFailed": "Не удалось загрузить страницу. Перезагрузите её.",
+  "neuralDeepAuth.fieldLabel": "Аккаунт NeuralDeep",
+  "neuralDeepAuth.description":
+    "Войдите в NeuralDeep для этой строки провайдера.",
+  "neuralDeepAuth.error.signInFailed": "Не удалось войти в NeuralDeep.",
+  "neuralDeepAuth.error.incompleteResponse": "Хаб вернул неполный ответ входа.",
+  "neuralDeepAuth.connected": "Выполнен вход в NeuralDeep ({masked}).",
+  "neuralDeepAuth.shadowedByKey":
+    "Задан явный API-ключ, поэтому запросы используют его, а не этот вход. Очистите поле api_key, чтобы использовать вход.",
+  "neuralDeepAuth.shadowedByEnv":
+    "На сервере FoxxyCode задана переменная окружения {env}, поэтому запросы используют её, а не этот вход. Уберите её или дайте провайдеру имя, для которого переменная не задана.",
+  "neuralDeepAuth.hubMismatch":
+    "Этот вход выдан хабом {hub}, а {endpoint} обслуживает другой хаб, поэтому запросы с этим ключом отклоняются. Войдите заново, чтобы получить ключ для этого эндпоинта.",
+  "neuralDeepAuth.enterCode":
+    "Введите этот одноразовый код на странице NeuralDeep:",
+  "neuralDeepAuth.openSignInPage": "Открыть страницу входа",
+  "neuralDeepAuth.waiting": "Ожидание подтверждения…",
+  "neuralDeepAuth.signingOut": "Выход…",
+  "neuralDeepAuth.signOut": "Выйти",
+  "neuralDeepAuth.waitingForHub": "Ожидание NeuralDeep…",
+  "neuralDeepAuth.signIn": "Войти через NeuralDeep",
+  "neuralDeepAuth.enterProviderName": "Введите имя провайдера перед входом.",
+  "todo.preview.updatedItem": "Обновлённый пункт",
+  "todo.preview.plan": "План задач",
+  "todo.preview.position": "{index} из {total}",
+  "todo.preview.completed.one": "Выполнено: {count}",
+  "todo.preview.completed.few": "Выполнено: {count}",
+  "todo.preview.completed.many": "Выполнено: {count}",
+  "todo.preview.completed.other": "Выполнено: {count}",
+  "todo.preview.items.one": "{count} пункт",
+  "todo.preview.items.few": "{count} пункта",
+  "todo.preview.items.many": "{count} пунктов",
+  "todo.preview.items.other": "{count} пункта",
+  "todo.status.pending": "Ожидает",
+  "todo.status.inProgress": "Выполняется",
+  "todo.status.completed": "Выполнено",
+  "todo.status.failed": "Ошибка",
+  "todo.status.cancelled": "Отменено",
+  "permission.preview.patch": "Предпросмотр патча",
+  "permission.preview.edit": "Предпросмотр изменения",
+  "permission.preview.more": "Ещё…",
+  "permission.preview.less": "Свернуть",
+  "permission.question.runCommand": "Запустить эту команду?",
+  "permission.question.writeFile": "Записать этот файл?",
+  "permission.question.editFile": "Изменить этот файл?",
+  "permission.question.applyPatch": "Применить этот патч?",
+  "permission.question.createDirectory": "Создать эту папку?",
+  "permission.question.createOrUpdateFile": "Создать или обновить этот файл?",
+  "permission.question.movePath": "Переместить этот путь?",
+  "permission.question.removeDirectoryTree": "Удалить это дерево папок?",
+  "permission.question.removePath": "Удалить этот путь?",
+  "permission.question.removeEmptyDirectory": "Удалить эту пустую папку?",
+  "permission.question.allowAction": "Разрешить это действие?",
+  "permission.question.httpRequest": "Отправить этот HTTP-запрос?",
+  "permission.header.shell": "Оболочка",
+  "permission.header.sshShell": "Оболочка SSH",
+  "permission.header.move": "Перемещение",
+  "permission.header.workspace": "Рабочая область",
+  "permission.meta.timeout": "тайм-аут {seconds} с",
+  "permission.meta.replaceAll": "заменить все",
+  "permission.meta.chars.one": "{count} символ",
+  "permission.meta.chars.few": "{count} символа",
+  "permission.meta.chars.many": "{count} символов",
+  "permission.meta.chars.other": "{count} символа",
+  "permission.meta.createParents": "создать родительские папки",
+  "permission.meta.directParentOnly":
+    "только непосредственный родительский каталог",
+  "permission.meta.existingParentsOnly":
+    "только существующие родительские папки",
+  "permission.meta.recursive": "рекурсивно",
+  "permission.meta.emptyDirectoryOnly": "только пустая папка",
+  "permission.meta.fromLine": "со строки {line}",
+  "permission.meta.lines.one": "{count} строка",
+  "permission.meta.lines.few": "{count} строки",
+  "permission.meta.lines.many": "{count} строк",
+  "permission.meta.lines.other": "{count} строки",
+  "permission.meta.hiddenFiles": "скрытые файлы",
+  "permission.meta.caseSensitive": "с учётом регистра",
+  "permission.meta.maxResults": "макс. {count}",
+  "permission.meta.page": "страница {page}",
+  "permission.meta.site": "сайт {site}",
+  "permission.meta.depth": "глубина {depth}",
 };
