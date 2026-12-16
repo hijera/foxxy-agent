@@ -69,6 +69,13 @@ export type ToolCallListRow = {
 
 type ToolCallItem = Extract<TranscriptItem, { type: "tool_call" }>;
 
+/** The reasoning tokens a stored assistant step reports, when there are any. */
+function readReasoningTokens(m: RawSessionMessage): number | undefined {
+  const raw = (m as { reasoning_tokens?: unknown }).reasoning_tokens;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
+}
+
 export function readMessageCreatedAtUTC(
   m: Record<string, unknown>,
 ): string | undefined {
@@ -145,6 +152,12 @@ export function transcriptItemsFromMessages(p: {
     partialTurn
       ? partialTurnAssistantItemId(userTurnIdx, abs)
       : stableAssistantItemId(userTurnIdx, assistantInTurn++);
+  // The row of the last message when that message stops partway (`truncated`
+  // on the server's row: the model's output limit cut it off)
+  // and nothing was drawn after it; the assistant message right behind it goes
+  // on from its last character, which is how the stream drew it, into the same
+  // bubble. -1 when there is none.
+  let continuableRow = -1;
   let pendingAssistant = emptyDeferredAssistant();
   let pendingAbsoluteIndex = p.window.offset;
   // Indices of hoisted reasoning rows that arrived after the pending answer's
@@ -173,6 +186,8 @@ export function transcriptItemsFromMessages(p: {
   p.messages.forEach((m: RawSessionMessage, i: number) => {
     const abs = p.window.offset + i;
     const role = (m?.role || "").trim();
+    const joinAt = continuableRow;
+    continuableRow = -1;
     if (role === "user") {
       flushAssistant();
       next.push(...notices.beforeUserRow());
@@ -247,7 +262,19 @@ export function transcriptItemsFromMessages(p: {
           readMessageCreatedAtUTC(m as Record<string, unknown>),
         ),
       );
+      // It joins the bubble only when nothing was drawn since (a notice the turn
+      // went on after is drawn between them, and says why they are two) and it
+      // starts with no thinking of its own, which the stream draws as a row of
+      // its own and a new bubble after it.
       const pdRaw = (m as Record<string, unknown>).plan_document;
+      const reasoningTokens = readReasoningTokens(m);
+      const joinsRow =
+        joinAt >= 0 &&
+        joinAt === next.length - 1 &&
+        next[joinAt]?.type === "assistant_message" &&
+        !pdRaw &&
+        !(m.reasoning || "").trim() &&
+        reasoningTokens === undefined;
       if (pdRaw && typeof pdRaw === "object" && !Array.isArray(pdRaw)) {
         const pd = pdRaw as Record<string, unknown>;
         const slug = String(pd.slug ?? "").trim();
@@ -268,75 +295,101 @@ export function transcriptItemsFromMessages(p: {
         }
       }
       const reasoning = (m.reasoning || "").trim();
-      const segments = parseMessageSegments(m as Record<string, unknown>);
-      const contentText = m.content || "";
-      const contentUsable = contentText.trim() !== "";
-      // Without persisted segments the two channels are all the history holds,
-      // and the thinking row stands before the answer as it always did. With
-      // them the runs come in the order the stream produced them: one thinking
-      // row per reasoning run, and the runs that arrived after the answer began
-      // are marked so the fence scan reads them in that same order.
-      const runs: Array<{ kind: "reasoning" | "content"; text: string }> =
-        segments ?? [
-          ...(reasoning
-            ? [{ kind: "reasoning" as const, text: reasoning }]
-            : []),
-          ...(contentUsable
-            ? [{ kind: "content" as const, text: contentText }]
-            : []),
-        ];
-      if (runs.some((run) => run.kind === "reasoning" && run.text.trim())) {
+      const content = m.content || "";
+      let textRow = -1;
+      if (joinsRow && content.trim() !== "") {
+        const row = next[joinAt] as Extract<
+          TranscriptItem,
+          { type: "assistant_message" }
+        >;
+        next[joinAt] = { ...row, content: row.content + content };
+        textRow = joinAt;
+      } else if (!joinsRow) {
+        const segments = parseMessageSegments(m as Record<string, unknown>);
+        const contentUsable = content.trim() !== "";
+        // Persisted segments retain the order of reasoning and content runs.
+        const runs: Array<{ kind: "reasoning" | "content"; text: string }> =
+          segments ?? [
+            ...(reasoning
+              ? [{ kind: "reasoning" as const, text: reasoning }]
+              : []),
+            ...(contentUsable
+              ? [{ kind: "content" as const, text: content }]
+              : []),
+          ];
+        if (runs.some((run) => run.kind === "reasoning" && run.text.trim())) {
+          flushAssistant();
+        }
+        if (!reasoning && reasoningTokens !== undefined) {
+          next.push({
+            id: thinkingId(abs),
+            type: "thinking",
+            status: "completed",
+            content: "",
+            reasoningTokens,
+          });
+        }
+        const acat = readMessageCreatedAtUTC(m as Record<string, unknown>);
+        const durRaw = (m as { reasoning_duration_ms?: unknown })
+          .reasoning_duration_ms;
+        let fromApi: number | undefined;
+        if (
+          typeof durRaw === "number" &&
+          Number.isFinite(durRaw) &&
+          durRaw >= 0
+        ) {
+          fromApi = Math.round(durRaw);
+        } else if (typeof durRaw === "string" && durRaw.trim() !== "") {
+          const n = Number(durRaw);
+          if (Number.isFinite(n) && n >= 0) {
+            fromApi = Math.round(n);
+          }
+        }
+        let reasoningRun = 0;
+        let contentStarted = false;
+        for (const run of runs) {
+          if (run.kind === "content") {
+            if (!contentUsable || !run.text) continue;
+            if (!pendingAssistant.content) pendingAbsoluteIndex = abs;
+            pendingAssistant = appendDeferredAssistant(
+              pendingAssistant,
+              run.text,
+              acat,
+            );
+            contentStarted = true;
+            continue;
+          }
+          const text = segments ? run.text : run.text.trim();
+          if (!text.trim()) continue;
+          const firstRun = reasoningRun === 0;
+          const dk = reasoningDurationCacheKey(text);
+          const cachedMs = dk ? p.reasoningDurations.get(dk) : undefined;
+          const durationMs =
+            firstRun && fromApi !== undefined ? fromApi : cachedMs;
+          if (firstRun && fromApi !== undefined && dk.length > 0) {
+            p.reasoningDurations.set(dk, fromApi);
+          }
+          next.push({
+            id: thinkingId(abs, reasoningRun),
+            type: "thinking",
+            status: "completed",
+            content: text,
+            ...(durationMs !== undefined ? { durationMs } : {}),
+            ...(firstRun && reasoningTokens !== undefined
+              ? { reasoningTokens }
+              : {}),
+          });
+          reasoningRun++;
+          if (contentStarted) pendingAfterMarks.push(next.length - 1);
+        }
         flushAssistant();
-      }
-      const acat = readMessageCreatedAtUTC(m as Record<string, unknown>);
-      const durRaw = (m as { reasoning_duration_ms?: unknown })
-        .reasoning_duration_ms;
-      let fromApi: number | undefined;
-      if (
-        typeof durRaw === "number" &&
-        Number.isFinite(durRaw) &&
-        durRaw >= 0
-      ) {
-        fromApi = Math.round(durRaw);
-      } else if (typeof durRaw === "string" && durRaw.trim() !== "") {
-        const n = Number(durRaw);
-        if (Number.isFinite(n) && n >= 0) {
-          fromApi = Math.round(n);
+        if (
+          contentUsable &&
+          next.length > 0 &&
+          next[next.length - 1]?.type === "assistant_message"
+        ) {
+          textRow = next.length - 1;
         }
-      }
-      let reasoningRun = 0;
-      let contentStarted = false;
-      for (const run of runs) {
-        if (run.kind === "content") {
-          if (!contentUsable || !run.text) continue;
-          if (!pendingAssistant.content) pendingAbsoluteIndex = abs;
-          pendingAssistant = appendDeferredAssistant(
-            pendingAssistant,
-            run.text,
-            acat,
-          );
-          contentStarted = true;
-          continue;
-        }
-        const text = segments ? run.text : run.text.trim();
-        if (!text.trim()) continue;
-        const firstRun = reasoningRun === 0;
-        const dk = reasoningDurationCacheKey(text);
-        const cachedMs = dk ? p.reasoningDurations.get(dk) : undefined;
-        const durationMs =
-          firstRun && fromApi !== undefined ? fromApi : cachedMs;
-        if (firstRun && fromApi !== undefined && dk.length > 0) {
-          p.reasoningDurations.set(dk, fromApi);
-        }
-        next.push({
-          id: thinkingId(abs, reasoningRun),
-          type: "thinking",
-          status: "completed",
-          content: text,
-          ...(durationMs !== undefined ? { durationMs } : {}),
-        });
-        reasoningRun++;
-        if (contentStarted) pendingAfterMarks.push(next.length - 1);
       }
       const tcs = Array.isArray(m.tool_calls) ? m.tool_calls : [];
       if (tcs.length > 0) flushAssistant();
@@ -357,6 +410,15 @@ export function transcriptItemsFromMessages(p: {
         if (args) it.argsText = args;
         toolIdx.set(id, next.length);
         next.push(it);
+      }
+      if (m.truncated === true && textRow >= 0 && textRow === next.length - 1) {
+        continuableRow = textRow;
+      } else if (!content.trim() && tcs.length === 0) {
+        // A step that came back with no text and no tool call is not in the
+        // way, as on the server (session.FollowsTruncated): the answer after
+        // it still goes on from the cut text. Thinking it drew stands between
+        // them and keeps them apart, as the stream did.
+        continuableRow = joinAt;
       }
       return;
     }

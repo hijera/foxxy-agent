@@ -258,6 +258,11 @@ jobs:
         if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:files
 
+      # The Settings search in Chromium, in English and Russian, from a desktop
+      # to a phone: a result must reveal its setting, on an agent and on a relay.
+      - name: Drive the Settings search in a browser
+        if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-search
 
       # The composer's height, its expanded state, the Quote button and where a
       # conversation opens (issue #342), through the stand the script itself
