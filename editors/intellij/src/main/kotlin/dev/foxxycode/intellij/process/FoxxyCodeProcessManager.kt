@@ -44,6 +44,8 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
 
     @Volatile
     private var activeCoddyHome: File? = null
+    @Volatile
+    private var activeIdeLaunch: CoddyIdeLaunch? = null
     private val coddyAttached: Boolean get() = activeCoddyHome != null
 
     @Volatile
@@ -122,7 +124,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         launchGate.run(ticket) { indicator.checkCanceled() }
         baseUrl?.let { url ->
             val home = activeCoddyHome
-            if (isRunning && (home == null || (matchesCoddyDaemon(home, project.basePath, url) && coddyDaemonReady(url)))) {
+            if (isRunning && (home == null || (matchesCoddyDaemon(home, project.basePath, url, activeIdeLaunch) && coddyDaemonReady(url)))) {
                 return url
             }
         }
@@ -267,12 +269,15 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         val proxy = ProxyEnvironment.resolveProxyEnvironment()
         log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
         val home = coddyHome(settings.foxxycodeHome)
+        val shared = extension?.takeIf { settings.extraArgs.isBlank() && com.intellij.ui.jcef.JBCefApp.isSupported() }
+            ?.let { CoddyIdeLaunch(binary, it) }
         val launcher = CoddyDaemonLauncher(
             binary = binary,
             workspace = project.basePath,
             home = home,
             extraArgs = ParametersListUtil.parse(settings.extraArgs),
             frontendExtension = extension,
+            shared = shared,
             proxyEnvironment = proxy.env,
         )
         val launchSignature = listOf(
@@ -284,21 +289,26 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             extension?.absolutePath.orEmpty(),
         ).joinToString("\u0000")
         try {
-            val url = if (restart && coddyLaunchSignature == launchSignature) {
-                launcher.restart(host, settings.fixedPort) {
-                    launchGate.run(ticket) { indicator.checkCanceled() }
-                }
-            } else {
-                launcher.attachOrStart(
-                    host,
-                    settings.fixedPort,
-                    rejectAttached = restart && coddyLaunchSignature != null && coddyLaunchSignature != launchSignature,
-                ) {
-                    launchGate.run(ticket) { indicator.checkCanceled() }
+            // Restored projects can reach the same free port at the same time.
+            val url = synchronized(coddyLaunchLocks.computeIfAbsent(port) { Any() }) {
+                launchGate.run(ticket) { indicator.checkCanceled() }
+                if (restart && coddyLaunchSignature == launchSignature) {
+                    launcher.restart(host, settings.fixedPort) {
+                        launchGate.run(ticket) { indicator.checkCanceled() }
+                    }
+                } else {
+                    launcher.attachOrStart(
+                        host,
+                        settings.fixedPort,
+                        rejectAttached = restart && coddyLaunchSignature != null && coddyLaunchSignature != launchSignature,
+                    ) {
+                        launchGate.run(ticket) { indicator.checkCanceled() }
+                    }
                 }
             }
             launchGate.run(ticket) {
                 activeCoddyHome = home
+                activeIdeLaunch = shared
                 coddyLaunchSignature = launchSignature
                 executorToken = ""
                 baseUrl = url
@@ -457,6 +467,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      */
     private fun signalStop() {
         activeCoddyHome = null
+        activeIdeLaunch = null
         executorToken = ""
         val h = handler
         handler = null
@@ -520,6 +531,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     }
 
     companion object {
+        private val coddyLaunchLocks = java.util.concurrent.ConcurrentHashMap<Int, Any>()
         /** Enough backend output to carry a stack-free error message, not enough to flood a balloon. */
         private const val MAX_REMEMBERED_OUTPUT = 20
 

@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-16
 
+**Restoring several IntelliJ windows.** With Coddy 1.4.95 or later and the default launch settings, each restored window opens new local chats in its own project. A second window can reconnect to the Coddy server started by the same plugin.
+
 **New Coddy chats.** After a restart or plugin update, new local chats open in the IntelliJ project, including when it is in a Git worktree. Fixed a startup error that could prevent the installed plugin from registering file edits with Coddy.
 
 **Inline diffs with Coddy.** When the plugin saves a Coddy edit, IntelliJ opens the file and highlights the changes in the editor. To keep files from opening automatically, turn off native inline diffs in FoxxyCode settings.

@@ -4,6 +4,30 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { activate, restrictCoddyWorkspaceProjects, transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
 
+test("two restored Coddy panels use their own project despite a shared last folder", async () => {
+  const script = readFileSync(new URL("../../main/resources/coddy-workspace.js", import.meta.url), "utf8");
+  let cookies = "";
+  class Document {
+    get cookie() { return cookies; }
+    set cookie(value) { cookies = value; }
+  }
+  function panel(path) {
+    const document = new Document();
+    const window = { fetch: async () => Response.json({ path }) };
+    const env = { document, Document, window, Response, URLSearchParams, location: { search: "?embed=intellij" } };
+    runInNewContext(script, env)(path);
+    return () => JSON.parse(decodeURIComponent(document.cookie.split("coddy_workspace_dir=")[1].split(";")[0]));
+  }
+  const a = panel("D:/Delta");
+  const b = panel("D:/Echo + ветка");
+  assert.equal(b().local, "D:/Echo + ветка");
+  const dirs = { local: "C:/Users/previous", "remote:example": "/remote" };
+  cookies = "lang=en; coddy_workspace_dir=" + encodeURIComponent(JSON.stringify(dirs));
+  assert.deepEqual(a(), { ...dirs, local: "D:/Delta" });
+  assert.deepEqual(b(), { ...dirs, local: "D:/Echo + ветка" });
+  assert.equal(new Document().cookie, cookies);
+});
+
 test("Coddy home uses the IDE folder on each visit, preserving shared cookies and session contexts", async () => {
   const script = readFileSync(new URL("../../main/resources/coddy-workspace.js", import.meta.url), "utf8");
   const dirs = { local: "C:\\Users\\example", "remote:example": "/remote" };
@@ -14,26 +38,36 @@ test("Coddy home uses the IDE folder on each visit, preserving shared cookies an
   }
   const document = new Document();
   const context = { path: "D:\\Demo", repo_root: "D:\\Main", is_worktree: true };
-  const window = { fetch: async () => Response.json(context) };
+  const requests = [];
+  const window = { fetch: async (url) => {
+    requests.push(url);
+    return context.path ? Response.json(context) : new Response(null, { status: 400 });
+  } };
   const env = { window, document, Document, Response, URLSearchParams, location: { search: "" } };
   const shared = cookies;
   const originalFetch = window.fetch;
-  runInNewContext(script, env);
+  runInNewContext(script, env)(context.path);
   assert.equal(document.cookie, shared);
   assert.equal(window.fetch, originalFetch);
   env.location.search = "?embed=intellij";
-  runInNewContext(script, env);
-  runInNewContext(script, env);
+  runInNewContext(script, env)(context.path);
+  runInNewContext(script, env)(context.path);
   assert.equal(cookies, shared);
-  assert.equal(document.cookie, "lang=en; coddy_workspace_dir=" + encodeURIComponent(JSON.stringify({ "remote:example": "/remote" })));
+  assert.equal(document.cookie, "lang=en; coddy_workspace_dir=" + encodeURIComponent(JSON.stringify({ ...dirs, local: context.path })));
   const url = "/coddy/workspace/context";
+  const lookup = url + "?path=" + encodeURIComponent(context.path);
   assert.equal((await (await window.fetch(url)).json()).repo_root, context.path);
+  assert.equal(requests[0], lookup);
+  assert.equal((await (await window.fetch(lookup)).json()).repo_root, context.path);
   assert.deepEqual(await (await window.fetch(url, { headers: { "X-Coddy-Session-ID": "s" } })).json(), context);
   assert.deepEqual(await (await window.fetch(url + "?path=explicit")).json(), context);
   assert.deepEqual(await (await window.fetch("https://remote" + url)).json(), context);
   assert.equal((await (await window.fetch(url)).json()).repo_root, context.path);
   context.is_worktree = false;
   assert.deepEqual(await (await window.fetch(url)).json(), context);
+  context.path = "";
+  assert.equal((await window.fetch(lookup)).status, 404);
+  assert.equal((await window.fetch(url + "?path=explicit")).status, 400);
   document.cookie = "lang=ru";
   assert.equal(cookies, "lang=ru");
 });

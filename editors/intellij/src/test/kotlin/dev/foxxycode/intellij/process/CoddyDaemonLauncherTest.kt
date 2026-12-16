@@ -11,6 +11,38 @@ import org.junit.Test
 
 class CoddyDaemonLauncherTest {
     @Test
+    fun restoredWindowSharesOnlyTheSameIdeLaunchAndCannotRestartItsOwner() {
+        val home = java.nio.file.Files.createTempDirectory("coddy-restore").toFile()
+        val owner = File(home, "owner").apply { mkdir() }
+        val guest = File(home, "guest").apply { mkdir() }
+        val process = ProcessHandle.current()
+        val binary = File(process.info().command().get())
+        val extension = File(home, "extension.zip").apply { createNewFile() }
+        val shared = CoddyIdeLaunch(binary, extension)
+        val url = "http://127.0.0.1:12345/"
+        val args = listOf("-H=127.0.0.1", "-P=12345", "-home=$home", "-cwd=$owner", "-add-extension=$extension")
+        fun save(flags: List<String> = args, version: String = "1.4.95") {
+            File(home, "serve.json").writeText(com.google.gson.Gson().toJson(mapOf(
+                "pid" to process.pid(), "worker_pid" to process.pid(), "args" to flags, "version" to version,
+            )))
+        }
+        save()
+        assertFalse(matchesCoddyDaemon(home, guest.path, url))
+        assertTrue(matchesCoddyDaemon(home, guest.path, url, shared))
+        val launcher = CoddyDaemonLauncher(binary, guest.path, home, emptyList(), extension, emptyMap(),
+            ready = { true }, shared = shared, syncExtension = { _, _ -> }, runCommand = { error("must only attach") })
+        assertEquals(url, launcher.attachOrStart("127.0.0.1", 0) {})
+        assertEquals(url, launcher.restart("127.0.0.1", 0) {})
+        assertFalse(matchesCoddyDaemon(home, guest.path, url, shared.copy(binary = extension)))
+        save(args.dropLast(1) + "-add-extension=$binary")
+        assertFalse(matchesCoddyDaemon(home, guest.path, url, shared))
+        save(args + "-config=custom.yaml")
+        assertFalse(matchesCoddyDaemon(home, guest.path, url, shared))
+        save(version = "1.4.60")
+        assertFalse(matchesCoddyDaemon(home, guest.path, url, shared))
+    }
+
+    @Test
     fun rejectsForeignDaemonBeforeSyncOrRestart() {
         var synced = false
         var restarted = false

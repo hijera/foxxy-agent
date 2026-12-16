@@ -1,38 +1,44 @@
-// Only this JCEF document belongs to the project. The server already has its
-// --cwd, but Coddy prefers the browser's last folder, shared across ports.
-(() => {
-  if (new URLSearchParams(location.search).get("embed") !== "intellij" ||
+// Called from the main JCEF frame before Coddy reads its browser-wide defaults.
+((project) => {
+  if (!project || new URLSearchParams(location.search).get("embed") !== "intellij" ||
       window.foxxycodeWorkspaceBound) return;
   window.foxxycodeWorkspaceBound = true;
 
+  // A desktop_workspace handoff is consumed once. On every subsequent new
+  // chat Coddy reads the local folder from this cookie, shared across ports.
   const cookie = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
   if (cookie?.get && cookie.set) {
+    const name = "coddy_workspace_dir=";
     Object.defineProperty(document, "cookie", {
       configurable: true,
       get() {
-        return cookie.get.call(this).replace(/(^|;\s*)coddy_workspace_dir=([^;]*)/, (all, prefix, value) => {
+        const parts = cookie.get.call(this).split(/;\s*/).filter(Boolean);
+        const index = parts.findIndex((part) => part.startsWith(name));
+        let dirs = {};
+        if (index >= 0) {
           try {
-            const dirs = JSON.parse(decodeURIComponent(value));
-            if (!dirs?.local) return all;
-            delete dirs.local;
-            return prefix + "coddy_workspace_dir=" + encodeURIComponent(JSON.stringify(dirs));
-          } catch {
-            return all;
-          }
-        });
+            dirs = JSON.parse(decodeURIComponent(parts[index].slice(name.length)));
+          } catch { /* Treat damaged preferences like an empty folder list. */ }
+        }
+        const value = name + encodeURIComponent(JSON.stringify({ ...dirs, local: project }));
+        parts[index < 0 ? parts.length : index] = value;
+        return parts.join("; ");
       },
       set(value) { cookie.set.call(this, value); },
     });
   }
 
-  // Coddy moves inherited worktrees to their main checkout. Keep the IDE's
-  // checkout for the home lookup only. Session reads have a header, explicit
-  // picks a query string, and the remote transport uses absolute URLs.
+  // An inherited worktree normally redirects to the main checkout. Scope
+  // this exception to our own home lookup. Session requests carry headers.
+  const url = "/coddy/workspace/context";
+  const lookup = url + "?path=" + encodeURIComponent(project);
   const fetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
-    const result = fetch(input, init);
-    if (input !== "/coddy/workspace/context" || init) return result;
-    return result.then(async (response) => {
+    if (init || (input !== lookup && input !== url)) return fetch(input, init);
+    return fetch(lookup).then(async (response) => {
+      // Coddy treats 400 as permission to fall back to the daemon's cwd.
+      // A missing IDE project must never send into a different project.
+      if (response.status === 400) return new Response(null, { status: 404 });
       if (!response.ok) return response;
       const ctx = await response.clone().json();
       if (!ctx.is_worktree || !ctx.path || ctx.path === ctx.repo_root) return response;
@@ -41,4 +47,4 @@
       });
     });
   };
-})();
+})

@@ -1,6 +1,7 @@
 package dev.foxxycode.intellij.ui
 
 import com.google.gson.JsonArray
+import com.google.gson.Gson
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.dnd.DnDDropHandler
@@ -57,6 +58,7 @@ import org.cef.network.CefRequest
 import java.awt.BorderLayout
 import java.awt.datatransfer.DataFlavor
 import java.io.File
+import java.net.URLEncoder
 import java.util.Vector
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -103,6 +105,12 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
     @Volatile
     private var currentUrl: String? = null
     private var embeddedUrl: String? = null
+    private var coddyHandoffUrl: String? = null
+
+    private fun isEmbeddedPage(url: String): Boolean {
+        val page = url.substringBefore('#')
+        return page == embeddedUrl || page == coddyHandoffUrl
+    }
 
     /** Last status/error message key for re-localization on language change. */
     private var statusMessageKey: String? = null
@@ -193,6 +201,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         FoxxyCodeProcessManager.getInstance(project).stop()
         currentUrl = null
         embeddedUrl = null
+        coddyHandoffUrl = null
         markPageNavigating()
         // Release the page's HTTP streams and timers while retaining the reusable browser.
         if (!disposed) browser?.loadURL("about:blank")
@@ -213,6 +222,11 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         }
         val finalUrl = if (browserUrl.contains("embed=")) browserUrl else "$browserUrl&embed=intellij"
         embeddedUrl = finalUrl
+        // Coddy consumes this per-tab handoff before reading browser-wide preferences,
+        // then removes it from the address. Both forms refer to this embedded page.
+        coddyHandoffUrl = project.basePath?.takeIf {
+            !FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi
+        }?.let { path -> finalUrl + "&desktop_workspace=" + URLEncoder.encode(path, "UTF-8") }
         val b = browser ?: JBCefBrowser().also {
             browser = it
             Disposer.register(this, it)
@@ -274,16 +288,15 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             // After each page load: install compatibility shims/error overlay, then sync theme + locale.
             it.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
                 override fun onLoadStart(b: CefBrowser?, frame: CefFrame?, transitionType: CefRequest.TransitionType?) {
-                    if (frame?.isMain == true && frame.url.substringBefore('#') == embeddedUrl &&
-                        !FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi
-                    ) {
-                        // Coddy reads its last folder before frontend extensions activate.
-                        frame.executeJavaScript(CODDY_WORKSPACE_JS, frame.url, 0)
+                    if (frame?.isMain == true && coddyHandoffUrl != null && isEmbeddedPage(frame.url)) {
+                        // Subsequent new chats read the last folder again in the same document.
+                        val path = Gson().toJson(project.basePath)
+                        frame.executeJavaScript("$CODDY_WORKSPACE_JS($path)", frame.url, 0)
                     }
                 }
 
                 override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
-                    if (frame?.isMain == true && frame.url == embeddedUrl) {
+                    if (frame?.isMain == true && isEmbeddedPage(frame.url)) {
                         injectBootstrap()
                         injectLocaleBridge()
                         injectDropBridge()
@@ -299,7 +312,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             }, it.cefBrowser)
         }
         markPageNavigating()
-        b.loadURL(finalUrl)
+        b.loadURL(coddyHandoffUrl ?: finalUrl)
         setCenter(b.component)
         installFileDropTarget(b.component)
         panelMode = PanelMode.BROWSER

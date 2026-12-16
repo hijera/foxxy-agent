@@ -4,6 +4,7 @@ import com.intellij.openapi.util.SystemInfo
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.foxxycode.intellij.FoxxyCodeBundle
+import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -18,7 +19,9 @@ internal fun coddyDaemonPort(fixedPort: Int): Int =
 
 // Coddy records the flags it actually starts with as -name=value entries.
 // A healthy /coddy/config alone can belong to another project's dispatcher.
-internal fun matchesCoddyDaemon(home: File, workspace: String?, url: String): Boolean {
+internal data class CoddyIdeLaunch(val binary: File, val extension: File)
+
+internal fun matchesCoddyDaemon(home: File, workspace: String?, url: String, shared: CoddyIdeLaunch? = null): Boolean {
     return try {
         val record = JsonParser.parseString(File(home, "serve.json").readText()).asJsonObject
         // The dispatcher stays alive between failed worker launches. During
@@ -34,10 +37,23 @@ internal fun matchesCoddyDaemon(home: File, workspace: String?, url: String): Bo
         }?.substringAfter('=')
         val endpoint = URI.create(url)
         val recordedHome = flag("home") ?: return false
-        val cwd = flag("cwd")
-        flag("H", "host") == endpoint.host && flag("P", "port")?.toIntOrNull() == endpoint.port &&
-            File(recordedHome).canonicalFile == home.canonicalFile &&
-            workspace != null && cwd != null && File(cwd).canonicalFile == File(workspace).canonicalFile
+        val cwd = flag("cwd") ?: return false
+        if (workspace.isNullOrBlank() || cwd.isBlank() || flag("H", "host") != endpoint.host ||
+            flag("P", "port")?.toIntOrNull() != endpoint.port || File(recordedHome).canonicalFile != home.canonicalFile
+        ) return false
+        if (File(cwd).canonicalFile == File(workspace).canonicalFile) return true
+
+        // A second panel can select its own session folder via desktop_workspace.
+        // Only share our own local, standard launch, never a CLI or another IDE's server.
+        if (shared == null || endpoint.host !in setOf("127.0.0.1", "localhost") || args.size != 5) return false
+        if (!FoxxyCodeBinaryResolver.supportsCoddyVersion(record.get("version")?.asString.orEmpty(), 95)) return false
+        val extension = flag("add-extension") ?: return false
+        if (File(extension).canonicalFile != shared.extension.canonicalFile || !shared.extension.isFile) return false
+        val binary = shared.binary.canonicalFile
+        listOf("pid", "worker_pid").all { field ->
+            val command = ProcessHandle.of(record.get(field).asLong).get().info().command().orElse(null)
+            command != null && File(command).canonicalFile == binary
+        }
     } catch (_: Exception) {
         false
     }
@@ -163,6 +179,7 @@ internal class CoddyDaemonLauncher(
     private val syncExtension: (String, File) -> Unit = ::syncCoddyFrontendExtension,
     private val ready: (String) -> Boolean = ::coddyDaemonReady,
     private val owns: (String) -> Boolean = { matchesCoddyDaemon(home, workspace, it) },
+    private val shared: CoddyIdeLaunch? = null,
     private val runCommand: (List<String>) -> String = { args ->
         runCoddyDaemonProcess(args, workspace, proxyEnvironment)
     },
@@ -170,7 +187,9 @@ internal class CoddyDaemonLauncher(
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     private fun requireOwner(url: String) {
-        if (!owns(url)) throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
+        if (!owns(url) && (shared == null || !matchesCoddyDaemon(home, workspace, url, shared))) {
+            throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", url))
+        }
     }
 
     fun attachOrStart(host: String, fixedPort: Int, rejectAttached: Boolean = false, checkCancelled: () -> Unit): String {
@@ -198,11 +217,15 @@ internal class CoddyDaemonLauncher(
 
     fun restart(host: String, fixedPort: Int, checkCancelled: () -> Unit): String {
         val url = daemonUrl(host, fixedPort)
-        requireOwner(url)
+        // A guest window may reconnect, but must never restart another project's process.
+        if (!owns(url)) {
+            requireOwner(url)
+            return attachOrStart(host, fixedPort, checkCancelled = checkCancelled)
+        }
         val command = mutableListOf(binary.absolutePath, "serve", "restart", "--home", home.absolutePath)
         val output = runCommand(command)
         val readyUrl = awaitReady(url, output, checkCancelled)
-        requireOwner(readyUrl)
+        if (!owns(readyUrl)) throw IllegalStateException(FoxxyCodeBundle.message("process.error.coddyLaunchConflict", readyUrl))
         syncExtension(readyUrl)
         return readyUrl
     }

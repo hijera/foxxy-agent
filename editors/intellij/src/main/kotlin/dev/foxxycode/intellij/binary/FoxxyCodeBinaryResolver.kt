@@ -128,12 +128,12 @@ object FoxxyCodeBinaryResolver {
 
     fun supportsFrontendExtensionsHelp(help: String): Boolean = help.contains("-add-extension")
 
-    fun supportsCoddyVersion(version: String): Boolean {
+    fun supportsCoddyVersion(version: String, minimumPatch: Int = 60): Boolean {
         val parts = Regex("""(\d+)\.(\d+)\.(\d+)""").find(version)?.groupValues ?: return false
         val major = parts[1].toIntOrNull() ?: return false
         val minor = parts[2].toIntOrNull() ?: return false
         val patch = parts[3].toIntOrNull() ?: return false
-        return major > 1 || (major == 1 && (minor > 4 || (minor == 4 && patch >= 60)))
+        return major > 1 || (major == 1 && (minor > 4 || (minor == 4 && patch >= minimumPatch)))
     }
 
     /**
