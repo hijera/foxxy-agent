@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // unattendedContinuation excludes the memory child whose report serves the
@@ -41,6 +43,10 @@ type providerRecoveryObserver interface {
 }
 
 func (a *Agent) reportProviderRecovery(err error, delay time.Duration, attempt, budget int) {
+	if st := sessionStatePtr(a.state); st != nil {
+		st.AppendUILogNotice(session.CountUserTurns(a.state.GetMessages()), fmt.Sprintf(
+			"Provider failed: %v. Continuing in %s (attempt %d of %d).", err, humanDuration(delay), attempt, budget))
+	}
 	if observer, ok := a.server.(providerRecoveryObserver); ok {
 		observer.ProviderRecovery(err, delay, attempt, budget)
 	}

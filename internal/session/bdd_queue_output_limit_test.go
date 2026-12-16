@@ -92,13 +92,18 @@ func (s *queueOutputLimitScenario) queuedPromptsRun() error {
 			return err
 		}
 		var lastUser string
+		var steering []string
 		for _, m := range req.Messages {
 			if m.Role == "user" && !strings.Contains(m.Content, "<turn_context>") {
 				lastUser = m.Content
+				if strings.Contains(m.Content, "UNREAD_STEER_") {
+					steering = append(steering, m.Content)
+				}
 			}
 		}
 		if i == 0 {
-			first, second := strings.Index(lastUser, "UNREAD_STEER_FIRST"), strings.Index(lastUser, "UNREAD_STEER_SECOND")
+			batch := strings.Join(steering, "\n")
+			first, second := strings.Index(batch, "UNREAD_STEER_FIRST"), strings.Index(batch, "UNREAD_STEER_SECOND")
 			if first < 0 || second <= first {
 				return fmt.Errorf("steering batch=%q, want both corrections in their original order", lastUser)
 			}
@@ -129,12 +134,17 @@ func (s *queueOutputLimitScenario) transcriptKeepsLimit() error {
 	for _, msg := range s.state.GetMessages() {
 		transcript.WriteString(msg.Content)
 	}
-	for _, want := range []string{"PARTIAL_OUTPUT_4096", "output limit", "4096", "FIRST_DEFERRED", "SECOND_DEFERRED"} {
+	for _, want := range []string{"PARTIAL_OUTPUT_4096", "FIRST_DEFERRED", "SECOND_DEFERRED"} {
 		if !strings.Contains(transcript.String(), want) {
 			return fmt.Errorf("transcript is missing %q", want)
 		}
 	}
-	return nil
+	for _, msg := range s.state.GetMessages() {
+		if msg.Role == llm.RoleAssistant && msg.Truncated && strings.Contains(msg.Content, "PARTIAL_OUTPUT_4096") {
+			return nil
+		}
+	}
+	return fmt.Errorf("transcript does not mark the partial answer as truncated")
 }
 
 func (s *queueOutputLimitScenario) queueEmpty() error {
@@ -156,7 +166,7 @@ func TestMessageQueueOutputLimitFeature(t *testing.T) {
 		sc.Step(`^the user starts that output-limited turn$`, s.run)
 		sc.Step(`^the unread steering runs before the two deferred prompts$`, s.queuedPromptsRun)
 		sc.Step(`^each queued message appears exactly once in the transcript$`, s.queuedMessagesOnce)
-		sc.Step(`^the truncated answer and its limit notice remain in the transcript$`, s.transcriptKeepsLimit)
+		sc.Step(`^the truncated answer remains marked in the transcript$`, s.transcriptKeepsLimit)
 		sc.Step(`^no queued messages remain after the deferred answers$`, s.queueEmpty)
 	}, Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/message_queue_output_limit.feature"}, TestingT: t, Strict: true}}
 	if suite.Run() != 0 {

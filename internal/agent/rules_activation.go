@@ -139,6 +139,42 @@ func withoutTargets(rs []*rules.Rule, paths []string) []*rules.Rule {
 	return out
 }
 
+// deliveredRules returns the rules the model can read in msgs, by the path of
+// their attachment, with the text each was last attached with: the rule
+// attachments of user messages (a rule the user named, one a mentioned path
+// activated) and of tool results (one a call activated), in the window the
+// provider is sent - the summary rows of the chain and the tail after them
+// (session.LLMWindow). A summary itself does not count: whatever of a rule a summarizer retold is not
+// the rule, and the next match attaches it whole. The exception is the part of
+// an in-turn row in front of the summary: it is the turn's request as the user
+// sent it, rule attachments included, so the rules it carries are delivered. A
+// block the cap on that part cut through is not a block (mention.Blocks reads
+// only whole ones), and one the cut merely made look whole carries other text,
+// which the next match replaces by the rule itself.
+func deliveredRules(msgs []llm.Message) map[string]string {
+	out := map[string]string{}
+	for _, m := range session.MessagesForLLM(msgs) {
+		var text string
+		switch {
+		case m.CompactionSummary:
+			text, _, _ = session.SplitInTurnSummary(m.Content)
+		case m.Role == llm.RoleUser:
+			text = m.Content
+		case m.Role == llm.RoleTool:
+			text = m.Rules
+		}
+		if !strings.Contains(text, `kind="rule"`) {
+			continue
+		}
+		for _, blk := range mention.Blocks(text) {
+			if blk.Kind == mention.KindRule {
+				out[blk.Path] = blk.Body(text)
+			}
+		}
+	}
+	return out
+}
+
 // ruleAttachmentKey is how an attached rule resource is known in the history:
 // the path and the text its <foxxycode_attachment> element carries, read back from
 // the element itself so the two sides can never spell the path differently.
@@ -225,12 +261,7 @@ func (a *Agent) rulesRendered(mode string) bool {
 	if a.subagent != nil && strings.TrimSpace(a.subagent.PromptTemplate) != "" {
 		return false
 	}
-	promptsDir := a.cfg.Prompts.ResolvedDir(a.state.GetCWD())
-	var variants []string
-	if a.cfg.Prompts.PerProviderEnabled() {
-		variants = a.promptVariants()
-	}
-	return prompts.RendersRules(mode, variants, promptsDir, a.cfg.Prompts.AgentFile(), a.cfg.Prompts.PlanFile(), a.cfg.Prompts.DocsFile(), a.cfg.Prompts.AskFile())
+	return prompts.RendersRules(mode, a.promptTemplates())
 }
 
 // rereadRules discovers the session's rules afresh, which starts a new rules

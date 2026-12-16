@@ -2,7 +2,7 @@ package agent
 
 import "testing"
 
-func TestModeToolCallRefusedOnlyUnderTheGuard(t *testing.T) {
+func TestToolCallRefusedByModeAndPlanGuard(t *testing.T) {
 	cases := []struct {
 		name      string
 		mode      string
@@ -14,11 +14,11 @@ func TestModeToolCallRefusedOnlyUnderTheGuard(t *testing.T) {
 		{name: "plan_exit allowed by default", mode: "plan", tool: "plan_exit", noSelfRun: false, refused: false},
 		{name: "write refused under the guard", mode: "plan", tool: "write", noSelfRun: true, refused: true},
 		{name: "apply_patch refused under the guard", mode: "plan", tool: "apply_patch", noSelfRun: true, refused: true},
-		{name: "write still runs without the guard", mode: "plan", tool: "write", noSelfRun: false, refused: false},
+		{name: "write refused by the plan allowlist", mode: "plan", tool: "write", noSelfRun: false, refused: true},
 		{name: "allowlisted tool always runs", mode: "plan", tool: "plan_write", noSelfRun: true, refused: false},
 		{name: "MCP tools stay reachable in plan mode", mode: "plan", tool: "srv__do", noSelfRun: true, refused: false},
 		{name: "agent mode is never restricted", mode: "agent", tool: "write", noSelfRun: true, refused: false},
-		{name: "docs mode is untouched by the plan guard", mode: "docs", tool: "write", noSelfRun: true, refused: false},
+		{name: "docs mode refuses tools outside its own allowlist", mode: "docs", tool: "write", noSelfRun: true, refused: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,13 +36,13 @@ func TestModeToolRefusalMentionsTheToolAndMode(t *testing.T) {
 		t.Fatal("refusal message must not be empty")
 	}
 	for _, want := range []string{"write", "plan"} {
-		if !contains(msg, want) {
+		if !planNoSelfRunContains(msg, want) {
 			t.Errorf("refusal %q should mention %q", msg, want)
 		}
 	}
 }
 
-func contains(s, sub string) bool {
+func planNoSelfRunContains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
 }
 

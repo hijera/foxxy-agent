@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cucumber/godog"
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -81,7 +82,7 @@ func (s *draftPermissionSender) RequestPermission(_ context.Context, _ acp.Permi
 func runDraftTurn(t *testing.T, interrupt, denied bool, outputTokens int) (string, *progressSender, error) {
 	t.Helper()
 	cwd := t.TempDir()
-	path := filepath.Join(cwd, "hello.txt")
+	path := filepath.Join(cwd, "hello-世界.txt")
 	sender := &progressSender{}
 	provider := &draftProvider{path: path, sender: sender, outputTokens: outputTokens}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -174,7 +175,7 @@ func TestToolInputProgressWithoutReportedUsageCountsArgumentsOnce(t *testing.T) 
 	}
 	encodedPath, _ := json.Marshal(path)
 	args := `{"path":` + string(encodedPath) + `,"content":"hello\nworld"}`
-	want := estimateTokensFromRunes(len("write" + args))
+	want := estimateTokensFromRunes(utf8.RuneCountInString("write" + args))
 	updates, _ := sender.progress()
 	last := updates[len(updates)-1]
 	if last.OutputTokens != want || !last.Estimated {
