@@ -11,6 +11,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/agent"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/serve"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webauth"
 )
@@ -50,6 +51,10 @@ type Options struct {
 	// ExtraAuthTokens are bearer tokens supplied out of band (--auth-token,
 	// FOXXYCODE_HTTP_TOKEN) so a credential need not be written into config.yaml.
 	ExtraAuthTokens []string
+	// UnbuiltSections names the settings sections this binary cannot run
+	// (config.UISchemaJSONHiding): the form leaves them out, and a save still
+	// writes them back.
+	UnbuiltSections []string
 	// ExtraLogin is a web sign-in account supplied out of band (FOXXYCODE_HTTP_USER,
 	// FOXXYCODE_HTTP_PASSWORD), for the same reason: it enables the form on its own
 	// and never reaches the file, so a save from the settings screen cannot
@@ -70,6 +75,11 @@ type Options struct {
 	// withdraws the offer when it stops. Nil means this server alone owns a
 	// waker of its own (AttachBackgroundWaker).
 	Wakes agent.WakeSurfaces
+	// Status builds the document GET /foxxycode/status answers (foxxycode serve passes
+	// Runtime.StatusDocument). Nil leaves the route unregistered, so a server
+	// that is not given one answers 404 for it, as a server of an older version
+	// does.
+	Status func() serve.StatusDocument
 }
 
 // LocalEditorOptions are the settings the IDE-compatible startup needs.
