@@ -7,6 +7,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
+import com.intellij.util.PathUtil
 import com.sun.net.httpserver.HttpServer
 import dev.foxxycode.intellij.diff.FoxxyCodeToolExecutor
 import dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService
@@ -31,7 +32,8 @@ class FoxxyCodeHookService(private val project: Project) : Disposable {
         val matcher = FoxxyCodeSettings.coddyMatcher(settings)
         if (matcher.isEmpty() && !settings.trackOpenFiles) return stop()
         fun install(http: HttpServer) {
-            val classPath = File(FoxxyCodeHookProcess::class.java.protectionDomain.codeSource.location.toURI())
+            // PluginClassLoader can return a CodeSource with no location in a packaged IDE.
+            val classPath = File(PathUtil.getJarPathForClass(FoxxyCodeHookProcess::class.java))
             val executable = if (SystemInfo.isWindows) "java.exe" else "java"
             val java = File(File(System.getProperty("java.home"), "bin"), executable)
             val url = "http://127.0.0.1:${http.address.port}/"

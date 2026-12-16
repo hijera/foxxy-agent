@@ -46,6 +46,8 @@ The pre-send `window.foxxycodeBeforeSend(snapshotId)` hook pushes open-buffer te
 
 With **Coddy 1.4.60 or newer**, the same execution switches use Coddy's synchronous `ToolExecute` hook. Disabling execution removes the corresponding handlers. Open-file tracking controls `FirstPrompt` separately. The first IntelliJ window starts `coddy serve -d` on the configured port (12345 when the setting is 0). Before attaching or restarting, IntelliJ checks the live dispatcher in `<home>/serve.json` and requires its recorded home, project directory, host and port to match. If it cannot verify them, use a separate home and port for the other project. Closing a window leaves the daemon running. With unchanged launch settings, Restart runs `serve restart`. The compatibility frontend is installed through `serve --add-extension` and synchronized without deleting the working package first or blocking attachment on an optional update failure. Its project controls apply only to pages with `embed=intellij`. `plan_write` stays local to Coddy.
 
+New local Coddy chats in IntelliJ use the project directory, even when the embedded browser remembers another folder or the project is in a Git worktree. Existing sessions keep their own directory. In Coddy 1.4.95 the built-in file creation tool is `write`. Calls to `write_file` fail as an unknown tool.
+
 When IntelliJ saves a Coddy `edit`, `write` or `apply_patch` that changes the text of a project file, it opens the file for inline review. Under **Settings → Tools → FoxxyCode**, enable both **Apply file edits through the editor** and **Show native inline diffs**. Edits that Coddy performs directly bypass this review.
 
 ## VS Code

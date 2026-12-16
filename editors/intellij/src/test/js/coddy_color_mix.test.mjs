@@ -1,6 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { activate, restrictCoddyWorkspaceProjects, transformCoddyColorMix } from "../../main/resources/coddy-ui-compat/main.js";
+
+test("Coddy home uses the IDE folder on each visit, preserving shared cookies and session contexts", async () => {
+  const script = readFileSync(new URL("../../main/resources/coddy-workspace.js", import.meta.url), "utf8");
+  const dirs = { local: "C:\\Users\\example", "remote:example": "/remote" };
+  let cookies = "lang=en; coddy_workspace_dir=" + encodeURIComponent(JSON.stringify(dirs));
+  class Document {
+    get cookie() { return cookies; }
+    set cookie(value) { cookies = value; }
+  }
+  const document = new Document();
+  const context = { path: "D:\\Demo", repo_root: "D:\\Main", is_worktree: true };
+  const window = { fetch: async () => Response.json(context) };
+  const env = { window, document, Document, Response, URLSearchParams, location: { search: "" } };
+  const shared = cookies;
+  const originalFetch = window.fetch;
+  runInNewContext(script, env);
+  assert.equal(document.cookie, shared);
+  assert.equal(window.fetch, originalFetch);
+  env.location.search = "?embed=intellij";
+  runInNewContext(script, env);
+  runInNewContext(script, env);
+  assert.equal(cookies, shared);
+  assert.equal(document.cookie, "lang=en; coddy_workspace_dir=" + encodeURIComponent(JSON.stringify({ "remote:example": "/remote" })));
+  const url = "/coddy/workspace/context";
+  assert.equal((await (await window.fetch(url)).json()).repo_root, context.path);
+  assert.deepEqual(await (await window.fetch(url, { headers: { "X-Coddy-Session-ID": "s" } })).json(), context);
+  assert.deepEqual(await (await window.fetch(url + "?path=explicit")).json(), context);
+  assert.deepEqual(await (await window.fetch("https://remote" + url)).json(), context);
+  assert.equal((await (await window.fetch(url)).json()).repo_root, context.path);
+  context.is_worktree = false;
+  assert.deepEqual(await (await window.fetch(url)).json(), context);
+  document.cookie = "lang=ru";
+  assert.equal(cookies, "lang=ru");
+});
 
 test("keeps a stylesheet without color-mix unchanged", () => {
   const css = ":root{--text:#fff}.card{color:var(--text)}";

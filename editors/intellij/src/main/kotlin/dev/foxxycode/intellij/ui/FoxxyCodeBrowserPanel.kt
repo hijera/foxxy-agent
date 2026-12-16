@@ -53,6 +53,7 @@ import org.cef.callback.CefDownloadItem
 import org.cef.handler.CefDownloadHandlerAdapter
 import org.cef.handler.CefLifeSpanHandlerAdapter
 import org.cef.handler.CefLoadHandlerAdapter
+import org.cef.network.CefRequest
 import java.awt.BorderLayout
 import java.awt.datatransfer.DataFlavor
 import java.io.File
@@ -212,7 +213,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         }
         val finalUrl = if (browserUrl.contains("embed=")) browserUrl else "$browserUrl&embed=intellij"
         embeddedUrl = finalUrl
-        val b = browser ?: JBCefBrowser(finalUrl).also {
+        val b = browser ?: JBCefBrowser().also {
             browser = it
             Disposer.register(this, it)
             // JS→Kotlin channel for SPA-originated locale changes. Created before
@@ -272,6 +273,15 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
             }, it.cefBrowser)
             // After each page load: install compatibility shims/error overlay, then sync theme + locale.
             it.jbCefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
+                override fun onLoadStart(b: CefBrowser?, frame: CefFrame?, transitionType: CefRequest.TransitionType?) {
+                    if (frame?.isMain == true && frame.url.substringBefore('#') == embeddedUrl &&
+                        !FoxxyCodeProcessManager.getInstance(project).backendKind.hasNativeIdeApi
+                    ) {
+                        // Coddy reads its last folder before frontend extensions activate.
+                        frame.executeJavaScript(CODDY_WORKSPACE_JS, frame.url, 0)
+                    }
+                }
+
                 override fun onLoadEnd(b: CefBrowser?, frame: CefFrame?, httpStatusCode: Int) {
                     if (frame?.isMain == true && frame.url == embeddedUrl) {
                         injectBootstrap()
@@ -831,6 +841,10 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
 
         /** The panel hosting the FoxxyCode tool window for [project], if it is open. */
         fun forProject(project: Project): FoxxyCodeBrowserPanel? = panelsByProject[project]
+
+        private val CODDY_WORKSPACE_JS by lazy {
+            checkNotNull(FoxxyCodeBrowserPanel::class.java.getResource("/coddy-workspace.js")).readText()
+        }
 
         private val BOOTSTRAP_JS = """
             (function () {

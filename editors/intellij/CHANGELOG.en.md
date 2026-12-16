@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-16
 
+**New Coddy chats.** After a restart or plugin update, new local chats open in the IntelliJ project, including when it is in a Git worktree. Fixed a startup error that could prevent the installed plugin from registering file edits with Coddy.
+
 **Inline diffs with Coddy.** When the plugin saves a Coddy edit, IntelliJ opens the file and highlights the changes in the editor. To keep files from opening automatically, turn off native inline diffs in FoxxyCode settings.
 
 **File edits and Coddy startup.** On Windows the agent handles paths such as `\notes.txt` directly so the operation targets the file you approved. Rollback preserves changes made during a failed save. The plugin recognizes Coddy in folders with spaces in their names. The chat also shows the plan card when session storage is disabled.
