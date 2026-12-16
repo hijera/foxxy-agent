@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
 # Publish a rendered Homebrew cask to the FoxxyCode tap.
 #
-# Current Homebrew installs a cask only out of a tap, so every release commits
-# the cask it has just rendered (scripts/build-homebrew-cask.sh) to the tap
-# repository as Casks/foxxycode.rb. `brew install foxxycode-project/foxxycode-agent/foxxycode` then
-# finds it by name, and `brew upgrade` sees each new release.
+# The release workflow supplies the configured tap repository after uploading
+# the archives. A manual invocation must also specify its destination.
 #
 # The tap only moves forward. A cask for a release older than the one the tap
 # carries is skipped - that is a release job re-run for an old tag - and a cask
 # identical to the tap's changes nothing, so re-running a release is safe.
 #
 # Usage:
-#   scripts/publish-homebrew-tap.sh --version VER [options]
+#   scripts/publish-homebrew-tap.sh --version VER --tap-repo URL [options]
 #
 #   --version VER    release the cask was rendered for (required)
 #   --cask FILE      the rendered cask (default: dist/foxxycode.rb)
-#   --tap-repo URL   git URL of the tap
-#                    (default: git@github.com:foxxycode-project/homebrew-foxxycode-agent.git)
+#   --tap-repo URL   git URL of the tap (required)
 #   --branch NAME    branch of the tap (default: main)
 #
 # Environment:
@@ -30,7 +27,7 @@ set -euo pipefail
 
 version=""
 cask="dist/foxxycode.rb"
-tap_repo="git@github.com:foxxycode-project/homebrew-foxxycode-agent.git"
+tap_repo=""
 branch="main"
 
 while [ $# -gt 0 ]; do
@@ -50,6 +47,7 @@ die() {
 }
 
 semver_re='^[0-9]+\.[0-9]+\.[0-9]+$'
+[ -n "$tap_repo" ] || die "--tap-repo is required"
 [ -n "$version" ] || die "--version is required"
 [[ "$version" =~ $semver_re ]] || die "--version must be X.Y.Z, got ${version}"
 [ -f "$cask" ] || die "no cask at ${cask}; render it first with scripts/build-homebrew-cask.sh"

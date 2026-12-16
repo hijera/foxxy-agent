@@ -125,11 +125,11 @@ Counts cover direct dependencies and development, peer and optional dependencies
 
 Go and UI sources after path and brand normalization. This includes tests. A patch is a textual difference and may include formatting changes.
 
-- Imported вЂ” 30
-- Unchanged вЂ” 1131
-- Patches вЂ” 1047
-- Extensions вЂ” 703
-- Omitted вЂ” 17
+- Imported — 30
+- Unchanged — 1131
+- Patches — 1047
+- Extensions — 703
+- Omitted — 17
 
 Run `python scripts/upstream.py packages --upstream d20b67354531568777a1b759c83edf3a8195fa8b --export build/overlay` for the per-file inventory, dependency names, fork sources and shared source diff.
 See [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md) for the update procedure.

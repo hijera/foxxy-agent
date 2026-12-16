@@ -1,19 +1,5 @@
-# Install the FoxxyCode cask with a real, current Homebrew on macOS.
-#
-# Current Homebrew loads a cask only out of a tap (issue #269), so the release
-# job publishes every cask to foxxycode-project/homebrew-foxxycode-agent and the
-# documentation installs it with `brew install foxxycode-project/foxxycode-agent/foxxycode`.
-# Nothing on Linux can prove that command works; this job runs it, and checks
-# the result with scripts/check-homebrew-cask.sh:
-#   - the cask this checkout renders, for the latest published release, out of a
-#     throwaway local tap: pull requests that touch the cask, manual and weekly
-#     runs;
-#   - the cask published to the tap, installed by name: release, manual and weekly
-#     runs, with the version a release has just published when it supplies one.
-# The weekly run catches a Homebrew release that stops installing the tap's
-# cask before a user does: Homebrew 7 changed how a cask may be loaded, which
-# stanzas it accepts and which taps it trusts.
-
+# Test the locally rendered cask on pull requests and scheduled runs.
+# When a tap is configured, also verify it after publication and on schedule.
 name: Homebrew tap
 
 on:
@@ -67,7 +53,8 @@ jobs:
           scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb
 
       - name: Install the published cask by name
-        if: inputs.version != '' || github.event_name != 'pull_request'
+        if: vars.HOMEBREW_TAP != '' && github.event_name != 'pull_request'
         env:
+          TAP: ${{ vars.HOMEBREW_TAP }}
           VERSION: ${{ inputs.version }}
-        run: scripts/check-homebrew-cask.sh --tap foxxycode-project/foxxycode-agent ${VERSION:+--version "$VERSION"}
+        run: scripts/check-homebrew-cask.sh --tap "$TAP" ${VERSION:+--version "$VERSION"}

@@ -7,7 +7,7 @@
 #                 change before a release carries it. Current Homebrew refuses a
 #                 cask given by its path, so a tap is the only way in;
 #   --tap NAME    the published cask, installed by name from that tap exactly as
-#                 the documentation says (default: foxxycode-project/foxxycode-agent).
+#                 the documentation says (OWNER/NAME).
 #
 # Either way it checks that `foxxycode -v` prints the version, that the linked
 # binary lives in the Caskroom with no quarantine attribute left on it, that the
@@ -19,7 +19,7 @@
 # macOS with Homebrew only; it refuses to run over an installed foxxycode cask.
 #
 # Usage:
-#   scripts/check-homebrew-cask.sh [--cask FILE | --tap NAME] [--version VER] [--keep]
+#   scripts/check-homebrew-cask.sh (--cask FILE | --tap NAME) [--version VER] [--keep]
 #
 #   --version VER   oldest version the installed cask may be: after a release,
 #                   the one it has just published (a re-run for an older tag
@@ -28,7 +28,7 @@
 set -euo pipefail
 
 cask_file=""
-tap="foxxycode-project/foxxycode-agent"
+tap=""
 version=""
 keep=0
 
@@ -64,6 +64,9 @@ fail() {
     exit 1
 }
 
+if [[ -n "$cask_file" && -n "$tap" ]] || [[ -z "$cask_file" && -z "$tap" ]]; then
+    fail "provide either --cask FILE or --tap OWNER/NAME"
+fi
 [ "$(uname -s)" = "Darwin" ] || fail "the cask installs macOS archives; run this on macOS"
 # Developer mode lifts the rules a user's Homebrew applies (casks from paths and
 # URLs among them), so the check runs without it.
@@ -89,16 +92,19 @@ step "$(brew --version | head -n 1) on macOS $(sw_vers -productVersion) $(uname 
 
 if [ -n "$cask_file" ]; then
     [ -f "$cask_file" ] || fail "no cask at ${cask_file}"
-    tap="foxxycode-check/local"
-    brew untap "$tap" >/dev/null 2>&1 || true
+    tap="foxxycode-check/local-$$-$RANDOM"
     step "a throwaway tap ${tap} with ${cask_file}"
     # A tap is a directory under Library/Taps; `brew tap-new` would also turn
     # Homebrew's developer mode on for good, on whatever Mac runs this.
-    tap_dir="$(brew --repository)/Library/Taps/foxxycode-check/homebrew-local"
-    mkdir -p "${tap_dir}/Casks"
+    owner_dir="$(brew --repository)/Library/Taps/foxxycode-check"
+    tap_dir="$owner_dir/homebrew-${tap#*/}"
+    mkdir -p "$owner_dir"
+    # Claim the directory atomically. Never reuse or untap an existing tap.
+    mkdir "$tap_dir" || fail "cannot create temporary tap at $tap_dir"
     added_tap="$tap"
+    mkdir "$tap_dir/Casks"
     cp "$cask_file" "${tap_dir}/Casks/foxxycode.rb"
-elif ! brew tap | grep -qx "$tap"; then
+elif ! brew tap | grep -Fqx "$tap"; then
     # `brew install <tap>/foxxycode` adds the tap by itself; remember to remove it.
     added_tap="$tap"
 fi

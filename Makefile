@@ -182,10 +182,8 @@ install:
 # published release: make brew VERSION=X.Y.Z
 #
 # `brew-cask-check` installs that rendered cask with a real Homebrew out of a
-# throwaway local tap and checks what it linked (macOS only); BREW_TAP=
-# foxxycode-project/foxxycode-agent checks the published cask by name instead. `brew-publish`
-# commits the rendered cask to the tap foxxycode-project/homebrew-foxxycode-agent, which the
-# release job does for every release.
+# throwaway local tap (macOS only). BREW_TAP=owner/name checks a published tap.
+# For manual publication pass BREW_TAP_REPO with the destination Git URL.
 #
 # `brew-formula` renders the Homebrew formula (packaging/homebrew/foxxycode-formula.rb.tmpl)
 # for the source archive of a release - that is the artefact homebrew/core takes,
@@ -214,7 +212,7 @@ brew-cask-check:
 	scripts/check-homebrew-cask.sh $(if $(BREW_TAP),--tap "$(BREW_TAP)",--cask "$(DIST_DIR)/foxxycode.rb")
 
 brew-publish:
-	scripts/publish-homebrew-tap.sh --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
+	scripts/publish-homebrew-tap.sh --tap-repo "$(BREW_TAP_REPO)" --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
 
 brew-formula:
 	scripts/build-homebrew-formula.sh --version "$(VERSION)" --out "$(DIST_DIR)/formula"
@@ -504,7 +502,6 @@ check-windows:
 	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=swarm ./...
 	GOOS=windows go vet -tags=http,swarm ./...
-	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
 

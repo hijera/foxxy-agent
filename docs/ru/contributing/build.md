@@ -274,15 +274,15 @@ User unit устанавливается, но не включается, и pos
 make brew VERSION=0.2.63
 ```
 
-**`scripts/build-homebrew-cask.sh`** заполняет **`packaging/homebrew/foxxycode.rb.tmpl`** версией и SHA-256 обоих архивов macOS, записывая **`dist/foxxycode.rb`**. Он берёт эти архивы из **`DIST_DIR`**, когда они там есть (что верно для задания релиза сразу после кросс-компиляции), а иначе скачивает их из GitHub-релиза: cask закрепляет checksums, поэтому его можно рендерить только для версии, чьи архивы существуют.
+**`scripts/build-homebrew-cask.sh`** заполняет **`packaging/homebrew/foxxycode.rb.tmpl`** версией и SHA-256 обоих архивов macOS, записывая **`dist/foxxycode.rb`**. При наличии архивов в **`DIST_DIR`** скрипт вычисляет их контрольные суммы. Иначе он читает **`SHA256SUMS`** из релиза.
 
-Установите отрендеренный файл для проверки.
+На macOS проверьте установку через временный tap. После проверки скрипт удалит установленный cask и временный tap.
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check
 ```
 
-Cask связывает **`foxxycode`**, **`foxxycode.1`** и оба скрипта completion, поэтому архивы релиза **`darwin`** и **`linux`** несут эти файлы рядом с бинарником. Он рекомендует **`tmux`** в своих **`caveats`** вместо объявления: у **`depends_on`** cask нет необязательной формы, а FoxxyCode работает без tmux, поэтому cask называет его и ничего не устанавливает. Каждый релиз публикует **`foxxycode.rb`** как артефакт, а **`brew install --cask <url>`** устанавливает из него.
+Cask связывает **`foxxycode`**, **`foxxycode.1`** и оба скрипта completion, поэтому архивы релиза **`darwin`** и **`linux`** несут эти файлы рядом с бинарником. Он рекомендует **`tmux`** в своих **`caveats`** вместо объявления: у **`depends_on`** cask нет необязательной формы, а FoxxyCode работает без tmux, поэтому cask называет его и ничего не устанавливает. Каждый релиз публикует **`foxxycode.rb`** как артефакт. Настройка публикации в tap описана в [руководстве по Homebrew](../getting-started/homebrew.md).
 
 ### Homebrew formula
 
@@ -608,12 +608,14 @@ gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z
 
 **`make security`** запускает security gate проекта над checkout: trivy (уязвимости зависимостей, секреты; misconfig только отчёт), semgrep (SAST) и govulncheck (уязвимости Go, до которых доходит код, включая стандартную библиотеку закреплённого toolchain), - с теми же версиями и порогами, которые workflow [**Security scan**](../../../.github/workflows/security.yaml) использует на pull request. **`make sec-report`** сканирует без сбоя на находках. Отчёты попадают в **`dist/security/`**. Раннер, параметры gate и triage описаны в [Сканировании AppSec](security-scanning.md).
 
-## **`go install` из upstream**
+## **`go install` из клона**
+
+Выполните команду в корне клона. Установка по версии через `@latest` несовместима с директивой `replace` в `go.mod`.
 
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
+Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=33cbb813e054e233 -->
+<!-- docsgen:source sha256=5b5a73d098fd0e77 -->

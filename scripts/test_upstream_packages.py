@@ -8,6 +8,20 @@ from upstream_rebrand import scan_text
 
 
 class PackageTests(GitRepoCase):
+    def test_imports_are_exercised_in_platform_jobs(self):
+        from pathlib import Path
+        import yaml
+
+        root = Path(__file__).resolve().parents[1]
+        from upstream_imports import IMPORTS
+        dependencies = (root / "scripts/upstreamimports/dependencies.go").read_text(encoding="utf-8")
+        for name in IMPORTS:
+            self.assertIn(f'_ "{name}"', dependencies)
+        jobs = yaml.safe_load((root / ".github/workflows/tests-on-pr.yaml").read_text(encoding="utf-8"))["jobs"]
+        for job in ("test", "test-windows", "test-macos"):
+            self.assertTrue(any("scripts/upstream_imports.py" in step.get("run", "")
+                                for step in jobs[job]["steps"]), job)
+
     def test_exact_import_boundary(self):
         for suffix, owner in (("tui", "EvilFreelancer/coddy-agent"),
                               ("tui2", "hijera/foxxycode-agent"),
@@ -87,12 +101,14 @@ class PackageTests(GitRepoCase):
         from upstream_packages import updated_pin
 
         target = "a" * 40
-        mod = f"require {MODULE} v1.0.0\nreplace {MODULE} => {REPOSITORY} v1.0.0\n".encode()
+        mod = f"require {MODULE} v1.0.0 // pinned\nreplace {MODULE} => {REPOSITORY} v1.0.0 // mirror\n".encode()
         sums = f"other v1 h1:s\n{REPOSITORY} v1.0.0 h1:x\n{REPOSITORY} v1.0.0/go.mod h1:y\n".encode()
         info = {"Path": REPOSITORY, "Version": "v1.1.0", "Origin": {"Hash": target},
                 "Sum": "h1:a", "GoModSum": "h1:b"}
         result = updated_pin(mod, sums, target, info)
         self.assertEqual(result[0].count(b"v1.1.0"), 2)
+        self.assertEqual(result[0], mod.replace(b"v1.0.0", b"v1.1.0"))
+        self.assertFalse(scan_text("go.mod", result[0]))
         self.assertTrue(result[1].startswith(b"other v1 h1:s\n"))
         self.assertEqual(updated_pin(*result, target, info), result)
         with self.assertRaises(ValueError):
@@ -103,11 +119,27 @@ class PackageTests(GitRepoCase):
     def test_pin_rejects_coupled_packages_before_go_download(self):
         from upstream_imports import MODULE
         self.write("go.mod", "module " + MODULE + "\n")
-        self.write("external/cli/markup/tool.go", f'package markup\nimport "{MODULE}/internal/core"\n')
+        self.write("external/cli/markup/tool.go", f'package markup\nimport /* keep */ "{MODULE}/internal/core"\n')
         self.commit("new upstream")
         failure = self.run_script("pin-imports", "--to", "HEAD", "--write", expected=2)
         self.assertIn("no longer independent", failure.stderr)
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_imports_are_parsed_across_build_tags(self):
+        from upstream_imports import MODULE
+        from upstream_packages import classify
+
+        source = f'''//go:build linux
+package tui
+import ( _ `{MODULE}/internal/core` )
+'''
+        files = {"keys_linux.go": source.encode()}
+        self.assertEqual(classify("external/cli/tui", files, set()), ("coupled", "internal/core"))
+        files = {"keys.go": b"package tui\n/*\n" + source.encode() + b"*/\n",
+                 "keys_test.go": source.encode()}
+        self.assertEqual(classify("external/cli/tui", files, set())[0], "import")
+        with self.assertRaises(ValueError):
+            classify("external/cli/tui", {"keys.go": b"package tui\nimport ("}, set())
 
     def test_patch_omits_direct_imports_but_preserves_subpackages(self):
         from upstream_actions import adapt_patch

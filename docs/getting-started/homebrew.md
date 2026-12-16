@@ -26,19 +26,21 @@ shape for that job; it is only the wrong shape for Homebrew's own repository.
 
 ## Installing today
 
+If the publisher provides a tap, replace **`owner/name`** with its name. Otherwise download the macOS archive from [Releases](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
-Every release publishes **`foxxycode.rb`** beside the archives, rendered with the checksums of the two
-macOS archives of that same tag. This installs and upgrades by hand: Homebrew cannot see new
-versions of a cask it did not get from a tap, so a new release means running the command again.
+Each release publishes **`foxxycode.rb`** with checksums for both macOS archives.
+To test the cask from a checkout, run **`make brew VERSION=X.Y.Z`** and **`make brew-cask-check`**.
 
-A tap would let **`brew upgrade`** track releases on its own, and is also the documented home for
-anything Homebrew's official repositories decline
-([Package Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy#scope-and-third-party-taps)).
-This fork deliberately has none: a tap is a second repository to keep current, and the release
-asset above already installs and upgrades with one command.
+For automatic publication, create **`owner/homebrew-name`** with a **`main`** branch.
+In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** variable to
+**`owner/name`** and the **`HOMEBREW_TAP_DEPLOY_KEY`** secret to an SSH private key with write access to that tap.
+After uploading release assets the workflow updates the cask and checks installation on macOS.
+Leaving the variable unset limits publication to GitHub Releases.
+Run **`brew upgrade --cask foxxycode`** to upgrade from the tap.
 
 ## The formula
 

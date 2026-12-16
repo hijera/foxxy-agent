@@ -136,8 +136,10 @@ sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb   # или: sudo dnf ins
 
 **macOS** — Homebrew-каск из того же релиза:
 
+Если издатель настроил tap, замените **`owner/name`** его именем. Для установки без tap скачайте архив macOS из [релизов](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Можно также скачать архив для своей платформы из **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** и добавить исполняемый файл **`foxxycode`** в **`PATH`**. Подробнее обо всех способах — **[`docs/getting-started/install.md`](docs/getting-started/install.md)**.
@@ -164,8 +166,10 @@ brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/downlo
 
 **Установка через Go (минимальный модуль без тегов `http` / `ui`)**
 
+Выполните команду в корне клона. Установка по версии через `@latest` несовместима с директивой `replace` в `go.mod`.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
 Примечание: `go install` называет исполняемый файл по каталогу пакета (**`foxxycode`**). Чтобы получить **`foxxycode http`**, встроенный SPA, планировщик и память, используйте **архив релиза** или **соберите проект из исходников** (см. [Установку](#установка)).
@@ -723,7 +727,7 @@ echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":
 | **Полная сборка из исходников** | `make build TAGS="http ui scheduler memory cli browser gateway"` | то же, что в релизном архиве | Тем, кто правит код форка или собирает под платформу, которой нет в релизах |
 | **Лёгкая сборка, только ACP** | `make build` (без тегов) | ACP-сервер, сессии, промпты, инструменты | Встраиванию в редактор или скрипт по ACP и минимальным контейнерам (`scratch`, distroless, ФС только для чтения): нет HTTP, SPA, планировщика и памяти — самый маленький исполняемый файл |
 | **Шлюз мессенджеров** | уже в релизном архиве CLI и настольном приложении; лёгкая своя сборка: `make build TAGS="http ui scheduler memory gateway.telegram"` либо `docker-compose.dev.yml` | подкоманда `foxxycode gateway` | Телеграм-боту с изолированными сессиями пользователей. Тега `gateway` нет только в публикуемом Docker-образе — для него соберите свой образ |
-| **`go install`** | `go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
+| **`go install`** | `go install ./cmd/foxxycode` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
 
 Собрать нестандартный набор помогает мастер **`python scripts/build.py`** (русскоязычное меню,
 пресеты тегов и выбор целевых платформ) — см. **[docs/contributing/build.md](docs/contributing/build.md#interactive-build-wizard)**.

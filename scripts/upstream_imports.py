@@ -30,6 +30,7 @@ def dependency_line(path: str, line: str) -> bool:
         return bool(re.fullmatch(r'(?:import\s+)?(?:[\w.]+\s+)?(["\x60])(?:' +
                                  "|".join(map(re.escape, IMPORTS)) + r')\1', text))
     if path == "go.mod":
+        text = text.partition("//")[0].rstrip()
         return bool(re.fullmatch(rf"(?:require )?{re.escape(MODULE)} v[\w.+-]+|"
                                  rf"replace {re.escape(MODULE)} => {re.escape(REPOSITORY)} v[\w.+-]+", text))
     return path == "go.sum" and text.startswith(REPOSITORY + " v")

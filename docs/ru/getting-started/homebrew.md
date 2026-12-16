@@ -28,19 +28,21 @@ Go, без Node и без сборки, и именно на него указы
 
 ## Установка сейчас
 
+Если издатель настроил tap, замените **`owner/name`** его именем. Для установки без tap скачайте архив macOS из [релизов](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
-Каждый релиз публикует рядом с архивами **`foxxycode.rb`** с контрольными суммами двух архивов для
-macOS того же тега. Устанавливается и обновляется такой cask вручную. Homebrew не видит новых
-версий cask, полученного не из тапа, поэтому с выходом нового релиза команду нужно запустить снова.
+Каждый релиз публикует **`foxxycode.rb`** с контрольными суммами обоих архивов для macOS.
+Для проверки cask из клона используйте **`make brew VERSION=X.Y.Z`** и **`make brew-cask-check`**.
 
-Чтобы **`brew upgrade`** отслеживал релизы, пока FoxxyCode нет в homebrew/core, тот же cask нужно
-положить в наш тап (`brew tap foxxycode-project/foxxycode`). Это отдельный репозиторий, и он ещё не создан.
-Кроме того, по документации Homebrew тап служит местом для всего, что отклоняют официальные
-репозитории Homebrew
-([Package Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy#scope-and-third-party-taps)).
+Для автоматической публикации создайте репозиторий **`owner/homebrew-name`** с веткой **`main`**.
+В настройках GitHub Actions основного проекта задайте переменную **`HOMEBREW_TAP`** со значением
+**`owner/name`** и секрет **`HOMEBREW_TAP_DEPLOY_KEY`** с закрытым SSH-ключом для записи в этот tap.
+После загрузки файлов релиза workflow обновит cask и проверит установку на macOS.
+Если переменная не задана, релиз публикует только файлы в GitHub Releases.
+Для обновления из tap выполните **`brew upgrade --cask foxxycode`**.
 
 ## Формула
 
@@ -159,4 +161,4 @@ Cask рекомендует `tmux` в caveats (`brew install tmux`), но не �
 ссылаться на файл в релизе, а установка из формулы получает от **`foxxycode update`** подсказку
 **`brew upgrade foxxycode`**, что уже и происходит.
 
-<!-- docsgen:source sha256=6b036b622c1d589a -->
+<!-- docsgen:source sha256=bfb850103cae4c2f -->

@@ -367,22 +367,20 @@ make brew VERSION=0.2.63
 ```
 
 **`scripts/build-homebrew-cask.sh`** fills **`packaging/homebrew/foxxycode.rb.tmpl`** with the version
-and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It takes those archives from
-**`DIST_DIR`** when they are there (which is the case in the release job, right after the
-cross-compile) and downloads them from the GitHub release otherwise - a cask pins checksums, so it
-can only be rendered for a version whose archives exist.
+and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It hashes local archives in **`DIST_DIR`** or reads
+**`SHA256SUMS`** from the release.
 
-Install the rendered file to try it:
+On macOS, test the installation through a temporary tap. The check removes the cask and tap afterwards.
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check
 ```
 
 The cask links **`foxxycode`**, **`foxxycode.1`** and both completion scripts, which is why the release
 **`darwin`** and **`linux`** archives carry those files beside the binary. It recommends **`tmux`**
 in its **`caveats`** rather than declaring it: a cask's **`depends_on`** has no optional form, and
 FoxxyCode runs without tmux, so the cask names it and installs nothing. Each release publishes
-**`foxxycode.rb`** as an asset, and **`brew install --cask <url>`** installs from it.
+**`foxxycode.rb`** as an asset. See [Homebrew](../getting-started/homebrew.md) for tap publication settings.
 
 ### Homebrew formula
 
@@ -1041,10 +1039,12 @@ pull requests. **`make sec-report`** scans without failing on findings. Reports
 land in **`dist/security/`**. Runner, gate knobs and triage:
 [AppSec scanning](security-scanning.md).
 
-## **`go install` from upstream**
+## **`go install` from a checkout**
+
+Run this command from the root of a clone. Versioned installation with `@latest` is incompatible with the `replace` directive in `go.mod`.
 
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), clone the repo and use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
