@@ -3,6 +3,7 @@
 import re
 
 from upstream_branding import BRAND_REPLACEMENTS, content_replacements
+from upstream_imports import dependency_line
 
 TOKENS = tuple(BRAND_REPLACEMENTS)
 # Provenance, history and tooling that must keep naming the upstream project.
@@ -14,9 +15,7 @@ ALLOWED_PATHS = (
 )
 ALLOWED_NAMES = ("CHANGELOG",)
 URL = re.compile(r"[a-z][a-z0-9+.-]*://\S*coddy\S*", re.IGNORECASE)
-# An import path or module/repository name for the upstream project: never
-# legitimate in fork code. Other projects of the same owners (rpa-skills) are not
-# upstream branding.
+# The direct dependencies are checked separately, by exact path.
 REFERENCE = re.compile(r"(?i)github\.com/\S*coddy\S*|\bcoddy-agent\b|\bcoddy-project/"
                        r"|\bEvilFreelancer/coddy")
 # A citation of an upstream issue or pull request is provenance, not a leftover.
@@ -48,6 +47,8 @@ def scan_text(path: str, data: bytes) -> list[dict]:
     findings = []
     for number, line in enumerate(text.splitlines(), 1):
         if not any(token.lower() in line.lower() for token in TOKENS):
+            continue
+        if dependency_line(path, line):
             continue
         kind = classify(line)
         findings.append({"path": path, "kind": kind, "severity": SEVERITY[kind],

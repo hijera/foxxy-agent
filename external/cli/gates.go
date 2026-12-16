@@ -14,7 +14,7 @@ package cli
 import (
 	"context"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/agent"
 )

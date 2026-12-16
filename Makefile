@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck fmt-check check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-cask-check brew-publish brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -22,7 +22,7 @@
 #             make build TAGS="gateway.telegram"
 #             make build TAGS="http ui scheduler memory gateway"
 #             make build TAGS="http ui scheduler memory cli browser gateway swarm"
-#   Omit memory (or other tags) for a slimmer binary; runtime memory.enabled only applies when built with memory.
+#   Omit memory (or other tags) for a slimmer binary; runtime memory.enable only applies when built with memory.
 #   VERSION / LDFLAGS   embedded version string (see print-version).
 
 # Prefer a tag that points at HEAD (semantically latest if several), else nearest tag from history,
@@ -181,6 +181,12 @@ install:
 # macOS archives of a release. It needs those archives, so pass the version of a
 # published release: make brew VERSION=X.Y.Z
 #
+# `brew-cask-check` installs that rendered cask with a real Homebrew out of a
+# throwaway local tap and checks what it linked (macOS only); BREW_TAP=
+# foxxycode-project/foxxycode-agent checks the published cask by name instead. `brew-publish`
+# commits the rendered cask to the tap foxxycode-project/homebrew-foxxycode-agent, which the
+# release job does for every release.
+#
 # `brew-formula` renders the Homebrew formula (packaging/homebrew/foxxycode-formula.rb.tmpl)
 # for the source archive of a release - that is the artefact homebrew/core takes,
 # because Homebrew wants open-source command-line software built from source.
@@ -203,6 +209,12 @@ rpm:
 
 brew:
 	scripts/build-homebrew-cask.sh --version "$(VERSION)" --out "$(DIST_DIR)"
+
+brew-cask-check:
+	scripts/check-homebrew-cask.sh $(if $(BREW_TAP),--tap "$(BREW_TAP)",--cask "$(DIST_DIR)/foxxycode.rb")
+
+brew-publish:
+	scripts/publish-homebrew-tap.sh --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
 
 brew-formula:
 	scripts/build-homebrew-formula.sh --version "$(VERSION)" --out "$(DIST_DIR)/formula"
@@ -364,16 +376,20 @@ TEST_TAG_SETS := \
 	http,scheduler,ui,memory,cli,swarm \
 	$(FULL_TAGS_CSV)
 
+.PHONY: test-imports
+test-imports:
+	python scripts/upstream_imports.py
+
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
 # the one gate a change is expected to pass before it leaves this machine.
-test: test-agent-rules ui-build ui-test
+test: test-agent-rules ui-build ui-test test-imports
 	go test -tags=$(FULL_TAGS_CSV) ./...
 
 # Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run
 # it locally only when a build-tag boundary moved and one combination is not
 # enough.
-test-matrix: test-agent-rules ui-build ui-test
+test-matrix: test-agent-rules ui-build ui-test test-imports
 	go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
 		echo "go test -tags=$$tags ./..."; \
@@ -488,6 +504,8 @@ check-windows:
 	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=swarm ./...
 	GOOS=windows go vet -tags=http,swarm ./...
+	GOOS=windows go vet -tags=gateway ./...
+	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
 
 # Type-check the Android build without a device, test files included.
@@ -517,13 +535,25 @@ print-full-tags:
 print-lint-tags-no-ui:
 	@printf '%s\n' "$(LINT_TAGS_NO_UI_CSV)"
 
-# Fail on every finding rather than golangci-lint's default caps
-# (max-issues-per-linter=50, max-same-issues=3), which silently hid most of a
-# backlog of identical errcheck hits behind the first three of each kind.
+# gofmt -s over every tracked Go file, whatever its build constraints.
+fmt-check:
+	@if ! git ls-files -- '*.go' | grep -q .; then \
+		echo "fmt-check: git ls-files lists no Go file" >&2; \
+		exit 1; \
+	fi; \
+	out=$$(git ls-files -z -- '*.go' | xargs -0 -n 200 sh -c \
+		'for f do shift; [ ! -f "$$f" ] || set -- "$$@" "$$f"; done; [ $$# -eq 0 ] || exec gofmt -s -l -- "$$@"' sh) || exit 1; \
+	if [ -n "$$out" ]; then \
+		echo "gofmt -s would reformat these files (fix: gofmt -s -w <file>):" >&2; \
+		echo "$$out" >&2; \
+		exit 1; \
+	fi
+
+# Fail on every finding rather than golangci-lint's default caps.
 LINT_FLAGS := --max-issues-per-linter 0 --max-same-issues 0
 
 # Run the linter over all Go surfaces and type-check the SPA.
-lint: ui-build
+lint: fmt-check ui-build
 	golangci-lint run $(LINT_FLAGS) ./...
 	golangci-lint run $(LINT_FLAGS) --build-tags $(LINT_TAGS_NO_UI_CSV) ./...
 	golangci-lint run $(LINT_FLAGS) --build-tags $(FULL_TAGS_CSV) ./...

@@ -2,7 +2,7 @@
 
 package telegram
 
-import "github.com/hijera/foxxycode-agent/external/gateway/replyquote"
+import "github.com/EvilFreelancer/coddy-agent/external/gateway/replyquote"
 
 // What this adapter tells the model about answering into a Telegram chat. It
 // is a system prompt block the gateway contributes for the length of one turn

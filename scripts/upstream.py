@@ -19,8 +19,10 @@ from upstream_branding import BRAND_REPLACEMENTS, MODULE_REPLACEMENTS, REPOSITOR
 from upstream_campaign import campaign_markdown, close_wave, resume_report, state_tag_warnings, status_from_state
 from upstream_equivalence import build_equivalence, equivalence_markdown
 from upstream_overlap import build_overlap, overlap_markdown
+from upstream_imports import IMPORTS
+from upstream_packages import audit, packages_markdown, pin_imports, source_changes
 from upstream_policy import DEFAULT_POLICY, disposition, load_policy
-from upstream_preview import build_preview, bundle_path, preview_markdown, write_bundle
+from upstream_preview import build_preview, bundle_path, preview_markdown, read_blobs, tree, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
 from upstream_wave import build_waves, numstat_paths, wave_markdown
@@ -217,12 +219,19 @@ def risks(repo: Path, files: list[str], base: str, target: str | None,
         entry["tests"] = sorted(set(entry["tests"] + previous.get("tests", [])))
         entries[ident] = entry
     markers: dict[str, set[str]] = {}
-    for path in files:
-        if not path.endswith(".go") or path.endswith("_test.go"):
-            continue
-        texts = [blob(repo, base, path), blob(repo, fork_ref, path) if fork_ref else local_text(repo, path)]
-        if target:
-            texts.append(blob(repo, target, path))
+    production = [p for p in files if p.endswith(".go") and not p.endswith("_test.go")]
+    # Large upgrades may touch thousands of files. Read each revision in one batch.
+    revisions = {}
+    if len(production) > 8:
+        for ref in filter(None, (base, fork_ref, target)):
+            objects = tree(repo, ref)
+            blobs = read_blobs(repo, [objects.get(p) for p in production])
+            revisions[ref] = {p: blobs.get(objects.get(p, {}).get("oid"), b"").decode("utf-8", "replace")
+                              for p in production}
+    for path in production:
+        texts = [revisions[ref][path] if ref in revisions else
+                 blob(repo, ref, path) if ref else local_text(repo, path)
+                 for ref in ([base, fork_ref, target] if target else [base, fork_ref])]
         for ident in MARKER.findall("\n".join(texts)):
             markers.setdefault(ident, set()).add(path)
     touched = []
@@ -241,14 +250,19 @@ def risks(repo: Path, files: list[str], base: str, target: str | None,
 
 def obligations(files: list[str]) -> list[str]:
     result = [
-        "Branding: rename coddy -> foxxycode, Coddy -> FoxxyCode and CODDY -> FOXXYCODE in code and paths, including identifiers, imports, strings, directories and filenames; reconcile references and tests.",
+        "Review packages and upstream-policy.yaml before sync-sources. Keep fork extensions separate and review skipped paths.",
+        "Preserve local key order and formatting in dictionaries and schemas. Check parsed values, reuse fixtures "
+        "and review the diff against the PR base for unrelated rewrites.",
+        "Rebrand fork code and paths. Preserve the listed direct Go imports and their module identity in go.mod and go.sum.",
+        "For a module update, preview pin-imports at the reviewed SHA and run make test-imports after updating. "
+        "A selective port must account for the whole module change before advancing its pin.",
         "Run go test ./internal/forkguard -count=1 (registry integrity, not behavior).",
         "Run the listed guard tests in their owning packages with the required build tags; verify they actually execute.",
         "Finish with make test, make lint and make docs-check; report unavailable checks explicitly.",
     ]
     groups = [
         (("external/httpserver/",), "HTTP: align handlers, OpenAPI and docs/reference/http-api.md; add BDD coverage for changed behavior."),
-        (("external/ui/",), 'UI: preserve i18n, follow DESIGN.md, rebuild with make build TAGS="http ui", and capture changed surfaces.'),
+        (("external/ui/",), 'UI: preserve i18n, follow DESIGN.md, rebuild with make build TAGS="http ui", and capture changed surfaces. Keep generated output including chunks/ out of Git.'),
         (("internal/config/",), "Config: review schema, defaults, aliases, example, UI schema and bundled configuration skill; follow the schema publication rule."),
         (("cmd/foxxycode/", "internal/serve/"), "CLI: reconcile help, man page, completions and usage tests when commands or flags change."),
         (("internal/tools/fs/", "internal/textenc/"), "Encoding: preserve textenc.Decode/Encode and the original file encoding."),
@@ -323,7 +337,7 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
             "target": target, "fork_head": fork_ref or resolve(repo, "HEAD"), "commits": commits,
             "ledger": ledger, "pending_commits": pending, "backlog": backlog,
             "files": ordered_files, "fork_files": fork_files, "path_mappings": mappings,
-            "branding": {"replacements": BRAND_REPLACEMENTS, "scope": "code and paths",
+            "branding": {"replacements": BRAND_REPLACEMENTS, "scope": "code and paths", "preserve_imports": list(IMPORTS),
                          "module_replacements": MODULE_REPLACEMENTS, "repository_replacements": REPOSITORY_REPLACEMENTS},
             "divergences": divergences,
             "obligations": obligations(review_files), "warnings": warnings,
@@ -384,6 +398,11 @@ def state_markdown(report: dict) -> str:
 
 
 def markdown(report: dict) -> str:
+    if report["command"] == "pin-imports":
+        state = "Written" if report["written"] else "Would update" if report["changed"] else "Already pinned"
+        return f"{state} Coddy imports at {report['version']} ({report['target']})\n"
+    if report["command"] == "packages":
+        return packages_markdown(report)
     if report["command"] == "state":
         return state_markdown(report)
     if report["command"] in {"status", "resume", "close-wave"}:
@@ -392,7 +411,7 @@ def markdown(report: dict) -> str:
         return equivalence_markdown(report)
     if report["command"] == "preview":
         return preview_markdown(report)
-    if report["command"] == "apply":
+    if report["command"] in {"apply", "sync-sources"}:
         return apply_markdown(report)
     if report["command"] == "overlap":
         return overlap_markdown(report)
@@ -432,6 +451,8 @@ def markdown(report: dict) -> str:
     lines.extend(["", "Content owner mappings (preview and prepared UTF-8 hunks):", ""])
     for mapping in (report["branding"]["module_replacements"], report["branding"]["repository_replacements"]):
         lines.extend(f"- `{source}` -> `{destination}`" for source, destination in mapping.items())
+    lines.extend(["", "Preserve these exact Go imports. Subpackages are reviewed separately.", ""])
+    lines.extend(f"- `{path}`" for path in report["branding"]["preserve_imports"])
     lines.extend(["", "## Divergences to review", ""])
     if not report["divergences"]:
         lines.append("No direct match. This does not prove behavioral equivalence.")
@@ -448,6 +469,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
+    packages = commands.add_parser("packages", help="Audit Go package boundaries and isolate the fork's source patches")
+    packages.add_argument("--upstream", required=True, help="Fetched upstream revision")
+    packages.add_argument("--fork-base", default="HEAD")
+    packages.add_argument("--export", type=Path, help="New directory for inventory.json, extensions.zip and shared.diff")
+    pin = commands.add_parser("pin-imports", help="Resolve independent packages to an exact upstream revision via Go")
+    pin.add_argument("--to", required=True)
+    pin.add_argument("--write", action="store_true", help="Update the dependency and checksums (default: preview)")
+    sync = commands.add_parser("sync-sources", help="Replay fork changes on a new Go and UI source tree")
+    sync.add_argument("--from", dest="from_ref", required=True)
+    sync.add_argument("--to", required=True)
+    sync.add_argument("--write", action="store_false", dest="dry_run", help="Write clean results (default: preview)")
+    sync.set_defaults(fork_base="HEAD", include=[], exclude=[])
     scan = commands.add_parser("scan", help="Inventory an explicit upstream range without fetching or applying it")
     scan.add_argument("--from", dest="from_ref", required=True)
     scan.add_argument("--to", default="upstream/main")
@@ -521,7 +554,7 @@ def main() -> int:
     check = commands.add_parser("check", help="Plan review and checks for changes since a fork base; does not run tests")
     check.add_argument("--base", required=True)
     ledger_check = commands.add_parser("ledger-check", help="Validate ledger structure without fetching or verifying commits")
-    for command in (scan, check, ledger_check, preview, apply_command, overlap, equivalence, wave, rebrand, verify,
+    for command in (scan, check, ledger_check, preview, apply_command, packages, pin, sync, overlap, equivalence, wave, rebrand, verify,
                     verify_wave, state_command, status_command, resume, close):
         command.add_argument("--format", choices=("markdown", "json"), default="markdown")
         command.add_argument("--output", type=Path, help="Create a UTF-8 report; refuse to overwrite an existing file")
@@ -556,7 +589,12 @@ def main() -> int:
         if getattr(args, "output", None):
             output = args.output if args.command == "verify-wave" else args.output.absolute()
             args.output = bundle_path(repo, output, git, "Report")
-        if args.command == "state":
+        if args.command == "pin-imports":
+            report = pin_imports(repo, resolve(repo, args.to), git, args.write)
+        elif args.command == "packages":
+            destination = bundle_path(repo, args.export, git, "Source export") if args.export else None
+            report = audit(repo, resolve(repo, args.upstream), resolve(repo, args.fork_base), destination)
+        elif args.command == "state":
             report = state_report(repo, args)
         elif args.command == "status":
             report = state_report(repo, args)
@@ -568,22 +606,30 @@ def main() -> int:
             if not args.draft and (not args.decisions or not args.verification):
                 raise PortError("close-wave needs --decisions and --verification, or --draft")
             report = close_wave(repo, args, git, resolve)
-        elif args.command in {"preview", "apply", "overlap"}:
+        elif args.command in {"preview", "apply", "overlap", "sync-sources"}:
             base, target, fork = (resolve(repo, ref) for ref in (args.from_ref, args.to, args.fork_base))
             try:
                 git(repo, "merge-base", "--is-ancestor", base, target)
             except PortError as exc:
                 raise PortError("--from must be an ancestor of --to; choose an explicit upstream range.") from exc
-            if args.command in {"apply", "preview"}:
+            if args.command in {"apply", "preview", "sync-sources"}:
                 delta = changes(repo, base, target)
+                if args.command == "sync-sources":
+                    selected = source_changes(delta)
+                    outside = sorted(paths_in(delta) - paths_in(selected))
+                    delta = selected
                 files = paths_in(delta)
                 review_files = sorted(files | {fork_path(path) for path in files})
                 divergences, review_warnings = risks(repo, review_files, base, target, fork)
                 path_policy = policy_for(repo, args)
-            if args.command == "apply":
-                report = apply_preview(repo, base, target, fork, git, changes, fork_path, dry_run=args.dry_run,
+            if args.command in {"apply", "sync-sources"}:
+                report = apply_preview(repo, base, target, fork, git, lambda *_: delta, fork_path, dry_run=args.dry_run,
                                        policy=path_policy, divergences=divergences,
                                        include=args.include, exclude=args.exclude, review_warnings=review_warnings)
+                if args.command == "sync-sources":
+                    report["command"] = args.command
+                    report["outside_scope"] = outside
+                    report["warnings"].append("Only Go and UI sources are selected. Review skipped paths, dependencies and non-source changes separately.")
             elif args.command == "overlap":
                 report = build_overlap(repo, base, target, fork, changes, fork_path)
             else:

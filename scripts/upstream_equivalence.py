@@ -2,6 +2,8 @@
 
 import json
 
+from upstream_imports import PACKAGES
+
 
 def is_test_path(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
@@ -47,6 +49,11 @@ def build_equivalence(repo, commit: str, fork: str, git, changes, fork_path) -> 
         "adapt_upstream is the default whenever any compared file differs, is binary, non-UTF-8 or structurally undecided.",
         "A merge commit is compared against its first parent; review its constituent commits separately.",
     ]
+    if any(path.rpartition("/")[0] in PACKAGES for row in compared
+           for path in (row["fork_path"], row.get("old_path", ""))):
+        rationale = ("For directly imported packages, verify the pinned revision with pin-imports and run "
+                     "make test-imports. Keep their sources and tests in the module. Review any remaining "
+                     "files against the fork separately.")
     return {"schema_version": 1, "command": "equivalence", "base": base, "target": commit,
             "fork_head": fork, "recommendation": recommendation, "suggested_status": status,
             "identical": identical, "rationale": rationale, "counts": overlap["counts"],

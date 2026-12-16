@@ -4,9 +4,23 @@
 # and the two checksums from the macOS archives of a release and writes the
 # result to dist/foxxycode.rb. Run `make brew VERSION=X.Y.Z`.
 #
+# Current Homebrew loads a cask only out of a tap - a URL or a file path is
+# refused - so the release job publishes the rendered file to the tap
+# foxxycode-project/homebrew-foxxycode-agent (scripts/publish-homebrew-tap.sh), and
+# users run `brew install foxxycode-project/foxxycode-agent/foxxycode`.
+# scripts/check-homebrew-cask.sh installs it with a real brew on macOS.
+# docs/getting-started/homebrew.md has the whole route.
+#
 # The cask takes the same darwin archives `foxxycode update` takes, so a brew
 # install and a manual one are the same binary. The archives carry the man page
 # and the shell completions beside it, which is what the artifacts below link.
+#
+# Homebrew sets com.apple.quarantine on every cask download and carries it to
+# the extracted files. The binary is ad-hoc signed and not notarised, so with
+# the attribute in place Gatekeeper stops its first run; the postflight step
+# takes it off the one file the cask links as an executable.
+#
+# Go 1.25 and later build binaries that need macOS 12, hence the minimum below.
 #
 # The `zap` stanza names ~/.foxxycode - sessions, skills, credentials and the
 # config. Only `brew zap` removes it; `brew uninstall` leaves it alone.
@@ -25,8 +39,7 @@ cask "foxxycode" do
   sha256 arm:   "__SHA256_ARM64__",
          intel: "__SHA256_AMD64__"
 
-  url "https://github.com/hijera/foxxy-agent/releases/download/#{version}/foxxycode_#{version}_darwin_#{arch}.tar.gz",
-      verified: "github.com/hijera/foxxy-agent/"
+  url "https://github.com/hijera/foxxy-agent/releases/download/#{version}/foxxycode_#{version}_darwin_#{arch}.tar.gz"
   name "FoxxyCode Agent"
   desc "Coding agent with a console, an editor protocol and an HTTP gateway"
   homepage "https://github.com/hijera/foxxy-agent"
@@ -36,10 +49,16 @@ cask "foxxycode" do
     strategy :github_latest
   end
 
+  depends_on macos: :monterey
+
   binary "foxxycode"
   manpage "foxxycode.1"
-  binary "foxxycode.bash", target: "#{HOMEBREW_PREFIX}/etc/bash_completion.d/foxxycode"
-  binary "foxxycode.zsh",  target: "#{HOMEBREW_PREFIX}/share/zsh/site-functions/_foxxycode"
+  bash_completion "foxxycode.bash", target: "foxxycode"
+  zsh_completion "foxxycode.zsh", target: "_foxxycode"
+
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-d", "com.apple.quarantine", "{{staged_path}}/foxxycode"], must_succeed: false
+  end
 
   zap trash: "~/.foxxycode"
 
