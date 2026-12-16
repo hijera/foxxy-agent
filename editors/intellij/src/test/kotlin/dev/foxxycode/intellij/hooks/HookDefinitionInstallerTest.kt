@@ -3,12 +3,27 @@ package dev.foxxycode.intellij.hooks
 import com.google.gson.JsonParser
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HookDefinitionInstallerTest {
+    @Test
+    fun replacesTokenWithoutWritingToTheOldFile() {
+        val home = createTempDir()
+        val file = home.toPath().resolve(".foxxycode-hook-one.token")
+        Files.writeString(file, "old")
+        val old = Files.createLink(home.toPath().resolve("previous"), file)
+        val posix = Files.getFileStore(file).supportsFileAttributeView("posix")
+        if (posix) Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
+        install(home, "one")
+        assertEquals("old", Files.readString(old))
+        assertEquals("token-one", Files.readString(file))
+        if (posix) assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+    }
+
     @Test
     fun preservesEditsDuringProbeAndReplacedRegistrations() {
         val home = createTempDir()

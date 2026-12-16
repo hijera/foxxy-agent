@@ -84,9 +84,13 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	if strings.TrimSpace(res.Err) != "" {
 		return true, "", errors.New(res.Err)
 	}
-	// The bookkeeping the local tools leave behind: a filesystem write fires
-	// OnFileEdit (the transcript row and edit_applied), a plan write records
-	// the plan document and its update. Everything else has none.
+	notifyExternalToolSuccess(env, tc, preview)
+	return true, res.Output, nil
+}
+
+// Hooks and IDE executors must publish the same updates. A plan comes from the
+// arguments even when there is no session directory for an on-disk preview.
+func notifyExternalToolSuccess(env *tooling.Env, tc llm.ToolCall, preview *acp.ToolEditPreview) {
 	switch tc.Name {
 	case "write", "edit", "apply_patch":
 		if preview != nil {
@@ -95,5 +99,4 @@ func (a *Agent) tryDelegateToolCall(ctx context.Context, tc llm.ToolCall, env *t
 	case "plan_write":
 		tools.NotifyPlanWrite(env, tc.InputJSON)
 	}
-	return true, res.Output, nil
 }

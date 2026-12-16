@@ -62,6 +62,9 @@ object ToolExecPlan {
      */
     fun stripBom(s: String): String = if (s.startsWith('\uFEFF')) s.substring(1) else s
 
+    fun canRestore(writtenStamp: Long?, expected: String, currentStamp: Long, current: CharSequence): Boolean =
+        writtenStamp != null && writtenStamp == currentStamp && expected.contentEquals(current)
+
     /**
      * @param currentText the document text, or null when the file does not exist
      * @param documentDirty whether the user has unsaved changes in that document
@@ -123,6 +126,16 @@ object ReadSlice {
 }
 
 object VfsArgs {
+    // On Windows Go joins a drive-less rooted path to the workspace, while
+    // Path.resolve starts at the drive root. Leave these and drive-relative
+    // paths to the same native resolver that checked the permission.
+    fun needsNativeWindowsPath(args: JsonObject): Boolean =
+        listOf("path", "src", "dst", "cwd").any { key ->
+            val path = args.get(key)?.takeIf { it.isJsonPrimitive }?.asString ?: return@any false
+            path.startsWith('/') || path.startsWith('\\') ||
+                (path.getOrNull(1) == ':' && path.getOrNull(2) != '/' && path.getOrNull(2) != '\\')
+        }
+
     fun required(args: JsonObject, key: String, tool: String): String =
         args.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("$tool: $key is required")
@@ -262,6 +275,13 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             respond(ev, notHandled())
             return
         }
+        // Native content edits already carry the backend's resolved path.
+        if (com.intellij.openapi.util.SystemInfo.isWindows && ev.path.isBlank() &&
+            parseArgs(ev)?.let(VfsArgs::needsNativeWindowsPath) == true
+        ) {
+            respond(ev, notHandled())
+            return
+        }
         // Per-tool switches: an off tool (or one this client does not own) runs
         // in the agent itself. plan_write falls through to the document path -
         // its event carries the path/before/after preview like a plain write.
@@ -343,14 +363,16 @@ class FoxxyCodeToolExecutor(private val project: Project) {
             respond(ev, notHandled())
             return
         }
+        val stamp = doc.modificationStamp
+        val original = doc.immutableCharSequence.toString()
         val dirty = FileDocumentManager.getInstance().isDocumentUnsaved(doc)
         val d = ToolExecPlan.decide(
             path, ev.before, ev.after,
-            doc.immutableCharSequence.toString(),
+            original,
             dirty,
         )
         when (d.action) {
-            ToolExecPlan.Action.APPLY -> apply(ev, doc)
+            ToolExecPlan.Action.APPLY -> apply(ev, doc, stamp, original)
             ToolExecPlan.Action.CONFLICT -> respond(ev, failed(d.message))
             else -> respond(ev, notHandled())
         }
@@ -609,30 +631,42 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         vf.delete(this)
     }
 
-    private fun apply(ev: FoxxyCodeEditEvent, doc: Document) {
-        val original = doc.immutableCharSequence.toString()
+    private fun apply(ev: FoxxyCodeEditEvent, doc: Document, originalStamp: Long, original: String) {
+        val manager = FileDocumentManager.getInstance()
+        val replacement = ToolExecPlan.normalizeEol(ToolExecPlan.stripBom(ev.after))
+        var writtenStamp: Long? = null
         try {
             WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
-                doc.setText(ToolExecPlan.normalizeEol(ToolExecPlan.stripBom(ev.after)))
-                FileDocumentManager.getInstance().saveDocument(doc)
-                if (FileDocumentManager.getInstance().isDocumentUnsaved(doc)) {
+                check(doc.modificationStamp == originalStamp && !manager.isDocumentUnsaved(doc)) {
+                    "file changed in the editor since it was read; re-read and retry"
+                }
+                doc.setText(replacement)
+                writtenStamp = doc.modificationStamp
+                manager.saveDocument(doc)
+                if (manager.isDocumentUnsaved(doc)) {
                     throw IllegalStateException("document save was vetoed or failed")
                 }
             })
-            respond(ev, handled("applied through the IDE document"))
         } catch (e: Throwable) {
             log.warn("apply failed", e)
-            val restored = try {
+            val detail = e.message ?: "apply failed"
+            if (writtenStamp == null) {
+                respond(ev, failed("$detail; inspect the document before retrying"))
+                return
+            }
+            var restored = false
+            try {
                 WriteCommandAction.runWriteCommandAction(project, FoxxyCodeBundle.message("toolexec.command.apply"), null, {
-                    doc.setText(original)
-                    FileDocumentManager.getInstance().saveDocument(doc)
+                    // A save participant may have changed the buffer before vetoing the save.
+                    if (ToolExecPlan.canRestore(writtenStamp, replacement, doc.modificationStamp, doc.immutableCharSequence)) {
+                        doc.setText(original)
+                        manager.saveDocument(doc)
+                        restored = !manager.isDocumentUnsaved(doc) && original.contentEquals(doc.immutableCharSequence)
+                    }
                 })
-                !FileDocumentManager.getInstance().isDocumentUnsaved(doc)
             } catch (rollback: Throwable) {
                 log.warn("could not restore the document after a failed save", rollback)
-                false
             }
-            val detail = e.message ?: "apply failed"
             respond(
                 ev,
                 failed(
@@ -640,7 +674,9 @@ class FoxxyCodeToolExecutor(private val project: Project) {
                     else "$detail; the document may still contain the edit or an unsaved rollback, inspect it before retrying",
                 ),
             )
+            return
         }
+        respond(ev, handled("applied through the IDE document"))
     }
 
     private fun createFile(ev: FoxxyCodeEditEvent) {

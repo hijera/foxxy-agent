@@ -55,11 +55,7 @@ object HookDefinitionInstaller {
             }
             val hooks = objectAt(root, "hooks")
             val credential = tokenFile(home, id)
-            credential.writeText(token, StandardCharsets.UTF_8)
-            try {
-                Files.setPosixFilePermissions(credential.toPath(), setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
-            } catch (_: UnsupportedOperationException) {
-            }
+            writePrivateFile(credential, token)
             if (tools.isNotEmpty()) addExecutor(hooks, "ToolExecute", tools, java, classPath, url, credential.absolutePath, id)
             if (firstPrompt) addExecutor(hooks, "FirstPrompt", "*", java, classPath, url, credential.absolutePath, id)
             write(file, root, revision)
@@ -183,15 +179,23 @@ object HookDefinitionInstaller {
 
     private fun write(file: File, root: JsonObject, revision: JsonObject) {
         if (root == revision) return
-        file.parentFile.mkdirs()
-        val temp = Files.createTempFile(file.parentFile.toPath(), ".hooks-", ".tmp")
+        writePrivateFile(file, gson.toJson(root) + "\n") {
+            check(read(file) == revision) { "hooks.json changed during update" }
+        }
+    }
+
+    // Never truncate an existing credential in place. Its permissions may have
+    // changed, and a reader may still have the previous file open.
+    private fun writePrivateFile(file: File, content: String, beforeMove: () -> Unit = {}) {
+        val temp = Files.createTempFile(file.parentFile.toPath(), ".foxxycode-", ".tmp")
         try {
-            Files.writeString(temp, gson.toJson(root) + "\n", StandardCharsets.UTF_8)
             try {
                 Files.setPosixFilePermissions(temp, setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
             } catch (_: UnsupportedOperationException) {
+                // On non-POSIX filesystems the new file inherits the directory ACL.
             }
-            check(read(file) == revision) { "hooks.json changed during update" }
+            Files.writeString(temp, content, StandardCharsets.UTF_8)
+            beforeMove()
             try {
                 Files.move(temp, file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: java.nio.file.AtomicMoveNotSupportedException) {

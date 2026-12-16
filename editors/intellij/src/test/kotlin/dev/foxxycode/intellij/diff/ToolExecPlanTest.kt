@@ -11,6 +11,14 @@ import org.junit.Test
  */
 class ToolExecPlanTest {
     @Test
+    fun rollbackRequiresTheExactEditThatReachedSave() {
+        assertTrue(ToolExecPlan.canRestore(10L, "new", 10L, "new"))
+        assertTrue(!ToolExecPlan.canRestore(null, "new", 10L, "new"))
+        assertTrue(!ToolExecPlan.canRestore(10L, "new", 11L, "new"))
+        assertTrue(!ToolExecPlan.canRestore(10L, "new", 10L, "later"))
+    }
+
+    @Test
     fun `large escaped results send a small correlated error`() {
         val bytes = toolResultBody("call", "key", "handled", "\"".repeat(2100000), null)
         assertTrue(bytes.size < 1024)

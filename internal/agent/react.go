@@ -2802,14 +2802,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				execErr = tools.ApplyOutputLimitError(errors.New(msg), tc.Name, env)
 			} else {
 				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
-				if preview != nil {
-					switch tc.Name {
-					case "write", "edit", "apply_patch":
-						fstools.NotifyFileEdit(env, tc.Name, preview.Path, preview.Before, preview.After)
-					case "plan_write":
-						tools.NotifyPlanWrite(env, tc.InputJSON)
-					}
-				}
+				notifyExternalToolSuccess(env, tc, preview)
 			}
 			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
 		case ctx.Err() != nil:

@@ -8,6 +8,13 @@ import org.junit.Test
 
 class BackendKindTest {
     @Test
+    fun detectsCoddyInPathsWithSpaces() {
+        assertEquals(BackendKind.CODDY, BackendKind.detect("Usage:\n  C:\\Program Files\\coddy\\coddy.exe serve [flags]\n"))
+        assertEquals(BackendKind.CODDY, BackendKind.detect("  /opt/My Tools/coddy http [flags]"))
+        assertEquals(BackendKind.FOXXYCODE, BackendKind.detect("Try /opt/My Tools/coddy http for details"))
+    }
+
+    @Test
     fun `detects coddy from its http usage line`() {
         assertEquals(BackendKind.CODDY, BackendKind.detect("Usage:\n  coddy http [flags]\n"))
         assertEquals(BackendKind.CODDY, BackendKind.detect("  C:\\Tools\\coddy.exe http [flags]\n"))

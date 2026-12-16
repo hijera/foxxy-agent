@@ -6,7 +6,8 @@ export enum BackendKind {
 }
 
 export function detectBackendKind(httpHelp: string): BackendKind {
-  const coddyUsage = /^\s*(?:\S*[\\/])?coddy(?:\.exe)?\s+(?:http|serve)\b/im;
+  // The executable path in Usage is unquoted, even under Program Files.
+  const coddyUsage = /^[ \t]*(?:[^\s\\/]*[\\/](?:[^\r\n]*[\\/])?)?coddy(?:\.exe)?[ \t]+(?:http|serve)\b/im;
   return coddyUsage.test(httpHelp) ? BackendKind.CODDY : BackendKind.FOXXYCODE;
 }
 

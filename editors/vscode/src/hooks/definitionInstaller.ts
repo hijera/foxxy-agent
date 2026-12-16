@@ -1,4 +1,5 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import path from "node:path";
 
@@ -57,13 +58,29 @@ export async function installHooks(home: string, options: HookInstallOptions): P
           : ["ELECTRON_RUN_AS_NODE=1", options.executable, options.script, options.url, hookTokenFile(home, options.id), MARKER + options.id],
       }],
     });
-    writeFileSync(hookTokenFile(home, options.id), options.token, { encoding: "utf8", mode: 0o600 });
-    try { chmodSync(hookTokenFile(home, options.id), 0o600); } catch { /* filesystem without POSIX modes */ }
+    writeToken(hookTokenFile(home, options.id), options.token);
     write(file, root, revision);
     for (const id of stale) {
       try { unlinkSync(hookTokenFile(home, id)); } catch { /* already absent */ }
     }
   });
+}
+
+function writeToken(file: string, token: string): void {
+  // An old token file may have broader permissions or another hard link.
+  const temp = file + "." + randomUUID() + ".tmp";
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      if (process.platform !== "win32") fchmodSync(fd, 0o600);
+      writeFileSync(fd, token, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, file);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
 }
 
 export async function removeHooks(home: string, id: string): Promise<void> {

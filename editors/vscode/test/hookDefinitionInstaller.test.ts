@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,6 +25,19 @@ const options = (id: string) => ({
 });
 
 describe("Coddy hook definitions", () => {
+  it("replaces an old credential without writing the new token to the old file", async () => {
+    const dir = home();
+    const file = path.join(dir, ".foxxycode-hook-one.token");
+    const old = path.join(dir, "previous");
+    await installHooks(dir, options("one"));
+    if (process.platform !== "win32") chmodSync(file, 0o644);
+    linkSync(file, old);
+    await installHooks(dir, { ...options("one"), token: "rotated" });
+    expect(readFileSync(old, "utf8")).toBe("token-one");
+    expect(readFileSync(file, "utf8")).toBe("rotated");
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
   it("keeps a slow sibling and its token on an inconclusive probe", async () => {
     const dir = home();
     await installHooks(dir, options("one"));

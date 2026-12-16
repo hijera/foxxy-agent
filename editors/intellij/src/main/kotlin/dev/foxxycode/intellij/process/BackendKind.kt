@@ -16,7 +16,8 @@ enum class BackendKind(val apiPrefix: String) {
          * discriminator. Match the usage line rather than any mention of Coddy in prose.
          */
         fun detect(httpHelp: String): BackendKind {
-            val coddyUsage = Regex("(?im)^\\s*(?:\\S*[\\\\/])?coddy(?:\\.exe)?\\s+(?:http|serve)\\b")
+            // The executable path in Usage is unquoted, even under Program Files.
+            val coddyUsage = Regex("""(?im)^[ \t]*(?:[^\s\\/]*[\\/](?:[^\r\n]*[\\/])?)?coddy(?:\.exe)?[ \t]+(?:http|serve)\b""")
             return if (coddyUsage.containsMatchIn(httpHelp)) CODDY else FOXXYCODE
         }
     }

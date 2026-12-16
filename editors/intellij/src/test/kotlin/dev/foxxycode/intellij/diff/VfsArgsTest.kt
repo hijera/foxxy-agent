@@ -7,6 +7,19 @@ import org.junit.Test
 
 class VfsArgsTest {
     @Test
+    fun windowsPathsWithAmbiguousRootsStayNative() {
+        for (path in listOf("/notes.txt", "\\notes.txt", "C:notes.txt")) {
+            for (key in listOf("path", "src", "dst", "cwd")) {
+                val args = JsonObject().apply { addProperty(key, path) }
+                assertEquals("$key=$path", true, VfsArgs.needsNativeWindowsPath(args))
+            }
+        }
+        for (path in listOf("notes.txt", "dir/notes.txt", "C:\\project\\notes.txt", "D:/notes.txt")) {
+            assertEquals(path, false, VfsArgs.needsNativeWindowsPath(JsonObject().apply { addProperty("path", path) }))
+        }
+    }
+
+    @Test
     fun rejectsStringRecursion() {
         val args = JsonObject().apply { addProperty("recursive", "true") }
         assertThrows(IllegalArgumentException::class.java) { VfsArgs.boolean(args, "recursive", false) }
