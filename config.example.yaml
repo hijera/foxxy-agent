@@ -133,12 +133,35 @@ models:
   #   max_tokens: 8192
   #   stream: false
 
+  # A small-window local model is not sent the schemas of tools it never calls:
+  # it names a toolset (below), and a session can pick another with /toolset.
+  # - model: "local/qwen3.6-35b"
+  #   max_tokens: 4096
+  #   max_context_tokens: 49152
+  #   toolset: coding
+
+# Named presets of the tools a session is offered. tools is an allowlist of tool
+# names, * or a prefix* (context7__* is every tool of that MCP server); empty or
+# absent offers every tool the mode would. This one list takes the request's tool
+# definitions from about 11,700 tokens to about 3,800. disallowed_tools removes
+# names after it, with the same syntax. Both only narrow: a tool the mode or a
+# subagent definition hides stays hidden, and a call to a tool the session was
+# not offered is refused. A model without a toolset keeps every tool, and
+# /toolset default does the same for one session. foxxycode -t warns about a name
+# that matches no tool.
+# toolsets:
+#   - name: coding
+#     tools: [read, write, edit, apply_patch, glob, grep, print_tree, keep_result, run_command,
+#             background_output, background_wait, background_stop, compact_context]
+#   - name: no-remote
+#     disallowed_tools: [ssh_run_command, http_request]  # everything except these
+
 agent:
   model: "openai/gpt-4o"
   max_turns: 165           # ReAct steps per prompt; explicit 0 disables the cap
   # queue_mode: steer       # Send during a turn: steer or after_turn; unset asks on first use
-  # LLM retry and pacing. Transport retries and consecutive empty-answer or
-  # first-token recoveries share llm_retry_max extra attempts per model step.
+  # LLM retry and pacing. Transport retries and consecutive empty-answer,
+  # first-token or output-limit recoveries share llm_retry_max extra attempts per model step.
   # Tool progress starts a fresh allowance; no-answer recovery preserves max_turns.
   # For 429/5xx the pause is Retry-After when present, the exponential backoff from
   # llm_retry_base_ms otherwise. llm_min_interval_ms spaces out ALL calls,
@@ -226,7 +249,8 @@ autocomplete:
 #   verify: true                  # a read-only subagent confirms a met goal against the files
 #   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
 #   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
-#   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
+#   max_chain_sessions: 10        # sessions a goal chain (/goal --then-file) opens; 0 = chains off
+#   stall_seconds: 300            # 0 disables the stall timer
 #   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
 #   loop_repeat: 3                # repeated identical tool operations; 0 disables
 
@@ -234,6 +258,31 @@ sessions:
   # Directory to store session bundles.
   # Leave empty to use default $FOXXYCODE_HOME/sessions.
   dir: ""
+
+# Context compaction: summarize older history so long sessions keep fitting the
+# model context window. Manual /compact command plus automatic trigger.
+# compaction:
+#   enable: true             # master switch (manual command and automation)
+#   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
+#                            # earlier steps behind its prompt, and one compaction and retry after a
+#                            # request the provider refused as too large; false keeps manual /compact
+#   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+#   keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
+#   model: ""                # optional models[].model for the summarizer; empty = session model
+#   fallback_models: []      # tried in order when the summarizer above them fails; the session
+#                            # model is the last resort whether or not it is listed
+#   # Collapse superseded tool results to placeholders in the LLM request (the
+#   # persisted transcript stays complete). read/grep results survive while marked
+#   # or recent; glob, print_tree, websearch and webfetch results survive in the
+#   # latest three steps that hold one and, for glob and print_tree, until a write
+#   # lands under the folder they listed.
+#   result_eviction:
+#     enable: true           # master switch
+#     keep_recent: 2         # most recent evictable read/grep results kept as a working window; 0 keeps none
+#     min_result_bytes: 2000 # results this size or smaller are never evicted
+#     start_percent: 50      # wait until the context is this full before evicting; 0 = from the
+#                            # first result. A placeholder written into the middle of the history
+#                            # invalidates every token the provider cached behind it.
 
 prompts:
   # Directory containing prompt templates (Go text/template).
@@ -408,6 +457,16 @@ tools:
   #   enable: true
   #   host: 127.0.0.1       # bind address; 0.0.0.0 inside a container exposes the files
   #   public_host: ""       # host written into the URL, when the browser is elsewhere
+
+  # The canvas of the web UI: a board of live frames beside a chat, each a page of the
+  # workspace (HTML, CSS, JS) running in a sandbox. The agent puts pages there with
+  # canvas_show and reads what the browser saw (load, console errors) with canvas_inspect;
+  # you point at an element and say what to change. A page reads every file under its
+  # folder and can send it to the hosts it may load from.
+  # canvas:
+  #   enable: true
+  #   allow_cdn: true        # jsDelivr, unpkg, cdnjs, the Tailwind CDN, Google Fonts
+  #   allowed_sources: []    # further hosts, e.g. https://cdn.example.com
 
   # Web search: which engines the websearch tool asks, in what order their results merge,
   # and what it may spend asking them. Every engine reports its own outcome next to the
@@ -743,6 +802,17 @@ tools:
 #       dial:
 #         proxy: "socks5://127.0.0.1:1080"
 #         ca_file: "/etc/foxxycode/internal-ca.pem"
+
+# ----------------------------------------------------------------------------
+# metrics - the Prometheus exporter: GET /metrics on a port of its own, run by
+# foxxycode serve. Needs a binary built with -tags metrics; others refuse enable.
+# Full reference: docs/reference/config.md
+# ----------------------------------------------------------------------------
+# metrics:
+#   enable: false                    # off by default
+#   host: "127.0.0.1"                # empty: 127.0.0.1; set a token before binding wider
+#   port: 12347                      # 0: 12347
+#   token: "${FOXXYCODE_METRICS_TOKEN}"  # a scrape must send it as a bearer token
 
 logger:
   level: "info"

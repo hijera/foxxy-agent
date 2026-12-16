@@ -416,6 +416,11 @@ type SessionSettings struct {
 	PermissionMode           string         `json:"permissionMode"`
 	ConfiguredPermissionMode string         `json:"configuredPermissionMode"`
 	Overrides                []TurnOverride `json:"overrides,omitempty"`
+	// Toolset is the toolsets[] preset the session runs with, "default" for
+	// none; empty, with ToolsetChoices, when the configuration has no preset.
+	Toolset string `json:"toolset,omitempty"`
+	// ToolsetChoices are the presets by name, then "default".
+	ToolsetChoices []string `json:"toolsetChoices,omitempty"`
 }
 
 // SessionSettingsUpdate announces a change of a session's settings with the
@@ -489,6 +494,15 @@ type SessionGoal struct {
 	// no default, empty when it offers none.
 	CheckModel     string `json:"checkModel,omitempty"`
 	CheckReasoning string `json:"checkReasoning,omitempty"`
+	// ThenFile is the follow-up file of a goal chain (/goal --then-file):
+	// once the goal is met, its text becomes the goal of a new session.
+	// ChainIndex is the goal's place in its chain: 0 for a goal the operator
+	// set, N in the N-th session the chain opened. ContinuedFrom and
+	// ContinuedIn are the sessions on either side.
+	ThenFile      string `json:"thenFile,omitempty"`
+	ChainIndex    int    `json:"chainIndex,omitempty"`
+	ContinuedFrom string `json:"continuedFrom,omitempty"`
+	ContinuedIn   string `json:"continuedIn,omitempty"`
 }
 
 // GoalCheck is one supervisor verdict.
@@ -679,6 +693,10 @@ type TokenUsageUpdate struct {
 	OutputTokens      int    `json:"outputTokens"`
 	TotalTokens       int    `json:"totalTokens"`
 	CachedInputTokens int    `json:"cachedInputTokens,omitempty"`
+	// ReasoningTokens is the part of OutputTokens the call spent reasoning, when
+	// the provider breaks it out; a client shows it on the reasoning row of the
+	// call that just finished.
+	ReasoningTokens int `json:"reasoningTokens,omitempty"`
 }
 
 // TurnProgressUpdate reports how far the running turn has come: when it was
@@ -953,7 +971,26 @@ type QuestionPrompt struct {
 	Question string           `json:"question"`
 	Options  []QuestionOption `json:"options"`
 	Multiple bool             `json:"multiple,omitempty"`
-	Custom   bool             `json:"custom,omitempty"`
+	// Custom asks the client to offer a free-text answer beside the options.
+	// It is on unless the question turns it off (issue #257): a document that
+	// leaves the key out decodes as true, and the key is always written, so a
+	// client can tell a question that turned it off from one that said nothing.
+	// Only decoding applies that default: a Go literal that leaves the field
+	// out builds a question with the answer turned off.
+	Custom bool `json:"custom"`
+}
+
+// UnmarshalJSON reads a question whose custom key is missing as one that
+// offers the user's own answer: the model, an older server and a hand-written
+// client all leave it out when they mean the default.
+func (q *QuestionPrompt) UnmarshalJSON(data []byte) error {
+	type plain QuestionPrompt
+	p := plain{Custom: true}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*q = QuestionPrompt(p)
+	return nil
 }
 
 // QuestionRequestParams are the parameters for session/request_question.
