@@ -101,7 +101,7 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 		a.state.AddMessage(toolResultMsg)
 		if sd != "" {
 			_ = session.WriteToolCallResult(sd, tc.ID, toolResultMsg.Content)
-			_ = session.MarkToolCallFinished(sd, tc.ID, tc.Name, toolKind(tc.Name), "cancelled")
+			_ = session.MarkToolCallFinished(sd, tc.ID, tc.Name, session.ToolKind(tc.Name), "cancelled")
 		}
 		a.closeUnexecutedPermissionBatch(toolCallID)
 		return a.continueReAct(ctx, mode, toolEnv)
@@ -129,13 +129,16 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 	// the call goes through the gate again and asks with the one it would send.
 	askAgain := tc.Name == toolweb.ToolHTTPRequest && httpPromptMoved(sd, tc, toolEnv)
 	// A call the current mode refuses (a pending agent-mode write approved
-	// after switching to ask) must not leave an "allow always" grant behind:
+	// after switching to ask or plan) must not leave an "allow always" grant behind:
 	// the grant would outlive the refusal and apply once the mode changes back.
-	_, refusedByMode := toolCallRefusedByMode(mode, tc.Name, a.cfg.Tools.PlanNoSelfRunEnabled())
-	if st := sessionStatePtr(a.state); st != nil && !refusedByMode && !askAgain {
+	// The same holds for a tool the session's toolset no longer offers (a
+	// pending approval answered after a switch of the toolset, or to a model
+	// whose toolset leaves it out).
+	_, refused := a.toolCallRefused(mode, tc.Name)
+	if st := sessionStatePtr(a.state); st != nil && !refused && !askAgain {
 		permission.RecordAllowAlways(st, tc.Name, tc.InputJSON, toolEnv.CWD, perm)
 	}
-	if !refusedByMode && !askAgain {
+	if !refused && !askAgain {
 		a.switchPermissionModeFromDialog(ctx, toolEnv, perm)
 	}
 	if sd != "" {
@@ -330,7 +333,7 @@ func settleStalePermission(sessionDir, toolCallID string, call llm.ToolCall) (bo
 	}
 	kind := ""
 	if name != "" {
-		kind = toolKind(name)
+		kind = session.ToolKind(name)
 	}
 	if err := session.MarkToolCallFinished(sessionDir, toolCallID, name, kind, "cancelled"); err != nil {
 		return false, fmt.Errorf("record stale permission %s: %w", toolCallID, err)
@@ -453,11 +456,14 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 	userText := lastUserText(a.state.GetMessages())
 	contextFiles := extractContextFiles(nil)
 	activeSkills := FilterSkillsForContext(a.state.GetSkills(), contextFiles)
-	toolDefs := a.currentToolDefinitions(mode)
 	transport, err := a.getProvider(mode)
 	if err != nil {
 		return string(acp.StopReasonRefused), fmt.Errorf("no LLM configured: %w", err)
 	}
+	// Offered for the model of the transport built here, like a turn's.
+	a.setOfferModel(transport.model)
+	defer a.setOfferModel("")
+	toolDefs := a.currentToolDefinitions(mode)
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 	messages := a.buildMessages(sys.Content)
 	// The continuation is the last part of the turn that ran the plan, unless

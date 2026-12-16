@@ -4,5 +4,5 @@ Feature: Queued prompts run after the model reaches its output limit
     When the user starts that output-limited turn
     Then the unread steering runs before the two deferred prompts
     And each queued message appears exactly once in the transcript
-    And the truncated answer and its limit notice remain in the transcript
+    And the truncated answer remains marked in the transcript
     And no queued messages remain after the deferred answers

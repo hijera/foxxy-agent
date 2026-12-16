@@ -38,7 +38,7 @@ const (
 	// compactionInputSharePercent is how much of the summarizer's context
 	// window one pass may fill with transcript and carried summary. The rest
 	// is headroom: the system prompt, the summary being written, and the
-	// distance between a four-characters-per-token estimate and what the
+	// distance between a three-characters-per-token estimate and what the
 	// provider's own tokenizer makes of source code and JSON.
 	compactionInputSharePercent = 55
 	// compactionMinChunkTokens is the smallest run of transcript a pass will
@@ -53,9 +53,19 @@ const (
 	// reported far smaller than it is cannot turn a compaction into an endless
 	// run of calls.
 	compactionMaxSteps = 64
-	// compactionShrinkAttempts is how many times a pass the provider still
-	// refused is halved before the compaction reports the failure.
+	// compactionShrinkAttempts is how many times a pass the provider refused
+	// as too large is cut down before the compaction reports the failure.
 	compactionShrinkAttempts = 3
+	// compactionUnrecognisedCuts is how many times a pass refused with a 400 or
+	// a 413 the classifier does not recognise is cut before the pass moves on.
+	// The old fold cut on any refusal, and a backend worded in a way no phrase
+	// knows must not leave a session that only a compaction can save with no
+	// way out; one cut is what a size problem needs shown, and a refusal that
+	// is something else costs one more call.
+	compactionUnrecognisedCuts = 1
+	// compactionCharsPerToken is how many ASCII characters one token of
+	// session.EstimateContextTokens stands for, the unit passes are sized in.
+	compactionCharsPerToken = 3
 )
 
 // compactionProgress reports a pass of a multi-step fold. step counts from 1;
@@ -63,13 +73,17 @@ const (
 type compactionProgress func(step, total int)
 
 // compactionInputBudget is how many tokens of carried summary plus transcript
-// one pass may send, given the summarizer's context window.
+// one pass may send, given the summarizer's context window. Passes are sized
+// with session.EstimateContextTokens, the estimate the automatic trigger
+// already uses, not the four-runes-per-token one: source code, paths and
+// non-ASCII text cost far more than that, and a pass built on the optimistic
+// figure is the one the provider refuses.
 func compactionInputBudget(window, instructionTokens int) int {
 	if window <= 0 {
 		window = 0
 	}
 	budget := window*compactionInputSharePercent/100 -
-		session.EstimateTokens(compactionSystemPrompt) - instructionTokens
+		session.EstimateContextTokens(compactionSystemPrompt) - instructionTokens
 	if budget < compactionMinChunkTokens {
 		return compactionMinChunkTokens
 	}
@@ -100,12 +114,12 @@ func nextCompactionChunk(msgs []llm.Message, room int) compactionChunk {
 	used := 0
 	for i, m := range msgs {
 		text := renderCompactionMessage(m)
-		n := session.EstimateTokens(text)
+		n := session.EstimateContextTokens(text)
 		if i > 0 && used+n > room {
 			return compactionChunk{count: i, body: b.String()}
 		}
 		if i == 0 && n > room {
-			return compactionChunk{count: 1, body: elideMiddle(text, room*4)}
+			return compactionChunk{count: 1, body: elideToTokens(text, room)}
 		}
 		b.WriteString(text)
 		used += n
@@ -113,15 +127,27 @@ func nextCompactionChunk(msgs []llm.Message, room int) compactionChunk {
 	return compactionChunk{count: len(msgs), body: b.String()}
 }
 
+// entryCutMarker replaces the middle of a transcript entry the summarizer
+// cannot take whole; its one verb is the count of characters that went.
+const entryCutMarker = "\n[... %d characters omitted: this entry alone does not fit one summarization request ...]\n"
+
 // elideMiddle cuts the middle out of s so it fits maxChars, keeping the head
 // and the tail and saying how much went. A transcript entry is summarized from
 // what it starts and ends with far more often than from its middle.
 func elideMiddle(s string, maxChars int) string {
+	return elideMiddleMarked(s, maxChars, entryCutMarker)
+}
+
+// elideMiddleMarked is elideMiddle with the words of the cut chosen by the
+// caller: marker is a format with one %d, the count of characters omitted. The
+// cut says what it is, because the text it stands in is read by the model, and
+// "does not fit one summarization request" is a false account of anything that
+// is not a summarization request.
+func elideMiddleMarked(s string, maxChars int, marker string) string {
 	r := []rune(s)
 	if maxChars <= 0 || len(r) <= maxChars {
 		return s
 	}
-	const marker = "\n[... %d characters omitted: this entry alone does not fit one summarization request ...]\n"
 	head := maxChars / 2
 	tail := maxChars - head
 	dropped := len(r) - head - tail
@@ -131,12 +157,41 @@ func elideMiddle(s string, maxChars int) string {
 	return string(r[:head]) + fmt.Sprintf(marker, dropped) + string(r[len(r)-tail:])
 }
 
+// elideToTokens cuts the middle out of s until it is about tokens long by
+// session.EstimateContextTokens. The cut is made in characters, and how many
+// characters a token is depends on the text, so the length is corrected a few
+// times until the estimate agrees.
+func elideToTokens(s string, tokens int) string {
+	return elideToTokensMarked(s, tokens, entryCutMarker)
+}
+
+// elideToTokensMarked is elideToTokens with the cut's marker chosen by the
+// caller (see elideMiddleMarked).
+func elideToTokensMarked(s string, tokens int, marker string) string {
+	if tokens < 1 {
+		tokens = 1
+	}
+	chars := tokens * compactionCharsPerToken
+	out := elideMiddleMarked(s, chars, marker)
+	for i := 0; i < 4; i++ {
+		got := session.EstimateContextTokens(out)
+		if got <= tokens || chars <= 1 {
+			break
+		}
+		// At least one character: elideMiddleMarked takes none for "keep all".
+		chars = max(chars*tokens/got, 1)
+		out = elideMiddleMarked(s, chars, marker)
+	}
+	return out
+}
+
 // foldCompactionHead summarizes head into one summary, in as many passes as
 // the summarizer's window needs. It reports every pass through progress before
 // making the call, so a compaction that takes a while says what it is doing.
 func (a *Agent) foldCompactionHead(
 	ctx context.Context,
 	chain []compactionCandidate,
+	earlier string,
 	head []llm.Message,
 	instructions string,
 	budget int,
@@ -156,7 +211,7 @@ func (a *Agent) foldCompactionHead(
 		if steps >= compactionMaxSteps {
 			return "", "", steps, fmt.Errorf("compaction did not finish in %d passes: the summarizer's context window is too small for this history", compactionMaxSteps)
 		}
-		room := budget - session.EstimateTokens(carry)/compactionCarryShare
+		room := budget - session.EstimateContextTokens(carry)/compactionCarryShare
 		if room < compactionMinChunkTokens {
 			room = compactionMinChunkTokens
 		}
@@ -168,7 +223,7 @@ func (a *Agent) foldCompactionHead(
 		if progress != nil {
 			progress(steps, total)
 		}
-		out, answered, done, callErr := a.foldOnePass(ctx, chain, carry, rest, chunk, instructions)
+		out, answered, done, callErr := a.foldOnePass(ctx, chain, earlier, carry, rest, chunk, instructions)
 		if callErr != nil {
 			return "", "", steps, callErr
 		}
@@ -183,13 +238,18 @@ func (a *Agent) foldCompactionHead(
 }
 
 // foldOnePass makes one summarization call and reports how many messages it
-// covered. A refusal - which is what a provider answers when the request still
-// does not fit - halves the run and tries again, because the four-characters-
-// per-token estimate is optimistic on source code and the window a provider
-// reports is not always the one it enforces.
+// covered. A pass the provider refuses because the request does not fit its
+// window (llm.IsContextOverflow) is cut down and sent again, up to
+// compactionShrinkAttempts times, because the estimate the pass was sized with
+// can fall short of the provider's tokenizer and the window a provider reports
+// is not always the one it enforces. A 400 or a 413 nothing recognises is cut
+// once (compactionUnrecognisedCuts). Any other refusal - a key, an outage, a
+// limit - fails the same way at half the size, so the pass goes to the next
+// model of the chain at once.
 func (a *Agent) foldOnePass(
 	ctx context.Context,
 	chain []compactionCandidate,
+	earlier string,
 	carry string,
 	rest []llm.Message,
 	chunk compactionChunk,
@@ -198,7 +258,8 @@ func (a *Agent) foldOnePass(
 	var lastErr error
 	for i, cand := range chain {
 		for attempt := 0; ; attempt++ {
-			resp, callErr := cand.provider.Complete(ctx, compactionRequest(carry, chunk.body, instructions), nil)
+			req := compactionRequest(earlier, carry, chunk.body, instructions)
+			resp, callErr := cand.provider.Complete(ctx, req, nil)
 			if callErr == nil {
 				out := strings.TrimSpace(resp.Content)
 				if out != "" {
@@ -214,27 +275,48 @@ func (a *Agent) foldOnePass(
 			if ctx.Err() != nil {
 				return "", "", 0, fmt.Errorf("compaction LLM call: %w", callErr)
 			}
-			if attempt >= compactionShrinkAttempts {
+			overflow := llm.IsContextOverflow(callErr)
+			cuts := 0
+			switch status := llm.UpstreamStatus(callErr); {
+			case overflow:
+				cuts = compactionShrinkAttempts
+			case status == 400 || status == 413:
+				cuts = compactionUnrecognisedCuts
+			}
+			if attempt >= cuts {
 				break
 			}
-			// Halve what was actually sent, not the room it was allowed: the
-			// budget can be far larger than the pass that filled it, and halving
-			// the allowance would send the identical request again.
-			if smaller := nextCompactionChunk(rest, session.EstimateTokens(chunk.body)/2); smaller.count < chunk.count {
-				a.log.Warn("compaction pass refused; retrying with fewer messages",
-					"model", cand.modelID, "messages", chunk.count, "retryMessages", smaller.count, "error", callErr)
+			why := "compaction pass refused as too large"
+			if !overflow {
+				why = "compaction pass refused with a status that can mean too large"
+			}
+			// Both sizes go to the log: what this fold estimated for the request
+			// and what the provider says it counted, so a refusal at a size the
+			// estimate called safe shows how far off the estimate was.
+			detail := llm.OverflowDetailOf(callErr)
+			// Cut what was actually sent, not the room it was allowed: the
+			// budget can be far larger than the pass that filled it, and
+			// cutting the allowance would send the identical request again.
+			target := session.EstimateContextTokens(chunk.body) / 2
+			refused := []any{
+				"model", cand.modelID, "estimatedTokens", estimateMessagesTokens(req),
+				"providerTokens", detail.Prompt, "providerLimit", detail.Limit,
+				"retryTokens", target, "error", callErr,
+			}
+			if smaller := nextCompactionChunk(rest, target); smaller.count < chunk.count {
+				a.log.Warn(why+"; retrying with fewer messages",
+					append(refused, "messages", chunk.count, "retryMessages", smaller.count)...)
 				chunk = smaller
 				continue
 			}
 			// One message the provider refuses even on its own: cut it further
 			// rather than stop, because the alternative is a session that can
 			// never be compacted again.
-			body := elideMiddle(chunk.body, len([]rune(chunk.body))/2)
+			body := elideToTokens(chunk.body, target)
 			if len([]rune(body)) >= len([]rune(chunk.body)) {
 				break
 			}
-			a.log.Warn("compaction pass refused; retrying with a shortened message",
-				"model", cand.modelID, "error", callErr)
+			a.log.Warn(why+"; retrying with a shortened message", refused...)
 			chunk.body = body
 		}
 		if i+1 < len(chain) {
@@ -248,6 +330,15 @@ func (a *Agent) foldOnePass(
 	return "", "", 0, fmt.Errorf("compaction LLM call: %w", lastErr)
 }
 
+// estimateMessagesTokens is session.EstimateContextTokens over a whole request.
+func estimateMessagesTokens(msgs []llm.Message) int {
+	total := 0
+	for _, m := range msgs {
+		total += session.EstimateContextTokens(m.Content)
+	}
+	return total
+}
+
 // plannedCompactionSteps is how many passes the estimate expects, so the first
 // progress update can already say "1 of 7" instead of counting up blind.
 func plannedCompactionSteps(head []llm.Message, budget int) int {
@@ -256,7 +347,7 @@ func plannedCompactionSteps(head []llm.Message, budget int) int {
 	}
 	total := 0
 	for _, m := range head {
-		total += session.EstimateTokens(renderCompactionMessage(m))
+		total += session.EstimateContextTokens(renderCompactionMessage(m))
 	}
 	steps := (total + budget - 1) / budget
 	if steps < 1 {

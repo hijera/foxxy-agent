@@ -74,6 +74,13 @@ type contextWindowAwaiter interface {
 	AwaitContextWindow(ctx context.Context, cfg *config.Config, modelRef string)
 }
 
+// modelParametersState is implemented by session.State: the request
+// parameters the provider's model listing says a model takes, nil when
+// nothing is known (session.State.ModelParameters).
+type modelParametersState interface {
+	ModelParameters(cfg *config.Config, providerName, apiModel string) []string
+}
+
 // awaitContextWindow makes sure the window of model is known before the next
 // request measures its context against it. A state without a manager behind
 // it has only max_context_tokens and the default to go by, so it returns at
@@ -125,9 +132,7 @@ func (a *Agent) contextWindowFor(modelRef string) (tokens int, source string) {
 }
 
 // refreshConversationContextUsage keeps the static categories from the most recent rendered
-// system prompt and recalculates the transcript categories after compaction or after a newly
-// persisted message. Conversation and Summary are both recomputed because compaction moves text
-// from the former into the latter.
+// system prompt and recalculates the transcript after compaction or a newly persisted message.
 func (a *Agent) refreshConversationContextUsage(persist bool) {
 	if a == nil {
 		return

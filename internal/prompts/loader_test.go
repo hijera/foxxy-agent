@@ -20,7 +20,7 @@ const (
 )
 
 func TestRenderAgentPrompt(t *testing.T) {
-	result, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/home/user/project",
 		UTCNow: fixtureUTC,
 	})
@@ -49,7 +49,7 @@ func TestRenderAgentPrompt(t *testing.T) {
 func TestModePromptsExplainRequestedModelSwitchAndBackgroundWake(t *testing.T) {
 	for _, mode := range []string{"agent", "plan", "ask"} {
 		t.Run(mode, func(t *testing.T) {
-			result, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/workspace", ModelSwitch: true, BackgroundWake: true})
+			result, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/workspace", ModelSwitch: true, BackgroundWake: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,7 +68,7 @@ func TestModePromptsExplainRequestedModelSwitchAndBackgroundWake(t *testing.T) {
 func TestModePromptsNameSwitchModelOnlyWhereItIsOffered(t *testing.T) {
 	for _, mode := range []string{"agent", "plan", "ask"} {
 		t.Run(mode, func(t *testing.T) {
-			result, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/workspace"})
+			result, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/workspace"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +86,7 @@ func TestModePromptsPromiseAWakeOnlyWhereOneCanHappen(t *testing.T) {
 	for _, mode := range []string{"agent", "plan"} {
 		t.Run(mode, func(t *testing.T) {
 			for _, wake := range []bool{true, false} {
-				result, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/workspace", BackgroundWake: wake})
+				result, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/workspace", BackgroundWake: wake})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -103,7 +103,7 @@ func TestModePromptsPromiseAWakeOnlyWhereOneCanHappen(t *testing.T) {
 // Ask mode allows the user's model or reasoning change and nothing else: a
 // user asking for an edit is still told to continue in Agent mode.
 func TestAskPromptKeepsRefusingRequestedChanges(t *testing.T) {
-	result, err := prompts.Render("ask", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/workspace", ModelSwitch: true})
+	result, err := prompts.Render("ask", prompts.Templates{}, prompts.TemplateData{CWD: "/workspace", ModelSwitch: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestAskPromptKeepsRefusingRequestedChanges(t *testing.T) {
 // The agent uses the worktree tool instead of constructing git commands and
 // guessing where the new checkout belongs.
 func TestAgentPromptUsesWorktreeTool(t *testing.T) {
-	result, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/home/user/project",
 		UTCNow: fixtureUTC,
 	})
@@ -141,7 +141,7 @@ func TestAgentPromptUsesWorktreeTool(t *testing.T) {
 }
 
 func TestRenderPlanPrompt(t *testing.T) {
-	result, err := prompts.Render("plan", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("plan", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/tmp/workspace",
 		UTCNow: fixtureUTC,
 	})
@@ -177,7 +177,7 @@ func TestRenderPlanPrompt(t *testing.T) {
 }
 
 func TestRenderDocsPrompt(t *testing.T) {
-	result, err := prompts.Render("docs", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("docs", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/tmp/docs-workspace",
 		UTCNow: fixtureUTC,
 	})
@@ -214,7 +214,7 @@ func TestRenderDocsPrompt(t *testing.T) {
 }
 
 func TestRenderAskPrompt(t *testing.T) {
-	result, err := prompts.Render("ask", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("ask", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/tmp/ask-workspace",
 		UTCNow: fixtureUTC,
 	})
@@ -240,7 +240,7 @@ func TestRenderAskPrompt(t *testing.T) {
 }
 
 func TestRenderDebugPrompt(t *testing.T) {
-	result, err := prompts.Render("debug", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("debug", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/tmp/debug-workspace",
 		UTCNow: fixtureUTC,
 	})
@@ -264,7 +264,7 @@ func TestRenderDebugPrompt(t *testing.T) {
 }
 
 func TestEmbeddedAskModelVariants(t *testing.T) {
-	base, err := prompts.Render("ask", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	base, err := prompts.Render("ask", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/p",
 		UTCNow: fixtureUTC,
 	})
@@ -282,11 +282,7 @@ func TestEmbeddedAskModelVariants(t *testing.T) {
 			got, err := prompts.RenderForFamily(
 				"ask",
 				tc.family,
-				"",
-				defaultAgentTplFile,
-				defaultPlanTplFile,
-				defaultDocsTplFile,
-				defaultAskTplFile,
+				prompts.Templates{},
 				prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC},
 			)
 			if err != nil {
@@ -312,11 +308,7 @@ func TestEmbeddedAskModelVariants(t *testing.T) {
 		got, err := prompts.RenderForFamily(
 			"ask",
 			"gpt-oss",
-			"",
-			defaultAgentTplFile,
-			defaultPlanTplFile,
-			defaultDocsTplFile,
-			defaultAskTplFile,
+			prompts.Templates{},
 			prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC},
 		)
 		if err != nil {
@@ -334,7 +326,7 @@ func TestEmbeddedAskModelVariants(t *testing.T) {
 }
 
 func TestRenderWithSkillsToolsMemory(t *testing.T) {
-	result, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/project",
 		Skills: "## Active Skills\n\nstub",
 		Tools:  "- `read`: read",
@@ -352,7 +344,7 @@ func TestRenderWithSkillsToolsMemory(t *testing.T) {
 }
 
 func TestRenderEmptyOptionalSections(t *testing.T) {
-	result, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/project",
 		UTCNow: fixtureUTC,
 	})
@@ -379,7 +371,7 @@ func TestRenderEmptyOptionalSections(t *testing.T) {
 func TestBuiltinTemplatesKeepTheTodoListOutOfTheSystemPrompt(t *testing.T) {
 	todoMd := "- [ ] alpha\n- [x] beta"
 	for _, mode := range []string{"agent", "plan", "docs", "ask", "debug"} {
-		out, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", TodoList: todoMd, UTCNow: fixtureUTC})
+		out, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/p", TodoList: todoMd, UTCNow: fixtureUTC})
 		if err != nil {
 			t.Fatalf("Render %s: %v", mode, err)
 		}
@@ -401,7 +393,7 @@ func TestBuiltinTemplatesKeepTheTodoListOutOfTheSystemPrompt(t *testing.T) {
 func TestNoBuiltinTemplateIsVolatile(t *testing.T) {
 	for _, mode := range []string{"agent", "plan", "docs", "ask", "debug"} {
 		for _, variants := range [][]string{nil, {"openai"}, {"gpt-oss"}, {"anthropic"}, {"kimi"}, {"gpt-oss-20b", "gpt-oss"}, {"gpt-oss-120b", "gpt-oss"}} {
-			if prompts.RendersVolatile(mode, variants, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile) {
+			if prompts.RendersVolatileForVariants(mode, variants, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile) {
 				t.Errorf("built-in %s template (variants %v) prints the clock or the todo list", mode, variants)
 			}
 		}
@@ -416,14 +408,14 @@ func TestCustomTemplateStillRendersClockAndTodoList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "custom.tpl"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := prompts.Render("agent", tmp, "custom.tpl", defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", TodoList: "- [ ] alpha", UTCNow: fixtureUTC})
+	out, err := prompts.Render("agent", prompts.Templates{Dir: tmp, Agent: "custom.tpl", Plan: defaultPlanTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{CWD: "/p", TodoList: "- [ ] alpha", UTCNow: fixtureUTC})
 	if err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	if !strings.Contains(out, fixtureUTC) || !strings.Contains(out, "- [ ] alpha") {
 		t.Errorf("custom template lost UTCNow or TodoList: %q", out)
 	}
-	if !prompts.RendersVolatile("agent", nil, tmp, "custom.tpl", defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile) {
+	if !prompts.RendersVolatileForVariants("agent", nil, tmp, "custom.tpl", defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile) {
 		t.Error("a template that prints the clock must be reported as volatile")
 	}
 }
@@ -435,7 +427,7 @@ func TestRenderUsesCustomTemplateFilenames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, customAgent), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := prompts.Render("agent", tmp, customAgent, "ignored-plan.tpl", "ignored-docs.tpl", "ignored-ask.tpl", prompts.TemplateData{CWD: "/x"})
+	got, err := prompts.Render("agent", prompts.Templates{Dir: tmp, Agent: customAgent, Plan: "ignored-plan.tpl", Ask: "ignored-ask.tpl"}, prompts.TemplateData{CWD: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +443,7 @@ func TestRenderUsesCustomAskTemplateFilename(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "my-ask.tpl"), []byte("Ask {{.CWD}}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := prompts.Render("ask", tmp, "ignored-agent.tpl", "ignored-plan.tpl", "ignored-docs.tpl", "my-ask.tpl", prompts.TemplateData{CWD: "/x"})
+	got, err := prompts.Render("ask", prompts.Templates{Dir: tmp, Agent: "ignored-agent.tpl", Plan: "ignored-plan.tpl", Docs: "ignored-docs.tpl", Ask: "my-ask.tpl"}, prompts.TemplateData{CWD: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +460,7 @@ func TestRenderCustomPromptDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := prompts.Render("agent", tmp, defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	result, err := prompts.Render("agent", prompts.Templates{Dir: tmp, Agent: defaultAgentTplFile, Plan: defaultPlanTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{
 		CWD:    "/my/project",
 		Skills: "S1",
 	})
@@ -482,7 +474,7 @@ func TestRenderCustomPromptDir(t *testing.T) {
 
 func TestRenderCustomDirMissingAgentFile(t *testing.T) {
 	tmp := t.TempDir()
-	_, err := prompts.Render("agent", tmp, defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	_, err := prompts.Render("agent", prompts.Templates{Dir: tmp, Agent: defaultAgentTplFile, Plan: defaultPlanTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{
 		CWD: "/project",
 	})
 	if err == nil {
@@ -491,8 +483,8 @@ func TestRenderCustomDirMissingAgentFile(t *testing.T) {
 }
 
 func TestRenderUnknownModeFallsBackToAgent(t *testing.T) {
-	agent, _ := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
-	unknown, err := prompts.Render("unknown_mode", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
+	agent, _ := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
+	unknown, err := prompts.Render("unknown_mode", prompts.Templates{}, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
 	if err != nil {
 		t.Fatalf("Render unknown mode: %v", err)
 	}
@@ -562,7 +554,7 @@ func TestRenderForFamilyDirVariantSelected(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "agent.anthropic.md"), []byte("ANTHROPIC {{.CWD}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := prompts.RenderForFamily("agent", "anthropic", tmp, defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p"})
+	got, err := prompts.RenderForFamily("agent", "anthropic", prompts.Templates{Dir: tmp, Agent: defaultAgentTplFile, Plan: defaultPlanTplFile, Docs: defaultDocsTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{CWD: "/p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +569,7 @@ func TestRenderForFamilyDirFallsBackToBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No agent.gemini.md present: must fall back to agent.md.
-	got, err := prompts.RenderForFamily("agent", "gemini", tmp, defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p"})
+	got, err := prompts.RenderForFamily("agent", "gemini", prompts.Templates{Dir: tmp, Agent: defaultAgentTplFile, Plan: defaultPlanTplFile, Docs: defaultDocsTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{CWD: "/p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,11 +580,11 @@ func TestRenderForFamilyDirFallsBackToBase(t *testing.T) {
 
 func TestRenderForFamilyEmbeddedFallsBackToBase(t *testing.T) {
 	// A family with no embedded variant must render the same as the base agent prompt.
-	base, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
+	base, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fam, err := prompts.RenderForFamily("agent", "no-such-family", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
+	fam, err := prompts.RenderForFamily("agent", "no-such-family", prompts.Templates{}, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,13 +646,13 @@ func mustWrite(t *testing.T, path, content string) {
 var knownFamilies = []string{"anthropic", "openai", "gemini", "gpt-oss", "qwen", "gemma", "kimi", "deepseek", "neuraldeep"}
 
 func TestEmbeddedFamilyVariantsRender(t *testing.T) {
-	base, err := prompts.Render("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
+	base, err := prompts.Render("agent", prompts.Templates{}, prompts.TemplateData{CWD: "/p", UTCNow: fixtureUTC})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, fam := range knownFamilies {
 		t.Run(fam, func(t *testing.T) {
-			got, err := prompts.RenderForFamily("agent", fam, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+			got, err := prompts.RenderForFamily("agent", fam, prompts.Templates{}, prompts.TemplateData{
 				CWD:    "/home/user/project",
 				UTCNow: fixtureUTC,
 			})
@@ -783,7 +775,7 @@ func TestEmbeddedAgentFamilyVariantsContainSharedSections(t *testing.T) {
 	// single shared fragment.
 	for _, fam := range knownFamilies {
 		t.Run(fam, func(t *testing.T) {
-			got, err := prompts.RenderForFamily("agent", fam, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+			got, err := prompts.RenderForFamily("agent", fam, prompts.Templates{}, prompts.TemplateData{
 				CWD:    "/home/user/project",
 				UTCNow: fixtureUTC,
 			})
@@ -803,7 +795,7 @@ func TestEmbeddedAgentFamilyVariantsContainSharedSections(t *testing.T) {
 }
 
 func TestEmbeddedOpenAIAgentPromptOptimizedForOpenAIAPI(t *testing.T) {
-	got, err := prompts.RenderForFamily("agent", "openai", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	got, err := prompts.RenderForFamily("agent", "openai", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/home/user/project",
 		UTCNow: fixtureUTC,
 	})
@@ -824,14 +816,14 @@ func TestEmbeddedOpenAIAgentPromptOptimizedForOpenAIAPI(t *testing.T) {
 }
 
 func TestEmbeddedOpenAIPlanVariantRender(t *testing.T) {
-	base, err := prompts.Render("plan", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	base, err := prompts.Render("plan", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/home/user/project",
 		UTCNow: fixtureUTC,
 	})
 	if err != nil {
 		t.Fatalf("render base plan prompt: %v", err)
 	}
-	got, err := prompts.RenderForFamily("plan", "openai", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+	got, err := prompts.RenderForFamily("plan", "openai", prompts.Templates{}, prompts.TemplateData{
 		CWD:    "/home/user/project",
 		UTCNow: fixtureUTC,
 	})
@@ -896,11 +888,11 @@ func TestEmbeddedGPTOSSModelVariantsAcrossModes(t *testing.T) {
 }
 
 func TestRenderCheckedFallsBackAndSaysSo(t *testing.T) {
-	result, rendered := prompts.RenderChecked("agent", "/nonexistent/prompt-dir", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p"})
+	result, rendered := prompts.RenderChecked("agent", prompts.Templates{Dir: "/nonexistent/prompt-dir", Agent: defaultAgentTplFile, Plan: defaultPlanTplFile, Ask: defaultAskTplFile}, prompts.TemplateData{CWD: "/p"})
 	if result == "" || rendered {
 		t.Errorf("RenderChecked = %q, %v; want the fallback prompt, reported as not rendered", result, rendered)
 	}
-	if _, rendered := prompts.RenderChecked("agent", "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/p"}); !rendered {
+	if _, rendered := prompts.RenderChecked("agent", prompts.Templates{}, prompts.TemplateData{CWD: "/p"}); !rendered {
 		t.Error("the built-in template reported as not rendered")
 	}
 }
@@ -911,14 +903,14 @@ func TestRenderCheckedFallsBackAndSaysSo(t *testing.T) {
 // and are never a child's mode).
 func TestEverySpawningModeTemplateRendersTheSubagentRole(t *testing.T) {
 	for _, mode := range []string{"agent", "plan", "debug"} {
-		out, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/w", SubagentRole: "You are the unit subagent."})
+		out, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/w", SubagentRole: "You are the unit subagent."})
 		if err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
 		if !strings.Contains(out, "## Your role as a subagent") || !strings.Contains(out, "You are the unit subagent.") {
 			t.Fatalf("%s template drops the subagent role block:\n%s", mode, out[:min(len(out), 400)])
 		}
-		plain, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/w"})
+		plain, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{CWD: "/w"})
 		if err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
@@ -933,15 +925,40 @@ func TestEverySpawningModeTemplateRendersTheSubagentRole(t *testing.T) {
 func TestSubagentCatalogRendersOnlyInSpawningModes(t *testing.T) {
 	data := prompts.TemplateData{CWD: "/w", Subagents: "## Subagents\n\ncatalog-marker"}
 	for _, mode := range []string{"agent", "plan", "debug"} {
-		out, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, data)
+		out, err := prompts.Render(mode, prompts.Templates{}, data)
 		if err != nil || !strings.Contains(out, "catalog-marker") {
 			t.Fatalf("%s template drops the subagent catalog (err=%v)", mode, err)
 		}
 	}
 	for _, mode := range []string{"ask", "docs"} {
-		out, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, data)
+		out, err := prompts.Render(mode, prompts.Templates{}, data)
 		if err != nil || strings.Contains(out, "catalog-marker") {
 			t.Fatalf("%s template must not render the subagent catalog (err=%v)", mode, err)
+		}
+	}
+}
+
+// A Templates value names one file per mode; a name left empty is that mode's
+// default file, and an unknown mode reads the agent template.
+func TestTemplatesReadTheFileOfTheMode(t *testing.T) {
+	tmp := t.TempDir()
+	for name, body := range map[string]string{
+		"a.tpl":   "AGENT {{.CWD}}",
+		"plan.md": "PLAN {{.CWD}}",
+		"q.tpl":   "ASK {{.CWD}}",
+	} {
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tpl := prompts.Templates{Dir: tmp, Agent: "a.tpl", Ask: " q.tpl "}
+	for mode, want := range map[string]string{"agent": "AGENT /w", "plan": "PLAN /w", "ask": "ASK /w", "unknown": "AGENT /w"} {
+		got, err := prompts.Render(mode, tpl, prompts.TemplateData{CWD: "/w"})
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got != want {
+			t.Errorf("%s mode rendered %q, want %q", mode, got, want)
 		}
 	}
 }
