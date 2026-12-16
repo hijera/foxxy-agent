@@ -25,7 +25,7 @@ CI publishes one archive per platform on each SemVer tag **`X.Y.Z`**, plus Linux
 | **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE and derivatives, arm64 |
 | **`foxxycode.rb`** | Homebrew cask, macOS |
 
-Each binary is built with the whole tag set - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`** and **`swarm`** - the same as **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** and the default Docker image. See [Build from source](../contributing/build.md#release-binaries-ci) for the release pipeline.
+Each binary is built with the whole tag set - **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`** and **`metrics`** - the same as **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** and the default Docker image. See [Build from source](../contributing/build.md#release-binaries-ci) for the release pipeline.
 
 ## Which file is replaced
 

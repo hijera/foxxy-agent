@@ -1,6 +1,6 @@
 # Tools
 
-The built-in tools the model can call, their arguments, permissions and the modes that expose them. Names, argument names and permission flags are taken from the constructors under `internal/tools` and the optional packages; `internal/tools.NewRegistryFor` builds the registry from them, and `internal/agent.ToolSetForMode` in `internal/agent/toolsets.go` decides which definitions each mode sends to the model. Agent and debug modes are unrestricted; plan, docs and ask carry fixed allowlists, and ask re-checks its list at execution time so a call replayed from history cannot cross it. The reasoning behind the modes is in [Operating modes](../features/modes.md#the-five-modes); how to add a tool is in [Custom tools](../contributing/custom-tools.md).
+The built-in tools the model can call, their arguments, permissions and the modes that expose them. Names, argument names and permission flags are taken from the constructors under `internal/tools` and the optional packages; `internal/tools.NewRegistryFor` builds the registry from them, and `internal/agent.ToolSetForMode` in `internal/agent/toolsets.go` decides which definitions each mode sends to the model. Agent and debug modes are unrestricted; plan, docs and ask carry fixed allowlists, and restricted modes re-check their lists at execution time so a call replayed from history cannot cross them. The reasoning behind the modes is in [Operating modes](../features/modes.md#the-five-modes); how to add a tool is in [Custom tools](../contributing/custom-tools.md).
 
 ## Permissions
 
@@ -42,7 +42,7 @@ The two writers docs mode has instead of the file tools: Markdown files only, in
 
 ## Shell and background tasks
 
-The `background_*` tools are registered only while `tools.background` is enabled (the default), and `preview_server` while `tools.preview_server` is enabled as well. The guide is [Background tasks](../features/background-tasks.md#model-facing-surface).
+The `background_*` tools are registered only while `tools.background` is enabled (the default), and `preview_server` while `tools.preview_server` is enabled as well. `canvas_show` and `canvas_inspect` are registered while `tools.canvas` is enabled (the default). The guide is [Background tasks](../features/background-tasks.md#model-facing-surface).
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
@@ -55,6 +55,8 @@ The `background_*` tools are registered only while `tools.background` is enabled
 | `background_stop` | Terminate a task and everything it spawned | `task_id` | none | agent, plan, debug |
 | `background_reap` | Find and kill processes of this session that outlived the run which started them | none | always | agent, debug |
 | `preview_server` | Serve a project directory on a free port and return its URL ([Preview server](../features/preview-server.md)); requires background tasks and preview_server to be enabled | `path`, `timeout_seconds` | none | agent, debug |
+| `canvas_show` | Put an HTML page of the workspace on a `.canvas` board the web UI opens in its Files window, as a live frame at a device size or a custom one ([Canvas](../features/canvas.md)) | `path`, `file`, `title`, `device`, `width`, `height`, `root`, `frame` | none | agent, debug |
+| `canvas_inspect` | Read what the browser running a canvas frame reported: load state, title, console errors and warnings, and uncaught exceptions | `file`, `frame`, `wait_seconds` | none | agent, debug |
 | `ssh_run_command` | Run a command on a remote host over SSH, using the agent socket and then key files ([Configuration](../getting-started/configuration.md#ssh-remote-execution)) | `host`, `command`, `port`, `timeout_seconds`, `permission_rationale` | always | agent, debug |
 
 ## Web
@@ -129,7 +131,7 @@ Working-copy tools for a workspace that is an SVN checkout; they are registered 
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
-| `question` | Ask the user one or more multiple-choice questions and wait for the answers | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` | none (the turn waits for the user) | agent, plan, docs, ask, debug |
+| `question` | Ask the user one or more multiple-choice questions and wait for the answers; a typed answer is offered unless `custom` is `false` | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` (default `true`) | none (the turn waits for the user) | agent, plan, docs, ask, debug |
 | `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name` | none | agent, plan, ask, debug |
 | `foxxycode_docs_search` | Search FoxxyCode's own documentation, built into the binary, with BM25 over the sections, in English or Russian ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit`, `lang` | none | agent, docs, ask, debug |
 | `foxxycode_docs_read` | Read a page or a section of that documentation, or its contents without a page, in the turn's language unless `lang` names one; long pages come in parts | `page`, `offset`, `lang` | none | agent, docs, ask, debug |
@@ -227,5 +229,7 @@ Such a call reads as an action like every built-in one rather than as its regist
 ## What runs before a tool call
 
 Operator hooks see every call, MCP tools included, before the permission gate and whatever the permission mode ([Hooks](../features/hooks.md#what-a-hook-answers)). A `PreToolUse` hook answering `permissionDecision: deny` stops the call; it is never executed and the model reads `blocked by hook: <reason>` as the tool result. `allow` skips the prompt a tool would otherwise raise, `ask` forces one even under `accept_edits` or `bypass`, and `updatedInput` replaces the argument object before the call runs. Several matching hooks all run, and the most restrictive decision wins.
+
+A `toolsets[]` preset narrows the tools a session is offered with `tools` and `disallowed_tools`; a model names its preset, and a session can pick another with `/toolset` ([Toolsets](../getting-started/configuration.md#toolsets)), for a small-window local model that should not carry the schemas of tools it never calls. The names above are the names those lists take, and MCP tools match as `server__tool` or `server__*`. A call to a tool the request that produced it did not offer is refused after the mode's own check and before any hook or permission prompt, with `error: tool "<name>" is not offered: this session runs with the toolset "<name>" ...` as the result.
 
 A subagent's tool set is narrowed from the parent's ([Subagents](../features/subagents.md#how-capabilities-narrow)): a definition's `tools` and `disallowed_tools` only remove names, and `question`, the five config editing tools and `plan_exit` are excluded from every child, so a child can neither ask the user nor rewrite the configuration nor leave plan mode. Results are capped by `tools.output_limits` before they reach the model, for built-in and MCP tools alike.

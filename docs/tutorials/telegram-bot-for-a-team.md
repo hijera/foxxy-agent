@@ -7,7 +7,7 @@ One `foxxycode serve` process polls a bot, answers in the chats you allow, and k
    ```bash
    make build TAGS="gateway.telegram"
    # or the set a release ships
-   make build TAGS="http ui scheduler memory cli gateway swarm"
+   make build TAGS="http ui scheduler memory cli gateway swarm metrics"
    ```
 
    Enabling the bot in a binary built without the tag is a startup error naming the tag, so a mismatch cannot pass unnoticed. A gateway-only build must also disable the default HTTP subsystem with `httpserver.enable: false` before step 4 (or add `--http=false` to the `serve` commands); the full build is the one that supports the browser UI in step 5.
