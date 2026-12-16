@@ -12,17 +12,19 @@
 
 **Coddy startup and plans.** The extension recognizes Coddy in folders with spaces in their names, including `Program Files`. Plans written by external handlers now appear in chat even when session storage is disabled.
 
+**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown. Unsaved buffers produce a conflict and are never overwritten; non-UTF-8 files, subagents and other workspaces decline to native tools. `foxxycode.ideToolExecution` controls the behavior.
+
+**Hooks and notifications.** After permission checks, a `ToolExecute` hook can run a tool and return its result or an error. `FirstPrompt` adds context to the first message. Use `Question` and `TurnEnd` to set up notifications about questions and turn completion.
+
+**Protecting edits.** VS Code reports its workspace to the agent. If a save fails, the extension preserves newer user edits. Cancelled calls stay out of execution, and losing a reply after dispatch to the editor no longer runs the tool twice.
+
+## 0.3.68 — 2026-12-12
+
 **Files and notifications.** The Files window colours source code, renders images, SVG, PDFs and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. An optional decisions check screens unsafe shell commands before asking for permission.
 
 **Answer recovery.** A failed Stop keeps the partial answer and resumes the live turn. A new chat shows its first message immediately, with its title and tags added when ready.
 
 **First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too. Repeating a conditional delete for an absent session stops its background tasks without an error, and a refused delete no longer hides its History row. The scheduler's active-run count keeps refreshing slowly until the run actually settles, including after a malformed server response, while a disabled or permanently unreachable scheduler stops retrying. A recovered scheduler read clears stale errors and counts, and a disabled scheduler keeps its explanatory drawer available. Session cleanup preserves linked directories, rolls back a failed first save, and stops a child's parent-owned task. Concurrent creation admits only completed bundles, maximum-length session ids work without per-session lock residue, and non-regular prompt attachments are rejected before turn admission. Scheduler recovery preserves newer counts, job metadata, and Run or Cancel action errors. A workspace change during attachment hydration is rejected instead of mixing files and tools from different folders.
-
-**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown. Unsaved buffers produce a conflict and are never overwritten; non-UTF-8 files, subagents and other workspaces decline to native tools. `foxxycode.ideToolExecution` controls the behavior.
-
-**External execution and IDE context.** The `ToolExecute` event lets a synchronous hook execute a tool after the permission gate and return `toolResult` or `toolError`. `FirstPrompt` adds context to only the first turn. `Question` and `TurnEnd` support notifications about questions and completion; IntelliJ received the pre-send open-buffer snapshot first.
-
-**Delegation hardening.** Cancellation and hook-completion races no longer repeat delegated calls. Pre-send buffers belong to one exact submission, and VS Code reports its workspace. Rollback preserves newer user edits, cancelled queued calls stay unstarted, stale editors decline safely, and both editors share one hook-lock protocol. Credentials stay out of process arguments.
 
 ## 0.3.67 — 2026-12-10
 
