@@ -39,6 +39,7 @@ func Serve(ctx context.Context, opts Options) error {
 	llm.LogCodexAuthNotices(log, opts.Cfg)
 	llm.LogDevinAuthNotices(log, opts.Cfg)
 	opts.Cfg.LogUnsentModelSettings(log)
+	opts.Cfg.LogUnknownToolsetTools(log)
 	llm.LogNeuralDeepAuthNotices(log, opts.Cfg)
 
 	s := New(opts.Cfg, opts.Mgr, log, opts.DefaultCWD, opts.LogLevel)
@@ -47,6 +48,8 @@ func Serve(ctx context.Context, opts Options) error {
 	}
 	s.SetDetachedPrompts(opts.DetachedPrompts)
 	s.SetExtraAuthTokens(opts.ExtraAuthTokens)
+	s.SetUnbuiltSections(opts.UnbuiltSections)
+	s.SetStatus(opts.Status)
 	if err := s.SetExtraLogin(opts.ExtraLogin.User, opts.ExtraLogin.Password); err != nil {
 		return fmt.Errorf("httpserver: %s / %s: %w", LoginUserEnvVar, LoginPasswordEnvVar, err)
 	}

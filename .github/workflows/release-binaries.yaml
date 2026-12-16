@@ -31,7 +31,7 @@ defaults:
     shell: bash
 
 env:
-  GO_BUILD_TAGS: "http,ui,scheduler,memory,cli,browser,gateway,swarm"
+  GO_BUILD_TAGS: "http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics"
 
 jobs:
   release-binaries:
@@ -39,10 +39,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.git_tag.outputs.tag }}
+      skip: ${{ steps.gate.outputs.skip }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
@@ -91,14 +94,14 @@ jobs:
 
       - name: Set up Go
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
         if: steps.gate.outputs.skip != 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -215,7 +218,7 @@ jobs:
       # release-notes.yaml writes them after all of these jobs.
       - name: Upload assets to GitHub Release
         if: steps.gate.outputs.skip != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.git_tag.outputs.tag }}
           name: ${{ steps.git_tag.outputs.tag }}
@@ -223,3 +226,34 @@ jobs:
             dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Current Homebrew installs a cask only out of a tap (issue #269), so the
+      # cask rendered above goes to foxxycode-project/homebrew-foxxycode-agent once the
+      # archives it names are on the release. The deploy key in the secret can
+      # write to that one repository and nothing else; the script never takes
+      # the tap back to an older release, so re-running an old tag is safe.
+      - name: Publish the cask to the Homebrew tap
+        if: steps.gate.outputs.skip != 'true' && github.repository == 'foxxycode-project/foxxycode-agent'
+        env:
+          VERSION: ${{ steps.git_tag.outputs.tag }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HOMEBREW_TAP_DEPLOY_KEY" ]; then
+            echo "::error::the HOMEBREW_TAP_DEPLOY_KEY secret is not set; brew users will not see ${VERSION}"
+            exit 1
+          fi
+          scripts/publish-homebrew-tap.sh --version "$VERSION" --cask dist/foxxycode.rb
+
+  # Installs what the tap now carries, by name, on a macOS runner with current
+  # Homebrew: the command the documentation gives is run after every release.
+  homebrew:
+    name: Homebrew tap
+    needs: release-binaries
+    if: needs.release-binaries.outputs.skip != 'true' && github.repository == 'foxxycode-project/foxxycode-agent'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/homebrew.yaml
+    with:
+      version: ${{ needs.release-binaries.outputs.tag }}

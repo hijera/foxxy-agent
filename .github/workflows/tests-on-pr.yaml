@@ -28,10 +28,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -101,10 +101,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -114,7 +114,7 @@ jobs:
       # through the real npx (features/mcp_tool_calls.feature,
       # examples/cli/cli_e2e_mcp_servers.py).
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -157,6 +157,10 @@ jobs:
 
       - name: Run tests
         run: go test -tags=${{ matrix.tags }} ./...
+
+      - name: Test the directly imported Go packages
+        if: matrix.tags == 'cli'
+        run: make test-imports
 
       # The console suite drives the app over a fake terminal. In the one
       # combination that is the console alone, this opens the real binary on a
@@ -254,6 +258,7 @@ jobs:
         if: matrix.tags == 'http,scheduler,ui,memory,cli,swarm'
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:files
 
+
       # The composer's height, its expanded state, the Quote button and where a
       # conversation opens (issue #342), through the stand the script itself
       # raises: two seeded sessions, a desktop with a mouse and phones held
@@ -276,20 +281,20 @@ jobs:
   # go.mod pins; here the release binary of that same version, installed by
   # tgfake's own action, stands in for Telegram and for the model while the
   # real foxxycode serve answers a message, comes back to a session with /resume
-  # and is woken by a background task - the offline stand of
-  # docs/surfaces/gateway.md, proven without a token or a key. A bump of
-  # tgfake changes go.mod and the action ref below together; the first step
-  # fails when they drift. Guide: docs/contributing/tgfake.md.
+  # and is woken by a background task, then its Prometheus exporter is scraped -
+  # the offline stand of docs/surfaces/gateway.md, proven without a token or a
+  # key. A bump of tgfake changes go.mod and the action ref below together;
+  # the first step fails when they drift. Guide: docs/contributing/tgfake.md.
   telegram-stand:
     name: Telegram stand (tgfake)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -310,8 +315,10 @@ jobs:
         with:
           version: ${{ steps.pin.outputs.version }}
 
-      - name: Build the gateway
-        run: make build TAGS=gateway
+      # No http tag: the exporter must serve from a binary with the gateway and
+      # nothing else, and the script scrapes it after the chat (TG_E2E_METRICS).
+      - name: Build the gateway with the exporter
+        run: make build TAGS="gateway metrics"
 
       # The script builds tgfake from source when FOXXYCODE_TGFAKE_BIN is empty,
       # which would prove nothing about the release binary.
@@ -320,7 +327,42 @@ jobs:
           FOXXYCODE_TGFAKE_BIN: ${{ steps.tgfake.outputs.path }}
         run: |
           test -x "$FOXXYCODE_TGFAKE_BIN" || { echo "the action gave no tgfake binary" >&2; exit 1; }
-          FOXXYCODE_BIN="$PWD/build/foxxycode" examples/gateway/tg_e2e_offline.sh
+          FOXXYCODE_BIN="$PWD/build/foxxycode" TG_E2E_METRICS=1 examples/gateway/tg_e2e_offline.sh
+
+  # The race detector, `make test-race`: the whole tree with every tag but ui.
+  # The races fixed so far lived mostly in test harnesses - a backend swapped
+  # under a running console, a step reading a stub's counter without its lock -
+  # and one in the task pool, and all of them passed every ordinary run, so
+  # this job is what keeps them from coming back. One
+  # job, because go test already runs the packages side by side on the
+  # runner's cores; without the ui tag it needs no Node.
+  race:
+    name: Race detector
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The MCP scenario of features/mcp_tool_calls.feature starts a server
+      # through the real npx.
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      # The test suite runs with ripgrep installed; the same code paths run here.
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Run tests under the race detector
+        run: make test-race
 
   # The suite above runs on Linux, so nothing behind //go:build windows is ever
   # compiled by it. This job type-checks that half across every tag combination
@@ -332,10 +374,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -364,16 +406,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm
@@ -406,14 +448,14 @@ jobs:
           done
 
       - name: Keep the arm64 archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: foxxycode-android-arm64
           path: dist/foxxycode_android_arm64.tar.gz
           retention-days: 14
 
       - name: Keep the x86_64 archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: foxxycode-android-amd64
           path: dist/foxxycode_android_amd64.tar.gz
@@ -432,10 +474,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -501,43 +543,6 @@ jobs:
             exit 1
           fi
 
-  # The suite runs without -race, so a data race in the session manager, the
-  # background task pool or the SSE fan-out only ever shows up as a flake in
-  # production. -race needs cgo, which is unavailable on some contributor
-  # machines but always present here. The full non-UI tag set runs through
-  # make test-race.
-  race:
-    name: Race detector
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      # proxy.golang.org occasionally drops a stream mid-download, and the job then
-      # fails on a module fetch rather than on code. Warming the module cache with
-      # retries turns such a hiccup into a pause instead of a red check.
-      - name: Download Go modules (retry on proxy errors)
-        run: |
-          for attempt in 1 2 3; do
-            go mod download && break
-            echo "go mod download failed (attempt $attempt of 3); retrying in 15s"
-            sleep 15
-          done
-
-      - name: Verify Chrome for chromedp
-        run: bash scripts/ci-check-chrome.sh
-
-      - name: Run tests under the race detector
-        env:
-          CGO_ENABLED: "1"
-        run: make test-race
 
   # The console is a raw-mode terminal program, and nothing above runs it on
   # macOS, where bare `foxxycode` opens on a Terminal.app pty. A hang there was
@@ -551,10 +556,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
@@ -588,16 +593,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Build deb and rpm
-        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm"
+        run: make deb rpm PKG_TAGS="http scheduler memory cli gateway swarm metrics"
 
       # The unit is rendered by internal/serve and held to the source file by a
       # Go test; this checks that both package formats carry that file byte for
@@ -681,7 +686,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # The docker driver of a plain install cannot export to the Actions cache;
       # the container driver this creates can, and it still builds on the build
@@ -702,37 +707,49 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
 
       - name: Check the generated pages, the links and the assets
         run: make docs-check
 
-  # The Makefile derives lint passes from the full tag list: untagged, all but
-  # ui, and the shipped set. Windows also checks the desktop shell. The SPA
-  # type check runs in make lint.
+      # The shipped alert rules (examples/prometheus), run by promtool from an
+      # image pinned by tag and digest, so a rule that stops firing is a red job.
+      - name: Test the Prometheus alert rules
+        run: docker run --rm -v "$PWD/examples/prometheus:/r:ro" --entrypoint promtool 'prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e' test rules /r/foxxycode-rules.test.yml
+
+  # The passes of `make lint` and `make lint-windows`: `make fmt-check` (gofmt -s
+  # over every tracked Go file, the ones no pass compiles included), then the
+  # untagged tree, every tag but ui, and the shipped set, each for the host and
+  # for the Windows build, then the TypeScript and the Prettier checks of the
+  # web UI. The two tag lists come from the Makefile (print-full-tags,
+  # print-lint-tags-no-ui), so they cannot drift from what `make lint`
+  # compiles; the shipped set embeds the SPA, so the assets are built first.
   lint:
     name: Lint
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Check Go formatting in every build
+        run: make fmt-check
 
       # proxy.golang.org occasionally drops a stream mid-download, and the job then
       # fails on a module fetch rather than on code. Warming the module cache with
@@ -746,7 +763,7 @@ jobs:
           done
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: npm

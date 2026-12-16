@@ -3,7 +3,7 @@
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
 #     Recommended full binary (FULL_TAGS below; what the release CLI archives ship):
-#       make build TAGS="http ui scheduler memory cli browser gateway swarm"
+#       make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 #     http     OpenAI-compatible gateway (foxxycode http)
 #     ui       embedded SPA for GET / (combine with http); runs npm ui-build first
 #     scheduler       cron scheduler daemon and tools (see external/scheduler/)
@@ -13,6 +13,7 @@
 #     gateway         all messenger gateways: Telegram and Pachca (superset of both)
 #     cli      interactive console TUI (bare `foxxycode` on a terminal; see external/cli/)
 #     swarm           stateless relay that aggregates nodes (`foxxycode serve`; see external/swarm/)
+#     metrics         Prometheus exporter, off by default (`foxxycode serve`; see external/metrics/)
 #     desktop         Windows WebView2 desktop shell (foxxycode desktop; combine with http ui)
 #   Examples: make build TAGS=http
 #             make build TAGS="http ui"
@@ -21,7 +22,8 @@
 #             make build TAGS=cli
 #             make build TAGS="gateway.telegram"
 #             make build TAGS="http ui scheduler memory gateway"
-#             make build TAGS="http ui scheduler memory cli browser gateway swarm"
+#             make build TAGS="gateway metrics"
+#             make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 #   Omit memory (or other tags) for a slimmer binary; runtime memory.enable only applies when built with memory.
 #   VERSION / LDFLAGS   embedded version string (see print-version).
 
@@ -41,7 +43,7 @@ GOEXE := $(shell go env GOEXE)
 BINARY := $(BUILD_DIR)/foxxycode$(GOEXE)
 
 # Default tag set for `make install` when build/foxxycode is missing (matches Docker BUILD_TAGS).
-FULL_TAGS := http ui scheduler memory cli browser gateway swarm
+FULL_TAGS := http ui scheduler memory cli browser gateway swarm metrics
 
 # Plain `make` must run `build`. Without this, the first rule would be `print-version`.
 .DEFAULT_GOAL := build
@@ -374,6 +376,8 @@ TEST_TAG_SETS := \
 	gateway \
 	http,scheduler,ui,memory,cli,gateway \
 	http,scheduler,ui,memory,cli,swarm \
+	metrics \
+	gateway,metrics \
 	$(FULL_TAGS_CSV)
 
 .PHONY: test-imports
@@ -506,6 +510,8 @@ check-windows:
 	GOOS=windows go vet -tags=http,swarm ./...
 	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
+	GOOS=windows go vet -tags=metrics ./...
+	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway,swarm,metrics ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
 
 # Type-check the Android build without a device, test files included.
