@@ -21,20 +21,13 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 		if msg.Compacted {
 			continue
 		}
-		// The synthetic summary message stands in for the compacted turns: show it as a distinct
-		// compaction note followed by its summary text.
+		// A summary row announces the compaction, then replays through the
+		// user-message branch below so an in-turn row can drop its repeated prompt.
 		if msg.CompactionSummary {
 			_ = sender.SendSessionUpdate(sessionID, acp.CompactionUpdate{
 				SessionUpdate: acp.UpdateTypeCompaction,
 				Phase:         acp.CompactionPhaseDone,
 			})
-			if txt := strings.TrimSpace(msg.Content); txt != "" {
-				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-					SessionUpdate: "agent_message_chunk",
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: txt},
-				})
-			}
-			continue
 		}
 
 		switch msg.Role {
@@ -55,8 +48,17 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			}
 			// The attachments a message was sent with ride in its content;
 			// a client shows the mentions that brought them, not their bodies
-			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin).
-			content := UserMessageDisplayText(msg.Content)
+			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin),
+			// and the files saved with it as [image #N] or [file: name], since
+			// a text surface cannot show the picture (UserMessageText).
+			content := msg.Content
+			if msg.CompactionSummary {
+				// A summary row written inside a turn starts with the request,
+				// which this replay showed at its own place: it is replayed
+				// from its preamble on, not as a second copy of the prompt.
+				content = SummaryReplayText(content)
+			}
+			content = UserMessageText(content)
 			if content != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "user_message_chunk",
@@ -76,7 +78,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 					SessionUpdate: acp.UpdateTypeToolCall,
 					ToolCallID:    tc.ID,
 					Title:         tc.Name,
-					Kind:          replayToolKind(tc.Name),
+					Kind:          ToolKind(tc.Name),
 					Status:        "pending",
 				})
 			}
@@ -135,19 +137,6 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 	}
 
 	return nil
-}
-
-func replayToolKind(name string) string {
-	switch name {
-	case "read", "glob", "grep":
-		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv":
-		return "write"
-	case "run_command":
-		return "run_command"
-	default:
-		return "other"
-	}
 }
 
 // attachReplayTodoPlan adds the persisted plan snapshot of a todo tool call to the
