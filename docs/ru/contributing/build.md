@@ -10,8 +10,7 @@
 
 Дополнительно:
 
-- **`golangci-lint` v2.x** (собранный Go **1.26** или новее) - для **`make lint`**, который выполняет проходы без тегов, со всеми тегами кроме UI и с полным набором тегов, затем **`ui-typecheck`**; **`make lint-ui`** запускает полный проход встроенной SPA, а **`make lint-windows`** повторяет три прохода для Windows, добавляя **`desktop`**. CI устанавливает закреплённую версию через **`go install`** и вызывает те же цели, поэтому локальное и CI-покрытие не расходятся.
-- **Python 3.8+** - только для интерактивного мастера сборки ([`scripts/build.py`](../../../scripts/build.py)); только stdlib, без пакетов `pip`.
+- **`golangci-lint` v2.x** (собранный с Go **1.26** или новее) - для **`make lint`**. CI использует **`golangci/golangci-lint-action@v9`** (v6 поддерживает только golangci-lint v1, а v8 и новее требуют golangci-lint v2.1.0 или новее).
 
 ## Интерактивный мастер сборки
 
@@ -20,13 +19,13 @@
 **Интерактивно** (без аргументов - пошаговые меню цели, платформы, тегов и плагинов IDE):
 
 ```bash
-python scripts/build.py
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 **Неинтерактивно** (CI или скрипты):
 
 ```bash
-# Full-feature CLI for the current host (same as make build TAGS="http ui scheduler memory cli browser gateway swarm")
+# Full-feature CLI for the current host (same as make build TAGS="http ui scheduler memory cli browser gateway swarm metrics")
 python scripts/build.py --target cli --preset full
 
 # Lean ACP-only binary (no npm step)
@@ -60,7 +59,7 @@ python scripts/build.py --target all --preset full
 | IntelliJ | **`editors/intellij/build/distributions/*.zip`** |
 | VS Code | **`editors/vscode/*.vsix`** (по одному на **`--vscode-target`**) |
 
-**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway swarm` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
+**Пресеты тегов:** **`lean`** (без тегов), **`full`** (`http ui scheduler memory cli browser gateway swarm metrics` - набор, поставляемый архивами релизов CLI, совпадающий с **`FULL_TAGS`** **`Makefile`**), **`gateway`** (как full, но только адаптер Telegram через **`gateway.telegram`**), **`desktop`** (заменяет на **`desktop`**). Пользовательские теги: **`--tags http,scheduler`** (через запятую; **`ui`** требует **`http`**).
 
 Выполните **`python scripts/build.py --help`** для полного списка флагов (описания на русском).
 
@@ -69,7 +68,7 @@ python scripts/build.py --target all --preset full
 **HTTP gateway**, **встроенная SPA**, **планировщик** и **память** управляются build-тегами Go. Для одного бинарника, соответствующего стандартному образу **Docker** и включающего каждую дополнительную возможность:
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 Результат: **`build/foxxycode`**.
@@ -79,13 +78,13 @@ make build TAGS="http ui scheduler memory cli browser gateway swarm"
 ```bash
 make ui-build   # only when using -tags=...,ui,... with http; Makefile runs this for you on `make build`
 VERSION="$(make -s print-version)"
-go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm \
+go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics \
   -ldflags "-X github.com/hijera/foxxycode-agent/internal/version.Version=${VERSION}" \
   -o build/foxxycode \
   ./cmd/foxxycode/
 ```
 
-[**Dockerfile**](../../../Dockerfile) использует ту же идею: теги через запятую в **`BUILD_TAGS`** (по умолчанию **`http,scheduler,ui,memory,gateway,cli,browser,swarm`**) и удаляет отладочные символы через **`-ldflags "-s -w ..."`** в дополнение к флагу версии **`X`**.
+[**Dockerfile**](../../../Dockerfile) следует той же схеме, передаёт теги через запятую в **`BUILD_TAGS`** (по умолчанию **`http,scheduler,ui,memory,gateway,cli,swarm,metrics`**) и, кроме флага версии **`X`**, убирает отладочные символы через **`-ldflags "-s -w ..."`**.
 
 ## Стили SPA, принадлежащие форку
 
@@ -101,14 +100,14 @@ go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm \
 
 **`make install`** копирует **`build/foxxycode`** в ваш **`PATH`**:
 
-- Если **`build/foxxycode`** уже существует (например, после **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`**), он устанавливается как есть без пересборки.
-- Если бинарник отсутствует, **`make install`** сначала запускает **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`**.
+- если **`build/foxxycode`** уже есть (например, после **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`**), он устанавливается как есть, без пересборки;
+- если бинарника нет, **`make install`** сначала запускает **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`**.
 
 - **root** - **`/usr/local/bin/foxxycode`**;
 - **не root** - **`~/.local/bin/foxxycode`** (убедитесь, что этот каталог находится в **`PATH`**).
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 make install
 ```
 
@@ -155,7 +154,7 @@ go build \
 В **`Makefile`** **`TAGS`** разделяется **пробелами**.
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 **`go build`** ожидает список **через запятую** без пробелов.
@@ -251,9 +250,9 @@ make rpm
 
 | Переменная | По умолчанию | Что |
 |----------|---------|------|
-| **`PKG_ARCHS`** | **`GOARCH`** хоста | архитектуры для пакетов, например **`"amd64 arm64"`** |
-| **`PKG_TAGS`** | **`FULL_TAGS`** (**`http ui scheduler memory cli browser gateway swarm`**) | build-теги упакованного бинарника |
-| **`DIST_DIR`** | **`dist`** | куда попадают пакеты |
+| **`PKG_ARCHS`** | **`GOARCH`** хоста | архитектуры для упаковки, например **`"amd64 arm64"`** |
+| **`PKG_TAGS`** | **`http ui scheduler memory cli browser gateway swarm metrics`** | теги сборки упакованного бинарника |
+| **`DIST_DIR`** | **`dist`** | куда кладутся пакеты |
 
 ```bash
 make deb PKG_ARCHS="amd64 arm64"
@@ -274,15 +273,46 @@ User unit устанавливается, но не включается, и pos
 make brew VERSION=0.2.63
 ```
 
-**`scripts/build-homebrew-cask.sh`** заполняет **`packaging/homebrew/foxxycode.rb.tmpl`** версией и SHA-256 обоих архивов macOS, записывая **`dist/foxxycode.rb`**. Он берёт эти архивы из **`DIST_DIR`**, когда они там есть (что верно для задания релиза сразу после кросс-компиляции), а иначе скачивает их из GitHub-релиза: cask закрепляет checksums, поэтому его можно рендерить только для версии, чьи архивы существуют.
+**`scripts/build-homebrew-cask.sh`** подставляет в **`packaging/homebrew/foxxycode.rb.tmpl`** версию и SHA-256 обоих архивов для macOS и записывает **`dist/foxxycode.rb`**. Архивы он хеширует в **`DIST_DIR`**, если они там есть (так бывает в задании релиза, сразу после кросс-компиляции), а иначе берёт их контрольные суммы из **`SHA256SUMS`** этого релиза на GitHub - cask закрепляет контрольные суммы, поэтому сгенерировать его можно только для версии, архивы которой уже существуют.
 
-Установите отрендеренный файл для проверки.
+Текущий Homebrew не принимает cask по пути к файлу, поэтому сгенерированный файл пробуют через временный локальный тап. На Mac с Homebrew это выглядит так.
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check                                    # dist/foxxycode.rb from a local tap
+make brew-cask-check BREW_TAP=foxxycode-project/foxxycode-agent # the published cask, by name
 ```
 
-Cask связывает **`foxxycode`**, **`foxxycode.1`** и оба скрипта completion, поэтому архивы релиза **`darwin`** и **`linux`** несут эти файлы рядом с бинарником. Он рекомендует **`tmux`** в своих **`caveats`** вместо объявления: у **`depends_on`** cask нет необязательной формы, а FoxxyCode работает без tmux, поэтому cask называет его и ничего не устанавливает. Каждый релиз публикует **`foxxycode.rb`** как артефакт, а **`brew install --cask <url>`** устанавливает из него.
+**`scripts/check-homebrew-cask.sh`** устанавливает cask, прогоняет по нему **`brew style`** и проверяет, что **`foxxycode -v`** печатает его версию, что бинарник ведёт в **`Caskroom`** и на нём не осталось атрибута **`com.apple.quarantine`**, что ссылки на man-страницу и оба автодополнения созданы и что **`foxxycode update`** называет **`brew upgrade --cask foxxycode`**, после чего запускает эту команду. В конце он удаляет cask и добавленный им тап, а **`--keep`** оставляет и то и другое. Режим разработчика Homebrew он не включает. Локальный тап он создаёт обычным каталогом, без **`brew tap-new`**, а **`brew style`** запускает с переменной **`HOMEBREW_DEVELOPER`** только для этой команды, потому что команда для разработчиков без неё включает этот режим насовсем.
+
+Cask создаёт ссылки на **`foxxycode`**, **`foxxycode.1`** и оба скрипта автодополнения, поэтому релизные архивы **`darwin`** и **`linux`** содержат эти файлы рядом с бинарником. Он объявляет **`depends_on macos: :monterey`**, потому что Go 1.25 и новее собирает бинарники, которым нужна macOS 12. Шаг **`postflight_steps`** снимает с бинарника атрибут карантина, который Homebrew ставит на загрузку. Бинарник подписан ad-hoc и не нотаризован, и без этого шага Gatekeeper остановил бы его первый запуск. **`tmux`** cask рекомендует в своих **`caveats`**, а не объявляет зависимостью, потому что у **`depends_on`** в cask нет необязательной формы, а FoxxyCode работает без tmux, так что cask его называет и ничего не устанавливает.
+
+### Тап Homebrew
+
+До пользователей cask доходит через тап [foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent), который ставится командой **`brew install foxxycode-project/foxxycode-agent/foxxycode`**. Его **`Casks/foxxycode.rb`** генерируется, и вручную его не правят.
+
+```bash
+make brew-publish VERSION=1.0.11
+```
+
+**`scripts/publish-homebrew-tap.sh`** клонирует тап, заменяет **`Casks/foxxycode.rb`** сгенерированным cask и пушит коммит **`foxxycode X.Y.Z`**. Тап движется только вперёд. Cask для релиза старше того, что уже лежит в тапе, пропускается, а cask, совпадающий с тем, что в тапе, ничего не меняет, поэтому перезапуск задания релиза для старого тега не откатит тап. Пуш, проигравший гонку с другим заданием релиза, повторяется поверх нового состояния тапа.
+
+Задание релиза запускает скрипт после загрузки файлов релиза с приватной частью deploy key из секрета **`HOMEBREW_TAP_DEPLOY_KEY`**. У этого ключа есть право записи только в тап. SSH-ключи хоста GitHub скрипт берёт из **`api.github.com/meta`**. Без секрета шаг релиза останавливается с ошибкой уже после загрузки файлов, и тап остаётся на прошлом релизе, пока задание не запустят снова. Если запустить скрипт вручную без секрета, он пушит с вашими собственными учётными данными git. Затем workflow **Homebrew tap** ([`homebrew.yaml`](../../../.github/workflows/homebrew.yaml)) ставит cask по имени на macOS-раннере с текущим Homebrew и проверяет, что в нём только что опубликованный релиз или более новый. Тот же workflow запускается на пул-реквестах, которые меняют cask, скрипты или сам workflow, и там он ещё ставит cask, сгенерированный из этого чекаута. Ещё его запускают вручную, а раз в неделю он запускается сам, чтобы вовремя заметить релиз Homebrew, который перестал ставить cask из тапа.
+
+Ключ один раз настраивает владелец организации. Сначала разрешите deploy keys для репозиториев организации в её настройках, раздел Member privileges, пункт Deploy keys. Затем сгенерируйте пару ключей и дайте публичной части право записи в тап.
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "foxxycode-agent release workflow" -f ./tap_key
+gh repo deploy-key add tap_key.pub --repo foxxycode-project/homebrew-foxxycode-agent --allow-write --title "foxxycode-agent release workflow"
+```
+
+Приватную часть сохраните в секрет этого репозитория, а оба файла удалите.
+
+```bash
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo foxxycode-project/foxxycode-agent < tap_key
+rm tap_key tap_key.pub
+```
+
+Больше ничего не нужно. **`tag-on-merge.yaml`** вызывает workflow релиза с **`secrets: inherit`**, а **`GITHUB_TOKEN`** Actions подставляет сам. Новый ключ заменяет старый так же, после этого старый deploy key удалите из тапа.
 
 ### Homebrew formula
 
@@ -306,14 +336,14 @@ make brew-check VERSION=0.2.63
 Для свежего запуска Go без повторного использования результатов тестов:
 
 ```bash
-go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm" ./...
+go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics" ./...
 ```
 
 Сначала соберите встроенную SPA (`make ui-build`); `make test` также запускает набор UI.
 
 ## Подготовка порта upstream
 
-Хелпер репозитория [scripts/upstream.py](../../../scripts/upstream.py) инвентаризирует изменения coddy-agent перед ручным портом в FoxxyCode. Ему нужны Python 3.10+, Git и PyYAML для чтения реестра портов. Установите зависимость через `python -m pip install -r scripts/requirements-upstream.txt`. Запускайте его из корня репозитория; используйте `--repo <checkout>` перед подкомандой для проверки другого checkout.
+Хелпер репозитория [scripts/upstream.py](../../../scripts/upstream.py) инвентаризирует изменения foxxycode-agent перед ручным портом в FoxxyCode. Ему нужны Python 3.10+, Git и PyYAML для чтения реестра портов. Установите зависимость через `python -m pip install -r scripts/requirements-upstream.txt`. Запускайте его из корня репозитория; используйте `--repo <checkout>` перед подкомандой для проверки другого checkout.
 
 ```bash
 python scripts/upstream.py state
@@ -335,7 +365,7 @@ python scripts/upstream.py ledger-check
 
 Получайте upstream явно перед сканированием remote ref. `state`, `status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`, `resume` и `ledger-check` работают только для чтения, кроме необязательного отчёта. `preview` также может записать явно запрошенный пакет артефактов, `apply` пишет рабочую копию, `verify --run` и `verify-wave --run` выполняют свои планы, а `close-wave` записывает реестр и состояние после проверки. `close-wave --draft` записывает только новый JSON-черновик. Хелпер никогда не получает, не ставит в stage, не коммитит и не пушит. `scan` требует явного диапазона предков и записывает полные ID коммитов. Его список кандидатов включает merge-коммиты (diff first-parent), поэтому связанные записи могут перекрываться. Он сохраняет пути, затронутые промежуточными коммитами, даже если более поздний коммит их отменяет, и включает старый и новый пути для переименований.
 
-`check` сравнивает базу форка с рабочей копией, включая staged-изменения и не игнорируемые неотслеживаемые пути. Обе команды сообщают совпадающие записи реестра расхождений, названные guard-тесты и последующие проверки. Проверщик также читает реестр базы и исходные маркеры, поэтому удаление guard во время порта не скрывает требование ревью. Отчёты отображают `coddy` в `foxxycode`, `Coddy` в `FoxxyCode` и `CODDY` в `FOXXYCODE` в именах каталогов и файлов, проверяя и исходный, и отображённый пути на защищённое поведение. Например, `cmd/coddy/main.go` проверяется против `cmd/foxxycode/main.go`. JSON предоставляет `path_mappings`, `fork_files` и правила замены `branding`.
+`check` сравнивает базу форка с рабочей копией, включая staged-изменения и не игнорируемые неотслеживаемые пути. Обе команды сообщают совпадающие записи реестра расхождений, названные guard-тесты и последующие проверки. Проверщик также читает реестр базы и исходные маркеры, поэтому удаление guard во время порта не скрывает требование ревью. Отчёты отображают `foxxycode` в `foxxycode`, `FoxxyCode` в `FoxxyCode` и `FOXXYCODE` в `FOXXYCODE` в именах каталогов и файлов, проверяя и исходный, и отображённый пути на защищённое поведение. Например, `cmd/foxxycode/main.go` проверяется против `cmd/foxxycode/main.go`. JSON предоставляет `path_mappings`, `fork_files` и правила замены `branding`.
 
 Применяйте тот же ребрендинг к импортированному коду: идентификаторы, import, строковые литералы, префиксы окружения, имена CLI и маршруты с соответствующими ссылками, тестами и документацией. Сохраняйте происхождение upstream и явные контракты совместимости; изменения владельца модуля/репозитория должны использовать фактические адреса форка. Хелпер сообщает отображения без перезаписи файлов. Другие переименования, коллизии отображений и косвенные зависимости проверяются вручную. Чистый отчёт не доказывает сохранение поведения форка.
 
@@ -345,7 +375,7 @@ python scripts/upstream.py ledger-check
 
 ```yaml
 version: 1
-upstream: https://github.com/coddy-project/coddy-agent
+upstream: https://github.com/hijera/foxxy-agent
 ports:
   - upstream_sha: '<full upstream SHA>'
     status: partial
@@ -366,9 +396,8 @@ ports:
 Версионированный `upstream-state.yaml` фиксирует последний полный checkpoint upstream, коммит с доказательством форка, запрошенную цель и выборочные порты. Он намеренно отделён от `ports.yaml`: состояние отвечает, где находится кампания, а реестр записывает проверенное решение для каждого исходного коммита. Выборочный порт никогда не продвигает полный checkpoint.
 
 ```bash
-python scripts/upstream.py state
-python scripts/upstream.py status
-python scripts/upstream.py status --worktree <fork-worktree>
+make android TAGS="http ui scheduler memory cli browser gateway swarm metrics"   # build/foxxycode-android-arm64, -amd64
+make check-android                                              # go vet with GOOS=android, test files included
 ```
 
 `state` проверяет диапазон предков upstream и принадлежность коммита форка из checkpoint выбранной истории форка. `status` дополнительно читает реестр, перечисляет непроверенные и открытые коммиты в целевом диапазоне и сообщает открытый backlog вне него. Его флаг `complete` требует целевой checkpoint и отсутствие открытой или непроверенной работы. Обе команды работают только для чтения и не выполняют тесты. Если закреплённого коммита upstream нет в checkout, ошибка называет upstream из состояния и команду, которая его получит (`git remote add upstream <url>; git fetch upstream --tags`), вместо непонятного `Cannot resolve`.
@@ -387,7 +416,7 @@ python scripts/upstream.py preview --from 1.2.18 --to 1.3.0 --fork-base HEAD --b
 
 `preview` сравнивает чистый диапазон upstream с закоммиченной ревизией форка без создания ветки или worktree, применения результатов или обновления реестра. Сначала явно получите refs; база должна быть предком цели. Все три refs закрепляются полными ID коммитов в отчёте. Незакоммиченные изменения исключаются даже при `--fork-base` `HEAD`.
 
-Проба отображает branding путей upstream, нормализует UTF-8 текст из CRLF в LF и механически ребрендирует базу и цель upstream. Существующий текст форка получает только нормализацию окончаний строк, поэтому значения совместимости форка вроде `engine: coddy` не перезаписываются только из-за появления в ours. Отображения содержимого различают Go-модуль `github.com/hijera/foxxycode-agent` и URL репозитория `https://github.com/hijera/foxxy-agent` для обоих владельцев upstream `EvilFreelancer` и `coddy-project`. Эти отображения также появляются в scan/check JSON и применяются к содержимому UTF-8 hunk в адаптированном patch `prepare`. Другие владельцы, raw/download URL, семантические значения, алиасы и происхождение по-прежнему требуют ревью.
+Проба отображает branding путей upstream, нормализует UTF-8 текст из CRLF в LF и механически ребрендирует базу и цель upstream. Существующий текст форка получает только нормализацию окончаний строк, поэтому значения совместимости форка вроде `engine: foxxycode` не перезаписываются только из-за появления в ours. Отображения содержимого различают Go-модуль `github.com/hijera/foxxycode-agent` и URL репозитория `https://github.com/hijera/foxxy-agent` для обоих владельцев upstream `EvilFreelancer` и `foxxycode-project`. Эти отображения также появляются в scan/check JSON и применяются к содержимому UTF-8 hunk в адаптированном patch `prepare`. Другие владельцы, raw/download URL, семантические значения, алиасы и происхождение по-прежнему требуют ревью.
 
 Содержимое файлов `README` и `README.*`, включая локализованные и вложенные копии, исключено из автоматических замен branding в `preview`, `apply`, `overlap` и `prepare`. Их указание upstream, формулировки сравнения и ссылки репозитория должны продолжать называть настоящий проект upstream. Изменения README по-прежнему участвуют в обычном трёхстороннем слиянии; названия продуктов и примеры команд проверяются вручную. Это исключение не отключает branding исходного кода, импортов модулей или путей файлов. `rebrand-check` также принимает имена upstream во всех этих README-файлах вместо просьбы участникам удалить их.
 
@@ -426,7 +455,11 @@ python scripts/upstream.py overlap --from 1.2.27 --to 1.3.0 --fork-base HEAD
 ### Оценка эквивалентности от upstream
 
 ```bash
-python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HEAD
+go build \
+  -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics \
+  -ldflags "-X github.com/hijera/foxxycode-agent/internal/version.Version=$(make -s print-version)" \
+  -o build/foxxycode \
+  ./cmd/foxxycode/
 ```
 
 По умолчанию на похожую возможность форка отвечают `adapt_upstream`: берут реализацию upstream с минимальными намеренными изменениями форка и адаптируют её тесты. Не пропускайте источник только потому, что в FoxxyCode уже есть сопоставимая возможность. Так будущие порты остаются близки к upstream и не сохраняют случайные расхождения.
@@ -436,7 +469,7 @@ python scripts/upstream.py equivalence --commit <upstream-commit> --fork-base HE
 ### Применение чистых слияний
 
 ```bash
-python scripts/upstream.py apply --from 1.2.27 --to 1.3.0 --fork-base HEAD --dry-run
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 `apply` выполняет ту же трёхстороннюю пробу, что `preview`, и записывает в рабочую копию только чистые dispositions: `clean`, `add_clean`, `delete_clean` и `add_add_equal`. Rename записывается в целевой путь, а старый путь форка удаляется. Ничего не ставится в stage, не коммитится и не пушится; `git status` показывает результат для ревью, а `--dry-run` сообщает тот же план без изменения checkout. `--fork-base` должен разрешаться в `HEAD` текущего checkout; для применения к другой ревизии форка используйте отдельный worktree. Удаления и источники rename удаляются до записи назначений, позволяя чистые переходы файл/каталог.
@@ -452,17 +485,29 @@ python scripts/upstream.py apply --from 1.2.27 --to 1.3.0 --fork-base HEAD --dry
 ### Проверка оставшегося branding
 
 ```bash
-python scripts/upstream.py rebrand-check --base <fork-base-sha>
-python scripts/upstream.py rebrand-check --all --strict
-python scripts/upstream.py rebrand-check <path>...
+go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics ...
 ```
 
 `rebrand-check` сканирует текст на branding upstream. Областью являются явные пути, `--base` (файлы, изменённые с этой ревизии форки, плюс не игнорируемые неотслеживаемые пути) или `--all` (каждый отслеживаемый файл). Находки несут вид и серьёзность:
 
 - **ошибки** - `path` (путь сохраняет токен branding), `link` (URL) и `reference` (путь import, имя модуля или владелец репозитория проекта upstream). Они ломают ссылки, import и пути, поэтому блокируют: код выхода 1 при любой оставшейся;
-- **заметки** - простые упоминания имени upstream в тексте, идентификаторах и прозе. Форк сохраняет их намеренно: значение совместимости `engine: coddy`, движок compaction, client id хаба и ссылки происхождения на issue upstream. Они перечисляются для ревью и блокируют только с `--strict`.
+- **заметки** - простые упоминания имени upstream в тексте, идентификаторах и прозе. Форк сохраняет их намеренно: значение совместимости `engine: foxxycode`, движок compaction, client id хаба и ссылки происхождения на issue upstream. Они перечисляются для ревью и блокируют только с `--strict`.
 
-Другие проекты тех же владельцев не являются branding upstream; `EvilFreelancer` и маркетплейс `rpa-skills` остаются. Пути, которые должны продолжать называть проект upstream, полностью пропускаются: реестр и журнал, реестр расхождений в `.cursor/rules/` и `.claude/rules/`, собственные скрипты хелпера, `docs/`, указание `README*` и история `CHANGELOG*`. Это только механический gate; семантические значения и алиасы по-прежнему требуют ревью.
+| Тег | Что включает | Документация |
+|-----|---------|----------------|
+| **`memory`** | Субагент долговременной памяти; с **`http`** - REST **`/foxxycode/sessions/{id}/memory/*`**; поведение во время работы переключается ключом **`memory.enable`** | [`external/memory/README.md`](../../../external/memory/README.md) |
+| **`http`** | REST-шлюз в стиле OpenAI, который `foxxycode serve` запускает при **`httpserver.enable`**, **`/docs`**, **`/openapi.yaml`** | [`docs/reference/http-api.md`](../reference/http-api.md) · [`external/httpserver/`](../../../external/httpserver) |
+| **`ui`** | Встроенный SPA на **`/`** (требует **`http`**; только с **`http`** **`/`** возвращает **404**) | [`docs/surfaces/web-ui.md`](../surfaces/web-ui.md) · [`DESIGN.md`](../../../DESIGN.md) |
+| **`scheduler`** | Точки подключения демона планировщика, инструменты **`foxxycode_scheduler_*`**; с **`http`** - REST **`/foxxycode/scheduler`** | [`docs/operate/scheduler.md`](../operate/scheduler.md) · [`external/scheduler/README.md`](../../../external/scheduler/README.md) |
+| **`cli`** | Интерактивная консоль (TUI) - **`foxxycode`** без аргументов в терминале | [`docs/surfaces/console.md`](../surfaces/console.md) · [`external/cli/`](../../../external/cli) |
+| **`gateway.telegram`** | Адаптер Telegram-бота, который запускает **`foxxycode serve`** при **`gateways.telegram.enable`**; сессии на пользователя или группу, контроль доступа | [`docs/surfaces/gateway.md`](../surfaces/gateway.md) · [`external/gateway/`](../../../external/gateway) |
+| **`gateway`** | Все адаптеры мессенджеров (надмножество **`gateway.telegram`**; включает будущие адаптеры Discord и Slack) | [`docs/surfaces/gateway.md`](../surfaces/gateway.md) |
+| **`swarm`** | Релей без состояния, который объединяет узлы и запускается **`foxxycode serve`** при **`swarm.enable`** | [`docs/operate/swarm.md`](../operate/swarm.md) · [`external/swarm/`](../../../external/swarm) |
+| **`metrics`** | Экспортёр Prometheus, который запускает **`foxxycode serve`** при **`metrics.enable`** (по умолчанию выключен); отдаёт **`/metrics`** на отдельном порту | [`docs/operate/monitoring.md`](../operate/monitoring.md) · [`external/metrics/`](../../../external/metrics) |
+
+**`make test`** - экспресс-прогон, то есть всё дерево один раз со всеми необязательными модулями (**`http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics`**). **`make test-matrix`** перебирает все комбинации (список **`TEST_TAG_SETS`** в [`Makefile`](../../../Makefile)); CI прогоняет эту матрицу на каждом пул-реквесте, по заданию на комбинацию. Задание `cli` к тому же запускает собранный бинарник и управляет консолью через настоящий pty (`examples/cli/cli_e2e_startup.py`), а задание **Telegram stand (tgfake)** запускает Telegram-бота против релизного бинарника [tgfake](tgfake.md) (`examples/gateway/tg_e2e_offline.sh`; запускаемый им бинарник собран с `gateway metrics`, и после чата скрипт снимает метрики экспортёра). Задание **Docker image** собирает образ среды выполнения для **`linux/amd64`** и **`linux/arm64`**, платформ, которые публикует релиз, и проверяет, что в каждом варианте лежит бинарник его собственной платформы (**`make check-image`**, см. [Проверка платформ образа](../getting-started/docker.md#проверка-платформ-образа)). **`make test-race`** прогоняет всё дерево под детектором гонок Go со всеми тегами, кроме `ui`; CI запускает его на каждом пул-реквесте в задании **Race detector**, а `GOFLAGS=-count=3 make test-race` локально повторяет каждый тест, чтобы поймать редко проявляющуюся гонку. Две группы можно запускать отдельно. **`make test-cache`** - группа кэша промптов (спецификации `features/prompt_cache_*.feature` и тесты `TestPromptCache*`, входят в `make test`; они проверяют, что каждый запрос отправляет провайдеру, байт в байт на протяжении сессии), а **`make test-perf`** - группа производительности (бенчмарки файлов `perf_test.go`, никогда не входят в `make test`; они измеряют время работы, которую повторяет каждый ход, и стоимость контекста сессии над собственными правилами этого репозитория в виде `system-tokens`, `request-tokens` и `duplicate-rules`).
+
+Сначала записывается реестр, затем checkpoint состояния. Если запись состояния не удалась, checkpoint намеренно остаётся позади; ошибка сообщает об этом, чтобы оператор исправил состояние и закрыл волну снова, а не объявлял ложное завершение. `--update` нужен для замены существующего другого решения. `--fork-commit` может прикрепить доказательство результата к автоматически созданным записям избыточных merge.
 
 ### Планирование guard-тестов
 
@@ -514,7 +559,7 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected -
 python scripts/upstream.py --repo <fork-worktree> verify-wave --level affected --run --baseline-report baseline.json --format json --output compared.json
 ```
 
-Сравнение классифицирует новые, существовавшие ранее и исправленные сбои по команде и cwd. Существовавшие ранее сбои остаются сбоями текущего результата; они никогда не делают полный отчёт пригодным для закрытия.
+Сравнение классифицирует новые, существовавшие ранее и исправленные сбои по команде и cwd. Существовавшие ранее сбои остаются сбоями в текущем результате; полный отчёт с ними не подходит для закрытия волны.
 
 ### Подготовка worktree и patch
 
@@ -594,11 +639,14 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 | **`foxxycode_X.Y.Z_windows_amd64.zip`** | Windows x86_64 (**`foxxycode.exe`**) |
 | **`foxxycode_X.Y.Z_darwin_amd64.tar.gz`** | macOS Intel |
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
-| **`foxxycode.rb`** | Homebrew cask, собранный из архивов macOS |
-| **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Оболочка desktop Windows на WebView2 |
-| **`SHA256SUMS`** | Контрольные суммы архивов CLI, desktop и пакетов Linux выше, но не ассетов плагинов редакторов; cask сам закрепляет контрольные суммы macOS |
+| **`foxxycode_X.Y.Z_linux_amd64.deb`**, **`foxxycode_X.Y.Z_linux_arm64.deb`** | Debian, Ubuntu и производные |
+| **`foxxycode_X.Y.Z_linux_amd64.rpm`**, **`foxxycode_X.Y.Z_linux_arm64.rpm`** | Fedora, RHEL, openSUSE и производные |
+| **`foxxycode.rb`** | Homebrew cask для архивов macOS этого тега; тот же файл коммитится в тап [foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent) |
+| **`SHA256SUMS`** | Контрольные суммы всех архивов и пакетов выше |
 
-Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Ручной запуск после существования тега:
+Архивы **`.tar.gz`** содержат рядом с бинарником man-страницу и автодополнения оболочек; пакеты оборачивают бинарники Linux, которые только что собрало то же задание, а не компилируют свои, поэтому в **`.deb`**, **`.rpm`** и **`.tar.gz`** одного тега лежат побайтно одинаковые исполняемые файлы.
+
+Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`gateway`**, **`swarm`**, **`metrics`**. Ручной запуск, когда тег уже существует, выглядит так.
 
 ```bash
 gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z
@@ -610,10 +658,12 @@ gh workflow run "Release binaries" --ref X.Y.Z -f tag=X.Y.Z
 
 ## **`go install` из upstream**
 
+Запускайте команду из корня клона. Так Go учитывает директиву `replace` в `go.mod`, которая указывает на текущее расположение модуля Coddy. Установка с суффиксом `@latest` её не поддерживает.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) клонируйте репозиторий и используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
+Так компилируется то, что модуль собирает по умолчанию, **без** ваших локальных **`TAGS`**. Чтобы получить известный набор возможностей (HTTP, веб-интерфейс, планировщик, память, консоль, шлюз мессенджеров), используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=33cbb813e054e233 -->
+<!-- docsgen:source sha256=3a710a6fe05cc0a5 -->

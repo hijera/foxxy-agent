@@ -1,5 +1,5 @@
 ---
-description: BDD-style workflow, UI screenshots in the PR, HTTP OpenAPI, config schema and CLI packaging sync before lint, final checks, the comment on an issue a merge closes
+description: BDD-style workflow, UI screenshots in the PR, HTTP OpenAPI, config schema and CLI packaging sync before lint, final checks, the comment on an issue a merge closes and the cleanup after the merge
 paths:
   - "**/*.go"
   - "docs/**/*.md"
@@ -37,7 +37,7 @@ When adding or changing behavior (including words like feature, add, implement, 
 1. Add or extend a **failing** test that asserts the observable outcome (red).
 2. Run the narrowest test scope that proves the failure is real.
 3. Implement the smallest change that makes the test pass (green).
-4. Run **`make test`** - the express run: **`test-agent-rules`**, **`ui-build`**, **`ui-test`**, then one **`go test`** over the whole tree with every optional module compiled in (**`http,ui,scheduler,memory,cli,browser,gateway,swarm`**). Everything must pass. Do **not** walk the tag combinations locally: that matrix (**`make test-matrix`**) runs on GitHub Actions for every pull request, one job per combination. When the change moved a build-tag boundary (a **`_stub.go`**, an **`Available`** const, a **`//go:build`** line), run that one combination by hand - **`go test -tags=<set> ./...`** - and leave the rest to CI.
+4. Run **`make test`** - the express run: **`test-agent-rules`**, **`ui-build`**, **`ui-test`**, then one **`go test`** over the whole tree with every optional module compiled in (**`http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics`**). Everything must pass. Do **not** walk the tag combinations locally: that matrix (**`make test-matrix`**) runs on GitHub Actions for every pull request, one job per combination. When the change moved a build-tag boundary (a **`_stub.go`**, an **`Available`** const, a **`//go:build`** line), run that one combination by hand - **`go test -tags=<set> ./...`** - and leave the rest to CI.
 5. **UI screenshots in the PR** - if the change touches the SPA (**`external/ui/**`**: `.tsx`, `styles.css`, rendered markup), attach screenshots of **every** changed surface to the PR description. Per edit, not one image per PR.
    - Screenshot the **running build** you already verified per the **UI verification rule** (**`npx vite`** in **`external/ui`**, browser tools). Never a mockup, a hand-drawn approximation, or a re-used older image.
    - One image per affected **view and state** - a new dialog needs open *and* the surface it returns to; a changed row needs the row in each state the edit reaches.
@@ -211,8 +211,14 @@ follows it has to open the pull request and work that out; issues #265 and #305 
    **`gh issue close <N> --reason completed`**; issue #368 stayed open that way after pull
    request #369.
 
+Whether or not it closes an issue, a merge ends with the cleanup of its branch: the worktree is
+removed and the branch deleted, locally and on origin, as the paired **merged branch cleanup rule**
+(**`.cursor/rules/merged-branch-cleanup.mdc`**, **`.claude/rules/merged-branch-cleanup.md`**) says.
+It is the last step, after the issue comments, and it applies to a merge the operator made too.
+
 ## Site checkout safety
 
 - Run site generation after the agent change merges when generated links depend on `main`.
 - Use an isolated site-repository worktree based explicitly on current `origin/main`; never use a shared checkout at an unknown HEAD.
 - Commit only the expected generated files and verify the diff before publication.
+- Once the site commit is pushed, remove that worktree and its local branch as the **merged branch cleanup rule** says.

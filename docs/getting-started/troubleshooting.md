@@ -80,12 +80,12 @@ For access from other machines bind wider and require a token: `foxxycode serve 
 
 **Symptom.** `foxxycode serve` refuses to start with `<key> is true but this binary has no <surface> support (rebuild with -tags <tag>)`; bare `foxxycode` prints the usage instead of opening the console and `foxxycode cli` answers `interactive console is not built in`; `foxxycode serve` with nothing enabled says `no subsystem is enabled`.
 
-**Cause.** The console, the HTTP API, the web UI, the scheduler, the memory subagent, the messenger gateway and the swarm relay are Go build tags. A plain `make build` (or `go build`, or `go install ...@latest`) produces the lean ACP binary without them. `foxxycode serve` treats an enabled subsystem the binary cannot run as an error rather than a warning, so a bot that would otherwise be silently offline is refused by name.
+**Cause.** The console, the HTTP API, the web UI, the scheduler, the memory subagent, the messenger gateway, the swarm relay and the Prometheus exporter are Go build tags. A plain `make build` (or `go build`, or `go install ...@latest`) produces the lean ACP binary without them. `foxxycode serve` treats an enabled subsystem the binary cannot run as an error rather than a warning, so a bot that would otherwise be silently offline is refused by name.
 
 **Fix.** Use a release build - the GitHub Release archives, the `.deb` and `.rpm` packages and the Homebrew cask are built with every tag, and the Docker image ships the API, the web UI, the scheduler, the memory subagent, the console and the gateway - or build it yourself:
 
 ```bash
-make build TAGS="http ui scheduler memory cli gateway swarm"
+make build TAGS="http ui scheduler memory cli gateway swarm metrics"
 ```
 
 `ui` needs Node.js and npm (the Makefile runs `ui-build` first). `foxxycode serve --dry-run` reports a surface this binary was not built with without starting anything. Tag reference: [Build from source](../contributing/build.md#build-tags-reference).
@@ -183,7 +183,7 @@ A top-level turn then waits for the reset, reports `Usage limit reached · resum
 
 **Symptom.** A turn ends with `LLM error: provider "<name>" (<address>): ...` and the message closes with `net/http: TLS handshake timeout`, `dial tcp ...: i/o timeout`, `connect: no route to host` or `connection reset by peer`.
 
-**Cause.** The connection to the provider did not come up, or was cut before any output arrived: a saturated or flapping link (a large download in a background task on the same machine is enough), a VPN that reconnects, a proxy that stalls. Such a request never reached the server, so FoxxyCode repeats it up to `agent.llm_retry_max` times (10 by default) with a backoff that starts at `agent.llm_retry_base_ms` and doubles. The error reaches the turn only when every attempt failed. Two failures of the same family are not repeated: a host name that does not resolve at all (`no such host`), which is a wrong `api_base` rather than weather, and a stream cut after text was already shown, since a replay would show that text twice - that one is carried on instead (see the next-but-one section).
+**Cause.** The connection to the provider did not come up, or was cut before any output arrived: a saturated or flapping link, a VPN that reconnects, a proxy that stalls. Such a request never reached the server, so FoxxyCode repeats it up to `agent.llm_retry_max` times (10 by default) with a backoff that starts at `agent.llm_retry_base_ms` and doubles. The same budget covers transport retries, first-token re-issues, no-answer and output-limit recoveries; it resets on progress. A host name that does not resolve is a wrong `api_base`, and a stream cut after text is carried on rather than replayed.
 
 **Fix.** Check that the address in the error is the one you mean, then whether it answers from this machine:
 
@@ -273,13 +273,29 @@ Field reference: [`agent`](../reference/config.md#agent), [`providers`](../refer
 
 **Fix.** Nothing is needed for a lane that recovers in seconds. For one that keeps failing, check the provider's status, or put the model behind a gateway with healthier deployments. For a foreground turn, tune `agent.llm_continue_max` and `agent.llm_continue_error_delays_ms`; for a delegated or scheduled run, tune `agent.llm_continue_background_max` and `agent.llm_continue_background_delays_ms`. A subagent that failed this way keeps its transcript, and its report tells the parent to continue it with `spawn_agent` `resume` rather than start a second subagent on the same task ([Resuming a run](../features/subagents.md#resuming-a-run)).
 
+## A turn ends with `context window exceeded`
+
+**Symptom.** A turn ends with `context window exceeded: the provider refused the request because it does not fit the model's context window (...)`, and the provider's own answer closes the message, for instance `404 Not Found "Context limit is 49152 tokens; prompt=51402 leaves 0 output tokens, below the minimum 16"` or `This model's maximum context length is 8192 tokens`. Before this message, such a turn ended with `LLM error:` and the provider's text alone ([issue #490](https://github.com/hijera/foxxy-agent/issues/490)).
+
+**Cause.** The request outgrew the window of the model or of the server behind it. FoxxyCode folds the earlier steps of a long turn at the compaction threshold and, when the provider refuses a request as too large, compacts the turn and asks again once, so this message means that did not help: there was nothing left to fold (the prompt and one step), a `PreCompact` hook vetoed the compaction, the summariser failed, or the provider refused the smaller request too. The log line before the message says which, and the message itself says `FoxxyCode compacted this turn and asked again, but the provider refused the smaller request too` when a compaction ran. The same message appears at once when `compaction.auto_enable` or `compaction.enable` is false. A window set above what the server actually runs with makes this likelier: the trigger measures against `max_context_tokens`, and a local server started with a smaller context refuses the request before the trigger fires. The message shows FoxxyCode's estimate of the request, the window it measured against and, when the provider's answer holds them, the provider's own figures.
+
+**Fix.** Run `/compact`, which folds the history together with the prompt that was being answered, and continue the task; or start a new session; or split the task so that one turn reads less. When the provider's limit is below the window the message shows, set `max_context_tokens` of the model entry to the provider's figure so that automatic compaction starts in time ([The context window](../features/compaction.md#the-context-window)). If a single step brings more than the window holds, lower the output limits of the tools that produced it ([`tools.output_limits`](../reference/config.md#toolsoutput_limits)). Field reference: [`models`](../reference/config.md#models), [`compaction`](../reference/config.md#compaction); how the fold works is in [Few long turns](../features/compaction.md#few-long-turns).
+
 ## A turn stops before the task is done
 
 **Symptom.** The agent stops working with the task unfinished, and a notice under the last answer says why: `Stopped after 40 steps, the step limit set by agent.max_turns. ...`, or `The answer was cut off at the model's output limit (max_tokens). ...`. The console prints the same line, `foxxycode -p` writes it to stderr, and a Telegram chat receives it as a message of its own ([issue #255](https://github.com/hijera/foxxy-agent/issues/255)).
 
 **Cause.** A limit ended the turn, not the model. `agent.max_turns` caps the ReAct steps of one turn at 165 by default. Set it to `0` only to explicitly disable the cap; a subagent takes its limit from its definition's `max_turns`, then `subagents.max_turns`. `max_tokens` on a model caps one answer.
 
-**Fix.** Send a message to let the agent continue, or raise the limit that the notice names:
+A step that stops at `max_tokens` does not end the turn at once. A replay of the same request would hit the same cap, so the agent adds a short message at the end of the history and asks again. What the message says depends on where the step stopped:
+
+- with no text and no tool call, a thinking model has spent the whole cap on reasoning. The agent leaves that empty step out of the next request, and the message asks the model to keep its reasoning short and to split a large file write or edit into several smaller tool calls;
+- in the middle of an answer, the text stays in the history, because you already read it. The message asks the model to continue exactly where it stopped, without repeating what it wrote, and to keep the step short. The continuation streams after the text. The transcript keeps the two assistant messages exactly as they streamed, and the next turn's request, a reload of the web UI, a subagent's report and the reply of a non-streaming request join them into the one text they are;
+- in the middle of a tool call, the arguments are cut off: they are not a complete JSON document. The agent does not run the call and does not ask you to approve it, its row closes as failed, and neither the transcript nor the next request carries it. Calls the model wrote whole before it run as usual. The message names the tool, says the call was cut off and not run, and asks the model to make it again as several smaller calls.
+
+The agent asks up to twice in a row. Each retry takes one of the `agent.llm_retry_max` extra attempts and one step of `agent.max_turns`, and `agent.llm_retry_max: 0` turns the recovery off. A step that is not cut off starts the count again, and so does a new message from you. A cut-off step that also ran whole calls does not: those calls restart the `agent.llm_retry_max` allowance, but the step was cut off all the same. On the last step `agent.max_turns` allows there is no room for a retry, and the turn ends with the output-limit notice. A subagent and a scheduled run, which nobody can tell to continue, recover the same way. The turn ends with the notice only when the model is cut off again after those retries.
+
+**Fix.** Send a message to let the agent continue, or raise the limit that the notice names. An output-limit notice after the retries means the model's `max_tokens` is too small for how it works: a thinking model needs room for its reasoning and the answer.
 
 ```yaml
 agent:
@@ -290,6 +306,31 @@ models:
 ```
 
 Set `max_turns: 0` only when deliberately disabling the step cap.
+
+## `brew` says `No Cask with this name exists`
+
+**Symptom.** `brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb` prints `Cask 'foxxycode' is unavailable: No Cask with this name exists` and offers a cask with a similar name. Or `brew install --cask foxxycode` stops with `Refusing to load cask foxxycode-project/foxxycode-agent/foxxycode from untrusted tap foxxycode-project/foxxycode-agent`.
+
+**Cause.** Current Homebrew loads a cask only out of a tap. It reads a URL or a path to a `.rb` file as a cask name, and no tap carries a cask by that name. A tap that is not Homebrew's own stays untrusted until you trust it or install from it by the full name.
+
+**Fix.** Install from FoxxyCode's tap by the full name; Homebrew adds the tap and trusts the cask:
+
+```bash
+brew install foxxycode-project/foxxycode-agent/foxxycode
+```
+
+A FoxxyCode that an older Homebrew installed from the URL belongs to no tap, so `brew upgrade` never offers it a new release. Reinstall it from the tap; `brew uninstall` leaves `~/.foxxycode` in place:
+
+```bash
+brew uninstall --cask foxxycode
+brew install foxxycode-project/foxxycode-agent/foxxycode
+```
+
+See [Install](install.md#macos-homebrew).
+
+## The sessions disk is almost full
+
+**Symptom.** **Settings → System** shows **Disk low** or **Disk full** beside the meter of the sessions disk, and the `FoxxyCodeDiskLow` rule of `examples/prometheus/foxxycode-rules.yml` fires after five minutes. **Cause.** Both warn when the disk that holds `sessions.dir` (`~/.foxxycode/sessions` unless set) has under 512 MiB free, a fixed value. Session bundles, with the files uploaded into them and their tool output, and a log file nothing rotates are what grow. **Fix.** In **Settings → Sessions** tick old sessions and delete them, or empty the archive ([Sessions](../features/sessions.md)); `foxxycode sessions list` only lists them, and the folder of a session no process holds can be deleted by hand. Cap the file of `logger.file` with `logger.rotation.max_size_mb` and `logger.rotation.max_files`, and trim the daemon's `~/.foxxycode/logs/serve.log`, which every restart appends to. The page reads the disk again within 15 seconds.
 
 ## `foxxycode update` refuses to overwrite a packaged binary
 
@@ -352,7 +393,7 @@ A build from source that stops at the first `FROM` with `failed to parse platfor
 
   ```bash
   (cd external/ui && npm install && npm run build:go)
-  make build TAGS="http ui scheduler memory cli gateway swarm"
+  make build TAGS="http ui scheduler memory cli gateway swarm metrics"
   ```
 
 - **Updates from scripts.** `foxxycode update -y --no-restart` installs without starting FoxxyCode again, for a CI step with no console to run in.

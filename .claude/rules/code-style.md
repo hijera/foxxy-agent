@@ -16,8 +16,7 @@ paths:
    - **`make lint-ui`** adds the **`ui`** pass (needs Node: the tag embeds the built SPA bundle).
    - **`make lint-windows`** repeats every pass for **`GOOS=windows`** and is the only one that
      sees **`internal/desktop`**.
-3. Formatting is gated in CI (**`gofmt -l`** over tracked files), not in **`make lint`**: a
-   Windows checkout is CRLF and golangci-lint reports every such file as unformatted.
+3. Formatting is checked by **`make fmt-check`** as part of **`make lint`**; run **`gofmt -s -w <file>`** on files it names.
 4. Comments in code - **English only**.
 5. Follow existing patterns in neighboring files (imports grouping, naming, error handling).
 

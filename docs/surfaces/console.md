@@ -6,7 +6,7 @@ Nothing agent-side is console-specific — the TUI is a fourth `UpdateSender`
 next to ACP, HTTP, and the Telegram gateway.
 
 Build: `make build TAGS=cli` (or any tag set including `cli`; the recommended
-full binary is `make build TAGS="http ui scheduler memory cli browser"`). In builds
+full binary is `make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`). In builds
 without the tag, `foxxycode cli` explains how to rebuild and bare `foxxycode` keeps
 printing usage.
 
@@ -259,16 +259,18 @@ it; a second one ends the process the default way instead of being swallowed.
 ## Commands and keys
 
 Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
-`/think`, `/nothink`, `/agent`, `/plan`, `/ask`, `/debug` and `/permissions`, each with
+`/think`, `/nothink`, `/toolset`, `/agent`, `/plan`, `/ask`, `/debug` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only
 ([Session settings](../features/session-settings.md)); client-side `/resume`,
 `/new`, `/theme`, `/hotkeys`, `/queue`, `/usage`, `/tasks`, `/mcp`, `/docs`, `/quit`, and a bare `/goal`, which opens
 the goal menu; server-driven `/compact`, `/goal <objective>` and its `pause`, `resume` and `clear` forms, `/export`,
 `/plugin`, and every loaded skill (from the ACP available-commands catalog).
-A bare `/model`, `/reasoning` or `/permissions` opens its picker; with a value
+A bare `/model`, `/reasoning`, `/toolset` or `/permissions` opens its picker; with a value
 the command is applied by the session manager, which answers with a notice
 line, and commands followed by a message apply to the turn that message
-starts. `/mode` remains available for all five modes, including `docs`; `/docs` opens the built-in documentation reader.
+starts. `/mode` remains available for all five modes, including `docs`; `/docs` opens the built-in documentation reader. A toolset preset added to the configuration brings its command and picker without a restart.
+
+**Pictures** - **ctrl+v** (**alt+v** where the terminal keeps ctrl+v) pastes a picture as an `[image #N]` marker. With an X display it opens in the markup editor first; Done attaches it. Pictures pasted here also appear in the web UI ([Pasting and marking up pictures](../features/picture-markup.md)).
 
 **Model memory** — the console is a surface of its own. A session-scoped pick
 (`/model`, the picker, or `/model <id>` ahead of a prompt) is remembered in
@@ -545,7 +547,7 @@ The block belongs to the running console only. Reopening the session with
 Modals replace the editor while open: permission requests (the option list
 comes from the agent's `permission.Options`), the question tool (Enter confirms
 the highlighted option in a single-choice prompt; Space toggles each option in
-a multiple-choice prompt; custom free-text answers), model/reasoning/permission/theme/session
+a multiple-choice prompt; a free-text **Custom answer...** appears unless the question sets `custom` to `false`), model/reasoning/permission/theme/session
 selectors (`→ ` cursor, type-to-filter, `(i/n)` scroll indicator). Escape follows
 the window: it goes back in documentation, closes an opened task before `/tasks`,
 and rejects the call in a permission prompt.

@@ -28,7 +28,7 @@ python scripts/build.py
 **Non-interactive** (CI or scripts):
 
 ```bash
-# Full-feature CLI for the current host (same as make build TAGS="http ui scheduler memory cli browser gateway swarm")
+# Full-feature CLI for the current host (same as make build TAGS="http ui scheduler memory cli browser gateway swarm metrics")
 python scripts/build.py --target cli --preset full
 
 # Lean ACP-only binary (no npm step)
@@ -62,7 +62,7 @@ python scripts/build.py --target all --preset full
 | IntelliJ | **`editors/intellij/build/distributions/*.zip`** |
 | VS Code | **`editors/vscode/*.vsix`** (one per **`--vscode-target`**) |
 
-**Tag presets:** **`lean`** (no tags), **`full`** (`http ui scheduler memory cli browser gateway swarm` - the
+**Tag presets:** **`lean`** (no tags), **`full`** (`http ui scheduler memory cli browser gateway swarm metrics` - the
 set the release CLI archives ship, matching the **`Makefile`**'s **`FULL_TAGS`**), **`gateway`**
 (like full, but only the Telegram adapter via **`gateway.telegram`**), **`desktop`** (swaps in **`desktop`**). Custom tags: **`--tags http,scheduler`** (comma-separated; **`ui`**
 requires **`http`**).
@@ -75,7 +75,7 @@ Build with **`memory`** to link long-term memory (`external/memory`). Enable beh
 The **HTTP gateway**, **embedded SPA**, **scheduler**, and **memory** are controlled by Go build tags. For a single binary that matches the default **Docker** image and includes every optional feature:
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 Output: **`build/foxxycode`**.
@@ -85,7 +85,7 @@ Equivalent **`go build`** (after `ui-build` when you use **`ui`**, or use **`mak
 ```bash
 make ui-build   # only when using -tags=...,ui,... with http; Makefile runs this for you on `make build`
 VERSION="$(make -s print-version)"
-go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm \
+go build -tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics \
   -ldflags "-X github.com/hijera/foxxycode-agent/internal/version.Version=${VERSION}" \
   -o build/foxxycode \
   ./cmd/foxxycode/
@@ -132,14 +132,14 @@ layouts, then rebuild the binary as described above.
 
 **`make install`** copies **`build/foxxycode`** onto your **`PATH`**:
 
-- If **`build/foxxycode`** already exists (for example after **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`**), it is installed as-is without rebuilding.
-- If the binary is missing, **`make install`** runs **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** first.
+- If **`build/foxxycode`** already exists (for example after **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`**), it is installed as-is without rebuilding.
+- If the binary is missing, **`make install`** runs **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** first.
 
 - **root** - **`/usr/local/bin/foxxycode`**
 - **non-root** - **`~/.local/bin/foxxycode`** (ensure that directory is on **`PATH`**)
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 make install
 ```
 
@@ -186,7 +186,7 @@ go build \
 In **`Makefile`**, **`TAGS`** is **space-separated**:
 
 ```bash
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 ```
 
 **`go build`** expects a **comma-separated** list (no spaces):
@@ -322,7 +322,7 @@ Output: **`dist/foxxycode_<version>_linux_<arch>.deb`** and **`.rpm`**. Knobs:
 | Variable | Default | What |
 |----------|---------|------|
 | **`PKG_ARCHS`** | host **`GOARCH`** | architectures to package, e.g. **`"amd64 arm64"`** |
-| **`PKG_TAGS`** | **`FULL_TAGS`** (**`http ui scheduler memory cli browser gateway swarm`**) | build tags for the packaged binary |
+| **`PKG_TAGS`** | **`FULL_TAGS`** (**`http ui scheduler memory cli browser gateway swarm metrics`**) | build tags for the packaged binary |
 | **`DIST_DIR`** | **`dist`** | where the packages land |
 
 ```bash
@@ -367,22 +367,83 @@ make brew VERSION=0.2.63
 ```
 
 **`scripts/build-homebrew-cask.sh`** fills **`packaging/homebrew/foxxycode.rb.tmpl`** with the version
-and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It takes those archives from
+and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It hashes the archives in
 **`DIST_DIR`** when they are there (which is the case in the release job, right after the
-cross-compile) and downloads them from the GitHub release otherwise - a cask pins checksums, so it
-can only be rendered for a version whose archives exist.
+cross-compile) and otherwise reads their checksums from the **`SHA256SUMS`** of that GitHub release -
+a cask pins checksums, so it can only be rendered for a version whose archives exist.
 
-Install the rendered file to try it:
+Current Homebrew refuses a cask given by its path, so a rendered file is tried out of a throwaway
+local tap. On a Mac with Homebrew:
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check                                    # dist/foxxycode.rb from a local tap
+make brew-cask-check BREW_TAP=foxxycode-project/foxxycode-agent # the published cask, by name
 ```
 
+**`scripts/check-homebrew-cask.sh`** installs the cask, runs **`brew style`** on it, checks that
+**`foxxycode -v`** prints its version, that the binary resolves into the **`Caskroom`** with no
+**`com.apple.quarantine`** attribute left, that the man page and both completions are linked, and
+that **`foxxycode update`** names **`brew upgrade --cask foxxycode`**, which it then runs. It uninstalls the
+cask and removes the tap it added at the end; **`--keep`** leaves both. It never turns on Homebrew's
+developer mode: it creates the local tap as a plain directory instead of running **`brew tap-new`**,
+and gives **`brew style`** the **`HOMEBREW_DEVELOPER`** variable for that one command, because a
+developer command run without it switches the mode on for good.
+
 The cask links **`foxxycode`**, **`foxxycode.1`** and both completion scripts, which is why the release
-**`darwin`** and **`linux`** archives carry those files beside the binary. It recommends **`tmux`**
-in its **`caveats`** rather than declaring it: a cask's **`depends_on`** has no optional form, and
-FoxxyCode runs without tmux, so the cask names it and installs nothing. Each release publishes
-**`foxxycode.rb`** as an asset, and **`brew install --cask <url>`** installs from it.
+**`darwin`** and **`linux`** archives carry those files beside the binary. It declares
+**`depends_on macos: :monterey`**: Go 1.25 and later build binaries that need macOS 12. A
+**`postflight_steps`** step removes the quarantine attribute Homebrew sets on the download from the
+binary, which is ad-hoc signed and not notarised, so Gatekeeper does not stop its first run. It
+recommends **`tmux`** in its **`caveats`** rather than declaring it: a cask's **`depends_on`** has no
+optional form, and FoxxyCode runs without tmux, so the cask names it and installs nothing.
+
+### Homebrew tap
+
+The cask reaches users through the tap
+[foxxycode-project/homebrew-foxxycode-agent](https://github.com/foxxycode-project/homebrew-foxxycode-agent), installed with
+**`brew install foxxycode-project/foxxycode-agent/foxxycode`**. Its **`Casks/foxxycode.rb`** is generated and never edited
+by hand.
+
+```bash
+make brew-publish VERSION=1.0.11
+```
+
+**`scripts/publish-homebrew-tap.sh`** clones the tap, replaces **`Casks/foxxycode.rb`** with the rendered
+cask and pushes a commit named **`foxxycode X.Y.Z`**. The tap only moves forward: a cask for a release
+older than the one the tap carries is skipped, and a cask identical to the tap's changes nothing, so
+a release job re-run for an old tag cannot take it back. A push that loses a race with another
+release job is retried from the tap's new head.
+
+The release job runs it after the assets are uploaded, with the private half of a deploy key that
+can write to the tap and nothing else, from the secret **`HOMEBREW_TAP_DEPLOY_KEY`**; GitHub's SSH
+host keys come from **`api.github.com/meta`**. Without the secret the release step stops with an
+error after the upload, and the tap stays at the previous release until the job is run again; run by
+hand without it, the script pushes with your own git credentials. Then the **Homebrew tap** workflow
+([`homebrew.yaml`](../../.github/workflows/homebrew.yaml)) installs the cask by name on a macOS
+runner with current Homebrew and checks that it carries the release just published or a newer one. The same
+workflow runs on pull requests that touch the cask, the scripts or itself, where it also installs the
+cask the checkout renders. It also runs by hand, and weekly on its own, to catch a Homebrew release
+that stops installing the tap's cask.
+
+An owner of the organization sets the key up once. First allow deploy keys for the organization's
+repositories, in the organization settings under Member privileges, Deploy keys. Then generate a key
+pair and give its public half write access to the tap.
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "foxxycode-agent release workflow" -f ./tap_key
+gh repo deploy-key add tap_key.pub --repo foxxycode-project/homebrew-foxxycode-agent --allow-write --title "foxxycode-agent release workflow"
+```
+
+Store the private half as the secret of this repository and delete both files.
+
+```bash
+gh secret set HOMEBREW_TAP_DEPLOY_KEY --repo foxxycode-project/foxxycode-agent < tap_key
+rm tap_key tap_key.pub
+```
+
+Nothing else is needed: **`tag-on-merge.yaml`** calls the release workflow with **`secrets: inherit`**,
+and Actions provides **`GITHUB_TOKEN`** itself. A new key replaces an old one the same way; remove the
+old deploy key from the tap afterwards.
 
 ### Homebrew formula
 
@@ -427,7 +488,7 @@ the connection survives cancellation of the reload context.
 For a fresh Go run without reusing test results, use:
 
 ```bash
-go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm" ./...
+go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm,metrics" ./...
 ```
 
 Build the embedded SPA first (`make ui-build`); `make test` also runs the UI suite.
@@ -1043,8 +1104,10 @@ land in **`dist/security/`**. Runner, gate knobs and triage:
 
 ## **`go install` from upstream**
 
+Run this from the checkout root so Go uses the `replace` directive in `go.mod` that points to the current Coddy repository. Installation with the `@latest` suffix does not support this directive.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), clone the repo and use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), use **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** (or **`go build -tags=...`** as above).

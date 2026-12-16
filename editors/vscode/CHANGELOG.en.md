@@ -8,7 +8,11 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-15
+
+**Settings search.** Press `/` to focus the search field. The shortcut hint stays visible even in a narrow editor panel when you use a keyboard.
+
+## 0.3.68 — 2026-12-12
 
 **Files and notifications.** The Files window colours source code, renders images, SVG, PDFs and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. An optional decisions check screens unsafe shell commands before asking for permission.
 

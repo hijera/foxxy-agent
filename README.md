@@ -120,7 +120,7 @@ FoxxyCode работает как **ACP-сервер** (`foxxycode acp`). **Obsi
 ```bash
 git clone https://github.com/hijera/foxxy-agent
 cd foxxy-agent
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 make install   # копирует build/foxxycode в ~/.local/bin или /usr/local/bin
 ```
 
@@ -165,8 +165,12 @@ brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/downlo
 **Установка через Go (минимальный модуль без тегов `http` / `ui`)**
 
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+git clone https://github.com/hijera/foxxy-agent.git
+cd foxxy-agent
+go install ./cmd/foxxycode
 ```
+
+Для установки из клона Go использует директиву `replace` из `go.mod`. Установка с суффиксом `@latest` её не поддерживает.
 
 Примечание: `go install` называет исполняемый файл по каталогу пакета (**`foxxycode`**). Чтобы получить **`foxxycode http`**, встроенный SPA, планировщик и память, используйте **архив релиза** или **соберите проект из исходников** (см. [Установку](#установка)).
 
@@ -201,7 +205,7 @@ make build-desktop
 
 ### Теги сборки
 
-В переменной **`TAGS`** для **`Makefile`** используйте **пробелы** (**`make build TAGS="http ui scheduler memory cli browser gateway swarm"`**), а в **`go build`** — **запятые** (**`-tags=http,ui,scheduler,memory`**).
+В переменной **`TAGS`** для **`Makefile`** используйте **пробелы** (**`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`**), а в **`go build`** — **запятые** (**`-tags=http,ui,scheduler,memory`**).
 
 | Тег | Что включает | Документация |
 |-----|--------------|--------------|
@@ -220,7 +224,7 @@ make build-desktop
 
 ### Docker
 
-Образы релизов публикуются в **[GitHub Container Registry](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent)** под именем **`ghcr.io/hijera/foxxy-agent`** (теги **`latest`**, **`X.Y.Z`** и другие; платформы **linux/amd64** и **linux/arm64**). Для каждого SemVer-тега также создаются архивы **GitHub Release** для Linux, Windows, macOS Intel и Apple Silicon; подробнее в **[docs/contributing/build.md](docs/contributing/build.md#release-binaries-ci)**. Публикуемый образ собирается с тем же набором, что и **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** — включая **`gateway`** и **`swarm`**, так что команда по умолчанию (**`serve`**) поднимает те подсистемы, которые включены в примонтированном **`config.yaml`**, см. **[docs/getting-started/docker.md](docs/getting-started/docker.md)**.
+Образы релизов публикуются в **[GitHub Container Registry](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent)** под именем **`ghcr.io/hijera/foxxy-agent`** (теги **`latest`**, **`X.Y.Z`** и другие; платформы **linux/amd64** и **linux/arm64**). Для каждого SemVer-тега также создаются архивы **GitHub Release** для Linux, Windows, macOS Intel и Apple Silicon; подробнее в **[docs/contributing/build.md](docs/contributing/build.md#release-binaries-ci)**. Публикуемый образ собирается с тем же набором, что и **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`** — включая **`gateway`**, **`swarm`** и **`metrics`**, так что команда по умолчанию (**`serve`**) поднимает те подсистемы, которые включены в примонтированном **`config.yaml`**, см. **[docs/getting-started/docker.md](docs/getting-started/docker.md)**.
 
 **1. Конфигурация и рабочий каталог** (из корня репозитория или другого каталога, в котором хранится **`config.yaml`**):
 
@@ -303,7 +307,7 @@ export OPENAI_API_KEY="sk-..."
 
 ## Обновление
 
-Официальные CLI-сборки публикуются в **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** (например, **`foxxycode_0.9.3_linux_amd64.tar.gz`**). Каждый релиз содержит полный набор функций сборки **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`**.
+Официальные CLI-сборки публикуются в **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** (например, **`foxxycode_0.9.3_linux_amd64.tar.gz`**). Каждый релиз содержит полный набор функций сборки **`make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`**.
 
 Команда **`foxxycode update`** загружает архив для текущей ОС и архитектуры и заменяет запущенный исполняемый файл с разрешением символических ссылок. Обычно так обновляют установку после **`make install`** (**`~/.local/bin/foxxycode`**) или локальный артефакт командой **`./build/foxxycode update`**.
 
@@ -697,7 +701,7 @@ make test-matrix   # каждая комбинация тегов по очер�
 # ./examples/build_foxxycode.sh && ./examples/test_acp.sh && ./examples/test_httpserver.sh
 
 # Полнофункциональная локальная сборка (HTTP + UI + планировщик), как в Docker
-make build TAGS="http ui scheduler memory cli browser gateway swarm"
+make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"
 
 ./build/foxxycode -v    # то же, что --version
 
@@ -723,7 +727,7 @@ echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":
 | **Полная сборка из исходников** | `make build TAGS="http ui scheduler memory cli browser gateway"` | то же, что в релизном архиве | Тем, кто правит код форка или собирает под платформу, которой нет в релизах |
 | **Лёгкая сборка, только ACP** | `make build` (без тегов) | ACP-сервер, сессии, промпты, инструменты | Встраиванию в редактор или скрипт по ACP и минимальным контейнерам (`scratch`, distroless, ФС только для чтения): нет HTTP, SPA, планировщика и памяти — самый маленький исполняемый файл |
 | **Шлюз мессенджеров** | уже в релизном архиве CLI и настольном приложении; лёгкая своя сборка: `make build TAGS="http ui scheduler memory gateway.telegram"` либо `docker-compose.dev.yml` | подкоманда `foxxycode gateway` | Телеграм-боту с изолированными сессиями пользователей. Тега `gateway` нет только в публикуемом Docker-образе — для него соберите свой образ |
-| **`go install`** | `go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
+| **`go install`** | `go install ./cmd/foxxycode` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
 
 Собрать нестандартный набор помогает мастер **`python scripts/build.py`** (русскоязычное меню,
 пресеты тегов и выбор целевых платформ) — см. **[docs/contributing/build.md](docs/contributing/build.md#interactive-build-wizard)**.
