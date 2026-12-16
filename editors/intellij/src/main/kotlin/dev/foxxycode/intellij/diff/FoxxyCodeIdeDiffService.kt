@@ -120,6 +120,10 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
             }
             return
         }
+        queueReview(ev)
+    }
+
+    internal fun queueReview(ev: FoxxyCodeEditEvent) {
         if (!FoxxyCodeSettings.getInstance().state.nativeDiffs) return
         if (!isInProject(ev.path)) return
         ApplicationManager.getApplication().invokeLater {

@@ -51,4 +51,12 @@ data class FoxxyCodeEditEvent(
      * FoxxyCodeToolExecutor); until it arrives the agent writes nothing.
      */
     val isToolExecute: Boolean get() = type == "tool_execute"
+
+    /** Coddy has no IDE event stream. Only a saved hook edit needs a local review. */
+    internal fun hookReview(handled: Boolean, error: String?): FoxxyCodeEditEvent? {
+        if (!hook || !isToolExecute || !handled || error != null || path.isBlank()) return null
+        if (tool != "write" && tool != "edit" && tool != "apply_patch") return null
+        if (editorReviewText(before) == editorReviewText(after)) return null
+        return FoxxyCodeEditEvent("edit_applied", toolCallId, sessionId, path, before, after)
+    }
 }

@@ -700,8 +700,14 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         if (ev.hook) {
             synchronized(hookStateLock) {
                 expiredHookCalls.remove(ev.nonce)
-                val responder = hookResponders.remove(ev.nonce)
-                responder?.invoke(outcome)
+                val responder = hookResponders.remove(ev.nonce) ?: return
+                responder(outcome)
+            }
+            // Release the synchronous hook before scheduling any editor UI.
+            if (!project.isDisposed) {
+                ev.hookReview(outcome.status == "handled", outcome.error)?.let { review ->
+                    FoxxyCodeIdeDiffService.getInstance(project).queueReview(review)
+                }
             }
             return
         }

@@ -10,6 +10,38 @@ import org.junit.Test
  * JUnit4 `test` task.
  */
 class ToolExecPlanTest {
+    private val hookEdit = FoxxyCodeEditEvent(
+        type = "tool_execute", toolCallId = "call", sessionId = "session",
+        path = "/project/a.txt", before = "old", after = "new", tool = "edit",
+        args = "{}", nonce = "request", hook = true,
+    )
+
+    @Test
+    fun `successful Coddy file hooks produce the same review as a native applied edit`() {
+        for (tool in listOf("edit", "write", "apply_patch")) {
+            val request = hookEdit.copy(tool = tool, before = if (tool == "write") "" else "old")
+            val review = request.hookReview(handled = true, error = null)
+            assertEquals(
+                FoxxyCodeEditEvent("edit_applied", "call", "session", request.path, request.before, "new"),
+                review,
+            )
+        }
+    }
+
+    @Test
+    fun `declined failed unrelated and unchanged calls never open a hook review`() {
+        assertEquals(null, hookEdit.hookReview(handled = false, error = null))
+        assertEquals(null, hookEdit.hookReview(handled = true, error = "save failed"))
+        for (request in listOf(
+            hookEdit.copy(hook = false),
+            hookEdit.copy(tool = "read"),
+            hookEdit.copy(path = ""),
+            hookEdit.copy(before = "same\r\n", after = "same\n"),
+        )) {
+            assertEquals(null, request.hookReview(handled = true, error = null))
+        }
+    }
+
     @Test
     fun rollbackRequiresTheExactEditThatReachedSave() {
         assertTrue(ToolExecPlan.canRestore(10L, "new", 10L, "new"))

@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-16
 
+**Inline diffs with Coddy.** When the plugin saves a Coddy edit, IntelliJ opens the file and highlights the changes in the editor. To keep files from opening automatically, turn off native inline diffs in FoxxyCode settings.
+
 **File edits and Coddy startup.** On Windows the agent handles paths such as `\notes.txt` directly so the operation targets the file you approved. Rollback preserves changes made during a failed save. The plugin recognizes Coddy in folders with spaces in their names. The chat also shows the plan card when session storage is disabled.
 
 **Command safety, files and notifications.** An optional decisions check screens shell commands before asking for permission. The Files window now highlights source code and previews images, SVG, PDFs and sandboxed HTML. The web UI can be installed as an app and can send system notifications when background work finishes.
