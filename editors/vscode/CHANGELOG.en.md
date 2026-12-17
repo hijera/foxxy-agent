@@ -8,7 +8,12 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-16
+## Unreleased — 2026-12-17
+
+**Building the extension from source.**
+The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the VSIX.
+
+## 0.3.69 — 2026-12-16
 
 **Coddy startup and plans.** The extension recognizes Coddy in folders with spaces in their names, including `Program Files`. Plans written by external handlers now appear in chat even when session storage is disabled.
 
