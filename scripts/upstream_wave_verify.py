@@ -49,7 +49,9 @@ def affected_commands(repo: Path, files: list[str], level: str) -> list[dict]:
     vscode = any(path.startswith("editors/vscode/") for path in paths)
     if level == "affected":
         packages = existing_go_packages(repo, sorted(paths))
-        if ui:
+        # FULL_TAGS includes ui even for Go-only waves. A fresh worktree has
+        # none of the generated files required by external/ui's go:embed.
+        if ui or packages:
             commands.append(specification(["make", "ui-build"], "Rebuild embedded assets before tagged Go tests."))
         if packages:
             commands.append(specification(

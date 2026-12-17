@@ -85,6 +85,18 @@ prefix=$(brew --prefix)
 installed_here=0
 added_tap=""
 if [ -n "$tap" ]; then
+    # brew tap lists owner/name even when the caller supplied the repository
+    # name owner/homebrew-name. Use the same spelling for lookup and cleanup.
+    [[ "$tap" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail "expected --tap OWNER/NAME"
+    name=$(printf '%s' "${tap#*/}" | tr '[:upper:]' '[:lower:]')
+    case "$name" in
+        homebrew-*|linuxbrew-*)
+            name=${name#*-}
+            case "$name" in
+                ""|homebrew-*|linuxbrew-*) fail "expected --tap OWNER/NAME" ;;
+            esac
+            tap="${tap%%/*}/$name" ;;
+    esac
     # Homebrew lists canonical lowercase names. A failed query proves nothing
     # about ownership, so stop before installing anything or arming cleanup.
     installed_taps=$(brew tap) || fail "cannot list installed taps"

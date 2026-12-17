@@ -34,11 +34,15 @@ brew install owner/name/foxxycode
 
 Each release publishes **`foxxycode.rb`** with checksums for both macOS archives.
 To test the cask from a checkout, run **`make brew VERSION=X.Y.Z`** and **`make brew-cask-check`**.
+To check a published tap, run **`make brew-cask-check BREW_TAP=owner/name`**. The check
+recognizes the `homebrew-` and `linuxbrew-` repository prefixes and keeps existing taps connected.
 
 For automatic publication, create **`owner/homebrew-name`** with a **`main`** branch.
 In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** variable to
 **`owner/name`** and the **`HOMEBREW_TAP_DEPLOY_KEY`** secret to an SSH private key with write access to that tap.
 After uploading release assets the workflow updates the cask and checks installation on macOS.
+The publisher keeps a newer release in the tap. It accepts a trailing comment on the
+`version "X.Y.Z"` line and stops without writing if the version is missing, ambiguous or unsupported.
 When rebuilding an older tag that lacks `scripts/publish-homebrew-tap.sh`, the workflow
 uploads the release files, warns and skips the tap update and installation check.
 Leaving the variable unset limits publication to GitHub Releases.

@@ -53,9 +53,21 @@ semver_re='^[0-9]+\.[0-9]+\.[0-9]+$'
 [ -f "$cask" ] || die "no cask at ${cask}; render it first with scripts/build-homebrew-cask.sh"
 cask=$(cd "$(dirname "$cask")" && pwd)/$(basename "$cask")
 
-# cask_version prints the version stanza of a cask file.
+# Accept one literal version, optionally annotated. Never guess which of
+# several stanzas applies or evaluate Ruby from the tap.
 cask_version() {
-    sed -n 's/^[[:space:]]*version "\([^"]*\)"[[:space:]]*$/\1/p' "$1" | head -n 1
+    awk -F '"' '
+        /^[[:space:]]*version([[:space:]]|\(|$)/ {
+            count++
+            if ($0 ~ /^[[:space:]]*version[[:space:]]+"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(#.*)?$/) {
+                value = $2
+            }
+        }
+        END {
+            if (count != 1 || value == "") exit 1
+            print value
+        }
+    ' "$1"
 }
 
 # version_lt succeeds when X.Y.Z $1 sorts before X.Y.Z $2, part by part as
@@ -73,7 +85,7 @@ version_lt() {
     return 1
 }
 
-rendered=$(cask_version "$cask")
+rendered=$(cask_version "$cask") || die "cannot determine a single version in ${cask}"
 [ "$rendered" = "$version" ] || die "${cask} is the cask of ${rendered:-no version}, not of ${version}"
 
 work=$(mktemp -d)
@@ -108,8 +120,8 @@ publish() {
             return 0
         fi
         local published
-        published=$(cask_version "$current")
-        if [[ "$published" =~ $semver_re ]] && version_lt "$version" "$published"; then
+        published=$(cask_version "$current") || die "cannot determine a single version in the published cask"
+        if version_lt "$version" "$published"; then
             echo "the tap carries foxxycode ${published}, newer than ${version}; leaving it"
             return 0
         fi

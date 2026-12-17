@@ -94,6 +94,7 @@ build-desktop: ui-build
 # current directory on Windows npm, so it fails at the repo root with a confusing
 # "Could not read package.json" pointing at a file that was never meant to exist.
 # Changing directory works the same way on every platform.
+.PHONY: ui-deps ui-build
 ui-deps:
 	cd external/ui && npm install --no-fund --no-audit
 
@@ -384,6 +385,17 @@ TEST_TAG_SETS := \
 .PHONY: test-imports
 test-imports:
 	$(PYTHON) scripts/upstream_imports.py
+
+# Run selected Go tests from a clean checkout, with the shipped tags by default.
+# Both -tags spellings (http,ui and "http ui") need assets before Go loads packages.
+.PHONY: test-go
+TEST_ARGS ?= ./...
+TEST_TAGS := $(if $(strip $(TAGS)),$(strip $(TAGS)),$(FULL_TAGS))
+ifneq ($(filter ui,$(subst $(comma), ,$(TEST_TAGS))),)
+test-go: ui-build
+endif
+test-go:
+	go test -tags="$(TEST_TAGS)" $(TEST_ARGS)
 
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is

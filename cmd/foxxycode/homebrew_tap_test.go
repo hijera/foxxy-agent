@@ -186,6 +186,14 @@ var deprecatedCaskStanzas = []struct {
 // carrying a cask at version (none when version is empty).
 func newTap(t *testing.T, env []string, version string) string {
 	t.Helper()
+	if version == "" {
+		return newTapWithCask(t, env, "")
+	}
+	return newTapWithCask(t, env, fmt.Sprintf("cask \"foxxycode\" do\n  version \"%s\"\nend\n", version))
+}
+
+func newTapWithCask(t *testing.T, env []string, cask string) string {
+	t.Helper()
 	root := t.TempDir()
 	bare := filepath.Join(root, "homebrew-foxxycode-agent.git")
 	work := filepath.Join(root, "work")
@@ -203,11 +211,10 @@ func newTap(t *testing.T, env []string, version string) string {
 	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("# Homebrew tap\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if version != "" {
+	if cask != "" {
 		if err := os.MkdirAll(filepath.Join(work, "Casks"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cask := fmt.Sprintf("cask \"foxxycode\" do\n  version \"%s\"\nend\n", version)
 		if err := os.WriteFile(filepath.Join(work, "Casks", "foxxycode.rb"), []byte(cask), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -325,6 +332,35 @@ func TestPublishHomebrewTapKeepsANewerRelease(t *testing.T) {
 	}
 	if !strings.Contains(out, "1.3.10") {
 		t.Errorf("the skip should name the version the tap keeps, got:\n%s", out)
+	}
+}
+
+func TestPublishHomebrewTapProtectsExistingCask(t *testing.T) {
+	skipWithoutBash(t)
+	env := isolatedGitEnv(t)
+	dir := t.TempDir()
+	writeDarwinArchives(t, dir, "1.0.0")
+	cask, err := renderCask(t, env, dir, "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, stanza string
+		wantErr      bool
+	}{
+		{"annotated newer release", `version "2.0.0" # manual annotation`, false},
+		{"missing", "", true},
+		{"unsupported", "version :latest", true},
+		{"ambiguous", "version \"0.9.0\"\n  version \"2.0.0\"", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tap := newTapWithCask(t, env, "cask \"foxxycode\" do\n  "+tc.stanza+"\nend\n")
+			head := tapGit(t, env, tap, "rev-parse", "main")
+			out, err := publishCask(t, env, tap, "1.0.0", cask)
+			if (err != nil) != tc.wantErr || tapGit(t, env, tap, "rev-parse", "main") != head {
+				t.Fatalf("expected unchanged tap and error=%t, got %v\n%s", tc.wantErr, err, out)
+			}
+		})
 	}
 }
 
@@ -498,6 +534,25 @@ esac`)
 		if strings.Contains(calls, "untap ") || strings.Contains(calls, "install Owner/Name/foxxycode") != (status == "0") {
 			t.Fatalf("unexpected tap lifecycle for tap status %s: %s", status, calls)
 		}
+	}
+}
+
+func TestHomebrewCheckProtectsTapAliases(t *testing.T) {
+	skipWithoutBash(t)
+	for _, alias := range []string{"owner/homebrew-name", "Owner/Linuxbrew-Name"} {
+		t.Run(alias, func(t *testing.T) {
+			home := t.TempDir()
+			env := fakeHomebrewEnv(t, home, `case "$1" in
+  tap) echo owner/name ;;
+  --prefix) echo "$HOME" ;;
+  install) exit 1 ;;
+esac`)
+			out, err := runScript(t, env, "check-homebrew-cask.sh", "--tap", alias)
+			calls := readRepoFile(t, filepath.Join(home, "calls"))
+			if err == nil || !strings.Contains(strings.ToLower(calls), "install owner/name/foxxycode\n") || strings.Contains(calls, "untap ") {
+				t.Fatalf("expected a failed check preserving owner/name: %v\n%s\n%s", err, out, calls)
+			}
+		})
 	}
 }
 

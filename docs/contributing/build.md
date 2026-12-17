@@ -422,13 +422,18 @@ detected shell, so it does not require Unix `touch` on Windows. The MCP reload
 test allows five seconds for each subprocess response while still checking that
 the connection survives cancellation of the reload context.
 
-For a fresh Go run without reusing test results, use:
+From a clean checkout, `make test-go` runs Go tests with the release tags by default.
+It installs the UI dependencies and builds the embedded SPA before Go loads the packages
+whenever the selected tags include `ui`. Use `TEST_ARGS` to select tests and packages.
 
 ```bash
-go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm" ./...
+make test-go TEST_ARGS="-count=1 ./..."
+make test-go TAGS="http ui" TEST_ARGS="-run TestEmbeddedUI -count=1 ./external/httpserver"
+make test-go TAGS=cli TEST_ARGS="./external/cli/..."
 ```
 
-Build the embedded SPA first (`make ui-build`); `make test` also runs the UI suite.
+For a direct `go test` with `ui`, run `make ui-build` first. Go resolves `//go:embed`
+before any test code can run. `make test` also runs the SPA suite.
 
 ## Preparing an upstream port
 
@@ -827,8 +832,9 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run
 ```
 
 - `guards` runs registry integrity and the contacted behavioral guards.
-- `affected` adds the touched Go packages with shipped build tags, SPA tests and rebuild,
-  documentation, schema, Windows, editor and upstream-helper checks as applicable.
+- `affected` builds the SPA before testing touched Go packages with the release tags,
+  even for Go-only changes. UI changes also run the SPA suite. Documentation, schema,
+  Windows, editor and upstream-helper checks run as applicable.
 - `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
   the named guards and adds the applicable profile checks. Only a passed `full` report
   can close a wave.
