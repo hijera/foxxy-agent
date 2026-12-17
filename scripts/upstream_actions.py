@@ -94,7 +94,9 @@ def prepare(repo: Path, args, git, resolve, build_report, markdown, replacements
                           to=args.to, ledger=args.ledger, fork_ref=fork_base))
     for rev in (report["base"], report["target"]):
         check_mappings(tree(repo, rev), fork_path)
-    original = raw_git(repo, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+    # adapt_patch and git apply both rely on these prefixes, regardless of diff.noprefix.
+    original = raw_git(repo, "diff", "--src-prefix=a/", "--dst-prefix=b/",
+                       "--binary", "--full-index", "--no-renames", "--no-ext-diff",
                        "--no-textconv", report["base"], report["target"], "--")
     adapted, warnings = adapt_patch(original, replacements)
     result = {"command": "prepare", "dry_run": args.dry_run, "branch": branch,

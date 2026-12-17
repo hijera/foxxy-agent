@@ -76,11 +76,13 @@ fi
 # URLs among them), so the check runs without it.
 unset HOMEBREW_DEVELOPER
 command -v brew >/dev/null 2>&1 || fail "brew is not on PATH"
-if brew list --cask foxxycode >/dev/null 2>&1; then
+installed_casks=$(brew list --cask) || fail "cannot list installed casks"
+if grep -Fqix -- foxxycode <<< "$installed_casks"; then
     fail "a foxxycode cask is already installed; uninstall it first (brew uninstall --cask foxxycode)"
 fi
 
 prefix=$(brew --prefix)
+installed_here=0
 added_tap=""
 if [ -n "$tap" ]; then
     # Homebrew lists canonical lowercase names. A failed query proves nothing
@@ -93,7 +95,9 @@ fi
 
 cleanup() {
     [ "$keep" -eq 1 ] && return
-    brew uninstall --cask foxxycode >/dev/null 2>&1 || true
+    if [ "$installed_here" -eq 1 ]; then
+        brew uninstall --cask foxxycode >/dev/null 2>&1 || true
+    fi
     if [ -n "$added_tap" ]; then
         brew untap "$added_tap" >/dev/null 2>&1 || true
     fi
@@ -123,6 +127,7 @@ full="${tap}/foxxycode"
 # The command the documentation gives, word for word: no --cask, the full name.
 step "brew install ${full}"
 brew install "$full"
+installed_here=1
 
 # After the install, so the tap a by-name install adds is there to read. style
 # is a developer command: without HOMEBREW_DEVELOPER in its environment brew
@@ -148,7 +153,7 @@ case "$target" in
 esac
 printed=$("$bin" -v)
 echo "$printed"
-grep -qF "$version" <<< "$printed" || fail "foxxycode -v does not print ${version}"
+[[ "$printed" == "$version" ]] || fail "foxxycode -v does not print ${version}"
 
 step "quarantine"
 # Homebrew quarantines the download; the cask's postflight step is what keeps
@@ -196,6 +201,7 @@ brew upgrade --cask foxxycode
 if [ "$keep" -eq 0 ]; then
     step "brew uninstall --cask foxxycode"
     brew uninstall --cask foxxycode
+    installed_here=0
     [ ! -e "$bin" ] || fail "${bin} is still there after the uninstall"
 fi
 

@@ -236,6 +236,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # A manual rebuild checks out the release tag, which may predate tap publication.
+          if [ ! -f scripts/publish-homebrew-tap.sh ]; then
+            echo "::warning::Skipping Homebrew tap publication for $VERSION because the tag has no publisher"
+            exit 0
+          fi
           [[ "$TAP" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Expected HOMEBREW_TAP=owner/name"; exit 1; }
           : "${HOMEBREW_TAP_DEPLOY_KEY:?Configure the deploy key for the Homebrew tap}"
           scripts/publish-homebrew-tap.sh --version "$VERSION" --cask dist/foxxycode.rb \

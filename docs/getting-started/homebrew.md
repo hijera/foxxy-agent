@@ -39,6 +39,8 @@ For automatic publication, create **`owner/homebrew-name`** with a **`main`** br
 In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** variable to
 **`owner/name`** and the **`HOMEBREW_TAP_DEPLOY_KEY`** secret to an SSH private key with write access to that tap.
 After uploading release assets the workflow updates the cask and checks installation on macOS.
+When rebuilding an older tag that lacks `scripts/publish-homebrew-tap.sh`, the workflow
+uploads the release files, warns and skips the tap update and installation check.
 Leaving the variable unset limits publication to GitHub Releases.
 Run **`brew upgrade --cask foxxycode`** to upgrade from the tap.
 

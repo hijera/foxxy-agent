@@ -41,6 +41,8 @@ brew install owner/name/foxxycode
 В настройках GitHub Actions основного проекта задайте переменную **`HOMEBREW_TAP`** со значением
 **`owner/name`** и секрет **`HOMEBREW_TAP_DEPLOY_KEY`** с закрытым SSH-ключом для записи в этот tap.
 После загрузки файлов релиза workflow обновит cask и проверит установку на macOS.
+Если в старом теге нет скрипта `scripts/publish-homebrew-tap.sh`, при повторной сборке
+workflow загрузит файлы релиза, выведет предупреждение и пропустит обновление tap и проверку установки.
 Если переменная не задана, релиз публикует только файлы в GitHub Releases.
 Для обновления из tap выполните **`brew upgrade --cask foxxycode`**.
 
@@ -161,4 +163,4 @@ Cask рекомендует `tmux` в caveats (`brew install tmux`), но не �
 ссылаться на файл в релизе, а установка из формулы получает от **`foxxycode update`** подсказку
 **`brew upgrade foxxycode`**, что уже и происходит.
 
-<!-- docsgen:source sha256=bfb850103cae4c2f -->
+<!-- docsgen:source sha256=e463977f0ce70fa2 -->

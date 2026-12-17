@@ -439,24 +439,30 @@ func TestHomebrewCaskTakesChecksumsFromTheRelease(t *testing.T) {
 	}
 }
 
-func TestHomebrewCheckUsesItsOwnTap(t *testing.T) {
-	skipWithoutBash(t)
-	dir := t.TempDir()
-	// Fail at install to exercise cleanup without touching the actual Homebrew.
+func fakeHomebrewEnv(t *testing.T, dir, brew string) []string {
+	t.Helper()
 	for name, body := range map[string]string{
 		"uname":   "echo Darwin",
 		"sw_vers": "echo 15",
-		"brew": `echo "$*" >> "$HOME/calls"
-case "$1" in
-  list|install) exit 1 ;;
-  tap) echo owner/name; exit "${TAP_STATUS:-0}" ;;
-  --repository|--prefix) echo "$HOME" ;;
-esac`,
+		"brew":    "echo \"$*\" >> \"$HOME/calls\"\n" + brew,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return append(isolatedGitEnv(t), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"))
+}
+
+func TestHomebrewCheckUsesItsOwnTap(t *testing.T) {
+	skipWithoutBash(t)
+	dir := t.TempDir()
+	// Fail at install to exercise cleanup without touching the actual Homebrew.
+	env := fakeHomebrewEnv(t, dir, `case "$1" in
+  list) exit 0 ;;
+  install) exit 1 ;;
+  tap) echo owner/name; exit "${TAP_STATUS:-0}" ;;
+  --repository|--prefix) echo "$HOME" ;;
+esac`)
 	existing := filepath.Join(dir, "Library/Taps/foxxycode-check/homebrew-local/Casks")
 	if err := os.MkdirAll(existing, 0o755); err != nil {
 		t.Fatal(err)
@@ -465,12 +471,14 @@ esac`,
 	if err := os.WriteFile(sentinel, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := append(isolatedGitEnv(t), "HOME="+dir, "PATH="+dir+":"+os.Getenv("PATH"))
 	out, err := runScript(t, env, "check-homebrew-cask.sh", "--cask", "../../packaging/homebrew/foxxycode.rb.tmpl")
 	if err == nil {
 		t.Fatalf("expected the fake install to fail: %s", out)
 	}
 	calls := readRepoFile(t, filepath.Join(dir, "calls"))
+	if strings.Contains(calls, "uninstall ") {
+		t.Fatalf("uninstalled a cask after a failed install: %s", calls)
+	}
 	match := regexp.MustCompile(`(?m)^install (foxxycode-check/local-[0-9]+-[0-9]+)/foxxycode$`).FindStringSubmatch(calls)
 	if match == nil || !strings.Contains(calls, "untap "+match[1]+"\n") || strings.Contains(calls, "untap foxxycode-check/local\n") {
 		t.Fatalf("unexpected tap lifecycle: %s", calls)
@@ -493,13 +501,55 @@ esac`,
 	}
 }
 
+func TestHomebrewCheckCaskOwnership(t *testing.T) {
+	skipWithoutBash(t)
+	const brew = `case "$1" in
+  list)
+    if [ "$3" = "--versions" ]; then echo "foxxycode 1.2.3"; exit 0; fi
+    echo "$CASKS"; exit "$LIST_STATUS" ;;
+  --prefix) echo "$HOME" ;;
+  tap) echo owner/name ;;
+  install)
+    target="$HOME/Caskroom/foxxycode/1.2.3/foxxycode"
+    mkdir -p "$HOME/bin" "$(dirname "$target")"
+    printf '#!/bin/sh\necho 1.2.30\n' > "$target"
+    chmod +x "$target"
+    ln -s "$target" "$HOME/bin/foxxycode" ;;
+esac`
+	for _, tc := range []struct {
+		name, status, casks, want string
+		installs                  int
+	}{
+		{"list failed", "2", "", "cannot list installed casks", 0},
+		{"already installed", "0", "another\nfoxxycode", "already installed", 0},
+		{"wrong binary version", "0", "foxxycode-preview", "does not print 1.2.3", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			env := append(fakeHomebrewEnv(t, home, brew), "LIST_STATUS="+tc.status, "CASKS="+tc.casks)
+			out, err := runScript(t, env, "check-homebrew-cask.sh", "--tap", "owner/name")
+			calls := readRepoFile(t, filepath.Join(home, "calls"))
+			if err == nil || !strings.Contains(out, tc.want) ||
+				strings.Count(calls, "install owner/name/foxxycode") != tc.installs ||
+				strings.Count(calls, "uninstall --cask foxxycode") != tc.installs {
+				t.Fatalf("unexpected check result: %v\n%s\n%s", err, out, calls)
+			}
+		})
+	}
+}
+
 func TestHomebrewTapWorkflowUsesTheCurrentReleaseRepository(t *testing.T) {
 	check := readRepoFile(t, "../../scripts/check-homebrew-cask.sh")
 	if !strings.Contains(check, `"$bin" update --yes --version "$version" --repo "$repo"`) {
 		t.Error("cask update check must use the selected release repository")
 	}
 	release := readRepoFile(t, "../../.github/workflows/release-binaries.yaml")
-	for _, want := range []string{"scripts/publish-homebrew-tap.sh", "uses: ./.github/workflows/homebrew.yaml", `--repo "$GITHUB_REPOSITORY"`} {
+	for _, want := range []string{
+		"if [ ! -f scripts/publish-homebrew-tap.sh ]; then",
+		`scripts/publish-homebrew-tap.sh --version "$VERSION"`,
+		"uses: ./.github/workflows/homebrew.yaml",
+		`--repo "$GITHUB_REPOSITORY"`,
+	} {
 		if !strings.Contains(release, want) {
 			t.Errorf("release-binaries.yaml does not contain %q", want)
 		}
