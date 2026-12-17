@@ -37,6 +37,8 @@ jobs:
   release-binaries:
     name: Build and publish release assets
     runs-on: ubuntu-latest
+    outputs:
+      tap-version: ${{ steps.publish-tap.outputs.version }}
     permissions:
       contents: write
 
@@ -202,7 +204,7 @@ jobs:
 
           # The cask pins the checksum of the macOS archives, so it is rendered
           # from the ones just built rather than from a published release.
-          scripts/build-homebrew-cask.sh --version "${VERSION}" --out "$DIST"
+          scripts/build-homebrew-cask.sh --version "${VERSION}" --repo "$GITHUB_REPOSITORY" --out "$DIST"
 
           rm -rf "$DIST/_staging"
           # `foxxycode update` verifies every asset it downloads against this
@@ -223,3 +225,33 @@ jobs:
             dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the cask to the configured Homebrew tap
+        id: publish-tap
+        if: steps.gate.outputs.skip == 'false' && vars.HOMEBREW_TAP != ''
+        env:
+          TAP: ${{ vars.HOMEBREW_TAP }}
+          VERSION: ${{ steps.git_tag.outputs.tag }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A manual rebuild checks out the release tag, which may predate tap publication.
+          if [ ! -f scripts/publish-homebrew-tap.sh ]; then
+            echo "::warning::Skipping Homebrew tap publication for $VERSION because the tag has no publisher"
+            exit 0
+          fi
+          [[ "$TAP" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "Expected HOMEBREW_TAP=owner/name"; exit 1; }
+          : "${HOMEBREW_TAP_DEPLOY_KEY:?Configure the deploy key for the Homebrew tap}"
+          scripts/publish-homebrew-tap.sh --version "$VERSION" --cask dist/foxxycode.rb \
+            --tap-repo "git@github.com:${TAP%/*}/homebrew-${TAP#*/}.git"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  check-tap:
+    needs: release-binaries
+    if: needs.release-binaries.outputs.tap-version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/homebrew.yaml
+    with:
+      version: ${{ needs.release-binaries.outputs.tap-version }}

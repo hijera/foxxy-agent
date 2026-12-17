@@ -208,6 +208,12 @@ pages:
     en:
       title: "Hooks"
       summary: "Lifecycle hooks in Claude Code's hooks.json shape, events, matchers, the stdin payload, exit codes and JSON answers, project trust."
+  features/ide-tool-delegation.md:
+    title: "Делегирование инструментов IDE"
+    summary: "Подключённый плагин редактора выполняет вызовы инструментов через IDE - tool_execute в потоке событий ide, ответ tool-result, правила отката к локальному выполнению и nonce."
+    en:
+      title: "IDE tool delegation"
+      summary: "A connected editor plugin executes tool calls through the IDE - tool_execute over the ide events stream, the tool-result answer, fallback rules, the nonce."
   features/mcp.md:
     title: "MCP-серверы"
     summary: "Подключение MCP-серверов по stdio, streamable HTTP и SSE, файлы mcp.json, доверие к рабочей папке, переключатели, API управления."

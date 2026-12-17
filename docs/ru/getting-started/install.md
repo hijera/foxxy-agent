@@ -134,8 +134,10 @@ make rpm
 
 ## macOS (Homebrew)
 
+Если издатель настроил tap, замените **`owner/name`** его именем. Для установки без tap скачайте архив macOS из [релизов](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Каждый релиз рядом с архивами публикует **`foxxycode.rb`**, собранный с контрольными суммами
@@ -148,8 +150,7 @@ macOS-архивов того же тега. Cask ставит тот же би�
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Чтобы обновиться, снова выполните команду установки. Homebrew отслеживает новые версии cask,
-полученного из tap, но не установленного по URL.
+Для обновления из tap выполните **`brew upgrade --cask foxxycode`**.
 
 Для **`brew install --cask foxxycode`** по имени FoxxyCode должен попасть в один из собственных
 репозиториев Homebrew, и этот вопрос ещё открыт. Открытые консольные программы Homebrew направляет в
@@ -249,4 +250,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=0762c519fc9f920a -->
+<!-- docsgen:source sha256=fb1139ec5f02571e -->

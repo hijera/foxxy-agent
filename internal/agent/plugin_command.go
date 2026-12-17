@@ -47,7 +47,7 @@ func (a *Agent) runPluginCommand(ctx context.Context, args []string, rawCommand 
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
 		})
 	}
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
 		Model:     a.state.EffectiveModelID(a.cfg),

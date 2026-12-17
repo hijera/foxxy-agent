@@ -800,6 +800,7 @@ UX удаления сессии:
 
 - Основной транспорт - `POST /v1/responses`;
 - `stream: true` использует SSE.
+- Перед POST композера SPA ожидает необязательную `window.foxxycodeBeforeSend(snapshotId)` не дольше 2,5 секунды. IntelliJ использует её для отправки `/foxxycode/ide/editor-state` с `workspace`, `snapshotId`, вкладками, selection и ограниченными буферами; только отправка, чей `metadata.ideSnapshotId` совпадает со снимком, атомарно забирает его один раз. Backend без этого маршрута завершает ожидание сразу.
 
 Выбор режима
 
@@ -2483,4 +2484,4 @@ Feature worktree показывают имя основного проекта �
 
 ![Настройки MCP для выбранной рабочей папки](../../assets/upstream-1.2.54/mcp-dark-1280.png)
 
-<!-- docsgen:source sha256=26f898d6db6b4c79 -->
+<!-- docsgen:source sha256=e4c97bbb8058496a -->

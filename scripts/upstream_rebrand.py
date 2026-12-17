@@ -49,7 +49,10 @@ def scan_text(path: str, data: bytes) -> list[dict]:
         if not any(token.lower() in line.lower() for token in TOKENS):
             continue
         if dependency_line(path, line):
-            continue
+            # Only the dependency itself is exempt. Check any trailing comment.
+            line = line.partition("//")[2]
+            if not any(token.lower() in line.lower() for token in TOKENS):
+                continue
         kind = classify(line)
         findings.append({"path": path, "kind": kind, "severity": SEVERITY[kind],
                          "line": number, "text": line.strip()[:200]})

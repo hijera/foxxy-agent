@@ -42,6 +42,7 @@ done
 if [ -z "$version" ]; then
     version=$(make -s print-version)
 fi
+[[ "$repo" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "expected --repo OWNER/NAME" >&2; exit 2; }
 release_url="${release_url:-https://github.com/${repo}/releases/download}"
 
 mkdir -p "$out"
@@ -82,9 +83,9 @@ checksum_for() {
         fi
     fi
     local sum
-    sum=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "${work}/SHA256SUMS")
+    sum=$(awk -v name="$name" '{ sub(/\r$/, "") } $2 == name || $2 == "*" name { print $1 }' "${work}/SHA256SUMS")
     if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]]; then
-        echo "the SHA256SUMS of ${version} lists no ${name}" >&2
+        echo "expected one SHA-256 for ${name} in SHA256SUMS of ${version}" >&2
         exit 1
     fi
     echo "$sum"
@@ -96,6 +97,7 @@ sha_amd64=$(checksum_for amd64)
 # The template header explains how the file is rendered; the published cask
 # starts at the `cask` line and carries none of it.
 sed \
+    -e "s|__REPO__|${repo}|g" \
     -e "s|__VERSION__|${version}|g" \
     -e "s|__SHA256_ARM64__|${sha_arm64}|g" \
     -e "s|__SHA256_AMD64__|${sha_amd64}|g" \
