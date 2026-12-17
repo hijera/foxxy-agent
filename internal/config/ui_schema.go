@@ -501,7 +501,7 @@ func UISchemaMap() map[string]interface{} {
 				"loop_repeat":       intProp("Loop repeat", "How many times a repeating cycle of identical tool operations may come round. 0 disables loop detection."),
 				"token_budget":      intProp("Token budget", "Uncached input plus output tokens one goal may spend. 0 means no cap."),
 				"max_chain_sessions": intProp("Max chain sessions",
-					"Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off."),
+					"Maximum number of sessions in a goal chain. Set to 0 to disable goal chains."),
 			},
 			[]string{"enable", "model", "verify", "max_continuations", "token_budget", "max_chain_sessions", "stall_seconds", "max_nudges", "loop_repeat"}, nil),
 		"agent": objectSchema("ReAct loop", "Defaults for the main agent loop (model id and safety caps).",

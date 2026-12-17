@@ -287,8 +287,8 @@ Summarize older turns when the conversation approaches the model's context windo
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `compaction.engine` | string, one of `coddy`, `foxxycode`, `opencode` | coddy | Coddy summarizes older turns and replays the session from the most recent summary. The legacy values foxxycode and opencode also resolve to Coddy. Loading opencode prints a migration notice. |
-| `compaction.enable` | boolean | true | Turn on auto-compaction. Unset defaults to true; set false to disable. |
-| `compaction.model` | string | "" | Exact models[].model id used for the summarization pass; empty falls back to agent.model. |
+| `compaction.enable` | boolean | true | Enable both manual and automatic compaction. Defaults to true. To keep only manual compaction, set auto_enable to false. |
+| `compaction.model` | string | "" | Exact models[].model id for summarization. Leave empty to use the current session model. |
 | `compaction.fallback_models` | list of strings |  | Summarizer models tried in order when the one before them fails (models[].model ids). The session's own model is the last resort whether or not it is listed, so one unreachable model does not leave a session that ran out of room without a compaction. |
 | `compaction.threshold_percent` | integer | 80 | Trigger when context usage exceeds this percent of the model context window: its max_context_tokens, else the window its provider's model listing reports, else 128000. Default 80. Configurations migrated from OpenCode keep their previous effective threshold. |
 | `compaction.keep_recent_turns` | integer | 2 | Number of most recent user turns preserved verbatim (never summarized). Default 2. |
@@ -353,7 +353,7 @@ OpenAI-compatible HTTP API defaults (used only by binaries built with -tags http
 | `httpserver.cors.enable` | boolean | false | Turn on CORS handling (preflight + Access-Control-* headers). |
 | `httpserver.cors.allow_loopback` | boolean | false | Also allow any page served from the browser's own machine: an http or https origin whose host is localhost, a *.localhost name, 127.0.0.0/8 or [::1], on any port. The laptop case of a remote foxxycode serve, where the web UI comes from the laptop's own foxxycode serve and its port moves. Narrower than "*", and like "*" only as safe as the token or sign-in behind the API. |
 | `httpserver.cors.allowed_origins` | list of strings |  | Exact origins permitted to call the API. A single "*" allows any origin (bearer auth still applies). |
-| `httpserver.remotes` | list of objects |  | Remote foxxycode http servers offered in the UI environment selector. Tokens are not stored here; the UI keeps them client-side per remote. |
+| `httpserver.remotes` | list of objects |  | Remote servers and swarm relays available in the environment selector and via foxxycode --remote <name>. Each entry can include a bearer token. Without one, the browser stores a token per remote and the CLI uses --remote-token or FOXXYCODE_REMOTE_TOKEN. |
 | `httpserver.remotes[].name` | string |  | Display name in the environment selector. |
 | `httpserver.remotes[].url` | string |  | Base URL of the remote foxxycode http server. |
 | `httpserver.remotes[].token` | string |  | Bearer token to present to this remote: a relay's client token (swarm.auth_token) or a server's httpserver.auth_token, usually a ${ENV} reference. Optional and opt-in: every browser that reads this configuration receives it, and foxxycode --remote <name> uses it when --remote-token is not given. A node mounted under a relay (<url>/swarm/nodes/<name>) takes the relay's token. |
@@ -538,7 +538,7 @@ Checks a session goal (/goal) after every turn with a second model, continues un
 | `supervisor.max_continuations` | integer or null | 10 | Automatic continuation turns one goal may use; when they run out the goal gets one wrap-up turn and stops as limited. |
 | `supervisor.loop_repeat` | integer or null | 3 | How many times a repeating cycle of identical tool operations (same call, same result) may come round before the watchdog cuts the turn. 0 disables loop detection. |
 | `supervisor.token_budget` | integer or null | 0 | Uncached input plus output tokens one goal's turns may spend; 0 means no cap. |
-| `supervisor.max_chain_sessions` | integer or null | 10 | Sessions one goal chain (/goal --then-file) may open one after another; when the goal of the last one is met, the chain stops. 0 turns goal chains off. |
+| `supervisor.max_chain_sessions` | integer or null | 10 | Maximum number of sessions in a goal chain. Set to 0 to disable goal chains. |
 
 ### `toolsets`
 

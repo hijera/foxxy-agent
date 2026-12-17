@@ -1174,6 +1174,20 @@ func TestCallObserverOneEventPerAttempt(t *testing.T) {
 			t.Fatalf("events = %+v, want the first content after the usage chunk and before the text", events)
 		}
 	})
+	t.Run("an observer joining during the stream sees the first token time", func(t *testing.T) {
+		var calls func() []CallEvent
+		p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+			calls = recordCalls(t, opts.Name)
+			onChunk(StreamChunk{TextDelta: "a"})
+			return &Response{Content: "a"}, nil
+		}}, opts)
+		if _, err := p.Stream(context.Background(), nil, nil, func(StreamChunk) {}); err != nil {
+			t.Fatal(err)
+		}
+		if events := calls(); len(events) != 1 || events[0].FirstContent <= 0 {
+			t.Fatalf("events = %+v, want the time of the first text chunk", events)
+		}
+	})
 	t.Run("an attempt with no content has no first token", func(t *testing.T) {
 		calls := recordCalls(t, opts.Name)
 		p := wrapResilient(&stubProvider{

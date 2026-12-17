@@ -65,7 +65,7 @@ type callObserver struct{ fn func(CallEvent) }
 var (
 	callObserversMu sync.Mutex
 	// callObservers is replaced whole on every change, nil while there is no
-	// observer, so a call without one costs a single atomic load.
+	// observer, so dispatch without one costs a single atomic load.
 	callObservers atomic.Pointer[[]*callObserver]
 )
 
@@ -122,13 +122,12 @@ type attemptClock struct {
 	firstContent atomic.Int64
 }
 
-// watch returns onChunk wrapped to note the first chunk with content. A nil
-// callback stays nil, and so does every callback while nobody observes: the
-// adapters read a nil callback as a call that streams nothing to a caller,
-// which decides whether a failed stream may be retried.
+// Measure the first chunk even if the first observer joins mid-stream:
+// observeAttempt selects the recipients when the attempt finishes.
+// Preserve nil because adapters use it to decide whether a retry is safe.
 func (c *attemptClock) watch(onChunk func(StreamChunk)) func(StreamChunk) {
-	if onChunk == nil || callObservers.Load() == nil {
-		return onChunk
+	if onChunk == nil {
+		return nil
 	}
 	return func(chunk StreamChunk) {
 		if c.firstContent.Load() == 0 && chunkHasContent(chunk) {

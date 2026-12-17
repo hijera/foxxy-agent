@@ -989,8 +989,8 @@ export const schemaTextRu: Record<string, string> = {
   "The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls.":
     "Набор, из которого сессия на этой модели получает инструменты, если сама не выбрала другой. Пусто - все инструменты, которые даёт режим. Избавляет локальную модель с небольшим контекстом от схем инструментов, которые она не вызывает.",
   "Max chain sessions": "Сессий в цепочке",
-  "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.":
-    "Сколько сессий одна цепочка целей (/goal --then-file) может открыть одну за другой. 0 отключает цепочки.",
+  "Maximum number of sessions in a goal chain. Set to 0 to disable goal chains.":
+    "Максимальное число сессий в цепочке целей. 0 отключает цепочки целей.",
   Canvas: "Холст",
   "The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.":
     "Холст веб-интерфейса: доска с активными фреймами рядом с чатом, каждый фрейм запускает страницу рабочей папки в песочнице.",

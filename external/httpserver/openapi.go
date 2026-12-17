@@ -5092,7 +5092,7 @@ func openAPISpec() map[string]interface{} {
 							"format":      "float",
 							"minimum":     0,
 							"maximum":     2,
-							"description": "Temperature of this request for a direct `models[].model` id, replacing the model's configured `temperature`, `0` included; omitted, the configured value applies. **400** outside 0-2 (0-1 for an `anthropic` provider), when it differs from 1 on an adaptive Anthropic model or with extended thinking enabled (including via `reasoning_default`), and on a `codex` model, whose backend takes no temperature. The agent/plan/ask profiles do not read it.",
+							"description": "Temperature of this request for a direct `models[].model` id, overriding the configured value even at `0`. OpenAI-compatible requests omit the configured temperature with `reasoning_effort` and retain a positive configured value with an aggregator's `reasoning` object. **400** outside 0-2 (0-1 for an `anthropic` provider), when it differs from 1 on an adaptive Anthropic model or with extended thinking enabled (including via `reasoning_default`), and on a `codex` model, whose backend takes no temperature. The agent/plan/ask profiles do not read it.",
 						},
 						"reasoning_effort": map[string]interface{}{
 							"type":        "string",

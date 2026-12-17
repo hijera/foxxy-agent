@@ -1479,7 +1479,7 @@
         },
         "max_chain_sessions": {
           "default": 10,
-          "description": "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.",
+          "description": "Maximum number of sessions in a goal chain. Set to 0 to disable goal chains.",
           "title": "Max chain sessions",
           "type": "integer"
         },

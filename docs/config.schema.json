@@ -435,7 +435,7 @@
             "integer",
             "null"
           ],
-          "description": "Sessions one goal chain (/goal --then-file) may open one after another; when the goal of the last one is met, the chain stops. 0 turns goal chains off.",
+          "description": "Maximum number of sessions in a goal chain. Set to 0 to disable goal chains.",
           "default": 10,
           "minimum": 0
         }
@@ -1216,7 +1216,7 @@
         },
         "enable": {
           "type": "boolean",
-          "description": "Turn on auto-compaction. Unset defaults to true; set false to disable.",
+          "description": "Enable both manual and automatic compaction. Defaults to true. To keep only manual compaction, set auto_enable to false.",
           "default": true
         },
         "enabled": {
@@ -1226,7 +1226,7 @@
         },
         "model": {
           "type": "string",
-          "description": "Exact models[].model id used for the summarization pass; empty falls back to agent.model.",
+          "description": "Exact models[].model id for summarization. Leave empty to use the current session model.",
           "default": ""
         },
         "fallback_models": {
@@ -1449,7 +1449,7 @@
         },
         "remotes": {
           "type": "array",
-          "description": "Remote foxxycode http servers offered in the UI environment selector. Tokens are not stored here; the UI keeps them client-side per remote.",
+          "description": "Remote servers and swarm relays available in the environment selector and via foxxycode --remote <name>. Each entry can include a bearer token. Without one, the browser stores a token per remote and the CLI uses --remote-token or FOXXYCODE_REMOTE_TOKEN.",
           "items": {
             "type": "object",
             "additionalProperties": false,

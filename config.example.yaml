@@ -249,7 +249,7 @@ autocomplete:
 #   verify: true                  # a read-only subagent confirms a met goal against the files
 #   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
 #   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
-#   max_chain_sessions: 10        # sessions a goal chain (/goal --then-file) opens; 0 = chains off
+#   max_chain_sessions: 10        # maximum sessions in a goal chain; 0 = chains off
 #   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
 #   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
 #   loop_repeat: 3                # repeated identical tool operations; 0 disables
@@ -260,7 +260,10 @@ sessions:
   dir: ""
 
 # Context compaction: summarize older history so long sessions keep fitting the
-# model context window. Manual /compact command plus automatic trigger.
+# model context window. The window comes from models[].max_context_tokens,
+# then the provider's listing, then the default of 128000 tokens.
+# Older configs with engine: opencode switch to Coddy automatically and
+# log a migration notice.
 # compaction:
 #   enable: true             # master switch (manual command and automation)
 #   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
@@ -649,28 +652,6 @@ tools:
 #   additional_prompt: ""          # your own instructions for the memory subagent only, e.g. "only deal with the
 #                                  # notes; never answer the task itself"; the main agent never sees them
 #   additional_prompt_max_chars: 0 # cut additional_prompt at this many characters (a warning is logged); 0 = no cap
-
-# Automatic context compaction: when the running prompt approaches the model's context window
-# (models[].max_context_tokens, else the window the provider's model listing reports, else
-# 128000), older turns are summarized into one message so the session can continue. Enabled by default; it only fires near the window. compaction.model is used ONLY for
-# the summary pass — leave empty to reuse agent.model.
-# Coddy inserts a summary row and keeps the recent context. Older configs with
-# engine: opencode switch to Coddy automatically and log a migration notice.
-# compaction:
-#   enable: true
-#   auto_enable: true      # false disables only the automatic threshold trigger
-#   model: ""
-#   fallback_models: []     # tried in order when the summarizer above them fails; the session
-#                           # model is the last resort whether or not it is listed
-#   threshold_percent: 80   # trigger at this % of the model context window
-#   keep_recent_turns: 2    # most recent user turns kept verbatim
-#   result_eviction:
-#     enable: true
-#     keep_recent: 2         # working window; 0 keeps none
-#     min_result_bytes: 2000 # smaller results are never evicted
-#     start_percent: 50      # wait until the context is this full before evicting; 0 = from the
-#                            # first result. A placeholder written into the middle of the history
-#                            # invalidates every token the provider cached behind it.
 
 # Automatic session title: after the first exchange in a fresh, non-pinned session, a hidden
 # internal "title" agent generates a short thread title. Runs backend-side for all clients

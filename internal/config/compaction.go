@@ -59,7 +59,7 @@ type CompactionConfig struct {
 	// AutoEnabled controls the threshold trigger independently of manual compaction.
 	AutoEnabled *bool `yaml:"auto_enable"`
 
-	// Model selects a cfg.models entry for the summarization pass. Empty uses agent.model.
+	// Model selects a cfg.models entry for the summarization pass. Empty uses the session model.
 	Model string `yaml:"model"`
 
 	// FallbackModels are the models[].model ids tried, in order, when the

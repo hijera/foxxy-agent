@@ -237,6 +237,18 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 			part: ImagePart{Name: "plain.pdf", DataURL: "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
 			want: "[File: plain.pdf (application/pdf), not text", not: "/Catalog",
 		},
+		"ascii pdf without a media type": {
+			part: ImagePart{Name: "upload", DataURL: "data:;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
+			want: "[File: upload (application/pdf), not text", not: "/Catalog",
+		},
+		"ascii pdf with a generic media type": {
+			part: ImagePart{Name: "upload", DataURL: "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
+			want: "[File: upload (application/pdf), not text", not: "/Catalog",
+		},
+		"text with a generic media type": {
+			part: ImagePart{Name: "notes", DataURL: "data:application/octet-stream,see %PDF-1.4"},
+			want: "[File: notes]\nsee %PDF-1.4", not: "not text",
+		},
 	} {
 		mime, _, _ := parseDataURL(tc.part.DataURL)
 		got := fileText(tc.part, mime)

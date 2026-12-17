@@ -147,6 +147,10 @@ func fileText(ip ImagePart, mime string) string {
 		label = "file"
 	}
 	body := decodeDataURL(ip.DataURL)
+	// Uploads without a specific media type can still be all-ASCII PDFs.
+	if (mime == "" || mime == "application/octet-stream") && strings.HasPrefix(body, "%PDF-") {
+		mime = "application/pdf"
+	}
 	if mime == "application/pdf" || !looksLikeText(body) {
 		if mime == "" {
 			mime = "binary"
