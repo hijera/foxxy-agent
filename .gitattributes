@@ -1,3 +1,13 @@
+# Go sources stay LF in every checkout, Windows included. gofmt writes LF, so a
+# CRLF working copy (Git for Windows defaults to core.autocrlf=true) would fail
+# `make fmt-check` and the gofmt formatter of golangci-lint on every file.
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+
+# Canvas fixtures are compared byte for byte with what FoxxyCode writes (Obsidian's
+# own sample among them): no line-ending conversion.
+internal/canvas/testdata/** -text
 # Shell scripts must keep LF endings. This fork is developed on Windows, where
 # core.autocrlf=true would otherwise rewrite them on checkout — and a CRLF
 # shebang line breaks the interpreter, including the bash that Git for Windows

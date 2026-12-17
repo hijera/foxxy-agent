@@ -7,7 +7,12 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-16
+## Unreleased — 2026-12-17
+
+**Building the plugin from source.**
+The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the plugin ZIP.
+
+## 0.3.69 — 2026-12-16
 
 **Restoring several IntelliJ windows.** With Coddy 1.4.95 or later and the default launch settings, each restored window opens new local chats in its own project. A second window can reconnect to the Coddy server started by the same plugin.
 

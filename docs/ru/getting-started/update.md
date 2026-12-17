@@ -148,7 +148,7 @@ Full changelog: https://github.com/hijera/foxxy-agent/compare/1.0.35...1.0.37
 | **`make install`** | Вы собрали FoxxyCode из клона и хотите, чтобы **`build/foxxycode`** был в **`PATH`**. |
 | **`make build TAGS="..."`** | Нужны свои теги или локальные изменения, которых нет в релизах. |
 | **Docker** | **`docker compose pull`** / тег образа **`X.Y.Z`** в [GHCR](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent). |
-| **`go install ...@latest`** | Быстрая установка без файлов релиза; только теги модуля по умолчанию (без **`http`** / UI, если не собирать из исходников). |
+| **`go install ./cmd/foxxycode`** | Установка из корня клона, только теги модуля по умолчанию (без **`http`** / UI, если не собирать из исходников). |
 | **`apt` / `dnf` / `zypper`** | Вы ставили **`.deb`** или **`.rpm`**; установите более новый файл пакета или запустите **`sudo foxxycode update`**, чтобы FoxxyCode скачал его за вас. |
 | **`brew upgrade --cask foxxycode`** | Вы ставили Homebrew cask (путь к исполняемому файлу ведёт в **`Caskroom`**). |
 | **`brew upgrade foxxycode`** | Вы ставили формулу Homebrew (путь к исполняемому файлу ведёт в **`Cellar`**). |
@@ -163,4 +163,4 @@ Full changelog: https://github.com/hijera/foxxy-agent/compare/1.0.35...1.0.37
 - путь через пакеты есть только на Linux (об установках через Homebrew FoxxyCode сообщает, но сам их не обновляет), а пакетный менеджер работает неинтерактивно, поэтому обновление, которое удалило бы другой пакет, завершается ошибкой вместо вопроса. В этом случае запустите пакетный менеджер сами;
 - конфигурация в **`$FOXXYCODE_HOME`** не меняется; заменяется только бинарник или пакет, в котором он лежит.
 
-<!-- docsgen:source sha256=f7d8eb860545771a -->
+<!-- docsgen:source sha256=bbf488577a35b0ee -->

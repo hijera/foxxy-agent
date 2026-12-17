@@ -5,7 +5,7 @@ package cli
 import (
 	"strings"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 )
 
 // selectorModal frames a SelectList between accent borders with a title and a
