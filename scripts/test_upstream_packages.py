@@ -160,6 +160,22 @@ class PackageTests(GitRepoCase):
         self.assertIn("no longer independent", failure.stderr)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_pin_rejects_nested_modules_before_go_download(self):
+        from upstream_imports import MODULE, PACKAGES
+
+        self.write("go.mod", "module " + MODULE + "\n")
+        for package in PACKAGES:
+            self.write(package + "/file.go", "package leaf\n")
+        for directory in ("external/cli/tui", "external/cli", "external"):
+            with self.subTest(directory=directory):
+                manifest = directory + "/go.mod"
+                self.write(manifest, f"module {MODULE}/{directory}\n")
+                self.commit("split out nested module")
+                failure = self.run_script("pin-imports", "--to", "HEAD", "--write", expected=2)
+                self.assertIn("nested module at " + manifest, failure.stderr)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                (self.root / manifest).unlink()
+
     def test_imports_are_parsed_across_build_tags(self):
         from upstream_imports import MODULE
         from upstream_packages import classify
@@ -203,6 +219,24 @@ import ( _ `{MODULE}/internal/core` )
         self.assertNotIn(b"a/external/cli/markup/image.bin", adapted)
         self.assertIn(b"a/external/cli/markup/xwindow/empty file", adapted)
         self.assertIn(b"a/external/cli/markup/xwindow/image.bin", adapted)
+
+    def test_patch_omits_mode_changes_only_at_the_import_boundary(self):
+        from upstream_actions import adapt_patch, raw_git
+        from upstream_branding import BRAND_REPLACEMENTS
+
+        direct = "external/cli/markup/mode.go"
+        nested = "external/cli/markup/xwindow/mode.go"
+        for path in (direct, nested):
+            self.write(path, "package leaf\n")
+        self.commit("before mode changes")
+        self.git("update-index", "--chmod=+x", direct, nested)
+        self.git("commit", "-qm", "change modes only")
+        original = raw_git(self.root, "diff", "--binary", "--no-renames", "HEAD^", "HEAD")
+        self.assertEqual(original.count(b"new mode 100755"), 2)
+        adapted, warnings = adapt_patch(original, BRAND_REPLACEMENTS)
+        self.assertNotIn(direct.encode(), adapted)
+        self.assertIn(nested.encode(), adapted)
+        self.assertEqual(len(warnings), 1)
 
     def test_repository_has_no_generated_spa_or_copied_packages(self):
         from pathlib import Path

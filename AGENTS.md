@@ -145,7 +145,7 @@ Every reviewer applies this section to changed files. Keep entries behavioral an
 
 ### Embedded UI
 
-- Do not treat a UI change as complete when only `external/ui/src/` moved. The binary serves `go:embed` assets, so unrebuilt sources ship the previous SPA. Safe path: run `make build TAGS="http ui"` and include the regenerated assets in the change.
+- After editing `external/ui/src/`, run `make build TAGS="http ui"` to rebuild and verify the assets served by `go:embed`. Commit the sources and keep generated files, including `external/ui/chunks/`, out of Git.
 
 ### Upstream ports
 

@@ -293,10 +293,17 @@ skills-vendor:
 skills-vendor-check:
 	scripts/vendor-bundled-skills.sh --check
 
+# Prefer the native Python launcher on Windows, where python3 can be a Store alias.
+ifeq ($(OS),Windows_NT)
+PYTHON ?= python
+else
+PYTHON ?= $(shell command -v python3 >/dev/null 2>&1 && echo python3 || echo python)
+endif
+
 # Test every repository adapter that attaches Cursor rules to another host.
 test-agent-rules:
-	python -m unittest -v scripts/test_agent_rule_adapters.py
-	python -m unittest discover -s .kimi-code/tests -v
+	$(PYTHON) -m unittest -v scripts/test_agent_rule_adapters.py
+	$(PYTHON) -m unittest discover -s .kimi-code/tests -v
 	$(MAKE) test-opencode-rules
 
 # Test the project plugin that attaches Cursor rules to OpenCode sessions.
@@ -376,7 +383,7 @@ TEST_TAG_SETS := \
 
 .PHONY: test-imports
 test-imports:
-	python scripts/upstream_imports.py
+	$(PYTHON) scripts/upstream_imports.py
 
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
@@ -543,6 +550,7 @@ fmt-check:
 	if [ -n "$$out" ]; then \
 		echo "gofmt -s would reformat these files (fix: gofmt -s -w <file>):" >&2; \
 		echo "$$out" >&2; \
+		echo "For an existing Windows checkout with CRLF files, see CONTRIBUTING.md (Code style)." >&2; \
 		exit 1; \
 	fi
 

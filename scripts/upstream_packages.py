@@ -184,6 +184,13 @@ def packages_markdown(report):
 def pin_imports(repo, target, git, write=False):
     """Resolve the exact upstream revision without running code from its tree."""
     entries = tree(repo, target)
+    # Go excludes nested modules from the parent module's download.
+    for package in PACKAGES:
+        directory = package
+        while directory:
+            if directory + "/go.mod" in entries:
+                raise ValueError(f"{package} belongs to a nested module at {directory}/go.mod. Review imports first.")
+            directory = directory.rpartition("/")[0]
     selected = {p: obj for p, obj in entries.items()
                 if (p == "go.mod" or (source_file(p) and p.rpartition("/")[0] in PACKAGES))
                 and obj["kind"] == "blob"}
