@@ -8,6 +8,30 @@ from upstream_rebrand import scan_text
 
 
 class PackageTests(GitRepoCase):
+    def test_import_tests_ignore_workspace_replacements(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        from upstream_imports import MODULE, PACKAGES
+
+        self.write("go.mod", f"module example.org/fork\n\ngo 1.22\nrequire {MODULE} v0.0.0\n"
+                             f"replace {MODULE} => ./pinned\n")
+        self.write("go.work", f"go 1.22\nuse .\nreplace {MODULE} => ./override\n")
+        for directory in ("pinned", "override"):
+            self.write(f"{directory}/go.mod", f"module {MODULE}\n\ngo 1.22\n")
+            for package in PACKAGES:
+                body = 't.Fatal("workspace override")' if directory == "override" else ""
+                self.write(f"{directory}/{package}/pin_test.go",
+                           'package sample\nimport "testing"\n' + f'func TestPin(t *testing.T) {{ {body} }}\n')
+        env = {**os.environ, "GOWORK": str(self.root / "go.work"), "GOPROXY": "off", "GOFLAGS": ""}
+        script = Path(__file__).resolve().with_name("upstream_imports.py")
+        result = subprocess.run([sys.executable, str(script)], cwd=self.root, env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for package in PACKAGES:
+            self.assertIn(f"{MODULE}/{package}", result.stdout)
+
     def test_imports_are_exercised_in_platform_jobs(self):
         from pathlib import Path
         import yaml

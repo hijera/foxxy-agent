@@ -841,10 +841,15 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run
   even for Go-only changes. UI changes also run the SPA suite. Documentation, schema,
   Windows, editor and upstream-helper checks run as applicable.
   If the wave touches a directly imported Go package, it runs `make test-imports` once
-  for all packages at the pinned revision. Local subpackages keep their own Go tests.
+  for all packages at the pinned revision. This command sets `GOWORK=off` for its Go
+  tests so a local `go.work` cannot override the pin. Local subpackages keep their own Go tests.
 - `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
   the named guards and adds the applicable profile checks. Only a passed `full` report
   can close a wave.
+
+For `make test` and the affected Go package suite, packages marked `[no test files]`
+can appear alongside a passing or cached Go test result. If every package lacks tests,
+the check reports `no_tests`. Named guards still require their tests to run.
 
 The default guard commands are inferred from registry test names. The versioned
 `upstream-guards.yaml` can replace an individual inferred command when its real runner,
