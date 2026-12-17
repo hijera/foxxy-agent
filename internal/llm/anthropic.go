@@ -30,12 +30,15 @@ type anthropicProvider struct {
 	deterministic bool
 }
 
-// withTuning copies the generation knobs a caller may set beyond model, budget
-// and temperature. NoThinking has no Anthropic counterpart: extended thinking is
-// only ever on when a reasoning effort is selected.
+// withTuning applies the same thinking choice to the request and its replay.
 func (p *anthropicProvider) withTuning(in ProviderInput) *anthropicProvider {
 	p.stop = in.Stop
 	p.deterministic = in.Deterministic
+	if in.NoThinking && p.reasoningEffort == "" {
+		if t := config.ClaudeThinkingFor(p.model); t.OnByDefault && !t.AlwaysOn {
+			p.reasoningEffort = reasoningOff
+		}
+	}
 	return p
 }
 

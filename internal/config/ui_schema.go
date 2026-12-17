@@ -688,16 +688,10 @@ func UISchemaMap() map[string]interface{} {
 				"canvas": objectSchema("Canvas",
 					"The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.",
 					map[string]interface{}{
-						"enable": map[string]interface{}{
-							"type":        "boolean",
-							"title":       "Enabled",
-							"description": "Offer the canvas_show and canvas_inspect tools and show the canvas (default true).",
-						},
-						"allow_cdn": map[string]interface{}{
-							"type":        "boolean",
-							"title":       "Allow common CDNs",
-							"description": "Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).",
-						},
+						"enable": boolPropDefault("Enabled",
+							"Offer the canvas_show and canvas_inspect tools and show the canvas (default true).", true),
+						"allow_cdn": boolPropDefault("Allow common CDNs",
+							"Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).", true),
 						"allowed_sources": map[string]interface{}{
 							"type":        "array",
 							"title":       "Allowed sources",
@@ -857,7 +851,7 @@ func UISchemaMap() map[string]interface{} {
 		"compaction": objectSchema("Context compaction", "Summarize older conversation history so long sessions keep fitting the model context window.",
 			map[string]interface{}{
 				"enable":            boolProp("Enabled", "Master switch for compaction (manual command and automatic trigger). Defaults to true."),
-				"auto_enable":       boolProp("Automatic compaction", "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true."),
+				"auto_enable":       boolPropDefault("Automatic compaction", "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.", true),
 				"threshold_percent": intProp("Threshold (%)", "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000."),
 				"keep_recent_turns": intProp("Keep recent turns", "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered."),
 				"model":             strProp("Summarizer model", "Optional models[].model for the summarization call; empty uses the session model."),

@@ -227,11 +227,17 @@ func TestQwenNoThinkingRespectsListedParameters(t *testing.T) {
 		{nil, "chat_template_kwargs.enable_thinking"},
 		{[]string{"chat_template_kwargs"}, "chat_template_kwargs.enable_thinking"},
 		{[]string{"reasoning"}, "reasoning.enabled"},
+		{[]string{"reasoning", "reasoning_effort", "max_tokens", "temperature"}, "reasoning.enabled"},
 		{[]string{"max_tokens"}, ""},
 	} {
 		p := newOpenAIProvider("qwen/qwen3", "", "", nil, 1024, 0, "")
 		p.modelParams, p.noThinking, p.deterministic = tc.params, true, true
+		p.stop = []string{"END"}
 		b := marshalParams(t, p)
+		if gjson.GetBytes(b, "max_tokens").Int() != 1024 || gjson.GetBytes(b, "stop.0").String() != "END" ||
+			gjson.GetBytes(b, "max_completion_tokens").Exists() || gjson.GetBytes(b, "reasoning_effort").Exists() {
+			t.Errorf("listing %v: wrong autocomplete parameters: %s", tc.params, b)
+		}
 		if got := gjson.GetBytes(b, "temperature"); !got.Exists() || got.Float() != 0 {
 			t.Errorf("listing %v: autocomplete lost temperature 0: %s", tc.params, b)
 		}
@@ -240,6 +246,50 @@ func TestQwenNoThinkingRespectsListedParameters(t *testing.T) {
 				t.Errorf("listing %v: want only %q disabled, got %s", tc.params, tc.want, b)
 			}
 		}
+	}
+}
+
+func TestKnownListingWithoutReasoning(t *testing.T) {
+	const model = "qwen/qwen3.8-flash"
+	for _, params := range [][]string{{}, {"max_tokens", "temperature"}} {
+		for _, effort := range []string{"high", "off"} {
+			opts := RequestOptions{SupportedParameters: params, ReasoningEffort: effort}
+			for _, provider := range []string{"openai", "neuraldeep"} {
+				if opts.Validate(provider, model) == nil {
+					t.Errorf("%s accepted explicit %q with listing %v", provider, effort, params)
+				}
+			}
+			// A configured default must not leak unsupported parameters.
+			p := newOpenAIProvider(model, "", "", nil, 128, 0, effort)
+			p.modelParams = params
+			b := marshalParams(t, p)
+			for _, key := range []string{"reasoning", "reasoning_effort", "chat_template_kwargs", "max_completion_tokens"} {
+				if gjson.GetBytes(b, key).Exists() {
+					t.Errorf("listing %v, effort %s: unexpected %s: %s", params, effort, key, b)
+				}
+			}
+			if gjson.GetBytes(b, "max_tokens").Int() != 128 {
+				t.Errorf("ordinary token cap missing: %s", b)
+			}
+		}
+	}
+}
+
+func TestQwenTemplateOnlyListing(t *testing.T) {
+	const model = "qwen/qwen3"
+	opts := RequestOptions{SupportedParameters: []string{"chat_template_kwargs"}, ReasoningEffort: "off"}
+	if err := opts.Validate("openai", model); err != nil {
+		t.Fatal(err)
+	}
+	p := newOpenAIProvider(model, "", "", nil, 128, 0, opts.ReasoningEffort)
+	p.modelParams = opts.SupportedParameters
+	b := marshalParams(t, p)
+	if r := gjson.GetBytes(b, "chat_template_kwargs.enable_thinking"); !r.Exists() || r.Bool() || gjson.GetBytes(b, "reasoning_effort").Exists() {
+		t.Errorf("want only the template switch disabled: %s", b)
+	}
+	opts.ReasoningEffort = "high"
+	if opts.Validate("openai", model) == nil {
+		t.Error("a boolean switch cannot select an effort tier")
 	}
 }
 

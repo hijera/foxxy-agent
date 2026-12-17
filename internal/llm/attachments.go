@@ -104,7 +104,8 @@ func sortAttachment(ip ImagePart) (kind int, mime, payload string) {
 // do instead of being dropped.
 func AttachmentText(ip ImagePart) string {
 	if !IsPicture(ip) {
-		return attachmentText(ip, attachedText, "")
+		mime, _, _ := parseDataURL(ip.DataURL)
+		return attachmentText(ip, attachedText, mime)
 	}
 	kind, mime, _ := sortAttachment(ip)
 	return attachmentText(ip, kind, mime)

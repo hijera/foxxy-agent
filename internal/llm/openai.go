@@ -222,16 +222,22 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 
 	effort := p.reasoningEffort
 	qwenTemplate := p.sendsQwenTemplateSwitch()
-	// Inline completion has a small budget. Turn Qwen thinking off only
-	// through a switch the server supports.
-	if effort == "" && p.noThinking && (qwenTemplate || (p.listsParam("reasoning") && isQwenChatTemplateModel(p.model))) {
+	// Ignore an unavailable configured default. Explicit levels are checked
+	// against the same capabilities by RequestOptions.Validate.
+	if !supportsOpenAIReasoning(p.model, effort, p.modelParams) {
+		effort = ""
+	}
+	// For inline completion prefer the boolean switch even when an effort
+	// tier is also available. This keeps max_tokens and greedy sampling.
+	inlineOff := effort == "" && p.noThinking && isQwenChatTemplateModel(p.model)
+	if inlineOff && (qwenTemplate || p.listsParam("reasoning")) {
 		effort = reasoningOff
 	}
 
 	// An OpenRouter-style aggregator lists the unified reasoning object for a
 	// model that does not take OpenAI's reasoning_effort: the level goes there,
 	// and the request is otherwise an ordinary chat request (issue #258).
-	if effort != "" && p.takesReasoningObjectOnly() {
+	if effort != "" && p.listsParam("reasoning") && (inlineOff || !p.listsParam("reasoning_effort")) {
 		reasoning := map[string]any{"effort": effort}
 		if effort == reasoningOff {
 			reasoning = map[string]any{"enabled": false}
@@ -355,11 +361,13 @@ func (p *openAIProvider) listsParam(param string) bool {
 	return slices.Contains(p.modelParams, param)
 }
 
-// takesReasoningObjectOnly reports whether the listing names the unified
-// reasoning object and not reasoning_effort, as OpenRouter and RouterAI do for
-// many models.
-func (p *openAIProvider) takesReasoningObjectOnly() bool {
-	return p.modelParams != nil && p.listsParam("reasoning") && !p.listsParam("reasoning_effort")
+// A nil listing leaves the legacy model-based behaviour intact. A known
+// listing can offer a Qwen on/off switch without supporting effort tiers.
+func supportsOpenAIReasoning(model, effort string, params []string) bool {
+	if effort == "" || params == nil || slices.Contains(params, "reasoning") || slices.Contains(params, "reasoning_effort") {
+		return true
+	}
+	return effort == reasoningOff && isQwenChatTemplateModel(model) && slices.Contains(params, "chat_template_kwargs")
 }
 
 // sendsQwenTemplateSwitch reports whether a Qwen3 request carries the chat

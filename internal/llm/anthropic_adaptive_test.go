@@ -74,6 +74,27 @@ func TestAnthropicAdaptiveRequestJSON(t *testing.T) {
 	}
 }
 
+func TestAnthropicAutocompleteThinking(t *testing.T) {
+	for _, tc := range []struct {
+		model, effort, want string
+	}{
+		{"claude-opus-5", "", "disabled"},
+		{"claude-haiku-5-5", "", "disabled"},
+		{"claude-opus-5-5", "", "adaptive"},
+		{"claude-opus-4-7", "", ""},
+		{"claude-opus-5", "high", "adaptive"},
+	} {
+		p := newAnthropicProvider(tc.model, "", "", nil, 128, 0, tc.effort).withTuning(ProviderInput{NoThinking: true})
+		raw, err := json.Marshal(p.buildParams("", nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gjson.GetBytes(raw, "thinking.type").String() != tc.want || p.thinkingEnabled() != (tc.want == "adaptive") {
+			t.Errorf("%s effort %q: want thinking %q and matching replay, got %s", tc.model, tc.effort, tc.want, raw)
+		}
+	}
+}
+
 func TestAnthropicAdaptiveCallerTemperature(t *testing.T) {
 	for _, tc := range []struct{ model, effort string }{
 		{"claude-opus-5-5", ""},

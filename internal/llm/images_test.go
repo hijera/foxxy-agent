@@ -240,6 +240,9 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	} {
 		mime, _, _ := parseDataURL(tc.part.DataURL)
 		got := fileText(tc.part, mime)
+		if tool := AttachmentText(tc.part); tool != "\n\n"+got {
+			t.Errorf("%s: tool attachment differs from prompt: %.200q", name, tool)
+		}
 		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("%s: %.200q, want %q and no %q", name, got, tc.want, tc.not)
 		}

@@ -31,6 +31,9 @@ type RequestOptions struct {
 // asked, so the caller refuses the request before anything reaches the
 // provider instead of the value being dropped on the way.
 func (o RequestOptions) Validate(providerType, model string) error {
+	if (providerType == "openai" || providerType == "neuraldeep") && !supportsOpenAIReasoning(model, o.ReasoningEffort, o.SupportedParameters) {
+		return fmt.Errorf("reasoning_effort %q is not supported by model %q", o.ReasoningEffort, model)
+	}
 	if providerType == "anthropic" {
 		if err := validateAnthropicReasoningEffort(model, o.ReasoningEffort); err != nil {
 			return err
