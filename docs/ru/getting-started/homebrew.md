@@ -38,6 +38,7 @@ brew install owner/name/foxxycode
 Для проверки cask из клона используйте **`make brew VERSION=X.Y.Z`** и **`make brew-cask-check`**.
 Для проверки опубликованного tap выполните **`make brew-cask-check BREW_TAP=owner/name`**.
 Скрипт распознаёт префиксы репозитория `homebrew-` и `linuxbrew-` и сохраняет ранее подключённые tap.
+Необязательный флаг `--version X.Y.Z` скрипта `scripts/check-homebrew-cask.sh` задаёт минимальную версию. Обе версии должны состоять из трёх чисел, разделённых точками. Скрипт сборки принимает `SHA256SUMS` с окончаниями строк LF и CRLF. Если в репозитории ещё нет релизов, процесс Homebrew выводит предупреждение и пропускает локальную установку cask.
 
 Для автоматической публикации создайте репозиторий **`owner/homebrew-name`** с веткой **`main`**.
 В настройках GitHub Actions основного проекта задайте переменную **`HOMEBREW_TAP`** со значением
@@ -169,4 +170,4 @@ Cask рекомендует `tmux` в caveats (`brew install tmux`), но не �
 ссылаться на файл в релизе, а установка из формулы получает от **`foxxycode update`** подсказку
 **`brew upgrade foxxycode`**, что уже и происходит.
 
-<!-- docsgen:source sha256=a29f0a10e3c744d7 -->
+<!-- docsgen:source sha256=0727e3e58816f5e8 -->

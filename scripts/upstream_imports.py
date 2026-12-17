@@ -28,7 +28,7 @@ def dependency_line(path: str, line: str) -> bool:
     text = line.strip()
     if path.endswith(".go"):
         return bool(re.fullmatch(r'(?:import\s+)?(?:[\w.]+\s+)?(["\x60])(?:' +
-                                 "|".join(map(re.escape, IMPORTS)) + r')\1', text))
+                                 "|".join(map(re.escape, IMPORTS)) + r')\1(?:\s*//.*)?', text))
     if path == "go.mod":
         text = text.partition("//")[0].rstrip()
         return bool(re.fullmatch(rf"(?:require )?{re.escape(MODULE)} v[\w.+-]+|"

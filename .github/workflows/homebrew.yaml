@@ -48,7 +48,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if ! version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName); then
+            count=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq length)
+            if [[ "$count" == 0 ]]; then
+              echo "::warning::No releases in $GITHUB_REPOSITORY yet. Skipping the local cask installation."
+              exit 0
+            fi
+            exit 1
+          fi
           scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist
           scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb --repo "$GITHUB_REPOSITORY"
 

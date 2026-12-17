@@ -22,8 +22,8 @@
 #   scripts/check-homebrew-cask.sh (--cask FILE | --tap NAME) [--repo OWNER/NAME] [--version VER] [--keep]
 #
 #   --repo OWNER/NAME   release repository for the update check (default: hijera/foxxy-agent)
-#   --version VER   oldest version the installed cask may be: after a release,
-#                   the one it has just published (a re-run for an older tag
+#   --version VER   minimum installed version (X.Y.Z), normally the release
+#                   just published (a re-run for an older tag
 #                   leaves a newer cask in the tap, which passes)
 #   --keep          leave the cask installed and the tap in place
 set -euo pipefail
@@ -34,12 +34,23 @@ repo="hijera/foxxy-agent"
 version=""
 keep=0
 
+fail() {
+    echo "check-homebrew-cask: $*" >&2
+    exit 1
+}
+
+valid_version() {
+    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --cask) cask_file="$2"; shift 2 ;;
         --tap) tap="$2"; shift 2 ;;
         --repo) repo="$2"; shift 2 ;;
-        --version) version="$2"; shift 2 ;;
+        --version)
+            valid_version "${2:-}" || fail "expected --version X.Y.Z"
+            version="$2"; shift 2 ;;
         --keep) keep=1; shift ;;
         -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -61,10 +72,6 @@ version_lt() {
         if (( 10#${a[i]} > 10#${b[i]} )); then return 1; fi
     done
     return 1
-}
-fail() {
-    echo "check-homebrew-cask: $*" >&2
-    exit 1
 }
 
 if [[ -n "$cask_file" && -n "$tap" ]] || [[ -z "$cask_file" && -z "$tap" ]]; then
@@ -150,6 +157,7 @@ HOMEBREW_DEVELOPER=1 brew style --cask "$full"
 
 installed=$(brew list --cask --versions foxxycode | awk '{print $2}')
 [ -n "$installed" ] || fail "brew does not list foxxycode after the install"
+valid_version "$installed" || fail "invalid installed version: expected X.Y.Z, got $installed"
 if [ -n "$version" ] && version_lt "$installed" "$version"; then
     fail "brew installed foxxycode ${installed}, older than ${version}"
 fi

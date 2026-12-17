@@ -492,7 +492,7 @@ func TestHomebrewCaskTakesChecksumsFromTheRelease(t *testing.T) {
 	releases := t.TempDir()
 	arm := strings.Repeat("a", 64)
 	intel := strings.Repeat("b", 64)
-	sums := fmt.Sprintf("%s  foxxycode_1.3.14_linux_amd64.tar.gz\n%s  foxxycode_1.3.14_darwin_amd64.tar.gz\n%s  foxxycode_1.3.14_darwin_arm64.tar.gz\n",
+	sums := fmt.Sprintf("%s  foxxycode_1.3.14_linux_amd64.tar.gz\n%s  foxxycode_1.3.14_darwin_amd64.tar.gz\n%s *foxxycode_1.3.14_darwin_arm64.tar.gz\r\n",
 		strings.Repeat("c", 64), intel, arm)
 	if err := os.MkdirAll(filepath.Join(releases, "1.3.14"), 0o755); err != nil {
 		t.Fatal(err)
@@ -607,6 +607,40 @@ esac`)
 	}
 }
 
+func TestHomebrewCheckVersions(t *testing.T) {
+	skipWithoutBash(t)
+	const brew = `case "$*" in
+  "list --cask --versions foxxycode") echo "foxxycode $INSTALLED" ;;
+  --prefix) echo "$HOME" ;;
+  tap) echo owner/name ;;
+esac`
+	for _, tc := range []struct {
+		name, minimum, installed, want string
+	}{
+		{"invalid minimum", "v2.0.0", "1.2.3", "expected --version X.Y.Z"},
+		{"empty minimum", "", "1.2.3", "expected --version X.Y.Z"},
+		{"invalid installed", "2.0.0", "1.2.3-rc1", "invalid installed version"},
+		{"older cask", "1.10.0", "1.9.9", "older than 1.10.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			env := append(fakeHomebrewEnv(t, home, brew), "INSTALLED="+tc.installed)
+			out, err := runScript(t, env, "check-homebrew-cask.sh", "--tap", "owner/name", "--version", tc.minimum)
+			if err == nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("want %q, got %v\n%s", tc.want, err, out)
+			}
+			log := filepath.Join(home, "calls")
+			if tc.want == "expected --version X.Y.Z" {
+				if _, err := os.Stat(log); !os.IsNotExist(err) {
+					t.Fatal("invalid minimum must stop before invoking brew")
+				}
+			} else if !strings.Contains(readRepoFile(t, log), "uninstall --cask foxxycode") {
+				t.Fatal("failed version check left the cask installed")
+			}
+		})
+	}
+}
+
 func TestHomebrewCheckCaskOwnership(t *testing.T) {
 	skipWithoutBash(t)
 	const brew = `case "$1" in
@@ -663,6 +697,8 @@ func TestHomebrewTapWorkflowUsesTheCurrentReleaseRepository(t *testing.T) {
 	workflow := readRepoFile(t, "../../.github/workflows/homebrew.yaml")
 	for _, want := range []string{
 		`gh release view --repo "$GITHUB_REPOSITORY"`,
+		`gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq length`,
+		`::warning::No releases`,
 		`scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist`,
 		`vars.HOMEBREW_TAP != ''`,
 		`scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb --repo "$GITHUB_REPOSITORY"`,

@@ -30,6 +30,9 @@ class PackageTests(GitRepoCase):
             adapted = normalize(line.encode(), True, ("external/cli/app.go",))
             self.assertEqual(adapted, f'import "github.com/{owner}/external/cli/{suffix}"\n'.encode())
             self.assertFalse(scan_text("external/cli/app.go", adapted))
+            self.assertFalse(scan_text("external/cli/app.go", adapted.rstrip() + b" // rendering\n"))
+        commented = b'import "github.com/EvilFreelancer/coddy-agent/external/cli/tui" // https://github.com/coddy-project/coddy-agent'
+        self.assertEqual([item["kind"] for item in scan_text("external/cli/app.go", commented)], ["link"])
         self.assertEqual(scan_text("other.go", b'import "github.com/EvilFreelancer/coddy-agent/internal/llm"')[0]["severity"], "error")
 
     def test_packages_cover_all_platforms_and_local_extensions(self):

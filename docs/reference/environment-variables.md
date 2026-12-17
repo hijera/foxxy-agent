@@ -79,7 +79,7 @@ MCP servers started over stdio get FoxxyCode's environment plus the `env` map of
 | `LC_ALL`, `LC_MESSAGES`, `LANG` | `internal/docs/lang.go` (`LangFromEnv`) | The terminal's locale, read in that order when `FOXXYCODE_LANG` is not set: the first one set selects the language of the F1 help and `foxxycode docs` (`ru_RU.UTF-8` is Russian; `C`, an untranslated language or none is English). A console turn carries that language only when it is one the documentation is written in; a turn without a translation falls back to the language of the prompt. | [Built-in documentation](../features/built-in-docs.md#languages) |
 | `COLORFGBG` | `external/cli/run.go` | With `--theme auto`, a background of `7` or `15` selects the light theme; anything else falls back to dark. | [Console](../surfaces/console.md#flags) |
 | `COLORTERM` | `external/cli/theme.go` | `truecolor` or `24bit` switches the console palette to 24-bit colour. | [Console](../surfaces/console.md) |
-| `SSH_CONNECTION`, `SSH_TTY` | `external/cli/tui/terminal.go` | A lone Escape is resolved after 100 ms over SSH and 10 ms locally. | [Keyboard](keyboard.md) |
+| `SSH_CONNECTION`, `SSH_TTY` | `terminal.go` in `github.com/EvilFreelancer/coddy-agent/external/cli/tui` | A lone Escape is resolved after 100 ms over SSH and 10 ms locally. | [Keyboard](keyboard.md) |
 | `COLUMNS` | `internal/skills/commands.go` | The width of the `foxxycode skills list` table; default 100, values under 40 are ignored. | [Skills](../features/skills.md) |
 
 ## Android (Termux)

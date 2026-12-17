@@ -83,7 +83,7 @@ checksum_for() {
         fi
     fi
     local sum
-    sum=$(awk -v name="$name" '$2 == name || $2 == "*" name { print $1 }' "${work}/SHA256SUMS")
+    sum=$(awk -v name="$name" '{ sub(/\r$/, "") } $2 == name || $2 == "*" name { print $1 }' "${work}/SHA256SUMS")
     if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]]; then
         echo "expected one SHA-256 for ${name} in SHA256SUMS of ${version}" >&2
         exit 1

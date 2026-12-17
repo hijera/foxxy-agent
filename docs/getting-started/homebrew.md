@@ -36,6 +36,10 @@ Each release publishes **`foxxycode.rb`** with checksums for both macOS archives
 To test the cask from a checkout, run **`make brew VERSION=X.Y.Z`** and **`make brew-cask-check`**.
 To check a published tap, run **`make brew-cask-check BREW_TAP=owner/name`**. The check
 recognizes the `homebrew-` and `linuxbrew-` repository prefixes and keeps existing taps connected.
+The optional `--version X.Y.Z` flag of `scripts/check-homebrew-cask.sh` sets a minimum.
+Both versions must have three numeric components. The renderer accepts `SHA256SUMS`
+with LF or CRLF line endings. On a repository without releases, the Homebrew workflow
+warns and skips the local cask installation.
 
 For automatic publication, create **`owner/homebrew-name`** with a **`main`** branch.
 In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** variable to

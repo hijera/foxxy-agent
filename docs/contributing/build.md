@@ -726,6 +726,11 @@ and do not decide code identity. The report suggests `ported` only for this case
 `adapted` otherwise. It never writes the ledger, retires a divergence or replaces the
 required behavioral tests.
 
+For a directly imported package, `equivalence` always recommends `adapt_upstream`.
+A file marked `already_absent` in the fork may still exist in the module pinned in
+`go.mod`. Check that revision manually, preview any change with `pin-imports` and
+run `make test-imports` before recording the result.
+
 ### Apply clean merges
 
 ```bash
