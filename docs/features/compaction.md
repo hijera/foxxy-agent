@@ -80,7 +80,7 @@ The row a compaction draws for itself is live: it reaches whoever is watching th
 
 ## What is kept and what is summarised
 
-The boundary is the `keep_recent_turns`-th most recent user message (2 by default). Everything from that message on - the user turns, the replies and the tool activity after each - stays verbatim. Everything before it is sent to the summariser as a flattened transcript, tool calls rendered as labelled lines, and is replaced in the model's view by one summary row inserted at the boundary. A previous summary is part of the older history, so a second compaction folds it into the new one and the model always sees exactly one. `keep_recent_turns: 0` summarises the whole window.
+The boundary is the `keep_recent_turns`-th most recent user message (2 by default). Everything from that message on - the user turns, the replies and the tool activity after each - stays verbatim. Everything before it is sent to the summariser as a flattened transcript, tool calls rendered as labelled lines, and is replaced in the model's view by one summary row inserted at the boundary. A previous summary is part of the older history, so a second compaction folds it into the new one and the model always sees exactly one. With `keep_recent_turns: 0`, `/compact` summarises the whole window. Automatic compaction still keeps the prompt being answered.
 
 The summary is requested from `compaction.model` when set, otherwise from the session's model, with a fixed system prompt that asks, in order, for the user's goals and constraints, the decisions taken and the approaches rejected, the state of the work, the exact paths, names, commands and values that matter, and the open questions and next steps. The result-eviction projection below is applied to the history first, so a page the model had already moved past is not summarised in full.
 
@@ -138,7 +138,7 @@ compaction:
   enable: true             # master switch: the command and the automatic trigger
   auto_enable: true        # false keeps manual compaction and disables the threshold trigger
   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
-  keep_recent_turns: 2     # user turns kept verbatim; 0 summarises everything
+  keep_recent_turns: 2     # 0 lets /compact summarize all turns. Automatic compaction keeps the current prompt.
   model: ""                # models[].model for the summariser; empty = the session's model
   result_eviction:
     enable: true

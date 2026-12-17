@@ -39,6 +39,23 @@ test("the published schema lets a user create and reopen a named toolset", () =>
   expect(screen.getByDisplayValue("coding")).toBeTruthy();
 });
 
+test("a new logger component starts with a valid severity", () => {
+  const logger = schema.properties!.logger!;
+  const levels = logger.properties!.levels!;
+  let edited: Record<string, unknown> = {};
+  render(
+    <SchemaForm
+      schema={{ type: "object", properties: { levels } }}
+      value={{}}
+      onChange={(value) => {
+        edited = value;
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(edited.levels).toEqual([{ component: "", level: "info" }]);
+});
+
 test.each([
   ["tools.canvas.enable", "Enabled"],
   ["tools.canvas.allow_cdn", "Allow common CDNs"],

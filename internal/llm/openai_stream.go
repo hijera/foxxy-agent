@@ -617,6 +617,7 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 				InputTokens:       inputTokens,
 				OutputTokens:      outputTokens,
 				CachedInputTokens: cachedInputTokens,
+				ReasoningTokens:   reasoningTokens,
 			}, fmt.Errorf("openai stream: %w", streamErr)
 		}
 		return nil, fmt.Errorf("openai stream: %w", streamErr)

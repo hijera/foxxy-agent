@@ -129,6 +129,37 @@ func TestUISchemaModelHasReasoningFields(t *testing.T) {
 	}
 }
 
+func TestUISchemaLoggerComponentCanBeSaved(t *testing.T) {
+	props := config.UISchemaMap()["properties"].(map[string]any)
+	logger := props["logger"].(map[string]any)["properties"].(map[string]any)
+	row := logger["levels"].(map[string]any)["items"].(map[string]any)
+	level := row["properties"].(map[string]any)["level"].(map[string]any)
+	choices := level["enum"].([]string)
+	for _, value := range choices {
+		if value == "" {
+			t.Error("the form offers an empty component level")
+		}
+	}
+	// SchemaForm seeds a new row from the default, then the first enum value.
+	seed, ok := level["default"].(string)
+	if !ok {
+		seed = choices[0]
+	}
+	dto := config.ConfigToJSONDTO(&config.Config{})
+	dto.Logger.Levels = []config.LoggerComponentLevel{{Component: "gateway", Level: seed}}
+	data, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.ParseAndValidateConfigJSON(data, config.Paths{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.Logger.Levels, dto.Logger.Levels) {
+		t.Fatalf("saved levels = %+v, want %+v", saved.Logger.Levels, dto.Logger.Levels)
+	}
+}
+
 func TestConfigJSONRoundTripAndYAML(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvFOXXYCODEHome, home)

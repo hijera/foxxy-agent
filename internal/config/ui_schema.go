@@ -853,7 +853,7 @@ func UISchemaMap() map[string]interface{} {
 				"enable":            boolProp("Enabled", "Master switch for compaction (manual command and automatic trigger). Defaults to true."),
 				"auto_enable":       boolPropDefault("Automatic compaction", "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.", true),
 				"threshold_percent": intProp("Threshold (%)", "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000."),
-				"keep_recent_turns": intProp("Keep recent turns", "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered."),
+				"keep_recent_turns": intProp("Keep recent turns", "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt."),
 				"model":             strProp("Summarizer model", "Optional models[].model for the summarization call; empty uses the session model."),
 				"fallback_models": map[string]interface{}{
 					"type":        "array",
@@ -957,12 +957,13 @@ func UISchemaMap() map[string]interface{} {
 							"level": map[string]interface{}{
 								"type":        "string",
 								"title":       "Level",
-								"description": "Severity for this component; empty inherits the parent level.",
-								"enum":        []string{"", "debug", "info", "warn", "error", "warning"},
+								"description": "Select a severity for this component. Remove the row to inherit the parent level.",
+								"default":     LogLevelInfo,
+								"enum":        []string{"debug", "info", "warn", "error", "warning"},
 							},
 						},
 						[]string{"component", "level"},
-						nil),
+						[]string{"component", "level"}),
 				},
 				"outputs": map[string]interface{}{
 					"type":        "array",

@@ -282,7 +282,7 @@ compaction:
   enable: true             # master switch (manual command and automation)
   auto_enable: true        # false disables only automatic compaction
   threshold_percent: 80    # auto-compact trigger, 1..100, a percent of the context window
-  keep_recent_turns: 2     # last N user turns stay verbatim; 0 summarizes everything
+  keep_recent_turns: 2     # 0 lets /compact summarize all turns. Automatic compaction keeps the current prompt.
   model: ""                # models[].model for the summarizer; empty = session model
   fallback_models: []      # tried in order when the summarizer above them fails; the session
                            # model is the last resort whether or not it is listed
@@ -758,4 +758,4 @@ models:
 
 Для OpenAI-совместимых и Anthropic-совместимых провайдеров не указывайте `providers[].user_agent` или оставьте его пустым, чтобы сохранить идентичность SDK провайдера (`OpenAI/Go` или `Anthropic/Go`). Явные значения `openai` и `anthropic` также сохраняют идентичность SDK текущего протокола, в том числе после смены типа провайдера. Выберите `foxxycode`, чтобы отправлять `Foxxycode/<версия запущенного приложения>` с `dev` в сборке без штампа. Это применяется к запросам ответов и списку моделей, включая предпросмотр несохранённого провайдера. Другие типы провайдеров игнорируют настройку. В Settings откройте OpenAI-совместимого или Anthropic-совместимого провайдера, разверните **Advanced settings** и выберите **User-Agent**; сохраните провайдера, чтобы применить её к новым вызовам.
 
-<!-- docsgen:source sha256=e8093fe47d3a5dc6 -->
+<!-- docsgen:source sha256=ced84b94133e35b0 -->

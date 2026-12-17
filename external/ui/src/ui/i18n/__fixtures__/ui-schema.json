@@ -392,7 +392,7 @@
         },
         "keep_recent_turns": {
           "default": 2,
-          "description": "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.",
+          "description": "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt.",
           "title": "Keep recent turns",
           "type": "integer"
         },
@@ -886,12 +886,14 @@
                 "type": "string"
               },
               "level": {
-                "description": "Severity for this component; empty inherits the parent level.",
-                "enum": ["", "debug", "info", "warn", "error", "warning"],
+                "default": "info",
+                "description": "Select a severity for this component. Remove the row to inherit the parent level.",
+                "enum": ["debug", "info", "warn", "error", "warning"],
                 "title": "Level",
                 "type": "string"
               }
             },
+            "required": ["component", "level"],
             "type": "object",
             "x-foxxycode-property-order": ["component", "level"]
           },

@@ -139,6 +139,7 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
 	ctx, finish := startDiagnosticCall(ctx, "stream")
 	defer finish()
+	hasReceiver := onChunk != nil && ctx.Value(idleGuardOnlyKey{}) == nil
 	started := time.Now()
 	var first sync.Once
 	// Only a request the endpoint refused outright can be safely re-issued: once a
@@ -158,7 +159,7 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 	}
 	resp, err := p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded))
+		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded, hasReceiver))
 	})
 	if emitted.Load() || !isVisionRejection(err, messages) {
 		return resp, err
@@ -167,7 +168,7 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 	stripped := messagesWithoutImages(messages)
 	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded))
+		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded, hasReceiver))
 	})
 }
 

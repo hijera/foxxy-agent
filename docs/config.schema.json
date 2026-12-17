@@ -1245,7 +1245,7 @@
         },
         "keep_recent_turns": {
           "type": "integer",
-          "description": "Number of most recent user turns preserved verbatim (never summarized). Default 2.",
+          "description": "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt.",
           "default": 2
         },
         "max_tokens": {
@@ -1346,12 +1346,12 @@
         },
         "host": {
           "type": "string",
-          "description": "Default bind address when foxxycode http does not pass -H/--host. Empty falls back to 0.0.0.0.",
+          "description": "HTTP bind address. If unset, foxxycode serve listens on 127.0.0.1 and foxxycode http on all interfaces (0.0.0.0). The -H/--host flag overrides this setting.",
           "default": ""
         },
         "port": {
           "type": "integer",
-          "description": "Default listen port when foxxycode http does not pass -P/--port. 0 falls back to 12345.",
+          "description": "HTTP port for foxxycode serve and foxxycode http. The -P/--port flag overrides this setting. A configured value of 0 uses port 12345.",
           "default": 0,
           "minimum": 0,
           "maximum": 65535
@@ -1728,7 +1728,7 @@
       "properties": {
         "enable": {
           "type": "boolean",
-          "description": "Run the scheduler daemon and expose the foxxycode_scheduler_* tools. Can also be forced per process with foxxycode acp|http -scheduler-enabled.",
+          "description": "Run the scheduler and expose the foxxycode_scheduler_* tools. To enable it for one process, use foxxycode serve --scheduler, foxxycode http -scheduler-enabled or foxxycode acp -scheduler-enabled.",
           "default": false
         },
         "enabled": {
@@ -1776,7 +1776,7 @@
           "properties": {
             "enable": {
               "type": "boolean",
-              "description": "Activate the Telegram adapter when foxxycode gateway starts.",
+              "description": "Enable the Telegram adapter when foxxycode serve or foxxycode gateway starts.",
               "default": false
             },
             "enabled": {

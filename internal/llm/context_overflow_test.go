@@ -150,6 +150,10 @@ func TestIsContextOverflowOnAnswersReadByTheOpenAIClient(t *testing.T) {
 		{"flat body that is no overflow", 400, `{"object":"error","message":"Invalid schema for function 'read'","type":"BadRequestError","param":null,"code":400}`, false},
 		{"flat limit answer that says too many tokens", 429, `{"message":"too many tokens per minute"}`, false},
 		{"plain text of an outage", 502, `upstream connect error: maximum context length`, false},
+		{"short prompt refusal with status", 400, `{"error":{"message":"Too many tokens in this prompt"}}`, true},
+		{"request too large for the minute quota", 413, `{"error":{"message":"too many tokens per minute"}}`, false},
+		{"minute quota mentioning the prompt", 413, `{"error":{"message":"Too many tokens per minute. Retry this prompt later."}}`, false},
+		{"minute quota with a usage interval", 413, `{"error":{"message":"Too many tokens in the last minute, slow down"}}`, false},
 		{"proxy body limit", 413, `<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>`, false},
 		{"groq tokens per minute", 413, `{"error":{"message":"Request too large for model ` + "`llama3-70b-8192`" + ` in organization ` + "`org_x`" + ` service tier ` + "`on_demand`" + ` on tokens per minute (TPM): Limit 6000, Requested 9000, please reduce your message size and try again.","type":"tokens","code":"rate_limit_exceeded"}}`, false},
 		{"tokens per minute", 429, `{"error":{"message":"Rate limit reached for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Used 29000, Requested 5000. Please try again in 2s.","type":"tokens","code":"rate_limit_exceeded"}}`, false},
@@ -259,6 +263,27 @@ func TestContextOverflowTextThatLooksLikeAServerErrorIsNotRetried(t *testing.T) 
 	}
 }
 
+func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
+	for _, msg := range []string{
+		"503 Service Unavailable: cannot determine the context limit",
+		"503 Service Unavailable: failed to load the model: the maximum context length is not available",
+		"503 Service Unavailable: model unavailable (maximum context length is 8192 tokens)",
+	} {
+		err := codexStreamEventError(msg, "", false)
+		if IsContextOverflow(err) || !isRetryableLLMError(err) {
+			t.Errorf("expected a retryable outage for %v", err)
+		}
+	}
+	for _, msg := range []string{
+		"failed to load model: maximum context length is not available",
+		"failed to load the model (maximum context length is 8192 tokens)",
+	} {
+		if IsContextOverflow(errors.New(msg)) {
+			t.Errorf("model unavailable, not a request size refusal: %s", msg)
+		}
+	}
+}
+
 func TestOverflowDetailOf(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -278,6 +303,8 @@ func TestOverflowDetailOf(t *testing.T) {
 		{"gemini", errors.New("400: The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."), OverflowDetail{Prompt: 1200000, Limit: 1048576}},
 		{"lm studio", errors.New("400: Trying to keep the first 9000 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input"), OverflowDetail{Limit: 4096}},
 		{"moonshot", errors.New("400: Invalid request: Your request exceeded model token limit: 131072"), OverflowDetail{Limit: 131072}},
+		{"mistral", errors.New("Prompt contains 10000 tokens and 0 draft tokens, too large for model with 8192 maximum context length"), OverflowDetail{Prompt: 10000, Limit: 8192}},
+		{"gateway with input length", errors.New("Input length 9000 exceeds the context window of 8192 tokens"), OverflowDetail{Prompt: 9000, Limit: 8192}},
 		{"a limit and no prompt", errors.New("400: This model's maximum context length is 8192 tokens. Reduce the input."), OverflowDetail{Limit: 8192}},
 		{"no numbers", errors.New("400: the request exceeds the available context size"), OverflowDetail{}},
 		{"not an overflow, though numbers match", errors.New("400: invalid value, prompt=51402, limit=49152"), OverflowDetail{}},

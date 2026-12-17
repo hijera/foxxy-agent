@@ -40,9 +40,9 @@ var contextOverflowNeedles = []string{
 	contextOverflowCode,
 	// LiteLLM's name for it, in front of whatever the upstream said.
 	"contextwindowexceeded",
-	// OpenAI, Azure, OpenRouter, DeepSeek, Mistral, vLLM: "This model's
-	// maximum context length is N tokens. However, ...".
-	"maximum context length",
+	"maximum context length exceeded",
+	"maximum context length is exceeded",
+	"exceeds the maximum context length",
 	// OpenAI's newer wording: "Your input exceeds the context window of this
 	// model", and the other tenses of it.
 	"exceeds the context window",
@@ -83,14 +83,17 @@ var contextOverflowNeedles = []string{
 	"context limit is",
 }
 
-// statusNeedles are phrases that mean the same only where a status says the
-// request was refused: a Codex rate limit is worded "too many tokens per min"
-// and arrives with none.
-var statusNeedles = []string{
-	// Cohere: "too many tokens: total number of tokens in the prompt exceeds
-	// the limit of N".
-	"too many tokens",
-}
+// A flattened error can include the model's limit while reporting an outage.
+// Match status phrases at a word boundary so "4500 tokens" stays a count.
+var modelUnavailable = regexp.MustCompile(`\b(?:429 too many requests|5\d\d (?:internal server error|bad gateway|service unavailable|gateway timeout)|failed to load (?:the )?model|model (?:is )?unavailable)\b`)
+
+// Both OpenAI's "maximum context length is N" and Mistral's "too large
+// for model with N maximum context length" describe size refusals. A model
+// failing to load can also mention the setting without reporting a limit.
+var contextLengthRefusal = regexp.MustCompile(`maximum context length is \d+|too large for model with \d+ maximum context length`)
+
+// A quota can also arrive as HTTP 413, even when the prompt fits the model.
+var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
 
 // IsContextOverflow reports whether err is a provider's refusal of a request
 // that does not fit the model's context window - the prompt, or the prompt and
@@ -102,7 +105,7 @@ var statusNeedles = []string{
 // provider that flattens its answer to text) is judged by its words alone; one
 // with a status only when that is 400, 404, 413 or 422, and a typed
 // context_length_exceeded code is enough in any status. A phrase that also
-// words a rate limit (statusNeedles) counts only next to a status. A
+// words a rate limit counts only next to a status. A
 // cancellation or a deadline is never one, whatever it wraps.
 func IsContextOverflow(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -119,20 +122,19 @@ func IsContextOverflow(err error) bool {
 		return false
 	}
 	text := strings.ToLower(overflowText(err))
+	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
+		return false
+	}
+	if strings.Contains(text, "maximum context length") && contextLengthRefusal.MatchString(text) {
+		return true
+	}
 	for _, needle := range contextOverflowNeedles {
 		if strings.Contains(text, needle) {
 			return true
 		}
 	}
-	if status == 0 {
-		return false
-	}
-	for _, needle := range statusNeedles {
-		if strings.Contains(text, needle) {
-			return true
-		}
-	}
-	return false
+	// Cohere and similar providers may only say "too many tokens".
+	return status != 0 && strings.Contains(text, "too many tokens")
 }
 
 // overflowText is what the provider said, for the classifier to read.
@@ -247,6 +249,8 @@ var (
 	// is the number.
 	overflowLimitPatterns = mustCompileAll(
 		`maximum context length is (\d+)`,
+		`(\d+) maximum context length`,
+		`context window of (\d+)`,
 		`context limit is (\d+)`,
 		`"n_ctx":\s*(\d+)`,
 		`tokens > (\d+) maximum`,
@@ -260,6 +264,8 @@ var (
 	// The size of the request, likewise.
 	overflowPromptPatterns = mustCompileAll(
 		`prompt=(\d+)`,
+		`prompt contains (\d+) tokens`,
+		`input length (\d+) exceeds`,
 		`resulted in (\d+) tokens`,
 		`you requested (?:about )?(\d+) tokens`,
 		`your request has (\d+) input tokens`,

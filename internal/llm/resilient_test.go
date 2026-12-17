@@ -901,6 +901,40 @@ func TestIsTransientProviderErrorFromProviderErrors(t *testing.T) {
 	}
 }
 
+func TestBlockingReplayKeepsUsageWhenCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := newBlockingProvider(&stubProvider{completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+		return &Response{Reasoning: "thought", Content: "answer", OutputTokens: 10, ReasoningTokens: 7}, nil
+	}})
+	resp, err := p.Stream(ctx, nil, nil, func(StreamChunk) { cancel() })
+	if !errors.Is(err, context.Canceled) || resp == nil || resp.Reasoning != "thought" || resp.Content != "" ||
+		resp.OutputTokens != 10 || resp.ReasoningTokens != 7 {
+		t.Fatalf("canceled replay = %+v, %v, want only reasoning and full usage", resp, err)
+	}
+}
+
+func TestCallObserverWithoutChunkReceiver(t *testing.T) {
+	for _, idle := range []time.Duration{0, time.Minute} {
+		t.Run(idle.String(), func(t *testing.T) {
+			calls := recordCalls(t, t.Name())
+			p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, send func(StreamChunk)) (*Response, error) {
+				if send == nil {
+					t.Fatal("the internal progress guard was bypassed")
+				}
+				send(StreamChunk{TextDelta: "answer"})
+				return &Response{Content: "answer"}, nil
+			}}, ResilientOptions{Name: t.Name()})
+			if _, err := WithStreamIdleGuard(p, idle).Stream(context.Background(), nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if events := calls(); len(events) != 1 || events[0].FirstContent != 0 {
+				t.Fatalf("events = %+v, want zero time without a receiver", events)
+			}
+		})
+	}
+}
+
 // recordCalls attaches a call observer for the rest of the test and returns
 // what it has seen of the provider row called name; the observer is process
 // wide, so other tests' rows are not its business.
