@@ -57,8 +57,13 @@ func (o RequestOptions) Validate(providerType, model string) error {
 		if t := *o.Temperature; t < 0 || t > highest {
 			return fmt.Errorf("temperature must be between 0 and %g", highest)
 		}
-		if providerType == "anthropic" && *o.Temperature != 1 && anthropicThinkingBudget(o.ReasoningEffort, 0) >= anthropicMinThinkingBudget {
-			return fmt.Errorf("temperature must be 1 when Anthropic thinking is enabled")
+		if providerType == "anthropic" && *o.Temperature != 1 {
+			if config.ClaudeThinkingFor(model).Adaptive {
+				return fmt.Errorf("temperature must be 1 for model %q regardless of the thinking setting", model)
+			}
+			if anthropicThinkingBudget(o.ReasoningEffort, 0) >= anthropicMinThinkingBudget {
+				return fmt.Errorf("temperature must be 1 when Anthropic thinking is enabled")
+			}
 		}
 	}
 	if o.MaxTokens != nil && providerType == "anthropic" && !config.ClaudeThinkingFor(model).Adaptive {

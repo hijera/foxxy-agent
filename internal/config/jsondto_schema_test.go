@@ -291,6 +291,9 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 	doc := config.UISchemaMap()
 	compaction := doc["properties"].(map[string]interface{})["compaction"].(map[string]interface{})
 	props := compaction["properties"].(map[string]interface{})
+	if props["enable"].(map[string]interface{})["title"] == props["auto_enable"].(map[string]interface{})["title"] {
+		t.Error("manual and automatic compaction switches need distinct labels")
+	}
 
 	order := func(node map[string]interface{}) []string {
 		var got []string
@@ -407,6 +410,7 @@ var updateTestdata = flag.Bool("update", false, "rewrite the agent and relay UI 
 // edit that leaves them behind fails here. Regenerate them with
 //
 //	go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update
+//	cd external/ui && npx prettier --write src/ui/i18n/__fixtures__/ui-schema.json
 func TestUISchemaTestdataIsCurrent(t *testing.T) {
 	for _, tc := range []struct {
 		path  string
@@ -435,8 +439,13 @@ func TestUISchemaTestdataIsCurrent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\nregenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", err)
 			}
-			got := strings.ReplaceAll(string(raw), "\r\n", "\n")
-			if got != pretty.String() {
+			// Prettier wraps short arrays in the SPA fixture differently from
+			// Go. Normalize whitespace only, preserving key order and values.
+			var got bytes.Buffer
+			if err := json.Indent(&got, bytes.TrimSpace(raw), "", "  "); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Bytes(), bytes.TrimSpace(pretty.Bytes())) {
 				t.Fatalf("%s is stale; regenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", tc.path)
 			}
 		})

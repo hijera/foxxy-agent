@@ -512,12 +512,8 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 				params.OutputConfig.Effort = anthropic.OutputConfigEffort(p.reasoningEffort)
 			}
 		}
-		// They take no sampling parameters either: a configured temperature
-		// stays off the request, and one the caller asked for travels, as next
-		// to extended thinking, for the backend to answer.
-		if p.tempSet {
-			params.Temperature = anthropic.Float(p.temp)
-		}
+		// Adaptive models do not take sampling parameters, even with thinking
+		// disabled. Validate rejects a caller's non-default temperature.
 	} else if budget >= anthropicMinThinkingBudget {
 		// Extended thinking requires room for a response beyond the thinking budget
 		// and forbids a custom temperature (only the default is allowed).

@@ -23,6 +23,37 @@ import (
 	"github.com/openai/openai-go"
 )
 
+func TestClientTextLeavesResponseUntouchedWithMessage(t *testing.T) {
+	body := io.NopCloser(strings.NewReader("unneeded"))
+	resp := &http.Response{Body: body}
+	err := &openai.Error{Message: "context full", Response: resp}
+	if got := clientText(err); got != err.Message || resp.Body != body {
+		t.Errorf("clientText = %q, response replaced = %t", got, resp.Body != body)
+	}
+}
+
+type interruptedBody struct {
+	io.Reader
+}
+
+func (b *interruptedBody) Read(buf []byte) (int, error) {
+	if b.Reader == nil {
+		b.Reader = strings.NewReader("end")
+		return copy(buf, "start"), io.ErrUnexpectedEOF
+	}
+	return b.Reader.Read(buf)
+}
+
+func TestKeptBodyPreservesTailAfterReadError(t *testing.T) {
+	resp := &http.Response{Body: io.NopCloser(&interruptedBody{})}
+	if got := keptBody(resp); got != "start" {
+		t.Fatalf("keptBody = %q", got)
+	}
+	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != "startend" {
+		t.Fatalf("replayed body = %q, %v", got, err)
+	}
+}
+
 type overflowAnswer struct {
 	name   string
 	status int

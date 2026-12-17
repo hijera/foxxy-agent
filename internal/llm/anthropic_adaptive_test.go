@@ -74,18 +74,32 @@ func TestAnthropicAdaptiveRequestJSON(t *testing.T) {
 	}
 }
 
-// TestAnthropicAdaptiveCallerTemperature pins that a temperature the caller
-// asked for still travels to an adaptive model, for the backend to answer, as
-// it does next to extended thinking.
 func TestAnthropicAdaptiveCallerTemperature(t *testing.T) {
-	p := newAnthropicProvider("claude-opus-5-5", "", "", nil, 8192, 0.2, "high")
-	p.tempSet = true
-	raw, err := json.Marshal(p.buildParams("", nil, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := gjson.GetBytes(raw, "temperature"); !got.Exists() || got.Float() != 0.2 {
-		t.Errorf("temperature = %s, want the caller's 0.2", got.Raw)
+	for _, tc := range []struct{ model, effort string }{
+		{"claude-opus-5-5", ""},
+		{"claude-opus-5-5", "high"},
+		{"claude-opus-5-5", "xhigh"},
+		{"claude-opus-4-7", ""},
+		{"claude-opus-5", "off"},
+	} {
+		temp := 0.2
+		opts := RequestOptions{Temperature: &temp, ReasoningEffort: tc.effort}
+		if err := opts.Validate("anthropic", tc.model); err == nil || !strings.Contains(err.Error(), "temperature") {
+			t.Errorf("%+v: expected temperature error, got %v", tc, err)
+		}
+		temp = 1
+		if err := opts.Validate("anthropic", tc.model); err != nil {
+			t.Errorf("%+v: default temperature: %v", tc, err)
+		}
+		p := newAnthropicProvider(tc.model, "", "", nil, 8192, temp, tc.effort)
+		p.tempSet = true
+		raw, err := json.Marshal(p.buildParams("", nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := gjson.GetBytes(raw, "temperature"); got.Exists() {
+			t.Errorf("%+v: temperature = %s, want omitted", tc, got.Raw)
+		}
 	}
 }
 

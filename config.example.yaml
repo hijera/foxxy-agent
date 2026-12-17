@@ -160,8 +160,8 @@ agent:
   model: "openai/gpt-4o"
   max_turns: 165           # ReAct steps per prompt; explicit 0 disables the cap
   # queue_mode: steer       # Send during a turn: steer or after_turn; unset asks on first use
-  # LLM retry and pacing. Transport retries and consecutive empty-answer,
-  # first-token or output-limit recoveries share llm_retry_max extra attempts per model step.
+  # LLM retry and pacing. Transport retries and consecutive empty-answer or
+  # first-token recoveries share llm_retry_max extra attempts per model step.
   # Tool progress starts a fresh allowance; no-answer recovery preserves max_turns.
   # For 429/5xx the pause is Retry-After when present, the exponential backoff from
   # llm_retry_base_ms otherwise. llm_min_interval_ms spaces out ALL calls,
@@ -250,7 +250,7 @@ autocomplete:
 #   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
 #   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
 #   max_chain_sessions: 10        # sessions a goal chain (/goal --then-file) opens; 0 = chains off
-#   stall_seconds: 300            # 0 disables the stall timer
+#   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
 #   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
 #   loop_repeat: 3                # repeated identical tool operations; 0 disables
 

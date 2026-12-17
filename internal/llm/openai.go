@@ -220,39 +220,36 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 		Messages: oaiMessages,
 	}
 
+	effort := p.reasoningEffort
+	qwenTemplate := p.sendsQwenTemplateSwitch()
+	// Inline completion has a small budget. Turn Qwen thinking off only
+	// through a switch the server supports.
+	if effort == "" && p.noThinking && (qwenTemplate || (p.listsParam("reasoning") && isQwenChatTemplateModel(p.model))) {
+		effort = reasoningOff
+	}
+
 	// An OpenRouter-style aggregator lists the unified reasoning object for a
 	// model that does not take OpenAI's reasoning_effort: the level goes there,
 	// and the request is otherwise an ordinary chat request (issue #258).
-	if p.reasoningEffort != "" && p.takesReasoningObjectOnly() {
-		reasoning := map[string]any{"effort": p.reasoningEffort}
-		if p.reasoningEffort == reasoningOff {
+	if effort != "" && p.takesReasoningObjectOnly() {
+		reasoning := map[string]any{"effort": effort}
+		if effort == reasoningOff {
 			reasoning = map[string]any{"enabled": false}
 		}
 		extra := map[string]any{"reasoning": reasoning}
 		// Here the listing is known, so the Qwen3 switch goes only where it
 		// names it, and follows the level.
-		if p.sendsQwenTemplateSwitch() {
-			extra["chat_template_kwargs"] = map[string]any{"enable_thinking": p.reasoningEffort != reasoningOff}
+		if qwenTemplate {
+			extra["chat_template_kwargs"] = map[string]any{"enable_thinking": effort != reasoningOff}
 		}
 		params.SetExtraFields(extra)
-		if p.maxTokens > 0 {
-			params.MaxTokens = openai.Int(int64(p.maxTokens))
-		}
-		if p.temp > 0 || p.tempSet {
-			params.Temperature = openai.Float(p.temp)
-		}
-		return p.finishParams(params, tools, streaming)
-	}
-
-	// "off" is the pseudo level that turns thinking off. Qwen3 has a real
-	// switch in its chat template, and the request is then an ordinary chat
-	// request; any other model it is offered for takes the "none" tier.
-	qwenTemplate := p.sendsQwenTemplateSwitch()
-	effort := p.reasoningEffort
-	qwenOff := false
-	if effort == reasoningOff {
+		effort = ""
+	} else if effort == reasoningOff {
 		if qwenTemplate {
-			effort, qwenOff = "", true
+			params.SetExtraFields(map[string]any{
+				"chat_template_kwargs": map[string]any{"enable_thinking": false},
+			})
+			effort = ""
 		} else {
 			effort = "none"
 		}
@@ -289,30 +286,17 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 		} else if p.deterministic {
 			params.Temperature = openai.Float(0)
 		}
-		// The mirror image of the reasoning branch above: with no effort selected
-		// the serving template's default decides whether Qwen3 thinks, and a
-		// caller with a tiny budget (inline completion) cannot afford that.
-		if p.noThinking && isQwenChatTemplateModel(p.model) {
-			params.SetExtraFields(map[string]any{
-				"chat_template_kwargs": map[string]any{"enable_thinking": false},
-			})
-		}
-		if qwenOff {
-			params.SetExtraFields(map[string]any{
-				"chat_template_kwargs": map[string]any{"enable_thinking": false},
-			})
-		}
-	}
-	if len(p.stop) > 0 {
-		params.Stop = openai.ChatCompletionNewParamsStopUnion{OfStringArray: p.stop}
 	}
 
 	return p.finishParams(params, tools, streaming)
 }
 
 // finishParams adds what every request carries whatever its reasoning: the
-// tools and, on a stream, the usage request.
+// stops, tools and, on a stream, the usage request.
 func (p *openAIProvider) finishParams(params openai.ChatCompletionNewParams, tools []ToolDefinition, streaming bool) openai.ChatCompletionNewParams {
+	if len(p.stop) > 0 {
+		params.Stop = openai.ChatCompletionNewParamsStopUnion{OfStringArray: p.stop}
+	}
 	if len(tools) > 0 {
 		oaiTools := make([]openai.ChatCompletionToolParam, len(tools))
 		for i, t := range tools {

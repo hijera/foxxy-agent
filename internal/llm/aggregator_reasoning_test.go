@@ -186,7 +186,11 @@ func marshalParams(t *testing.T, p *openAIProvider) []byte {
 func TestBuildParamsSendsTheReasoningObjectTheListingNames(t *testing.T) {
 	p := newOpenAIProvider("qwen/qwen3.8-flash", "", "", nil, 1024, 0.5, "high")
 	p.modelParams = aggregatorParams
+	p.stop = []string{"END"}
 	b := marshalParams(t, p)
+	if got := gjson.GetBytes(b, "stop.0").String(); got != "END" {
+		t.Errorf("missing stop sequence: %s", b)
+	}
 	if got := gjson.GetBytes(b, "reasoning.effort").String(); got != "high" {
 		t.Errorf("reasoning.effort = %q, want high: %s", got, b)
 	}
@@ -212,6 +216,30 @@ func TestBuildParamsTurnsTheReasoningObjectOff(t *testing.T) {
 	}
 	if gjson.GetBytes(b, "reasoning_effort").Exists() || gjson.GetBytes(b, "chat_template_kwargs").Exists() {
 		t.Errorf("off sends only the reasoning object here: %s", b)
+	}
+}
+
+func TestQwenNoThinkingRespectsListedParameters(t *testing.T) {
+	for _, tc := range []struct {
+		params []string
+		want   string
+	}{
+		{nil, "chat_template_kwargs.enable_thinking"},
+		{[]string{"chat_template_kwargs"}, "chat_template_kwargs.enable_thinking"},
+		{[]string{"reasoning"}, "reasoning.enabled"},
+		{[]string{"max_tokens"}, ""},
+	} {
+		p := newOpenAIProvider("qwen/qwen3", "", "", nil, 1024, 0, "")
+		p.modelParams, p.noThinking, p.deterministic = tc.params, true, true
+		b := marshalParams(t, p)
+		if got := gjson.GetBytes(b, "temperature"); !got.Exists() || got.Float() != 0 {
+			t.Errorf("listing %v: autocomplete lost temperature 0: %s", tc.params, b)
+		}
+		for _, path := range []string{"chat_template_kwargs.enable_thinking", "reasoning.enabled"} {
+			if got := gjson.GetBytes(b, path); got.Exists() != (path == tc.want) || got.Bool() {
+				t.Errorf("listing %v: want only %q disabled, got %s", tc.params, tc.want, b)
+			}
+		}
 	}
 }
 

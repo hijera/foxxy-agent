@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Reasoning level names exchanged between the UI, config, and providers.
 // Providers map these to their own controls (OpenAI reasoning_effort, Anthropic thinking budget).
@@ -148,14 +151,17 @@ func (c *Config) DefaultReasoningLevelFor(ent *ModelEntry) string {
 	if ent == nil {
 		return ""
 	}
-	def := ent.DefaultReasoningLevel()
-	if def == "" || c == nil || !c.providerTypeFor(ent) {
+	def := strings.TrimSpace(ent.ReasoningDefault)
+	if def == "" {
+		return ""
+	}
+	if def == ReasoningMinimal && c != nil && c.providerTypeFor(ent) {
+		def = ReasoningNone
+	}
+	if slices.Contains(c.ReasoningChoicesFor(ent), def) {
 		return def
 	}
-	if def == ReasoningMinimal {
-		return ReasoningNone
-	}
-	return def
+	return ""
 }
 
 // providerTypeFor reports whether this entry is served by a codex provider.

@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-17
 
+**Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
+
 **Building the plugin from source.**
 The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the plugin ZIP.
 

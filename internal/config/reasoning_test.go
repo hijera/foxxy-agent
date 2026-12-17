@@ -514,5 +514,14 @@ func TestReasoningOffNeverOfferedWhereThinkingCannotStop(t *testing.T) {
 		if got := slices.Contains(cfg.ReasoningChoicesFor(&entry), config.ReasoningOff); got != want {
 			t.Errorf("%s: off among the choices = %v, want %v", model, got, want)
 		}
+		entry.ReasoningLevels = &[]string{"high", "off"}
+		entry.ReasoningDefault = "off"
+		if got := cfg.DefaultReasoningLevelFor(&entry); (got == "off") != want {
+			t.Errorf("%s: default = %q, want off only when offered (%v)", model, got, want)
+		}
+		entry.AllowReasoningOff = false
+		if got := cfg.DefaultReasoningLevelFor(&entry); got != "" {
+			t.Errorf("%s: unavailable default = %q, want empty", model, got)
+		}
 	}
 }

@@ -156,23 +156,27 @@ func overflowText(err error) string {
 // has a body.
 func clientText(err error) string {
 	var oai *openai.Error
-	if errors.As(err, &oai) {
-		return firstNonEmpty(oai.RawJSON(), oai.Message, keptBody(oai.Response), errorText(err))
-	}
 	var ant *anthropic.Error
-	if errors.As(err, &ant) {
-		return firstNonEmpty(ant.RawJSON(), keptBody(ant.Response), errorText(err))
+	var resp *http.Response
+	switch {
+	case errors.As(err, &oai):
+		if raw := oai.RawJSON(); raw != "" {
+			return raw
+		}
+		if oai.Message != "" {
+			return oai.Message
+		}
+		resp = oai.Response
+	case errors.As(err, &ant):
+		if raw := ant.RawJSON(); raw != "" {
+			return raw
+		}
+		resp = ant.Response
+	}
+	if body := keptBody(resp); body != "" {
+		return body
 	}
 	return errorText(err)
-}
-
-func firstNonEmpty(texts ...string) string {
-	for _, t := range texts {
-		if t != "" {
-			return t
-		}
-	}
-	return ""
 }
 
 // errorText is err.Error() for an error built without the parts its message
@@ -210,8 +214,8 @@ func keptBody(resp *http.Response) string {
 	if resp.Body == nil || resp.Body == http.NoBody {
 		return ""
 	}
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, keptBodyLimit))
-	if len(head) < keptBodyLimit {
+	head, err := io.ReadAll(io.LimitReader(resp.Body, keptBodyLimit))
+	if err == nil && len(head) < keptBodyLimit {
 		// All of it: an in-memory copy takes the place of the reader.
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(head))

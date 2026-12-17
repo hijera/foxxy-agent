@@ -104,8 +104,12 @@ func (d DotHiddenFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.IsDir() {
-		return f, err
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.IsDir() {
+		return f, nil
 	}
 	if dir, ok := f.(fs.ReadDirFile); ok {
 		return dotHiddenDir{File: f, dir: dir}, nil
@@ -125,17 +129,14 @@ type dotHiddenDir struct {
 func (d dotHiddenDir) ReadDir(count int) ([]fs.DirEntry, error) {
 	for {
 		entries, err := d.dir.ReadDir(count)
-		if err != nil {
-			return entries, err
-		}
 		kept := entries[:0]
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name(), ".") {
 				kept = append(kept, e)
 			}
 		}
-		if len(kept) > 0 || count <= 0 {
-			return kept, nil
+		if err != nil || len(kept) > 0 || count <= 0 {
+			return kept, err
 		}
 	}
 }
