@@ -20,8 +20,11 @@ import dev.foxxycode.intellij.FoxxyCodeBundle
 import dev.foxxycode.intellij.FoxxyCodeLocaleState
 import dev.foxxycode.intellij.FoxxyCodeNotifications
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
+import dev.foxxycode.intellij.hooks.FoxxyCodeHookService
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
+import dev.foxxycode.intellij.ui.CoddyFrontendExtension
 import dev.foxxycode.intellij.ui.FoxxyCodeLanguageListener
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.concurrent.CancellationException
@@ -39,29 +42,51 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
     @Volatile
     private var handler: KillableProcessHandler? = null
 
+    @Volatile
+    private var activeCoddyHome: File? = null
+    @Volatile
+    private var activeIdeLaunch: CoddyIdeLaunch? = null
+    private val coddyAttached: Boolean get() = activeCoddyHome != null
+
+    @Volatile
+    private var coddyLaunchSignature: String? = null
+
     /** Backends already told to die, whose exit the next launch waits for. */
     private val terminating = CopyOnWriteArrayList<KillableProcessHandler>()
+
+    @Volatile
+    var executorToken: String = ""
+        private set
 
     @Volatile
     var baseUrl: String? = null
         private set
 
+    @Volatile
+    var backendKind: BackendKind = BackendKind.FOXXYCODE
+        private set
+
     val isRunning: Boolean
-        get() = handler?.let { !it.isProcessTerminated } ?: false
+        get() = if (coddyAttached) baseUrl != null else handler?.let { !it.isProcessTerminated } ?: false
 
     /** Ensures the server is running and ready, then invokes [onReady]/[onError] on the EDT. */
-    fun ensureStarted(onReady: (String) -> Unit, onError: (String) -> Unit) {
+    fun ensureStarted(
+        onReady: (String) -> Unit,
+        onError: (String) -> Unit,
+        onBackendKind: ((BackendKind) -> Unit)? = null,
+        restartCoddyDaemon: Boolean = false,
+    ) {
         val ticket = launchGate.ticket()
         if (!launchGate.isCurrent(ticket) || project.isDisposed) return
         val url = baseUrl
-        if (isRunning && url != null) {
+        if (isRunning && url != null && !coddyAttached) {
             onReady(url)
             return
         }
-        ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message("process.task.starting"), false) {
+        ProgressManager.getInstance().run(object : Task.Backgroundable(project, FoxxyCodeBundle.message(backendKind.messageKey("process.task.starting")), false) {
             override fun run(indicator: ProgressIndicator) {
                 try {
-                    val ready = startAndWait(indicator, ticket)
+                    val ready = startAndWait(indicator, ticket, onBackendKind, restartCoddyDaemon)
                     ApplicationManager.getApplication().invokeLater {
                         if (launchGate.isCurrent(ticket) && !project.isDisposed) onReady(ready)
                     }
@@ -78,20 +103,36 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         })
     }
 
-    fun restart(onReady: (String) -> Unit, onError: (String) -> Unit) {
+    fun restart(
+        onReady: (String) -> Unit,
+        onError: (String) -> Unit,
+        onBackendKind: ((BackendKind) -> Unit)? = null,
+    ) {
         // Cancel the previous launch; the readiness task waits for its process to release the port.
+        val restartCoddy = backendKind == BackendKind.CODDY
         stop()
-        ensureStarted(onReady, onError)
+        ensureStarted(onReady, onError, onBackendKind, restartCoddy)
     }
 
     @Synchronized
-    private fun startAndWait(indicator: ProgressIndicator, ticket: Any): String {
+    private fun startAndWait(
+        indicator: ProgressIndicator,
+        ticket: Any,
+        onBackendKind: ((BackendKind) -> Unit)?,
+        restartCoddyDaemon: Boolean,
+    ): String {
         launchGate.run(ticket) { indicator.checkCanceled() }
-        baseUrl?.let { if (isRunning) return it }
+        baseUrl?.let { url ->
+            val home = activeCoddyHome
+            if (isRunning && (home == null || (matchesCoddyDaemon(home, project.basePath, url, activeIdeLaunch) && coddyDaemonReady(url)))) {
+                return url
+            }
+        }
         val started = System.nanoTime()
         fun stage(name: String) = log.info("[foxxycode] startup stage=$name elapsed_ms=${(System.nanoTime() - started) / 1_000_000}")
         stage("start")
         launchGate.run(ticket) { signalStop() }
+        syncCoddyHooks()
         // A backend still holding the port would make the fresh one die on bind, and on Windows
         // one still holding its image file would block the next plugin update. This is the
         // background task, so waiting here is free.
@@ -103,6 +144,18 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         indicator.text = FoxxyCodeBundle.message("process.indicator.staging")
         val binary = FoxxyCodeBinaryResolver.resolveForLaunch()
             ?: throw IllegalStateException(FoxxyCodeBundle.message("process.error.binaryNotFound"))
+        val validation = FoxxyCodeBinaryResolver.validate(binary)
+        if (!validation.ok) throw IllegalStateException(validation.message)
+        backendKind = FoxxyCodeBinaryResolver.detect(binary)
+        indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.task.starting"))
+        onBackendKind?.let { callback ->
+            ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) callback(backendKind)
+            }
+        }
+        if (backendKind == BackendKind.CODDY) {
+            return startCoddyDaemon(indicator, ticket, settings, binary, restartCoddyDaemon)
+        }
 
         val host = settings.host.ifBlank { "127.0.0.1" }
         val port = PortUtil.pick(settings.fixedPort)
@@ -119,7 +172,6 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
             .withParameters("http", "-H", host, "-P", port.toString())
         project.basePath?.let { cmd.addParameters("--cwd", it) }
         if (settings.foxxycodeHome.isNotBlank()) cmd.addParameters("--home", settings.foxxycodeHome)
-        // Panels default to guarded planning: the model may not leave plan mode itself.
         cmd.addParameters("--plan-no-self-run=" + settings.planNoSelfRun)
         if (settings.extraArgs.isNotBlank()) cmd.addParameters(ParametersListUtil.parse(settings.extraArgs))
         stage("proxy_resolution_start")
@@ -127,9 +179,11 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         stage("proxy_resolution_end")
         log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
         cmd.withEnvironment(proxy.env)
+        val token = java.util.UUID.randomUUID().toString()
+        cmd.withEnvironment("FOXXYCODE_IDE_EXECUTOR_TOKEN", token)
         cmd.withWorkDirectory(project.basePath ?: System.getProperty("user.home"))
 
-        indicator.text = FoxxyCodeBundle.message("process.indicator.launching", host, port.toString())
+        indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.indicator.launching"), host, port.toString())
         stage("process_launch_start")
         recentOutput.clear()
         // The backend is a long-running server that prints almost nothing after startup. The
@@ -184,12 +238,119 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         stage("readiness_start")
         waitForReady(url, indicator)
         stage("readiness_end")
-        launchGate.run(ticket) { baseUrl = url }
+        launchGate.run(ticket) {
+            executorToken = token
+            baseUrl = url
+        }
         stage("locale_start")
         adoptBackendLocale(url)
         stage("ready")
         log.info("FoxxyCode ready at $url")
         return url
+    }
+
+    private fun startCoddyDaemon(
+        indicator: ProgressIndicator,
+        ticket: Any,
+        settings: FoxxyCodeSettings.State,
+        binary: File,
+        restart: Boolean,
+    ): String {
+        val host = settings.host.ifBlank { "127.0.0.1" }
+        val port = coddyDaemonPort(settings.fixedPort)
+        indicator.text = FoxxyCodeBundle.message("process.indicator.launchingCoddy", host, port.toString())
+        val extension = if (FoxxyCodeBinaryResolver.supportsFrontendExtensions(binary)) {
+            CoddyFrontendExtension.packagedFile().also {
+                if (it == null) log.warn("Coddy frontend compatibility package is missing from the plugin distribution")
+            }
+        } else {
+            null
+        }
+        val proxy = ProxyEnvironment.resolveProxyEnvironment()
+        log.info("[foxxycode] " + ProxyEnvironment.describe(proxy))
+        val home = coddyHome(settings.foxxycodeHome)
+        val shared = extension?.takeIf { settings.extraArgs.isBlank() && com.intellij.ui.jcef.JBCefApp.isSupported() }
+            ?.let { CoddyIdeLaunch(binary, it) }
+        val launcher = CoddyDaemonLauncher(
+            binary = binary,
+            workspace = project.basePath,
+            home = home,
+            extraArgs = ParametersListUtil.parse(settings.extraArgs),
+            frontendExtension = extension,
+            shared = shared,
+            proxyEnvironment = proxy.env,
+        )
+        val launchSignature = listOf(
+            host,
+            port.toString(),
+            home.absolutePath,
+            project.basePath.orEmpty(),
+            settings.extraArgs,
+            extension?.absolutePath.orEmpty(),
+        ).joinToString("\u0000")
+        try {
+            // Restored projects can reach the same free port at the same time.
+            val url = synchronized(coddyLaunchLocks.computeIfAbsent(port) { Any() }) {
+                launchGate.run(ticket) { indicator.checkCanceled() }
+                if (restart && coddyLaunchSignature == launchSignature) {
+                    launcher.restart(host, settings.fixedPort) {
+                        launchGate.run(ticket) { indicator.checkCanceled() }
+                    }
+                } else {
+                    launcher.attachOrStart(
+                        host,
+                        settings.fixedPort,
+                        rejectAttached = restart && coddyLaunchSignature != null && coddyLaunchSignature != launchSignature,
+                    ) {
+                        launchGate.run(ticket) { indicator.checkCanceled() }
+                    }
+                }
+            }
+            launchGate.run(ticket) {
+                activeCoddyHome = home
+                activeIdeLaunch = shared
+                coddyLaunchSignature = launchSignature
+                executorToken = ""
+                baseUrl = url
+            }
+            syncCoddyHooks()
+            adoptBackendLocale(url)
+            log.info("Coddy daemon ready at $url")
+            return url
+        } catch (e: Exception) {
+            activeCoddyHome = null
+            baseUrl = null
+            syncCoddyHooks()
+            throw e
+        }
+    }
+
+    // Serialize with startAndWait. A delayed cleanup or settings refresh always
+    // sees the current launch, never the home configured for the next launch.
+    @Synchronized
+    private fun syncCoddyHooks() {
+        if (project.isDisposed) return
+        val home = activeCoddyHome
+        try {
+            if (home == null) project.getServiceIfCreated(FoxxyCodeHookService::class.java)?.stop()
+            else FoxxyCodeHookService.getInstance(project).start(home)
+        } catch (e: Exception) {
+            log.warn("Coddy IDE hooks unavailable; continuing without them", e)
+        }
+    }
+
+    fun refreshCoddyHooks() {
+        ApplicationManager.getApplication().executeOnPooledThread { syncCoddyHooks() }
+    }
+
+    val nativeBaseUrl: String? get() = baseUrl?.takeIf { backendKind.hasNativeIdeApi }
+
+    private fun coddyHome(configured: String): File {
+        val raw = configured.ifBlank { System.getenv("CODDY_HOME").orEmpty() }
+        if (raw.isBlank()) return File(System.getProperty("user.home"), ".coddy")
+        val file = File(raw)
+        if (file.isAbsolute) return file
+        return File(project.basePath ?: System.getProperty("user.home"), raw)
     }
 
     /**
@@ -201,7 +362,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      */
     private fun adoptBackendLocale(url: String) {
         val locale = try {
-            val conn = URI.create(url + "foxxycode/config").toURL().openConnection() as HttpURLConnection
+            val conn = URI.create(url + backendKind.apiPrefix + "/config").toURL().openConnection() as HttpURLConnection
             conn.connectTimeout = 3000
             conn.readTimeout = 3000
             conn.requestMethod = "GET"
@@ -305,6 +466,9 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      * probe runs, and dispose()/restart call this from the EDT.
      */
     private fun signalStop() {
+        activeCoddyHome = null
+        activeIdeLaunch = null
+        executorToken = ""
         val h = handler
         handler = null
         baseUrl = null
@@ -330,6 +494,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
      */
     fun stop() {
         launchGate.cancel { signalStop() }
+        refreshCoddyHooks()
         ApplicationManager.getApplication().executeOnPooledThread { awaitTerminated(DISPOSE_WAIT_MS) }
     }
 
@@ -351,10 +516,22 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         launchGate.cancel(close = true) { signalStop() }
         // Project close and plugin unload both land here on the EDT, so the wait moves to a
         // pooled thread - but it has to happen: an unwaited backend outlives the IDE on Windows.
-        ApplicationManager.getApplication().executeOnPooledThread { awaitTerminated(DISPOSE_WAIT_MS) }
+        val hooks = try {
+            FoxxyCodeHookService.getInstance(project)
+        } catch (_: Throwable) {
+            null
+        }
+        ApplicationManager.getApplication().executeOnPooledThread {
+            try {
+                hooks?.stop()
+            } finally {
+                awaitTerminated(DISPOSE_WAIT_MS)
+            }
+        }
     }
 
     companion object {
+        private val coddyLaunchLocks = java.util.concurrent.ConcurrentHashMap<Int, Any>()
         /** Enough backend output to carry a stack-free error message, not enough to flood a balloon. */
         private const val MAX_REMEMBERED_OUTPUT = 20
 

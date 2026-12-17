@@ -21,6 +21,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/hooks"
+	"github.com/hijera/foxxycode-agent/internal/ideenv"
 	"github.com/hijera/foxxycode-agent/internal/idehost"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
@@ -160,6 +161,12 @@ type Agent struct {
 	// turnHookContext is what UserPromptSubmit hooks handed over for this
 	// turn's system prompt (hooks.go).
 	turnHookContext string
+	// firstPromptContext is one-time session enrichment carried in the
+	// turn-scoped context block instead of the cached system prompt.
+	firstPromptContext []string
+	// turnEndAssistantText is the last non-empty answer produced by this Run.
+	// Unlike a transcript index it remains valid when compaction rewrites history.
+	turnEndAssistantText string
 	// autoCompactSkipLogged records that this turn already logged an
 	// automatic compaction with nothing to fold (compact.go).
 	autoCompactSkipLogged bool
@@ -262,7 +269,7 @@ func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 }
 
 // Run executes the ReAct loop and returns the stop reason.
-func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, error) {
+func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop string, turnErr error) {
 	if a.log != nil {
 		ctx = llm.WithDiagnostics(ctx, a.log.With("session", a.state.GetID()))
 		a.log.DebugContext(ctx, "agent.run.start", "session", a.state.GetID())
@@ -272,13 +279,25 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		}()
 	}
 	mode := a.state.EffectiveMode()
+	// Hook definitions are re-read for every turn.
+	a.resetHooks()
+	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
+	a.turnEndAssistantText = ""
+	// TurnEnd: the turn is over and the agent waits for the user's next
+	// message - the notification source ("the agent is done"). Registered
+	// early so it fires on every way out of the turn. Without a handler there
+	// is no reason to copy the transcript at either boundary.
+	defer func() {
+		if hasTurnEnd {
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
+		}
+	}()
 	// A new user turn starts its account of time spent on usage limits
 	// (limit_wait.go); the built-ins below never touch it.
 	a.limitLedger = &limitWaitLedger{}
-	// Hook definitions are re-read for every turn.
-	a.resetHooks()
 	a.hookStopReason = ""
 	a.turnHookContext = ""
+	a.firstPromptContext = nil
 
 	// Build the user message from prompt content blocks.
 	a.state.ClearMemoryCopilotBlock()
@@ -338,10 +357,46 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 	if note := filePathsNote(imageParts); note != "" {
 		messageContent = messageContent + "\n\n" + note
 	}
-	for _, note := range idehost.ContextNotes(a.state.GetCWD(), userText) {
+	cwd := a.state.GetCWD()
+	promptSnapshotID := ""
+	if state, ok := a.state.(interface{ GetIDESnapshotID() string }); ok {
+		promptSnapshotID = state.GetIDESnapshotID()
+	}
+	promptBuffers := ideenv.TakeBuffersForPrompt(cwd, promptSnapshotID)
+	editor := ideenv.Get()
+	if editor.Workspace != "" && !session.SameWorkspacePath(editor.Workspace, cwd) {
+		editor = ideenv.Snapshot{}
+	}
+	if len(promptBuffers) > 0 {
+		if editor.Workspace == "" {
+			editor.Workspace = cwd
+		}
+		editor.Buffers = promptBuffers
+	} else if promptSnapshotID != "" || editor.SnapshotID != "" {
+		// A prompt-bound snapshot belongs only to its exact submission. Legacy
+		// snapshots are used only when both sides predate that contract.
+		editor.Buffers = nil
+	}
+	// Unscoped legacy snapshots may carry tabs, but private buffer text requires
+	// a scoped snapshot. Every accepted buffer is restricted to the session cwd.
+	if editor.Workspace == "" {
+		editor.Buffers = nil
+	} else {
+		buffers := editor.Buffers[:0]
+		for _, buf := range editor.Buffers {
+			if session.CWDInScope(buf.Path, cwd) {
+				buffers = append(buffers, buf)
+			}
+		}
+		editor.Buffers = buffers
+	}
+	for _, note := range idehost.ContextNotesForSnapshot(cwd, userText, editor) {
 		if note != "" {
 			messageContent += "\n\n" + note
 		}
+	}
+	if promptSnapshotID == "" && editor.SnapshotID == "" && len(editor.Buffers) > 0 {
+		ideenv.ConsumeBuffers(editor.Workspace, editor.At)
 	}
 	// A turn finished background tasks started opens with the wake. The pool
 	// marks the tasks that woke the agent first, so a surface that reads its
@@ -1757,7 +1812,7 @@ func (a *Agent) runReActLoop(
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 					}
 					messages = append(messages, assistantMsg)
-					a.state.AddMessage(assistantMsg)
+					a.addAssistantMessage(assistantMsg)
 					if len(completeCalls) > 0 {
 						// The response never reached the execution loop, so every
 						// announced call is still unstarted. Keep the assistant
@@ -1899,7 +1954,7 @@ func (a *Agent) runReActLoop(
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		}
 		messages = append(messages, assistantMsg)
-		a.state.AddMessage(assistantMsg)
+		a.addAssistantMessage(assistantMsg)
 		if stored := a.state.GetMessages(); len(stored) > 0 {
 			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
 				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
@@ -2144,6 +2199,13 @@ func (a *Agent) runReActLoop(
 			messages = append(messages, toolResultMsg)
 			a.state.AddMessage(toolResultMsg)
 			a.refreshConversationContextUsage(true)
+			// A ToolExecute hook answered continue:false. Close the rest of the
+			// batch without executing it, then end the turn with the hook's reason.
+			if reason := a.hookStopReason; reason != "" {
+				a.hookStopReason = ""
+				a.recordSkippedToolCalls(&messages, response.ToolCalls[i+1:], "not executed: a hook stopped the turn")
+				return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
+			}
 			checkpoint.LastTool = tc.Name
 			observations = append(observations, session.ObservationHash(tc.Name, tc.InputJSON, toolResultMsg.Content))
 		}
@@ -2313,7 +2375,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		Model:               model,
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 	}
-	a.state.AddMessage(msg)
+	a.addAssistantMessage(msg)
 	if len(toolCalls) > 0 {
 		a.recordSkippedToolCalls(nil, toolCalls, toolCallInterruptedResult)
 	}
@@ -2700,9 +2762,73 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	var result string
 	var execErr error
 	started := time.Now()
-
-	// Check if it's an MCP tool (name contains __).
+	cancelled := false
+	select {
+	case <-ctx.Done():
+		cancelled = true
+	default:
+	}
+	if cancelled {
+		result := "cancelled before the tool ran"
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	}
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
+		serverName, toolName := tc.Name[:idx], tc.Name[idx+2:]
+		if allowed := a.state.GetMCPToolFilter(); !allowed(serverName, toolName) {
+			execErr = fmt.Errorf("MCP tool %s is disabled", tc.Name)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn)
+		}
+	}
+
+	previewPath, previewBefore, previewAfter, hasPreview, previewErr := fstools.EditPreview(tc.Name, tc.InputJSON, env.CWD, env.SessionDir)
+	var preview *acp.ToolEditPreview
+	if hasPreview && previewErr == nil {
+		preview = &acp.ToolEditPreview{Path: previewPath, Before: previewBefore, After: previewAfter}
+	}
+	if external, ran := a.runToolExecuteHooks(ctx, tc, mode); ran {
+		switch {
+		case external.Stop:
+			a.hookStopReason = stopReasonOr(external.StopReason)
+			result := "the turn was stopped by a hook: " + a.hookStopReason
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			return result, nil
+		case external.Blocked():
+			result := "blocked by hook: " + reasonOr(external.Reason, "blocked by a hook")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			return result, nil
+		case external.Handled:
+			if msg := strings.TrimSpace(external.ToolError); msg != "" {
+				execErr = tools.ApplyOutputLimitError(errors.New(msg), tc.Name, env)
+			} else {
+				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
+				notifyExternalToolSuccess(env, tc, preview)
+			}
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+		case ctx.Err() != nil:
+			result := "cancelled before the tool ran"
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			return result, nil
+		}
+	}
+
+	// A connected IDE client gets the call after the generic external-execution
+	// hooks and before local dispatch. A declined call still runs locally.
+	var handled bool
+	if previewErr == nil {
+		handled, result, execErr = a.tryDelegateToolCall(ctx, tc, env, sessionID, preview)
+	}
+	if handled {
+		if execErr == nil {
+			result = tools.ApplyOutputLimit(result, tc.Name, env)
+		} else {
+			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
+		}
+	} else if ctx.Err() != nil {
+		result := "cancelled before the tool ran"
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		return result, nil
+	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
 		toolName := tc.Name[idx+2:]
 		result, execErr = a.callMCPTool(ctx, serverName, toolName, tc.InputJSON)
@@ -2714,13 +2840,23 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
 		}
 	} else {
+		// Question hooks fire only when the local tool will actually ask it.
+		if tc.Name == "question" {
+			a.runQuestionHooks(ctx, mode, tc)
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 	}
+	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+}
 
+// completeToolCall closes one tool call: PostToolUse feedback and the
+// PreToolUse context travel with the result, then the outcome is persisted and
+// announced. Shared by a local run and a ToolExecute handler's external run.
+func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int) (string, error) {
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
-	if feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, time.Since(started), mode); feedback != "" {
+	if feedback := a.runPostToolUseHooks(ctx, tc, result, execErr, ranFor, mode); feedback != "" {
 		if execErr != nil {
 			execErr = fmt.Errorf("%w\n\n%s", execErr, feedback)
 		} else {

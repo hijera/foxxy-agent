@@ -57,6 +57,13 @@ type Outcome struct {
 	// UpdatedInput is the rewritten tool input when a PreToolUse hook
 	// returned one; nil otherwise.
 	UpdatedInput map[string]interface{}
+	// Handled is set by a ToolExecute handler after PreToolUse and the
+	// permission gate. The external executor answers for the call, skipping
+	// local dispatch. ToolResult / ToolError carry the result the model must
+	// see. Only the first handled answer is used; deny or block wins over it.
+	Handled    bool
+	ToolResult string
+	ToolError  string
 	// Context collects every additionalContext value (and plain stdout on the
 	// events that accept it), in run order.
 	Context []string
@@ -147,19 +154,19 @@ func (r *Runner) matching(ev Event) []bound {
 // matcher, everything else is a plain match on the subject.
 func subjectMatches(ev Event, matcher string) bool {
 	switch ev.Name {
-	case EventPreToolUse, EventPostToolUse, EventPostToolUseFailure:
+	case EventPreToolUse, EventToolExecute, EventPostToolUse, EventPostToolUseFailure:
 		return MatchTool(matcher, ev.Subject)
-	case EventUserPromptSubmit, EventStop:
+	case EventUserPromptSubmit, EventStop, EventFirstPrompt, EventTurnEnd:
 		return true
 	default:
 		return Match(matcher, ev.Subject)
 	}
 }
 
-// Run executes every matching handler in catalog order and merges their
-// answers. Handlers run one after another, each seeing the input as
-// rewritten by the previous one; all of them run even after a deny, so an
-// audit hook sees every call. Async handlers are started and not awaited.
+// Run executes matching handlers in catalog order and merges their answers.
+// PreToolUse handlers run through a deny so audit hooks see the call. ToolExecute
+// stops at the first handled answer, and also stops after a stop/block decision
+// or cancellation. Async handlers are started and not awaited.
 func (r *Runner) Run(ctx context.Context, ev Event) Outcome {
 	var out Outcome
 	handlers := r.matching(ev)
@@ -192,6 +199,9 @@ func (r *Runner) Run(ctx context.Context, ev Event) Outcome {
 		}
 		res := r.exec(ctx, ev.Name, b.handler, payload)
 		r.merge(&out, ev, b, res, fields)
+		if out.Handled || (ev.Name == EventToolExecute && (out.Stop || out.Blocked() || ctx.Err() != nil)) {
+			return out
+		}
 	}
 	return out
 }
@@ -357,6 +367,9 @@ type hookOutput struct {
 		PermissionDecisionReason string                 `json:"permissionDecisionReason"`
 		UpdatedInput             map[string]interface{} `json:"updatedInput"`
 		AdditionalContext        string                 `json:"additionalContext"`
+		Handled                  bool                   `json:"handled"`
+		ToolResult               string                 `json:"toolResult"`
+		ToolError                string                 `json:"toolError"`
 	} `json:"hookSpecificOutput"`
 }
 
@@ -444,7 +457,7 @@ func (r *Runner) merge(out *Outcome, ev Event, b bound, res execResult, fields m
 		return
 	}
 	switch ev.Name {
-	case EventSessionStart, EventUserPromptSubmit:
+	case EventSessionStart, EventUserPromptSubmit, EventFirstPrompt:
 		out.Context = append(out.Context, r.truncate(stdout))
 	default:
 		r.logger().Debug("hook printed plain text that this event ignores", "event", ev.Name, "source", label)
@@ -528,6 +541,11 @@ func (r *Runner) apply(out *Outcome, ev Event, label string, o hookOutput, field
 	if sp.UpdatedInput != nil && ev.Name == EventPreToolUse {
 		fields["tool_input"] = sp.UpdatedInput
 		out.UpdatedInput = sp.UpdatedInput
+	}
+	if sp.Handled && ev.Name == EventToolExecute && !out.Handled {
+		out.Handled = true
+		out.ToolResult = r.truncate(sp.ToolResult)
+		out.ToolError = r.truncate(sp.ToolError)
 	}
 	if text := strings.TrimSpace(sp.AdditionalContext); text != "" {
 		out.Context = append(out.Context, r.truncate(text))
