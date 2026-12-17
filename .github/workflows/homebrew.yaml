@@ -50,11 +50,11 @@ jobs:
           set -euo pipefail
           version=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist
-          scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb
+          scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb --repo "$GITHUB_REPOSITORY"
 
       - name: Install the published cask by name
         if: vars.HOMEBREW_TAP != '' && github.event_name != 'pull_request'
         env:
           TAP: ${{ vars.HOMEBREW_TAP }}
           VERSION: ${{ inputs.version }}
-        run: scripts/check-homebrew-cask.sh --tap "$TAP" ${VERSION:+--version "$VERSION"}
+        run: scripts/check-homebrew-cask.sh --tap "$TAP" --repo "$GITHUB_REPOSITORY" ${VERSION:+--version "$VERSION"}

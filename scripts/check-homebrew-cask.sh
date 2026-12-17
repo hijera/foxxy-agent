@@ -19,8 +19,9 @@
 # macOS with Homebrew only; it refuses to run over an installed foxxycode cask.
 #
 # Usage:
-#   scripts/check-homebrew-cask.sh (--cask FILE | --tap NAME) [--version VER] [--keep]
+#   scripts/check-homebrew-cask.sh (--cask FILE | --tap NAME) [--repo OWNER/NAME] [--version VER] [--keep]
 #
+#   --repo OWNER/NAME   release repository for the update check (default: hijera/foxxy-agent)
 #   --version VER   oldest version the installed cask may be: after a release,
 #                   the one it has just published (a re-run for an older tag
 #                   leaves a newer cask in the tap, which passes)
@@ -29,6 +30,7 @@ set -euo pipefail
 
 cask_file=""
 tap=""
+repo="hijera/foxxy-agent"
 version=""
 keep=0
 
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --cask) cask_file="$2"; shift 2 ;;
         --tap) tap="$2"; shift 2 ;;
+        --repo) repo="$2"; shift 2 ;;
         --version) version="$2"; shift 2 ;;
         --keep) keep=1; shift ;;
         -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
@@ -67,6 +70,7 @@ fail() {
 if [[ -n "$cask_file" && -n "$tap" ]] || [[ -z "$cask_file" && -z "$tap" ]]; then
     fail "provide either --cask FILE or --tap OWNER/NAME"
 fi
+[[ "$repo" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail "expected --repo OWNER/NAME"
 [ "$(uname -s)" = "Darwin" ] || fail "the cask installs macOS archives; run this on macOS"
 # Developer mode lifts the rules a user's Homebrew applies (casks from paths and
 # URLs among them), so the check runs without it.
@@ -78,6 +82,14 @@ fi
 
 prefix=$(brew --prefix)
 added_tap=""
+if [ -n "$tap" ]; then
+    # Homebrew lists canonical lowercase names. A failed query proves nothing
+    # about ownership, so stop before installing anything or arming cleanup.
+    installed_taps=$(brew tap) || fail "cannot list installed taps"
+    if ! grep -Fqix -- "$tap" <<< "$installed_taps"; then
+        added_tap="$tap"
+    fi
+fi
 
 cleanup() {
     [ "$keep" -eq 1 ] && return
@@ -104,9 +116,6 @@ if [ -n "$cask_file" ]; then
     added_tap="$tap"
     mkdir "$tap_dir/Casks"
     cp "$cask_file" "${tap_dir}/Casks/foxxycode.rb"
-elif ! brew tap | grep -Fqx "$tap"; then
-    # `brew install <tap>/foxxycode` adds the tap by itself; remember to remove it.
-    added_tap="$tap"
 fi
 
 full="${tap}/foxxycode"
@@ -166,7 +175,7 @@ done
 
 step "foxxycode update sends a cask install back to brew"
 status=0
-update_out=$("$bin" update --yes --version "$version" 2>&1) || status=$?
+update_out=$("$bin" update --yes --version "$version" --repo "$repo" 2>&1) || status=$?
 printf '%s\n' "$update_out"
 # foxxycode update asks the GitHub API for the release before it looks at the file,
 # without a token. A shared CI address runs out of anonymous calls now and then;

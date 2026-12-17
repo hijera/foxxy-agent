@@ -449,6 +449,7 @@ func TestHomebrewCheckUsesItsOwnTap(t *testing.T) {
 		"brew": `echo "$*" >> "$HOME/calls"
 case "$1" in
   list|install) exit 1 ;;
+  tap) echo owner/name; exit "${TAP_STATUS:-0}" ;;
   --repository|--prefix) echo "$HOME" ;;
 esac`,
 	} {
@@ -477,9 +478,26 @@ esac`,
 	if readRepoFile(t, sentinel) != "keep" {
 		t.Fatal("overwrote an existing tap")
 	}
+	for _, status := range []string{"0", "1"} {
+		if err := os.Remove(filepath.Join(dir, "calls")); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runScript(t, append(env, "TAP_STATUS="+status), "check-homebrew-cask.sh", "--tap", "Owner/Name")
+		if err == nil {
+			t.Fatalf("expected a failed check: %s", out)
+		}
+		calls := readRepoFile(t, filepath.Join(dir, "calls"))
+		if strings.Contains(calls, "untap ") || strings.Contains(calls, "install Owner/Name/foxxycode") != (status == "0") {
+			t.Fatalf("unexpected tap lifecycle for tap status %s: %s", status, calls)
+		}
+	}
 }
 
 func TestHomebrewTapWorkflowUsesTheCurrentReleaseRepository(t *testing.T) {
+	check := readRepoFile(t, "../../scripts/check-homebrew-cask.sh")
+	if !strings.Contains(check, `"$bin" update --yes --version "$version" --repo "$repo"`) {
+		t.Error("cask update check must use the selected release repository")
+	}
 	release := readRepoFile(t, "../../.github/workflows/release-binaries.yaml")
 	for _, want := range []string{"scripts/publish-homebrew-tap.sh", "uses: ./.github/workflows/homebrew.yaml", `--repo "$GITHUB_REPOSITORY"`} {
 		if !strings.Contains(release, want) {
@@ -491,7 +509,8 @@ func TestHomebrewTapWorkflowUsesTheCurrentReleaseRepository(t *testing.T) {
 		`gh release view --repo "$GITHUB_REPOSITORY"`,
 		`scripts/build-homebrew-cask.sh --version "$version" --repo "$GITHUB_REPOSITORY" --out dist`,
 		`vars.HOMEBREW_TAP != ''`,
-		`--tap "$TAP"`,
+		`scripts/check-homebrew-cask.sh --cask dist/foxxycode.rb --repo "$GITHUB_REPOSITORY"`,
+		`scripts/check-homebrew-cask.sh --tap "$TAP" --repo "$GITHUB_REPOSITORY"`,
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Errorf("homebrew.yaml does not contain %q", want)

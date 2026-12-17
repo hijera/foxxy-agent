@@ -1,5 +1,9 @@
 # Package audit
 
+This snapshot covers all nine parts of [#189](https://github.com/hijera/foxxy-agent/issues/189)
+at fork commit `9f8e24ebe`. To reproduce the counts from an earlier part, add
+`--fork-base 9f8e24ebe` to the export command below.
+
 Upstream `d20b67354531568777a1b759c83edf3a8195fa8b`. Paths use the FoxxyCode spelling. File counts include tests and all build tags.
 Dependencies list direct imports within the upstream module, excluding tests. A dependency on upstream internal types requires a local integration boundary.
 

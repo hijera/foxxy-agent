@@ -3,8 +3,10 @@
 from collections import Counter, defaultdict
 from difflib import unified_diff
 import json
+import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -181,9 +183,6 @@ def packages_markdown(report):
 
 def pin_imports(repo, target, git, write=False):
     """Resolve the exact upstream revision without running code from its tree."""
-    import os
-    import tempfile
-
     entries = tree(repo, target)
     selected = {p: obj for p, obj in entries.items()
                 if (p == "go.mod" or (source_file(p) and p.rpartition("/")[0] in PACKAGES))
@@ -212,18 +211,33 @@ def pin_imports(repo, target, git, write=False):
     after = updated_pin(*before, target, metadata)
     changed = before != after
     if write and changed:
-        if git(repo, "status", "--porcelain", "--", "go.mod", "go.sum") or before != [p.read_bytes() for p in paths]:
-            raise ValueError("Commit or move edits to go.mod and go.sum before updating imports.")
-        try:
-            for path, data in zip(paths, after):
-                path.write_bytes(data)
-        except OSError:
-            for path, old, new in zip(paths, before, after):
-                if path.read_bytes() == new:
-                    path.write_bytes(old)
-            raise
+        write_pin(paths, before, after, git)
     return {"command": "pin-imports", "target": target, "version": metadata["Version"],
             "changed": changed, "written": write and changed}
+
+
+def write_pin(paths, before, after, git):
+    """Stage both files on the same filesystem and reserve a rollback copy before replacing either."""
+    mod, sums = paths
+    with tempfile.TemporaryDirectory(dir=mod.parent, prefix=".pin-imports-") as directory:
+        stage = Path(directory)
+        for path, data in zip(paths, after):
+            pending = stage / path.name
+            pending.write_bytes(data)
+            pending.chmod(path.stat().st_mode)
+        backup = stage / "go.mod.old"
+        backup.write_bytes(before[0])
+        backup.chmod(mod.stat().st_mode)
+        if (git(mod.parent, "status", "--porcelain", "--", "go.mod", "go.sum")
+                or any(p.is_symlink() or p.read_bytes() != old for p, old in zip(paths, before))):
+            raise ValueError("Commit or move edits to go.mod and go.sum before updating imports.")
+        os.replace(stage / mod.name, mod)
+        try:
+            os.replace(stage / sums.name, sums)
+        except OSError:
+            if not mod.is_symlink() and mod.read_bytes() == after[0]:
+                os.replace(backup, mod)
+            raise
 
 
 def updated_pin(mod, sums, target, metadata):

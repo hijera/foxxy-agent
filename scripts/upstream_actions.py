@@ -44,6 +44,12 @@ def adapt_patch(patch: bytes, replacements: dict) -> tuple[bytes, list[str]]:
         file_headers = part.split(b"\n@@", 1)[0].splitlines()
         paths = [line[4:].rstrip(b"\t").strip(b'"').decode("utf-8", errors="surrogateescape")
                  for line in file_headers if line.startswith((b"--- ", b"+++ "))]
+        # Binary, empty and mode-only changes lack ---/+++ headers. With
+        # --no-renames both paths are identical, even when they contain spaces.
+        if not paths:
+            match = re.fullmatch(r'diff --git "?a/(.+)"? "?b/\1"?', header)
+            if match:
+                paths = ["a/" + match[1]]
         if any(path[2:].rpartition("/")[0] in PACKAGES for path in paths if path.startswith(("a/", "b/"))):
             warnings.append(f"Direct module import omitted from adapted patch: {header}")
             continue

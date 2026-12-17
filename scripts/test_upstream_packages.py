@@ -116,6 +116,41 @@ class PackageTests(GitRepoCase):
         with self.assertRaises(ValueError):
             updated_pin(*result, target, dict(info, Sum="h1:other"))
 
+    def test_pin_preserves_both_files_on_partial_write_or_failed_replace(self):
+        import errno
+        import os
+        from pathlib import Path
+        from unittest.mock import patch
+        from upstream import git
+        from upstream_packages import write_pin
+
+        paths = [self.root / name for name in ("go.mod", "go.sum")]
+        before = [b"old module\n", b"old checksums\n"]
+        after = [b"new module\n", b"new checksums\n"]
+        for path, data in zip(paths, before):
+            path.write_bytes(data)
+        self.commit("original pin")
+        write_bytes = Path.write_bytes
+        replace = os.replace
+
+        def partial_write(path, data):
+            if data == after[1]:
+                write_bytes(path, data[:10])
+                raise OSError(errno.ENOSPC, "disk full")
+            return write_bytes(path, data)
+
+        def failed_replace(src, dst):
+            if dst == self.root / "go.sum":
+                raise PermissionError("locked")
+            return replace(src, dst)
+
+        for fault in (patch.object(Path, "write_bytes", partial_write), patch.object(os, "replace", failed_replace)):
+            with fault, self.assertRaises(OSError):
+                write_pin(paths, before, after, git)
+            self.assertEqual(self.git("status", "--porcelain"), "")
+        write_pin(paths, before, after, git)
+        self.assertEqual([p.read_bytes() for p in paths], after)
+
     def test_pin_rejects_coupled_packages_before_go_download(self):
         from upstream_imports import MODULE
         self.write("go.mod", "module " + MODULE + "\n")
@@ -152,6 +187,22 @@ import ( _ `{MODULE}/internal/core` )
         result, warnings = adapt_patch(patch("external/cli/markup/view.go") + nested, BRAND_REPLACEMENTS)
         self.assertEqual(result, nested)
         self.assertEqual(len(warnings), 1)
+
+    def test_patch_omits_empty_and_binary_files_only_at_the_import_boundary(self):
+        from upstream_actions import adapt_patch, raw_git
+        from upstream_branding import BRAND_REPLACEMENTS
+
+        for folder in ("external/cli/markup", "external/cli/markup/xwindow"):
+            self.write(folder + "/empty file", "")
+            self.write(folder + "/image.bin", "\0bytes")
+        self.commit("add files without hunk headers")
+        original = raw_git(self.root, "diff", "--binary", "--no-renames", self.base, "HEAD")
+        adapted, warnings = adapt_patch(original, BRAND_REPLACEMENTS)
+        self.assertEqual(sum("Direct module import omitted" in w for w in warnings), 2)
+        self.assertNotIn(b"a/external/cli/markup/empty file", adapted)
+        self.assertNotIn(b"a/external/cli/markup/image.bin", adapted)
+        self.assertIn(b"a/external/cli/markup/xwindow/empty file", adapted)
+        self.assertIn(b"a/external/cli/markup/xwindow/image.bin", adapted)
 
     def test_repository_has_no_generated_spa_or_copied_packages(self):
         from pathlib import Path
