@@ -53,6 +53,25 @@ class WaveVerificationTests(GitRepoCase):
                 self.assertEqual(commands.count(["make", "ui-build"]), builds)
                 self.assertEqual(commands.count(["make", "ui-test"]), suites)
 
+    def test_affected_runs_import_tests_once_for_direct_packages_only(self):
+        from upstream_imports import PACKAGES
+
+        def commands(files, level="affected"):
+            return [item["command"] for item in affected_commands(self.root, files, level)]
+
+        imported = [f"{package}/editor_test.go" for package in PACKAGES]
+        for path in imported:
+            self.assertEqual(commands([path]), [["make", "test-imports"]])
+        child = "external/cli/markup/xwindow/view.go"
+        self.write(child, "package xwindow\n")
+        local = commands([child])
+        self.assertEqual(local[0], ["make", "ui-build"])
+        self.assertIn("./external/cli/markup/xwindow", local[1])
+        self.assertNotIn(["make", "test-imports"], local)
+        self.assertCountEqual(commands(imported + [child]), local + [["make", "test-imports"]])
+        for level in ("full", "guards"):
+            self.assertNotIn(["make", "test-imports"], commands(imported, level))
+
     def test_full_plan_contains_standard_close_gates(self):
         wave = self.prepared_wave()
         report = json.loads(self.at(wave, "verify-wave", "--level", "full", "--format", "json").stdout)

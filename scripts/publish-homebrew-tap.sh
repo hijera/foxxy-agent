@@ -114,7 +114,12 @@ publish() {
         die "cannot clone branch ${branch} of ${tap_repo}"
 
     local current="${tap}/Casks/foxxycode.rb"
-    if [ -f "$current" ]; then
+    # Check each fresh clone before reading or writing through either component.
+    if [ -L "${tap}/Casks" ] || [ -L "$current" ]; then
+        die "refusing a symlink in the tap's Casks/foxxycode.rb path"
+    fi
+    if [ -e "$current" ]; then
+        [ -f "$current" ] || die "expected a regular file at ${current}"
         if cmp -s "$cask" "$current"; then
             echo "the tap already carries this cask of foxxycode ${version}"
             return 0

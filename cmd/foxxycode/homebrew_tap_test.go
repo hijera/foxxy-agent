@@ -194,6 +194,21 @@ func newTap(t *testing.T, env []string, version string) string {
 
 func newTapWithCask(t *testing.T, env []string, cask string) string {
 	t.Helper()
+	return seedTap(t, env, func(work string) {
+		if cask == "" {
+			return
+		}
+		if err := os.MkdirAll(filepath.Join(work, "Casks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "Casks", "foxxycode.rb"), []byte(cask), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func seedTap(t *testing.T, env []string, seed func(string)) string {
+	t.Helper()
 	root := t.TempDir()
 	bare := filepath.Join(root, "homebrew-foxxycode-agent.git")
 	work := filepath.Join(root, "work")
@@ -211,14 +226,7 @@ func newTapWithCask(t *testing.T, env []string, cask string) string {
 	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("# Homebrew tap\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if cask != "" {
-		if err := os.MkdirAll(filepath.Join(work, "Casks"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(work, "Casks", "foxxycode.rb"), []byte(cask), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	seed(work)
 	git(work, "add", ".")
 	git(work, "commit", "--quiet", "-m", "seed")
 	git(work, "push", "--quiet", bare, "HEAD:main")
@@ -359,6 +367,49 @@ func TestPublishHomebrewTapProtectsExistingCask(t *testing.T) {
 			out, err := publishCask(t, env, tap, "1.0.0", cask)
 			if (err != nil) != tc.wantErr || tapGit(t, env, tap, "rev-parse", "main") != head {
 				t.Fatalf("expected unchanged tap and error=%t, got %v\n%s", tc.wantErr, err, out)
+			}
+		})
+	}
+}
+
+func TestPublishHomebrewTapRefusesSymlinks(t *testing.T) {
+	skipWithoutBash(t)
+	env := isolatedGitEnv(t)
+	dir := t.TempDir()
+	writeDarwinArchives(t, dir, "1.3.9")
+	cask, err := renderCask(t, env, dir, "1.3.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"Casks", "foxxycode.rb"} {
+		t.Run(link, func(t *testing.T) {
+			outside := filepath.Join(t.TempDir(), "foxxycode.rb")
+			const body = "cask \"foxxycode\" do\n  version \"1.0.0\"\nend\n"
+			if err := os.WriteFile(outside, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tap := seedTap(t, env, func(work string) {
+				target, dest := filepath.Dir(outside), filepath.Join(work, "Casks")
+				if link == "foxxycode.rb" {
+					if err := os.Mkdir(dest, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					target, dest = outside, filepath.Join(dest, link)
+				}
+				if err := os.Symlink(target, dest); err != nil {
+					t.Fatal(err)
+				}
+			})
+			head := tapGit(t, env, tap, "rev-parse", "main")
+			out, err := publishCask(t, env, tap, "1.3.9", cask)
+			if err == nil || !strings.Contains(out, "symlink") {
+				t.Errorf("expected a symlink refusal, got %v\n%s", err, out)
+			}
+			if tapGit(t, env, tap, "rev-parse", "main") != head {
+				t.Error("refused publication moved the tap")
+			}
+			if readRepoFile(t, outside) != body {
+				t.Error("refused publication changed the file outside the clone")
 			}
 		})
 	}

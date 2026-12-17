@@ -835,6 +835,8 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run
 - `affected` builds the SPA before testing touched Go packages with the release tags,
   even for Go-only changes. UI changes also run the SPA suite. Documentation, schema,
   Windows, editor and upstream-helper checks run as applicable.
+  If the wave touches a directly imported Go package, it runs `make test-imports` once
+  for all packages at the pinned revision. Local subpackages keep their own Go tests.
 - `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
   the named guards and adds the applicable profile checks. Only a passed `full` report
   can close a wave.

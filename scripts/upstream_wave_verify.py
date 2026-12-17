@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from upstream_campaign import load_manifest, read_json
+from upstream_imports import PACKAGES
 from upstream_verify import build_plan, load_guards, run_plan
 
 FULL_TAGS = "http,ui,scheduler,memory,cli,browser,gateway,swarm"
@@ -48,6 +49,9 @@ def affected_commands(repo: Path, files: list[str], level: str) -> list[dict]:
     intellij = any(path.startswith("editors/intellij/") for path in paths)
     vscode = any(path.startswith("editors/vscode/") for path in paths)
     if level == "affected":
+        # Direct imports have no local directory for existing_go_packages to discover.
+        if any(path.rpartition("/")[0] in PACKAGES for path in paths):
+            commands.append(specification(["make", "test-imports"], "Test the pinned upstream packages."))
         packages = existing_go_packages(repo, sorted(paths))
         # FULL_TAGS includes ui even for Go-only waves. A fresh worktree has
         # none of the generated files required by external/ui's go:embed.

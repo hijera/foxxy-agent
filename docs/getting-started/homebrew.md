@@ -43,6 +43,7 @@ In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** v
 After uploading release assets the workflow updates the cask and checks installation on macOS.
 The publisher keeps a newer release in the tap. It accepts a trailing comment on the
 `version "X.Y.Z"` line and stops without writing if the version is missing, ambiguous or unsupported.
+It also stops if `Casks` or `Casks/foxxycode.rb` is a symbolic link.
 When rebuilding an older tag that lacks `scripts/publish-homebrew-tap.sh`, the workflow
 uploads the release files, warns and skips the tap update and installation check.
 Leaving the variable unset limits publication to GitHub Releases.
