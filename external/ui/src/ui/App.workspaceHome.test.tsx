@@ -34,6 +34,7 @@ vi.mock("./chat/ChatScreen", () => ({
     worktreePref?: boolean;
     onWorktreeToggle?: () => void;
     onWorkspacePickFolder?: (path: string) => void;
+    onNewChatInWorkspace?: (path: string) => void;
     onWorkspacePickBranch?: (
       branch: string,
       worktree: boolean,
@@ -71,6 +72,14 @@ vi.mock("./chat/ChatScreen", () => ({
       >
         pick
       </button>
+      {props.onNewChatInWorkspace && (
+        <button
+          type="button"
+          onClick={() => props.onNewChatInWorkspace?.(PICKED)}
+        >
+          New chat in folder
+        </button>
+      )}
       <button
         type="button"
         data-testid="pick-remote-branch"
@@ -245,6 +254,23 @@ function mountApp() {
 }
 
 const state = () => screen.getByTestId("workspace-state");
+
+test("a desktop folder choice opens a new chat without moving the previous session", async () => {
+  history.replaceState(null, "", "/?desktop=1#/s/sess_active");
+  localStorage.setItem("foxxycode.tourSeen", "1");
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
+  );
+  fireEvent.click(screen.getByText("New chat in folder"));
+  await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+  expect(readLastWorkspaceDir()).toBe(PICKED);
+  expect(
+    fetchMock.mock.calls.some(([input]) =>
+      String(input).includes("/sessions/sess_active/workspace"),
+    ),
+  ).toBe(false);
+});
 
 // The start screen opens on the folder last picked in this browser, not on the
 // folder of the chat just left: what a new chat keeps is the operator's pick.

@@ -9032,6 +9032,14 @@ export function App() {
     return rows;
   }, [activeEnv, configuredRemotes, sessionsOrigin, t]);
 
+  function newChatInWorkspace(cwd: string) {
+    // Apply the folder only once the previous session is gone. Its workspace
+    // is locked and must never receive the new chat's folder.
+    newChatWorkspaceRef.current = { path: cwd, nonce: Date.now() };
+    setNewChatWorkspaceEpoch((n) => n + 1);
+    goHome();
+  }
+
   const sessionPanelShared = {
     sessionId: sidebarActiveId,
     namingSessionIds,
@@ -9087,14 +9095,7 @@ export function App() {
       setSessionsSortKey(key);
       writeSessionPref(SESSION_PREF_COOKIES.sort, key);
     },
-    onNewChatInWorkspace: (cwd: string) => {
-      // Park the folder and leave; the effect below applies it on the first
-      // render with no session current. Doing it here would post the folder to
-      // the conversation being left and leave the new chat in the default one.
-      newChatWorkspaceRef.current = { path: cwd, nonce: Date.now() };
-      setNewChatWorkspaceEpoch((n) => n + 1);
-      goHome();
-    },
+    onNewChatInWorkspace: newChatInWorkspace,
     searchDraft: sessionFilterDraft,
     onSearchDraftChange: setSessionFilterDraft,
     onSearchClear: () => setSessionFilterDraft(""),
@@ -9807,6 +9808,9 @@ export function App() {
             worktreePref={worktreePref}
             svnFolderPref={svnFolderPref}
             workspaceLocked={items.length > 0}
+            {...(isDesktopShell() && !isEditorEmbed()
+              ? { onNewChatInWorkspace: newChatInWorkspace }
+              : {})}
             onWorkspacePickFolder={(p: string) =>
               void switchWorkspace({ path: p })
             }
