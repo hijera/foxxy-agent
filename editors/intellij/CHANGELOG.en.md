@@ -9,6 +9,9 @@
 
 ## Unreleased — 2026-12-17
 
+**Browser tabs.**
+After closing a tab, the browser tool waits until it disappears from the list. The next command sees the updated tab numbers.
+
 **Streaming replies.**
 If the connection drops before the first words appear, a mention of the context limit in the reply no longer prevents a retry. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
 
