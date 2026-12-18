@@ -4,6 +4,23 @@ This is the archived detailed journal. Keep wave narratives, validation logs, li
 
 ---
 
+## Coddy 1.3.23–1.3.30 on PR #198
+
+The source baseline is the head of #198 (`9f8e24ebe`, through `d20b67354531`).
+The port in `9176086f7` integrates the final tree of `5ced4ddcffd0`. The
+84 decisions include the intermediate operator-command implementation
+superseded by `46653789e`. The released behavior uses forced permission
+prompts. The documentation job has a 15-minute limit in `a8953341a`, while
+the fork keeps its 45-minute Docker budget and its translation review process.
+
+All four direct imports move together. For the next release, preview
+`python scripts/upstream.py sync-sources --from 1.3.30 --to <next> --with-imports`
+and add `--write` to apply the dependency and clean source updates. Review
+conflicts, local extensions and out-of-scope files separately. The package
+audit, module verification, UI suite, prompt-cache tests, lint, vet and
+documentation checks passed on Windows. The full checkpoint remains at 1.3.2
+pending verification and closure of the preceding waves.
+
 Отслеживает, до какого коммита `upstream/main` (coddy-agent) мы портировали изменения
 в этот форк (foxxyCode). Форк полностью ребрендирован, поэтому `git merge upstream/main`
 не применяется — коммиты портируются вручную с заменой токенов `coddy → foxxycode`.
