@@ -170,7 +170,7 @@ func fileText(ip ImagePart, mime string) string {
 		for !utf8.ValidString(cut) {
 			cut = cut[:len(cut)-1]
 		}
-		return fmt.Sprintf("[File: %s, the first %d of its %d bytes]\n%s\n[The rest of %s is not written out here.]", label, len(cut), len(body), cut, label)
+		return fmt.Sprintf("[File: %s, the first %d of %d UTF-8 bytes]\n%s\n[The rest of %s is not written out here.]", label, len(cut), len(body), cut, label)
 	}
 	return fmt.Sprintf("[File: %s]\n%s", label, body)
 }

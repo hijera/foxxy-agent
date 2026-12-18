@@ -233,7 +233,7 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	}{
 		"long log": {
 			part: ImagePart{Name: "app.log", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(long))},
-			want: fmt.Sprintf("[File: app.log, the first %d of its %d bytes]", maxInlinedFileBytes, len(long)), not: "LAST LINE",
+			want: fmt.Sprintf("[File: app.log, the first %d of %d UTF-8 bytes]", maxInlinedFileBytes, len(long)), not: "LAST LINE",
 		},
 		"ascii pdf": {
 			part: ImagePart{Name: "plain.pdf", DataURL: "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
@@ -299,6 +299,8 @@ func TestWindows1251AttachmentDecodedBeforeTruncation(t *testing.T) {
 		}
 		if cut := strings.Contains(got, "The rest of error.log"); cut != (len(line)*n > maxInlinedFileBytes) {
 			t.Errorf("cut = %t for %d bytes of UTF-8", cut, len(line)*n)
+		} else if cut && !strings.Contains(got, fmt.Sprintf("of %d UTF-8 bytes]", len(line)*n)) {
+			t.Errorf("missing decoded byte count: %.100q", got)
 		}
 	}
 }

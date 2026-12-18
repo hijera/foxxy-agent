@@ -344,6 +344,17 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 
 	re := props["result_eviction"].(map[string]interface{})
 	reFields := re["properties"].(map[string]interface{})
+	var eviction config.ResultEviction
+	for field, expected := range map[string]any{
+		"enable":           eviction.IsEnabled(),
+		"keep_recent":      float64(eviction.EffectiveKeepRecent()),
+		"min_result_bytes": float64(eviction.EffectiveMinResultBytes()),
+		"start_percent":    float64(eviction.EffectiveStartPercent()),
+	} {
+		if got := reFields[field].(map[string]interface{})["default"]; got != expected {
+			t.Errorf("result_eviction.%s default = %v, want %v", field, got, expected)
+		}
+	}
 	want := []string{"enable", "keep_recent", "min_result_bytes", "start_percent"}
 	if got := order(re); !reflect.DeepEqual(got, want) || len(reFields) != len(want) {
 		t.Fatalf("result_eviction fields %v (order %v), want %v", reFields, got, want)

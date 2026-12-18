@@ -183,6 +183,8 @@ func TestAnthropicStreamRetryBeforeContent(t *testing.T) {
 	}{
 		{"empty thinking", anthropicThinkingBlock(0, "", "")[:2], true},
 		{"empty text", anthropicTextBlock(0, "")[:2], true},
+		{"empty argument fragment", anthropicToolUseStart(0, "id", "status", ""), true},
+		{"real argument fragment", anthropicToolUseStart(0, "id", "status", "{"), false},
 		{"initial text", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hello"}}`}, false},
 		{"initial thinking", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"plan","signature":""}}`}, false},
 	} {
@@ -194,6 +196,36 @@ func TestAnthropicStreamRetryBeforeContent(t *testing.T) {
 				t.Fatalf("err=%v, retry=%t", err, isRetryableLLMError(err))
 			}
 		})
+	}
+}
+
+func TestAnthropicStreamInitialArgumentsOnCut(t *testing.T) {
+	for _, tc := range []struct {
+		input   string
+		stopped bool
+	}{
+		{"{}", false},
+		{"{}", true},
+		{`{"path":"file"}`, true},
+	} {
+		events := anthropicToolUseStart(0, "id", "status")
+		events[0] = strings.Replace(events[0], "{}", tc.input, 1)
+		if tc.stopped {
+			events = append(events, `{"type":"content_block_stop","index":0}`)
+		}
+		p, done := anthropicStreamStub(t, anthropicSSE(t, anthropicEvents(events)...))
+		resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+		done()
+		if !IsStreamTruncated(err) {
+			t.Fatal(err)
+		}
+		if !tc.stopped {
+			if resp != nil && len(resp.ToolCalls) != 0 {
+				t.Fatal("an announcement is not a completed call")
+			}
+		} else if resp == nil || !slices.Equal(resp.ToolCalls, []ToolCall{{ID: "id", Name: "status", InputJSON: tc.input}}) {
+			t.Fatalf("lost completed call with input %s: %+v", tc.input, resp)
+		}
 	}
 }
 

@@ -835,6 +835,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !createdNew {
+		restoreDirectThinking(prefix, st.GetMessages(), model)
+	}
 	st.ReplaceMessagesWithoutPersist(prefix)
 	st.AddMessage(llm.Message{
 		Role:       last.Role,

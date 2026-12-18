@@ -94,6 +94,13 @@ var inputTokenRefusal = regexp.MustCompile(`\b(?:input(?: token count| length)?|
 // evidence that the combined request exceeded the window takes precedence.
 var outputTokenCap = regexp.MustCompile(`\b(?:max_(?:completion_|output_)?tokens|(?:for|in) (?:the )?(?:completion|output|response)|(?:completion|output) tokens?)\b`)
 
+// A numeric window size next to an output cap is ambiguous. These counts
+// show that the provider measured the prompt or the combined request too.
+var inputCount = regexp.MustCompile(`\b(?:prompt=\d+|\d+ (?:input tokens|in (?:the )?messages|of text input)|messages resulted in \d+ tokens)\b`)
+
+var outputExceedsWindow = regexp.MustCompile(`\bmax_(?:completion_|output_)?tokens\b[^a-z]*exceeds (?:the )?(?:maximum context length|context window)\b`)
+var combinedBudget = regexp.MustCompile(`\b(?:input|prompt)(?: tokens| length)?\s*(?:and|\+)\s*[^a-z]?max_(?:completion_|output_)?tokens\b`)
+
 // A quota can also arrive as HTTP 413, even when the prompt fits the model.
 var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
 
@@ -140,20 +147,26 @@ func IsContextOverflow(err error) bool {
 	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
 		return false
 	}
-	if contextLengthRefusal.MatchString(text) || inputTokenRefusal.MatchString(text) {
+	if inputTokenRefusal.MatchString(text) {
 		return true
+	}
+	// A provider may quote the context window while rejecting the output
+	// budget alone. Shortening history cannot make that budget valid.
+	if outputExceedsWindow.MatchString(text) && !combinedBudget.MatchString(text) {
+		return false
 	}
 	for _, needle := range contextOverflowNeedles {
 		if strings.Contains(text, needle) {
 			return true
 		}
 	}
-	// Cohere and similar providers may only say "too many tokens".
-	// A stream carries the rejected parameter separately from its message.
-	if sse != nil && outputTokenCap.MatchString(sse.param) {
-		return false
+	outputCap := outputTokenCap.MatchString(text) || (sse != nil && outputTokenCap.MatchString(sse.param)) ||
+		(oai != nil && outputTokenCap.MatchString(oai.Param))
+	if contextLengthRefusal.MatchString(text) {
+		return !outputCap || inputCount.MatchString(text) || combinedBudget.MatchString(text) || overflowSumPattern.MatchString(text)
 	}
-	return status != 0 && strings.Contains(text, "too many tokens") && !outputTokenCap.MatchString(text)
+	// Cohere and similar providers may only say "too many tokens".
+	return status != 0 && strings.Contains(text, "too many tokens") && !outputCap
 }
 
 // overflowText is what the provider said, for the classifier to read.

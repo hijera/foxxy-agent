@@ -170,9 +170,10 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	// the whole answer, text and thinking blocks included, so the keys of this
 	// map are not 0..n-1: a tool_use behind a text block sits at index 1.
 	type toolUseAccum struct {
-		id    string
-		name  string
-		input string
+		id      string
+		name    string
+		initial string
+		input   string
 	}
 	toolUseMap := make(map[int64]*toolUseAccum)
 
@@ -254,7 +255,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			case anthropic.InputJSONDelta:
 				// Fire regardless of the lookup: the bytes arrived either way, and
 				// this is the Anthropic twin of the openai tool-argument case.
-				if acc, ok := toolUseMap[e.Index]; ok {
+				if acc, ok := toolUseMap[e.Index]; ok && d.PartialJSON != "" {
 					acc.input += d.PartialJSON
 					// Argument fragments stay on emit: a retry after them would
 					// replay the fragments into the same progress state, doubling
@@ -265,6 +266,11 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			}
 
 		case anthropic.ContentBlockStopEvent:
+			// Only the stop confirms a call without argument deltas. Its
+			// initial input is usually {}, but a gateway may send it in full.
+			if acc := toolUseMap[e.Index]; acc != nil && acc.input == "" {
+				acc.input = acc.initial
+			}
 			if b := blockLog[e.Index]; b != nil {
 				b.stopped = true
 			}
@@ -288,8 +294,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			case anthropicBlockToolUse:
 				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, id: cb.ID}
 				toolUseMap[e.Index] = &toolUseAccum{
-					id:   cb.ID,
-					name: cb.Name,
+					id:      cb.ID,
+					name:    cb.Name,
+					initial: cb.JSON.Input.Raw(),
 				}
 				// An announcement is a hint, not output: it goes to onChunk
 				// directly, as the openai path does, so a stream cut while the

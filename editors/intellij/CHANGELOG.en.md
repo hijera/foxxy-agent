@@ -9,6 +9,9 @@
 
 ## Unreleased — 2026-12-17
 
+**Tool results.**
+Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
+
 **Chat replies and attachments.**
 A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors and output limits from context overflow. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically. Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex and OpenAI-compatible providers retry a 503 before the first reply even when the error mentions the context window.
 

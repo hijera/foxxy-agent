@@ -56,10 +56,26 @@ test("a new logger component starts with a valid severity", () => {
   expect(edited.levels).toEqual([{ component: "", level: "info" }]);
 });
 
+test("result eviction respects explicit zeros instead of applying the defaults", () => {
+  const section = schema.properties!.compaction!.properties!.result_eviction!;
+  const view = (value: Record<string, number>) => (
+    <SchemaForm schema={section} value={value} onChange={() => {}} />
+  );
+  const { rerender } = render(view({}));
+  const values = () =>
+    screen
+      .getAllByRole("spinbutton")
+      .map((el) => (el as HTMLInputElement).valueAsNumber);
+  expect(values()).toEqual([2, 2000, 50]);
+  rerender(view({ keep_recent: 0, min_result_bytes: 0, start_percent: 0 }));
+  expect(values()).toEqual([0, 0, 0]);
+});
+
 test.each([
   ["tools.canvas.enable", "Enabled"],
   ["tools.canvas.allow_cdn", "Allow common CDNs"],
   ["compaction.auto_enable", "Automatic compaction"],
+  ["compaction.result_eviction.enable", "Enabled"],
 ])("%s starts on and switching it off counts as an edit", (path, label) => {
   const keys = path.split(".");
   const field = keys.pop()!;
