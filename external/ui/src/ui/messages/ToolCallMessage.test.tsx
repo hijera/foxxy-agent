@@ -91,7 +91,9 @@ test("restored shell card recovers its full command from truncated arguments", a
   const { container } = render(<Harness />);
   openToolDetails();
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("restored-shell"));
-  expect(container.querySelector(".permission-preview-shell-code")?.textContent).toBe(command);
+  expect(
+    container.querySelector(".permission-preview-shell-code")?.textContent,
+  ).toBe(command);
 });
 
 function mockPreviewOverflow() {
@@ -424,7 +426,7 @@ test("the question row records the whole offer, with the taken letters marked", 
 
 // An answer the reader wrote belongs in the slot they wrote it in: the free row
 // carries their words, not the name of the row.
-test("the free slot carries what the reader typed into it", () => {
+test("the free slot carries the typed answer when custom is omitted", () => {
   const { container } = render(
     <ToolCallMessage
       toolCallId="tc-own"
@@ -435,7 +437,6 @@ test("the free slot carries what the reader typed into it", () => {
           {
             question: "Which one?",
             options: [{ label: "A one" }],
-            custom: true,
           },
         ],
       })}
@@ -770,7 +771,9 @@ test("a backgrounded run_command reads like any command row, in the background",
 
   // How the run is going belongs to the task, and is read in the Tasks panel:
   // the transcript row carries no status, estimate or exit code.
-  const row = container.querySelector(".foxxycode-tool-call-row") as HTMLElement;
+  const row = container.querySelector(
+    ".foxxycode-tool-call-row",
+  ) as HTMLElement;
   expect(container.querySelector(".tool-bgtask-state")).toBeNull();
   expect(container.querySelector(".tool-bgtask-chip")).toBeNull();
   expect(row.querySelector(".thinking-summary")?.textContent).not.toMatch(
@@ -1264,7 +1267,9 @@ test("plan exit shows the completed mode transition without its boilerplate resu
   expect(screen.getByText("Plan mode")).toBeInTheDocument();
   expect(screen.getAllByText("Agent mode")).toHaveLength(2);
   expect(screen.getByText("Switched to Agent mode")).toBeInTheDocument();
-  expect(container.querySelector(".plan-exit-preview--completed")).not.toBeNull();
+  expect(
+    container.querySelector(".plan-exit-preview--completed"),
+  ).not.toBeNull();
   expect(container.querySelector("[aria-label='Tool result']")).toBeNull();
 });
 
@@ -1291,7 +1296,9 @@ test("a spawn_agent row names the agent and opens its transcript", () => {
     />,
   );
 
-  expect(screen.getByTestId("tool-bgtask-chip-bg_9")).toHaveTextContent("explore");
+  expect(screen.getByTestId("tool-bgtask-chip-bg_9")).toHaveTextContent(
+    "explore",
+  );
   // The chip names the agent, so the row does not repeat it as its target.
   expect(screen.queryByTestId("tool-summary-target")).toBeNull();
   openToolDetails();
@@ -1332,7 +1339,9 @@ test("todo update without a saved plan still renders the todo card from its argu
   expect(screen.getByText("Updated item")).toBeInTheDocument();
   expect(screen.getByText("item 6")).toBeInTheDocument();
   expect(screen.getByText("Item 6")).toBeInTheDocument();
-  expect(container.querySelector(".todo-tool-preview-row--in_progress")).not.toBeNull();
+  expect(
+    container.querySelector(".todo-tool-preview-row--in_progress"),
+  ).not.toBeNull();
   expect(container.querySelector("[aria-label='Tool result']")).toBeNull();
   expect(container.querySelector("pre")).toBeNull();
 });
@@ -2227,7 +2236,9 @@ test("a fetched page renders as the markdown it already is", () => {
   expect(screen.getByTestId("tool-summary-target")).toHaveTextContent(
     "https://foxxycode.dev/",
   );
-  expect(screen.getByRole("heading", { name: "FoxxyCode" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: "FoxxyCode" }),
+  ).toBeInTheDocument();
   expect(document.querySelector(".tool-result-pre")).toBeNull();
 });
 
@@ -2262,7 +2273,11 @@ test("each answer claims one option, even when two carry the same label", () => 
       status="completed"
       argsText={JSON.stringify({
         questions: [
-          { question: "Which?", options: [{ label: "Yes" }, { label: "Yes" }] },
+          {
+            question: "Which?",
+            options: [{ label: "Yes" }, { label: "Yes" }],
+            custom: false,
+          },
         ],
       })}
       resultText={JSON.stringify({ answers: [["Yes"]] })}

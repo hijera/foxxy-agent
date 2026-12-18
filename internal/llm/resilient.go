@@ -131,7 +131,8 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context, _ *attemptClock) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		return p.inner.Complete(ctx, stripped, tools)
 	})
 }
@@ -167,6 +168,7 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
 	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		attempt.Add(1)
 		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded, hasReceiver))
 	})

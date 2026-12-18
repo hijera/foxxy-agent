@@ -45,10 +45,10 @@ A model switched to has its context window read at once, the window its provider
 
 `/nothink` and `/reasoning off` are offered only when the model entry explicitly sets `allow_reasoning_off: true`. The default is `false`: FoxxyCode cannot infer that a provider/model deployment honours the request, so the operator enables the choice only after verifying that deployment.
 
-- Hybrid Qwen3 models on an OpenAI-compatible server receive `chat_template_kwargs.enable_thinking: false`;
-- Anthropic models receive no thinking block;
-- the Codex backend receives `none`;
-- another provider/model deployment uses its existing `off` mapping.
+- Hybrid Qwen3 models receive `chat_template_kwargs.enable_thinking: false` when the server lists that switch or its capabilities are unknown. Without that switch, FoxxyCode uses `reasoning.enabled: false` on aggregators that list only the reasoning object, or `reasoning_effort: none` where supported.
+- For adaptive Anthropic models that allow thinking to be turned off, FoxxyCode sends `thinking.type: disabled`. For older models it omits the thinking block. Models that always think never offer `off`, even with `allow_reasoning_off: true`.
+- The Codex backend receives `none`.
+- Other providers use their own mapping for `off`.
 
 Without the opt-in, the command is refused with the levels the model does offer. An explicit empty `reasoning_levels: []` hides the selector and `off` even when the opt-in is set. When you switch to a model that does not offer the stored level, the session runs at that model's default, and the selectors and the snapshot show the level actually used.
 

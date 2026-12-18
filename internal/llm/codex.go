@@ -285,12 +285,7 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 		case "response.failed":
 			// A failed response carries its explanation on the response
 			// object, not on the event.
-			code := strings.TrimSpace(string(ev.Response.Error.Code))
-			msg := strings.TrimSpace(ev.Response.Error.Message)
-			if code != "" && msg != "" {
-				msg = code + ": " + msg
-			}
-			return nil, codexStreamEventError(code, msg, "codex response failed", emitted)
+			return nil, codexStreamEventError(string(ev.Response.Error.Code), ev.Response.Error.Message, "codex response failed", emitted)
 		default:
 			// The Responses event vocabulary is large and versioned, and this switch
 			// handles only a slice of it. Anything else that arrived is the server
@@ -498,19 +493,28 @@ func codexErrorDetail(raw []byte) string {
 }
 
 // codexStreamEventError reports a failure the backend sent inside the stream.
-// Preserve an explicit context refusal even when its message is empty.
-// Other failures before output still use the text-based retry classifier.
+// Read the status before prefixing the message with the provider's code.
+// Otherwise "server_error: 503 ..." hides a leading outage status.
 func codexStreamEventError(code, msg, fallback string, emitted bool) error {
 	code = strings.TrimSpace(code)
 	msg = strings.TrimSpace(msg)
+	var status int
+	if code != contextOverflowCode {
+		status = outageStatusFromText(code)
+		if status == 0 {
+			status = outageStatusFromText(msg)
+		}
+	}
 	if msg == "" {
 		msg = code
+	} else if code != "" {
+		msg = code + ": " + msg
 	}
 	if msg == "" {
 		msg = fallback
 	}
-	if emitted || code == contextOverflowCode {
-		return fmt.Errorf("codex stream: %w", &streamServerError{providerCode: code, msg: msg, emitted: emitted})
+	if emitted || status != 0 || code == contextOverflowCode {
+		return fmt.Errorf("codex stream: %w", &streamServerError{code: status, providerCode: code, msg: msg, emitted: emitted})
 	}
 	return fmt.Errorf("codex stream: %s", msg)
 }

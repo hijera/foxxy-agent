@@ -159,7 +159,10 @@ func fileText(ip ImagePart, mime string) string {
 		return omittedFile(label, mime)
 	}
 	body, _, err := textenc.DecodeToUTF8(data)
-	if err != nil || strings.ContainsRune(body, 0) {
+	// A text file can contain a literal NUL. Keep a single one in declared
+	// text, but still reject binary payloads sent under a generic MIME type.
+	nuls := strings.Count(body, "\x00")
+	if err != nil || nuls > 1 || (nuls == 1 && !strings.HasPrefix(mime, "text/")) {
 		return omittedFile(label, mime)
 	}
 	if len(body) > maxInlinedFileBytes {

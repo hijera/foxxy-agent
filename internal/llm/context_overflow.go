@@ -90,6 +90,10 @@ var contextLengthRefusal = regexp.MustCompile(`\b(?:(?:maximum (?:context|prompt
 // describes an output cap, which shortening the prompt cannot fix.
 var inputTokenRefusal = regexp.MustCompile(`\b(?:input(?: token count| length)?|prompt(?: token count)?|request)(?: \(\d+\))? exceeds the maximum number of tokens allowed\b`)
 
+// "Too many tokens" can describe a cap on the completion alone. Explicit
+// evidence that the combined request exceeded the window takes precedence.
+var outputTokenCap = regexp.MustCompile(`\b(?:max_(?:completion_|output_)?tokens|(?:for|in) (?:the )?(?:completion|output|response)|(?:completion|output) tokens?)\b`)
+
 // A quota can also arrive as HTTP 413, even when the prompt fits the model.
 var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
 
@@ -145,7 +149,7 @@ func IsContextOverflow(err error) bool {
 		}
 	}
 	// Cohere and similar providers may only say "too many tokens".
-	return status != 0 && strings.Contains(text, "too many tokens")
+	return status != 0 && strings.Contains(text, "too many tokens") && !outputTokenCap.MatchString(text)
 }
 
 // overflowText is what the provider said, for the classifier to read.

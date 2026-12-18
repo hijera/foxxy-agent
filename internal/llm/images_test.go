@@ -272,6 +272,19 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	}
 }
 
+func TestTextAttachmentWithIsolatedNUL(t *testing.T) {
+	body := strings.Repeat("status OK\n", 100) + "\x00last line"
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	ip := ImagePart{Name: "out.log", DataURL: "data:text/plain;base64," + encoded}
+	if got := AttachmentText(ip); !strings.Contains(got, body) {
+		t.Fatalf("text attachment lost: %.100q", got)
+	}
+	ip.DataURL = "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte("PK\x03\x04\x00\x00content"))
+	if got := AttachmentText(ip); strings.Contains(got, "content") {
+		t.Fatalf("binary attachment inlined: %q", got)
+	}
+}
+
 func TestWindows1251AttachmentDecodedBeforeTruncation(t *testing.T) {
 	const line = "ERROR 412 Ошибка доступа к файлу при записи данных\n"
 	for _, n := range []int{1, 900} {
