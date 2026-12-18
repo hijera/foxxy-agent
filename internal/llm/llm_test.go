@@ -1029,3 +1029,34 @@ func TestFallbackChainOfOneIsTheProviderItself(t *testing.T) {
 		t.Fatalf("an empty chain must be nil, got %T", got)
 	}
 }
+
+func TestAnthropicStreamPartialOutputUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		firstDelta string
+		finalUsage string
+		want       int
+	}{
+		{"start only", "", `{"input_tokens":42}`, 3},
+		{"partial update", `{"output_tokens":16}`, `{"input_tokens":42}`, 16},
+		{"explicit zero", `{"output_tokens":16}`, `{"input_tokens":42,"output_tokens":0}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := anthropicEvents(anthropicTextBlock(0, "ok"))
+			events[0] = strings.Replace(events[0], `"output_tokens":0`, `"output_tokens":3`, 1)
+			if tc.firstDelta != "" {
+				events = append(events, `{"type":"message_delta","delta":{},"usage":`+tc.firstDelta+`}`)
+			}
+			events = append(events, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":`+tc.finalUsage+`}`, `{"type":"message_stop"}`)
+			p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+			defer done()
+			r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.InputTokens != 42 || r.OutputTokens != tc.want {
+				t.Fatalf("usage = %d/%d, want 42/%d", r.InputTokens, r.OutputTokens, tc.want)
+			}
+		})
+	}
+}

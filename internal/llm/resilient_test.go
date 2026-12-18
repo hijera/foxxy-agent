@@ -1393,3 +1393,17 @@ func TestCallEventHoldsNoRequestReference(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenCountsAreNotHTTPStatuses(t *testing.T) {
+	for _, msg := range []string{"503 input tokens", "openai stream: 429 tokens", "usage: 502 completion tokens", "request contains 4500 tokens"} {
+		err := errors.New(msg)
+		if got := HTTPStatus(err); got != 0 || isRetryableLLMError(err) {
+			t.Errorf("%q: status %d, want no status or retry", msg, got)
+		}
+	}
+	for _, msg := range []string{"HTTP 503: 429 tokens", "upstream returned 503 Service Unavailable after 429 tokens", `{"code":"503","message":"429 tokens"}`} {
+		if got := HTTPStatus(errors.New(msg)); got != 503 {
+			t.Errorf("%q: status %d, want 503", msg, got)
+		}
+	}
+}

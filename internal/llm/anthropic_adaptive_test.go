@@ -211,6 +211,17 @@ func TestAnthropicThinkingCarrierReplay(t *testing.T) {
 			want: []string{"thinking::sigA", "tool_use:call_1"},
 		},
 		{
+			name: "a text block between calls after a single thinking block",
+			blocks: []anthropicReplayBlock{
+				{Type: "thinking", Thinking: "plan", Signature: "sigA"},
+				{Type: "tool_use", ID: "call_1"},
+				{Type: "text", Text: "Next."},
+				{Type: "tool_use", ID: "call_2"},
+			},
+			msg:  Message{Content: "Next.", Reasoning: "plan", ToolCalls: []ToolCall{call, {ID: "call_2", Name: "glob", InputJSON: "{}"}}},
+			want: []string{"thinking:plan:sigA", "tool_use:call_1", "text:Next.", "tool_use:call_2"},
+		},
+		{
 			name: "a progress note before the tool call",
 			blocks: []anthropicReplayBlock{
 				{Type: "thinking", Thinking: "plan", Signature: "sigA"},

@@ -281,15 +281,16 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 				incompleteReason = reason
 			}
 		case "error":
-			return nil, codexStreamEventError(ev.Message, "codex stream error", emitted)
+			return nil, codexStreamEventError(ev.Code, ev.Message, "codex stream error", emitted)
 		case "response.failed":
 			// A failed response carries its explanation on the response
 			// object, not on the event.
+			code := strings.TrimSpace(string(ev.Response.Error.Code))
 			msg := strings.TrimSpace(ev.Response.Error.Message)
-			if code := strings.TrimSpace(string(ev.Response.Error.Code)); code != "" && msg != "" {
+			if code != "" && msg != "" {
 				msg = code + ": " + msg
 			}
-			return nil, codexStreamEventError(msg, "codex response failed", emitted)
+			return nil, codexStreamEventError(code, msg, "codex response failed", emitted)
 		default:
 			// The Responses event vocabulary is large and versioned, and this switch
 			// handles only a slice of it. Anything else that arrived is the server
@@ -367,7 +368,7 @@ func (p *codexProvider) Stream(ctx context.Context, messages []Message, tools []
 		if terminal != "" {
 			// Not a cut, so not a truncation, but held to the same rule: once
 			// deltas reached the caller no retry replays them.
-			streamErr = codexStreamEventError("response incomplete: "+incompleteReason, "", emitted)
+			streamErr = codexStreamEventError("", "response incomplete: "+incompleteReason, "", emitted)
 		}
 		return cutPartial(), streamErr
 	}
@@ -497,16 +498,19 @@ func codexErrorDetail(raw []byte) string {
 }
 
 // codexStreamEventError reports a failure the backend sent inside the stream.
-// Before any chunk reached the caller its text is classified like any other
-// error; after that it is a streamServerError marked as emitted, which no
-// retry replays whatever its message happens to contain.
-func codexStreamEventError(msg, fallback string, emitted bool) error {
+// Preserve an explicit context refusal even when its message is empty.
+// Other failures before output still use the text-based retry classifier.
+func codexStreamEventError(code, msg, fallback string, emitted bool) error {
+	code = strings.TrimSpace(code)
 	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		msg = code
+	}
 	if msg == "" {
 		msg = fallback
 	}
-	if emitted {
-		return fmt.Errorf("codex stream: %w", &streamServerError{msg: msg, emitted: true})
+	if emitted || code == contextOverflowCode {
+		return fmt.Errorf("codex stream: %w", &streamServerError{providerCode: code, msg: msg, emitted: emitted})
 	}
 	return fmt.Errorf("codex stream: %s", msg)
 }

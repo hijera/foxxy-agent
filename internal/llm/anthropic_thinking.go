@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,24 +58,13 @@ type anthropicThinkingCarrier struct {
 
 // anthropicThinkingSignature packs an answer's blocks for
 // Message.ReasoningSignature: "" when it has no thinking to replay, the bare
-// signature when the answer's only thinking block opens it, signed and with
-// text (the shape every answer had before adaptive thinking, stored as
-// before), and the carrier otherwise. A block cut before its signature counts
-// too: its text is in Response.Reasoning, which a bare signature replays.
+// signature when the flat message fields reconstruct the original order,
+// and the carrier otherwise.
 func anthropicThinkingSignature(blocks []anthropicReplayBlock) string {
-	replayable, thinking := 0, 0
-	for _, b := range blocks {
-		if b.Type == anthropicBlockThinking || b.Type == anthropicBlockRedacted {
-			thinking++
-		}
-		if b.replayableThinking() {
-			replayable++
-		}
-	}
-	if replayable == 0 {
+	if !slices.ContainsFunc(blocks, anthropicReplayBlock.replayableThinking) {
 		return ""
 	}
-	if thinking == 1 && blocks[0].Type == anthropicBlockThinking && blocks[0].Signature != "" && blocks[0].Thinking != "" {
+	if canReplayBare(blocks) {
 		return blocks[0].Signature
 	}
 	kept := make([]anthropicReplayBlock, 0, len(blocks))
@@ -91,6 +81,25 @@ func anthropicThinkingSignature(blocks []anthropicReplayBlock) string {
 		return ""
 	}
 	return string(raw)
+}
+
+// A bare signature replays one signed thought, optionally one text block,
+// then the tool calls. Even an unfinished second thought changes the
+// reasoning text associated with the first signature.
+func canReplayBare(blocks []anthropicReplayBlock) bool {
+	if len(blocks) == 0 || blocks[0].Type != anthropicBlockThinking || blocks[0].Thinking == "" || blocks[0].Signature == "" {
+		return false
+	}
+	rest := blocks[1:]
+	if len(rest) > 0 && rest[0].Type == anthropicBlockText {
+		rest = rest[1:]
+	}
+	for _, b := range rest {
+		if b.Type != anthropicBlockToolUse {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeAnthropicThinking reads Message.ReasoningSignature back: the carrier

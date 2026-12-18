@@ -279,7 +279,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 
 		case anthropic.MessageDeltaEvent:
 			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
-			outputTokens = int(e.Usage.OutputTokens)
+			if e.Usage.JSON.OutputTokens.Valid() {
+				outputTokens = int(e.Usage.OutputTokens)
+			}
 			// A final delta normally carries only output usage. Anthropic may
 			// also replace the input counters after a model fallback mid-stream.
 			if anthropicDeltaReportsInput(e.Usage) {
@@ -298,6 +300,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageStartEvent:
+			outputTokens = int(e.Message.Usage.OutputTokens)
 			uncachedInput = e.Message.Usage.InputTokens
 			cacheCreation = e.Message.Usage.CacheCreationInputTokens
 			cacheRead = e.Message.Usage.CacheReadInputTokens

@@ -216,7 +216,7 @@ func TestIsContextOverflowOnErrorsWithoutAClientBehindThem(t *testing.T) {
 		{"devin quota", fmt.Errorf("devin chat: %w", devinErrorFromBody(429, []byte(`{"code":"resource_exhausted","message":"too many tokens"}`))), false},
 		{"mistral body relayed as text", errors.New("400 Bad Request: Prompt contains 10000 tokens and 0 draft tokens, too large for model with 8192 maximum context length"), true},
 		{"leading outage status", errors.New("503 upstream unavailable: maximum context length is 8192 tokens"), false},
-		{"leading token count", codexStreamEventError("503 tokens requested, maximum context length is 256 tokens", "", false), true},
+		{"leading token count", codexStreamEventError("", "503 tokens requested, maximum context length is 256 tokens", "", false), true},
 		{"leading input count", errors.New("503 input tokens over the limit of 256"), true},
 		{"a summarizer's refusal in the test providers", errors.New("400 Bad Request: this model's maximum context length is exceeded, reduce the length of the messages"), true},
 		{"the same text behind a provider label", fmt.Errorf("provider %q (http://127.0.0.1:8080/v1): %w", "local", errors.New("openai stream: 404 Not Found: Context limit is 49152 tokens; prompt=51402")), true},
@@ -274,8 +274,7 @@ func TestContextOverflowThroughTheProviderChainIsAskedOnce(t *testing.T) {
 	}
 }
 
-// httpStatusFromError reads a status out of the words of an untyped error, and
-// "4500 tokens" holds "500 ". The refusal is still not retried.
+// A token count ending in 500 must not turn a refusal into an outage.
 func TestContextOverflowTextThatLooksLikeAServerErrorIsNotRetried(t *testing.T) {
 	err := errors.New("400 Bad Request: This model's maximum context length is 4096 tokens. However, your messages resulted in 4500 tokens.")
 	if !IsContextOverflow(err) {
@@ -304,7 +303,7 @@ func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
 		"503 Service Unavailable: failed to load the model: the maximum context length is not available",
 		"503 Service Unavailable: model unavailable (maximum context length is 8192 tokens)",
 	} {
-		err := codexStreamEventError(msg, "", false)
+		err := codexStreamEventError("server_error", msg, "", false)
 		if IsContextOverflow(err) || !isRetryableLLMError(err) {
 			t.Errorf("expected a retryable outage for %v", err)
 		}

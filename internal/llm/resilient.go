@@ -548,10 +548,8 @@ func isRetryableLLMError(err error) bool {
 	if errors.As(err, &sse) && sse.emitted {
 		return false
 	}
-	// A request the provider refused for its size is refused again the same
-	// way. Typed statuses already keep it out of the switch below, but an
-	// error that reached this far as text is read for a status by its digits,
-	// and "your messages resulted in 4500 tokens" holds a "500 ".
+	// Retrying a context refusal requires a smaller request, even when
+	// the provider wraps it in an otherwise retryable status.
 	if IsContextOverflow(err) {
 		return false
 	}
@@ -753,6 +751,9 @@ func httpStatusFromError(err error) int {
 	if code := outageStatusFromText(s); code != 0 {
 		return code
 	}
+	// The fallback also sees counts in the middle of a message. Remove
+	// complete counts before looking for a status anywhere in the text.
+	s = tokenCountInError.ReplaceAllString(s, "")
 	for _, code := range []int{429, 408, 500, 502, 503, 504} {
 		needle := strconv.Itoa(code)
 		if strings.Contains(s, needle+" ") || strings.Contains(s, `"code":"`+needle+`"`) {
@@ -762,9 +763,12 @@ func httpStatusFromError(err error) int {
 	return 0
 }
 
+const tokenCountSuffix = `\s+(?:(?:input|output|prompt|completion)\s+)?tokens?\b`
+
 var (
+	tokenCountInError   = regexp.MustCompile(`(?i)\b\d+` + tokenCountSuffix)
 	labeledOutageStatus = regexp.MustCompile(`(?i)\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)(?:\s*[:=]\s*|\s+)(408|429|5\d\d)\b`)
-	leadingOutageStatus = regexp.MustCompile(`(?i)(?:^|\b(?:codex|openai|anthropic) (?:stream|complete):)\s*(408|429|5\d\d)\b(\s+(?:(?:input|output|prompt|completion)\s+)?tokens?\b)?`)
+	leadingOutageStatus = regexp.MustCompile(`(?i)(?:^|\b(?:codex|openai|anthropic) (?:stream|complete):)\s*(408|429|5\d\d)\b(` + tokenCountSuffix + `)?`)
 )
 
 // A flattened error can start with a bare status, including just after
