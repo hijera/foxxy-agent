@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -118,6 +119,32 @@ func collectToolCalls() (*streamedCalls, func(StreamChunk)) {
 		if c.ToolCall != nil {
 			s.completed = append(s.completed, *c.ToolCall)
 		}
+	}
+}
+
+func TestAnthropicStreamReplaysFragmentedBlocks(t *testing.T) {
+	text := slices.Insert(anthropicTextBlock(1, "read "), 2,
+		`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"it"}}`)
+	thinking := slices.Insert(anthropicThinkingBlock(2, "step ", "B"), 2,
+		`{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"two"}}`,
+		`{"type":"content_block_delta","index":2,"delta":{"type":"signature_delta","signature":"sig"}}`)
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"), text, thinking,
+		anthropicToolUseBlock(3, "id", "read", "{}"), anthropicMessageEnd("tool_use"))
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []anthropicReplayBlock{
+		{Type: "thinking", Thinking: "plan", Signature: "sigA"},
+		{Type: "text", Text: "read it"},
+		{Type: "thinking", Thinking: "step two", Signature: "sigB"},
+		{Type: "tool_use", ID: "id"},
+	}
+	carrier, _ := decodeAnthropicThinking(resp.ReasoningSignature)
+	if resp.Content != "read it" || resp.Reasoning != "plan\n\nstep two" || carrier == nil || !reflect.DeepEqual(carrier.Blocks, want) {
+		t.Fatalf("content=%q, reasoning=%q, replay=%s", resp.Content, resp.Reasoning, resp.ReasoningSignature)
 	}
 }
 

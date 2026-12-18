@@ -446,13 +446,25 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 			break
 		}
 
+		// A finish chunk and a later usage-only summary can report different
+		// subsets of the counters. Only an explicit zero resets a counter.
+		if u := &chunk.Usage; chunk.JSON.Usage.Valid() {
+			if u.JSON.PromptTokens.Valid() {
+				inputTokens = int(u.PromptTokens)
+			}
+			if u.JSON.CompletionTokens.Valid() {
+				outputTokens = int(u.CompletionTokens)
+			}
+			if u.PromptTokensDetails.JSON.CachedTokens.Valid() {
+				cachedInputTokens = int(u.PromptTokensDetails.CachedTokens)
+			}
+			if u.CompletionTokensDetails.JSON.ReasoningTokens.Valid() {
+				reasoningTokens = int(u.CompletionTokensDetails.ReasoningTokens)
+			}
+		}
 		if len(chunk.Choices) == 0 {
 			if chunk.Usage.TotalTokens > 0 {
-				tr.marker("usage", fmt.Sprintf("in=%d out=%d", chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens))
-				inputTokens = int(chunk.Usage.PromptTokens)
-				outputTokens = int(chunk.Usage.CompletionTokens)
-				cachedInputTokens = int(chunk.Usage.PromptTokensDetails.CachedTokens)
-				reasoningTokens = int(chunk.Usage.CompletionTokensDetails.ReasoningTokens)
+				tr.marker("usage", fmt.Sprintf("in=%d out=%d", inputTokens, outputTokens))
 			}
 			progress()
 			continue
@@ -515,13 +527,6 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 				onChunk(StreamChunk{ToolCallDelta: &ToolCall{ID: b.id, Name: b.name, InputJSON: b.args[b.progressBytes:]}})
 				b.progressBytes = len(b.args)
 			}
-		}
-
-		if chunk.Usage.TotalTokens > 0 {
-			inputTokens = int(chunk.Usage.PromptTokens)
-			outputTokens = int(chunk.Usage.CompletionTokens)
-			cachedInputTokens = int(chunk.Usage.PromptTokensDetails.CachedTokens)
-			reasoningTokens = int(chunk.Usage.CompletionTokensDetails.ReasoningTokens)
 		}
 
 		var newToolCall string

@@ -111,6 +111,12 @@ func IsContextOverflow(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// A broken SSE frame quotes model output in its diagnostic. Those bytes
+	// cannot establish that the provider refused the request.
+	var undecodable *streamUndecodableError
+	if IsStreamTruncated(err) || errors.As(err, &undecodable) {
+		return false
+	}
 	var oai *openai.Error
 	if errors.As(err, &oai) && oai.Code == contextOverflowCode {
 		return true
@@ -122,6 +128,9 @@ func IsContextOverflow(err error) bool {
 		return false
 	}
 	text := strings.ToLower(overflowText(err))
+	if status == 0 && explicitOutageStatus.MatchString(text) {
+		return false
+	}
 	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
 		return false
 	}

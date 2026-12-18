@@ -744,6 +744,10 @@ func httpStatusFromError(err error) int {
 		return dev.status
 	}
 	s := err.Error()
+	if match := explicitOutageStatus.FindStringSubmatch(s); match != nil {
+		code, _ := strconv.Atoi(match[1])
+		return code
+	}
 	for _, code := range []int{429, 408, 500, 502, 503, 504} {
 		needle := strconv.Itoa(code)
 		if strings.Contains(s, needle+" ") || strings.Contains(s, `"code":"`+needle+`"`) {
@@ -752,6 +756,10 @@ func httpStatusFromError(err error) int {
 	}
 	return 0
 }
+
+// Flattened provider errors can put punctuation right after the status.
+// Require a label and a complete number so token counts cannot match.
+var explicitOutageStatus = regexp.MustCompile(`(?i)\b(?:http|status(?: code)?)(?:\s*[:=]\s*|\s+)(429|5\d\d)\b`)
 
 // HTTPStatus returns the HTTP status behind a provider error, or 0 when the error is not an
 // HTTP failure. Lets a caller that does not retry (inline completion) still tell a rate limit

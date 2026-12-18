@@ -202,9 +202,16 @@ func anthropicToolUseParam(tc ToolCall) anthropic.ContentBlockParamUnion {
 	return anthropic.NewToolUseBlock(tc.ID, inputMap, tc.Name)
 }
 
+// Accumulate fragments per block without copying the entire prefix on each
+// delta. A signature can span several deltas just like the thinking it signs.
+type anthropicStreamBlock struct {
+	kind, data, id            string
+	text, thinking, signature strings.Builder
+}
+
 // anthropicBlockLog records the blocks of a streamed answer by their index,
 // which is the block's position in the answer.
-type anthropicBlockLog map[int64]*anthropicReplayBlock
+type anthropicBlockLog map[int64]*anthropicStreamBlock
 
 // ordered returns the recorded blocks in the order the model wrote them.
 func (l anthropicBlockLog) ordered() []anthropicReplayBlock {
@@ -215,7 +222,11 @@ func (l anthropicBlockLog) ordered() []anthropicReplayBlock {
 	sort.Slice(indexes, func(a, b int) bool { return indexes[a] < indexes[b] })
 	out := make([]anthropicReplayBlock, 0, len(indexes))
 	for _, i := range indexes {
-		out = append(out, *l[i])
+		b := l[i]
+		out = append(out, anthropicReplayBlock{
+			Type: b.kind, Data: b.data, ID: b.id,
+			Text: b.text.String(), Thinking: b.thinking.String(), Signature: b.signature.String(),
+		})
 	}
 	return out
 }

@@ -109,6 +109,31 @@ func TestOpenAIStreamReadsReasoningTokensOnTheFinishChunk(t *testing.T) {
 	}
 }
 
+func TestOpenAIStreamMergesUsageDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, summary string
+		want          int
+	}{
+		{"omitted", `{"prompt_tokens":10,"completion_tokens":31,"total_tokens":41}`, 25},
+		{"empty details", `{"completion_tokens":31,"completion_tokens_details":{}}`, 25},
+		{"explicit zero", `{"completion_tokens":31,"completion_tokens_details":{"reasoning_tokens":0}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := streamStubProvider(t, aggregatorChunk(`{"content":"ok"}`)+
+				`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":30,"total_tokens":40,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens_details":{"reasoning_tokens":25}}}`+"\n\n"+
+				`data: {"choices":[],"usage":`+tc.summary+`}`+"\n\ndata: [DONE]\n\n")
+			defer done()
+			resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.ReasoningTokens != tc.want || resp.CachedInputTokens != 5 || resp.InputTokens != 10 || resp.OutputTokens != 31 {
+				t.Fatalf("reasoning=%d cached=%d input=%d output=%d", resp.ReasoningTokens, resp.CachedInputTokens, resp.InputTokens, resp.OutputTokens)
+			}
+		})
+	}
+}
+
 func TestOpenAICompleteReadsAggregatorReasoningAndTokens(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

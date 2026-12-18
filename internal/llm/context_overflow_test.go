@@ -265,6 +265,9 @@ func TestContextOverflowTextThatLooksLikeAServerErrorIsNotRetried(t *testing.T) 
 
 func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
 	for _, msg := range []string{
+		"upstream HTTP 502 temporarily down, maximum context length is 8192 tokens",
+		"status 503: no workers, maximum context length is 8192 tokens",
+		"HTTP 502: model restarting; maximum context length is 8192 tokens",
 		"503 Service Unavailable: cannot determine the context limit",
 		"503 Service Unavailable: failed to load the model: the maximum context length is not available",
 		"503 Service Unavailable: model unavailable (maximum context length is 8192 tokens)",
@@ -281,6 +284,27 @@ func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
 		if IsContextOverflow(errors.New(msg)) {
 			t.Errorf("model unavailable, not a request size refusal: %s", msg)
 		}
+	}
+}
+
+func TestContextOverflowIgnoresBrokenStreamPayload(t *testing.T) {
+	const cut = `data: {"choices":[{"index":0,"delta":{"content":"prompt is too long`
+	for _, tc := range []struct {
+		name, body       string
+		truncated, retry bool
+	}{
+		{"cut before output", cut, true, true},
+		{"cut after output", aggregatorChunk(`{"content":"visible"}`) + cut, true, false},
+		{"corrupt frame", "data: invalid JSON: prompt is too long\n\n", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := streamStubProvider(t, tc.body)
+			defer done()
+			_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err == nil || IsStreamTruncated(err) != tc.truncated || IsContextOverflow(err) || isRetryableLLMError(err) != tc.retry {
+				t.Fatalf("err=%v, truncated=%t, overflow=%t, retry=%t", err, IsStreamTruncated(err), IsContextOverflow(err), isRetryableLLMError(err))
+			}
+		})
 	}
 }
 

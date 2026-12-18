@@ -155,7 +155,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	stream := p.client.Messages.NewStreaming(ctx, params)
 	defer func() { _ = stream.Close() }()
 
-	var fullContent string
+	var contentBuf strings.Builder
 	var toolCalls []ToolCall
 	var stopReason string
 	var inputTokens, outputTokens, cachedInputTokens int
@@ -212,27 +212,27 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		case anthropic.ContentBlockDeltaEvent:
 			switch d := e.Delta.AsAny().(type) {
 			case anthropic.TextDelta:
-				fullContent += d.Text
+				contentBuf.WriteString(d.Text)
 				if b := blockLog[e.Index]; b != nil {
-					b.Text += d.Text
+					b.text.WriteString(d.Text)
 				}
 				emit(StreamChunk{TextDelta: d.Text})
 			case anthropic.ThinkingDelta:
 				b := blockLog[e.Index]
 				// A later thinking block (a progress note before the next tool
 				// call) reads as a paragraph of its own.
-				if d.Thinking != "" && b != nil && b.Thinking == "" && thinkingBuf.Len() > 0 {
+				if d.Thinking != "" && b != nil && b.thinking.Len() == 0 && thinkingBuf.Len() > 0 {
 					thinkingBuf.WriteString("\n\n")
 					emit(StreamChunk{ReasoningDelta: "\n\n"})
 				}
 				if b != nil {
-					b.Thinking += d.Thinking
+					b.thinking.WriteString(d.Thinking)
 				}
 				thinkingBuf.WriteString(d.Thinking)
 				emit(StreamChunk{ReasoningDelta: d.Thinking})
 			case anthropic.SignatureDelta:
 				if b := blockLog[e.Index]; b != nil {
-					b.Signature = d.Signature
+					b.signature.WriteString(d.Signature)
 				}
 				progress()
 			case anthropic.InputJSONDelta:
@@ -252,13 +252,15 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			cb := e.ContentBlock
 			switch cb.Type {
 			case anthropicBlockThinking:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockThinking, Signature: cb.Signature}
+				b := &anthropicStreamBlock{kind: cb.Type}
+				b.signature.WriteString(cb.Signature)
+				blockLog[e.Index] = b
 			case anthropicBlockRedacted:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockRedacted, Data: cb.Data}
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, data: cb.Data}
 			case anthropicBlockText:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockText}
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type}
 			case anthropicBlockToolUse:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockToolUse, ID: cb.ID}
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, id: cb.ID}
 				toolUseMap[e.Index] = &toolUseAccum{
 					id:   cb.ID,
 					name: cb.Name,
@@ -300,6 +302,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		}
 	}
 
+	fullContent := contentBuf.String()
 	if err := stream.Err(); err != nil {
 		if errors.Is(err, context.Canceled) {
 			partialTools := finalizeAnthropicToolUses()
