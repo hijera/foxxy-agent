@@ -24,7 +24,7 @@ type SkillSummary struct {
 // BuiltinCommands returns the deterministic built-in slash commands (they run
 // without an LLM turn, unlike skills). Shared by the ACP available-commands
 // update and the HTTP commands endpoint so both surfaces stay in sync. compact
-// is included while compaction is enabled. Goal, plugin and export are always present.
+// is included while compaction is enabled. Goal, plugin, export and worktree are always present.
 func BuiltinCommands(compactEnabled bool) []SkillSummary {
 	cmds := make([]SkillSummary, 0, 4)
 	if compactEnabled {
@@ -44,6 +44,10 @@ func BuiltinCommands(compactEnabled bool) []SkillSummary {
 	cmds = append(cmds, SkillSummary{
 		Name:        "plugin",
 		Description: "Manage skill plugins and marketplaces: marketplace list|add|remove|sync, install, remove, enable, disable",
+	})
+	cmds = append(cmds, SkillSummary{
+		Name:        "worktree",
+		Description: "Move the chat into a git worktree or back: /worktree <branch> [--from-head], /worktree exit [--keep | --remove [--force]], /worktree",
 	})
 	return cmds
 }

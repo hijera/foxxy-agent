@@ -8,6 +8,40 @@ from upstream_rebrand import scan_text
 
 
 class PackageTests(GitRepoCase):
+    def test_combined_sync_uses_one_target_and_previews_by_default(self):
+        import contextlib
+        import io
+        import sys
+        from unittest.mock import patch
+        import upstream
+
+        self.write("pkg/file.go", "package example\n")
+        self.commit("upstream release")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", self.base)
+        args = ["upstream.py", "--repo", str(self.root), "sync-sources", "--with-imports",
+                "--from", self.base, "--to", target[:12], "--format", "json"]
+        for write in (False, True):
+            output = io.StringIO()
+            with patch.object(sys, "argv", args + (["--write"] if write else [])), \
+                    patch.object(upstream, "pin_imports", return_value={"target": target, "written": write}) as pin, \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(upstream.main(), 0)
+            pin.assert_called_once_with(self.root.resolve(), target, upstream.git, write)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["imports"]["target"], report["target"])
+            self.assertEqual((self.root / "pkg/file.go").exists(), write)
+
+    def test_combined_sync_stops_before_writing_sources_if_pin_fails(self):
+        self.write("pkg/file.go", "package example\n")
+        self.commit("upstream without a module")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "--detach", self.base)
+        result = self.run_script("sync-sources", "--from", self.base, "--to", target,
+                                 "--with-imports", "--write", expected=2)
+        self.assertIn("module identity", result.stderr)
+        self.assertFalse((self.root / "pkg/file.go").exists())
+
     def test_exact_import_boundary(self):
         for suffix, owner in (("tui", "EvilFreelancer/coddy-agent"),
                               ("tui2", "hijera/foxxycode-agent"),

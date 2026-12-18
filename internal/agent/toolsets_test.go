@@ -90,7 +90,7 @@ func TestToolCallRefusedByModePlan(t *testing.T) {
 	}
 	for _, name := range []string{
 		"write", "edit", "apply_patch", "config_set", "config_commit", "config_rollback",
-		"foxxycode_todo_plan_replace", "foxxycode_todo_item_add", "worktree_create",
+		"foxxycode_todo_plan_replace", "foxxycode_todo_item_add", "worktree_open", "worktree_exit",
 		"no_such_tool", "",
 	} {
 		msg, refused := toolCallRefusedByMode("plan", name)

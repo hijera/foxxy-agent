@@ -1,5 +1,11 @@
 # FoxxyCode embedded UI specification
 
+![The Copy submenu on a shared file card](../assets/web-ui/file-actions-dark-1280.png)
+
+*Choose the absolute path, relative path or file name.*
+
+File paths in answers open in Files after a workspace check. A shared file card opens its source. If that file disappears, the card marks it deleted and keeps the saved download. Copy lists the paths and file name in a submenu on desktop and directly in the menu on a phone. To leave a linked worktree, use the arrow next to its branch. See [Git worktrees](../features/worktrees.md).
+
 This page captures the original UI requirements and the intended end state. It is a functional spec and a design contract, with a screenshot of each surface next to the section that specifies it. The visual tokens and component contracts are in [DESIGN.md](../../DESIGN.md).
 
 ![A read of screenshot.png: the picture previewed under the row, then the answer](../assets/read-image-preview-dark-1280.png)

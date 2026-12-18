@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/mcp"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/subagents"
 )
@@ -110,7 +111,7 @@ func (s *Server) foxxycodeSubagentsList(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"object":    "foxxycode.subagent_list",
-		"workspace": cat.workspace,
+		"workspace": mcp.TrustWorkspace(cat.workspace),
 		"policy":    cat.policy,
 		"items":     cat.entries(),
 	})

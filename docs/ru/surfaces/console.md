@@ -1,5 +1,7 @@
 # Интерактивный консольный TUI (`foxxycode` / `foxxycode cli`)
 
+Если хук или [проверка безопасности команды](../features/decisions.md) требуют подтверждения, ответить должен человек даже в режиме `bypass`. Если ответить некому, команда отклоняется.
+
 Консоль - терминальный интерфейс, работающий на том же механизме, что и все остальные интерфейсы, - `session.Manager`, раннер агента и обновления сессии ACP. На стороне агента нет ничего специфичного для консоли - TUI служит четвёртым `UpdateSender` рядом с ACP, HTTP и Telegram-шлюзом.
 
 Сборка - `make build TAGS=cli` (или любой набор тегов, в который входит `cli`; рекомендуемый полный бинарник собирается командой `make build TAGS="http ui scheduler memory cli browser gateway swarm metrics"`). В сборках без этого тега `foxxycode cli` объясняет, как пересобрать бинарник, а `foxxycode` без аргументов по-прежнему печатает справку по использованию.
@@ -383,4 +385,4 @@ foxxycode hooks untrust <file> [--cwd DIR]
 
 <!-- docsgen:source sha256=2d5c6bffd7ea152f -->
 
-<!-- docsgen:source sha256=586c710de4b036cf -->
+<!-- docsgen:source sha256=b3832560f0a8bef1 -->

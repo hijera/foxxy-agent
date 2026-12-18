@@ -1,5 +1,7 @@
 # Building FoxxyCode from source
 
+`make print-revision` prints the current commit. `make build` passes it to the binary even inside a nested worktree.
+
 This page is the detailed reference for local builds. For a short version, see [Installation](../../README.en.md#install) in the root **README**.
 
 ## Prerequisites

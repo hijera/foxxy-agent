@@ -934,10 +934,10 @@ export const schemaTextRu: Record<string, string> = {
   "Before a goal is closed, a read-only subagent opens the workspace and confirms every requirement the check found met.":
     "Прежде чем закрыть цель, субагент с инструментами только на чтение открывает рабочую папку и подтверждает каждое требование, которое проверка сочла выполненным.",
   "Command safety (decisions)": "Безопасность команд (decisions)",
-  "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about, or rejected in bypass mode.":
-    "До проверки разрешения спрашивать у API decisions NeuralDeep, безопасна ли shell-команда. Безопасная выполняется без запроса; о небезопасной спрашивают или отклоняют её в режиме bypass.",
-  "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in ask and accept_edits and rejected in bypass. The allowlist, session grants, a hook's allow and commands you approved in a prompt are not checked.":
-    "Проверять вызовы run_command и ssh_run_command, которые вы не разрешили явно, до проверки разрешения. Безопасная команда выполняется без запроса; о небезопасной спрашивают в режимах ask и accept_edits, а в bypass её отклоняют. Команды из списка разрешённых, с грантом сессии, с allow от хука или одобренные вами в запросе не проверяются.",
+  "Ask the NeuralDeep decisions API whether a shell command is safe before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer.":
+    "До проверки разрешения спрашивать у API decisions NeuralDeep, безопасна ли shell-команда. Безопасная выполняется без запроса; для небезопасной запрашивается подтверждение даже в режиме bypass. Если ответить некому, команда отклоняется.",
+  "Check run_command and ssh_run_command calls you did not allow explicitly before the permission gate decides: a safe command runs without a prompt, an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer. The allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.":
+    "Проверять вызовы run_command и ssh_run_command, которые вы не разрешили явно, до проверки разрешения. Безопасная команда выполняется без запроса; для небезопасной запрашивается подтверждение даже в режиме bypass. Если ответить некому, команда отклоняется. Команды из списка разрешённых, с разрешением на эту конкретную команду в сессии, с allow от хука или одобренные вами в запросе не проверяются.",
   "Decisions model": "Модель decisions",
   "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request. clef-flash: up to 8192 tokens, ~150 ms.":
     "frida-decisions: проход энкодера, до 512 токенов текста команды, около 20 мс на запрос. clef-flash: до 8192 токенов, около 150 мс.",
@@ -992,8 +992,8 @@ export const schemaTextRu: Record<string, string> = {
   "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.":
     "Сколько сессий одна цепочка целей (/goal --then-file) может открыть одну за другой. 0 отключает цепочки.",
   Canvas: "Холст",
-  "The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.":
-    "Холст веб-интерфейса: доска с активными фреймами рядом с чатом, каждый фрейм запускает страницу рабочей папки в песочнице.",
+  "The canvas of the web UI: a .canvas file of the workspace shown in the Files window as a board of live frames, each a page of the workspace running in a sandbox.":
+    "В окне файлов холст из файла .canvas отображается как доска с активными фреймами. В каждом фрейме открывается страница проекта в песочнице.",
   "Allow common CDNs": "Разрешить общие CDN",
   "Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).":
     "Разрешить фрейму загружать библиотеки, стили и шрифты из jsDelivr, unpkg, cdnjs, Tailwind CDN и Google Fonts (по умолчанию включено).",

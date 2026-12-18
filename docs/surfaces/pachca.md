@@ -1,5 +1,7 @@
 # Pachca gateway
 
+A forced permission prompt from a hook or [command safety check](../features/decisions.md) requires a person even in `bypass` mode. Where nobody can answer, the command is refused.
+
 FoxxyCode can answer in [Pachca](https://pachca.com/) (Пачка), the corporate messenger, as an integration bot of your workspace. A person writes to the bot in a direct chat, mentions it in a group chat or replies to it in a thread, and the message starts or continues an agent turn; the answer streams into one message of the chat. The bot runs inside `foxxycode serve` next to the HTTP server and the Telegram bot, and every conversation is an ordinary FoxxyCode session, so the web UI shows it live.
 
 The adapter is deliberately smaller than the [Telegram gateway](gateway.md): it reads the bot's events history instead of receiving a webhook, so the machine running FoxxyCode needs no public address, and it covers chat turns, a few commands, buttons for the model menu and for subagent permission prompts, and woken turns.

@@ -186,7 +186,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionAddressesOnlyRealAssets(t *testing.T)
 	if err := os.WriteFile(elsewhere, pngBytes(t), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assetsDir, []llm.Message{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assetsDir, "", []llm.Message{
 		{
 			Role:       llm.RoleUser,
 			Content:    "look",
@@ -208,7 +208,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionIncludesFullSizeAssetURL(t *testing.T
 		t.Fatal(err)
 	}
 	writeThumbnail(t, dir, "photo one.png")
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", dir, []llm.Message{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", dir, "", []llm.Message{
 		{
 			Role:    llm.RoleUser,
 			Content: "look",
@@ -244,7 +244,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionNamesThePicturesOfAToolResult(t *test
 		t.Fatal(err)
 	}
 	writeThumbnail(t, dir, "shot-1a2b.png")
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", dir, []llm.Message{{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", dir, "", []llm.Message{{
 		Role:       llm.RoleTool,
 		ToolCallID: "r1",
 		Content:    "shot.png: PNG image, 4x3",
@@ -282,7 +282,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionAddressesTheCopiesOfAMovedBundle(t *t
 		t.Fatal(err)
 	}
 	recorded := filepath.Join(t.TempDir(), "sess_moved", "assets", asset)
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_moved", assetsDir, []llm.Message{{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_moved", assetsDir, "", []llm.Message{{
 		Role:       llm.RoleTool,
 		ToolCallID: "r1",
 		Content:    "shot.webp: WebP image, 4x3",

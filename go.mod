@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.12
 
 require (
-	github.com/EvilFreelancer/coddy-agent v0.0.0-20261018182257-d20b67354531
+	github.com/EvilFreelancer/coddy-agent v0.0.0-20261020104708-5ced4ddcffd0
 	github.com/EvilFreelancer/tgfake v1.1.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.1
 	github.com/VictoriaMetrics/metrics v1.44.1
@@ -88,4 +88,4 @@ require (
 
 tool github.com/EvilFreelancer/tgfake/cmd/tgfake
 
-replace github.com/EvilFreelancer/coddy-agent => github.com/coddy-project/coddy-agent v0.0.0-20261018182257-d20b67354531
+replace github.com/EvilFreelancer/coddy-agent => github.com/coddy-project/coddy-agent v0.0.0-20261020104708-5ced4ddcffd0

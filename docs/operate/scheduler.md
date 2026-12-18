@@ -1,5 +1,7 @@
 # Scheduler
 
+Only the main checkout schedules project jobs. The copy in a [linked worktree](../features/worktrees.md) is listed without a second cron schedule.
+
 ## Overview
 
 The scheduler is an optional cron-like runner. It reads flat `*.md` job files (YAML frontmatter plus markdown body) from two fixed places - your own jobs in **`${FOXXYCODE_HOME}/scheduler`** and the project jobs a repository carries in **`<workspace>/.foxxycode/scheduler`** - and starts each trusted job when due. A run is a **background agent task**: the same thing a `spawn_agent` call starts ([Subagents](../features/subagents.md)), a task of kind `agent` in the background task pool ([Background tasks](../features/background-tasks.md)) backed by a child session, both hanging under one session per job. That job session is the job's run history, and the runs panel of the web UI shows it the way the chat's Tasks panel shows a chat's tasks. The scheduler is compiled in only with the **`scheduler`** build tag.

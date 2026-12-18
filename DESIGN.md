@@ -1677,3 +1677,8 @@ The Context popover offers manual compaction independently of `compaction.auto_e
 The environment switcher sits in the rail and Background tasks sits in the chat header. The browser also shows Files in the header. The bar above the composer offers workspace picks before the first turn. After the chat starts, it names the workspace and its branch and opens Edits from the working copy counts. Appearance can move the changes to a card below the transcript with a file list, totals, Review and Discard all. Ctrl+S or Cmd+S toggles the card in that mode.
 
 The working copy counts and the card's Review button open Edits at its regular size with all diff bodies folded. **Open Edits expanded** under Appearance chooses the larger starting size and opens the first preview. The expand action changes the size for the current opening. Selecting a file on the card or in the tree opens its preview. A file header toggles its own preview, and the window menu can expand all diffs. Only open previews fetch their patches. The file header's **⋮** menu holds **Copy path** and, in a connected local editor, **Open in IDE** for text diffs. **Open in IDE** opens the native review without an information notification. Accept and Reject work per file revision.
+
+
+## Worktree navigation and file links
+
+The branch on a linked worktree has a return button. The confirmation shows uncommitted changes and commits at risk. Files uses an icon at every width. Verified workspace paths in messages open in Files. A shared file card opens its source and keeps the saved download when the source is gone. Copy uses a submenu on desktop and a flat list on a phone. Reveal remains available when the server supplies a reveal URL.

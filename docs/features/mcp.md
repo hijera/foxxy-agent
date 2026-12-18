@@ -1,5 +1,7 @@
 # MCP Server Integration
 
+Linked worktrees share project approvals and switches with the main checkout. Changing a server declaration requires approval of the new digest. Each checkout keeps its receipt. See [Git worktrees](worktrees.md).
+
 ## Overview
 
 The agent supports connecting to external MCP (Model Context Protocol) servers, which provide

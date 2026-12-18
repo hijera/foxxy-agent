@@ -277,6 +277,7 @@ func (s *Server) registerFoxxyCodeRoutes() {
 	s.registerSchedulerRoutes()
 	s.registerRewindRoute()
 	s.registerChangesRoutes()
+	s.registerWorktreeRoutes()
 	s.registerWorkspaceViewerRoutes()
 	s.registerCanvasRoutes()
 	s.registerSkillsManagementRoutes()
@@ -509,7 +510,9 @@ func (s *Server) foxxycodeSessionPermissionPost(w http.ResponseWriter, r *http.R
 	if out == "" {
 		switch opt {
 		case "reject":
-			out = "cancelled"
+			// A person chose Reject; cancelled is a prompt dismissed or
+			// never answered, which the decisions check tells apart.
+			out = "selected"
 		default:
 			out = "allow"
 		}
@@ -670,7 +673,10 @@ type foxxycodeToolCallRow struct {
 	Artifacts              []map[string]interface{} `json:"artifacts,omitempty"`
 }
 
-func artifactDTOs(sessionID string, artifacts []llm.Artifact) []map[string]interface{} {
+// artifactDTOs describes the shared files of a message for its cards. cwd is
+// the session's workspace now: sourceState says whether the file each was
+// copied from is still there, which is what the card opens in the Files window.
+func artifactDTOs(sessionID, cwd string, artifacts []llm.Artifact) []map[string]interface{} {
 	if sessionID == "" || len(artifacts) == 0 {
 		return nil
 	}
@@ -680,6 +686,9 @@ func artifactDTOs(sessionID string, artifacts []llm.Artifact) []map[string]inter
 			continue
 		}
 		row := map[string]interface{}{"id": a.ID, "name": a.Name, "sha256": a.SHA256, "size": a.Size, "sourcePath": a.SourcePath, "relativePath": a.SourceRelativePath, "url": "/foxxycode/sessions/" + url.PathEscape(sessionID) + "/artifacts/" + url.PathEscape(a.ID), "revealUrl": "/foxxycode/sessions/" + url.PathEscape(sessionID) + "/artifacts/" + url.PathEscape(a.ID) + "/reveal"}
+		if strings.TrimSpace(cwd) != "" {
+			row["sourceState"] = session.ArtifactSourceState(cwd, a.SourcePath, a.SourceRelativePath)
+		}
 		if artifactImageName(a.Name) {
 			row["previewUrl"] = "/foxxycode/sessions/" + url.PathEscape(sessionID) + "/artifacts/" + url.PathEscape(a.ID) + "/preview"
 		}
@@ -854,7 +863,7 @@ func (s *Server) foxxycodeToolCallsList(w http.ResponseWriter, r *http.Request) 
 			}
 			ordered[i].row.Status = "completed"
 			foxxycodeApplyResultPreview(&ordered[i].row, m.Content)
-			ordered[i].row.Artifacts = artifactDTOs(id, m.Artifacts)
+			ordered[i].row.Artifacts = artifactDTOs(id, st.GetCWD(), m.Artifacts)
 		}
 	}
 
@@ -922,7 +931,7 @@ func (s *Server) foxxycodeToolCallGet(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, m := range st.GetMessages() {
 		if m.Role == llm.RoleTool && m.ToolCallID == toolCallID {
-			if dtos := artifactDTOs(id, m.Artifacts); len(dtos) > 0 {
+			if dtos := artifactDTOs(id, st.GetCWD(), m.Artifacts); len(dtos) > 0 {
 				payload["artifacts"] = dtos
 			}
 			break
@@ -1471,7 +1480,7 @@ func (s *Server) addTurnProgress(out map[string]interface{}, id string) {
 }
 
 func llmMsgsToFoxxyCodeOpenAI(msgs []llm.Message) []map[string]interface{} {
-	return llmMsgsToFoxxyCodeOpenAIForSession("", "", msgs)
+	return llmMsgsToFoxxyCodeOpenAIForSession("", "", "", msgs)
 }
 
 // isRegularFile reports whether path is a regular file, a link not followed.
@@ -1496,7 +1505,7 @@ func recordedAsset(assetsDir, path string) string {
 	return filepath.Base(path)
 }
 
-func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.Message) []map[string]interface{} {
+func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm.Message) []map[string]interface{} {
 	out := make([]map[string]interface{}, 0, len(msgs))
 	for _, m := range msgs {
 		item := map[string]interface{}{
@@ -1523,7 +1532,7 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 			item["tool_call_id"] = m.ToolCallID
 		}
 		if len(m.Artifacts) > 0 {
-			item["artifacts"] = artifactDTOs(sessionID, m.Artifacts)
+			item["artifacts"] = artifactDTOs(sessionID, cwd, m.Artifacts)
 		}
 		if len(m.ToolCalls) > 0 {
 			tc := make([]map[string]interface{}, 0, len(m.ToolCalls))
@@ -1856,7 +1865,7 @@ func (s *Server) foxxycodeSessionMessagesGet(w http.ResponseWriter, r *http.Requ
 	out := map[string]interface{}{
 		"object":    "foxxycode.messages",
 		"sessionId": id,
-		"messages":  llmMsgsToFoxxyCodeOpenAIForSession(id, session.AssetsPath(st.GetPersistedSessionDir()), msgs[page.Offset:page.End]),
+		"messages":  llmMsgsToFoxxyCodeOpenAIForSession(id, session.AssetsPath(st.GetPersistedSessionDir()), st.GetCWD(), msgs[page.Offset:page.End]),
 		// The revision this history was read at: a client attaching to the composer
 		// relay passes it back as since_rev and is replayed only what it lacks.
 		"messagesRev": rev,

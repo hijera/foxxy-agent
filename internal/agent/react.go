@@ -261,7 +261,7 @@ func (a *Agent) SetConfigReloader(reload func(context.Context) ([]string, error)
 	a.configReloader = reload
 }
 
-// SetWorkspaceSwitcher connects worktree_create to the session manager's
+// SetWorkspaceSwitcher connects worktree_open, worktree_exit and /worktree to the session manager's
 // workspace reload path. Child sessions cannot move their inherited workspace.
 func (a *Agent) SetWorkspaceSwitcher(switchTo func(context.Context, string) error) {
 	if a != nil {
@@ -269,9 +269,21 @@ func (a *Agent) SetWorkspaceSwitcher(switchTo func(context.Context, string) erro
 	}
 }
 
+// workspaceSessions is what a runtime that keeps the live sessions (the
+// session manager) answers about who else works in a folder.
+type workspaceSessions interface {
+	SessionsInWorkspace(dir, self string) []string
+}
+
 func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		return
+	}
+	// The runtime that owns child sessions is the session manager on every
+	// surface that wires the switcher; it knows the other live sessions.
+	if rt, ok := a.subagentRuntime.(workspaceSessions); ok {
+		self := a.state.GetID()
+		env.SessionsInWorkspace = func(dir string) []string { return rt.SessionsInWorkspace(dir, self) }
 	}
 	env.SwitchWorkspace = func(ctx context.Context, dir string) error {
 		if err := a.workspaceSwitcher(ctx, dir); err != nil {
@@ -306,7 +318,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 	a.state.ClearMemoryCopilotBlock()
 	userText := contentBlocksToText(prompt)
 
-	// The built-in /compact, /plugin, and /export commands are operator input:
+	// The built-in /compact, /plugin, /export and /worktree commands are operator input:
 	// they run deterministically, outside the tool set and the permission
 	// gate. A child's prompt is written by the parent model, so for a subagent
 	// the same text is an ordinary task and never reaches the built-ins.
@@ -329,10 +341,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		if args, ok := parseExportCommand(typed); ok {
 			return a.runExportCommand(ctx, args, userText)
 		}
-		// The built-in /export command writes the transcript to a file in the
-		// workspace; the command text is persisted after the export is built.
-		if args, ok := parseExportCommand(userText); ok {
-			return a.runExportCommand(ctx, args, userText)
+		// The built-in /worktree command moves the chat between the main
+		// checkout and a worktree, as worktree_open and worktree_exit do.
+		if c, ok := parseWorktreeCommand(typed); ok {
+			return a.runWorktreeCommand(ctx, c, userText)
 		}
 	}
 	// The bodies of the skills the prompt invokes as /name, and the rules its
@@ -2926,30 +2938,30 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		requiresPerm = true
 	}
 
-	// The decisions safety check stands in for the ordinary prompt of a shell
-	// command nobody allowed explicitly (decisions.go): safe runs without one
-	// except outside the workspace, anything else is asked about, or rejected in bypass where nobody would
-	// be asked. A command the allowlist, a session grant or a hook's allow
-	// approves is trusted and not checked, a hook's ask keeps its prompt, a
-	// restricted turn keeps every prompt for its surface to refuse, and a
-	// call the operator already approved (skipPermission) is not checked again.
-	safetyNote := ""
+	// The decisions safety check stands in for the prompt of a shell command
+	// nobody allowed explicitly (decisions.go). Safe commands still respect the
+	// workspace boundary. Anything else needs a person even in bypass mode
+	// and is rejected where nobody answers. An exact session grant, the allowlist
+	// or a hook's allow skips the check. A hook's ask
+	// keeps its prompt, a restricted turn keeps every prompt for its surface
+	// to refuse, and a call the operator already approved (skipPermission) is
+	// not checked again.
+	safetyNote, safetyRefusal := "", ""
 	if a.cfg.Decisions.Enabled && !skipPermission && !hookRes.allow && !hookRes.ask && !askAlwaysTurn(a.state) {
 		if subject, ok := commandSafetySubject(tc.Name, tc.InputJSON, env); ok && !commandAllowlisted(tc, env, sessCmdGrants) {
 			verdict := a.classifyCommand(ctx, subject)
-			switch {
-			case verdict.safe:
+			if verdict.safe {
 				requiresPerm = env.PermissionMode != config.PermModeBypass && permission.RunCommandCWDOutside(env.CWD, tc.InputJSON)
-			case env.PermissionMode == config.PermModeBypass:
-				rejection := verdict.refusal()
-				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled")
-				return rejection, nil
-			default:
+			} else {
 				requiresPerm = true
 				safetyNote = "Safety check: " + verdict.reason + "."
+				safetyRefusal = verdict.refusal()
 			}
 		}
 	}
+	// A hook's ask and the check's prompt are for a person: no mode and no
+	// surface answers them by itself.
+	forced := hookRes.ask || safetyNote != ""
 
 	if requiresPerm && !skipPermission {
 		promptBody := permission.PromptBody(tc.Name, tc.InputJSON)
@@ -2990,10 +3002,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		if d := a.cfg.Tools.ResolvedPermissionTimeout(); d > 0 {
 			permCtx, cancelPerm = context.WithTimeout(ctx, d)
 		}
-		// The mode this prompt is asked under: the session's, or ask when a
-		// hook forced the prompt - a sender must not wave that one through.
+		// The mode this prompt is asked under: the session's, or ask when the
+		// prompt is forced - a sender must not wave that one through.
 		askedUnder := env.PermissionMode
-		if hookRes.ask {
+		if forced {
 			askedUnder = config.PermModeAsk
 		}
 		answered := waitingFor(&pendingPermissions)
@@ -3010,11 +3022,13 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				},
 			},
 			Options: permission.OptionsFor(tc.Name, tc.InputJSON, permission.OptionContext{
-				Mode:          env.PermissionMode,
-				SessionSwitch: a.subagent == nil && !hookRes.ask,
+				Mode:           env.PermissionMode,
+				SessionSwitch:  a.subagent == nil && !hookRes.ask,
+				ExactGrantOnly: safetyNote != "",
 			}),
 			SessionPermissionMode: askedUnder,
 			TurnLang:              env.Lang,
+			Forced:                forced,
 		})
 		answered()
 		timedOut := permCtx.Err() == context.DeadlineExceeded
@@ -3030,6 +3044,16 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			permResult.Reason = permissionTimeoutReason
 		}
 
+		if err == nil && safetyRefusal != "" && (permResult == nil || permResult.Outcome == permission.OutcomeCancelled) {
+			// Nobody answered the check's prompt: its verdict is the call's
+			// result, kept in the history the model reasons on, with the
+			// reason nobody could when the sender gave one.
+			if permResult != nil && strings.TrimSpace(permResult.Reason) != "" {
+				safetyRefusal += "; " + strings.TrimSpace(permResult.Reason)
+			}
+			a.finishToolCall(sessionDir, sessionID, tc, safetyRefusal, nil, "cancelled")
+			return safetyRefusal, nil
+		}
 		if err != nil || !permission.Approved(permResult) {
 			// A prompt nobody answered is resumed later and counted when it
 			// runs; only an answer is a decline.
@@ -3288,7 +3312,7 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
-			if def.Name != tools.ToolWorktreeCreate {
+			if def.Name != tools.ToolWorktreeOpen && def.Name != tools.ToolWorktreeExit {
 				filtered = append(filtered, def)
 			}
 		}

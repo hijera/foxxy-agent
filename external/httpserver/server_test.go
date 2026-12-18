@@ -41,6 +41,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/permission"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/skills"
 	"github.com/hijera/foxxycode-agent/internal/version"
@@ -3129,7 +3130,7 @@ func TestFoxxyCodeCommandsEndpoint(t *testing.T) {
 	for _, it := range items {
 		names = append(names, fmt.Sprint(it["name"]))
 	}
-	want := "model reasoning think nothink agent plan ask debug permissions compact goal export plugin"
+	want := "model reasoning think nothink agent plan ask debug permissions compact goal export plugin worktree"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("commands = %v, want %s", names, want)
 	}
@@ -6293,7 +6294,7 @@ func TestBackgroundWakeOnABusySessionLeavesTheRunningRelay(t *testing.T) {
 // a reloaded tab reads; a message somebody typed carries none.
 func TestSessionMessagesMarkOnlyTheWake(t *testing.T) {
 	two := 2
-	rows := llmMsgsToFoxxyCodeOpenAIForSession("sess_x", "", []llm.Message{
+	rows := llmMsgsToFoxxyCodeOpenAIForSession("sess_x", "", "", []llm.Message{
 		{Role: llm.RoleUser, Content: "start the tests"},
 		{Role: llm.RoleUser, Content: "A background task you started has finished.", BackgroundWake: &llm.BackgroundWake{
 			Tasks: []llm.BackgroundWakeTask{{ID: "bg_1", Status: "failed", ExitCode: &two, DurationMs: 1200}},
@@ -7240,5 +7241,41 @@ func TestFoxxyCodeSessionsListKeepsANewChatWhoseFirstTurnRuns(t *testing.T) {
 	}
 	if parsed.ActiveCount != 1 {
 		t.Fatalf("active_count = %d, want 1", parsed.ActiveCount)
+	}
+}
+
+// A person who presses Reject chose an option: the answer reaches the turn as
+// selected, so a prompt that tells "a person declined" from "nobody answered"
+// (the decisions check's) reads it right. An explicit cancelled outcome stays a
+// dismissal.
+func TestPermissionAnswerRejectIsAChoiceNotADismissal(t *testing.T) {
+	cfg := &config.Config{}
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return string(acp.StopReasonEndTurn), nil
+	}
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), "/tmp", nil)
+	srv := New(cfg, mgr, slog.Default(), "/tmp")
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	for _, tc := range []struct{ body, outcome, option string }{
+		{`{"toolCallId":"c1","optionId":"reject"}`, "selected", "reject"},
+		{`{"toolCallId":"c1","outcome":"cancelled"}`, "cancelled", "reject"},
+	} {
+		ch := registerPermissionWait("sess_reject_choice", "c1", "")
+		res, err := http.Post(ts.URL+"/foxxycode/sessions/sess_reject_choice/permission", "application/json", strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s: status %d", tc.body, res.StatusCode)
+		}
+		got := <-ch
+		if got == nil || got.Outcome != tc.outcome || got.OptionID != tc.option {
+			t.Fatalf("%s: answer %#v, want %s/%s", tc.body, got, tc.outcome, tc.option)
+		}
+		if permission.Approved(got) {
+			t.Fatalf("%s: a refusal reads as an approval", tc.body)
+		}
 	}
 }

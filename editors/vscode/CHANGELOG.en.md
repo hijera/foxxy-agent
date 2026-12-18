@@ -8,7 +8,9 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-15
+## Unreleased — 2026-12-19
+
+- Open project files from chat answers and use `/worktree` to switch branches or return to the main checkout. Subagents can run in isolated worktrees.
 
 **Settings search.** Press `/` to focus the search field. The shortcut hint stays visible even in a narrow editor panel when you use a keyboard.
 
