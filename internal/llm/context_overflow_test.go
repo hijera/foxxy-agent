@@ -121,6 +121,9 @@ func TestIsContextOverflowOnAnswersReadByTheOpenAIClient(t *testing.T) {
 		{"litellm proxy", 400, `{"error":{"message":"litellm.ContextWindowExceededError: litellm.BadRequestError: Hosted_vllmException - Input length 9000 exceeds model limit","type":null,"param":null,"code":"400"}}`, true},
 		// The report behind this classifier: a local backend that answers 404.
 		{"local backend answering 404", 404, `{"error":"Context limit is 49152 tokens; prompt=51402 leaves 0 output tokens, below the minimum 16"}`, true},
+		{"unset context limit", 400, `{"error":{"message":"context limit is not configured for this deployment"}}`, false},
+		{"invalid prompt length setting", 400, `{"error":{"message":"Maximum prompt length must be a positive integer"}}`, false},
+		{"explicit refusal without figures", 400, `{"error":{"message":"Maximum prompt length exceeded"}}`, true},
 		{"llama.cpp exceed_context_size_error", 400, `{"error":{"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5000,"n_ctx":4096}}`, true},
 		{"llama.cpp older wording", 400, `{"error":{"code":400,"message":"the request exceeds the available context size. try increasing the context size or enable context shift","type":"invalid_request_error"}}`, true},
 		{"gateway counting input tokens", 400, `{"error":"Request too long: 121692 input tokens over the limit of 46112"}`, true},
@@ -177,6 +180,22 @@ func TestIsContextOverflowOnAnswersReadByTheAnthropicClient(t *testing.T) {
 		{"rate limit", 429, `{"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed the rate limit for your organization of 40,000 input tokens per minute."}}`, false},
 		{"overloaded", 529, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, false},
 	}, anthropicClient)
+}
+
+func TestStreamedOverflowCodeWithoutRecognisableMessage(t *testing.T) {
+	p, done := streamStubProvider(t, "data: "+`{"error":{"code":"context_length_exceeded","message":"Reduce the length of the messages."}}`+"\n\n")
+	defer done()
+	_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if !IsContextOverflow(err) || CallOutcome(err) != outcomeContextOverflow || UpstreamStatus(err) != 0 || isRetryableLLMError(err) {
+		t.Fatalf("stream error = %v, outcome = %s, status = %d", err, CallOutcome(err), UpstreamStatus(err))
+	}
+}
+
+func TestStreamedNumericCodeStillSuppliesStatus(t *testing.T) {
+	err := newStreamServerError([]byte(`{"code":"503","message":"busy"}`), false)
+	if UpstreamStatus(err) != 503 || !isRetryableLLMError(err) {
+		t.Fatalf("stream error = %v, want a retryable 503", err)
+	}
 }
 
 func TestIsContextOverflowOnErrorsWithoutAClientBehindThem(t *testing.T) {

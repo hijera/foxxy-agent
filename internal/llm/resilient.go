@@ -542,6 +542,12 @@ func isRetryableLLMError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
+	// The message of an in-band error can itself describe a transport
+	// failure. Never replay a delivered delta, whatever the message says.
+	var sse *streamServerError
+	if errors.As(err, &sse) && sse.emitted {
+		return false
+	}
 	// A request the provider refused for its size is refused again the same
 	// way. Typed statuses already keep it out of the switch below, but an
 	// error that reached this far as text is read for a status by its digits,

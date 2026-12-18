@@ -1,9 +1,13 @@
 package llm
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/hijera/foxxycode-agent/internal/textenc"
 )
 
 // pictureTypes are the picture types the Anthropic Messages API and the
@@ -146,16 +150,17 @@ func fileText(ip ImagePart, mime string) string {
 	if label == "" {
 		label = "file"
 	}
-	body := decodeDataURL(ip.DataURL)
+	data := decodeDataURL(ip.DataURL)
 	// Uploads without a specific media type can still be all-ASCII PDFs.
-	if (mime == "" || mime == "application/octet-stream") && strings.HasPrefix(body, "%PDF-") {
+	if (mime == "" || mime == "application/octet-stream") && bytes.HasPrefix(data, []byte("%PDF-")) {
 		mime = "application/pdf"
 	}
-	if mime == "application/pdf" || !looksLikeText(body) {
-		if mime == "" {
-			mime = "binary"
-		}
-		return fmt.Sprintf("[File: %s (%s), not text, so it is not written out here]", label, mime)
+	if mime == "application/pdf" {
+		return omittedFile(label, mime)
+	}
+	body, _, err := textenc.DecodeToUTF8(data)
+	if err != nil || strings.ContainsRune(body, 0) {
+		return omittedFile(label, mime)
 	}
 	if len(body) > maxInlinedFileBytes {
 		cut := body[:maxInlinedFileBytes]
@@ -167,8 +172,20 @@ func fileText(ip ImagePart, mime string) string {
 	return fmt.Sprintf("[File: %s]\n%s", label, body)
 }
 
-// looksLikeText reports whether a file's bytes read as text: valid UTF-8
-// with no NUL byte.
-func looksLikeText(body string) bool {
-	return utf8.ValidString(body) && !strings.ContainsRune(body, 0)
+func omittedFile(label, mime string) string {
+	if mime == "" {
+		mime = "binary"
+	}
+	return fmt.Sprintf("[File: %s (%s), not text, so it is not written out here]", label, mime)
+}
+
+// decodeDataURL keeps the original bytes until textenc decides their encoding.
+func decodeDataURL(dataURL string) []byte {
+	_, isBase64, payload := parseDataURL(dataURL)
+	if isBase64 {
+		if decoded, err := base64.StdEncoding.DecodeString(payload); err == nil {
+			return decoded
+		}
+	}
+	return []byte(payload)
 }

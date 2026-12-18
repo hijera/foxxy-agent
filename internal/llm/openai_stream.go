@@ -146,9 +146,10 @@ func streamErrorSnippet(payload []byte) string {
 // already delivered to the caller before the failure: retrying such a call
 // would stream the same deltas twice, so classification refuses the code.
 type streamServerError struct {
-	code    int
-	msg     string
-	emitted bool
+	code         int    // HTTP-style status
+	providerCode string // e.g. context_length_exceeded
+	msg          string
+	emitted      bool
 }
 
 func (e *streamServerError) Error() string {
@@ -311,7 +312,8 @@ func newStreamServerError(obj []byte, emitted bool) error {
 	if msg == "" {
 		msg = streamErrorSnippet(obj)
 	}
-	return &streamServerError{code: int(gjson.GetBytes(obj, "code").Int()), msg: msg, emitted: emitted}
+	code := gjson.GetBytes(obj, "code")
+	return &streamServerError{code: int(code.Int()), providerCode: code.Str, msg: msg, emitted: emitted}
 }
 
 // Stream implements Provider.Stream over the lenient SSE path.

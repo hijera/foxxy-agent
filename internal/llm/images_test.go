@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // A user message with a picture and a text file, the shape prompt attachments
@@ -249,6 +251,10 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 			part: ImagePart{Name: "notes", DataURL: "data:application/octet-stream,see %PDF-1.4"},
 			want: "[File: notes]\nsee %PDF-1.4", not: "not text",
 		},
+		"binary upload": {
+			part: ImagePart{Name: "archive", DataURL: "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString([]byte("PK\x03\x04\x00\x00content"))},
+			want: "[File: archive (application/octet-stream), not text", not: "content",
+		},
 	} {
 		mime, _, _ := parseDataURL(tc.part.DataURL)
 		got := fileText(tc.part, mime)
@@ -263,5 +269,23 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	multi := strings.Repeat("я", maxInlinedFileBytes) // two bytes each
 	if got := fileText(ImagePart{Name: "ru.txt", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(multi))}, "text/plain"); !utf8.ValidString(got) {
 		t.Error("the cut split a character")
+	}
+}
+
+func TestWindows1251AttachmentDecodedBeforeTruncation(t *testing.T) {
+	const line = "ERROR 412 Ошибка доступа к файлу при записи данных\n"
+	for _, n := range []int{1, 900} {
+		data, err := charmap.Windows1251.NewEncoder().String(strings.Repeat(line, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip := ImagePart{Name: "error.log", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(data))}
+		got := AttachmentText(ip)
+		if !strings.Contains(got, line) || !utf8.ValidString(got) {
+			t.Fatalf("decoded attachment: %.150q", got)
+		}
+		if cut := strings.Contains(got, "The rest of error.log"); cut != (len(line)*n > maxInlinedFileBytes) {
+			t.Errorf("cut = %t for %d bytes of UTF-8", cut, len(line)*n)
+		}
 	}
 }

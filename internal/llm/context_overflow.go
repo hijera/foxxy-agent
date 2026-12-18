@@ -64,9 +64,8 @@ var contextOverflowNeedles = []string{
 	"exceed context limit",
 	// Bedrock: "Input is too long for requested model."
 	"input is too long for requested model",
-	// xAI: "This model's maximum prompt length is N but the request contains M
-	// tokens."
-	"maximum prompt length",
+	"maximum prompt length exceeded",
+	"exceeds the maximum prompt length",
 	// Gemini: "The input token count (N) exceeds the maximum number of tokens
 	// allowed (M)."
 	"exceeds the maximum number of tokens allowed",
@@ -79,19 +78,16 @@ var contextOverflowNeedles = []string{
 	// tokens, which is not enough. Try to load the model with a larger context
 	// length, or provide a shorter input".
 	"load the model with a larger context length",
-	// A local backend that answers 404 for it: "Context limit is N tokens;
-	// prompt=M leaves 0 output tokens, below the minimum 16".
-	"context limit is",
+	"context limit exceeded",
 }
 
 // A flattened error can include the model's limit while reporting an outage.
 // Match status phrases at a word boundary so "4500 tokens" stays a count.
 var modelUnavailable = regexp.MustCompile(`\b(?:429 too many requests|5\d\d (?:internal server error|bad gateway|service unavailable|gateway timeout)|failed to load (?:the )?model|model (?:is )?unavailable)\b`)
 
-// Both OpenAI's "maximum context length is N" and Mistral's "too large
-// for model with N maximum context length" describe size refusals. A model
-// failing to load can also mention the setting without reporting a limit.
-var contextLengthRefusal = regexp.MustCompile(`maximum context length is \d+|too large for model with \d+ maximum context length`)
+// A configuration error can also name a limit ("context limit is not
+// configured"). Require a number when the message only states the limit.
+var contextLengthRefusal = regexp.MustCompile(`\b(?:(?:maximum (?:context|prompt) length|context limit) is \d+|too large for model with \d+ maximum context length)\b`)
 
 // A quota can also arrive as HTTP 413, even when the prompt fits the model.
 var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
@@ -122,6 +118,10 @@ func IsContextOverflow(err error) bool {
 	if errors.As(err, &oai) && oai.Code == contextOverflowCode {
 		return true
 	}
+	var sse *streamServerError
+	if errors.As(err, &sse) && sse.providerCode == contextOverflowCode {
+		return true
+	}
 	status := UpstreamStatus(err)
 	switch status {
 	case 0, 400, 404, 413, 422:
@@ -135,7 +135,7 @@ func IsContextOverflow(err error) bool {
 	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
 		return false
 	}
-	if strings.Contains(text, "maximum context length") && contextLengthRefusal.MatchString(text) {
+	if contextLengthRefusal.MatchString(text) {
 		return true
 	}
 	for _, needle := range contextOverflowNeedles {

@@ -244,6 +244,17 @@ func TestBuildParamsTurnsTheReasoningObjectOff(t *testing.T) {
 	}
 }
 
+func TestNonThinkingQwenOmitsTemplateSwitch(t *testing.T) {
+	for _, model := range []string{"Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Coder-30B-A3B-Instruct"} {
+		p := newOpenAIProvider(model, "", "", nil, 1024, 0, "")
+		p.noThinking = true
+		body := marshalParams(t, p)
+		if gjson.GetBytes(body, "chat_template_kwargs").Exists() || gjson.GetBytes(body, "reasoning_effort").Exists() {
+			t.Errorf("%s: unexpected thinking controls: %s", model, body)
+		}
+	}
+}
+
 func TestQwenNoThinkingRespectsListedParameters(t *testing.T) {
 	for _, tc := range []struct {
 		params []string

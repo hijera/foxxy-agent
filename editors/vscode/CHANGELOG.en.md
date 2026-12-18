@@ -10,6 +10,9 @@
 
 ## Unreleased — 2026-12-17
 
+**Chat replies and attachments.**
+A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors from context limits. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically.
+
 **Browser tabs.**
 After closing a tab, the browser tool waits until it disappears from the list. The next command sees the updated tab numbers.
 

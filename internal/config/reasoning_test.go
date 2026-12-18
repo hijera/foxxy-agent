@@ -35,6 +35,9 @@ func TestResolvedReasoningLevelsAutoDetect(t *testing.T) {
 		// model, not the vendor (issue #258).
 		{"routerai/qwen/qwen3.8-flash", []string{"low", "medium", "high"}},
 		{"vllm/Qwen/Qwen3-32B", []string{"low", "medium", "high"}},
+		{"vllm/Qwen/Qwen3-235B-A22B-Instruct-2507", nil},
+		{"vllm/Qwen/Qwen3-Coder-30B-A3B-Instruct", nil},
+		{"local/qwen3-30b-a3b-instruct-2507", nil},
 		{"openrouter/openai/o3-mini", []string{"low", "medium", "high"}},
 		{"openrouter/openai/gpt-5", []string{"minimal", "low", "medium", "high"}},
 		{"openrouter/anthropic/claude-sonnet-4-5", []string{"low", "medium", "high"}},

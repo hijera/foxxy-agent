@@ -2,13 +2,13 @@ package llm
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/version"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
@@ -343,16 +343,7 @@ const reasoningOff = "off"
 // aggregator or a Hugging Face id puts in front (qwen/qwen3.8-flash,
 // Qwen/Qwen3-32B) is not part of the model's name.
 func isQwenChatTemplateModel(model string) bool {
-	return strings.HasPrefix(modelIDTail(model), "qwen3")
-}
-
-// modelIDTail is a model id without the vendor path in front of it, lower case.
-func modelIDTail(model string) string {
-	id := strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndex(id, "/"); i >= 0 {
-		id = id[i+1:]
-	}
-	return id
+	return config.IsQwenThinking(model)
 }
 
 // listsParam reports whether the model listing names param. Only meaningful
@@ -439,17 +430,4 @@ func mapOpenAIStopReason(reason string) string {
 	default:
 		return reason
 	}
-}
-
-// decodeDataURL extracts and base64-decodes the payload from a data URI.
-// Returns the raw string on failure (best-effort).
-func decodeDataURL(dataURL string) string {
-	_, isBase64, payload := parseDataURL(dataURL)
-	if isBase64 {
-		decoded, err := base64.StdEncoding.DecodeString(payload)
-		if err == nil {
-			return string(decoded)
-		}
-	}
-	return payload
 }

@@ -45,7 +45,7 @@
 
 `/nothink` и `/reasoning off` предлагаются, только если запись модели явно задаёт `allow_reasoning_off: true`. По умолчанию стоит `false`. FoxxyCode не может сам вывести, что развёртывание провайдера и модели выполняет такой запрос, поэтому оператор включает этот выбор только после проверки развёртывания.
 
-- модели Qwen3 на OpenAI-совместимом сервере получают `chat_template_kwargs.enable_thinking: false`;
+- гибридные модели Qwen3 на OpenAI-совместимом сервере получают `chat_template_kwargs.enable_thinking: false`;
 - модели Anthropic не получают блок размышления;
 - бэкенд Codex получает `none`;
 - другое развёртывание провайдера и модели использует своё существующее сопоставление для `off`.
@@ -146,4 +146,4 @@
 
 [Режимы работы](modes.md), [Безопасность и доверие](../operate/security.md#режимы-разрешений-и-запросы), [Слэш-команды](../reference/slash-commands.md), [Инструменты](../reference/tools.md), [Очередь сообщений](message-queue.md).
 
-<!-- docsgen:source sha256=216a6ab9fc99052a -->
+<!-- docsgen:source sha256=e2634107b9a59c3e -->

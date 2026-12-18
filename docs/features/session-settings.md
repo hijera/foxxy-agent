@@ -45,7 +45,7 @@ A model switched to has its context window read at once, the window its provider
 
 `/nothink` and `/reasoning off` are offered only when the model entry explicitly sets `allow_reasoning_off: true`. The default is `false`: FoxxyCode cannot infer that a provider/model deployment honours the request, so the operator enables the choice only after verifying that deployment.
 
-- Qwen3 models on an OpenAI-compatible server receive `chat_template_kwargs.enable_thinking: false`;
+- Hybrid Qwen3 models on an OpenAI-compatible server receive `chat_template_kwargs.enable_thinking: false`;
 - Anthropic models receive no thinking block;
 - the Codex backend receives `none`;
 - another provider/model deployment uses its existing `off` mapping.
