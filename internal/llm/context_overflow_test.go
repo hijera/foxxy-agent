@@ -205,6 +205,33 @@ func TestStreamedNumericCodeStillSuppliesStatus(t *testing.T) {
 	}
 }
 
+func TestOpenAIStreamRefusalClassification(t *testing.T) {
+	const outage = `{"code":"server_error","message":"503 unexpected EOF, maximum context length is 8192 tokens"}`
+	for _, tc := range []struct {
+		name, prefix, payload string
+		status                int
+		overflow, retry       bool
+	}{
+		{"outage before output", "", outage, 503, false, true},
+		{"outage after text", aggregatorChunk(`{"content":"hi"}`), outage, 503, false, false},
+		{"outage after reasoning", aggregatorChunk(`{"reasoning":"plan"}`), outage, 503, false, false},
+		{"output cap", "", `{"code":400,"message":"Too many tokens","param":"max_completion_tokens"}`, 400, false, false},
+		{"combined limit", "", `{"code":400,"message":"input and max_tokens exceed context limit","param":"max_tokens"}`, 400, true, false},
+		{"typed refusal", "", `{"code":"context_length_exceeded","message":"503 unavailable"}`, 0, true, false},
+		{"numeric code wins", "", `{"code":400,"message":"503 unavailable"}`, 400, false, false},
+		{"token count", "", `{"code":"server_error","message":"503 input tokens over the limit of 256"}`, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := streamStubProvider(t, tc.prefix+"data: "+`{"error":`+tc.payload+"}\n\n")
+			defer done()
+			_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err == nil || UpstreamStatus(err) != tc.status || IsContextOverflow(err) != tc.overflow || isRetryableLLMError(err) != tc.retry {
+				t.Fatalf("err=%v, status=%d, overflow=%t, retry=%t", err, UpstreamStatus(err), IsContextOverflow(err), isRetryableLLMError(err))
+			}
+		})
+	}
+}
+
 func TestIsContextOverflowOnErrorsWithoutAClientBehindThem(t *testing.T) {
 	llamaFrame := newStreamServerError([]byte(`{"code":400,"message":"the request exceeds the available context size. try increasing the context size or enable context shift","type":"invalid_request_error"}`), false)
 	for _, tc := range []struct {

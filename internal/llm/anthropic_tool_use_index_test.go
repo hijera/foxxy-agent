@@ -148,6 +148,66 @@ func TestAnthropicStreamReplaysFragmentedBlocks(t *testing.T) {
 	}
 }
 
+func TestAnthropicStreamBlockStartContent(t *testing.T) {
+	text := anthropicTextBlock(1, "it")
+	text[0] = `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"read "}}`
+	thinking := anthropicThinkingBlock(2, "two", "B")
+	thinking[0] = `{"type":"content_block_start","index":2,"content_block":{"type":"thinking","thinking":"step ","signature":"sig"}}`
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"), text, thinking, anthropicMessageEnd("end_turn"))
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	var content, reasoning strings.Builder
+	r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(c StreamChunk) {
+		content.WriteString(c.TextDelta)
+		reasoning.WriteString(c.ReasoningDelta)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Content != "read it" || r.Reasoning != "plan\n\nstep two" || content.String() != r.Content || reasoning.String() != r.Reasoning {
+		t.Fatalf("streamed %q/%q, returned %q/%q", content.String(), reasoning.String(), r.Content, r.Reasoning)
+	}
+	replayed := replayedAssistant(t, "claude-opus-5-5", "high", Message{
+		Role: RoleAssistant, Content: r.Content, Reasoning: r.Reasoning, ReasoningSignature: r.ReasoningSignature,
+	})
+	if got := replayedBlocks(replayed); !slices.Equal(got, []string{"thinking:plan:sigA", "text:read it", "thinking:step two:sigB"}) {
+		t.Fatalf("replayed %v", got)
+	}
+}
+
+func TestAnthropicStreamRetryBeforeContent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		events []string
+		retry  bool
+	}{
+		{"empty thinking", anthropicThinkingBlock(0, "", "")[:2], true},
+		{"empty text", anthropicTextBlock(0, "")[:2], true},
+		{"initial text", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hello"}}`}, false},
+		{"initial thinking", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"plan","signature":""}}`}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := anthropicStreamStub(t, anthropicSSE(t, anthropicEvents(tc.events)...))
+			defer done()
+			_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if !IsStreamTruncated(err) || isRetryableLLMError(err) != tc.retry {
+				t.Fatalf("err=%v, retry=%t", err, isRetryableLLMError(err))
+			}
+		})
+	}
+}
+
+func TestAnthropicStreamUsageAfterStopReason(t *testing.T) {
+	end := slices.Insert(anthropicMessageEnd("end_turn"), 1, `{"type":"message_delta","delta":{},"usage":{"input_tokens":42}}`)
+	events := anthropicEvents(anthropicTextBlock(0, "done"), end)
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil || r.StopReason != "end_turn" || r.InputTokens != 42 || r.OutputTokens != 5 {
+		t.Fatalf("response=%+v, err=%v", r, err)
+	}
+}
+
 func TestAnthropicStreamDoesNotReplayCutSignature(t *testing.T) {
 	last := anthropicThinkingBlock(2, "unfinished", "sigB-prefix")
 	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"),

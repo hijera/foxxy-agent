@@ -148,6 +148,7 @@ func streamErrorSnippet(payload []byte) string {
 type streamServerError struct {
 	code         int    // HTTP-style status
 	providerCode string // e.g. context_length_exceeded
+	param        string // request parameter the provider rejected
 	msg          string
 	emitted      bool
 }
@@ -313,7 +314,16 @@ func newStreamServerError(obj []byte, emitted bool) error {
 		msg = streamErrorSnippet(obj)
 	}
 	code := gjson.GetBytes(obj, "code")
-	return &streamServerError{code: int(code.Int()), providerCode: code.Str, msg: msg, emitted: emitted}
+	status := int(code.Int())
+	// A gateway may put the status at the start of the message alongside
+	// a symbolic code. Read it before Error adds the stream error prefix.
+	if status == 0 && code.Str != contextOverflowCode {
+		status = outageStatusFromText(msg)
+	}
+	return &streamServerError{
+		code: status, providerCode: code.Str, param: gjson.GetBytes(obj, "param").Str,
+		msg: msg, emitted: emitted,
+	}
 }
 
 // Stream implements Provider.Stream over the lenient SSE path.

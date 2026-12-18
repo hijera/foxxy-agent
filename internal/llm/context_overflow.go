@@ -149,6 +149,10 @@ func IsContextOverflow(err error) bool {
 		}
 	}
 	// Cohere and similar providers may only say "too many tokens".
+	// A stream carries the rejected parameter separately from its message.
+	if sse != nil && outputTokenCap.MatchString(sse.param) {
+		return false
+	}
 	return status != 0 && strings.Contains(text, "too many tokens") && !outputTokenCap.MatchString(text)
 }
 

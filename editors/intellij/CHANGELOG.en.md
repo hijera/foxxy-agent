@@ -10,13 +10,13 @@
 ## Unreleased — 2026-12-17
 
 **Chat replies and attachments.**
-A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors from context limits. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically.Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex retries a 503 before the first reply even when the error mentions the context window.
+A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors and output limits from context overflow. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically. Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex and OpenAI-compatible providers retry a 503 before the first reply even when the error mentions the context window.
 
 **Browser tabs.**
 After closing a tab, the browser tool waits until it disappears from the list. The next command sees the updated tab numbers.
 
 **Streaming replies.**
-If the connection drops before the first words appear, a mention of the context limit in the reply no longer prevents a retry. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
+Claude keeps the first words of each reply and reasoning block. Empty updates allow a retry if the connection drops before any text appears. Late token counts no longer make a finished reply look interrupted. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
 
 **Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
 

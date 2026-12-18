@@ -206,30 +206,46 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	// model is writing, and never through emit (see openai_stream.go).
 	progress := func() { onChunk(StreamChunk{Progress: true}) }
 
+	// A gateway can put the first fragment in content_block_start. Keep
+	// the visible stream and the signed replay in sync for both event types.
+	writeText := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		contentBuf.WriteString(text)
+		if b != nil {
+			b.text.WriteString(text)
+		}
+		emit(StreamChunk{TextDelta: text})
+	}
+	writeThinking := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		// Separate thinking blocks for display only. Each signature covers
+		// the original text of its block.
+		if b != nil {
+			if b.thinking.Len() == 0 && thinkingBuf.Len() > 0 {
+				thinkingBuf.WriteString("\n\n")
+				emit(StreamChunk{ReasoningDelta: "\n\n"})
+			}
+			b.thinking.WriteString(text)
+		}
+		thinkingBuf.WriteString(text)
+		emit(StreamChunk{ReasoningDelta: text})
+	}
+
 	for stream.Next() {
 		event := stream.Current()
 		switch e := event.AsAny().(type) {
 		case anthropic.ContentBlockDeltaEvent:
 			switch d := e.Delta.AsAny().(type) {
 			case anthropic.TextDelta:
-				contentBuf.WriteString(d.Text)
-				if b := blockLog[e.Index]; b != nil {
-					b.text.WriteString(d.Text)
-				}
-				emit(StreamChunk{TextDelta: d.Text})
+				writeText(blockLog[e.Index], d.Text)
 			case anthropic.ThinkingDelta:
-				b := blockLog[e.Index]
-				// A later thinking block (a progress note before the next tool
-				// call) reads as a paragraph of its own.
-				if d.Thinking != "" && b != nil && b.thinking.Len() == 0 && thinkingBuf.Len() > 0 {
-					thinkingBuf.WriteString("\n\n")
-					emit(StreamChunk{ReasoningDelta: "\n\n"})
-				}
-				if b != nil {
-					b.thinking.WriteString(d.Thinking)
-				}
-				thinkingBuf.WriteString(d.Thinking)
-				emit(StreamChunk{ReasoningDelta: d.Thinking})
+				writeThinking(blockLog[e.Index], d.Thinking)
 			case anthropic.SignatureDelta:
 				if b := blockLog[e.Index]; b != nil {
 					b.signature.WriteString(d.Signature)
@@ -260,10 +276,15 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				b := &anthropicStreamBlock{kind: cb.Type}
 				b.signature.WriteString(cb.Signature)
 				blockLog[e.Index] = b
+				writeThinking(b, cb.Thinking)
+				continue
 			case anthropicBlockRedacted:
 				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, data: cb.Data}
 			case anthropicBlockText:
-				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type}
+				b := &anthropicStreamBlock{kind: cb.Type}
+				blockLog[e.Index] = b
+				writeText(b, cb.Text)
+				continue
 			case anthropicBlockToolUse:
 				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, id: cb.ID}
 				toolUseMap[e.Index] = &toolUseAccum{
@@ -278,7 +299,10 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageDeltaEvent:
-			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
+			// A usage-only update may follow the terminal delta.
+			if e.Delta.StopReason != "" {
+				stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
+			}
 			if e.Usage.JSON.OutputTokens.Valid() {
 				outputTokens = int(e.Usage.OutputTokens)
 			}
