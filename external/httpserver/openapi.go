@@ -1831,7 +1831,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/sessions/{id}/background-tasks": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Background tasks of a session",
-					"description": "Lists the tasks of the session: commands the agent started with **run_command** **`background: true`** (**kind** **command**) and subagent runs started with **spawn_agent** (**kind** **agent**, with **agent** **`{name, session_id, model, reasoning, input_tokens, output_tokens}`** naming the definition, the child session whose transcript **GET /foxxycode/sessions/{session_id}/messages** serves, the model the child runs on, the reasoning level it calls that model with (absent for a model that offers none) and what its model calls have spent so far: the input every call sent, summed, and the output generated, the call in flight estimated until the provider reports it; a system run also has **system** **true**) and preview servers started with **preview_server** (**kind** **server**, with **url**: the address the static file server answers at; such a row has no process, **timeout_seconds** **0** means it runs until it is stopped). Each row carries **id**, **kind**, **label**, **command**, **status** (**queued**, **running**, **succeeded**, **failed**, **timed_out**, **stopped**, **orphaned**), **started_at**, **finished_at**, **exit_code**, **expected_seconds** (the model's own estimate), **timeout_seconds** (the hard limit), **notify_on_finish** (the task wakes the agent when it ends; recorded only where a wake can happen - a process that runs no waker, a subagent and a scheduled run never set it), **woke_agent** (the task's end started a turn: set when that turn begins, kept in the record, and what the web UI's bell on a finished card stands for), plus the server-computed **elapsed_seconds**, **overdue**, and **running**. A running **agent** row also carries **pending_permission** while a **detached** child - one whose spawning turn has ended - is blocked on a permission prompt: the payload of the SSE **permission** event (**sessionId** is the *child* session, **toolCall**, **options**) plus **parent_session_id**, **task_id**, **agent_name** and **asked_at**. The web UI shows it in the chat of the parent session; it is answered through **POST /foxxycode/sessions/{child}/permission**, announced on **GET /foxxycode/events** as **subagent_permission**, and never persisted. The task pool lives in the running **foxxycode** process; tasks recorded by an earlier process are merged in from the session bundle with status **orphaned**. Poll this endpoint for the status ticker: background tasks outlive the SSE stream of the turn that started them.",
+					"description": "Lists the tasks of the session: commands the agent started with **run_command** **`background: true`** (**kind** **command**) and subagent runs started with **spawn_agent** (**kind** **agent**, with **agent** **`{name, session_id, model, reasoning, input_tokens, output_tokens}`** naming the definition, the child session whose transcript **GET /foxxycode/sessions/{session_id}/messages** serves, the model the child runs on, the reasoning level it calls that model with (absent for a model that offers none) and what its model calls have spent so far: the input every call sent, summed, and the output generated, the call in flight estimated until the provider reports it; a system run also has **system** **true**, and a child with **isolation** **worktree** has **worktree** and **branch**, the git worktree it works in and its branch, the worktree gone once a run that left nothing there ended) and preview servers started with **preview_server** (**kind** **server**, with **url**: the address the static file server answers at; such a row has no process, **timeout_seconds** **0** means it runs until it is stopped). Each row carries **id**, **kind**, **label**, **command**, **status** (**queued**, **running**, **succeeded**, **failed**, **timed_out**, **stopped**, **orphaned**), **started_at**, **finished_at**, **exit_code**, **expected_seconds** (the model's own estimate), **timeout_seconds** (the hard limit), **notify_on_finish** (the task wakes the agent when it ends; recorded only where a wake can happen - a process that runs no waker, a subagent and a scheduled run never set it), **woke_agent** (the task's end started a turn: set when that turn begins, kept in the record, and what the web UI's bell on a finished card stands for), plus the server-computed **elapsed_seconds**, **overdue**, and **running**. A running **agent** row also carries **pending_permission** while a **detached** child - one whose spawning turn has ended - is blocked on a permission prompt: the payload of the SSE **permission** event (**sessionId** is the *child* session, **toolCall**, **options**) plus **parent_session_id**, **task_id**, **agent_name** and **asked_at**. The web UI shows it in the chat of the parent session; it is answered through **POST /foxxycode/sessions/{child}/permission**, announced on **GET /foxxycode/events** as **subagent_permission**, and never persisted. The task pool lives in the running **foxxycode** process; tasks recorded by an earlier process are merged in from the session bundle with status **orphaned**. Poll this endpoint for the status ticker: background tasks outlive the SSE stream of the turn that started them.",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name": "id", "in": "path", "required": true,
@@ -1934,7 +1934,7 @@ func openAPISpec() map[string]interface{} {
 										"type": "object",
 										"properties": map[string]interface{}{
 											"object":    map[string]string{"type": "string", "example": "foxxycode.subagent_list"},
-											"workspace": map[string]string{"type": "string", "description": "Canonical workspace path the receipts are keyed by."},
+											"workspace": map[string]string{"type": "string", "description": "Canonical workspace path the receipts are keyed by: the workspace, or for a linked git worktree the same folder of its main checkout, whose receipts the worktree shares."},
 											"policy":    map[string]interface{}{"type": "string", "enum": []string{"ask", "allow", "deny"}},
 											"items": map[string]interface{}{
 												"type":  "array",
@@ -2151,7 +2151,7 @@ func openAPISpec() map[string]interface{} {
 										"type": "object",
 										"properties": map[string]interface{}{
 											"object":    map[string]string{"type": "string", "example": "foxxycode.hook_list"},
-											"workspace": map[string]string{"type": "string", "description": "Canonical workspace path the receipts are keyed by."},
+											"workspace": map[string]string{"type": "string", "description": "Canonical workspace path the receipts are keyed by: the workspace, or for a linked git worktree the same folder of its main checkout, whose receipts the worktree shares."},
 											"policy":    map[string]interface{}{"type": "string", "enum": []string{"ask", "allow", "deny"}},
 											"items": map[string]interface{}{
 												"type":  "array",
@@ -2409,6 +2409,70 @@ func openAPISpec() map[string]interface{} {
 													"deletions": map[string]string{"type": "integer"},
 												},
 											},
+										},
+									},
+								},
+							},
+						},
+						"400": errorResponseRef(),
+						"404": errorResponseRef(),
+						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/sessions/{id}/worktree": map[string]interface{}{
+				"get": map[string]interface{}{
+					"summary": "What leaving the session's worktree would touch",
+					"description": "The linked git worktree the session works in and what removing it would touch, read before the web UI asks whether to keep the worktree or remove it. Changes nothing. " +
+						"**`in_worktree`** is false in the main checkout and outside git, and the other fields are then empty. **`uncommitted`** counts changed, staged and untracked entries; **`unpushed`** the commits no remote branch holds; **`loose_commit`** names a commit no branch, remote branch or tag holds (a detached HEAD with work of its own). " +
+						"**`removable`** says whether the worktree can be removed now, **`needs_discard`** whether only by discarding its uncommitted work (kept as a snapshot under `refs/foxxycode/worktree-snapshots/`), and **`refusal`** why not: a worktree FoxxyCode did not open, a locked one, loose commits, initialised submodules, **`nested`** git repositories of their own among its untracked folders, **`other_sessions`** that work in it, or **`running_tasks`** of any session there. " +
+						"The same checks refuse `worktree_exit` with `action: remove` and `/worktree exit --remove`.",
+					"operationId": "foxxycodeSessionWorktree",
+					"parameters": []interface{}{
+						map[string]interface{}{
+							"name": "id", "in": "path", "required": true,
+							"schema":      map[string]string{"type": "string"},
+							"description": "Session id.",
+						},
+					},
+					"responses": map[string]interface{}{
+						"200": map[string]interface{}{
+							"description": "The session's worktree",
+							"content": map[string]interface{}{
+								"application/json": map[string]interface{}{
+									"schema": map[string]interface{}{
+										"type": "object",
+										"properties": map[string]interface{}{
+											"object":        map[string]string{"type": "string"},
+											"sessionId":     map[string]string{"type": "string"},
+											"in_worktree":   map[string]string{"type": "boolean"},
+											"path":          map[string]string{"type": "string"},
+											"branch":        map[string]string{"type": "string"},
+											"main_checkout": map[string]string{"type": "string"},
+											"managed":       map[string]interface{}{"type": "boolean", "description": "The worktree is under the main checkout's `.foxxycode/worktrees/`, the only kind FoxxyCode removes."},
+											"uncommitted":   map[string]string{"type": "integer"},
+											"unpushed":      map[string]string{"type": "integer"},
+											"loose_commit":  map[string]string{"type": "string"},
+											"locked":        map[string]string{"type": "boolean"},
+											"submodules":    map[string]string{"type": "boolean"},
+											"nested": map[string]interface{}{
+												"type": "array", "items": map[string]string{"type": "string"},
+												"description": "Untracked folders that are git repositories of their own, relative to the worktree: a snapshot cannot keep them, so they refuse a removal.",
+											},
+											"other_sessions": map[string]interface{}{
+												"type": "array",
+												"items": map[string]interface{}{
+													"type": "object",
+													"properties": map[string]interface{}{
+														"id":    map[string]string{"type": "string"},
+														"title": map[string]string{"type": "string"},
+													},
+												},
+											},
+											"running_tasks": map[string]string{"type": "integer"},
+											"removable":     map[string]string{"type": "boolean"},
+											"needs_discard": map[string]string{"type": "boolean"},
+											"refusal":       map[string]string{"type": "string"},
 										},
 									},
 								},
@@ -3275,7 +3339,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/sessions/{id}/permission": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Resolve a pending tool permission prompt from a streaming ReAct turn",
-					"description": "Completes **`event: permission`** on **`POST /v1/responses`** (**stream: true**). A child session spawned by **spawn_agent** normally holds no prompt of its own - its requests are relayed to the parent chat - and answers **409**. The one exception is a **detached** child whose parent turn has ended: its prompt is published on the parent's background task row as **pending_permission** and is answered here under the **child's** id, which the payload's **sessionId** carries. A **409** therefore means only that nobody is waiting on that id. A prompt persisted by a turn that no longer runs (a restart, a stream that ended) is answered here as well: the answer resumes that turn in the background on the composer relay, and a prompt the resumed turn raises is asked the way a woken turn's is - an **http_request** whose **tools.http_request.default_headers** changed since its prompt is asked again with the request it would send now. Body **`toolCallId`** must match **`toolCall.toolCallId`** from the SSE payload; **`optionId`** is **`allow`**, **`allow_always`** (remembers this exact command), **`allow_always_program`** (offered for **run_command** only, and only when the command is a single plain invocation; remembers the program, or the program plus its subcommand for multiplexers like **git**), **`allow_always_url`** / **`allow_always_origin`** (offered for **http_request** instead of **`allow_always`**; remember the request's address or its whole origin together with the files, proxy, unchecked certificate and output path it carried), or **`reject`** (or send **`outcome`** **`allow`** / **`cancelled`**). Optional header **X-FoxxyCode-Session-ID** must match **{id}** when set.",
+					"description": "Completes **`event: permission`** on **`POST /v1/responses`** (**stream: true**). A child session spawned by **spawn_agent** normally holds no prompt of its own - its requests are relayed to the parent chat - and answers **409**. The one exception is a **detached** child whose parent turn has ended: its prompt is published on the parent's background task row as **pending_permission** and is answered here under the **child's** id, which the payload's **sessionId** carries. A **409** therefore means only that nobody is waiting on that id. A prompt persisted by a turn that no longer runs (a restart, a stream that ended) is answered here as well: the answer resumes that turn in the background on the composer relay, and a prompt the resumed turn raises is asked the way a woken turn's is - an **http_request** whose **tools.http_request.default_headers** changed since its prompt is asked again with the request it would send now. Body **`toolCallId`** must match **`toolCall.toolCallId`** from the SSE payload; **`optionId`** is **`allow`**, **`allow_always`** (remembers this exact command), **`allow_always_program`** (offered for **run_command** only, and only when the command is a single plain invocation; remembers the program, or the program plus its subcommand for multiplexers like **git**), **`allow_always_url`** / **`allow_always_origin`** (offered for **http_request** instead of **`allow_always`**; remember the request's address or its whole origin together with the files, proxy, unchecked certificate and output path it carried), or **`reject`** (or send **`outcome`** **`allow`** / **`cancelled`**). **`reject`** is a person's refusal and **`outcome`** **`cancelled`** a prompt dismissed: for a command the decisions check stopped, a refusal ends the call as **`permission denied by user`** and a dismissal while its turn runs with the check's own refusal. Optional header **X-FoxxyCode-Session-ID** must match **{id}** when set.",
 					"parameters": []interface{}{
 						map[string]interface{}{
 							"name":        "id",
@@ -4436,6 +4500,7 @@ func openAPISpec() map[string]interface{} {
 						"timeout_seconds": map[string]string{"type": "integer", "description": "The definition's own run limit; absent defers to the call and subagents.default_timeout_seconds."},
 						"max_turns":       map[string]string{"type": "integer", "description": "Cap on the child's ReAct rounds; absent follows subagents.max_turns, then agent.max_turns."},
 						"background":      map[string]string{"type": "boolean", "description": "The definition forces detached runs whatever the call asks for."},
+						"isolation":       map[string]interface{}{"type": "string", "enum": []string{"worktree"}, "description": "worktree: the child works in a git worktree of its own, on a new branch at the commit the spawning session's checkout is on; absent means the spawning session's folder."},
 						"spawns": map[string]interface{}{
 							"type": "array", "items": map[string]string{"type": "string"},
 							"description": "Spawn allowlist from the frontmatter (same pattern syntax as tools): names the child may delegate to, including one level past subagents.max_depth. Honored for builtin and user scope only; a project definition's declaration is shown but ignored.",
@@ -4709,7 +4774,7 @@ func openAPISpec() map[string]interface{} {
 					"type": "object",
 					"properties": map[string]interface{}{
 						"object":        map[string]string{"type": "string", "example": "foxxycode.mcp_list"},
-						"workspace":     map[string]string{"type": "string", "description": "Workspace the rows were merged for; approvals are recorded against it."},
+						"workspace":     map[string]string{"type": "string", "description": "The project the approvals are recorded against: the session workspace the rows were merged for, or for a linked git worktree the same folder of its main checkout, whose approvals the worktree shares."},
 						"project_trust": map[string]interface{}{"type": "string", "enum": []string{"ask", "allow", "deny"}, "description": "Effective mcp.project_trust policy."},
 						"items": map[string]interface{}{
 							"type":  "array",

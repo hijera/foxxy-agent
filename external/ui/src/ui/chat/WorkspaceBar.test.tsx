@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import { WorkspaceBar, middleTruncate } from "./WorkspaceBar";
 import type { WorkspaceContext } from "./workspaceContext";
 import { initLocale } from "../i18n/i18n";
@@ -47,10 +47,14 @@ test("a repository: its name, the branch, and no worktree mark", () => {
 
 test("a linked worktree: the repository's name, the branch glyph, and the worktree in the tooltip", () => {
   const { unmount } = render(<WorkspaceBar context={repo} />);
-  const branchGlyph = screen.getByTestId("workspace-bar-branch").querySelector("svg")!.innerHTML;
+  const branchGlyph = screen
+    .getByTestId("workspace-bar-branch")
+    .querySelector("svg")!.innerHTML;
   unmount();
   render(<WorkspaceBar context={worktree} />);
-  expect(screen.getByTestId("workspace-bar-repo").textContent).toBe("foxxycode-agent");
+  expect(screen.getByTestId("workspace-bar-repo").textContent).toBe(
+    "foxxycode-agent",
+  );
   const branch = screen.getByTestId("workspace-bar-branch");
   const mark = screen.getByTestId("workspace-bar-worktree");
   expect(branch.firstElementChild).toBe(mark);
@@ -64,7 +68,12 @@ test("a linked worktree: the repository's name, the branch glyph, and the worktr
 });
 
 test("a folder in no repository has a name and nothing else", () => {
-  const plain: WorkspaceContext = { path: "/tmp/demo", name: "demo", is_git_repo: false, is_worktree: false };
+  const plain: WorkspaceContext = {
+    path: "/tmp/demo",
+    name: "demo",
+    is_git_repo: false,
+    is_worktree: false,
+  };
   render(<WorkspaceBar context={plain} />);
   expect(screen.getByTestId("workspace-bar-repo").textContent).toBe("demo");
   expect(screen.queryByTestId("workspace-bar-branch")).toBeNull();
@@ -87,4 +96,32 @@ test("a long branch keeps both ends", () => {
   expect(cut.startsWith("feature/a-")).toBe(true);
   expect(cut.endsWith("-for-the-bar")).toBe(true);
   expect(cut).toContain("…");
+});
+
+// A chat in a linked worktree is a step away from its project: the plate
+// offers the way back right after the branch, and the chat takes it with
+// /worktree exit (ChatScreen). The main checkout has nowhere to go back to.
+test("a worktree's plate offers the way back to the main checkout", () => {
+  const onLeave = vi.fn();
+  render(<WorkspaceBar context={worktree} onLeaveWorktree={onLeave} />);
+  const leave = screen.getByTestId("workspace-bar-leave");
+  expect(leave.getAttribute("aria-label")).toBe("Back to foxxycode-agent");
+  expect(leave.getAttribute("title")).toBe(
+    "Return the chat to the main checkout foxxycode-agent, keeping or removing the worktree",
+  );
+  expect(screen.getByTestId("workspace-bar-branch").nextElementSibling).toBe(
+    leave,
+  );
+  fireEvent.click(leave);
+  expect(onLeave).toHaveBeenCalledTimes(1);
+});
+
+test("the main checkout's plate, and a plate with nowhere to send, have no way back", () => {
+  const { unmount } = render(
+    <WorkspaceBar context={repo} onLeaveWorktree={() => {}} />,
+  );
+  expect(screen.queryByTestId("workspace-bar-leave")).toBeNull();
+  unmount();
+  render(<WorkspaceBar context={worktree} />);
+  expect(screen.queryByTestId("workspace-bar-leave")).toBeNull();
 });

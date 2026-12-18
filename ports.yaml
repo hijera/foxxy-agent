@@ -15812,3 +15812,530 @@ ports:
     its behavior is represented by the constituent decisions and the consolidated
     1.3.2 net port, so it is not applied twice.'
   remaining: []
+- upstream_sha: d1a94226c94609ca573249e4b5f00f48c730c272
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Use the fork module path for the injected revision and the packaged binary.
+  remaining: []
+- upstream_sha: 03b6d9f88ab59950755060da8cdd0d5591884f13
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 795ff49d67f258b001a69916b034913dd9fa2942
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: ee318f7f9cace400e3a45669186e41b3a6490b52
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 8fe2b783a7c2775963518287cd0c5488077b96fa
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: e33757744ad7f41f591bf2fd4fe0e3a8e3f99405
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 975db484e9c8743f4c10afa8c4aa58c24518adcf
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 6775434dc96175dab1c610d45258a3aea70fcdcd
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: cb7da202e81e2f3b97c9f7e7e781251e056e3329
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: d82fc38faa3c38b69eec5c939cee2c30cba27f6d
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: e60ac4bbc7b6410e806917068c94a17e8b186f41
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 73a7507e8241ea1026cf186e580b89b56bec231b
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 5f90daf69a4ae7706e349e16d3648150499a8c12
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 70a88e869195845154544daa3cb0af12ed2c74ff
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 82944b17eaf07cd3f7f35428741a1a376b3694b6
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 253a557254064590abb4156b47a8ed54fc64e240
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: c220566a2d74de61ca68f415f747596d33013537
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 54d13152acd7f5253613c51d92d57936b9e5bc6a
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 01d08daff0863ec43cb919582213d91952d6b380
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 23a0bd207e7a37310d99ad5c564f80406dde1366
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 66c626f78c8e0799037b94a86f2c6314e2c791ca
+  status: skipped
+  fork_commits: []
+  reason: Intermediate contributor rules superseded before the release. Retain the
+    FoxxyCode verification workflow.
+  remaining: []
+- upstream_sha: 4fd8946399d699782a1c5e931493126d804c88fe
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: d4665a139e6da8d6e8658a7becf780eafe8d4b16
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 82dab59955bd18d77443cf79eee3f1a1035bb2fb
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: f1e77e1587419cd00b4d05b2fe0db0fd929a9de8
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: bdee04ffaaa55180bd035f348a2bf1ce1375bd96
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 86e66db5711b6482f0761d4e8ce3e20ec47ab091
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 2b0f502e8eb197d95c197769702aa23c9cb20286
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 47d540d0bcd10b19626df3f2f877739a7495385b
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: d5ac0176fa7c6ab9ce7c6a55618aa014ebab101c
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 1bfe21603245efd82e2ea3ac834652681a00d4a2
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 75842f979bc5ef135fe02e5d19c4cf2895657af7
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 67ac93a11b16aee6565df4d3a07be1eb0d77b803
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 7e696961d9dcafce2b4141fc69e3ad7bf0e97c94
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 3cd863b8a53bf6c8e663b2814b808674531e2064
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 5f5e9eda38862b4adb57ba7b323e4f981b734ea1
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 1f8be6b5fc657c8c79eeb1215a087342cbce10b7
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 756eff4733ded7cc6c60ebf2ab0dcd32b6eac153
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 0f5f4621b32479bd23dd87db2b7bc5121ab8f0af
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: c7e774a865bce4e2ba9fd59e5561a9e807fe85b9
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: bc36d0ae5a5862aa707a7bd29b0ebd5a626c7a6b
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Check image translations and rule parity. Keep the existing FoxxyCode review
+    process.
+  remaining: []
+- upstream_sha: 307ed4fc5e1ed80e30fd482e2bdda2066c2a6e79
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Carry the Canvas fixes and matching translated guide into the embedded UI
+    and documentation.
+  remaining: []
+- upstream_sha: da3ee1904efb46069c504b66a0f41773a7540204
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 36805af11522c4c8abfe0b3b23e78a57ef4af7a9
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 0dde51a74b10e9f367c4c563629fc36be6252e5b
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: d6d40d39760c4a446e5849d270beb3d02c1cb98c
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: cdc825e50d6536546be6e2b7fb716940ab1a294d
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Use the fork module path for the injected revision and the packaged binary.
+  remaining: []
+- upstream_sha: 5ffb3323ffe9aa9d93975cb4f5fd5e591db45a1a
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Use the fork module path for the injected revision and the packaged binary.
+  remaining: []
+- upstream_sha: 947175fed4c2b8976b06f93c33e23cc53c6d77d1
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Use the fork module path for the injected revision and the packaged binary.
+  remaining: []
+- upstream_sha: 15e9eb2274b2db3ef6a70656875a8d4eba8e24ca
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Port the final UI behavior with FoxxyCode paths, local file actions and
+    Chromium 104 support.
+  remaining: []
+- upstream_sha: f7418f08a0686a702522bcd2bfb1a5103468753d
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 8c579f2fdadb70b6e8809f8d71503c4d43293650
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 606ae7cc1c2e8cad00bf06d1496b3432a73e92c4
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 0a5c6726d97d8a27218a69ec745113d4bafdf68d
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 5afe3e819444e459fd5386c5c87e1cd1b826eb2a
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 93d597ac0d0626b59461f98bfdf48ba7c023348b
+  status: adapted
+  fork_commits:
+  - a8953341a91262930980bbe819e893ef644b7909
+  reason: Bound the documentation job to 15 minutes. Keep the existing 45-minute Docker
+    budget for two cold platform builds.
+  remaining: []
+- upstream_sha: 48ac8a87a196cd481ed89a610d5edf3435c2d2af
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 6e3effc34f7d51e43790438745488464aa2172b5
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: b808a189ae8555efd7edd98bdaba59893606d877
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: c94a4e91b93532e6f0254f8e4c1b9e14bd529953
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 856be9a05ddac48cf937fb0039f9739ee2de0d11
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 825dc781a46c64a155e8b00c55361ac979cfffd3
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 42d8102ae4ec2243a31d29dc1b50bdf89bb2b6b5
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 98ff083ca2066b29ed7ecf1cfb45d1d2ee53555e
+  status: skipped
+  fork_commits: []
+  reason: Superseded by 46653789e before release. The final permission flow uses run_command
+    and has no separate operator command runner.
+  remaining: []
+- upstream_sha: 7d0d696109422b9190d1b05adfd6621754be4c27
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: d00a342e64c436b8097628176c1cfc5187f80e3f
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 379f0783c395d3c795973d0ae9b4effb788fb5e2
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: c1fbeacd8e2f53cf38bf4d69631506b4f5697a2f
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Carry the Canvas fixes and matching translated guide into the embedded UI
+    and documentation.
+  remaining: []
+- upstream_sha: d4c3e4baf556735c9baf9e5055c882f05d1846bb
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 2a6b957dacee6d9c363b85846ab20a5effe0181a
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: 2e2f99adcc2de9423914c6c0ec57382a33cd71c6
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 8dd5052c15438bd35f52411754c3f9db6adc00a4
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: a2d4e2ec872770940b841ae669ad12dc2ff60baa
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: ef2e4653d17ba1ff3f291d72850f378f8f5bf151
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Integrated with FoxxyCode session ownership, trust and workspace switching,
+    retaining the SVN and IDE extensions.
+  remaining: []
+- upstream_sha: c10fa8f089640867e1b8c9155ffe832977fe575a
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: e498d1ac905837c5b5bac0ad9705bf66b608d08c
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 65aa618c46b777ea781a115df1301282a94b319f
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Port the final UI behavior with FoxxyCode paths, local file actions and
+    Chromium 104 support.
+  remaining: []
+- upstream_sha: 0128fd9a59b2975b96963204fb463eb9390b4d6c
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Port the final UI behavior with FoxxyCode paths, local file actions and
+    Chromium 104 support.
+  remaining: []
+- upstream_sha: ea6de70bc91ce30180c562c1739c353ab475e682
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Port the final UI behavior with FoxxyCode paths, local file actions and
+    Chromium 104 support.
+  remaining: []
+- upstream_sha: dcb923a7fcae71d346dcb89d4891ac0fcc310533
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Port the final UI behavior with FoxxyCode paths, local file actions and
+    Chromium 104 support.
+  remaining: []
+- upstream_sha: 6f7466177c55820f35a2f9cbffb50d6bbc8fc6f0
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 70c1244494c50b0428c7faf4b8edfe6b0ac7c07b
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []
+- upstream_sha: 46653789eac8693671123d348dcc8362c5af2e0e
+  status: adapted
+  fork_commits:
+  - 9176086f729624a9c54e9de91c2c97028e8113ff
+  reason: Use forced permission prompts for unsafe or undecidable commands, preserving
+    workspace and grant checks.
+  remaining: []
+- upstream_sha: 5ced4ddcffd0b929359aee8579e603a3ed40959d
+  status: skipped
+  fork_commits: []
+  reason: Integrated in the final 1.3.30 tree with the constituent changes. No separate
+    merge replay.
+  remaining: []

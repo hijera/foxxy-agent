@@ -412,7 +412,8 @@ def markdown(report: dict) -> str:
     if report["command"] == "preview":
         return preview_markdown(report)
     if report["command"] in {"apply", "sync-sources"}:
-        return apply_markdown(report)
+        pin = report.get("imports")
+        return (markdown(pin) + "\n" if pin else "") + apply_markdown(report)
     if report["command"] == "overlap":
         return overlap_markdown(report)
     if report["command"] == "wave":
@@ -480,6 +481,8 @@ def main() -> int:
     sync.add_argument("--from", dest="from_ref", required=True)
     sync.add_argument("--to", required=True)
     sync.add_argument("--write", action="store_false", dest="dry_run", help="Write clean results (default: preview)")
+    sync.add_argument("--with-imports", action="store_true",
+                      help="Resolve all direct Go imports at the same target (preview unless --write)")
     sync.set_defaults(fork_base="HEAD", include=[], exclude=[])
     scan = commands.add_parser("scan", help="Inventory an explicit upstream range without fetching or applying it")
     scan.add_argument("--from", dest="from_ref", required=True)
@@ -623,11 +626,17 @@ def main() -> int:
                 divergences, review_warnings = risks(repo, review_files, base, target, fork)
                 path_policy = policy_for(repo, args)
             if args.command in {"apply", "sync-sources"}:
+                # Resolve the shared dependency first so an invalid pin leaves sources alone.
+                pin = None
+                if args.command == "sync-sources" and args.with_imports:
+                    pin = pin_imports(repo, target, git, not args.dry_run)
                 report = apply_preview(repo, base, target, fork, git, lambda *_: delta, fork_path, dry_run=args.dry_run,
                                        policy=path_policy, divergences=divergences,
                                        include=args.include, exclude=args.exclude, review_warnings=review_warnings)
                 if args.command == "sync-sources":
                     report["command"] = args.command
+                    if pin:
+                        report["imports"] = pin
                     report["outside_scope"] = outside
                     report["warnings"].append("Only Go and UI sources are selected. Review skipped paths, dependencies and non-source changes separately.")
             elif args.command == "overlap":

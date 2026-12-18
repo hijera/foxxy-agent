@@ -1,5 +1,7 @@
 # Messenger Gateway
 
+A forced permission prompt from a hook or [command safety check](../features/decisions.md) requires a person even in `bypass` mode. Where nobody can answer, the command is refused.
+
 The messenger gateway lets you drive a FoxxyCode agent directly from a chat application such as Telegram. The agent runs the same ReAct loop, tools, and skills as in the HTTP UI or ACP mode — the gateway is only a transport layer.
 
 This page is about the Telegram bot and the gateway's common parts. The Pachca (Пачка) integration bot has a page of its own: [Pachca gateway](pachca.md).

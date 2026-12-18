@@ -11,7 +11,7 @@ import {
   type WorkspaceContext,
 } from "./workspaceContext";
 import { FitMiddleText } from "./FitMiddleText";
-import { BranchIcon, FolderIcon } from "./workspaceIcons";
+import { BranchIcon, FolderIcon, LeaveWorktreeIcon } from "./workspaceIcons";
 import { WorkspaceChips } from "./WorkspaceChips";
 
 export { middleTruncate } from "./workspaceContext";
@@ -37,14 +37,18 @@ export type WorkspacePick = {
  * folder and the branch are buttons that open their menus and the worktree a
  * checkbox (WorkspaceChips), the branch and the worktree only in a git
  * repository. Once the chat runs it is a fact: the repository, its branch -
- * with a tooltip naming the worktree when the chat runs in a linked one. The
- * goal mark of a session with a goal (`goal`, the composer's) stands left of
- * git's change count.
+ * the tooltip naming the worktree when the chat runs in a linked one - and, at
+ * the right edge in a light frame, what git reports as changed there, which
+ * opens the edits window. Git's count waits for a session. The goal mark of a
+ * session with a goal (`goal`, the composer's) stands left of the count. A
+ * chat in a linked worktree gets the way back to the main checkout right after
+ * the branch (`onLeaveWorktree`, which ChatScreen turns into /worktree exit).
  */
 export function WorkspaceBar(props: {
   context: WorkspaceContext;
   workingCopy?: WorkingCopy | undefined;
   onOpenEdits?: (() => void) | undefined;
+  onLeaveWorktree?: (() => void) | undefined;
   pick?: WorkspacePick | undefined;
   goal?: ReactNode;
 }) {
@@ -117,6 +121,22 @@ export function WorkspaceBar(props: {
                 )}
               </span>
             </span>
+          ) : null}
+          {ctx.is_git_repo && ctx.is_worktree && props.onLeaveWorktree ? (
+            <button
+              type="button"
+              className="workspace-bar-leave"
+              aria-label={t("workspaceBar.leaveWorktree", {
+                name: folderChipLabel(ctx),
+              })}
+              title={t("workspaceBar.leaveWorktreeTitle", {
+                name: folderChipLabel(ctx),
+              })}
+              data-testid="workspace-bar-leave"
+              onClick={() => props.onLeaveWorktree?.()}
+            >
+              <LeaveWorktreeIcon />
+            </button>
           ) : null}
         </>
       )}

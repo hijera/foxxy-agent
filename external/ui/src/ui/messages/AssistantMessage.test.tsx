@@ -1,5 +1,11 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AssistantMessage } from "./AssistantMessage";
 
@@ -42,17 +48,23 @@ test("renders only a verified file marker as an inline artifact card with action
   };
   render(
     <AssistantMessage
-      content={'Ready.\n\n<foxxycode_file id="artifact-1"/>\n\n<foxxycode_file id="invented"/>'}
+      content={
+        'Ready.\n\n<foxxycode_file id="artifact-1"/>\n\n<foxxycode_file id="invented"/>'
+      }
       artifacts={new Map([[artifact.id, artifact]])}
       onMentionArtifact={onMentionArtifact}
     />,
   );
   expect(screen.getByTestId("inline-artifact-card-artifact-1")).toBeVisible();
   expect(screen.getByText('<foxxycode_file id="invented"/>')).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Actions for report.pdf" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for report.pdf" }),
+  );
   expect(screen.getByRole("menu")).toBeVisible();
-  expect(screen.getByRole("menuitem", { name: "Mention source" })).toBeEnabled();
-  fireEvent.click(screen.getByRole("menuitem", { name: "Mention source" }));
+  expect(
+    screen.getByRole("menuitem", { name: "Mention in chat" }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Mention in chat" }));
   expect(onMentionArtifact).toHaveBeenCalledWith("out/report.pdf");
 });
 
@@ -82,12 +94,16 @@ test("groups adjacent shared files and opens every image in the shared lightbox"
   };
   render(
     <AssistantMessage
-      content={'Prepared files:\n\n<foxxycode_file id="report"/>\n<foxxycode_file id="chart"/>\n<foxxycode_file id="cover"/>\n\nOpen either image for a preview.'}
-      artifacts={new Map([
-        [report.id, report],
-        [chart.id, chart],
-        [cover.id, cover],
-      ])}
+      content={
+        'Prepared files:\n\n<foxxycode_file id="report"/>\n<foxxycode_file id="chart"/>\n<foxxycode_file id="cover"/>\n\nOpen either image for a preview.'
+      }
+      artifacts={
+        new Map([
+          [report.id, report],
+          [chart.id, chart],
+          [cover.id, cover],
+        ])
+      }
     />,
   );
 

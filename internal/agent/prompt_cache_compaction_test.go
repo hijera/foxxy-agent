@@ -341,7 +341,7 @@ func TestPromptCacheInTurnFoldRewritesTheHistoryOnlyAtTheFold(t *testing.T) {
 			_ = os.RemoveAll(d)
 		}
 	})
-	w, err := inTurnLongTurn{window: 70000, steps: 16, fanOut: 4, evictOff: true}.run(tempDir)
+	w, err := inTurnLongTurn{window: 72000, steps: 16, fanOut: 4, evictOff: true}.run(tempDir)
 	if err != nil {
 		t.Fatal(err)
 	}

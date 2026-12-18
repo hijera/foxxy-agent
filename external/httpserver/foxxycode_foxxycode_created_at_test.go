@@ -45,7 +45,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionIncludesPersistedFilePreview(t *testi
 	if err := os.WriteFile(thumb, []byte("png"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assets, []llm.Message{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assets, "", []llm.Message{
 		{
 			Role:    llm.RoleUser,
 			Content: "look",
@@ -80,7 +80,7 @@ func TestLlmMsgsToFoxxyCodeOpenAIForSessionGivesNoPreviewOfAMissingThumbnail(t *
 	if err := os.WriteFile(original, []byte("\x89PNG\r\n\x1a\n"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assets, []llm.Message{{
+	out := llmMsgsToFoxxyCodeOpenAIForSession("sess_files", assets, "", []llm.Message{{
 		Role:       llm.RoleTool,
 		ToolCallID: "r1",
 		Content:    "photo.png: PNG image",

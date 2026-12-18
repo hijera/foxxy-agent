@@ -25,6 +25,9 @@ type Worktree struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`
 	Main   bool   `json:"main"`
+	// Locked reports a `git worktree lock`, which keeps a worktree whose
+	// folder is gone (on removable storage, say) from being pruned.
+	Locked bool `json:"-"`
 }
 
 // Info describes the git state of a workspace folder.
@@ -68,15 +71,21 @@ func CheckoutRoot(dir string) string {
 const gitTimeout = 3 * time.Minute
 
 func runGit(dir string, args ...string) (string, error) {
+	return runGitEnv(dir, nil, args...)
+}
+
+// runGitEnv is runGit with variables added to the environment.
+func runGitEnv(dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	// A credential prompt has no terminal to answer it in a server or a
-	// console-less run; fail instead of waiting on stdin.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	platform.HideConsoleWindow(cmd)
+	// These commands run synchronously inside request handlers and agent
+	// turns: a remote that answers an auth prompt on the terminal would hang
+	// them for good, so every credential prompt fails instead of asking.
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	platform.AdaptCommand(cmd)
+	platform.HideConsoleWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -206,9 +215,11 @@ func listWorktrees(dir string) []Worktree {
 		for line := range strings.SplitSeq(block, "\n") {
 			switch {
 			case strings.HasPrefix(line, "worktree "):
-				wt.Path = strings.TrimPrefix(line, "worktree ")
+				wt.Path = filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
 			case strings.HasPrefix(line, "branch refs/heads/"):
 				wt.Branch = strings.TrimPrefix(line, "branch refs/heads/")
+			case line == "locked" || strings.HasPrefix(line, "locked "):
+				wt.Locked = true
 			}
 		}
 		if wt.Path == "" {
@@ -276,11 +287,72 @@ func IsWorktreesRoot(dir string) bool {
 	return filepath.Base(dir) == "worktrees" && filepath.Base(filepath.Dir(dir)) == ".foxxycode"
 }
 
-// EnsureWorktree returns the path of a worktree for branch, creating it under
-// WorktreesRoot of the main checkout when missing. Reports whether it was
-// created. repoDir may be any working copy of the repository, a linked worktree
-// included: the new tree always belongs to the main checkout's root.
+// WorktreeBase names the commit a branch EnsureWorktreeFrom creates starts at.
+// A branch that already exists, locally or on a remote, keeps its own tip.
+type WorktreeBase string
+
+const (
+	// BaseDefault starts a new branch at origin's default branch, fetched
+	// first: a feature started from where the project stands.
+	BaseDefault WorktreeBase = "default"
+	// BaseHead starts it at the commit HEAD of the working copy the call is
+	// made from points at: the next branch stacked on the work in progress.
+	BaseHead WorktreeBase = "head"
+)
+
+// EnsureWorktree is EnsureWorktreeFrom with BaseDefault.
 func EnsureWorktree(repoDir, branch string) (string, bool, error) {
+	return EnsureWorktreeFrom(repoDir, branch, BaseDefault)
+}
+
+// WorktreeEnsured is what EnsureWorktreeDetailed did.
+type WorktreeEnsured struct {
+	// Path is the root of the worktree.
+	Path string
+	// Created reports that the worktree was made now, not found.
+	Created bool
+	// Included lists the ignored files of the main checkout a new worktree
+	// got a copy of (CopyWorktreeIncludes), relative and in slash form.
+	Included []string
+	// IncludeErr is what stopped some of those copies; the worktree stands.
+	IncludeErr error
+}
+
+// EnsureWorktreeFrom returns the path of a worktree for branch, creating it
+// under WorktreesRoot of the main checkout when missing. Reports whether it
+// was created. repoDir may be any working copy of the repository, a linked
+// worktree included: the new tree always belongs to the main checkout's root,
+// and a new branch starts where from says, HEAD meaning repoDir's. A new
+// worktree gets a copy of the ignored files the main checkout's
+// .worktreeinclude names (EnsureWorktreeDetailed reports them).
+func EnsureWorktreeFrom(repoDir, branch string, from WorktreeBase) (string, bool, error) {
+	opened, err := EnsureWorktreeDetailed(repoDir, branch, from)
+	return opened.Path, opened.Created, err
+}
+
+// EnsureWorktreeDetailed is EnsureWorktreeFrom that also reports the files
+// .worktreeinclude had copied into a new worktree.
+func EnsureWorktreeDetailed(repoDir, branch string, from WorktreeBase) (WorktreeEnsured, error) {
+	mainRoot := ""
+	path, created, err := ensureWorktree(repoDir, branch, from, &mainRoot)
+	opened := WorktreeEnsured{Path: path, Created: created}
+	if err != nil || !created {
+		return opened, err
+	}
+	opened.Included, opened.IncludeErr = CopyWorktreeIncludes(mainRoot, path)
+	return opened, nil
+}
+
+// ensureWorktree does the work of EnsureWorktreeFrom and leaves the root of
+// the main checkout in mainOut once it is known.
+func ensureWorktree(repoDir, branch string, from WorktreeBase, mainOut *string) (string, bool, error) {
+	switch from {
+	case "":
+		from = BaseDefault
+	case BaseDefault, BaseHead:
+	default:
+		return "", false, fmt.Errorf("unknown worktree base %q: want %q or %q", from, BaseDefault, BaseHead)
+	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return "", false, fmt.Errorf("empty branch name")
@@ -303,6 +375,17 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 	if _, err := runGit(repoDir, "check-ref-format", "--branch", branch); err != nil {
 		return "", false, fmt.Errorf("invalid branch name %q: %w", branch, err)
 	}
+	// The commit a branch stacked on the current work starts at, read before
+	// anything moves: the fetch below never touches HEAD, but the main
+	// checkout's fast-forward may, when repoDir is the main checkout.
+	head := ""
+	if from == BaseHead {
+		commit, err := runGit(repoDir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+		if err != nil || commit == "" {
+			return "", false, fmt.Errorf("HEAD of %s names no commit to start %q from", repoDir, branch)
+		}
+		head = commit
+	}
 	// The tree belongs to the main checkout even when we were handed a linked
 	// worktree. An empty listing means git could not describe the repository at
 	// all; stop here rather than guess a root and leave the worktrees folder
@@ -318,6 +401,7 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 	if mainRoot == "" {
 		return "", false, fmt.Errorf("cannot locate the main checkout of %s", repoDir)
 	}
+	*mainOut = mainRoot
 	root := WorktreesRoot(mainRoot)
 	// `.foxxycode` is repository content, so a checkout can ship it - or the
 	// worktrees folder under it - as a symlink aimed anywhere. Resolve what
@@ -346,7 +430,7 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 	branch = target.Branch
 	// Reusing an existing worktree needs no origin at all: keep the fast
 	// path offline-capable.
-	if path, found, err := reuseWorktree(list, root, branch); found || err != nil {
+	if path, found, err := reuseWorktree(repoDir, list, root, branch); found || err != nil {
 		return path, false, err
 	}
 
@@ -374,7 +458,7 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 			return "", false, fmt.Errorf("no branch %q on remote %s", strings.TrimPrefix(raw, remote+"/"), remote)
 		}
 		branch = target.Branch
-		if path, found, err := reuseWorktree(list, root, branch); found || err != nil {
+		if path, found, err := reuseWorktree(repoDir, list, root, branch); found || err != nil {
 			return path, false, err
 		}
 	}
@@ -415,6 +499,9 @@ func EnsureWorktree(repoDir, branch string) (string, bool, error) {
 		// The branch exists on origin but has no local tip: materialize it
 		// instead of silently redefining it at origin/<base>.
 		args = append(args, "--track", "-b", branch, "--", path, "origin/"+branch)
+	case from == BaseHead:
+		// A new branch on the work in progress: the commit repoDir is on.
+		args = append(args, "--no-track", "-b", branch, "--", path, head)
 	default:
 		args = append(args, "--no-track", "-b", branch)
 		args = append(args, "--", path, "origin/"+base)
@@ -450,14 +537,23 @@ func resolveWorktreeBranch(repoDir, name string) (BranchTarget, string, error) {
 }
 
 // reuseWorktree finds the worktree already holding branch. The main checkout
-// holding it is an error: a worktree cannot check out the same branch.
-func reuseWorktree(list []Worktree, root, branch string) (string, bool, error) {
+// holding it is an error: a worktree cannot check out the same branch. A
+// listed worktree whose folder is gone is pruned and not found.
+func reuseWorktree(repoDir string, list []Worktree, root, branch string) (string, bool, error) {
 	for _, wt := range list {
 		if wt.Branch != branch {
 			continue
 		}
 		if wt.Main {
 			return "", false, fmt.Errorf("branch %q is checked out in the main checkout; switch it away before creating a worktree", branch)
+		}
+		// A worktree whose folder was deleted by hand is still listed: git
+		// forgets it, and the caller adds the worktree anew rather than
+		// handing out a folder that is not there. A locked one stays listed,
+		// and git refuses the add with its own reason.
+		if _, err := os.Stat(wt.Path); os.IsNotExist(err) {
+			_ = PruneWorktrees(repoDir)
+			return "", false, nil
 		}
 		// One of ours that lost its ignore file - `git clean -xdf` deletes the
 		// file and keeps the worktrees - would stay visible in git status

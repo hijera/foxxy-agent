@@ -1312,6 +1312,56 @@ function workspaceProps(locked: boolean) {
   };
 }
 
+// A chat in a linked worktree goes back to its project from the plate: the
+// button asks first, keep the worktree or remove it, and keeping sends
+// /worktree exit --keep, which the server runs without a model turn.
+test("the plate of a chat in a worktree asks, then sends /worktree exit --keep to go back", async () => {
+  const fetchMock = stubSessionChanges(0);
+  const changesFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input: unknown) => {
+    if (String(input).endsWith("/worktree")) {
+      return new Response(
+        JSON.stringify({
+          in_worktree: true,
+          branch: "feat/session-changes",
+          managed: true,
+          uncommitted: 0,
+          unpushed: 0,
+          locked: false,
+          submodules: false,
+          running_tasks: 0,
+          removable: true,
+          needs_discard: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return changesFetch(input);
+  });
+  const onSend = vi.fn();
+  render(
+    turnLineScreen({
+      ...workspaceProps(true),
+      workspaceCtx: {
+        ...repoCtx,
+        path: "/home/me/src/foxxycode-agent/.foxxycode/worktrees/feat-session-changes",
+        name: "feat-session-changes",
+        is_worktree: true,
+      },
+      onSend,
+    }),
+  );
+  fireEvent.click(await screen.findByTestId("workspace-bar-leave"));
+  const dialog = await screen.findByTestId("leave-worktree-dialog");
+  expect(onSend).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Keep worktree" }),
+  );
+  expect(onSend).toHaveBeenCalledWith("/worktree exit --keep");
+  expect(screen.queryByTestId("leave-worktree-dialog")).toBeNull();
+  vi.unstubAllGlobals();
+});
+
 // The composer names the repository and branch. Changes are reviewed from the transcript.
 test("a running chat names its repository and reviews changes below the transcript", async () => {
   stubSessionChanges(2);

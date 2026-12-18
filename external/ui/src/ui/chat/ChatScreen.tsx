@@ -66,7 +66,13 @@ import {
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useTranscriptResizeAnchor } from "./useTranscriptResizeAnchor";
 import { openWorkspaceFile } from "../files/fileBus";
+import { WorkspaceFilesContext } from "../files/workspaceEntries";
 import { TranscriptList, type TranscriptListHandle } from "./TranscriptList";
+import {
+  LeaveWorktreeDialog,
+  leaveWorktreeCommand,
+} from "./LeaveWorktreeDialog";
+import { folderChipLabel } from "./workspaceContext";
 
 /** The composer's expand control: the scroll-to-bottom circle's size. */
 const COMPOSER_EXPAND_BUTTON_PX = 34;
@@ -294,6 +300,7 @@ export function ChatScreen(props: {
   // stands under the jump to the newest message, which an expanded composer
   // hides.
   const [composerExpanded, setComposerExpanded] = useState(false);
+  const [leaveWorktreeOpen, setLeaveWorktreeOpen] = useState(false);
   // Shared by hero and docked composers so disabled files survive the first text turn.
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
   const attachedFiles = props.attachedFiles ?? localAttachedFiles;
@@ -746,14 +753,43 @@ export function ChatScreen(props: {
     workspaceCtx &&
     (workspaceCtx.is_git_repo || workspaceCtx.is_svn_repo || hasGoal)
       ? (goalMark: ReactNode) => (
-          <WorkspaceBar
-            context={workspaceCtx}
-            workingCopy={useCard ? undefined : workingCopy}
-            onOpenEdits={useCard ? undefined : props.onOpenEdits}
-            goal={goalMark}
-          />
+          <>
+            <WorkspaceBar
+              context={workspaceCtx}
+              workingCopy={useCard ? undefined : workingCopy}
+              onOpenEdits={useCard ? undefined : props.onOpenEdits}
+              // The way back from a linked worktree asks first, keep it or
+              // remove it, with what removing would touch in view.
+              onLeaveWorktree={() => setLeaveWorktreeOpen(true)}
+              goal={goalMark}
+            />
+            <LeaveWorktreeDialog
+              open={leaveWorktreeOpen}
+              sessionId={props.sessionId ?? ""}
+              project={folderChipLabel(workspaceCtx)}
+              worktreePath={workspaceCtx.path}
+              onClose={() => setLeaveWorktreeOpen(false)}
+              // The answer is the command the console and an editor type too;
+              // the server runs it without a model turn.
+              onChoose={(choice) => {
+                setLeaveWorktreeOpen(false);
+                props.onSend(leaveWorktreeCommand(choice));
+              }}
+            />
+          </>
         )
       : undefined;
+  // The Files window belongs to a chat, so it opens only once one exists.
+  // The chat whose workspace the paths of its transcript are looked up in:
+  // a path an answer names, and the source of a shared file, open in the
+  // Files window once the server says they are files there.
+  const filesScope = useMemo(
+    () =>
+      props.sessionId && props.chatWorkspacePath
+        ? { sessionId: props.sessionId, workspacePath: props.chatWorkspacePath }
+        : null,
+    [props.sessionId, props.chatWorkspacePath],
+  );
   const embedId = editorEmbedId();
   const openFiles =
     props.sessionId && embedId !== "vscode" && embedId !== "intellij"
@@ -1133,45 +1169,47 @@ export function ChatScreen(props: {
                 />
               </div>
             </div>
-            <TranscriptList
-              items={props.items}
-              sessionId={props.sessionId}
-              scrollerRef={messagesRef}
-              docScroll={mobileDocScroll}
-              stickToBottomRef={stickToBottomRef}
-              hasOlder={props.transcriptHasOlder === true}
-              olderLoad={props.olderTranscriptLoad ?? "idle"}
-              onLoadOlder={() => props.onLoadOlderTranscript?.()}
-              handleRef={transcriptRef}
-              // The window reaching or leaving the newest rows changes what
-              // "at the newest message" means for the same scroll position.
-              onAttachedChange={() => {
-                if (!isEmpty) syncTranscriptPosition();
-              }}
-              messageList={messageListProps}
-              tailWaits={(props.backgroundTasks ?? []).some(
-                isAwaitingPermission,
-              )}
-              tail={
-                <>
-                  {showChangesCard && props.sessionId && props.onOpenEdits ? (
-                    <SessionChangesCard
-                      key={props.sessionId}
-                      sessionId={props.sessionId}
-                      workingCopy={workingCopy}
-                      onReview={props.onOpenEdits}
-                      onFile={props.onOpenEditFile ?? props.onOpenEdits}
-                    />
-                  ) : null}
-                  {props.backgroundTasks ? (
-                    <SubagentPermissionCards
-                      tasks={props.backgroundTasks}
-                      onAnswered={() => props.onBackgroundTasksChanged?.()}
-                    />
-                  ) : null}
-                </>
-              }
-            />
+            <WorkspaceFilesContext.Provider value={filesScope}>
+              <TranscriptList
+                items={props.items}
+                sessionId={props.sessionId}
+                scrollerRef={messagesRef}
+                docScroll={mobileDocScroll}
+                stickToBottomRef={stickToBottomRef}
+                hasOlder={props.transcriptHasOlder === true}
+                olderLoad={props.olderTranscriptLoad ?? "idle"}
+                onLoadOlder={() => props.onLoadOlderTranscript?.()}
+                handleRef={transcriptRef}
+                // The window reaching or leaving the newest rows changes what
+                // "at the newest message" means for the same scroll position.
+                onAttachedChange={() => {
+                  if (!isEmpty) syncTranscriptPosition();
+                }}
+                messageList={messageListProps}
+                tailWaits={(props.backgroundTasks ?? []).some(
+                  isAwaitingPermission,
+                )}
+                tail={
+                  <>
+                    {showChangesCard && props.sessionId && props.onOpenEdits ? (
+                      <SessionChangesCard
+                        key={props.sessionId}
+                        sessionId={props.sessionId}
+                        workingCopy={workingCopy}
+                        onReview={props.onOpenEdits}
+                        onFile={props.onOpenEditFile ?? props.onOpenEdits}
+                      />
+                    ) : null}
+                    {props.backgroundTasks ? (
+                      <SubagentPermissionCards
+                        tasks={props.backgroundTasks}
+                        onAnswered={() => props.onBackgroundTasksChanged?.()}
+                      />
+                    ) : null}
+                  </>
+                }
+              />
+            </WorkspaceFilesContext.Provider>
             <div className="chat-scroll-tail" aria-hidden />
           </div>
           {readOnlyNotice ? null : (

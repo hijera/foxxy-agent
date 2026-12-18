@@ -1782,6 +1782,57 @@ export const messagesEn: Record<string, string> = {
   "workspaceBar.editsLabel.other": "Show the edits: {count} files changed",
   "workspaceBar.label": "Where this chat works",
   "workspaceBar.branchTitle": "Branch {branch}",
+  "workspaceBar.leaveWorktree": "Back to {name}",
+  "workspaceBar.leaveWorktreeTitle":
+    "Return the chat to the main checkout {name}, keeping or removing the worktree",
+  "leaveWorktree.title": "Leave the worktree?",
+  "leaveWorktree.message": "The chat goes back to the main checkout {name}.",
+  "leaveWorktree.keep": "Keep worktree",
+  "leaveWorktree.remove": "Remove worktree",
+  "leaveWorktree.discardAndRemove": "Discard changes and remove",
+  "leaveWorktree.checking": "Checking the worktree…",
+  "leaveWorktree.readFailed": "Could not read the worktree ({message})",
+  "leaveWorktree.branch": "Branch {branch}",
+  "leaveWorktree.detached": "Detached HEAD, no branch",
+  "leaveWorktree.clean": "Nothing uncommitted",
+  "leaveWorktree.uncommitted.one": "{count} uncommitted change",
+  "leaveWorktree.uncommitted.other": "{count} uncommitted changes",
+  "leaveWorktree.unpushed.one":
+    "{count} commit not pushed: the branch stays unless it is merged",
+  "leaveWorktree.unpushed.other":
+    "{count} commits not pushed: the branch stays unless it is merged",
+  "leaveWorktree.otherChats":
+    "Other chats work here too ({names}), so it cannot be removed now",
+  "leaveWorktree.tasks.one":
+    "{count} background task runs here, so it cannot be removed now",
+  "leaveWorktree.tasks.other":
+    "{count} background tasks run here, so it cannot be removed now",
+  "leaveWorktree.locked":
+    "The worktree is locked (git worktree unlock frees it)",
+  "leaveWorktree.loose":
+    "It holds commits on no branch: create a branch for them before removing it",
+  "leaveWorktree.submodules":
+    "It has initialised submodules, so FoxxyCode does not remove it",
+  "leaveWorktree.nested":
+    "It holds git repositories of its own ({names}): move them out before removing it",
+  "leaveWorktree.unmanaged":
+    "FoxxyCode did not open this worktree, so it does not remove it",
+  "leaveWorktree.cannotRemove": "It cannot be removed now",
+  "leaveWorktree.notInWorktree":
+    "The chat is no longer in a worktree, or its folder is gone",
+  "leaveWorktree.snapshotNote":
+    "Removing drops the uncommitted changes. FoxxyCode keeps them as a snapshot, and git stash apply --index brings them back.",
+  "tool.name.worktree_open": "opening a worktree",
+  "tool.name.worktree_list": "listing worktrees",
+  "tool.name.worktree_exit": "leaving the worktree",
+  "messages.artifactOpenFile": "Open {fileName} in the Files window",
+  "messages.artifactSourceDeleted": "File deleted",
+  "messages.artifactSourceDeletedHint":
+    "The file was deleted from the workspace. Its shared copy can still be downloaded.",
+  "messages.artifactSourceElsewhere":
+    "The file is not in this chat's workspace",
+  "messages.artifactCopy": "Copy",
+  "markdown.openFile": "Open {path} in the Files window",
   "workspaceBar.worktreeTitle": "Worktree {path} on branch {branch}",
   "files.title": "Files",
   "files.workspace": "Workspace {path}",
@@ -2477,10 +2528,10 @@ export const messagesEn: Record<string, string> = {
   "messages.artifactUnavailable": "Download unavailable",
   "messages.openArtifactImage": "Open {fileName}",
   "messages.artifactActions": "Actions for {fileName}",
-  "messages.artifactMention": "Mention source",
-  "messages.artifactCopyName": "Copy name",
-  "messages.artifactCopyRelative": "Copy relative path",
-  "messages.artifactCopyAbsolute": "Copy absolute path",
+  "messages.artifactMention": "Mention in chat",
+  "messages.artifactCopyName": "File name",
+  "messages.artifactCopyRelative": "Relative path",
+  "messages.artifactCopyAbsolute": "Absolute path",
   "messages.artifactReveal": "Reveal on server",
   "messages.artifactRevealFailed": "Could not reveal the file on the server",
   "messages.artifactCopyFailed": "Could not copy to clipboard",
@@ -2901,7 +2952,7 @@ export const messagesEn: Record<string, string> = {
     "The decisions model is asked about every shell command, local or over SSH, that you did not allow explicitly, and the command counts as unsafe once the probability of the unsafe option reaches the threshold. A command longer than the model reads counts as unsafe too: frida-decisions reads 512 tokens, clef-flash 8192. The check needs a NeuralDeep credential on the neuraldeep provider row.",
   "settings.schema.decisions.enable.label": "Enabled",
   "settings.schema.decisions.enable.desc":
-    "Ask the NeuralDeep decisions API whether a shell command, local or over SSH, is safe before the permission gate decides. A safe command runs without a prompt; an unsafe one is asked about in ask and accept_edits and rejected in bypass, the rejection landing in the chat as the command's result. The command allowlist, session grants, a hook's allow and commands you approved in a prompt are not checked.",
+    "Ask the NeuralDeep decisions API whether a shell command, local or over SSH, is safe before the permission gate decides. A safe command runs without a prompt; an unsafe one is asked about in every mode, bypass included, and rejected where nobody can answer, the rejection landing in the chat as the command's result. The command allowlist, a session grant of exactly that command, a hook's allow and commands you approved in a prompt are not checked.",
   "settings.schema.decisions.model.label": "Decisions model",
   "settings.schema.decisions.model.desc":
     "frida-decisions: encoder pass, up to 512 tokens of command text, ~20 ms per request, 1 quota unit. clef-flash: up to 8192 tokens, ~150 ms, 4 quota units.",

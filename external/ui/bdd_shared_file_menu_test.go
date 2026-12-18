@@ -27,7 +27,7 @@ func TestSharedFileMenuFeature(t *testing.T) {
 				return nil
 			})
 			sc.Step(`^file names and paths still copy when Clipboard API writes are denied$`, func() error {
-				for _, label := range []string{"Copy name", "Copy relative path", "Copy absolute path"} {
+				for _, label := range []string{"File name", "Relative path", "Absolute path"} {
 					if err := runVitestScenario("src/ui/messages/ToolArtifacts.test.tsx", label+" falls back when the embedded browser denies Clipboard API writes"); err != nil {
 						return err
 					}

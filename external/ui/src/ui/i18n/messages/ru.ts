@@ -1839,6 +1839,66 @@ export const messagesRu: Record<string, string> = {
   "workspaceBar.editsLabel.other": "Показать правки: изменено {count} файла",
   "workspaceBar.label": "Где работает этот чат",
   "workspaceBar.branchTitle": "Ветка {branch}",
+  "workspaceBar.leaveWorktree": "Вернуться в {name}",
+  "workspaceBar.leaveWorktreeTitle":
+    "Вернуть чат в основной чекаут {name}, оставив или удалив worktree",
+  "leaveWorktree.title": "Выйти из worktree?",
+  "leaveWorktree.message": "Чат вернётся в основной чекаут {name}.",
+  "leaveWorktree.keep": "Оставить worktree",
+  "leaveWorktree.remove": "Удалить worktree",
+  "leaveWorktree.discardAndRemove": "Отбросить изменения и удалить",
+  "leaveWorktree.checking": "Проверяю worktree…",
+  "leaveWorktree.readFailed": "Не удалось прочитать worktree ({message})",
+  "leaveWorktree.branch": "Ветка {branch}",
+  "leaveWorktree.detached": "Detached HEAD, ветки нет",
+  "leaveWorktree.clean": "Незакоммиченных изменений нет",
+  "leaveWorktree.uncommitted.one": "{count} незакоммиченное изменение",
+  "leaveWorktree.uncommitted.few": "{count} незакоммиченных изменения",
+  "leaveWorktree.uncommitted.many": "{count} незакоммиченных изменений",
+  "leaveWorktree.uncommitted.other": "{count} незакоммиченного изменения",
+  "leaveWorktree.unpushed.one":
+    "{count} коммит не отправлен, ветка останется, если она не слита",
+  "leaveWorktree.unpushed.few":
+    "{count} коммита не отправлены, ветка останется, если она не слита",
+  "leaveWorktree.unpushed.many":
+    "{count} коммитов не отправлены, ветка останется, если она не слита",
+  "leaveWorktree.unpushed.other":
+    "{count} коммита не отправлены, ветка останется, если она не слита",
+  "leaveWorktree.otherChats":
+    "Здесь работают и другие чаты ({names}), поэтому удалить его сейчас нельзя",
+  "leaveWorktree.tasks.one":
+    "Здесь работает {count} фоновая задача, поэтому удалить его сейчас нельзя",
+  "leaveWorktree.tasks.few":
+    "Здесь работают {count} фоновые задачи, поэтому удалить его сейчас нельзя",
+  "leaveWorktree.tasks.many":
+    "Здесь работают {count} фоновых задач, поэтому удалить его сейчас нельзя",
+  "leaveWorktree.tasks.other":
+    "Здесь работают {count} фоновой задачи, поэтому удалить его сейчас нельзя",
+  "leaveWorktree.locked":
+    "Worktree заблокирован, его освобождает git worktree unlock",
+  "leaveWorktree.loose":
+    "В нём есть коммиты вне веток, перед удалением заведите для них ветку",
+  "leaveWorktree.submodules":
+    "В нём инициализированы сабмодули, поэтому FoxxyCode его не удаляет",
+  "leaveWorktree.nested":
+    "В нём лежат отдельные git-репозитории ({names}), перед удалением перенесите их",
+  "leaveWorktree.unmanaged":
+    "Этот worktree открыл не FoxxyCode, поэтому FoxxyCode его не удаляет",
+  "leaveWorktree.cannotRemove": "Сейчас его удалить нельзя",
+  "leaveWorktree.notInWorktree":
+    "Чат уже не в worktree, или папки worktree больше нет",
+  "leaveWorktree.snapshotNote":
+    "Удаление отбросит незакоммиченные изменения. FoxxyCode сохранит их снимком, и git stash apply --index вернёт их обратно.",
+  "tool.name.worktree_open": "открываю worktree",
+  "tool.name.worktree_list": "смотрю список worktree",
+  "tool.name.worktree_exit": "выхожу из worktree",
+  "messages.artifactCopy": "Копировать",
+  "messages.artifactOpenFile": "Открыть {fileName} в окне файлов",
+  "messages.artifactSourceDeleted": "Файл удалён",
+  "messages.artifactSourceDeletedHint":
+    "Файл удалён из рабочей папки. Его копию можно скачать.",
+  "messages.artifactSourceElsewhere": "Этого файла нет в рабочей папке чата",
+  "markdown.openFile": "Открыть {path} в окне файлов",
   "workspaceBar.worktreeTitle": "Worktree {path} на ветке {branch}",
   "files.title": "Файлы",
   "files.workspace": "Рабочая папка {path}",
@@ -2565,10 +2625,10 @@ export const messagesRu: Record<string, string> = {
   "messages.toolArtifacts": "Переданные файлы",
   "messages.openArtifactImage": "Открыть {fileName}",
   "messages.artifactActions": "Действия для {fileName}",
-  "messages.artifactMention": "Упомянуть источник",
-  "messages.artifactCopyName": "Копировать имя",
-  "messages.artifactCopyRelative": "Копировать относительный путь",
-  "messages.artifactCopyAbsolute": "Копировать абсолютный путь",
+  "messages.artifactMention": "Упомянуть в чате",
+  "messages.artifactCopyName": "Имя файла",
+  "messages.artifactCopyRelative": "Относительный путь",
+  "messages.artifactCopyAbsolute": "Абсолютный путь",
   "messages.artifactReveal": "Показать на сервере",
   "messages.artifactRevealFailed": "Не удалось показать файл на сервере",
   "messages.artifactCopyFailed": "Не удалось скопировать в буфер обмена",
@@ -3006,7 +3066,7 @@ export const messagesRu: Record<string, string> = {
     "Модель decisions получает каждую команду оболочки, локальную или через SSH, которую вы не разрешили явно, и команда считается небезопасной, когда вероятность небезопасного варианта достигает порога. Команда длиннее того, что читает модель, тоже считается небезопасной, frida-decisions читает 512 токенов, clef-flash 8192. Для проверки нужны учётные данные NeuralDeep в строке провайдера neuraldeep.",
   "settings.schema.decisions.enable.label": "Включено",
   "settings.schema.decisions.enable.desc":
-    "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной в режимах ask и accept_edits спрашивают, а в режиме bypass её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, гранты сессии, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
+    "Спрашивать NeuralDeep decisions API, безопасна ли команда оболочки, локальная или через SSH, до того как решает шлюз разрешений. Безопасная команда выполняется без запроса. О небезопасной спрашивают в любом режиме, включая bypass, а если ответить некому, её отклоняют, и отказ попадает в чат как результат команды. Список разрешённых команд, грант сессии именно на эту команду, allow-хук и команды, одобренные в запросе разрешения, не проверяются.",
   "settings.schema.decisions.model.label": "Модель decisions",
   "settings.schema.decisions.model.desc":
     "frida-decisions: проход энкодера, до 512 токенов текста команды, ~20 мс на запрос, 1 единица квоты. clef-flash: до 8192 токенов, ~150 мс, 4 единицы квоты.",

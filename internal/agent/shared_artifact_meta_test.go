@@ -19,9 +19,10 @@ func TestSharedArtifactMetaIsWhereTheWebUIReadsIt(t *testing.T) {
 		FoxxyCode struct {
 			TodoPlan  string `json:"todoPlan"`
 			Artifacts []struct {
-				ID        string `json:"id"`
-				URL       string `json:"url"`
-				RevealURL string `json:"revealUrl"`
+				ID          string `json:"id"`
+				URL         string `json:"url"`
+				RevealURL   string `json:"revealUrl"`
+				SourceState string `json:"sourceState"`
 			} `json:"artifacts"`
 		} `json:"foxxycode"`
 	}
@@ -33,6 +34,10 @@ func TestSharedArtifactMetaIsWhereTheWebUIReadsIt(t *testing.T) {
 	}
 	if len(wire.FoxxyCode.Artifacts) != 1 || wire.FoxxyCode.Artifacts[0].ID != "a1" || wire.FoxxyCode.Artifacts[0].URL != "/foxxycode/sessions/sess_1/artifacts/a1" || wire.FoxxyCode.Artifacts[0].RevealURL != "/foxxycode/sessions/sess_1/artifacts/a1/reveal" {
 		t.Fatalf("foxxycode.artifacts %s", raw)
+	}
+	// The file was copied a moment ago, so its card opens it.
+	if wire.FoxxyCode.Artifacts[0].SourceState != "present" {
+		t.Fatalf("the source of a file shared just now is not present: %s", raw)
 	}
 	if wire.FoxxyCode.TodoPlan != "kept" {
 		t.Fatalf("the rest of foxxycode was lost: %s", raw)

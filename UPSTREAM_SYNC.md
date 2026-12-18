@@ -37,8 +37,7 @@ tag names overlap with fork releases.
 ```bash
 git fetch upstream main
 python scripts/upstream.py packages --upstream "$BASE" --export build/overlay-before
-python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT"
-python scripts/upstream.py pin-imports --to "$NEXT"
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT" --with-imports
 ```
 
 The export directory must be new. It contains a file inventory, `extensions.zip`
@@ -48,7 +47,11 @@ Changes outside Go and `external/ui/src` (including assets, test data, manifests
 and build scripts) need their own review. The export is a review aid and covers
 only the source set listed in the inventory.
 
-Both update commands preview by default. A pin update moves all direct packages
+The combined command previews by default. It resolves the target once and runs
+the same checks as `pin-imports` before writing sources. An invalid pin stops
+the sync. Conflicts and protected paths still need review after a successful
+pin update. For a selective change omit `--with-imports` to keep the current pin.
+Use `pin-imports --to "$NEXT"` on its own for a dependency-only preview. A pin update moves all direct packages
 at once. For a selective port review the full dependency change before updating
 the pin and record any deferred changes. Source sync uses a three-way merge
 between the normalized upstream base, fork HEAD and upstream target. Check the
@@ -60,8 +63,7 @@ features in their own packages or files and register dedicated paths in
 and stops for a changed module name, missing package or new in-module coupling.
 
 ```bash
-python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT" --write
-python scripts/upstream.py pin-imports --to "$NEXT" --write
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT" --with-imports --write
 go mod tidy -diff
 go mod verify
 git diff --check
@@ -87,14 +89,14 @@ steps below. Source synchronization never updates the checkpoint or ledger.
 The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
 target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
 the full checkpoint. The pinned checkpoint is upstream `1.3.2`
-(`c63f30db86be9fbd929469fb01711ab08d9f1694`). The wave under review targets `1.3.22`
-(`d20b67354531568777a1b759c83edf3a8195fa8b`). The checkpoint advances when the reviewed
+(`c63f30db86be9fbd929469fb01711ab08d9f1694`). PR #198 provides sources through `1.3.22`. The wave under review targets `1.3.30`
+(`5ced4ddcffd0b929359aee8579e603a3ed40959d`). The checkpoint advances when the reviewed
 implementation is committed and the wave is closed with its verification evidence.
 
 ```bash
 python scripts/upstream.py state
 python scripts/upstream.py status
-python scripts/upstream.py wave --from <checkpoint> --to d20b67354531568777a1b759c83edf3a8195fa8b \
+python scripts/upstream.py wave --from <checkpoint> --to 5ced4ddcffd0b929359aee8579e603a3ed40959d \
   --fork-base HEAD --max-files 150 --max-divergences 4
 ```
 

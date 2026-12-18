@@ -15,10 +15,7 @@ import { permissionPromptDetail } from "./permissionPromptDisplay";
 import type { FoxxyCodePermissionPayload } from "./permissionTypes";
 import { permissionBodyText } from "./permissionTypes";
 import { parseLoadSkillName } from "./loadSkillDisplay";
-import {
-  parseMcpToolName,
-  toolDisplayName,
-} from "../messages/toolDisplayName";
+import { parseMcpToolName, toolDisplayName } from "../messages/toolDisplayName";
 
 export type PermissionToolCallContext = {
   title?: string | undefined;
@@ -194,8 +191,19 @@ export function toolCallTargetText(context: PermissionToolCallContext): string {
     }
     case "mv":
       return stringArg(args, "src");
+    case "worktree_open":
+      return stringArg(args, "branch") || stringArg(args, "path");
     case "worktree_create":
+      // The tool's name before worktree_open, in a transcript from then.
       return stringArg(args, "branch");
+    case "worktree_exit": {
+      // Going back is the call; removing the worktree on the way, and its
+      // uncommitted work with it, is what an approval has to see.
+      if (stringArg(args, "action").trim() !== "remove") return "";
+      return boolArg(args, "discard_changes", false)
+        ? "remove, discard changes"
+        : "remove";
+    }
     case "spawn_agent":
       return stringArg(args, "agent");
     case "load_skill":

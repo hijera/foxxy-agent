@@ -41,8 +41,8 @@ github.com/chromedp/sysutil v1.1.0 h1:PUFNv5EcprjqXZD9nJb9b/c9ibAbxiYo4exNWZyipw
 github.com/chromedp/sysutil v1.1.0/go.mod h1:WiThHUdltqCNKGc4gaU50XgYjwjYIhKWoHGPTUfWTJ8=
 github.com/cloudflare/circl v1.6.3 h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg8=
 github.com/cloudflare/circl v1.6.3/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
-github.com/coddy-project/coddy-agent v0.0.0-20261018182257-d20b67354531 h1:qRxit3dSU/k+bWBnH6SHoAL8CxpGGTDVBA4rpZoS/zU=
-github.com/coddy-project/coddy-agent v0.0.0-20261018182257-d20b67354531/go.mod h1:Rmfqv6F4dkbUyEEWV4n7/wyjuWKdQ2F+8B3QjiWGiX8=
+github.com/coddy-project/coddy-agent v0.0.0-20261020104708-5ced4ddcffd0 h1:gOf2qMvOmyl+IwWEwaSt+flE+VO1pzUcDR1TizjVCuI=
+github.com/coddy-project/coddy-agent v0.0.0-20261020104708-5ced4ddcffd0/go.mod h1:Rmfqv6F4dkbUyEEWV4n7/wyjuWKdQ2F+8B3QjiWGiX8=
 github.com/cpuguy83/go-md2man/v2 v2.0.2/go.mod h1:tgQtvFlXSQOSOSIRvRPT7W67SCa46tRHOmNcaadrF8o=
 github.com/cucumber/gherkin/go/v26 v26.2.0 h1:EgIjePLWiPeslwIWmNQ3XHcypPsWAHoMCz/YEBKP4GI=
 github.com/cucumber/gherkin/go/v26 v26.2.0/go.mod h1:t2GAPnB8maCT4lkHL99BDCVNzCh1d7dBhCLt150Nr/0=

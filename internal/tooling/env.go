@@ -24,6 +24,11 @@ type Env struct {
 	SwitchWorkspace  func(context.Context, string) error
 	WorkspaceChanged bool
 
+	// SessionsInWorkspace names the other live sessions that work in a folder
+	// or below it: what removing it would strand. Nil where no session
+	// manager answers; worktree_exit then sees this session alone.
+	SessionsInWorkspace func(dir string) []string
+
 	// Confined is set for a turn whose reads stay inside CWD
 	// (session.TurnRestriction.ConfineToWorkspace): a tool that walks the
 	// tree does not follow symbolic links out of it.
@@ -281,6 +286,10 @@ type SpawnRequest struct {
 	ExpectedSeconds int
 	TimeoutSeconds  int
 	NotifyOnFinish  bool
+	// Isolation is "worktree" to run the child in a git worktree of its own
+	// (subagents.IsolationWorktree), whatever its definition says; empty
+	// follows the definition.
+	Isolation string
 	// Resume names an earlier run of this session to continue instead of
 	// starting a new child: the task id or the child session id a spawn_agent
 	// result named. The child keeps its transcript and takes Prompt as its

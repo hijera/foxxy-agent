@@ -368,7 +368,7 @@ rules:
 #   enable: true
 #   dirs: []                      # extra folders after ~/.agents/agents, .agents/agents,
 #                                 # ${FOXXYCODE_HOME}/agents and .foxxycode/agents, which are always read
-#   project_trust: ask            # ask (approve project files once per workspace) | allow | deny
+#   project_trust: ask            # ask (approve project files once per project) | allow | deny
 #   max_concurrent: 4             # subagent runs in flight across the whole process
 #   max_depth: 1                  # 1 = children cannot spawn further; 0 = nobody spawns
 #   default_timeout_seconds: 1800 # hard limit when the definition and the call give none
@@ -379,7 +379,7 @@ rules:
 # hooks:
 #   enable: true
 #   files: ["${FOXXYCODE_HOME}/hooks.json", "${CWD}/.claude/settings.json", "${CWD}/.claude/settings.local.json", "${CWD}/.foxxycode/hooks.json"]
-#   project_trust: ask            # ask (approve project files once per workspace) | allow | deny
+#   project_trust: ask            # ask (approve project files once per project) | allow | deny
 #   default_timeout_seconds: 60   # per hook process when the definition gives no timeout
 #   stop_loop_limit: 5            # Stop-hook continuations per turn
 #   max_output_chars: 10000       # cap on what one hook hands to the model or the user
@@ -833,4 +833,4 @@ models:
 
 Для OpenAI-совместимых и Anthropic-совместимых провайдеров не указывайте `providers[].user_agent` или оставьте его пустым, чтобы сохранить идентичность SDK провайдера (`OpenAI/Go` или `Anthropic/Go`). Явные значения `openai` и `anthropic` также сохраняют идентичность SDK текущего протокола, в том числе после смены типа провайдера. Выберите `foxxycode`, чтобы отправлять `Foxxycode/<версия запущенного приложения>` с `dev` в сборке без штампа. Это применяется к запросам ответов и списку моделей, включая предпросмотр несохранённого провайдера. Другие типы провайдеров игнорируют настройку. В Settings откройте OpenAI-совместимого или Anthropic-совместимого провайдера, разверните **Advanced settings** и выберите **User-Agent**; сохраните провайдера, чтобы применить её к новым вызовам.
 
-<!-- docsgen:source sha256=0621428818269674 -->
+<!-- docsgen:source sha256=fae0dfe1e40643f8 -->

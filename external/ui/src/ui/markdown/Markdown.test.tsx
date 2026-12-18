@@ -91,12 +91,8 @@ test("vue fences highlight markup and embedded JavaScript and CSS without execut
   expect(code?.querySelector(".hljs-attr")?.textContent).toBe(
     ":container-height",
   );
-  expect(
-    code?.querySelector(".hljs-keyword")?.textContent,
-  ).toBe("const");
-  expect(
-    code?.querySelector(".hljs-attribute")?.textContent,
-  ).toBe("display");
+  expect(code?.querySelector(".hljs-keyword")?.textContent).toBe("const");
+  expect(code?.querySelector(".hljs-attribute")?.textContent).toBe("display");
   expect(code?.querySelector("script, style, template")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /copy code/i }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(source));
@@ -181,7 +177,9 @@ test("foxxycode: links open the documentation reader", () => {
     <Markdown text="See [Completion](foxxycode:features/mentions#completion) and [config](foxxycode:reference/config)." />,
   );
   const section = screen.getByText("Completion").closest("a");
-  expect(section?.getAttribute("href")).toBe("#/docs/features/mentions#completion");
+  expect(section?.getAttribute("href")).toBe(
+    "#/docs/features/mentions#completion",
+  );
   expect(section?.getAttribute("target")).toBeNull();
   expect(screen.getByText("config").closest("a")?.getAttribute("href")).toBe(
     "#/docs/reference/config",
@@ -192,7 +190,9 @@ test("an image or a link cannot carry a script", () => {
   const { container } = render(
     <Markdown text="![x](javascript:alert(1)) [y](javascript:alert(2)) [z](foxxycode:features/modes)" />,
   );
-  expect(container.querySelector("img")?.getAttribute("src") || "").not.toMatch(/javascript/i);
+  expect(container.querySelector("img")?.getAttribute("src") || "").not.toMatch(
+    /javascript/i,
+  );
   for (const a of Array.from(container.querySelectorAll("a"))) {
     expect(a.getAttribute("href") || "").not.toMatch(/javascript/i);
   }
@@ -211,11 +211,17 @@ test("images are loaded lazily and fit the column", () => {
 // mentions one: in an answer that is a link to the reader too.
 test("an @foxxycode: reference in an answer opens the documentation reader", () => {
   const { container } = render(
-    <Markdown text={"Read @foxxycode:operate/swarm#two-transports first. `@foxxycode:not/in/code` stays code."} />,
+    <Markdown
+      text={
+        "Read @foxxycode:operate/swarm#two-transports first. `@foxxycode:not/in/code` stays code."
+      }
+    />,
   );
   const link = container.querySelector("a.md-docs-link");
   expect(link?.textContent).toBe("@foxxycode:operate/swarm#two-transports");
-  expect(link?.getAttribute("href")).toBe("#/docs/operate/swarm#two-transports");
+  expect(link?.getAttribute("href")).toBe(
+    "#/docs/operate/swarm#two-transports",
+  );
   expect(container.querySelectorAll("a.md-docs-link")).toHaveLength(1);
 });
 
@@ -232,4 +238,47 @@ test("a video file in an image slot plays in a video element", () => {
   expect(video?.hasAttribute("controls")).toBe(true);
   expect(video?.getAttribute("preload")).toBe("metadata");
   expect(container.querySelector("img")).toBeNull();
+});
+
+// CommonMark makes a single newline a soft break, a space: the chat, the
+// documentation and every other body keep that. A canvas card asks for
+// Obsidian's reading, where the newline is a line break (CanvasNodes.tsx).
+test("a single newline stays a soft break unless breaks is asked for", () => {
+  const { container } = render(<Markdown text={"**Router**\n192.168.1.1"} />);
+  expect(container.querySelector("strong")?.textContent).toBe("Router");
+  expect(container.querySelector("br")).toBeNull();
+  expect(container.querySelector("p")?.textContent).toBe("Router\n192.168.1.1");
+});
+
+test("with breaks a single newline is a line break, as in Obsidian", () => {
+  const { container } = render(
+    <Markdown text={"**Router**\n192.168.1.1\nGateway"} breaks />,
+  );
+  const p = container.querySelector("p")!;
+  expect(p.querySelector("strong")?.textContent).toBe("Router");
+  expect(p.querySelectorAll("br")).toHaveLength(2);
+  expect(p.textContent).toBe("Router\n192.168.1.1\nGateway");
+});
+
+test("with breaks a hard break stays one line break", () => {
+  for (const text of ["a  \nb", "a\\\nb"]) {
+    const { container, unmount } = render(<Markdown text={text} breaks />);
+    expect(container.querySelectorAll("br")).toHaveLength(1);
+    unmount();
+  }
+});
+
+test("with breaks code keeps its newlines", () => {
+  const { container } = render(
+    <Markdown text={"```\nfirst\nsecond\n```\n\nSay `one\ntwo` here"} breaks />,
+  );
+  expect(container.querySelector("pre code")?.textContent).toBe(
+    "first\nsecond\n",
+  );
+  expect(container.querySelector("pre br")).toBeNull();
+  const inline = container.querySelector('[data-testid="md-inline-code"]');
+  expect(inline?.textContent).toBe("one two");
+  expect(inline?.querySelector("br")).toBeNull();
+  // The paragraph's only newline is inside the code span.
+  expect(container.querySelectorAll("p br")).toHaveLength(0);
 });

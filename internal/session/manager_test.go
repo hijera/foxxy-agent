@@ -1194,8 +1194,8 @@ func TestSessionNewSendsAvailableSlashCommandsUpdate(t *testing.T) {
 	}
 	// The workspace skill, the standard delivery, and the built-in commands:
 	// The workspace and bundled skills, nine settings commands, compact
-	// (while compaction is enabled), goal, export and plugin.
-	if want := 14 + len(skills.Bundled()); len(slash.AvailableCommands) != want {
+	// (while compaction is enabled), goal, export, plugin and worktree.
+	if want := 15 + len(skills.Bundled()); len(slash.AvailableCommands) != want {
 		t.Fatalf("expected %d commands, got %+v", want, slash.AvailableCommands)
 	}
 	names := map[string]bool{}
@@ -1205,7 +1205,7 @@ func TestSessionNewSendsAvailableSlashCommandsUpdate(t *testing.T) {
 			t.Fatalf("/model carries no argument hint: %+v", c)
 		}
 	}
-	for _, want := range []string{"demo", "configure-foxxycode", "rpa-feat", "model", "permissions", "plan", "compact", "goal", "export", "plugin"} {
+	for _, want := range []string{"demo", "configure-foxxycode", "rpa-feat", "model", "permissions", "plan", "compact", "goal", "export", "plugin", "worktree"} {
 		if !names[want] {
 			t.Fatalf("expected %q among the commands, got %+v", want, slash.AvailableCommands)
 		}

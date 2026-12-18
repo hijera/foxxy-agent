@@ -1,5 +1,7 @@
 # Interactive console TUI (`foxxycode` / `foxxycode cli`)
 
+A forced permission prompt from a hook or [command safety check](../features/decisions.md) requires a person even in `bypass` mode. Where nobody can answer, the command is refused.
+
 The console surface is a terminal UI over the same machinery every other
 surface uses: `session.Manager`, the agent runner, and ACP session updates.
 Nothing agent-side is console-specific — the TUI is a fourth `UpdateSender`
