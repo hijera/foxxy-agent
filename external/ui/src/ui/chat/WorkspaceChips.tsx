@@ -33,11 +33,17 @@ import { isEditorEmbed } from "../embedShell";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 
-type Props = {
+type FolderProps = {
   context: WorkspaceContext | null;
+  onPickFolder: (path: string) => void;
+  opensUp?: boolean;
+  locked?: boolean;
+};
+
+type WorkspaceChoices = FolderProps & {
+  newChat?: false;
   worktreePref: boolean;
   svnFolderPref: boolean;
-  onPickFolder: (path: string) => void;
   onPickBranch: (branch: string, worktree: boolean, remoteRef?: string) => void;
   onWorktreeToggle: () => void;
   onPickSvnBranch: (branch: string, separateFolder: boolean) => void;
@@ -49,11 +55,9 @@ type Props = {
    * shows the context as it is.
    */
   onRefreshBranches?: () => Promise<WorkspaceBranchFetch | null>;
-  // Anchored dropdown direction; the docked composer opens the menu upward.
-  opensUp?: boolean;
-  // The workspace is chosen once: locked as soon as the conversation starts.
-  locked?: boolean;
 };
+
+type Props = WorkspaceChoices | (FolderProps & { newChat: true });
 
 type MenuKind = "folder" | "branch" | "svn" | null;
 
@@ -63,12 +67,8 @@ type BranchRefresh =
   | { state: "loading" }
   | { state: "done"; outcome: WorkspaceBranchFetch | null };
 
-// WorkspaceChips renders the picks of the plate over the composer before a
-// WorkspaceChips renders the workspace context row above the composer field:
-// a folder chip (recent folders + "Open folder…" browser), a branch chip
-// (branch list inside git repos), a worktree checkbox, and — when an svn
-// working copy is detected — an SVN chip with its own branch list and a
-// separate-folder checkbox (Subversion's equivalent of a worktree).
+// A started desktop chat reuses just the folder menu for the next chat.
+// Branch and worktree choices belong to the start screen.
 export function WorkspaceChips(props: Props) {
   const { t } = useT();
   const [menuOpen, setMenuOpen] = useState<MenuKind>(null);
@@ -111,7 +111,7 @@ export function WorkspaceChips(props: Props) {
   // fetch joins the list when the fetch answers; a failed fetch keeps the
   // list it had and the menu says so.
   const startBranchRefresh = () => {
-    const refresh = props.onRefreshBranches;
+    const refresh = !props.newChat && props.onRefreshBranches;
     if (!refresh) {
       return;
     }
@@ -185,15 +185,18 @@ export function WorkspaceChips(props: Props) {
           }
         : { left: menuAnchorRect.left, top: menuAnchorRect.bottom + 8 };
 
-  const showBranch = branchChipVisible(ctx);
+  const showBranch = !props.newChat && branchChipVisible(ctx);
   const worktreeActive = isWorktreeBadgeActive(
     ctx,
-    !locked && props.worktreePref,
+    !props.newChat && !locked && props.worktreePref,
   );
-  const showSvn = svnChipVisible(ctx);
+  const showSvn = !props.newChat && svnChipVisible(ctx);
   const pickClass = "workspace-chip workspace-bar-item workspace-bar-pick";
   const checkboxClass = "workspace-chip-checkbox workspace-bar-checkbox";
-  const svnFolderActive = isSvnFolderCheckoutActive(ctx, props.svnFolderPref);
+  const svnFolderActive = isSvnFolderCheckoutActive(
+    ctx,
+    !props.newChat && props.svnFolderPref,
+  );
   const svnLabel = svnBranchLabel(ctx, t("composer.workspace.svnWorkingCopy"));
   const svnRevision = ctx.svn?.revision || 0;
   const svnTitle = svnRevision
@@ -213,7 +216,13 @@ export function WorkspaceChips(props: Props) {
           type="button"
           className={pickClass}
           data-testid="composer-workspace-chip"
-          title={ctx.is_worktree && ctx.repo_root ? ctx.repo_root : ctx.path}
+          title={
+            props.newChat
+              ? `${ctx.path} · ${t("chat.newChat")}`
+              : ctx.is_worktree && ctx.repo_root
+                ? ctx.repo_root
+                : ctx.path
+          }
           aria-haspopup="menu"
           disabled={locked}
           aria-expanded={menuOpen === "folder"}
@@ -335,7 +344,9 @@ export function WorkspaceChips(props: Props) {
                 {menuOpen === "folder" ? (
                   <>
                     <div className="mode-menu-group-label">
-                      {t("composer.workspace.recent")}
+                      {props.newChat
+                        ? t("chat.newChat")
+                        : t("composer.workspace.recent")}
                     </div>
                     <input
                       className="mode-menu-filter"
@@ -400,7 +411,7 @@ export function WorkspaceChips(props: Props) {
                     </button>
                   </>
                 ) : null}
-                {menuOpen === "branch" ? (
+                {menuOpen === "branch" && !props.newChat ? (
                   <>
                     <div className="workspace-branch-filter">
                       <input
@@ -463,7 +474,11 @@ ${t("workspace.remoteOnlyHint")}`
                                 ? ctx.remote_branch_refs?.[name]
                                 : undefined;
                               if (ref) {
-                                props.onPickBranch(name, props.worktreePref, ref);
+                                props.onPickBranch(
+                                  name,
+                                  props.worktreePref,
+                                  ref,
+                                );
                               } else {
                                 props.onPickBranch(name, props.worktreePref);
                               }
@@ -509,7 +524,7 @@ ${t("workspace.remoteOnlyHint")}`
                     </div>
                   </>
                 ) : null}
-                {menuOpen === "svn" ? (
+                {menuOpen === "svn" && !props.newChat ? (
                   <div className="mode-menu-scroll">
                     {sortedSvnBranches(ctx).map((b) => (
                       <button

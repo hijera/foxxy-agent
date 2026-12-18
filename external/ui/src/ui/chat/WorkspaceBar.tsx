@@ -46,6 +46,7 @@ export function WorkspaceBar(props: {
   workingCopy?: WorkingCopy | undefined;
   onOpenEdits?: (() => void) | undefined;
   pick?: WorkspacePick | undefined;
+  onNewChatInWorkspace?: ((path: string) => void) | undefined;
   goal?: ReactNode;
 }) {
   const { t, tp } = useT();
@@ -59,7 +60,7 @@ export function WorkspaceBar(props: {
 
   return (
     <div
-      className={`workspace-bar${props.pick ? " workspace-bar--pick" : ""}`}
+      className={`workspace-bar${props.pick || props.onNewChatInWorkspace ? " workspace-bar--pick" : ""}`}
       role="group"
       aria-label={t("workspaceBar.label")}
       data-testid="workspace-bar"
@@ -82,14 +83,23 @@ export function WorkspaceBar(props: {
         />
       ) : (
         <>
-          <span
-            className="workspace-bar-item workspace-bar-repo"
-            title={ctx.path}
-            data-testid="workspace-bar-repo"
-          >
-            <FolderIcon />
-            <span className="workspace-bar-text">{folderChipLabel(ctx)}</span>
-          </span>
+          {props.onNewChatInWorkspace ? (
+            <WorkspaceChips
+              context={ctx}
+              newChat
+              opensUp
+              onPickFolder={props.onNewChatInWorkspace}
+            />
+          ) : (
+            <span
+              className="workspace-bar-item workspace-bar-repo"
+              title={ctx.path}
+              data-testid="workspace-bar-repo"
+            >
+              <FolderIcon />
+              <span className="workspace-bar-text">{folderChipLabel(ctx)}</span>
+            </span>
+          )}
           {ctx.is_git_repo ? (
             <span
               className="workspace-bar-item workspace-bar-branch"
