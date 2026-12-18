@@ -85,6 +85,7 @@ func runGitEnv(dir string, env []string, args ...string) (string, error) {
 	// them for good, so every credential prompt fails instead of asking.
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	platform.AdaptCommand(cmd)
+	platform.HideConsoleWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))

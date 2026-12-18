@@ -333,6 +333,7 @@ func runGitStdin(dir string, stdin []byte, args ...string) ([]byte, int, error) 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	platform.AdaptCommand(cmd)
+	platform.HideConsoleWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		code := -1

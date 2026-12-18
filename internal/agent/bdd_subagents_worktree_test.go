@@ -15,6 +15,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/hijera/foxxycode-agent/internal/gitws"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -132,7 +133,7 @@ func (s *subagentsFeatureState) childWorkedInWorktree() error {
 		return fmt.Errorf("the child worked in %s, want its worktree %s", cwd, wt)
 	}
 	root := filepath.Join(s.cwd, ".foxxycode", "worktrees")
-	if rel, err := filepath.Rel(root, wt); err != nil || strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(gitws.ResolveExisting(root), gitws.ResolveExisting(wt)); err != nil || strings.HasPrefix(rel, "..") {
 		return fmt.Errorf("the child's worktree %s is not under %s", wt, root)
 	}
 	return nil
