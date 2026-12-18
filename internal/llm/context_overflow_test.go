@@ -129,6 +129,7 @@ func TestIsContextOverflowOnAnswersReadByTheOpenAIClient(t *testing.T) {
 		{"gateway counting input tokens", 400, `{"error":"Request too long: 121692 input tokens over the limit of 46112"}`, true},
 		{"xai", 400, `{"code":"Client specified an invalid argument","error":"This model's maximum prompt length is 131072 but the request contains 150000 tokens."}`, true},
 		{"gemini", 400, `{"error":{"code":400,"message":"The input token count (1043256) exceeds the maximum number of tokens allowed (1048576).","status":"INVALID_ARGUMENT"}}`, true},
+		{"prompt cap without counts", 400, `{"error":{"message":"The prompt exceeds the maximum number of tokens allowed"}}`, true},
 		{"bedrock behind a gateway", 400, `{"error":{"message":"Input is too long for requested model.","type":"invalid_request_error"}}`, true},
 		{"moonshot", 400, `{"error":{"message":"Invalid request: Your request exceeded model token limit: 8192","type":"invalid_request_error"}}`, true},
 		{"lm studio", 400, `{"error":"Trying to keep the first 6269 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input"}`, true},
@@ -145,6 +146,8 @@ func TestIsContextOverflowOnAnswersReadByTheOpenAIClient(t *testing.T) {
 		// Ordinary refusals stay refusals.
 		{"invalid tool schema", 400, `{"error":{"message":"Invalid schema for function 'read': In context=('properties', 'path'), schema must have a 'type' key.","type":"invalid_request_error","param":"tools[0].function.parameters","code":"invalid_function_parameters"}}`, false},
 		{"completion budget over the model's cap", 400, `{"error":{"message":"max_tokens is too large: 128000. This model supports at most 16384 completion tokens, whereas you provided 128000.","type":"invalid_request_error","param":"max_tokens","code":null}}`, false},
+		{"output token cap", 400, `{"error":{"message":"max_tokens exceeds the maximum number of tokens allowed (4096)","param":"max_tokens","type":"invalid_request_error"}}`, false},
+		{"completion token cap", 400, `{"message":"max_completion_tokens exceeds the maximum number of tokens allowed (4096)"}`, false},
 		{"tool message without its call", 400, `{"error":{"message":"Invalid parameter: messages with role 'tool' must be a response to a preceeding message with 'tool_calls'.","type":"invalid_request_error","param":"messages.[3].role","code":null}}`, false},
 		{"one string over its cap", 400, `{"error":{"message":"Invalid 'messages[3].content': string too long. Expected a string with maximum length 1048576, but got a string with length 2097152 instead.","type":"invalid_request_error","param":"messages[3].content","code":"string_above_max_length"}}`, false},
 		{"too many tools", 400, `{"error":{"message":"Invalid 'tools': array too long. Expected an array with maximum length 128, but got an array with length 150 instead.","type":"invalid_request_error","param":"tools","code":"array_above_max_length"}}`, false},
@@ -212,6 +215,9 @@ func TestIsContextOverflowOnErrorsWithoutAClientBehindThem(t *testing.T) {
 		{"devin carrying a claude answer", fmt.Errorf("devin chat: %w", devinErrorFromBody(400, []byte(`{"code":"invalid_argument","message":"prompt is too long: 250000 tokens > 200000 maximum"}`))), true},
 		{"devin quota", fmt.Errorf("devin chat: %w", devinErrorFromBody(429, []byte(`{"code":"resource_exhausted","message":"too many tokens"}`))), false},
 		{"mistral body relayed as text", errors.New("400 Bad Request: Prompt contains 10000 tokens and 0 draft tokens, too large for model with 8192 maximum context length"), true},
+		{"leading outage status", errors.New("503 upstream unavailable: maximum context length is 8192 tokens"), false},
+		{"leading token count", codexStreamEventError("503 tokens requested, maximum context length is 256 tokens", "", false), true},
+		{"leading input count", errors.New("503 input tokens over the limit of 256"), true},
 		{"a summarizer's refusal in the test providers", errors.New("400 Bad Request: this model's maximum context length is exceeded, reduce the length of the messages"), true},
 		{"the same text behind a provider label", fmt.Errorf("provider %q (http://127.0.0.1:8080/v1): %w", "local", errors.New("openai stream: 404 Not Found: Context limit is 49152 tokens; prompt=51402")), true},
 
@@ -285,6 +291,8 @@ func TestContextOverflowTextThatLooksLikeAServerErrorIsNotRetried(t *testing.T) 
 
 func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
 	for _, msg := range []string{
+		"503 upstream unavailable: maximum context length is 8192 tokens",
+		"503: no workers, maximum context length is 8192 tokens",
 		"upstream HTTP 502 temporarily down, maximum context length is 8192 tokens",
 		"HTTP/2 503 upstream unavailable, maximum context length is 8192",
 		"HTTP/1.1 503: no workers, maximum context length is 8192",
@@ -349,6 +357,7 @@ func TestOverflowDetailOf(t *testing.T) {
 		{"llama.cpp", errors.New(`400: {"code":400,"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5000,"n_ctx":4096}`), OverflowDetail{Prompt: 5000, Limit: 4096}},
 		{"xai", errors.New("400: This model's maximum prompt length is 131072 but the request contains 140000 tokens."), OverflowDetail{Prompt: 140000, Limit: 131072}},
 		{"gemini", errors.New("400: The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."), OverflowDetail{Prompt: 1200000, Limit: 1048576}},
+		{"output cap", &openai.Error{StatusCode: 400, Message: "max_tokens exceeds the maximum number of tokens allowed (4096)"}, OverflowDetail{}},
 		{"lm studio", errors.New("400: Trying to keep the first 9000 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input"), OverflowDetail{Limit: 4096}},
 		{"moonshot", errors.New("400: Invalid request: Your request exceeded model token limit: 131072"), OverflowDetail{Limit: 131072}},
 		{"mistral", errors.New("Prompt contains 10000 tokens and 0 draft tokens, too large for model with 8192 maximum context length"), OverflowDetail{Prompt: 10000, Limit: 8192}},

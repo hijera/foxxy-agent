@@ -66,9 +66,6 @@ var contextOverflowNeedles = []string{
 	"input is too long for requested model",
 	"maximum prompt length exceeded",
 	"exceeds the maximum prompt length",
-	// Gemini: "The input token count (N) exceeds the maximum number of tokens
-	// allowed (M)."
-	"exceeds the maximum number of tokens allowed",
 	// Moonshot: "Your request exceeded model token limit: N".
 	"exceeded model token limit",
 	// A gateway in front of a local model: "Request too long: N input tokens
@@ -88,6 +85,10 @@ var modelUnavailable = regexp.MustCompile(`\b(?:429 too many requests|5\d\d (?:i
 // A configuration error can also name a limit ("context limit is not
 // configured"). Require a number when the message only states the limit.
 var contextLengthRefusal = regexp.MustCompile(`\b(?:(?:maximum (?:context|prompt) length|context limit) is \d+|too large for model with \d+ maximum context length)\b`)
+
+// Gemini names the input token count. The same wording about max_tokens
+// describes an output cap, which shortening the prompt cannot fix.
+var inputTokenRefusal = regexp.MustCompile(`\b(?:input(?: token count| length)?|prompt(?: token count)?|request)(?: \(\d+\))? exceeds the maximum number of tokens allowed\b`)
 
 // A quota can also arrive as HTTP 413, even when the prompt fits the model.
 var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
@@ -129,13 +130,13 @@ func IsContextOverflow(err error) bool {
 		return false
 	}
 	text := strings.ToLower(overflowText(err))
-	if status == 0 && explicitOutageStatus.MatchString(text) {
+	if status == 0 && outageStatusFromText(text) != 0 {
 		return false
 	}
 	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
 		return false
 	}
-	if contextLengthRefusal.MatchString(text) {
+	if contextLengthRefusal.MatchString(text) || inputTokenRefusal.MatchString(text) {
 		return true
 	}
 	for _, needle := range contextOverflowNeedles {

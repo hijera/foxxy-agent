@@ -750,8 +750,7 @@ func httpStatusFromError(err error) int {
 		return dev.status
 	}
 	s := err.Error()
-	if match := explicitOutageStatus.FindStringSubmatch(s); match != nil {
-		code, _ := strconv.Atoi(match[1])
+	if code := outageStatusFromText(s); code != 0 {
 		return code
 	}
 	for _, code := range []int{429, 408, 500, 502, 503, 504} {
@@ -763,9 +762,24 @@ func httpStatusFromError(err error) int {
 	return 0
 }
 
-// Flattened provider errors can put punctuation right after the status.
-// Require a label and a complete number so token counts cannot match.
-var explicitOutageStatus = regexp.MustCompile(`(?i)\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)(?:\s*[:=]\s*|\s+)(408|429|5\d\d)\b`)
+var (
+	labeledOutageStatus = regexp.MustCompile(`(?i)\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)(?:\s*[:=]\s*|\s+)(408|429|5\d\d)\b`)
+	leadingOutageStatus = regexp.MustCompile(`(?i)(?:^|\b(?:codex|openai|anthropic) (?:stream|complete):)\s*(408|429|5\d\d)\b(\s+(?:(?:input|output|prompt|completion)\s+)?tokens?\b)?`)
+)
+
+// A flattened error can start with a bare status, including just after
+// the provider prefix. Keep "503 input tokens" a count in that position.
+func outageStatusFromText(text string) int {
+	match := labeledOutageStatus.FindStringSubmatch(text)
+	if match == nil {
+		match = leadingOutageStatus.FindStringSubmatch(text)
+		if match == nil || match[2] != "" {
+			return 0
+		}
+	}
+	code, _ := strconv.Atoi(match[1])
+	return code
+}
 
 // HTTPStatus returns the HTTP status behind a provider error, or 0 when the error is not an
 // HTTP failure. Lets a caller that does not retry (inline completion) still tell a rate limit
