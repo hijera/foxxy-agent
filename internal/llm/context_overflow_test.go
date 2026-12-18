@@ -9,6 +9,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -266,6 +267,10 @@ func TestContextOverflowTextThatLooksLikeAServerErrorIsNotRetried(t *testing.T) 
 func TestContextOverflowDoesNotSuppressOutageRetries(t *testing.T) {
 	for _, msg := range []string{
 		"upstream HTTP 502 temporarily down, maximum context length is 8192 tokens",
+		"HTTP/2 503 upstream unavailable, maximum context length is 8192",
+		"HTTP/1.1 503: no workers, maximum context length is 8192",
+		"HTTP 408 Request Timeout; maximum context length is 8192",
+		"HTTP/2 429: busy, maximum context length is 8192",
 		"status 503: no workers, maximum context length is 8192 tokens",
 		"HTTP 502: model restarting; maximum context length is 8192 tokens",
 		"503 Service Unavailable: cannot determine the context limit",
@@ -354,6 +359,28 @@ func TestOverflowDetailOfACohereRefusal(t *testing.T) {
 
 // The detail is read from the body the client kept, not from a message that
 // also carries the request's address.
+func TestOverflowDetailOfEscapedAnthropicMessage(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		prompt  int
+	}{
+		{"input length and max_tokens exceed context limit: 188240 + 21333 > 200000", 209573},
+		{"prompt is too long: 210000 tokens > 200000 maximum", 210000},
+	} {
+		body, err := json.Marshal(map[string]any{"type": "error", "error": map[string]string{
+			"type": "invalid_request_error", "message": tc.message,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, refusal := range refusals(t, 400, string(body), anthropicClient) {
+			if got := OverflowDetailOf(refusal); got != (OverflowDetail{Prompt: tc.prompt, Limit: 200000}) {
+				t.Errorf("%s: %q: OverflowDetailOf = %+v", path, tc.message, got)
+			}
+		}
+	}
+}
+
 func TestOverflowDetailOfAnswerReadByTheClient(t *testing.T) {
 	errs := refusals(t, 400, `{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}`, anthropicClient)
 	for path, err := range errs {

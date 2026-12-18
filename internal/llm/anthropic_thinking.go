@@ -207,6 +207,7 @@ func anthropicToolUseParam(tc ToolCall) anthropic.ContentBlockParamUnion {
 type anthropicStreamBlock struct {
 	kind, data, id            string
 	text, thinking, signature strings.Builder
+	stopped                   bool
 }
 
 // anthropicBlockLog records the blocks of a streamed answer by their index,
@@ -223,9 +224,16 @@ func (l anthropicBlockLog) ordered() []anthropicReplayBlock {
 	out := make([]anthropicReplayBlock, 0, len(indexes))
 	for _, i := range indexes {
 		b := l[i]
+		// Keep unfinished thinking in the count so an earlier signature
+		// cannot be paired with the whole response's reasoning. Only a
+		// block stop confirms that every signature fragment arrived.
+		var signature string
+		if b.stopped {
+			signature = b.signature.String()
+		}
 		out = append(out, anthropicReplayBlock{
 			Type: b.kind, Data: b.data, ID: b.id,
-			Text: b.text.String(), Thinking: b.thinking.String(), Signature: b.signature.String(),
+			Text: b.text.String(), Thinking: b.thinking.String(), Signature: signature,
 		})
 	}
 	return out

@@ -248,6 +248,11 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				progress()
 			}
 
+		case anthropic.ContentBlockStopEvent:
+			if b := blockLog[e.Index]; b != nil {
+				b.stopped = true
+			}
+
 		case anthropic.ContentBlockStartEvent:
 			cb := e.ContentBlock
 			switch cb.Type {

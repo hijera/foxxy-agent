@@ -148,6 +148,24 @@ func TestAnthropicStreamReplaysFragmentedBlocks(t *testing.T) {
 	}
 }
 
+func TestAnthropicStreamDoesNotReplayCutSignature(t *testing.T) {
+	last := anthropicThinkingBlock(2, "unfinished", "sigB-prefix")
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"),
+		anthropicToolUseBlock(1, "id", "read", "{}"), last[:len(last)-1])
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if !IsStreamTruncated(err) || resp == nil || resp.Reasoning != "plan\n\nunfinished" {
+		t.Fatalf("partial response = %+v, err = %v", resp, err)
+	}
+	content := replayedAssistant(t, "claude-opus-5-5", "high", Message{
+		Role: RoleAssistant, Reasoning: resp.Reasoning, ReasoningSignature: resp.ReasoningSignature, ToolCalls: resp.ToolCalls,
+	})
+	if got := replayedBlocks(content); !slices.Equal(got, []string{"thinking:plan:sigA", "tool_use:id"}) {
+		t.Fatalf("replayed %v, want only the completed thinking and tool use", got)
+	}
+}
+
 func TestAnthropicStreamToolUseBehindOtherBlocks(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -498,9 +498,8 @@ func (a *App) refreshFooterModel() {
 	}
 	reasoning := a.currentReasoning()
 	if reasoning == "" {
-		if entry := a.config().FindModelEntry(a.modelID); entry != nil {
-			reasoning = entry.ReasoningDefault
-		}
+		cfg := a.config()
+		reasoning = cfg.DefaultReasoningLevelFor(cfg.FindModelEntry(a.modelID))
 	}
 	a.foot.SetModel(a.modelID, reasoning)
 }

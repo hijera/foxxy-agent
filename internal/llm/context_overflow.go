@@ -25,6 +25,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go"
+	"github.com/tidwall/gjson"
 )
 
 // contextOverflowCode is the machine-readable code OpenAI (and Azure, and the
@@ -306,7 +307,18 @@ func OverflowDetailOf(err error) OverflowDetail {
 	if !IsContextOverflow(err) {
 		return OverflowDetail{}
 	}
-	text := strings.ToLower(overflowText(err))
+	text := overflowText(err)
+	// A JSON encoder can escape the comparison sign in "N + M > L".
+	// Read the decoded message alongside the original numeric fields.
+	if strings.Contains(text, `\`) {
+		for _, field := range []string{"error.message", "message"} {
+			if msg := gjson.Get(text, field); msg.Type == gjson.String {
+				text = msg.Str + "\n" + text
+				break
+			}
+		}
+	}
+	text = strings.ToLower(text)
 	var d OverflowDetail
 	if m := overflowSumPattern.FindStringSubmatch(text); m != nil {
 		input, asked, limit := atoiOrZero(m[1]), atoiOrZero(m[2]), atoiOrZero(m[3])

@@ -11,7 +11,7 @@
 ## Unreleased — 2026-12-17
 
 **Streaming replies.**
-If the connection drops before the first words appear, a mention of the context limit in the reply no longer prevents a retry. Long Claude replies require less copying, and token counts survive incomplete usage reports.
+If the connection drops before the first words appear, a mention of the context limit in the reply no longer prevents a retry. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
 
 **Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
 
