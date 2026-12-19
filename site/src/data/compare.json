@@ -3692,7 +3692,8 @@
             "s": "yes"
           },
           "eviction": {
-            "s": "yes"
+            "s": "yes",
+            "t": "prune_context (offload)"
           },
           "memory": {
             "s": "yes",
@@ -3789,8 +3790,8 @@
           },
           "projectTrust": {
             "s": "yes",
-            "en": "file hashes for MCP, subagents, hooks and jobs",
-            "ru": "хеши файлов MCP, субагентов, хуков и задач по расписанию"
+            "en": "configuration fingerprint per MCP server, digests for subagents, hooks and scheduled jobs",
+            "ru": "отпечаток настроек каждого MCP-сервера, дайджесты субагентов, хуков и задач по расписанию"
           },
           "subagentLimits": {
             "s": "yes",
@@ -3811,8 +3812,8 @@
           },
           "projectTrust": {
             "s": "yes",
-            "en": "file hashes for MCP, subagents, hooks and jobs",
-            "ru": "хеши файлов MCP, субагентов, хуков и задач по расписанию"
+            "en": "configuration fingerprint per MCP server, digests for subagents, hooks and scheduled jobs",
+            "ru": "отпечаток настроек каждого MCP-сервера, дайджесты субагентов, хуков и задач по расписанию"
           },
           "subagentLimits": {
             "s": "yes",
@@ -4326,6 +4327,10 @@
     {
       "label": "CodeWhale repository",
       "url": "https://github.com/codewhale-hq/Codewhale"
+    },
+    {
+      "label": "CodeWhale context offloading",
+      "url": "https://github.com/codewhale-hq/Codewhale/blob/c6db6999fe5a516ddb2d6a38f6fdc50e032985ab/crates/engine/src/purge.rs#L47-L57"
     },
     {
       "label": "Grok Build reference",

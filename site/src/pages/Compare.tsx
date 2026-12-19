@@ -11,7 +11,7 @@ export function Compare() {
   return (
     <>
       <section className="section page-top">
-        <div className="container">
+        <div className="container compare-overview">
           <div className="section-head compare-head">
             <p className="eyebrow">{c.eyebrow}</p>
             <h1>{c.title}</h1>

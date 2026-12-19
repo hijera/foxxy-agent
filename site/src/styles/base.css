@@ -347,7 +347,8 @@ p {
 }
 
 .section-head h2 {
-  font-size: clamp(1.6rem, 3.4vw, 2.2rem);
+  font-size: min(13vw, clamp(1.6rem, 3.4vw, 2.2rem));
+  overflow-wrap: anywhere;
 }
 
 .section-head .lead {
