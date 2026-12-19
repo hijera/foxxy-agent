@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/svn"
 )
 
 const toolCallMetaVersion = 1
@@ -313,6 +314,9 @@ func writeTextAtomic(path, text string) error {
 // call shows the same in both. A tool that only looks belongs in the "read"
 // case: a name left out is announced as "other" live and on replay alike.
 func ToolKind(name string) string {
+	if policy, ok := svn.ToolPolicy(name); ok {
+		return policy.Kind
+	}
 	switch name {
 	case "read", "keep_result", "glob", "grep", "print_tree", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
 		return "read"

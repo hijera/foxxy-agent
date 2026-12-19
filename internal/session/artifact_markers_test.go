@@ -202,3 +202,30 @@ func TestStripAssistantContent(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingArtifactsStayInTheirTurn(t *testing.T) {
+	st := &State{}
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "saved\n", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "new question"})
+	st.AddMessage(sharedBy("two", markerB))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "another answer"})
+	got := st.GetMessages()[4]
+	if len(got.Artifacts) != 1 || got.Artifacts[0].ID != markerB.ID || got.Content != "another answer\n\n"+ArtifactMarkers([]llm.Artifact{markerB}) {
+		t.Fatalf("next answer = %+v", got)
+	}
+}
+
+func TestFinishInterruptedAnswerPlacesPendingArtifactsOnce(t *testing.T) {
+	st := &State{}
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "part ", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " two\n", Truncated: true})
+	st.FinishInterruptedAnswer()
+	st.FinishInterruptedAnswer()
+	msgs := st.GetMessages()
+	if !msgs[1].Truncated || msgs[2].Truncated || len(msgs[2].Artifacts) != 1 ||
+		ContinuedAnswer(msgs, 2) != "part  two\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("interrupted answer = %+v", msgs)
+	}
+}

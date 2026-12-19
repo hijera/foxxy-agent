@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -300,7 +301,7 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 // settings snapshot says of its toolset: the presets by name, or the one a
 // model names.
 func toolsetsMoved(previous, next *config.Config) bool {
-	if strings.Join(previous.ToolsetNames(), "\x00") != strings.Join(next.ToolsetNames(), "\x00") {
+	if previous.Agent.Model != next.Agent.Model || strings.Join(previous.ToolsetNames(), "\x00") != strings.Join(next.ToolsetNames(), "\x00") {
 		return true
 	}
 	of := func(cfg *config.Config) map[string]string {
@@ -310,16 +311,7 @@ func toolsetsMoved(previous, next *config.Config) bool {
 		}
 		return out
 	}
-	a, b := of(previous), of(next)
-	if len(a) != len(b) {
-		return true
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return true
-		}
-	}
-	return false
+	return !maps.Equal(of(previous), of(next))
 }
 
 // republishSessionSettings publishes the settings snapshot of every live

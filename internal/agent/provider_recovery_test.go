@@ -127,6 +127,10 @@ func TestProviderFailureMidAnswerIsCarriedOn(t *testing.T) {
 	if got := assistantTexts(st); got != "Hello from the hub." {
 		t.Errorf("assistant text = %q, want the kept part and its continuation", got)
 	}
+	msgs := st.GetMessages()
+	if got := session.ContinuedAnswer(msgs, len(msgs)-1); got != "Hello from the hub." {
+		t.Errorf("continued answer = %q", got)
+	}
 	var parked bool
 	sender.mu.Lock()
 	for _, u := range sender.retries {
@@ -187,6 +191,10 @@ func TestContinuationBudgetSharedPerTurnNotMaxTurns(t *testing.T) {
 	}
 	if got := hits.Load(); got != 3 {
 		t.Errorf("requests = %d, want the first call and two continuations", got)
+	}
+	msgs := st.GetMessages()
+	if last := msgs[len(msgs)-1]; last.Truncated || session.ContinuedAnswer(msgs, len(msgs)-1) != assistantTexts(st) {
+		t.Fatalf("last partial answer after exhausting the budget: %+v", last)
 	}
 	if got := assistantTexts(st); !strings.HasPrefix(got, "Hello fr") {
 		t.Errorf("the partial answers were not kept: %q", got)

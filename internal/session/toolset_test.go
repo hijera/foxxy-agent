@@ -268,3 +268,20 @@ func TestConfigReloadRepublishesTheToolsetChoice(t *testing.T) {
 		t.Fatalf("after removing them = %+v", seen)
 	}
 }
+
+func TestConfigReloadDefaultModelUpdatesToolset(t *testing.T) {
+	m := session.NewManager(toolsetTestConfig(), noopSender{}, noopRunner, slog.Default(), "", nil)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []acp.SessionSettings
+	remove := m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) { seen = append(seen, u.Settings) })
+	defer remove()
+	next := toolsetTestConfig()
+	next.Agent.Model = "nd/qwen3.8-27b"
+	m.ReplaceConfig(next)
+	if len(seen) != 1 || seen[0].SessionID != res.SessionID || seen[0].Toolset != "coding" {
+		t.Fatalf("model change published %+v", seen)
+	}
+}

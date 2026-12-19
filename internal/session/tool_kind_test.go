@@ -61,6 +61,7 @@ func TestReloadedSessionReplaysToolCallsWithTheLiveKind(t *testing.T) {
 	parent := newParent(t, m, root)
 
 	calls := []llm.ToolCall{
+		{ID: "call_svn", Name: "svn_add", InputJSON: "{}"},
 		{ID: "call_tree", Name: "print_tree", InputJSON: `{"path":"."}`},
 		{ID: "call_search", Name: "websearch", InputJSON: `{"query":"foxxycode"}`},
 		{ID: "call_fetch", Name: "webfetch", InputJSON: `{"url":"https://example.com"}`},
@@ -107,7 +108,7 @@ func TestReloadedSessionReplaysToolCallsWithTheLiveKind(t *testing.T) {
 			t.Errorf("replayed %s with kind %q, want \"read\"", id, got[id])
 		}
 	}
-	if got["call_edit"] != "write" || got["call_cmd"] != "run_command" || got["call_other"] != "other" {
+	if got["call_svn"] != "write" || got["call_edit"] != "write" || got["call_cmd"] != "run_command" || got["call_other"] != "other" {
 		t.Errorf("replayed kinds = %v", got)
 	}
 	if len(got) != len(calls) {

@@ -576,8 +576,16 @@ func TestTwoChatsOfOneFileKeepEachOthersChanges(t *testing.T) {
 	}
 	c.Items[findItem(t, c, "1111111111111111")].Y = 999
 	c.dirty = true
-	if err := saveBoard(refB.Bundle, &c); err != nil {
+	if err := saveBoard(refB.Bundle, &c); err == nil {
+		t.Fatal("committed stale state after a frame disappeared")
+	}
+	y := 999
+	updated, err := UpdateNodes(refB, []NodeChange{{ID: "1111111111111111", Y: &y}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(updated.Frames) != 0 || updated.Items[findItem(t, updated, "1111111111111111")].Y != y {
+		t.Fatalf("retry did not use the updated document: %+v", updated)
 	}
 	if readDoc(t, file).findNode("fedcba9876543210") >= 0 {
 		t.Fatal("a stale board brought back a node deleted in the file")
@@ -611,5 +619,17 @@ func TestFrameOfIsTheFrameLoadGives(t *testing.T) {
 		if _, err := FrameOf(ref, id); err == nil {
 			t.Errorf("FrameOf(%s) gave a frame", id)
 		}
+	}
+}
+
+func TestFrameExtensionConflictLeavesFileAlone(t *testing.T) {
+	ref := boardOn(t, "site/a.html")
+	const raw = `{"nodes":[{"id":"a","type":"file","file":"site/a.html","foxxycode":"other"}]}`
+	writeFile(t, ref.Workspace, ref.File, raw)
+	if _, err := Show(ref, ShowRequest{Path: "site/a.html", FrameID: "a", Title: "new"}); err == nil {
+		t.Fatal("reported success without saving a title")
+	}
+	if data, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(data) != raw {
+		t.Fatalf("changed incompatible document: %q %v", data, err)
 	}
 }

@@ -308,3 +308,29 @@ func TestServeFrameRefusesABackslashInThePath(t *testing.T) {
 		}
 	}
 }
+
+func TestServeFrameDirectoryRedirectPreservesAddress(t *testing.T) {
+	f, ws := siteFrame(t)
+	writeFile(t, ws, "site/a #b/index.html", "ok")
+	req := httptest.NewRequest(http.MethodGet, "/mount/token/a%20%23b?q=a%2Bb", nil)
+	rec := httptest.NewRecorder()
+	ServeFrame(rec, req, f, "a #b", ServeOptions{})
+	location, err := req.URL.Parse(rec.Header().Get("Location"))
+	if err != nil || rec.Code != 301 || location.String() != "/mount/token/a%20%23b/?q=a%2Bb" {
+		t.Fatalf("redirect = %v %v (status %d)", location, err, rec.Code)
+	}
+}
+
+func TestServeHTMLRejectsGrowthAfterStat(t *testing.T) {
+	_, ws := siteFrame(t)
+	info, err := os.Stat(filepath.Join(ws, "site", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/token/index.html", nil)
+	serveHTML(rec, req, strings.NewReader(strings.Repeat("x", MaxInjectBytes+1)), info, "index.html")
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), BridgePath) {
+		t.Fatalf("grew during read: status %d, body size %d", rec.Code, rec.Body.Len())
+	}
+}

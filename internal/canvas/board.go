@@ -142,7 +142,7 @@ type Board struct {
 	Error string
 
 	state State
-	inDoc map[string]bool
+	inDoc map[string]string // frame ID to original file field, before resolving aliases
 	// read is each frame of the file as it was read, so a write touches only
 	// the frames that changed.
 	read map[string]Frame
@@ -328,8 +328,10 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 			if f.Path != page.path {
 				// Another page: the browser loads it at a new address.
 				f.Gen++
+				f.Path, f.Root = page.path, page.root
+			} else if strings.TrimSpace(req.Root) != "" {
+				f.Root = page.root
 			}
-			f.Path, f.Root = page.path, page.root
 			f.Device, f.Width, f.Height = device, width, height
 			if title != "" {
 				f.Title = title
@@ -341,7 +343,7 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 		for i := range b.Frames {
 			f := &b.Frames[i]
 			if f.Path == page.path && f.Width == width && f.Height == height {
-				if req.Root != "" {
+				if strings.TrimSpace(req.Root) != "" {
 					f.Root = page.root
 				}
 				if title != "" && f.Title != title {
@@ -396,9 +398,8 @@ func currentOrNew(workspace string, st State, page string) (string, bool, error)
 		if err != nil {
 			return "", false, err
 		}
-		if err := createCanvasFile(workspace, rel); err != nil {
-			return "", false, err
-		}
+		// Only pick a candidate. Creation happens under the same file lock
+		// as the first write and any rollback.
 		return rel, true, nil
 	}
 	return "", false, errors.New("no free name for a new canvas file under canvas/")
@@ -466,13 +467,16 @@ func applyNodeChange(b *Board, c NodeChange) error {
 		pos(&f.X, c.X)
 		pos(&f.Y, c.Y)
 		switch {
-		case c.Device != nil:
+		case c.Device != nil && c.Width == nil && c.Height == nil:
 			d, w, h, err := resolveSize(*c.Device, 0, 0)
 			if err != nil {
 				return err
 			}
 			f.Device, f.Width, f.Height = d, w, h
 		case c.Width != nil || c.Height != nil:
+			if c.Device != nil && strings.TrimSpace(*c.Device) != "" {
+				return errors.New("give either a device or a width and a height, not both")
+			}
 			w, h := f.Width, f.Height
 			if c.Width != nil {
 				w = *c.Width
@@ -687,28 +691,49 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 	mu := lockFor(ref.Bundle)
 	mu.Lock()
 	defer mu.Unlock()
-	made := false
 	if pick != nil {
 		st, err := LoadState(ref.Bundle)
 		if err != nil {
 			return err
 		}
-		ref.File, made, err = pick(st)
-		if err != nil {
+		for {
+			rel, fresh, err := pick(st)
+			if err != nil {
+				return err
+			}
+			ref.File = rel
+			if !fresh {
+				break
+			}
+			err = createAndMutate(ref, fn, reason, out)
+			if errors.Is(err, errCanvasExists) {
+				// Another session took this name after we selected it.
+				continue
+			}
+			if created != nil {
+				*created = err == nil
+			}
 			return err
 		}
 	}
-	err := mutateFile(ref, fn, reason, out)
-	if err != nil && made {
-		// Nothing went onto the file this Show made: it goes too, or the next
-		// Show would number its name.
-		_ = os.Remove(filepath.Join(ref.Workspace, filepath.FromSlash(ref.File)))
-		made = false
+	return mutateFile(ref, fn, reason, out)
+}
+
+func createAndMutate(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
+	mu := fileLockFor(ref.Workspace, ref.File)
+	mu.Lock()
+	defer mu.Unlock()
+	original, err := createCanvasFile(ref.Workspace, ref.File)
+	if err != nil {
+		return err
 	}
-	if created != nil {
-		*created = made
+	if err := mutateLocked(ref, fn, reason, out); err != nil {
+		// An external editor does not take our lock. Leave any replacement
+		// or edited document alone, even if the first Show failed.
+		removeEmptyBoard(filepath.Join(ref.Workspace, filepath.FromSlash(ref.File)), original)
+		return err
 	}
-	return err
+	return nil
 }
 
 func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
@@ -717,11 +742,13 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 		return err
 	}
 	ref.File = rel
-	// The whole read-modify-write of one file is one turn across chats, so
-	// two of them never replay a stale board over each other's change.
 	fmu := fileLockFor(ref.Workspace, rel)
 	fmu.Lock()
 	defer fmu.Unlock()
+	return mutateLocked(ref, fn, reason, out)
+}
+
+func mutateLocked(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
 	b, err := Load(ref)
 	if err != nil {
 		return err
@@ -748,12 +775,13 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 				st.Gens[NodeKey(b.File, id)] = was.Gen + 1
 			}
 		}
-		prefix := b.File + "#"
 		for k, grant := range st.Roots {
-			id, here := strings.CutPrefix(k, prefix)
-			if !here {
+			// A board name can contain '#', a frame ID cannot.
+			sep := strings.LastIndexByte(k, '#')
+			if sep < 0 || k[:sep] != b.File {
 				continue
 			}
+			id := k[sep+1:]
 			// A page missing during a reload is listed as an item. Keep its
 			// grant dormant only while the same file node is still there.
 			if item, ok := b.readItems[id]; ok && item.Type == NodeFile && item.File == grant.Page {
@@ -859,7 +887,8 @@ var (
 
 // OnChange registers fn for every change of every board in this process and
 // returns the function that unregisters it. The HTTP server turns these into
-// the canvas_changed event.
+// the canvas_changed event. Callbacks run under the session and file locks
+// and must not mutate boards synchronously.
 func OnChange(fn func(Change)) func() {
 	hooksMu.Lock()
 	defer hooksMu.Unlock()

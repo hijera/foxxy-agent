@@ -98,6 +98,32 @@ func ArtifactMarkers(artifacts []llm.Artifact) string {
 	return strings.Join(markers, "\n")
 }
 
+// FinishInterruptedAnswer closes the last fragment when the turn ends during
+// a retry (for example a cancellation during backoff). No further fragment
+// will arrive to receive this turn's file markers.
+func (s *State) FinishInterruptedAnswer() {
+	s.mu.Lock()
+	for i := len(s.Messages) - 1; i >= 0; i-- {
+		msg := &s.Messages[i]
+		if msg.Role != llm.RoleAssistant || len(msg.ToolCalls) != 0 {
+			break
+		}
+		if strings.TrimSpace(msg.Content) == "" {
+			continue
+		}
+		if !msg.Truncated {
+			break
+		}
+		msg.Truncated = false
+		placePendingArtifacts(s.Messages[:i], msg)
+		s.markMessagesEdited()
+		s.mu.Unlock()
+		s.touchPersist()
+		return
+	}
+	s.mu.Unlock()
+}
+
 func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	if assistant.Role != llm.RoleAssistant {
 		return
@@ -113,6 +139,11 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	// answer takes them.
 	if assistant.Content == "" || assistant.Truncated {
 		return
+	}
+	// A stopped turn can leave tool results with no final text. Never
+	// attach those files to an unrelated answer in the next turn.
+	if start, ok := OpeningPromptIndex(msgs); ok {
+		msgs = msgs[start:]
 	}
 	placed := make(map[string]struct{})
 	for _, msg := range msgs {

@@ -10,7 +10,7 @@
 ## Unreleased — 2026-12-19
 
 **Resuming an interrupted answer.**
-When a connection drops, the chat keeps line breaks between list items. Reopening a chat preserves spaces between parts of an answer and shows filenames alongside pasted images.
+When a connection drops, the chat rejoins words split across attempts and keeps line breaks between list items. Files from an interrupted answer stay with that turn. Reopening a chat preserves spaces between parts of an answer and shows filenames alongside pasted images.
 
 **Tool results.**
 Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.

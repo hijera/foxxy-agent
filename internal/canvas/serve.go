@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -135,7 +136,10 @@ func ServeFrame(w http.ResponseWriter, r *http.Request, f Frame, rel string, opt
 		if rel != "" && !strings.HasSuffix(rel, "/") {
 			// A folder's index opens with the folder's own address, so the
 			// page's relative addresses resolve inside it.
-			http.Redirect(w, r, path.Base(clean)+"/", http.StatusMovedPermanently)
+			// A relative Location keeps any mount prefix added by the relay.
+			target := url.URL{Path: "./" + path.Base(clean) + "/", RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+			w.Header().Set("Location", target.String())
+			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		}
 		name = path.Join(name, "index.html")
@@ -151,26 +155,35 @@ func ServeFrame(w http.ResponseWriter, r *http.Request, f Frame, rel string, opt
 	} else if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	if webfs.IsHTML(name) && info.Size() > MaxInjectBytes {
-		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, info.Size()>>20, MaxInjectBytes>>20)), BridgeSrc(rel))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(page)
-		}
+	if webfs.IsHTML(name) {
+		serveHTML(w, r, file, info, rel)
 		return
 	}
-	if webfs.IsHTML(name) {
+	http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+}
+
+func serveHTML(w http.ResponseWriter, r *http.Request, file io.Reader, info fs.FileInfo, rel string) {
+	size := info.Size()
+	if size <= MaxInjectBytes {
 		raw, err := io.ReadAll(io.LimitReader(file, MaxInjectBytes+1))
 		if err != nil {
 			http.Error(w, "read failed", http.StatusInternalServerError)
 			return
 		}
-		page := InjectBridge(raw, BridgeSrc(rel))
-		http.ServeContent(w, r, path.Base(name), info.ModTime(), bytes.NewReader(page))
-		return
+		// The page may have grown between Stat and Read.
+		size = int64(len(raw))
+		if size <= MaxInjectBytes {
+			page := InjectBridge(raw, BridgeSrc(rel))
+			http.ServeContent(w, r, info.Name(), info.ModTime(), bytes.NewReader(page))
+			return
+		}
 	}
-	http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusRequestEntityTooLarge)
+	if r.Method != http.MethodHead {
+		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, size>>20, MaxInjectBytes>>20)), BridgeSrc(rel))
+		_, _ = w.Write(page)
+	}
 }
 
 var errIsDir = errors.New("is a directory")

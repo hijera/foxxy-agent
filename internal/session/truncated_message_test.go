@@ -11,10 +11,8 @@ import (
 // An assistant message the output limit cut off, and the message that goes on
 // from it, are stored as they streamed at the join: the whitespace there is part
 // of the text, and trimming it ("and then" + "the second half") would run the
-// words together wherever the two are joined. Every other assistant message keeps
-// being stored without the whitespace around it, an answer a provider failure cut
-// off included: it is not marked truncated, since the step run again may start it
-// over instead of going on from its last character.
+// words together wherever the two are joined. A separate attempt that starts
+// over keeps the normal whitespace trimming.
 
 func assistantContents(st *session.State) []string {
 	var out []string

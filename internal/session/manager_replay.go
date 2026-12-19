@@ -21,13 +21,20 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 		if msg.Compacted {
 			continue
 		}
-		// A summary row announces the compaction, then replays through the
-		// user-message branch below so an in-turn row can drop its repeated prompt.
+		// Summaries use the user role for the provider. On replay they are
+		// agent output. An in-turn summary repeats the original request.
 		if msg.CompactionSummary {
 			_ = sender.SendSessionUpdate(sessionID, acp.CompactionUpdate{
 				SessionUpdate: acp.UpdateTypeCompaction,
 				Phase:         acp.CompactionPhaseDone,
 			})
+			if text := UserMessageText(SummaryReplayText(msg.Content)); text != "" {
+				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+					SessionUpdate: "agent_message_chunk",
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
+				})
+			}
+			continue
 		}
 
 		switch msg.Role {
@@ -51,14 +58,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin),
 			// and the files saved with it as [image #N] or [file: name], since
 			// a text surface cannot show the picture (UserMessageText).
-			content := msg.Content
-			if msg.CompactionSummary {
-				// A summary row written inside a turn starts with the request,
-				// which this replay showed at its own place: it is replayed
-				// from its preamble on, not as a second copy of the prompt.
-				content = SummaryReplayText(content)
-			}
-			content = UserMessageText(content)
+			content := UserMessageText(msg.Content)
 			if content != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "user_message_chunk",

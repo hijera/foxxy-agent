@@ -160,6 +160,9 @@ func TestToolKind(t *testing.T) {
 		name, want string
 	}{
 		{"read", "read"},
+		{"print_tree", "read"},
+		{"svn_add", "write"},
+		{"svn_status", "other"},
 		{"glob", "read"},
 		{"grep", "read"},
 		{"foxxycode_docs_search", "read"},

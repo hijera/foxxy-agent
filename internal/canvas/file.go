@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webfs"
+	"github.com/hijera/foxxycode-agent/internal/workpath"
 )
 
 // errCanvasExists is a name a new board file cannot take.
@@ -36,7 +38,7 @@ func (b *Board) filePath() string {
 // readBoardFile fills a board from its file: every file node naming an HTML
 // page of the workspace is a frame, every other node an item.
 func readBoardFile(b *Board) {
-	b.inDoc = map[string]bool{}
+	b.inDoc = map[string]string{}
 	b.read = map[string]Frame{}
 	b.readItems = map[string]Item{}
 	f, err := os.Open(b.filePath())
@@ -63,7 +65,7 @@ func readBoardFile(b *Board) {
 				frame, why := frameFromNode(b, n, item)
 				if why == "" {
 					b.Frames = append(b.Frames, frame)
-					b.inDoc[id] = true
+					b.inDoc[id] = item.File
 					b.read[id] = frame
 					continue
 				}
@@ -222,16 +224,20 @@ func stageBoardFile(b *Board) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
+	// Preserve unrelated external edits, but never publish stale frame
+	// grants or remove a replacement node with the same ID.
+	for id, file := range b.inDoc {
+		i := doc.findNode(id)
+		if i < 0 || doc.nodes[i].str("type") != NodeFile || doc.nodes[i].str("file") != file {
+			return "", fmt.Errorf("frame %s changed in %s, reload the board and retry", id, b.File)
+		}
+	}
 	keep := map[string]bool{}
 	for _, fr := range b.Frames {
 		keep[fr.ID] = true
 		was, read := b.read[fr.ID]
 		i := doc.findNode(fr.ID)
 		if i < 0 {
-			if read {
-				// Deleted from the file since it was read: it stays deleted.
-				continue
-			}
 			node := object{}
 			node.set("id", fr.ID)
 			node.set("type", NodeFile)
@@ -247,7 +253,9 @@ func stageBoardFile(b *Board) (string, error) {
 		changed := moved || was.Path != fr.Path
 		if !read || was.Title != fr.Title || was.Device != fr.Device || was.AddedBy != fr.AddedBy {
 			changed = true
-			node.updateFrameExt(was, fr)
+			if err := node.updateFrameExt(was, fr); err != nil {
+				return "", fmt.Errorf("frame %s: %w", fr.ID, err)
+			}
 		}
 		if changed {
 			node.obsidianOrder()
@@ -283,7 +291,12 @@ func stageBoardFile(b *Board) (string, error) {
 var fileLocks sync.Map
 
 func fileLockFor(workspace, rel string) *sync.Mutex {
-	key := session.CanonicalWorkspacePath(filepath.Join(workspace, filepath.FromSlash(rel)))
+	// rel has already been resolved inside the real workspace. Resolve
+	// the workspace separately so the key is stable before the file exists.
+	key := filepath.Join(session.CanonicalWorkspacePath(workspace), filepath.FromSlash(rel))
+	if workpath.CaseInsensitive() {
+		key = strings.ToLower(key)
+	}
 	m, _ := fileLocks.LoadOrStore(key, &sync.Mutex{})
 	return m.(*sync.Mutex)
 }
@@ -328,24 +341,36 @@ func stageFile(name string, data []byte, mode os.FileMode) (string, error) {
 
 // createCanvasFile makes a new, empty board file of the workspace, with the
 // folders it needs; a file already there is left alone (errCanvasExists).
-func createCanvasFile(workspace, rel string) error {
+func createCanvasFile(workspace, rel string) (os.FileInfo, error) {
 	name := filepath.Join(workspace, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%w: %s", errCanvasExists, rel)
+		return nil, fmt.Errorf("%w: %s", errCanvasExists, rel)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := f.Write((&Document{}).Marshal()); err != nil {
-		_ = f.Close()
+	_, writeErr := f.Write((&Document{}).Marshal())
+	info, statErr := f.Stat()
+	if err := errors.Join(writeErr, statErr, f.Close()); err != nil {
+		removeEmptyBoard(name, info)
+		return nil, err
+	}
+	return info, nil
+}
+
+func removeEmptyBoard(name string, original os.FileInfo) {
+	info, err := os.Lstat(name)
+	if err != nil || original == nil || !os.SameFile(info, original) || info.Size() != original.Size() {
+		return
+	}
+	empty := (&Document{}).Marshal()
+	if raw, err := os.ReadFile(name); err == nil && bytes.HasPrefix(empty, raw) {
 		_ = os.Remove(name)
-		return err
 	}
-	return f.Close()
 }
 
 // resolveCanvasFile checks that p names a .canvas file of the workspace
@@ -438,7 +463,10 @@ func Ensure(ref Ref) error {
 	if err != nil {
 		return err
 	}
-	if err := createCanvasFile(ref.Workspace, rel); err != nil && !errors.Is(err, errCanvasExists) {
+	mu := fileLockFor(ref.Workspace, rel)
+	mu.Lock()
+	defer mu.Unlock()
+	if _, err := createCanvasFile(ref.Workspace, rel); err != nil && !errors.Is(err, errCanvasExists) {
 		return err
 	}
 	return nil

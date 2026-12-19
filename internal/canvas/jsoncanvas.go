@@ -407,11 +407,11 @@ func (o object) ext() frameExt {
 }
 
 // Merge only the fields we changed, preserving other tools' extension keys.
-func (o *object) updateFrameExt(before, after Frame) {
+func (o *object) updateFrameExt(before, after Frame) error {
 	var ext object
 	if raw, ok := o.get(foxxycodeExt); ok {
 		if err := json.Unmarshal(raw, &ext); err != nil {
-			return
+			return fmt.Errorf("cannot update %s extension: %w", foxxycodeExt, err)
 		}
 	}
 	update := func(key, value string) {
@@ -439,6 +439,7 @@ func (o *object) updateFrameExt(before, after Frame) {
 	} else {
 		o.set(foxxycodeExt, ext)
 	}
+	return nil
 }
 
 // newNodeID returns an id in Obsidian's own shape: 16 hex digits.

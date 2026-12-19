@@ -942,6 +942,13 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
+	defer func() {
+		if stallContinues > 0 && (runErr != nil || stop == string(acp.StopReasonCancelled)) {
+			if st := sessionStatePtr(a.state); st != nil {
+				st.FinishInterruptedAnswer()
+			}
+		}
+	}()
 	// A notice belongs to the turn that set it.
 	a.state.SetTurnStopNotice("")
 	// Set when the client has been told the turn is parked behind a partial answer,
@@ -1552,11 +1559,12 @@ func (a *Agent) runReActLoop(
 		// nothing to continue from, so it is handled as a silent call below and the
 		// identical request is replayed.
 		if stalled && loopAbort == loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd) {
+			continueMax := a.continuationBudget()
+			canContinue := a.cfg.Agent.LLMContinueEnabled() && stallContinues < continueMax
+			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd, canContinue) {
 				// fork(continue-path): the partial answer is kept either way; with
 				// agent.llm_continue off, or its budget at 0, the turn ends here and
 				// says why, which is what upstream 1.1.47 always does.
-				continueMax := a.continuationBudget()
 				if !a.cfg.Agent.LLMContinueEnabled() || continueMax == 0 {
 					return string(acp.StopReasonRefused), continueOffError(stallIdle)
 				}
@@ -1712,8 +1720,9 @@ func (a *Agent) runReActLoop(
 			// and the limit wait's.
 			if hasAnyOutput && !stalled && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
 				a.cfg.Agent.LLMContinueEnabled() && llm.IsTransientProviderError(streamErr) {
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd)
-				if stallContinues >= a.continuationBudget() {
+				canContinue := stallContinues < a.continuationBudget()
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd, canContinue)
+				if !canContinue {
 					return string(acp.StopReasonRefused), providerGaveUpError(streamErr, stallContinues)
 				}
 				seen, repeated := attemptRepeats.Observe(attemptFingerprint(reasoningBuf.String(), answerBuf.String(), nil))
@@ -3673,20 +3682,7 @@ func isASCIILetter(c byte) bool {
 
 // toolKind maps a tool name to an ACP tool call kind.
 func toolKind(name string) string {
-	if policy, ok := svn.ToolPolicy(name); ok {
-		return policy.Kind
-	}
-	switch name {
-	case "read", "keep_result", "glob", "grep", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
-		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv",
-		"config_commit", "config_rollback":
-		return "write"
-	case "run_command":
-		return "run_command"
-	default:
-		return "other"
-	}
+	return session.ToolKind(name)
 }
 
 func filesystemWriteTool(name string) bool {

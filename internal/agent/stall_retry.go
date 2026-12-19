@@ -325,6 +325,7 @@ func (a *Agent) persistStalledMessage(
 	reasoningBuf *strings.Builder,
 	segments *segmentLedger,
 	reasonClockStart, reasonClockEnd time.Time,
+	canContinue bool,
 ) bool {
 	content := ""
 	if response != nil {
@@ -350,10 +351,9 @@ func (a *Agent) persistStalledMessage(
 	}
 
 	a.addAssistantMessage(llm.Message{
-		Role:    llm.RoleAssistant,
-		Content: content,
-		// Keep the line boundary chosen by trimToResumeBoundary.
-		Truncated:           strings.HasSuffix(content, "\n"),
+		Role:                llm.RoleAssistant,
+		Content:             content,
+		Truncated:           canContinue && strings.TrimSpace(content) != "",
 		Reasoning:           reasonStore,
 		ReasoningSignature:  reasonSig,
 		ReasoningDurationMs: reasoningMs,

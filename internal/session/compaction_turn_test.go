@@ -691,23 +691,12 @@ func TestReplayShowsAnInTurnRowFromItsPreambleOn(t *testing.T) {
 	if err := m.replayConversation("sess", msgs, ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.users) != 4 {
-		t.Fatalf("replayed %d user rows, want 4: %q", len(rec.users), rec.users)
+	if len(rec.users) != 2 || rec.users[0] != prompt || rec.users[1] != "and the docs" {
+		t.Fatalf("replayed user prompts = %q", rec.users)
 	}
-	if rec.users[0] != prompt {
-		t.Fatalf("the prompt must be replayed at its own place, got %q", rec.users[0])
-	}
-	if want := inTurnSummaryPreamble + "the worker changed two functions"; rec.users[1] != want {
-		t.Fatalf("the in-turn row replays as %q, want %q", rec.users[1], want)
-	}
-	if got := strings.Count(strings.Join(rec.users, "\n"), prompt); got != 1 {
-		t.Fatalf("the prompt is replayed %d times, want once: %q", got, rec.users)
-	}
-	if rec.users[2] != "and the docs" {
-		t.Fatalf("a follow-up replays as %q, want its text", rec.users[2])
-	}
-	if !strings.HasPrefix(rec.users[3], "The earlier conversation was compacted.") {
-		t.Fatalf("a plain row must replay as stored, got %q", rec.users[3])
+	if len(rec.answers) != 2 || rec.answers[0] != inTurnSummaryPreamble+"the worker changed two functions" ||
+		!strings.HasPrefix(rec.answers[1], "The earlier conversation was compacted.") {
+		t.Fatalf("replayed summaries = %q", rec.answers)
 	}
 }
 

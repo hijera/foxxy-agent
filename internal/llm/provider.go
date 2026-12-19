@@ -85,15 +85,9 @@ type Message struct {
 	// the provider kept the reasoning text to itself too; zero when it reported
 	// nothing, which Anthropic and Devin never break out of the output.
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
-	// Truncated marks an assistant message that stops partway through its text:
-	// the model's output limit cut it off, and the assistant message after it,
-	// when there is one, goes on from its last character, the model having been
-	// asked to. The two are stored exactly as they were streamed at the join,
-	// with the whitespace there left alone, and a history built from them, like
-	// a reloaded transcript, joins them with nothing between. An answer of its
-	// own a provider failure cut off is not marked, since the step run again
-	// may start it over; a part of a continued answer a provider failure cut
-	// off is, the step run again being asked to go on from it.
+	// Truncated marks text the next assistant message continues after an
+	// output limit, a stalled stream or a provider failure. Preserve whitespace
+	// at the join and concatenate the messages without inserting a separator.
 	Truncated  bool       `json:"truncated,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
