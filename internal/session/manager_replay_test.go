@@ -93,3 +93,74 @@ func TestReplayConversationAttachesTodoPlanMetaFromToolCallMeta(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayConversationDistinguishesSteerFromDeferredPrompt(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: "first"},
+		{Role: llm.RoleUser, Queued: true, FollowUp: true, Content: "steer"},
+		{Role: llm.RoleUser, Queued: true, Content: "next"},
+	}
+	if err := m.replayConversation("sess_follow", msgs, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.ups) != len(msgs) {
+		t.Fatal(sender.ups)
+	}
+	for i, u := range sender.ups {
+		chunk, ok := u.(acp.MessageChunkUpdate)
+		if !ok || chunk.FollowUp != msgs[i].FollowUp {
+			t.Fatalf("frame %d: %+v", i, u)
+		}
+	}
+}
+
+func TestReplayUsesOriginalAttachmentName(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	msg := llm.Message{Role: llm.RoleUser, Content: "hello\n<foxxycode_session_assets>\n- /a/photo (1)\n- /a/saved (name (copy))\n</foxxycode_session_assets>",
+		ImageParts: []llm.ImagePart{{FilePath: "/a/photo (1)", Name: "photo (1)"}, {FilePath: "/a/saved", Name: "name (copy)"}}}
+	if err := m.replayConversation("sess_assets", []llm.Message{msg}, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.ups) != 1 {
+		t.Fatal(sender.ups)
+	}
+	frame, ok := sender.ups[0].(acp.MessageChunkUpdate)
+	if !ok || frame.Content.Text != "[file: photo (1)] [file: name (copy)] hello" {
+		t.Fatalf("replayed %+v", frame)
+	}
+}
+
+func TestReplayInterruptedAnswerBeforeSilentTool(t *testing.T) {
+	var st State
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "start"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "one", Name: "share_file"}}})
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "partial", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "two", Name: "share_file"}}})
+	st.AddMessage(sharedBy("two", markerB))
+	live := st.FinishInterruptedAnswer()
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	if err := m.replayConversation("sess_interrupted", st.GetMessages(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	var answer string
+	for _, update := range sender.ups {
+		switch u := update.(type) {
+		case acp.MessageChunkUpdate:
+			if u.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
+				answer += u.Content.Text
+			}
+		case acp.ToolCallUpdate:
+			if u.ToolCallID == "two" && answer != "partial\n\n"+live {
+				t.Fatalf("before second tool: %q", answer)
+			}
+		}
+	}
+	if answer != "partial\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("replayed %q", answer)
+	}
+}

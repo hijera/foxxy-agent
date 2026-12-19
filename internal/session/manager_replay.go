@@ -21,17 +21,17 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 		if msg.Compacted {
 			continue
 		}
-		// The synthetic summary message stands in for the compacted turns: show it as a distinct
-		// compaction note followed by its summary text.
+		// Summaries use the user role for the provider. On replay they are
+		// agent output. An in-turn summary repeats the original request.
 		if msg.CompactionSummary {
 			_ = sender.SendSessionUpdate(sessionID, acp.CompactionUpdate{
 				SessionUpdate: acp.UpdateTypeCompaction,
 				Phase:         acp.CompactionPhaseDone,
 			})
-			if txt := strings.TrimSpace(msg.Content); txt != "" {
+			if text := UserMessageText(SummaryReplayText(msg.Content)); text != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "agent_message_chunk",
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: txt},
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
 				})
 			}
 			continue
@@ -55,20 +55,23 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			}
 			// The attachments a message was sent with ride in its content;
 			// a client shows the mentions that brought them, not their bodies
-			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin).
-			content := UserMessageDisplayText(msg.Content)
+			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin),
+			// and the files saved with it as [image #N] or [file: name], since
+			// a text surface cannot show the picture (UserMessageText).
+			content := userMessageText(msg.Content, msg.ImageParts)
 			if content != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "user_message_chunk",
+					FollowUp:      msg.FollowUp,
 					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: content},
 				})
 			}
 
 		case llm.RoleAssistant:
-			if txt := strings.TrimSpace(msg.Content); txt != "" {
+			if strings.TrimSpace(msg.Content) != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "agent_message_chunk",
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: txt},
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: msg.Content},
 				})
 			}
 			for _, tc := range msg.ToolCalls {
@@ -76,7 +79,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 					SessionUpdate: acp.UpdateTypeToolCall,
 					ToolCallID:    tc.ID,
 					Title:         tc.Name,
-					Kind:          replayToolKind(tc.Name),
+					Kind:          ToolKind(tc.Name),
 					Status:        "pending",
 				})
 			}
@@ -137,19 +140,6 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 	return nil
 }
 
-func replayToolKind(name string) string {
-	switch name {
-	case "read", "glob", "grep":
-		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv":
-		return "write"
-	case "run_command":
-		return "run_command"
-	default:
-		return "other"
-	}
-}
-
 // attachReplayTodoPlan adds the persisted plan snapshot of a todo tool call to the
 // replayed tool_call_update meta, so a reopened session renders the same card the
 // live turn did.
@@ -171,5 +161,13 @@ func attachReplayTodoPlan(sessionDir, toolCallID string, meta map[string]interfa
 // assets left out. It is the twin of the web UI's
 // stripFoxxyCodeAttachmentsForUserDisplay.
 func UserMessageDisplayText(content string) string {
-	return strings.TrimSpace(mention.ForDisplay(StripContextBlocks(content, TagSessionAssets)))
+	text, _ := displayPrompt(content)
+	return text
+}
+
+// Collapse mentions before looking for asset notes. Their CDATA may
+// contain examples of the same tags as the enclosing prompt.
+func displayPrompt(content string) (text, withAssets string) {
+	withAssets = mention.ForDisplay(content)
+	return strings.TrimSpace(StripContextBlocks(withAssets, TagSessionAssets)), withAssets
 }

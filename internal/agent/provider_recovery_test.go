@@ -30,6 +30,7 @@ const (
 	hubDrop   hubStep = iota // a delta, then the connection dies
 	hubStall                 // a delta, then silence
 	hubAnswer                // the rest of the answer
+	hubLimit                 // reasoning uses the last available tokens
 )
 
 func scriptedHub(t *testing.T, steps ...hubStep) (*httptest.Server, *atomic.Int32) {
@@ -58,6 +59,8 @@ func scriptedHub(t *testing.T, steps ...hubStep) (*httptest.Server, *atomic.Int3
 			_, _ = io.WriteString(w, sseDelta("Hello fr"))
 			fl.Flush()
 			panic(http.ErrAbortHandler)
+		case hubLimit:
+			_, _ = io.WriteString(w, strings.Replace(sseDelta("thinking"), "\"content\"", "\"reasoning_content\"", 1)+strings.Replace(sseStop, "\"stop\"", "\"length\"", 1))
 		case hubStall:
 			_, _ = io.WriteString(w, sseDelta("Hello fr"))
 			fl.Flush()
@@ -127,6 +130,10 @@ func TestProviderFailureMidAnswerIsCarriedOn(t *testing.T) {
 	if got := assistantTexts(st); got != "Hello from the hub." {
 		t.Errorf("assistant text = %q, want the kept part and its continuation", got)
 	}
+	msgs := st.GetMessages()
+	if got := session.ContinuedAnswer(msgs, len(msgs)-1); got != "Hello from the hub." {
+		t.Errorf("continued answer = %q", got)
+	}
 	var parked bool
 	sender.mu.Lock()
 	for _, u := range sender.retries {
@@ -187,6 +194,10 @@ func TestContinuationBudgetSharedPerTurnNotMaxTurns(t *testing.T) {
 	}
 	if got := hits.Load(); got != 3 {
 		t.Errorf("requests = %d, want the first call and two continuations", got)
+	}
+	msgs := st.GetMessages()
+	if last := msgs[len(msgs)-1]; last.Truncated || session.ContinuedAnswer(msgs, len(msgs)-1) != assistantTexts(st) {
+		t.Fatalf("last partial answer after exhausting the budget: %+v", last)
 	}
 	if got := assistantTexts(st); !strings.HasPrefix(got, "Hello fr") {
 		t.Errorf("the partial answers were not kept: %q", got)
@@ -289,4 +300,22 @@ func TestSubagentReportKeepsTheAnswerAboveTheStopNotice(t *testing.T) {
 	if got := subagentReport(msgs[:2], &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn}); got != "Found two call sites." {
 		t.Fatalf("report without a notice = %q", got)
 	}
+}
+
+func TestProviderRecoveryMaxTokensClosesPartialAnswer(t *testing.T) {
+	srv, _ := scriptedHub(t, hubDrop, hubLimit)
+	ag, st, _ := recoveryAgent(t, srv, nil)
+	stop, err := runRecovery(t, ag)
+	if err != nil || stop != string(acp.StopReasonMaxTokens) {
+		t.Fatalf("stop %q err %v", stop, err)
+	}
+	for _, m := range st.GetMessages() {
+		if m.Role == llm.RoleAssistant && m.Content == "Hello fr" {
+			if m.Truncated {
+				t.Fatal("partial answer still awaiting a continuation")
+			}
+			return
+		}
+	}
+	t.Fatal("lost partial answer")
 }

@@ -1527,9 +1527,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
-		if len(m.Segments) > 0 {
-			segs := make([]map[string]interface{}, 0, len(m.Segments))
-			for _, s := range m.Segments {
+		if segments := session.AssistantSegments(m); len(segments) > 0 {
+			segs := make([]map[string]interface{}, 0, len(segments))
+			for _, s := range segments {
 				segs = append(segs, map[string]interface{}{"kind": s.Kind, "text": s.Text})
 			}
 			item["segments"] = segs
@@ -1574,6 +1574,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		// running turn can find the prompt the turn started from.
 		if m.Queued && m.Role == llm.RoleUser {
 			item["queued"] = true
+		}
+		if m.Role == llm.RoleUser && m.FollowUp {
+			item["followUp"] = true
 		}
 		if m.Role == llm.RoleUser && m.BackgroundWake != nil {
 			// Nobody typed this message: a woken turn opened with it.
