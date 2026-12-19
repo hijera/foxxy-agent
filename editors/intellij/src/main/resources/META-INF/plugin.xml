@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>dev.foxxycode.intellij</id>
     <name>FoxxyCode</name>
-    <vendor email="hebopine981@gmail.com">FoxxyCode</vendor>
+    <vendor email="hi-jera@yandex.ru">FoxxyCode</vendor>
 
     <description><![CDATA[
         <p>Run the full <b>FoxxyCode</b> agent inside any JetBrains IDE (IntelliJ IDEA, PhpStorm,
