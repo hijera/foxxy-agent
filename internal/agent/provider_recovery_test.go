@@ -30,6 +30,7 @@ const (
 	hubDrop   hubStep = iota // a delta, then the connection dies
 	hubStall                 // a delta, then silence
 	hubAnswer                // the rest of the answer
+	hubLimit                 // reasoning uses the last available tokens
 )
 
 func scriptedHub(t *testing.T, steps ...hubStep) (*httptest.Server, *atomic.Int32) {
@@ -58,6 +59,8 @@ func scriptedHub(t *testing.T, steps ...hubStep) (*httptest.Server, *atomic.Int3
 			_, _ = io.WriteString(w, sseDelta("Hello fr"))
 			fl.Flush()
 			panic(http.ErrAbortHandler)
+		case hubLimit:
+			_, _ = io.WriteString(w, strings.Replace(sseDelta("thinking"), "\"content\"", "\"reasoning_content\"", 1)+strings.Replace(sseStop, "\"stop\"", "\"length\"", 1))
 		case hubStall:
 			_, _ = io.WriteString(w, sseDelta("Hello fr"))
 			fl.Flush()
@@ -297,4 +300,22 @@ func TestSubagentReportKeepsTheAnswerAboveTheStopNotice(t *testing.T) {
 	if got := subagentReport(msgs[:2], &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn}); got != "Found two call sites." {
 		t.Fatalf("report without a notice = %q", got)
 	}
+}
+
+func TestProviderRecoveryMaxTokensClosesPartialAnswer(t *testing.T) {
+	srv, _ := scriptedHub(t, hubDrop, hubLimit)
+	ag, st, _ := recoveryAgent(t, srv, nil)
+	stop, err := runRecovery(t, ag)
+	if err != nil || stop != string(acp.StopReasonMaxTokens) {
+		t.Fatalf("stop %q err %v", stop, err)
+	}
+	for _, m := range st.GetMessages() {
+		if m.Role == llm.RoleAssistant && m.Content == "Hello fr" {
+			if m.Truncated {
+				t.Fatal("partial answer still awaiting a continuation")
+			}
+			return
+		}
+	}
+	t.Fatal("lost partial answer")
 }

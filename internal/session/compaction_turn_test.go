@@ -235,10 +235,10 @@ func TestCompactionSplitIndexUpToIgnoresFollowUps(t *testing.T) {
 		}
 	})
 
-	t.Run("unbounded it cuts at the latest user message, as CompactionSplitIndex does", func(t *testing.T) {
+	t.Run("unbounded it still ignores marked follow-ups", func(t *testing.T) {
 		unbounded, ok := CompactionSplitIndex(turn, 1)
-		if !ok || unbounded != 8 {
-			t.Fatalf("CompactionSplitIndex = %d ok = %v, want 8", unbounded, ok)
+		if !ok || unbounded != open {
+			t.Fatalf("CompactionSplitIndex = %d ok = %v, want the opening prompt", unbounded, ok)
 		}
 		if idx, ok := CompactionSplitIndexUpTo(turn, 1, len(turn)-1); !ok || idx != unbounded {
 			t.Fatalf("an unbounded UpTo = %d ok = %v, want %d", idx, ok, unbounded)
@@ -267,10 +267,8 @@ func TestCompactionSplitIndexUpToIgnoresFollowUps(t *testing.T) {
 		if idx, ok := CompactionSplitIndexUpTo(msgs, 1, open); ok {
 			t.Fatalf("ok at %d: the follow-up was taken for a turn boundary", idx)
 		}
-		// The unbounded split is the bug this one exists to avoid: it cuts at the
-		// follow-up and folds the row, and the prompt with it, into a plain summary.
-		if idx, ok := CompactionSplitIndex(msgs, 1); !ok || msgs[idx].Content != "and the docs" {
-			t.Fatalf("fixture: the unbounded split should land on the follow-up, got %d ok = %v", idx, ok)
+		if idx, ok := CompactionSplitIndex(msgs, 1); ok {
+			t.Fatalf("split at %d would fold the hidden opening prompt", idx)
 		}
 	})
 }

@@ -945,7 +945,7 @@ func (a *Agent) runReActLoop(
 	defer func() {
 		if stallContinues > 0 && (runErr != nil || stop == string(acp.StopReasonCancelled)) {
 			if st := sessionStatePtr(a.state); st != nil {
-				st.FinishInterruptedAnswer()
+				a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
 			}
 		}
 	}()
@@ -1965,12 +1965,7 @@ func (a *Agent) runReActLoop(
 		messages = append(messages, assistantMsg)
 		a.addAssistantMessage(assistantMsg)
 		if stored := a.state.GetMessages(); len(stored) > 0 {
-			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
-				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
-				})
-			}
+			a.sendArtifactMarkers(sessionID, session.ArtifactMarkers(stored[len(stored)-1].Artifacts))
 		}
 		a.refreshConversationContextUsage(true)
 
@@ -2013,6 +2008,13 @@ func (a *Agent) runReActLoop(
 				}
 			}
 			if response.StopReason == "max_tokens" {
+				// The notice itself appends an assistant row. Close an unanswered
+				// fragment before that row hides it from FinishInterruptedAnswer.
+				if stallContinues > 0 {
+					if st := sessionStatePtr(a.state); st != nil {
+						a.sendArtifactMarkers(sessionID, st.FinishInterruptedAnswer())
+					}
+				}
 				a.noteStopNotice(maxTokensNotice(a.effectiveMaxTokens(), response.OutputTokens))
 				return string(acp.StopReasonMaxTokens), nil
 			}
@@ -3801,4 +3803,14 @@ func filePathsNote(parts []llm.ImagePart) string {
 	}
 	b.WriteString("</foxxycode_session_assets>")
 	return b.String()
+}
+
+func (a *Agent) sendArtifactMarkers(sessionID, markers string) {
+	if markers == "" {
+		return
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
+	})
 }

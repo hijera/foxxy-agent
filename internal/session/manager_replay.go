@@ -62,6 +62,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			if content != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "user_message_chunk",
+					FollowUp:      msg.FollowUp,
 					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: content},
 				})
 			}

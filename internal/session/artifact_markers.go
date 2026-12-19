@@ -101,7 +101,8 @@ func ArtifactMarkers(artifacts []llm.Artifact) string {
 // FinishInterruptedAnswer closes the last fragment when the turn ends during
 // a retry (for example a cancellation during backoff). No further fragment
 // will arrive to receive this turn's file markers.
-func (s *State) FinishInterruptedAnswer() {
+// It returns the new placements for the live stream exactly once.
+func (s *State) FinishInterruptedAnswer() string {
 	s.mu.Lock()
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		msg := &s.Messages[i]
@@ -116,12 +117,46 @@ func (s *State) FinishInterruptedAnswer() {
 		}
 		msg.Truncated = false
 		placePendingArtifacts(s.Messages[:i], msg)
+		markers := ArtifactMarkers(msg.Artifacts)
 		s.markMessagesEdited()
 		s.mu.Unlock()
 		s.touchPersist()
-		return
+		return markers
 	}
 	s.mu.Unlock()
+	return ""
+}
+
+// AssistantSegments keeps the streaming order when file placements were added
+// after the segment ledger was sealed. Also used for older saved histories.
+// If a model marker was removed (possibly across runs), fall back to the
+// authoritative content and reasoning rather than replaying stale text.
+func AssistantSegments(m llm.Message) []llm.MessageSegment {
+	if m.Role != llm.RoleAssistant || len(m.Segments) == 0 {
+		return m.Segments
+	}
+	var text strings.Builder
+	for _, seg := range m.Segments {
+		if seg.Kind == llm.SegmentKindContent {
+			text.WriteString(seg.Text)
+		}
+	}
+	if text.String() == m.Content {
+		return m.Segments
+	}
+	if markers := ArtifactMarkers(m.Artifacts); markers != "" && strings.TrimRightFunc(text.String(), unicode.IsSpace)+"\n\n"+markers == m.Content {
+		out := append([]llm.MessageSegment(nil), m.Segments...)
+		for i := len(out) - 1; i >= 0; i-- {
+			if out[i].Kind == llm.SegmentKindContent {
+				out[i].Text = strings.TrimRightFunc(out[i].Text, unicode.IsSpace)
+				if out[i].Text != "" {
+					break
+				}
+			}
+		}
+		return append(out, llm.MessageSegment{Kind: llm.SegmentKindContent, Text: "\n\n" + markers})
+	}
+	return nil
 }
 
 func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
@@ -134,8 +169,12 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	if signedCall && strings.TrimSpace(assistant.Content) == "" {
 		return
 	}
-	keepStart := signedCall || FollowsTruncated(msgs)
-	assistant.Content = StripAssistantContent(assistant.Content, keepStart, signedCall || assistant.Truncated)
+	if len(assistant.Segments) != 0 {
+		defer func() { assistant.Segments = AssistantSegments(*assistant) }()
+	}
+	if foxxycodeFileMarker.MatchString(assistant.Content) || strings.TrimSpace(assistant.Content) == "" {
+		assistant.Content = StripAssistantContent(assistant.Content, signedCall || FollowsTruncated(msgs), signedCall || assistant.Truncated)
+	}
 	// A truncated text and the message that goes on from it are one text,
 	// joined with nothing between, so markers after it would stand inside that
 	// text. A truncated message takes none: the message that completes the
@@ -184,11 +223,5 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 		return
 	}
 	assistant.Artifacts = append(assistant.Artifacts, pending...)
-	// The markers close the text, so the whitespace it ended with goes; the
-	// whitespace it began with, when it goes on from a truncated message, stays.
-	start := ""
-	if keepStart {
-		start = assistant.Content[:len(assistant.Content)-len(strings.TrimLeftFunc(assistant.Content, unicode.IsSpace))]
-	}
-	assistant.Content = start + strings.TrimSpace(assistant.Content) + "\n\n" + ArtifactMarkers(pending)
+	assistant.Content = strings.TrimRightFunc(assistant.Content, unicode.IsSpace) + "\n\n" + ArtifactMarkers(pending)
 }

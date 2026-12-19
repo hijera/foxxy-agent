@@ -116,7 +116,7 @@ func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
 
 // CompactionSplitIndex returns the absolute index in msgs where the kept tail
 // begins when compacting with keepRecentTurns: the boundary sits at the
-// keepRecentTurns-th from last real user message of the verbatim tail after
+// keepRecentTurns-th from last opening prompt of the verbatim tail after
 // the last summary row (LLMWindow; keepRecentTurns 0 keeps nothing verbatim).
 // The head to summarize is msgs[tailStart:idx]: the summaries of the chain are
 // never folded again. ok is false when the tail has no full user turn to fold
@@ -147,7 +147,7 @@ func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart
 		userIdx = append(userIdx, start-1)
 	}
 	for i := start; i < len(msgs) && i <= lastTurnStart; i++ {
-		if isRealUser(msgs[i]) {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
 			userIdx = append(userIdx, i)
 		}
 	}

@@ -130,12 +130,7 @@
     if (d.type === "mode") {
       setMode(d.mode === "comment" ? "comment" : "interact");
     } else if (d.type === "highlight" && typeof d.selector === "string") {
-      var el = null;
-      try {
-        el = document.querySelector(d.selector);
-      } catch (e) {
-        el = null;
-      }
+      var el = uniqueMatch(d.selector);
       outline(el);
     }
   });
@@ -284,6 +279,15 @@
   function pickable(t) {
     return t && t.nodeType === 1 && t !== host && t !== document.documentElement;
   }
+  function uniqueMatch(selector) {
+    if (!selector || selector.length > MAX_TEXT) return null;
+    try {
+      var matches = document.querySelectorAll(selector);
+      return matches.length === 1 ? matches[0] : null;
+    } catch (e) {
+      return null;
+    }
+  }
   function selectorOf(el) {
     var esc =
       window.CSS && CSS.escape
@@ -293,25 +297,13 @@
           };
     var parts = [];
     var node = el;
-    for (var depth = 0; node && node.nodeType === 1 && depth < 8; depth++) {
+    while (node && node.nodeType === 1) {
       var tag = node.tagName.toLowerCase();
       if (node.id) {
-        try {
-          if (document.querySelectorAll("#" + esc(node.id)).length === 1) {
-            parts.unshift("#" + esc(node.id));
-            break;
-          }
-        } catch (e) {
-          /* an id the selector syntax cannot hold */
-        }
-      }
-      if (tag === "body" || tag === "html") {
-        parts.unshift(tag);
-        break;
+        var anchored = ["#" + esc(node.id)].concat(parts).join(" > ");
+        if (uniqueMatch(anchored) === el) return anchored;
       }
       var part = tag;
-      var classes = node.classList ? Array.prototype.slice.call(node.classList, 0, 2) : [];
-      for (var i = 0; i < classes.length; i++) part += "." + esc(classes[i]);
       var parent = node.parentElement;
       if (parent) {
         var same = 0;
@@ -325,9 +317,12 @@
         if (same > 1) part += ":nth-of-type(" + index + ")";
       }
       parts.unshift(part);
+      var candidate = parts.join(" > ");
+      if (candidate.length > MAX_TEXT) break;
+      if (uniqueMatch(candidate) === el) return candidate;
       node = parent;
     }
-    return parts.join(" > ");
+    return "";
   }
   function styleOf(el) {
     var out = {};
@@ -351,10 +346,15 @@
     return out;
   }
   function pick(el) {
+    var selector = selectorOf(el);
+    if (!selector) {
+      report("warn", "Canvas could not identify this element with a unique selector.");
+      return;
+    }
     var r = el.getBoundingClientRect();
     post({
       type: "pick",
-      selector: cut(selectorOf(el), MAX_TEXT),
+      selector: selector,
       tag: el.tagName.toLowerCase(),
       id: cut(el.id || "", 120),
       classes: el.classList

@@ -1,0 +1,53 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+
+const bridge = readFileSync(
+  join(__dirname, "../../../../internal/canvas/bridge.js"),
+  "utf8",
+);
+
+test("Canvas picks only a unique target and never sends a truncated selector", () => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  const win = iframe.contentWindow as Window & typeof globalThis;
+  const post = vi.spyOn(win.parent, "postMessage").mockImplementation(() => {});
+  try {
+    win.eval(bridge);
+    for (const type of ["hello", "mode"]) {
+      win.dispatchEvent(
+        new win.MessageEvent("message", {
+          source: win.parent,
+          origin: window.location.origin,
+          data: { proto: "foxxycode-canvas/1", type, mode: "comment" },
+        }),
+      );
+    }
+    const doc = win.document;
+    const pick = (depth: number) => {
+      const card =
+        "<section>" +
+        "<div>".repeat(depth) +
+        "<button>choose</button>" +
+        "</div>".repeat(depth) +
+        "</section>";
+      doc.body.innerHTML = card + card;
+      const button = doc.querySelectorAll("button")[1]!;
+      post.mockClear();
+      button.click();
+      return button;
+    };
+    const selected = pick(10);
+    const msg = post.mock.calls.find(([m]) => m.type === "pick")?.[0];
+    expect(msg?.selector).toBeTruthy();
+    expect(Array.from(doc.querySelectorAll(msg.selector))).toEqual([selected]);
+    pick(80);
+    expect(post.mock.calls.some(([m]) => m.type === "pick")).toBe(false);
+    expect(
+      post.mock.calls.some(([m]) => m.type === "console" && m.level === "warn"),
+    ).toBe(true);
+  } finally {
+    post.mockRestore();
+    iframe.remove();
+  }
+});

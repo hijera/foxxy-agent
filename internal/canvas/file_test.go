@@ -764,3 +764,36 @@ func TestCanvasLimitsFormattedExtensionSizeAndDepth(t *testing.T) {
 		}
 	}
 }
+
+func TestCanvasRejectsRepeatedKeysBeforeSaving(t *testing.T) {
+	for _, raw := range []string{
+		`{"nodes":[{"id":"a","type":"file","file":"a.html"}],"n\u006fdes":[]}`,
+		`{"nodes":[{"id":"a","type":"file","file":"a.html"}],"edges":[],"edges":[]}`,
+		`{"nodes":[{"id":"a","type":"file","file":"a.html","file":"b.html"}]}`,
+		`{"edges":[{"id":"a","id":"b"}]}`,
+	} {
+		ref := boardOn(t, "a.html")
+		writeFile(t, ref.Workspace, ref.File, raw)
+		if board, err := Load(ref); err != nil || !strings.Contains(board.Error, "duplicate canvas key") {
+			t.Fatalf("Load(%s): %s, %v", raw, board.Error, err)
+		}
+		if _, _, err := Rotate(ref, "a"); err == nil {
+			t.Errorf("Rotate(%s) = %v", raw, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(data) != raw {
+			t.Fatalf("changed ambiguous file: %q, %v", data, err)
+		}
+	}
+}
+
+func TestCanvasRejectsAliasOfNonCanvasFile(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, "board.json", `{"nodes":[]}`)
+	ref.File = "alias.canvas"
+	if err := os.Symlink(filepath.Join(ref.Workspace, "board.json"), filepath.Join(ref.Workspace, ref.File)); err != nil {
+		t.Skip(err)
+	}
+	if _, err := Load(ref); err == nil {
+		t.Fatal("accepted a non-canvas target")
+	}
+}

@@ -480,6 +480,9 @@ func resolveCanvasFile(workspace, p string, exists bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if !IsCanvasFile(rel) {
+			return "", fmt.Errorf("%s does not resolve to a .canvas file", p)
+		}
 		info, err := os.Stat(filepath.Join(realWS, filepath.FromSlash(rel)))
 		if err != nil || !info.Mode().IsRegular() {
 			return "", fmt.Errorf("%s is not a file of the working directory", p)

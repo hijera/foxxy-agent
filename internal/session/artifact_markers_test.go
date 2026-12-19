@@ -221,8 +221,13 @@ func TestFinishInterruptedAnswerPlacesPendingArtifactsOnce(t *testing.T) {
 	st.AddMessage(sharedBy("one", markerA))
 	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "part ", Truncated: true})
 	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " two\n", Truncated: true})
-	st.FinishInterruptedAnswer()
-	st.FinishInterruptedAnswer()
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Reasoning: "out of tokens"})
+	if got := st.FinishInterruptedAnswer(); got != ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("live markers: %q", got)
+	}
+	if got := st.FinishInterruptedAnswer(); got != "" {
+		t.Fatalf("duplicate live markers: %q", got)
+	}
 	msgs := st.GetMessages()
 	if !msgs[1].Truncated || msgs[2].Truncated || len(msgs[2].Artifacts) != 1 ||
 		ContinuedAnswer(msgs, 2) != "part  two\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
@@ -247,5 +252,22 @@ func TestLiteralStopHookPrefixStartsANewTurn(t *testing.T) {
 	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "new"})
 	if got := st.GetMessages()[4]; len(got.Artifacts) != 0 {
 		t.Fatalf("new answer = %q", got.Content)
+	}
+}
+
+func TestArtifactMarkersPreserveIndentationAndSegmentOrder(t *testing.T) {
+	const code = "    one\n    two"
+	var st State
+	st.AddMessage(sharedBy("id", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: code, Reasoning: "thinking", Segments: []llm.MessageSegment{
+		{Kind: llm.SegmentKindContent, Text: code}, {Kind: llm.SegmentKindReasoning, Text: "thinking"},
+	}})
+	m := st.GetMessages()[1]
+	if len(m.Segments) != 3 || m.Segments[1].Text != "thinking" || m.Segments[0].Text+m.Segments[2].Text != m.Content || m.Content != code+"\n\n"+ArtifactMarkers(m.Artifacts) {
+		t.Fatalf("%+v", m)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: code})
+	if got := st.GetMessages()[2].Content; got != code {
+		t.Fatalf("saved %q", got)
 	}
 }

@@ -76,6 +76,8 @@ export type TranscriptItem =
        * `user_message` event of the turn stream).
        */
       queued?: boolean;
+      /** A steer continues the turn, unlike a deferred prompt. */
+      followUp?: boolean;
       /** Inline file attachments sent with this message. */
       files?: TranscriptFile[];
     }
@@ -125,6 +127,7 @@ export type TranscriptItem =
   | {
       id: string;
       type: "assistant_message";
+      artifacts?: ToolArtifact[];
       content: string;
       streaming?: boolean;
       /** RFC3339 UTC when the assistant reply was finalized (persisted). */

@@ -122,6 +122,7 @@ func (o *object) UnmarshalJSON(data []byte) error {
 		return errors.New("not a JSON object")
 	}
 	var out object
+	seen := make(map[string]bool)
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -131,6 +132,10 @@ func (o *object) UnmarshalJSON(data []byte) error {
 		if !ok {
 			return errors.New("object key is not a string")
 		}
+		if seen[key] {
+			return fmt.Errorf("duplicate canvas key %q", key)
+		}
+		seen[key] = true
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
 			return err

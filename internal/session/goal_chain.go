@@ -324,38 +324,12 @@ func restoreGoalChainFile(consumed, path string, m *Manager) error {
 		if errors.Is(err, os.ErrExist) {
 			return err
 		}
-		// Some volumes do not support hard links. Reserve the free name
-		// exclusively and keep the archive until the copy has closed.
-		if err := copyGoalChainFile(consumed, path); err != nil {
-			return err
-		}
+		// The archive is already a closed sibling. Move it atomically without
+		// replacing another task; never expose a partially copied objective.
+		return moveGoalChainFile(consumed, path)
 	}
 	if err := os.Remove(consumed); err != nil {
 		m.log.Warn("goal chain: could not remove the restored file's extra name", "file", consumed, "error", err)
 	}
 	return nil
-}
-
-func copyGoalChainFile(consumed, path string) error {
-	info, err := os.Lstat(consumed)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", consumed)
-	}
-	src, err := os.Open(consumed)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = src.Close() }()
-	if opened, err := src.Stat(); err != nil || !os.SameFile(info, opened) {
-		return fmt.Errorf("%s changed before restoration", consumed)
-	}
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(dst, src)
-	return errors.Join(err, dst.Close())
 }

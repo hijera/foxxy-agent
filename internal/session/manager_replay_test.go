@@ -93,3 +93,25 @@ func TestReplayConversationAttachesTodoPlanMetaFromToolCallMeta(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayConversationDistinguishesSteerFromDeferredPrompt(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Content: "first"},
+		{Role: llm.RoleUser, Queued: true, FollowUp: true, Content: "steer"},
+		{Role: llm.RoleUser, Queued: true, Content: "next"},
+	}
+	if err := m.replayConversation("sess_follow", msgs, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.ups) != len(msgs) {
+		t.Fatal(sender.ups)
+	}
+	for i, u := range sender.ups {
+		chunk, ok := u.(acp.MessageChunkUpdate)
+		if !ok || chunk.FollowUp != msgs[i].FollowUp {
+			t.Fatalf("frame %d: %+v", i, u)
+		}
+	}
+}
