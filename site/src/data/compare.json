@@ -885,7 +885,7 @@
             "s": "no"
           },
           "desktop": {
-            "s": "no"
+            "s": "unknown"
           },
           "inlineDiff": {
             "s": "no"
@@ -4270,7 +4270,7 @@
       "url": "https://github.com/continuedev/continue"
     },
     {
-      "label": "Cursor documentation",
+      "label": "Grok Build documentation (formerly Cursor)",
       "url": "https://docs.grok.com/build"
     },
     {

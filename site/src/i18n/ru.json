@@ -283,7 +283,7 @@
   "compare": {
     "eyebrow": "Сравнение",
     "title": "FoxxyCode и другие ИИ-агенты",
-    "lead": "В сравнении участвуют {count} инструмента. В таблицах можно проверить поддержку IDE, способы установки, интерфейсы, расширения, память и права доступа.",
+    "lead": "Всего инструментов в сравнении — {count}. В таблицах можно проверить поддержку IDE, способы установки, интерфейсы, расширения, память и права доступа.",
     "compiled": "Обновлено в декабре 2026 года для FoxxyCode 0.3.68. Для справки оставили архивные проекты и редактор Cursor до переименования. Источники приведены в конце страницы.",
     "glanceTitle": "FoxxyCode в цифрах",
     "glance": [
@@ -296,7 +296,7 @@
       "title": "Чем различаются инструменты",
       "paragraphs": [
         "**Разработчики моделей** выпускают Claude Code, Codex CLI, Antigravity и Grok Build TUI.",
-        "**Агенты с открытым кодом** включают Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Crush, Reasonix и CodeWhale.",
+        "**Агенты с открытым кодом** — Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Reasonix и CodeWhale. Исходный код Crush доступен по лицензии FSL-1.1-MIT.",
         "**Работа в редакторе** важна для Cline, Kilo Code и Koda. В таблицах также есть Roo Code, Continue и прежняя версия редактора Cursor.",
         "**Персональные ассистенты** OpenClaw и Hermes Agent принимают задачи через мессенджеры.",
         "**FoxxyCode** объединяет платформу Coddy и собственные плагины для VS Code и IDE JetBrains."

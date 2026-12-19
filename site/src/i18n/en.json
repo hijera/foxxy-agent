@@ -296,7 +296,7 @@
       "title": "How the tools differ",
       "paragraphs": [
         "**Model providers** build Claude Code, Codex CLI, Antigravity and Grok Build TUI.",
-        "**Open source agents** include Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Crush, Reasonix and CodeWhale.",
+        "**Open source agents** include Coddy, OpenCode, Pi, OMP, DeepSeek Harness, Goose, Aider, OpenHands, Reasonix and CodeWhale. Crush publishes its source under FSL-1.1-MIT.",
         "**Editor integrations** are central to Cline, Kilo Code and Koda. The tables also cover Roo Code, Continue and the former Cursor editor.",
         "**Personal assistants** such as OpenClaw and Hermes Agent can handle tasks through messaging apps.",
         "**FoxxyCode** combines the Coddy platform with native plugins for VS Code and JetBrains IDEs."

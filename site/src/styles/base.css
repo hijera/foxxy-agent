@@ -411,6 +411,12 @@ p {
   align-items: center;
 }
 
+.hero-inner > div {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .hero-office {
   width: 106%;
   max-width: none;
@@ -542,7 +548,7 @@ p {
   }
 
   .hero h1 {
-    font-size: clamp(3rem, 15vw, 4.75rem);
+    font-size: min(15vw, 4.75rem);
   }
 
   .hero-lead {
