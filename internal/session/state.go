@@ -2053,22 +2053,15 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 	s.mu.Unlock()
 }
 
-// RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
+// RestoreMetaWithoutPersist restores mode, model, reasoning, toolset and memory from disk.
 // The permission mode is restored separately by RestorePermissionModeWithoutPersist.
-func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
+func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, selectedToolset, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode
 	s.SelectedModelID = selectedModelID
 	s.SelectedReasoning = selectedReasoning
+	s.SelectedToolset = selectedToolset
 	s.AgentMemory = agentMemory
-	s.mu.Unlock()
-}
-
-// RestoreToolsetWithoutPersist restores the session's pick of a toolset from
-// disk (no persistence callback).
-func (s *State) RestoreToolsetWithoutPersist(name string) {
-	s.mu.Lock()
-	s.SelectedToolset = name
 	s.mu.Unlock()
 }
 

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -332,5 +333,52 @@ func TestServeHTMLRejectsGrowthAfterStat(t *testing.T) {
 	serveHTML(rec, req, strings.NewReader(strings.Repeat("x", MaxInjectBytes+1)), info, "index.html")
 	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), BridgePath) {
 		t.Fatalf("grew during read: status %d, body size %d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestServeFrameResolvesTheMainPageAfterItOutgrowsTheLimit(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	x, e := Show(ref, ShowRequest{Path: "a.html"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Truncate(filepath.Join(ref.Workspace, "a.html"), MaxInjectBytes+1); e != nil {
+		t.Fatal(e)
+	}
+	f, e := FrameOf(ref, x.Frame.ID)
+	if e != nil {
+		t.Fatalf("FrameOf before ServeFrame: %v", e)
+	}
+	w := httptest.NewRecorder()
+	ServeFrame(w, httptest.NewRequest("GET", "/a.html", nil), f, "a.html", ServeOptions{})
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), BridgePath) {
+		t.Fatalf("got %d without bridge", w.Code)
+	}
+}
+
+func TestBridgeForwardsUnprintableConsoleArguments(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is needed to run the bridge")
+	}
+	const script = `
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const noop = () => {};
+const calls = [];
+const env = {
+  window: { parent: { postMessage: noop }, addEventListener: noop },
+  document: { addEventListener: noop },
+  console: { warn: x => calls.push(x), error: x => calls.push(x) },
+  setInterval: noop
+};
+vm.runInNewContext(fs.readFileSync("bridge.js", "utf8"), env);
+const x = Object.create(null);
+x.self = x;
+env.console.warn(x);
+env.console.error(x);
+assert.deepEqual(calls, [x, x]);
+`
+	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("bridge: %v\n%s", err, output)
 	}
 }

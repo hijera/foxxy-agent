@@ -72,6 +72,9 @@ func TestGoalChainClearedDuringSessionCreation(t *testing.T) {
 				t.Fatalf("started copies = %v", copies)
 			}
 			if replace {
+				if !hasNotice(h.st(h.sid), copies[0]) {
+					t.Fatalf("no recovery path in notices for %s", copies[0])
+				}
 				if kept, err := os.ReadFile(copies[0]); err != nil || string(kept) != "task A" {
 					t.Fatalf("original task = %q, %v", kept, err)
 				}
@@ -288,6 +291,7 @@ func TestGoalChainRefusesAFileItCannotUse(t *testing.T) {
 		notice string
 	}{
 		"empty":     {prep: func(h *chainHarness) { h.writeAt(nextTask, " \n\t\n") }, notice: "Goal chain ended: .foxxycode/next-task.md is empty"},
+		"binary":    {prep: func(h *chainHarness) { h.writeAt(nextTask, "a\x00b") }, notice: "Goal chain stopped:"},
 		"too long":  {prep: func(h *chainHarness) { h.writeAt(nextTask, strings.Repeat("x", 20000)) }, notice: "Goal chain stopped:"},
 		"directory": {prep: func(h *chainHarness) { h.writeAt(nextTask+"/inside", "x") }, notice: "is not a regular file"},
 	} {
@@ -521,5 +525,40 @@ func TestGoalChainTellsTheWorkerWhereTheNextTaskGoes(t *testing.T) {
 	plain.prompt(plain.sid, "/goal ship the fix")
 	if r := plain.runsIn(plain.sid); strings.Contains(r[0].prompt, "chain") {
 		t.Fatalf("a goal without a follow-up file mentions a chain:\n%s", r[0].prompt)
+	}
+}
+
+func TestGoalChainReadsUTF16Objective(t *testing.T) {
+	h := newChainHarness(t)
+	h.writesInFirstTurn(nextTask, "\xff\xfe\x42\x04\x35\x04\x41\x04\x42\x04")
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	child := h.waitStarted()
+	if got := h.st(child).GetGoal().Objective; got != "тест" {
+		t.Fatalf("child objective=%q", got)
+	}
+}
+
+func TestGoalChainStopsBeforeRetryBeyondDeadline(t *testing.T) {
+	h := newChainHarness(t)
+	h.mgr.SetGoalChainRetryForTest(100*time.Millisecond, 100*time.Millisecond, 20*time.Millisecond)
+	calls := make(chan time.Time, 3)
+	h.mgr.SetGoalChainStarter(func(context.Context, acp.SessionPromptParams, *session.PromptRunOpts) error {
+		calls <- time.Now()
+		return session.ErrSessionTurnBusy
+	})
+	h.writesInFirstTurn(nextTask, "continue")
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	var first time.Time
+	select {
+	case first = <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no starter call")
+	}
+	select {
+	case second := <-calls:
+		if second.Sub(first) > 20*time.Millisecond {
+			t.Fatalf("retry after %s exceeds 20ms", second.Sub(first))
+		}
+	case <-time.After(300 * time.Millisecond):
 	}
 }

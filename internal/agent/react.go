@@ -2075,6 +2075,7 @@ func (a *Agent) runReActLoop(
 				follow := llm.Message{
 					Role:      llm.RoleUser,
 					Content:   stopHookPrefix + followUp,
+					FollowUp:  true,
 					CreatedAt: time.Now().UTC().Format(time.RFC3339),
 				}
 				messages = append(messages, follow)

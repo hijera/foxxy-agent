@@ -229,3 +229,23 @@ func TestFinishInterruptedAnswerPlacesPendingArtifactsOnce(t *testing.T) {
 		t.Fatalf("interrupted answer = %+v", msgs)
 	}
 }
+
+func TestSignedCallPreservesWhitespaceOnlyContent(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " \n", ToolCalls: []llm.ToolCall{{ID: "call"}}, ReasoningSignature: "fixture"})
+	if got := st.GetMessages()[0].Content; got != " \n" {
+		t.Fatalf("signed whitespace stored as %q", got)
+	}
+}
+
+func TestLiteralStopHookPrefixStartsANewTurn(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "old"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "call", Artifacts: []llm.Artifact{{ID: "old"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "[Stop hook] explain this error"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "new"})
+	if got := st.GetMessages()[4]; len(got.Artifacts) != 0 {
+		t.Fatalf("new answer = %q", got.Content)
+	}
+}

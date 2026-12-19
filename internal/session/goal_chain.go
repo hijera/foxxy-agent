@@ -12,6 +12,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/textenc"
 )
 
 // A goal chain (/goal --then-file, issue #512): when a goal with a follow-up
@@ -22,8 +23,8 @@ import (
 // long as work remains and ends when no file is left.
 
 // goalChainReadLimit bounds what is read of a follow-up file: enough for the
-// longest objective in any encoding, plus one byte to tell it was longer.
-const goalChainReadLimit = MaxGoalObjectiveRunes*4 + 1
+// longest objective, a UTF-8 BOM and one byte to detect overflow.
+const goalChainReadLimit = MaxGoalObjectiveRunes*4 + 3 + 1
 
 // GoalChainStarter runs the first turn of a session a goal chain opened: the
 // prompt, with the options given, through HandleSessionPromptWithSender under
@@ -104,7 +105,9 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	linked := false
 	defer func() {
 		if !linked {
-			restoreGoalChainFile(consumed, path, m)
+			if err := restoreGoalChainFile(consumed, path, m); err != nil {
+				m.goalChainNotice(st, fmt.Sprintf("Goal chain: could not restore %s (%v). The task is saved at %s", typed, err, consumed))
+			}
 		}
 	}()
 	text, err := readGoalChainFile(consumed)
@@ -187,9 +190,12 @@ func (m *Manager) startChainedTurn(st *State, goalID string, params acp.SessionP
 		}
 		pending := opts.goalKickoff != nil && m.chainKickoffPending(st, goalID)
 		if errors.Is(err, ErrSessionTurnBusy) && pending && time.Now().Before(deadline) {
-			time.Sleep(delay)
-			delay = min(delay*2, retry.most)
-			continue
+			time.Sleep(min(delay, time.Until(deadline)))
+			if time.Now().Before(deadline) {
+				delay = min(delay*2, retry.most)
+				continue
+			}
+			pending = m.chainKickoffPending(st, goalID)
 		}
 		m.log.Warn("goal chain: the first turn of the new session", "session", st.ID, "error", err)
 		// Only a turn that never started leaves a notice: a turn that ran
@@ -272,7 +278,14 @@ func readGoalChainFile(path string) (string, error) {
 	if len(data) >= goalChainReadLimit {
 		return "", fmt.Errorf("%s is longer than a goal objective may be (%d characters)", path, MaxGoalObjectiveRunes)
 	}
-	return string(data), nil
+	text, _, err := textenc.DecodeToUTF8(data)
+	if err != nil {
+		return "", fmt.Errorf("decode %s: %w", path, err)
+	}
+	if strings.ContainsRune(text, 0) {
+		return "", fmt.Errorf("%s contains NUL characters", path)
+	}
+	return text, nil
 }
 
 // Reserve a unique sibling before renaming the task over our own placeholder.
@@ -305,13 +318,44 @@ func consumeGoalChainFile(path string) (string, error) {
 
 // restoreGoalChainFile puts a consumed file back when its session could not
 // be created, unless a new follow-up file took its place meanwhile.
-func restoreGoalChainFile(consumed, path string, m *Manager) {
+func restoreGoalChainFile(consumed, path string, m *Manager) error {
 	// Link creates the name only if free, even when a writer races the restore.
 	if err := os.Link(consumed, path); err != nil {
-		m.log.Warn("goal chain: the consumed file stays renamed", "file", consumed, "error", err)
-		return
+		if errors.Is(err, os.ErrExist) {
+			return err
+		}
+		// Some volumes do not support hard links. Reserve the free name
+		// exclusively and keep the archive until the copy has closed.
+		if err := copyGoalChainFile(consumed, path); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(consumed); err != nil {
 		m.log.Warn("goal chain: could not remove the restored file's extra name", "file", consumed, "error", err)
 	}
+	return nil
+}
+
+func copyGoalChainFile(consumed, path string) error {
+	info, err := os.Lstat(consumed)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", consumed)
+	}
+	src, err := os.Open(consumed)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	if opened, err := src.Stat(); err != nil || !os.SameFile(info, opened) {
+		return fmt.Errorf("%s changed before restoration", consumed)
+	}
+	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	return errors.Join(err, dst.Close())
 }

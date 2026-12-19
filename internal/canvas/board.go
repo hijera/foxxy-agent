@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webfs"
 )
@@ -303,7 +304,7 @@ type ShowResult struct {
 // shows on the chat's current file, or on a new canvas/<folder>.canvas made
 // for it when the chat has none.
 func Show(ref Ref, req ShowRequest) (ShowResult, error) {
-	page, err := resolvePage(ref.Workspace, req.Path, req.Root)
+	page, err := resolvePage(ref.Workspace, req.Path, req.Root, true)
 	if err != nil {
 		return ShowResult{}, err
 	}
@@ -598,7 +599,7 @@ type resolvedPage struct {
 // dot-named folder, and that its root is a folder of the workspace holding it,
 // with links resolved: a frame serves files to a browser, so it serves nothing
 // the session could not already read in its own working directory.
-func resolvePage(workspace, pagePath, rootPath string) (resolvedPage, error) {
+func resolvePage(workspace, pagePath, rootPath string, showing bool) (resolvedPage, error) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" || !filepath.IsAbs(workspace) {
 		return resolvedPage{}, errors.New("the session has no working directory for the canvas")
@@ -625,7 +626,9 @@ func resolvePage(workspace, pagePath, rootPath string) (resolvedPage, error) {
 	if !webfs.IsHTML(pageRel) {
 		return resolvedPage{}, fmt.Errorf("%s is not an HTML page (.html or .htm)", pagePath)
 	}
-	if info.Size() > MaxInjectBytes {
+	// Existing pages can grow. Keep resolving their frame so the handler
+	// can return the bridged 413 page at the original address.
+	if showing && info.Size() > MaxInjectBytes {
 		return resolvedPage{}, fmt.Errorf("%s is %d MB; the canvas runs pages up to %d MB: move inlined data into files of its folder", pagePath, info.Size()>>20, MaxInjectBytes>>20)
 	}
 	rootRel := defaultRoot(pageRel)
@@ -691,6 +694,14 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 	mu := lockFor(ref.Bundle)
 	mu.Lock()
 	defer mu.Unlock()
+	if err := os.MkdirAll(ref.Bundle, 0o700); err != nil {
+		return err
+	}
+	release, err := platform.LockFile(filepath.Join(ref.Bundle, FileName+".lock"))
+	if err != nil {
+		return err
+	}
+	defer release()
 	if pick != nil {
 		st, err := LoadState(ref.Bundle)
 		if err != nil {
@@ -720,9 +731,11 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 }
 
 func createAndMutate(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
-	mu := fileLockFor(ref.Workspace, ref.File)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock, err := lockBoard(ref.Workspace, ref.File)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	original, err := createCanvasFile(ref.Workspace, ref.File)
 	if err != nil {
 		return err
@@ -742,9 +755,11 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 		return err
 	}
 	ref.File = rel
-	fmu := fileLockFor(ref.Workspace, rel)
-	fmu.Lock()
-	defer fmu.Unlock()
+	unlock, err := lockBoard(ref.Workspace, rel)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return mutateLocked(ref, fn, reason, out)
 }
 
@@ -831,14 +846,14 @@ func saveBoard(bundle string, b *Board) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(board) }()
+	defer func() { _ = os.Remove(board.path) }()
 	return commitBoard(state, next, b.filePath(), board)
 }
 
 // Publish the user's file last. Keep a ready-to-rename copy of the previous
 // bookkeeping so a failed board rename can be undone even on a full disk.
 // The caller holds both the bundle and the board locks.
-func commitBoard(state, next, file, board string) error {
+func commitBoard(state, next, file string, board stagedBoard) error {
 	var backup string
 	raw, err := os.ReadFile(state)
 	if err == nil {
@@ -855,7 +870,7 @@ func commitBoard(state, next, file, board string) error {
 		}
 		return err
 	}
-	if err := os.Rename(board, file); err != nil {
+	if err := board.publish(file); err != nil {
 		var restore error
 		if backup == "" {
 			restore = os.Remove(state)

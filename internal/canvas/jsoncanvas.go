@@ -226,6 +226,17 @@ func ParseDocument(r io.Reader) (*Document, error) {
 			return nil, fmt.Errorf("not a JSON Canvas file: %s: %w", key, err)
 		}
 		if key == "nodes" {
+			// A frame's generation, grants and edges are addressed by ID.
+			// Ambiguous IDs must fail both the full and single-frame readers.
+			seen := make(map[string]bool, len(list))
+			for _, node := range list {
+				if id := node.str("id"); id != "" {
+					if seen[id] {
+						return nil, fmt.Errorf("duplicate canvas node id %q", id)
+					}
+					seen[id] = true
+				}
+			}
 			d.nodes = list
 		} else {
 			d.edges = list
@@ -237,7 +248,13 @@ func ParseDocument(r io.Reader) (*Document, error) {
 // Marshal writes the document the way Obsidian does (obsidianStringify):
 // the top-level keys in their order, nodes and edges first if the file had
 // none, and the file ending where it ended (Obsidian's at the closing brace).
+// It returns nil if the formatted document exceeds the board limits.
 func (d *Document) Marshal() []byte {
+	raw, _ := d.marshalChecked()
+	return raw
+}
+
+func (d *Document) marshalChecked() ([]byte, error) {
 	top := d.top
 	if _, ok := top.get("nodes"); !ok {
 		top = append(object{{Key: "nodes"}}, top...)
@@ -248,27 +265,35 @@ func (d *Document) Marshal() []byte {
 	doc := make(object, len(top))
 	for i, m := range top {
 		doc[i] = m
+		var err error
 		switch m.Key {
 		case "nodes":
-			doc[i].Value = listJSON(d.nodes)
+			doc[i].Value, err = listJSON(d.nodes)
 		case "edges":
-			doc[i].Value = listJSON(d.edges)
+			doc[i].Value, err = listJSON(d.edges)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	raw, err := doc.MarshalJSON()
-	if err == nil {
-		raw, err = obsidianStringify(raw)
-	}
 	if err != nil {
-		raw = []byte("{}")
+		return nil, err
+	}
+	raw, err = obsidianStringify(raw)
+	if err != nil {
+		return nil, err
 	}
 	if d.newlineAtEnd {
+		if len(raw) >= maxDocumentBytes {
+			return nil, errFormattedSize
+		}
 		raw = append(raw, '\n')
 	}
-	return raw
+	return raw, nil
 }
 
-func listJSON(list []object) json.RawMessage {
+func listJSON(list []object) (json.RawMessage, error) {
 	var b bytes.Buffer
 	b.WriteByte('[')
 	for i, o := range list {
@@ -277,12 +302,15 @@ func listJSON(list []object) json.RawMessage {
 		}
 		raw, err := o.MarshalJSON()
 		if err != nil {
-			raw = []byte("{}")
+			return nil, err
+		}
+		if b.Len()+len(raw)+1 > maxDocumentBytes {
+			return nil, errFormattedSize
 		}
 		b.Write(raw)
 	}
 	b.WriteByte(']')
-	return b.Bytes()
+	return b.Bytes(), nil
 }
 
 // Item is a node of a board that is not a live frame: a text card, a

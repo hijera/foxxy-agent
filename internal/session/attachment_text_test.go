@@ -1,6 +1,10 @@
 package session
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hijera/foxxycode-agent/internal/mention"
+)
 
 func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 	note := func(lines ...string) string {
@@ -54,5 +58,19 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 	// The digest a model reads keeps the plain display text.
 	if got := UserMessageDisplayText("describe them" + note("- /a/pasted-1.png")); got != "describe them" {
 		t.Errorf("UserMessageDisplayText changed: %q", got)
+	}
+}
+
+func TestUserMessageTextOnlyNamesCompleteTopLevelAssetNotes(t *testing.T) {
+	note := "<foxxycode_session_assets>\n- /a/report.pdf\n</foxxycode_session_assets>"
+	txt := "@doc.md\n" + mention.Attachment{Path: "doc.md", Body: note}.XML()
+	if got := UserMessageText(txt); got != "@doc.md" {
+		t.Fatalf("from CDATA: %q", got)
+	}
+	if got := UserMessageText(txt + "\n" + note); got != "[file: report.pdf] @doc.md" {
+		t.Fatalf("with an uploaded file: %q", got)
+	}
+	if got := attachmentPlaceholders("<foxxycode_session_assets>\n- /a/report.pdf", ""); len(got) != 0 {
+		t.Fatalf("incomplete note: %q", got)
 	}
 }

@@ -199,7 +199,11 @@
   ["error", "warn"].forEach(function (level) {
     var orig = console[level];
     console[level] = function () {
-      report(level === "warn" ? "warning" : "error", describe(arguments));
+      try {
+        report(level === "warn" ? "warning" : "error", describe(arguments));
+      } catch {
+        // Logging must still work for values that cannot be serialized or coerced.
+      }
       return orig.apply(console, arguments);
     };
   });

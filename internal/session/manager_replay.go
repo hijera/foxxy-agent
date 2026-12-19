@@ -160,5 +160,13 @@ func attachReplayTodoPlan(sessionDir, toolCallID string, meta map[string]interfa
 // assets left out. It is the twin of the web UI's
 // stripFoxxyCodeAttachmentsForUserDisplay.
 func UserMessageDisplayText(content string) string {
-	return strings.TrimSpace(mention.ForDisplay(StripContextBlocks(content, TagSessionAssets)))
+	text, _ := displayPrompt(content)
+	return text
+}
+
+// Collapse mentions before looking for asset notes. Their CDATA may
+// contain examples of the same tags as the enclosing prompt.
+func displayPrompt(content string) (text, withAssets string) {
+	withAssets = mention.ForDisplay(content)
+	return strings.TrimSpace(StripContextBlocks(withAssets, TagSessionAssets)), withAssets
 }

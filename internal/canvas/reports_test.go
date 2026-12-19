@@ -116,3 +116,19 @@ func TestAWaitThatTimesOutLeavesNoWaiterBehind(t *testing.T) {
 		t.Fatalf("%d waiters left after waits that ended without a report", n)
 	}
 }
+
+func TestReportsKeepOldClosureAcrossCurrentConsoleUpdates(t *testing.T) {
+	r := NewReports()
+	current := Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true}
+	r.Put(current)
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+	current.Console = []ConsoleEntry{{Message: "warning"}}
+	r.Put(current)
+	if rep, fresh := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !fresh || !rep.Closed {
+		t.Fatalf("after console update, got stamp=%s closed=%v fresh=%v", rep.Stamp, rep.Closed, fresh)
+	}
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Loaded: true})
+	if rep, fresh := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !fresh || rep.Closed {
+		t.Fatalf("reopened report = %+v, fresh = %v", rep, fresh)
+	}
+}

@@ -14,8 +14,8 @@ import (
 // there. A prompt typed in the console names its pictures with those markers
 // itself, and is shown as typed.
 func UserMessageText(content string) string {
-	text := UserMessageDisplayText(content)
-	marks := attachmentPlaceholders(content, text)
+	text, withAssets := displayPrompt(content)
+	marks := attachmentPlaceholders(withAssets, text)
 	if len(marks) == 0 {
 		return text
 	}
@@ -40,7 +40,7 @@ func attachmentPlaceholders(content, text string) []string {
 		rest := content[start+len(open):]
 		end := strings.Index(rest, close)
 		if end < 0 {
-			end = len(rest)
+			return out
 		}
 		for _, line := range strings.Split(rest[:end], "\n") {
 			entry, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
@@ -57,9 +57,6 @@ func attachmentPlaceholders(content, text string) []string {
 			} else {
 				out = append(out, "[file: "+name+"]")
 			}
-		}
-		if end == len(rest) {
-			return out
 		}
 		content = rest[end+len(close):]
 	}

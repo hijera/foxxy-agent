@@ -56,7 +56,7 @@ func followUpTurn() []llm.Message {
 		stepOf("c1"),
 		[]llm.Message{followUpMsg("also keep the tests green")},
 		stepOf("c2"),
-		[]llm.Message{userMsg(StopHookPrefix + "run the linter")},
+		[]llm.Message{followUpMsg(StopHookPrefix + "run the linter")},
 		stepOf("c3"),
 	)
 }
@@ -100,14 +100,8 @@ func TestOpeningPromptIndex(t *testing.T) {
 	t.Run("without markers the last user message counts", func(t *testing.T) {
 		// A transcript written before the marker existed cannot tell a queued
 		// follow-up from the prompt: its last user message opens the turn.
-		if idx, ok := OpeningPromptIndex(withoutMarkers(turn)); !ok || idx != 5 {
-			t.Fatalf("idx = %d ok = %v, want 5 (the unmarked queued follow-up)", idx, ok)
-		}
-		// A Stop-hook follow-up is known by its prefix and never counts, marker or not.
-		plain := concatMessages([]llm.Message{userMsg("old"), assistantMsg("a"), userMsg("the prompt")}, stepOf("c1"),
-			[]llm.Message{userMsg(StopHookPrefix + "again")}, stepOf("c2"))
-		if idx, ok := OpeningPromptIndex(plain); !ok || idx != 2 {
-			t.Fatalf("idx = %d ok = %v, want 2: a Stop-hook follow-up is never the prompt", idx, ok)
+		if idx, ok := OpeningPromptIndex(withoutMarkers(turn)); !ok || idx != 8 {
+			t.Fatalf("idx = %d ok = %v, want 8 (last unmarked message)", idx, ok)
 		}
 	})
 
@@ -139,7 +133,7 @@ func TestOpeningPromptIndex(t *testing.T) {
 		for name, msgs := range map[string][]llm.Message{
 			"an empty history":     nil,
 			"assistant rows alone": {assistantMsg("a"), assistantMsg("b")},
-			"follow-ups alone":     {followUpMsg("x"), assistantMsg("a"), userMsg(StopHookPrefix + "y")},
+			"follow-ups alone":     {followUpMsg("x"), assistantMsg("a"), followUpMsg(StopHookPrefix + "y")},
 		} {
 			if idx, ok := OpeningPromptIndex(msgs); ok {
 				t.Errorf("%s: idx = %d, want no prompt", name, idx)
@@ -530,10 +524,9 @@ func TestTurnStepsCountFromTheOpeningPrompt(t *testing.T) {
 	if idx, ok := TurnStepSplitIndex(turn, 2); !ok || idx != 6 {
 		t.Fatalf("idx = %d ok = %v, want 6", idx, ok)
 	}
-	// Without markers the queued follow-up looks like the prompt and the first
-	// step is lost from the count.
-	if got := TurnStepCount(withoutMarkers(turn)); got != 2 {
-		t.Fatalf("steps = %d without markers, want 2 (counted after the queued follow-up)", got)
+	// Without markers the last user message opens a turn.
+	if got := TurnStepCount(withoutMarkers(turn)); got != 1 {
+		t.Fatalf("steps = %d without markers, want 1", got)
 	}
 
 	t.Run("a prompt hidden behind a row starts the turn at the row, follow-ups after it included", func(t *testing.T) {
@@ -820,4 +813,20 @@ func TestGoalStartIndexSkipsASummaryRow(t *testing.T) {
 			t.Fatalf("goalStartIndex = %d, want 0", got)
 		}
 	})
+}
+
+func TestTurnStepSplitKeepsAContinuedAnswerTogether(t *testing.T) {
+	part := assistantMsg("butt")
+	part.Truncated = true
+	last := stepOf("read")
+	last[0].Content = "on"
+	msgs := concatMessages([]llm.Message{userMsg("fix")}, stepOf("list"),
+		[]llm.Message{part, {Role: llm.RoleAssistant, Reasoning: "retry"}}, last)
+	idx, ok := TurnStepSplitIndex(msgs, 1)
+	if !ok || idx != 3 || TurnStepCount(msgs) != 2 {
+		t.Fatalf("split = %d, %v, steps = %d", idx, ok, TurnStepCount(msgs))
+	}
+	if got := ContinuedAnswer(msgs[idx:], len(msgs)-idx-2); got != "button" {
+		t.Fatalf("continued answer = %q", got)
+	}
 }

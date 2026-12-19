@@ -131,6 +131,9 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	// A direct client echoes the exact text accompanying a signed tool call.
 	// Trimming either end would break the history match on the next request.
 	signedCall := len(assistant.ToolCalls) != 0 && assistant.ReasoningSignature != ""
+	if signedCall && strings.TrimSpace(assistant.Content) == "" {
+		return
+	}
 	keepStart := signedCall || FollowsTruncated(msgs)
 	assistant.Content = StripAssistantContent(assistant.Content, keepStart, signedCall || assistant.Truncated)
 	// A truncated text and the message that goes on from it are one text,

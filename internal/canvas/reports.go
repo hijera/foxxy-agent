@@ -101,7 +101,7 @@ func (r *Reports) Put(rep Report) {
 			prev.Closed, prev.At = true, rep.At
 		}
 		rep = prev
-	} else {
+	} else if closed, ok := r.closed[k]; ok && rep.Stamp == closed.Stamp {
 		delete(r.closed, k)
 	}
 	if _, ok := r.entries[k]; !ok {

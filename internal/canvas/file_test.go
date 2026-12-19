@@ -2,6 +2,7 @@ package canvas
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -407,7 +408,9 @@ func TestCanvasFailedBoardRenameRestoresState(t *testing.T) {
 			}
 			writeFile(t, dir, "next", `{"revision":8}`)
 			// A missing staged board fails only the final rename.
-			err := commitBoard(state, filepath.Join(dir, "next"), filepath.Join(dir, "a.canvas"), filepath.Join(dir, "missing"))
+			writeFile(t, dir, "a.canvas", "{}")
+			missing := stagedBoard{path: filepath.Join(dir, "missing"), source: sha256.Sum256([]byte("{}"))}
+			err := commitBoard(state, filepath.Join(dir, "next"), filepath.Join(dir, "a.canvas"), missing)
 			if err == nil {
 				t.Fatal("expected the board replacement to fail")
 			}
@@ -631,5 +634,133 @@ func TestFrameExtensionConflictLeavesFileAlone(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(data) != raw {
 		t.Fatalf("changed incompatible document: %q %v", data, err)
+	}
+}
+
+func TestCanvasLateExternalEditCancelsSave(t *testing.T) {
+	ref, file := obsidianBoard(t)
+	b, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b.Items[0].X++
+	stage, e := stageBoardFile(&b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	state := filepath.Join(ref.Bundle, FileName)
+	next, e := stageFile(state, []byte("{}"), 0600)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(file, []byte(strings.Replace(obsidianCanvas, "Checkout", "NEW TEXT", 1)), 0644); e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = os.Remove(stage.path) }()
+	if e = commitBoard(state, next, file, stage); e == nil {
+		t.Fatal("expected a conflict")
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "NEW TEXT") {
+		t.Fatalf("external text lost, commit error = %v", e)
+	}
+}
+
+func TestCanvasGroupMoveRejectsMissingOrRetypedItems(t *testing.T) {
+	for _, change := range []string{"removed", "retyped"} {
+		t.Run(change, func(t *testing.T) {
+			ref, file := obsidianBoard(t)
+			b, err := Load(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Items[0].X++
+			b.Items[1].X++
+			b.dirty = true
+			doc := readDoc(t, file)
+			id := b.Items[1].ID
+			if change == "removed" {
+				doc.removeNode(id)
+			} else {
+				doc.nodes[doc.findNode(id)].set("type", NodeLink)
+			}
+			edited := doc.Marshal()
+			if err := os.WriteFile(file, edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := saveBoard(ref.Bundle, &b); err == nil {
+				t.Fatal("two-item move succeeded despite a changed item")
+			}
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, edited) {
+				t.Fatalf("group move changed the file on conflict: %v", err)
+			}
+		})
+	}
+}
+
+func TestCanvasRechecksSlotsOnSave(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i < MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"missing.html"}`, i))
+	}
+	put := func(n int) { writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes[:n], ",")+`]}`) }
+	put(MaxFrames - 1)
+	b, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b.Frames = append(b.Frames, Frame{ID: "fresh", Path: "a.html", Width: 480, Height: 640, Gen: 1})
+	b.dirty = true
+	put(MaxFrames)
+	if e = saveBoard(ref.Bundle, &b); !errors.Is(e, ErrTooManyFrames) {
+		t.Fatalf("expected a frame limit error, got %v", e)
+	}
+}
+
+func TestCanvasRemovePromotesNextPageInReturnedBoard(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i <= MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"a.html"}`, i))
+	}
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes, ",")+`]}`)
+	b, e := Remove(ref, "f0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	current, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(b.Frames) != len(current.Frames) {
+		t.Fatalf("Remove returned %d frames, Load found %d", len(b.Frames), len(current.Frames))
+	}
+}
+
+func TestCanvasRejectsDuplicateNodeIDs(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[{"id":"a","type":"file","file":"a.html"},{"id":"a","type":"file","file":"a.html"}]}`)
+	if _, _, err := Rotate(ref, "a"); err == nil {
+		t.Fatal("rotated a frame with an ambiguous ID")
+	}
+	if _, err := FrameOf(ref, "a"); err == nil {
+		t.Fatal("served a frame with an ambiguous ID")
+	}
+}
+
+func TestCanvasLimitsFormattedExtensionSizeAndDepth(t *testing.T) {
+	for _, tc := range []struct{ depth, count int }{{maxCanvasDepth, 1}, {120, 70000}} {
+		raw := "{\"extra\":" + strings.Repeat("[", tc.depth) + strings.Repeat("null,", tc.count-1) + "null" + strings.Repeat("]", tc.depth) + "}"
+		doc, err := ParseDocument(strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := doc.marshalChecked(); err == nil || data != nil {
+			t.Errorf("depth %d, count %d produced %d bytes, err = %v", tc.depth, tc.count, len(data), err)
+		}
 	}
 }

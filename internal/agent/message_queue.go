@@ -62,6 +62,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 			ImageParts: images,
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 			Queued:     true,
+			FollowUp:   true,
 		}
 		*messages = append(*messages, msg)
 		// The frame goes out before the message is persisted, like every other

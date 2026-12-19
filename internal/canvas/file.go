@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webfs"
 	"github.com/hijera/foxxycode-agent/internal/workpath"
@@ -38,9 +40,6 @@ func (b *Board) filePath() string {
 // readBoardFile fills a board from its file: every file node naming an HTML
 // page of the workspace is a frame, every other node an item.
 func readBoardFile(b *Board) {
-	b.inDoc = map[string]string{}
-	b.read = map[string]Frame{}
-	b.readItems = map[string]Item{}
 	f, err := os.Open(b.filePath())
 	if err != nil {
 		b.Error = err.Error()
@@ -52,6 +51,14 @@ func readBoardFile(b *Board) {
 		b.Error = err.Error()
 		return
 	}
+	b.applyDocument(doc)
+}
+
+func (b *Board) applyDocument(doc *Document) {
+	b.inDoc = map[string]string{}
+	b.read = map[string]Frame{}
+	b.readItems = map[string]Item{}
+	b.Frames, b.Items, b.slots = nil, nil, 0
 	b.fileOK = true
 	for _, n := range doc.nodes {
 		id, typ := n.str("id"), n.str("type")
@@ -152,11 +159,11 @@ func frameFromNode(b *Board, n object, item Item) (Frame, string) {
 	ext := n.ext()
 	key := NodeKey(b.File, item.ID)
 	grant := b.state.Roots[key]
-	page, err := resolvePage(b.Workspace, item.File, grant.Root)
+	page, err := resolvePage(b.Workspace, item.File, grant.Root, false)
 	if grant.Root != "" && (err != nil || page.path != grant.Page) {
 		// Node IDs survive external edits. Only the canonical page that
 		// received the grant can keep it.
-		page, err = resolvePage(b.Workspace, item.File, "")
+		page, err = resolvePage(b.Workspace, item.File, "", false)
 	}
 	if err != nil {
 		return Frame{}, err.Error()
@@ -203,33 +210,58 @@ func nextX(b *Board) int {
 	return x
 }
 
+// A staged file is valid only for the exact document it was merged with.
+// Checking the contents also catches same-size edits with coarse timestamps.
+type stagedBoard struct {
+	path   string
+	source [sha256.Size]byte
+}
+
+func (s stagedBoard) publish(file string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, io.LimitReader(f, maxDocumentBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(h.Sum(nil), s.source[:]) {
+		return fmt.Errorf("canvas %s changed during save, reload the board and retry", file)
+	}
+	return os.Rename(s.path, file)
+}
+
 // stageBoardFile prepares a replacement beside the board: the geometry and
 // page of the frames that changed on the nodes they came from, a node for a
 // new frame, the removal of a frame's node with its edges, the geometry of the
 // other nodes dragged here. Every other node, edge and key stays as the file
 // has it now, so an edit made since the board was read (Obsidian, the agent's
 // file tools) survives. The caller holds the file's lock.
-func stageBoardFile(b *Board) (string, error) {
+func stageBoardFile(b *Board) (stagedBoard, error) {
 	f, err := os.Open(b.filePath())
 	if err != nil {
-		return "", fmt.Errorf("the canvas %s: %w", b.File, err)
+		return stagedBoard{}, fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return "", err
+		return stagedBoard{}, err
 	}
-	doc, err := ParseDocument(f)
+	h := sha256.New()
+	doc, err := ParseDocument(io.TeeReader(f, h))
 	_ = f.Close()
 	if err != nil {
-		return "", fmt.Errorf("the canvas %s: %w", b.File, err)
+		return stagedBoard{}, fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
 	// Preserve unrelated external edits, but never publish stale frame
 	// grants or remove a replacement node with the same ID.
 	for id, file := range b.inDoc {
 		i := doc.findNode(id)
 		if i < 0 || doc.nodes[i].str("type") != NodeFile || doc.nodes[i].str("file") != file {
-			return "", fmt.Errorf("frame %s changed in %s, reload the board and retry", id, b.File)
+			return stagedBoard{}, fmt.Errorf("frame %s changed in %s, reload the board and retry", id, b.File)
 		}
 	}
 	keep := map[string]bool{}
@@ -237,6 +269,9 @@ func stageBoardFile(b *Board) (string, error) {
 		keep[fr.ID] = true
 		was, read := b.read[fr.ID]
 		i := doc.findNode(fr.ID)
+		if !read && i >= 0 {
+			return stagedBoard{}, fmt.Errorf("canvas node %s already exists", fr.ID)
+		}
 		if i < 0 {
 			node := object{}
 			node.set("id", fr.ID)
@@ -254,7 +289,7 @@ func stageBoardFile(b *Board) (string, error) {
 		if !read || was.Title != fr.Title || was.Device != fr.Device || was.AddedBy != fr.AddedBy {
 			changed = true
 			if err := node.updateFrameExt(was, fr); err != nil {
-				return "", fmt.Errorf("frame %s: %w", fr.ID, err)
+				return stagedBoard{}, fmt.Errorf("frame %s: %w", fr.ID, err)
 			}
 		}
 		if changed {
@@ -271,34 +306,86 @@ func stageBoardFile(b *Board) (string, error) {
 		if !ok || was == it {
 			continue
 		}
-		if i := doc.findNode(it.ID); i >= 0 {
-			node := &doc.nodes[i]
-			if node.setGeometry(was.geometry(), it.geometry(), false) {
-				node.obsidianOrder()
+		i := doc.findNode(it.ID)
+		if i < 0 || doc.nodes[i].str("type") != was.Type {
+			return stagedBoard{}, fmt.Errorf("node %s changed in %s, reload the board and retry", it.ID, b.File)
+		}
+		node := &doc.nodes[i]
+		if node.setGeometry(was.geometry(), it.geometry(), false) {
+			node.obsidianOrder()
+		}
+	}
+	// The editor may have claimed the last slot or moved a frame past
+	// the limit. Use the same ordering and reservation rules as FrameOf.
+	slots := 0
+	for _, node := range doc.nodes {
+		if node.str("type") == NodeFile && webfs.IsHTML(node.str("file")) {
+			id := node.str("id")
+			if pageSlot(id, &slots) != "" && keep[id] {
+				return stagedBoard{}, ErrTooManyFrames
 			}
 		}
 	}
-	raw := doc.Marshal()
-	if len(raw) > maxDocumentBytes {
-		return "", fmt.Errorf("the canvas file would exceed %d MB", maxDocumentBytes>>20)
+	raw, err := doc.marshalChecked()
+	if err != nil {
+		return stagedBoard{}, err
 	}
-	b.Edges = doc.edgeList()
-	return stageFile(b.filePath(), raw, info.Mode().Perm())
+	tmp, err := stageFile(b.filePath(), raw, info.Mode().Perm())
+	if err != nil {
+		return stagedBoard{}, err
+	}
+	// This also promotes an overflow item when a frame was removed.
+	b.applyDocument(doc)
+	return stagedBoard{path: tmp, source: [sha256.Size]byte(h.Sum(nil))}, nil
 }
 
 // fileLocks serialise the read-modify-write of one board file in this process
 // (canonical path -> *sync.Mutex), taken inside a chat's own lock.
 var fileLocks sync.Map
 
-func fileLockFor(workspace, rel string) *sync.Mutex {
+func boardKey(workspace, rel string) string {
 	// rel has already been resolved inside the real workspace. Resolve
 	// the workspace separately so the key is stable before the file exists.
 	key := filepath.Join(session.CanonicalWorkspacePath(workspace), filepath.FromSlash(rel))
 	if workpath.CaseInsensitive() {
 		key = strings.ToLower(key)
 	}
-	m, _ := fileLocks.LoadOrStore(key, &sync.Mutex{})
+	return key
+}
+
+func fileLockFor(workspace, rel string) *sync.Mutex {
+	m, _ := fileLocks.LoadOrStore(boardKey(workspace, rel), &sync.Mutex{})
 	return m.(*sync.Mutex)
+}
+
+// Use a stable lock outside the workspace: a board's inode changes on
+// every save, and unrelated chats and processes may open the same path.
+func lockBoard(workspace, rel string) (func(), error) {
+	mu := fileLockFor(workspace, rel)
+	mu.Lock()
+	if !platform.FileLockingAvailable {
+		return mu.Unlock, nil
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	dir := filepath.Join(cache, "foxxycode", "canvas-locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	key := sha256.Sum256([]byte(boardKey(workspace, rel)))
+	unlock, err := platform.LockFile(filepath.Join(dir, hex.EncodeToString(key[:])+".lock"))
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		mu.Unlock()
+	}, nil
 }
 
 // rootOrDot names the whole workspace "." where an empty root would read as
@@ -463,9 +550,11 @@ func Ensure(ref Ref) error {
 	if err != nil {
 		return err
 	}
-	mu := fileLockFor(ref.Workspace, rel)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock, err := lockBoard(ref.Workspace, rel)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := createCanvasFile(ref.Workspace, rel); err != nil && !errors.Is(err, errCanvasExists) {
 		return err
 	}

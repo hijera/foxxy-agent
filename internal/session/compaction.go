@@ -95,24 +95,19 @@ func isRealUser(m llm.Message) bool {
 	return m.Role == llm.RoleUser && !m.CompactionSummary
 }
 
-// isFollowUp reports a user message that belongs to the turn it was sent in
-// rather than opening one: a message the user queued while the turn ran
-// (llm.Message.FollowUp) or the follow-up a Stop hook submitted (StopHookPrefix).
-func isFollowUp(m llm.Message) bool {
-	return m.FollowUp || strings.HasPrefix(m.Content, StopHookPrefix)
-}
-
 // OpeningPromptIndex returns the absolute index in msgs of the message the turn
 // in progress opened with: the last real user message that is not a follow-up
-// (isFollowUp). A woken turn's or a goal turn's first message counts, it is that
+// (FollowUp). A woken turn's or a goal turn's first message counts, it is that
 // turn's request. ok is false when there is no such message.
 //
+// A Stop hook and a steer both set FollowUp. A person may type the same
+// prefix, so unmarked messages always start a turn.
 // The user messages after the opening prompt are follow-ups: they belong to the
 // turn and never start a turn of their own. A transcript written before the
 // marker existed has none, and its last user message counts as the opening one.
 func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if isRealUser(msgs[i]) && !isFollowUp(msgs[i]) {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
 			return i, true
 		}
 	}
@@ -216,9 +211,23 @@ func turnSteps(msgs []llm.Message) []int {
 		return nil
 	}
 	var steps []int
+	continuing := false
 	for i := from + 1; i < len(msgs); i++ {
-		if msgs[i].Role == llm.RoleAssistant && !isUIOnlyRow(msgs[i]) {
+		m := msgs[i]
+		if m.Role != llm.RoleAssistant {
+			continuing = false
+			continue
+		}
+		if isUIOnlyRow(m) {
+			continue
+		}
+		// Keep every fragment of ContinuedAnswer together, including
+		// empty attempts between the cutoff and the continuation.
+		if !continuing {
 			steps = append(steps, i)
+		}
+		if len(m.ToolCalls) != 0 || strings.TrimSpace(m.Content) != "" {
+			continuing = m.Truncated && len(m.ToolCalls) == 0
 		}
 	}
 	return steps
