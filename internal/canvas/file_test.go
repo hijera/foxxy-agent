@@ -374,6 +374,51 @@ func TestCanvasOversizedWriteKeepsOriginal(t *testing.T) {
 	}
 }
 
+func TestCanvasStateCommitFailureLeavesOriginalBoard(t *testing.T) {
+	ref, file := obsidianBoard(t)
+	statePath := filepath.Join(ref.Bundle, FileName)
+	var out Board
+	err := mutateFile(ref, func(b *Board) (string, error) {
+		// Make the state destination unavailable after Load succeeds.
+		if err := os.Mkdir(statePath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b.Frames[0].Path = "site/about.html"
+		b.Frames[0].Gen++
+		b.dirty = true
+		return b.Frames[0].ID, nil
+	}, func() string { return ReasonUpdated }, &out)
+	if err == nil {
+		t.Fatal("write unexpectedly succeeded")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != obsidianCanvas {
+		t.Fatalf("failed state write changed the board: %v", err)
+	}
+}
+
+func TestCanvasFailedBoardRenameRestoresState(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%v", exists), func(t *testing.T) {
+			dir := t.TempDir()
+			state := filepath.Join(dir, FileName)
+			const previous = `{"revision":7}`
+			if exists {
+				writeFile(t, dir, FileName, previous)
+			}
+			writeFile(t, dir, "next", `{"revision":8}`)
+			// A missing staged board fails only the final rename.
+			err := commitBoard(state, filepath.Join(dir, "next"), filepath.Join(dir, "a.canvas"), filepath.Join(dir, "missing"))
+			if err == nil {
+				t.Fatal("expected the board replacement to fail")
+			}
+			data, err := os.ReadFile(state)
+			if exists && (err != nil || string(data) != previous) || !exists && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state after rollback = %q, %v", data, err)
+			}
+		})
+	}
+}
+
 func TestCanvasRootFollowsOnlyTheApprovedPage(t *testing.T) {
 	ref := boardOn(t, "site/a.html", "other/b.html")
 	res, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."})
@@ -530,7 +575,8 @@ func TestTwoChatsOfOneFileKeepEachOthersChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Items[findItem(t, c, "1111111111111111")].Y = 999
-	if err := writeBoardFile(&c); err != nil {
+	c.dirty = true
+	if err := saveBoard(refB.Bundle, &c); err != nil {
 		t.Fatal(err)
 	}
 	if readDoc(t, file).findNode("fedcba9876543210") >= 0 {

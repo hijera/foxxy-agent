@@ -268,17 +268,8 @@ func openNoLinks(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 // resolves inside the frame's address wherever the browser reached it from:
 // a node directly or a relay's mount.
 func BridgeSrc(rel string) string {
-	dir := rel
-	if strings.HasSuffix(dir, "/") {
-		dir = strings.TrimSuffix(dir, "/")
-	} else {
-		dir = path.Dir(dir)
-	}
-	depth := 0
-	if dir != "." && dir != "" {
-		depth = strings.Count(dir, "/") + 1
-	}
-	return strings.Repeat("../", depth) + BridgePath
+	// Browsers keep empty path segments when resolving a relative URL.
+	return strings.Repeat("../", strings.Count(rel, "/")) + BridgePath
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}

@@ -770,15 +770,10 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 			}
 		}
 	}
-	if b.dirty {
-		if err := writeBoardFile(&b); err != nil {
-			return err
-		}
-	}
 	st.Version = 1
 	st.Revision++
 	st.Workspace = ref.Workspace
-	if err := writeState(ref.Bundle, *st); err != nil {
+	if err := saveBoard(ref.Bundle, &b); err != nil {
 		return err
 	}
 	b.Revision = st.Revision
@@ -787,31 +782,62 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 	return nil
 }
 
-func writeState(bundle string, st State) error {
-	raw, err := json.MarshalIndent(st, "", "  ")
+func saveBoard(bundle string, b *Board) error {
+	raw, err := json.MarshalIndent(b.state, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		return fmt.Errorf("write the canvas: %w", err)
 	}
-	tmp, err := os.CreateTemp(bundle, ".canvas-*.json")
+	state := filepath.Join(bundle, FileName)
+	next, err := stageFile(state, append(raw, '\n'), 0o600)
 	if err != nil {
 		return fmt.Errorf("write the canvas: %w", err)
 	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	defer func() { _ = os.Remove(next) }()
+	if !b.dirty {
+		return os.Rename(next, state)
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	board, err := stageBoardFile(b)
+	if err != nil {
+		return err
 	}
-	if err := os.Rename(name, filepath.Join(bundle, FileName)); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	defer func() { _ = os.Remove(board) }()
+	return commitBoard(state, next, b.filePath(), board)
+}
+
+// Publish the user's file last. Keep a ready-to-rename copy of the previous
+// bookkeeping so a failed board rename can be undone even on a full disk.
+// The caller holds both the bundle and the board locks.
+func commitBoard(state, next, file, board string) error {
+	var backup string
+	raw, err := os.ReadFile(state)
+	if err == nil {
+		backup, err = stageFile(state, raw, 0o600)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(next, state); err != nil {
+		if backup != "" {
+			_ = os.Remove(backup)
+		}
+		return err
+	}
+	if err := os.Rename(board, file); err != nil {
+		var restore error
+		if backup == "" {
+			restore = os.Remove(state)
+		} else {
+			restore = os.Rename(backup, state)
+		}
+		return errors.Join(err, restore)
+	}
+	if backup != "" {
+		_ = os.Remove(backup)
 	}
 	return nil
 }

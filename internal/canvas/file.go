@@ -201,21 +201,26 @@ func nextX(b *Board) int {
 	return x
 }
 
-// writeBoardFile writes a board's changes back into its file: the geometry and
+// stageBoardFile prepares a replacement beside the board: the geometry and
 // page of the frames that changed on the nodes they came from, a node for a
 // new frame, the removal of a frame's node with its edges, the geometry of the
 // other nodes dragged here. Every other node, edge and key stays as the file
 // has it now, so an edit made since the board was read (Obsidian, the agent's
 // file tools) survives. The caller holds the file's lock.
-func writeBoardFile(b *Board) error {
+func stageBoardFile(b *Board) (string, error) {
 	f, err := os.Open(b.filePath())
 	if err != nil {
-		return fmt.Errorf("the canvas %s: %w", b.File, err)
+		return "", fmt.Errorf("the canvas %s: %w", b.File, err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return "", err
 	}
 	doc, err := ParseDocument(f)
 	_ = f.Close()
 	if err != nil {
-		return fmt.Errorf("the canvas %s: %w", b.File, err)
+		return "", fmt.Errorf("the canvas %s: %w", b.File, err)
 	}
 	keep := map[string]bool{}
 	for _, fr := range b.Frames {
@@ -267,10 +272,10 @@ func writeBoardFile(b *Board) error {
 	}
 	raw := doc.Marshal()
 	if len(raw) > maxDocumentBytes {
-		return fmt.Errorf("the canvas file would exceed %d MB", maxDocumentBytes>>20)
+		return "", fmt.Errorf("the canvas file would exceed %d MB", maxDocumentBytes>>20)
 	}
 	b.Edges = doc.edgeList()
-	return writeFileAtomic(b.filePath(), raw)
+	return stageFile(b.filePath(), raw, info.Mode().Perm())
 }
 
 // fileLocks serialise the read-modify-write of one board file in this process
@@ -299,33 +304,26 @@ func defaultRoot(p string) string {
 	return ""
 }
 
-// writeFileAtomic replaces a file of the workspace through a dot-named
-// temporary file beside it, keeping its mode.
-func writeFileAtomic(name string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(name); err == nil {
-		mode = info.Mode().Perm()
-	}
+// stageFile writes a complete sibling ready for an atomic rename. The caller
+// owns the temporary file until it is renamed or discarded.
+func stageFile(name string, data []byte, mode os.FileMode) (string, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(name), "."+filepath.Base(name)+".*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
+	if err == nil {
+		err = os.Chmod(tmpName, mode)
 	}
-	_ = os.Chmod(tmpName, mode)
-	if err := os.Rename(tmpName, name); err != nil {
+	if err != nil {
 		_ = os.Remove(tmpName)
-		return err
+		return "", err
 	}
-	return nil
+	return tmpName, nil
 }
 
 // createCanvasFile makes a new, empty board file of the workspace, with the

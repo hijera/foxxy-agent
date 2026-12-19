@@ -264,7 +264,7 @@ func (m *Manager) takeUpDeferredGoalCheck(ctx context.Context, st *State, sender
 	}
 	switch result.Verdict {
 	case GoalVerdictMet:
-		run.finish(GoalComplete, "", run.completeNotice(run.goal(), result))
+		run.complete(run.goal(), result)
 	case GoalVerdictNeedsUser, GoalVerdictImpossible:
 		reason := firstNonEmpty(result.Reason, "the supervisor needs your decision")
 		run.finish(GoalBlocked, reason, "Goal blocked: "+reason)

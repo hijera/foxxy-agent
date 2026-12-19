@@ -70,6 +70,7 @@
 
   var parentWin = window.parent;
   var parentOrigin = null;
+  var loadedSent = false;
   var gen = 0;
   var frameId = "";
   var pending = [];
@@ -118,9 +119,7 @@
         frameId = typeof d.frame === "string" ? d.frame.slice(0, 64) : "";
         parentOrigin = ev.origin && ev.origin !== "null" ? ev.origin : "*";
         post({ type: "location", href: String(location.href) });
-        if (document.readyState === "complete") {
-          post({ type: "loaded", title: cut(document.title, MAX_TEXT) });
-        }
+        if (document.readyState === "complete") reportLoaded();
         var q = pending;
         pending = [];
         for (var i = 0; i < q.length; i++) post(q[i]);
@@ -141,9 +140,13 @@
     }
   });
 
-  window.addEventListener("load", function () {
+  // Either load or hello can arrive first. Send once, after both.
+  function reportLoaded() {
+    if (loadedSent || parentOrigin === null) return;
+    loadedSent = true;
     post({ type: "loaded", title: cut(document.title, MAX_TEXT) });
-  });
+  }
+  window.addEventListener("load", reportLoaded);
 
   // The document is going away: the window then expects the next one's
   // "ready", and a navigation that brings none (another site, an error page)

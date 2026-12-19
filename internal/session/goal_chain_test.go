@@ -20,6 +20,26 @@ import (
 
 const nextTask = ".foxxycode/next-task.md"
 
+func TestGoalChainContinuesAfterQueuedStatus(t *testing.T) {
+	h := newChainHarness(t)
+	h.onRun = func(st *session.State, run int) {
+		if run == 0 {
+			h.writeAt(nextTask, "write the release notes")
+			if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal", session.QueueModeAfterTurn, nil); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	goal := h.st(h.sid).GetGoal()
+	if goal.Status != session.GoalComplete || goal.ContinuedIn == "" || h.exists(nextTask) {
+		t.Fatalf("goal=%+v notices=%q", goal, notices(h.st(h.sid)))
+	}
+	if id := h.waitStarted(); id != goal.ContinuedIn || h.startCount() != 1 {
+		t.Fatalf("started %q, want exactly one start of %q", id, goal.ContinuedIn)
+	}
+}
+
 func TestGoalChainClearedDuringSessionCreation(t *testing.T) {
 	for _, replace := range []bool{false, true} {
 		t.Run(fmt.Sprintf("replacement=%v", replace), func(t *testing.T) {

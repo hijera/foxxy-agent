@@ -102,8 +102,11 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	if assistant.Role != llm.RoleAssistant {
 		return
 	}
-	keepStart := FollowsTruncated(msgs)
-	assistant.Content = StripAssistantContent(assistant.Content, keepStart, assistant.Truncated)
+	// A direct client echoes the exact text accompanying a signed tool call.
+	// Trimming either end would break the history match on the next request.
+	signedCall := len(assistant.ToolCalls) != 0 && assistant.ReasoningSignature != ""
+	keepStart := signedCall || FollowsTruncated(msgs)
+	assistant.Content = StripAssistantContent(assistant.Content, keepStart, signedCall || assistant.Truncated)
 	// A truncated text and the message that goes on from it are one text,
 	// joined with nothing between, so markers after it would stand inside that
 	// text. A truncated message takes none: the message that completes the

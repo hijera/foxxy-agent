@@ -223,6 +223,7 @@ func TestBridgeSrcClimbsToTheRoot(t *testing.T) {
 		"":                 ".foxxycode/bridge.js",
 		"pages/about.html": "../.foxxycode/bridge.js",
 		"a/b/c.html":       "../../.foxxycode/bridge.js",
+		"a//c.html":        "../../.foxxycode/bridge.js",
 		"blog/":            "../.foxxycode/bridge.js",
 	} {
 		if got := BridgeSrc(rel); got != want {
