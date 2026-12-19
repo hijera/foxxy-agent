@@ -9,6 +9,11 @@
 
 ## Unreleased — 2026-12-19
 
+**New contact email.**
+For questions about the FoxxyCode plugin, write to hi-jera@yandex.ru. The plugin manifest now lists this address.
+
+## 0.3.72 — 2026-12-19
+
 **Downloads and installation on the FoxxyCode website.**
 Choose the VS Code extension, JetBrains plugin, Windows app or console on the home page. Each download now has its own installation steps. The updated comparison covers 24 tools, with details on IDE support, memory and permissions.
 
