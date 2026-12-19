@@ -223,6 +223,11 @@ func SessionIDOfBundle(sessionDir string) string {
 
 // LoadState reads a chat's bookkeeping; a bundle without any has none yet.
 func LoadState(bundle string) (State, error) {
+	// An unpersisted session has no state. Never resolve FileName in the
+	// process working directory on its behalf.
+	if strings.TrimSpace(bundle) == "" {
+		return State{Version: 1}, nil
+	}
 	raw, err := os.ReadFile(filepath.Join(bundle, FileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return State{Version: 1}, nil
@@ -799,8 +804,13 @@ func mutateLocked(ref Ref, fn func(*Board) (string, error), reason func() string
 			id := k[sep+1:]
 			// A page missing during a reload is listed as an item. Keep its
 			// grant dormant only while the same file node is still there.
-			if item, ok := b.readItems[id]; ok && item.Type == NodeFile && item.File == grant.Page {
-				continue
+			// Compare relative spellings here; frameFromNode checks the
+			// resolved page again before actually using the grant.
+			if item, ok := b.readItems[id]; ok && item.Type == NodeFile {
+				page := filepath.Clean(filepath.FromSlash(strings.TrimSpace(item.File)))
+				if filepath.ToSlash(page) == grant.Page {
+					continue
+				}
 			}
 			delete(st.Roots, k)
 		}

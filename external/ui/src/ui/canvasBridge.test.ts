@@ -107,3 +107,40 @@ test("Canvas reports unprintable exceptions without throwing a second error", ()
     iframe.remove();
   }
 });
+
+test("interact leaves the page alone and restores the cursor after comments", () => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  const win = iframe.contentWindow as Window & typeof globalThis;
+  try {
+    const doc = win.document;
+    const style = doc.documentElement.style;
+    style.setProperty("cursor", "wait", "important");
+    win.eval(bridge);
+    const send = (type: string, mode?: string) =>
+      win.dispatchEvent(
+        new win.MessageEvent("message", {
+          source: win.parent,
+          origin: window.location.origin,
+          data: { proto: "foxxycode-canvas/1", type, mode },
+        }),
+      );
+    send("hello");
+    send("mode", "interact");
+    expect(style.cursor).toBe("wait");
+    expect(doc.querySelector("foxxycode-canvas-outline")).toBeNull();
+    send("mode", "comment");
+    send("mode", "comment");
+    expect(style.cursor).toBe("crosshair");
+    send("mode", "interact");
+    expect(style.cursor).toBe("wait");
+    expect(style.getPropertyPriority("cursor")).toBe("important");
+    expect(doc.querySelector("foxxycode-canvas-outline")).toBeNull();
+    send("mode", "comment");
+    style.cursor = "progress";
+    send("mode", "interact");
+    expect(style.cursor).toBe("progress");
+  } finally {
+    iframe.remove();
+  }
+});

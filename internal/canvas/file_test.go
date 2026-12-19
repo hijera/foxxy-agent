@@ -423,11 +423,23 @@ func TestCanvasFailedBoardRenameRestoresState(t *testing.T) {
 }
 
 func TestCanvasRootFollowsOnlyTheApprovedPage(t *testing.T) {
+	for _, path := range []string{"site/a.html", "./site/a.html"} {
+		t.Run(path, func(t *testing.T) { checkCanvasRoot(t, path) })
+	}
+}
+
+func checkCanvasRoot(t *testing.T, path string) {
 	ref := boardOn(t, "site/a.html", "other/b.html")
 	res, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."})
 	if err != nil {
 		t.Fatal(err)
 	}
+	fileName := filepath.Join(ref.Workspace, ref.File)
+	initial, err := os.ReadFile(fileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, strings.Replace(string(initial), "site/a.html", path, 1))
 	page := filepath.Join(ref.Workspace, "site", "a.html")
 	if err := os.Rename(page, page+".bak"); err != nil {
 		t.Fatal(err)
@@ -795,5 +807,18 @@ func TestCanvasRejectsAliasOfNonCanvasFile(t *testing.T) {
 	}
 	if _, err := Load(ref); err == nil {
 		t.Fatal("accepted a non-canvas target")
+	}
+}
+
+func TestCanvasMissingBundleIgnoresProcessDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(FileName, []byte(`{"revision":42,"current":"other.canvas"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bundle := range []string{"", "  "} {
+		st, err := LoadState(bundle)
+		if err != nil || st.Version != 1 || st.Revision != 0 || st.Current != "" {
+			t.Fatalf("LoadState(%q) = %+v, %v", bundle, st, err)
+		}
 	}
 }

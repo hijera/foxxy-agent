@@ -271,3 +271,44 @@ func TestArtifactMarkersPreserveIndentationAndSegmentOrder(t *testing.T) {
 		t.Fatalf("saved %q", got)
 	}
 }
+
+func TestFinishInterruptedAnswerAcrossSilentToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tail   []llm.Message
+		finish bool
+	}{
+		{"call in progress", nil, true},
+		{"tool returned a later file", []llm.Message{sharedBy("two", markerB)}, true},
+		{"steer", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleUser, Content: "more", FollowUp: true}}, true},
+		{"next prompt", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleUser, Content: "next", Queued: true}}, false},
+		{"later answer", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleAssistant, Content: "done"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st State
+			st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "start"})
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "one"}}})
+			st.AddMessage(sharedBy("one", markerA))
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "partial", Truncated: true})
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "two"}}})
+			for _, m := range tc.tail {
+				st.AddMessage(m)
+			}
+			want, content := "", "partial"
+			if tc.finish {
+				want = ArtifactMarkers([]llm.Artifact{markerA})
+				content += "\n\n" + want
+			}
+			if got := st.FinishInterruptedAnswer(); got != want {
+				t.Fatalf("stream markers = %q, want %q", got, want)
+			}
+			m := st.GetMessages()[3]
+			if m.Truncated == tc.finish || m.Content != content {
+				t.Fatalf("persisted fragment: %+v", m)
+			}
+			if got := st.FinishInterruptedAnswer(); got != "" {
+				t.Fatalf("duplicate markers %q", got)
+			}
+		})
+	}
+}

@@ -106,13 +106,18 @@ func (s *State) FinishInterruptedAnswer() string {
 	s.mu.Lock()
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		msg := &s.Messages[i]
-		if msg.Role != llm.RoleAssistant || len(msg.ToolCalls) != 0 {
+		// A continuation may have called a tool without producing text.
+		// Look past that exchange, but never past a new prompt or answer.
+		if msg.Role == llm.RoleTool || (msg.Role == llm.RoleUser && msg.FollowUp) {
+			continue
+		}
+		if msg.Role != llm.RoleAssistant {
 			break
 		}
 		if strings.TrimSpace(msg.Content) == "" {
 			continue
 		}
-		if !msg.Truncated {
+		if !msg.Truncated || len(msg.ToolCalls) != 0 {
 			break
 		}
 		msg.Truncated = false

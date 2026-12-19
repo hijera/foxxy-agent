@@ -132,3 +132,35 @@ func TestReplayUsesOriginalAttachmentName(t *testing.T) {
 		t.Fatalf("replayed %+v", frame)
 	}
 }
+
+func TestReplayInterruptedAnswerBeforeSilentTool(t *testing.T) {
+	var st State
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "start"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "one", Name: "share_file"}}})
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "partial", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "two", Name: "share_file"}}})
+	st.AddMessage(sharedBy("two", markerB))
+	live := st.FinishInterruptedAnswer()
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	if err := m.replayConversation("sess_interrupted", st.GetMessages(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	var answer string
+	for _, update := range sender.ups {
+		switch u := update.(type) {
+		case acp.MessageChunkUpdate:
+			if u.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
+				answer += u.Content.Text
+			}
+		case acp.ToolCallUpdate:
+			if u.ToolCallID == "two" && answer != "partial\n\n"+live {
+				t.Fatalf("before second tool: %q", answer)
+			}
+		}
+	}
+	if answer != "partial\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("replayed %q", answer)
+	}
+}

@@ -23,8 +23,8 @@ import (
 // long as work remains and ends when no file is left.
 
 // goalChainReadLimit bounds what is read of a follow-up file: enough for the
-// longest objective, a UTF-8 BOM and one byte to detect overflow.
-const goalChainReadLimit = MaxGoalObjectiveRunes*4 + 3 + 1
+// longest objective, a four-byte UTF-32 BOM and one byte to detect overflow.
+const goalChainReadLimit = MaxGoalObjectiveRunes*4 + 4 + 1
 
 // GoalChainStarter runs the first turn of a session a goal chain opened: the
 // prompt, with the options given, through HandleSessionPromptWithSender under

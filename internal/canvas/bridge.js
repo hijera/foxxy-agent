@@ -276,11 +276,11 @@
     return box;
   }
   function outline(el) {
-    var b = ensureBox();
     if (!el || !el.getBoundingClientRect) {
-      b.style.display = "none";
+      if (box) box.style.display = "none";
       return;
     }
+    var b = ensureBox();
     var r = el.getBoundingClientRect();
     b.style.display = "block";
     b.style.left = r.left + "px";
@@ -398,11 +398,26 @@
       pick(ev.target);
     }
   }
+  var savedCursor = null;
   function setMode(next) {
+    if (next !== "comment") outline(null);
+    if (next === mode) return;
     mode = next;
-    if (mode !== "comment") outline(null);
-    if (document.documentElement) {
-      document.documentElement.style.cursor = mode === "comment" ? "crosshair" : "";
+    var root = document.documentElement;
+    if (mode === "comment" && root) {
+      var style = root.style;
+      savedCursor = {
+        style: style,
+        value: style.cursor,
+        priority: style.getPropertyPriority("cursor"),
+      };
+      style.cursor = "crosshair";
+    } else if (savedCursor) {
+      // The page may have changed its own cursor while comments were active.
+      if (savedCursor.style.cursor === "crosshair") {
+        savedCursor.style.setProperty("cursor", savedCursor.value, savedCursor.priority);
+      }
+      savedCursor = null;
     }
   }
   document.addEventListener("mousemove", onMove, true);
