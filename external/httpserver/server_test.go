@@ -6645,6 +6645,7 @@ func TestFoxxyCodeSkillsDeleteAnyAndReadonly(t *testing.T) {
 }
 
 func TestListingCWDQueryEdges(t *testing.T) {
+	offlineSystemSources(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	defaultCWD := filepath.Join(root, "launch")
