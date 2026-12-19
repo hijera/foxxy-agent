@@ -16,6 +16,9 @@ When a connection drops, the chat keeps line breaks between list items. Reopenin
 **Tool results.**
 Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
 
+**Attachments and chat titles.**
+Sent logs and documents show a file icon and their name. Turning off automatic titles also stops the chat from sending a separate model request for a name. If the model replies in Russian that the log is missing, the chat uses your message for the title.
+
 **Chat replies and attachments.**
 A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors and output limits from context overflow. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically. Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex and OpenAI-compatible providers retry a 503 before the first reply even when the error mentions the context window.
 
@@ -26,6 +29,8 @@ After closing a tab, the browser tool waits until it disappears from the list. T
 Claude keeps the first words of each reply and reasoning block. Empty updates allow a retry if the connection drops before any text appears. Late token counts no longer make a finished reply look interrupted. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
 
 **Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
+
+## 0.3.70 — 2026-12-17
 
 **Building the extension from source.**
 The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the VSIX.

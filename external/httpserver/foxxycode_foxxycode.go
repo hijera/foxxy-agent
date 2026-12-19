@@ -212,6 +212,7 @@ var describeAnswerOpeners = []string{
 	"please provide", "please upload", "please attach", "please share", "please send",
 	"it seems", "it looks like",
 	"я не ", "к сожалению", "извините", "простите", "пожалуйста, ", "не вижу", "нет изображения",
+	"приложите файл", "пришлите файл", "пришлите текст лога",
 }
 
 // describeIsAnswerLine reports whether a line of a model reply answers the
@@ -219,6 +220,14 @@ var describeAnswerOpeners = []string{
 // back to the user's own words rather than read "No image has been provided".
 func describeIsAnswerLine(line string) bool {
 	l := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
+	// Russian replies can put the missing attachment before the refusal.
+	if strings.HasPrefix(l, "вложенного ") || strings.HasPrefix(l, "вложения ") {
+		for _, word := range strings.Fields(l) {
+			if strings.TrimRight(word, ".,:;!?") == "нет" {
+				return true
+			}
+		}
+	}
 	for _, opener := range describeAnswerOpeners {
 		if strings.HasPrefix(l, opener) {
 			return true
