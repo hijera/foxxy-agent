@@ -733,6 +733,8 @@ export function App() {
   const [contextBreakdown, setContextBreakdown] = useState<NonNullable<
     SessionStats["contextBreakdown"]
   > | null>(null);
+  // Don't start an extra model call until the server's preference is known.
+  const autoTitleEnabledRef = useRef(false);
   const [compactionSettings, setCompactionSettings] = useState({
     enabled: true,
     autoEnabled: true,
@@ -4060,6 +4062,8 @@ export function App() {
         },
       );
       if (res.ok && res.data) {
+        const title = res.data.title as { enable?: boolean } | undefined;
+        autoTitleEnabledRef.current = title?.enable !== false;
         const policy = parseToolsPermissionPolicy(res.data);
         toolsPermissionPolicyRef.current = policy;
         setToolsPermissionPolicy(policy);
@@ -6889,7 +6893,7 @@ export function App() {
 
       // A first send of attachments alone has no text to name the chat by.
       let naming: TitleSuggestHandle | null = null;
-      if (isNewChatFirstSend && sessionIdWhenKnown && text.trim()) {
+      if (sessionIdWhenKnown && text.trim() && autoTitleEnabledRef.current) {
         const namingFolder = chatWorkspace;
         setNamingSessionIds((prev) => new Set(prev).add(sid));
         // The chat is in History from its first send, under a placeholder

@@ -310,8 +310,48 @@ func (d *Definition) Allows(tool string) bool {
 	if d == nil {
 		return true
 	}
-	for _, p := range d.DisallowedTools {
+	return AllowsTool(d.Tools, d.DisallowedTools, tool)
+}
+
+// AllowsTool is the one rule every tool allowlist and denylist in FoxxyCode
+// follows: a name matching any denylist pattern is out; otherwise an empty
+// allowlist admits everything and a non-empty one admits only what it
+// matches. Patterns are the MatchTool syntax - an exact name, a bare *, or a
+// prefix ending in * (context7__*). A subagent definition's tools and
+// disallowed_tools and a toolsets[] preset's both read through it, so the two
+// cannot drift apart.
+func AllowsTool(allow, deny []string, tool string) bool {
+	for _, p := range deny {
 		if MatchTool(p, tool) {
+			return false
+		}
+	}
+	if len(allow) == 0 {
+		return true
+	}
+	for _, p := range allow {
+		if MatchTool(p, tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// MayAdmitServer reports whether the definition can admit some tool of the
+// MCP server named server, whose tools are named server__tool, before the
+// server is dialed and its tool names are known: an allowlist entry naming
+// one of its tools, a pattern reaching into it or covering it, and no
+// denylist pattern covering the whole server. Allows still decides about
+// every name the server then reports, so the answer only says whether the
+// server is worth starting.
+func (d *Definition) MayAdmitServer(server string) bool {
+	if d == nil {
+		return true
+	}
+	prefix := strings.TrimSpace(server) + "__"
+	for _, p := range d.DisallowedTools {
+		p = strings.TrimSpace(p)
+		if p == "*" || (strings.HasSuffix(p, "*") && strings.HasPrefix(prefix, strings.TrimSuffix(p, "*"))) {
 			return false
 		}
 	}
@@ -319,7 +359,17 @@ func (d *Definition) Allows(tool string) bool {
 		return true
 	}
 	for _, p := range d.Tools {
-		if MatchTool(p, tool) {
+		p = strings.TrimSpace(p)
+		if p == "*" {
+			return true
+		}
+		if stem, ok := strings.CutSuffix(p, "*"); ok {
+			if strings.HasPrefix(prefix, stem) || strings.HasPrefix(stem, prefix) {
+				return true
+			}
+			continue
+		}
+		if len(p) > len(prefix) && strings.HasPrefix(p, prefix) {
 			return true
 		}
 	}

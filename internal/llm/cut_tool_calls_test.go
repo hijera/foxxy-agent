@@ -161,6 +161,7 @@ func TestOpenAIStreamCutMidFrameKeepsWholeToolCalls(t *testing.T) {
 // declares more bytes than it sends). The call survives next to the transport
 // error - dropping it used to kill the whole step and lose the call for good.
 func TestOpenAIStreamTransportCutKeepsWholeToolCalls(t *testing.T) {
+	const body = cutCallWholeFrame + `data: {"choices":[],"usage":{"prompt_tokens":15,"completion_tokens":10,"total_tokens":25,"completion_tokens_details":{"reasoning_tokens":7}}}` + "\n\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hj, ok := w.(http.Hijacker)
 		if !ok {
@@ -175,7 +176,7 @@ func TestOpenAIStreamTransportCutKeepsWholeToolCalls(t *testing.T) {
 		// Declare more bytes than are sent, then close abruptly: the client's
 		// body read ends in the middle, the transport cut a proxy produces.
 		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: %d\r\n\r\n%s",
-			len(cutCallWholeFrame)+100, cutCallWholeFrame)
+			len(body)+100, body)
 		_ = buf.Flush()
 		_ = conn.Close()
 	}))
@@ -191,6 +192,9 @@ func TestOpenAIStreamTransportCutKeepsWholeToolCalls(t *testing.T) {
 	}
 	if resp == nil {
 		t.Fatalf("no partial response next to %v; a whole tool call must survive the cut", err)
+	}
+	if resp.OutputTokens != 10 || resp.ReasoningTokens != 7 {
+		t.Errorf("partial output/reasoning tokens = %d/%d, want 10/7", resp.OutputTokens, resp.ReasoningTokens)
 	}
 	checkKeptCalls(t, resp.ToolCalls, []wantCall{{name: "run_command", args: `{"command":"ls"}`}})
 }
