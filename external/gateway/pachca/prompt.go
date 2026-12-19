@@ -2,7 +2,7 @@
 
 package pachca
 
-import "github.com/hijera/foxxycode-agent/external/gateway/replyquote"
+import "github.com/EvilFreelancer/coddy-agent/external/gateway/replyquote"
 
 // What this adapter tells the model about answering into a Pachca chat: a
 // system prompt block for the length of one turn

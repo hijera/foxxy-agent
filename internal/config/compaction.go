@@ -17,13 +17,19 @@ const (
 
 	// CompactionDefaultThresholdCoddy triggers automatic compaction.
 	CompactionDefaultThresholdCoddy = 80
+	// CompactionDefaultThresholdPercent is the upstream alias.
+	CompactionDefaultThresholdPercent = CompactionDefaultThresholdCoddy
 	// CompactionDefaultKeepRecentTurns is how many recent user turns stay verbatim.
 	CompactionDefaultKeepRecentTurns = 2
 )
 
 const (
-	// ResultEvictionDefaultKeepRecent keeps the common read-plus-grep working
-	// pair intact. A window of one causes alternating re-fetches.
+	// ResultEvictionDefaultKeepRecent is how many most recent evictable read and
+	// grep results (read pages, grep dumps) stay intact as a working window.
+	// 2, not 1: a window of 1 cannot hold a read plus a grep at the same time, so
+	// a model comparing the two keeps re-fetching whichever the other just evicted
+	// (the loop guard does not catch it, because alternating calls are not
+	// identical). 2 keeps the common working pair live for one extra result.
 	ResultEvictionDefaultKeepRecent = 2
 	// ResultEvictionDefaultMinResultBytes leaves small results untouched.
 	ResultEvictionDefaultMinResultBytes = 2000
@@ -53,7 +59,7 @@ type CompactionConfig struct {
 	// AutoEnabled controls the threshold trigger independently of manual compaction.
 	AutoEnabled *bool `yaml:"auto_enable"`
 
-	// Model selects a cfg.models entry for the summarization pass. Empty uses agent.model.
+	// Model selects a cfg.models entry for the summarization pass. Empty uses the session model.
 	Model string `yaml:"model"`
 
 	// FallbackModels are the models[].model ids tried, in order, when the
@@ -78,21 +84,37 @@ type CompactionConfig struct {
 	// Deprecated: Coddy does not use this limit.
 	MaxTokens int `yaml:"max_tokens,omitempty"`
 
-	// ResultEviction prunes superseded read/grep results only from the LLM
-	// projection. Persisted transcript messages are never rewritten.
+	// ResultEviction controls pruning of superseded tool results (read pages,
+	// grep dumps, and the listings of glob, print_tree, websearch and webfetch)
+	// from the LLM projection (the persisted transcript is never rewritten).
 	ResultEviction ResultEviction `yaml:"result_eviction"`
 }
 
-// ResultEviction controls collapsing stale read and grep results to short
-// placeholders when building an LLM request.
+// Compaction is the upstream name of CompactionConfig.
+type Compaction = CompactionConfig
+
+// ResultEviction is the YAML compaction.result_eviction section: collapsing
+// superseded tool results to short placeholders when building the LLM request,
+// so paging a large file, a wide search or a fan-out of directory listings cannot
+// pin dead lines in every later turn. Unmarked read and grep results go by a
+// window of results (KeepRecent); the listings of glob, print_tree, websearch and
+// webfetch go by a fixed window of whole steps (internal/agent).
 type ResultEviction struct {
-	Enabled        *bool `yaml:"enable"`
-	KeepRecent     *int  `yaml:"keep_recent"`
-	MinResultBytes *int  `yaml:"min_result_bytes"`
-	// StartPercent is the share of the effective context window the estimated
+	// Enabled toggles the projection. A nil pointer means the default (true).
+	Enabled *bool `yaml:"enable"`
+	// KeepRecent is how many most recent evictable read and grep results stay
+	// intact as a working window. A nil pointer means the default (2); 0 keeps
+	// none. Listing results do not count toward it.
+	KeepRecent *int `yaml:"keep_recent"`
+	// MinResultBytes is the size at or below which a result is never evicted.
+	// A nil pointer means the default (2000); 0 makes every result a candidate.
+	MinResultBytes *int `yaml:"min_result_bytes"`
+	// StartPercent is the share of the model's context window the estimated
 	// context must reach before eviction starts (default 50, valid 0..100). 0
 	// evicts from the first result, which is what the projection did before
-	// prompt caching was accounted for.
+	// prompt caching was accounted for. Read and grep results of a model without
+	// max_context_tokens are evicted from the start; listing results measure
+	// against the window its provider reports, else the default.
 	StartPercent *int `yaml:"start_percent"`
 }
 

@@ -50,6 +50,15 @@ http://127.0.0.1:<port>/
 
 Используйте `127.0.0.1` (или `localhost`): UI вызывает `crypto.randomUUID()`, которому нужен доверенный origin. Loopback HTTP подходит, а обычный HTTP на другом хосте - нет.
 
+Перед основным POST композера SPA ожидает необязательную функцию хоста
+`window.foxxycodeBeforeSend(snapshotId)` не дольше 2,5 секунды, поэтому отправка не блокируется.
+Реализация IntelliJ отправляет `/foxxycode/ide/editor-state` с `workspace`, `snapshotId`, `openFiles`,
+`activeFile`, необязательным `selection` и `buffers` (`path`, `text`, `dirty`;
+8 КиБ на буфер, 8 буферов, 32 КиБ всего). Только отправка, чей `metadata.ideSnapshotId` совпадает
+со снимком, атомарно забирает текст буферов один раз. JCEF query создаётся один раз для переиспользуемого браузера, а обработчик проверяет
+текущий backend, поэтому переключение Coddy → FoxxyCode сохраняет хук. Coddy завершает его сразу
+без POST, поскольку у него нет маршрута editor-state.
+
 ## Интеграция темы
 
 В UI встроены 7 тем: `dark` (по умолчанию), `light`, `midnight`, `solarized-dark`, `monokai`, `nord`, `rose-pine`. Активная тема - атрибут `data-theme` на `<html>`, сохраняемый в cookie `foxxycode_ui_theme`.
@@ -222,4 +231,10 @@ go test ./internal/platform -run '^TestRevealDesktopFeature$' -count=1 -v
 
 Описанные выше контракты `?theme=`, `?lang=` и `window.foxxycodeUi` не меняются.
 
-<!-- docsgen:source sha256=a5ad69848917112f -->
+## Фронтенд Coddy в JCEF
+
+Переопределение пути к бинарнику может направить панель на Coddy вместо FoxxyCode. В Coddy 1.4.60 появился `serve --add-extension`, поэтому плагин поставляет `coddy-ui-compat` как `coddy-ui/foxxycode-intellij.zip` и передаёт его при каждом поддерживаемом запуске. Его модуль устанавливает `crypto.randomUUID`, `Object.groupBy` и `Map.groupBy`; `ui.compat_styles` содержит правила отрисовки для старых браузеров. Собственное определение уровня браузера в Coddy применяет CSS только на Chromium 110 и более ранние версии, включая описанную выше базовую версию Chromium 104. Пакет дополняет окружение: он не заменяет фронтенд пользователя или другие расширения. Минимальная поддерживаемая версия - Coddy 1.4.60; более старые сборки отклоняются проверкой бинарника.
+
+Пакет совместимости отличается от описанной выше сборки совместимости нативного SPA FoxxyCode. Coddy обслуживает собственные фронтенд и API; плагин не пытается обслуживать SPA FoxxyCode через Coddy. Хуки `ToolExecute` обрабатывают файловые операции редактора независимо от отображаемого фронтенда.
+
+<!-- docsgen:source sha256=4d83c3422ca6bb67 -->

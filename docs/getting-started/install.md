@@ -145,8 +145,10 @@ See [build.md](../contributing/build.md#distribution-packages).
 
 ## macOS (Homebrew)
 
+If the publisher provides a tap, replace **`owner/name`** with its name. Otherwise download the macOS archive from [Releases](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Every release publishes **`foxxycode.rb`** beside the archives, rendered with the checksums of the macOS
@@ -159,8 +161,7 @@ for a console session that outlives the terminal. Removal goes through Homebrew:
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Upgrading means running the install command again: Homebrew tracks new versions of a cask it got from
-a tap, not of one installed from a URL.
+Run **`brew upgrade --cask foxxycode`** to upgrade from the tap.
 
 **`brew install --cask foxxycode`** by name needs FoxxyCode in one of Homebrew's own repositories, and that is
 still open. Homebrew routes open-source command-line software to **homebrew/core** as a formula built

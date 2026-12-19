@@ -51,7 +51,7 @@ func (a *Agent) persistTruncationNotice(text string) {
 		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
 		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + text},
 	})
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
 		Model:     a.state.EffectiveModelID(a.cfg),

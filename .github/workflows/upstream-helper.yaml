@@ -5,7 +5,20 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
+      - "internal/config/testdata/ui_schema.json"
+      - "external/ui/chunks/**"
+      - "external/ui/*.js"
+      - "external/ui/*.css"
+      - "external/ui/index.html"
+      - "external/ui/icon-*.png"
+      - "external/ui/manifest.webmanifest"
+      - "external/cli/markup/*.go"
+      - "external/cli/tui/*.go"
+      - "external/cli/xutil/*.go"
+      - "external/gateway/replyquote/*.go"
       - "scripts/upstream*.py"
+      - "scripts/upstreamimports/**"
+      - ".github/workflows/tests-on-pr.yaml"
       - "scripts/test_upstream*.py"
       - "scripts/requirements-upstream.txt"
       - "upstream-state.yaml"
@@ -29,6 +42,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
 
       - name: Set up Python
         uses: actions/setup-python@v5

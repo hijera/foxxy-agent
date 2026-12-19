@@ -1,10 +1,10 @@
+# golangci-lint v2 configuration. CI pins v2.12.2 (.github/workflows/tests-on-pr.yaml);
+# `make lint` and `make lint-windows` run it three times each (Makefile, "Lint").
 version: "2"
 
-# Pin the linter set explicitly. Until now the repo ran with no config at all,
-# so the enabled linters were whatever the installed golangci-lint defaulted to
-# — an upgrade could quietly add or drop a check. These five are the defaults the
-# tree is currently clean against; add to the list deliberately, in its own
-# commit, with the findings fixed.
+# Until this file existed the linters were golangci-lint's `standard` default:
+# these five. They are listed by name, so a golangci-lint release that widens
+# `standard` cannot fail the build unannounced; adding one is an edit here.
 linters:
   default: none
   enable:
@@ -14,8 +14,15 @@ linters:
     - staticcheck
     - unused
 
-# gofmt is deliberately NOT enabled here. The repo is checked out with CRLF line
-# endings on Windows (core.autocrlf=true), and golangci-lint's gofmt reports every
-# such file as unformatted, which would make `make lint` useless on a Windows
-# checkout. Formatting is gated in CI instead (the "Check gofmt" step in
-# .github/workflows/tests-on-pr.yaml), where the checkout is LF.
+# Formatters run inside `golangci-lint run` and report a file whose bytes differ
+# from what the formatter writes; `simplify` holds the tree to `gofmt -s`. Fix a
+# report with `gofmt -s -w <file>` (or `golangci-lint fmt`, which applies every
+# formatter named here). A pass sees only the files it compiles, so a file no
+# pass selects (the http && !<tag> stubs, another platform's files) is held to
+# the same `gofmt -s` by `make fmt-check`.
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: true

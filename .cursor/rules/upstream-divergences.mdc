@@ -1,17 +1,46 @@
 ---
 description: Standing decisions where FoxxyCode deliberately differs from upstream coddy-agent - read before porting an upstream change or editing a site marked fork(<id>)
-globs: internal/llm/**, internal/agent/**, internal/config/**, internal/session/**, internal/remote/**, external/httpserver/**, external/gateway/**, external/cli/**, external/memory/**, UPSTREAM_SYNC.md
+globs: internal/llm/**, internal/agent/**, internal/config/**, internal/session/**, internal/remote/**, external/httpserver/**, external/gateway/**, external/cli/**, external/memory/**, UPSTREAM_SYNC.md, external/ui/**, go.mod, go.sum, UPSTREAM_PACKAGES.md, upstream-policy.yaml, scripts/upstream*.py
 alwaysApply: false
 ---
 
 # Upstream divergences (registry)
 
-FoxxyCode ports upstream coddy-agent by hand, wave by wave (`UPSTREAM_SYNC.md`). Where the
-owner decided to keep the fork's behaviour instead of upstream's, the decision is written
-here once, so a later port does not overwrite it by taking the upstream side of a conflict,
-or by taking a clean upstream hunk that undoes it without a conflict at all.
+FoxxyCode reviews upstream coddy-agent changes in waves. Use the procedure in
+[UPSTREAM_SYNC.md](../../UPSTREAM_SYNC.md) and the [package audit](../../UPSTREAM_PACKAGES.md).
+This registry records behavior that a later merge must preserve even when Git
+reports no conflict.
 
-Three things hold an entry in place:
+## Source ownership
+
+- Check `scripts/upstream_imports.py` before copying a package. Keep its exact
+  import paths and the versioned Go module replacement intact. A child package
+  has its own ownership. For example, `markup/xwindow` and `xutil/xvfbtest` stay
+  local. Review new public leaves for dependencies across build tags, branding
+  and fork behavior. Prefer a pinned import when the upstream package can be
+  used unchanged. Update the import list, callers, audit and tests together.
+- Use `packages` to compare committed sources with the actual upstream source
+  base. Preview `sync-sources` before using `--write`. Keep fork-only features
+  in separate files or packages and register their paths in `upstream-policy.yaml`.
+  Preserve local patches in shared files. Review conflicts, skips and changes
+  outside the source set separately.
+- Preserve the fork's key order, comments and formatting in dictionaries,
+  schemas and translation files. Merge changed entries by key and place new
+  entries with related keys. Keep ordered arrays and behavior-sensitive order
+  intact. Verify parsed values and compare the final diff with the PR base.
+  Reuse identical test fixtures across consumers. Keep required publication
+  copies in sync.
+- Update direct imports through `pin-imports` at a reviewed upstream SHA.
+  It moves all imports together. A selective port does not authorize unrelated
+  module changes. Check `go mod tidy -diff`, `go mod verify` and `make test-imports`.
+  Keep installation instructions compatible with `go install ./cmd/foxxycode`
+  from the checkout while the module requires a replacement.
+- Reconcile UI dependencies and the lockfile explicitly. Rebuild the SPA from
+  sources and keep generated entry points, workers, styles and `chunks/` out of Git.
+  The source and dependency updates leave the ledger and checkpoint unchanged
+  until the wave is verified and recorded.
+
+## Registry safeguards
 
 - a `// fork(<id>): <why>` comment at the code sites, so a diff3 conflict there shows that
   the fork side was chosen on purpose;
