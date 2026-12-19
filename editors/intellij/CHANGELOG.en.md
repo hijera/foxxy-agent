@@ -9,6 +9,11 @@
 
 ## Unreleased — 2026-12-19
 
+**Downloads and installation on the FoxxyCode website.**
+Choose the VS Code extension, JetBrains plugin, Windows app or console on the home page. Each download now has its own installation steps. The updated comparison covers 24 tools, with details on IDE support, memory and permissions.
+
+## 0.3.71 — 2026-12-19
+
 **Tool results.**
 Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
 
