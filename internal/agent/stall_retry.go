@@ -349,7 +349,7 @@ func (a *Agent) persistStalledMessage(
 		}
 	}
 
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:                llm.RoleAssistant,
 		Content:             content,
 		Reasoning:           reasonStore,

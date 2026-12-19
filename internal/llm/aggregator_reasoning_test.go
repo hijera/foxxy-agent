@@ -109,6 +109,31 @@ func TestOpenAIStreamReadsReasoningTokensOnTheFinishChunk(t *testing.T) {
 	}
 }
 
+func TestOpenAIStreamMergesUsageDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, summary string
+		want          int
+	}{
+		{"omitted", `{"prompt_tokens":10,"completion_tokens":31,"total_tokens":41}`, 25},
+		{"empty details", `{"completion_tokens":31,"completion_tokens_details":{}}`, 25},
+		{"explicit zero", `{"completion_tokens":31,"completion_tokens_details":{"reasoning_tokens":0}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := streamStubProvider(t, aggregatorChunk(`{"content":"ok"}`)+
+				`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":30,"total_tokens":40,"prompt_tokens_details":{"cached_tokens":5},"completion_tokens_details":{"reasoning_tokens":25}}}`+"\n\n"+
+				`data: {"choices":[],"usage":`+tc.summary+`}`+"\n\ndata: [DONE]\n\n")
+			defer done()
+			resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.ReasoningTokens != tc.want || resp.CachedInputTokens != 5 || resp.InputTokens != 10 || resp.OutputTokens != 31 {
+				t.Fatalf("reasoning=%d cached=%d input=%d output=%d", resp.ReasoningTokens, resp.CachedInputTokens, resp.InputTokens, resp.OutputTokens)
+			}
+		})
+	}
+}
+
 func TestOpenAICompleteReadsAggregatorReasoningAndTokens(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -186,7 +211,11 @@ func marshalParams(t *testing.T, p *openAIProvider) []byte {
 func TestBuildParamsSendsTheReasoningObjectTheListingNames(t *testing.T) {
 	p := newOpenAIProvider("qwen/qwen3.8-flash", "", "", nil, 1024, 0.5, "high")
 	p.modelParams = aggregatorParams
+	p.stop = []string{"END"}
 	b := marshalParams(t, p)
+	if got := gjson.GetBytes(b, "stop.0").String(); got != "END" {
+		t.Errorf("missing stop sequence: %s", b)
+	}
 	if got := gjson.GetBytes(b, "reasoning.effort").String(); got != "high" {
 		t.Errorf("reasoning.effort = %q, want high: %s", got, b)
 	}
@@ -212,6 +241,91 @@ func TestBuildParamsTurnsTheReasoningObjectOff(t *testing.T) {
 	}
 	if gjson.GetBytes(b, "reasoning_effort").Exists() || gjson.GetBytes(b, "chat_template_kwargs").Exists() {
 		t.Errorf("off sends only the reasoning object here: %s", b)
+	}
+}
+
+func TestNonThinkingQwenOmitsTemplateSwitch(t *testing.T) {
+	for _, model := range []string{"Qwen/Qwen3-235B-A22B-Instruct-2507", "Qwen/Qwen3-Coder-30B-A3B-Instruct"} {
+		p := newOpenAIProvider(model, "", "", nil, 1024, 0, "")
+		p.noThinking = true
+		body := marshalParams(t, p)
+		if gjson.GetBytes(body, "chat_template_kwargs").Exists() || gjson.GetBytes(body, "reasoning_effort").Exists() {
+			t.Errorf("%s: unexpected thinking controls: %s", model, body)
+		}
+	}
+}
+
+func TestQwenNoThinkingRespectsListedParameters(t *testing.T) {
+	for _, tc := range []struct {
+		params []string
+		want   string
+	}{
+		{nil, "chat_template_kwargs.enable_thinking"},
+		{[]string{"chat_template_kwargs"}, "chat_template_kwargs.enable_thinking"},
+		{[]string{"reasoning"}, "reasoning.enabled"},
+		{[]string{"reasoning", "reasoning_effort", "max_tokens", "temperature"}, "reasoning.enabled"},
+		{[]string{"max_tokens"}, ""},
+	} {
+		p := newOpenAIProvider("qwen/qwen3", "", "", nil, 1024, 0, "")
+		p.modelParams, p.noThinking, p.deterministic = tc.params, true, true
+		p.stop = []string{"END"}
+		b := marshalParams(t, p)
+		if gjson.GetBytes(b, "max_tokens").Int() != 1024 || gjson.GetBytes(b, "stop.0").String() != "END" ||
+			gjson.GetBytes(b, "max_completion_tokens").Exists() || gjson.GetBytes(b, "reasoning_effort").Exists() {
+			t.Errorf("listing %v: wrong autocomplete parameters: %s", tc.params, b)
+		}
+		if got := gjson.GetBytes(b, "temperature"); !got.Exists() || got.Float() != 0 {
+			t.Errorf("listing %v: autocomplete lost temperature 0: %s", tc.params, b)
+		}
+		for _, path := range []string{"chat_template_kwargs.enable_thinking", "reasoning.enabled"} {
+			if got := gjson.GetBytes(b, path); got.Exists() != (path == tc.want) || got.Bool() {
+				t.Errorf("listing %v: want only %q disabled, got %s", tc.params, tc.want, b)
+			}
+		}
+	}
+}
+
+func TestKnownListingWithoutReasoning(t *testing.T) {
+	const model = "qwen/qwen3.8-flash"
+	for _, params := range [][]string{{}, {"max_tokens", "temperature"}} {
+		for _, effort := range []string{"high", "off"} {
+			opts := RequestOptions{SupportedParameters: params, ReasoningEffort: effort}
+			for _, provider := range []string{"openai", "neuraldeep"} {
+				if opts.Validate(provider, model) == nil {
+					t.Errorf("%s accepted explicit %q with listing %v", provider, effort, params)
+				}
+			}
+			// A configured default must not leak unsupported parameters.
+			p := newOpenAIProvider(model, "", "", nil, 128, 0, effort)
+			p.modelParams = params
+			b := marshalParams(t, p)
+			for _, key := range []string{"reasoning", "reasoning_effort", "chat_template_kwargs", "max_completion_tokens"} {
+				if gjson.GetBytes(b, key).Exists() {
+					t.Errorf("listing %v, effort %s: unexpected %s: %s", params, effort, key, b)
+				}
+			}
+			if gjson.GetBytes(b, "max_tokens").Int() != 128 {
+				t.Errorf("ordinary token cap missing: %s", b)
+			}
+		}
+	}
+}
+
+func TestQwenTemplateOnlyListing(t *testing.T) {
+	const model = "qwen/qwen3"
+	opts := RequestOptions{SupportedParameters: []string{"chat_template_kwargs"}, ReasoningEffort: "off"}
+	if err := opts.Validate("openai", model); err != nil {
+		t.Fatal(err)
+	}
+	p := newOpenAIProvider(model, "", "", nil, 128, 0, opts.ReasoningEffort)
+	p.modelParams = opts.SupportedParameters
+	b := marshalParams(t, p)
+	if r := gjson.GetBytes(b, "chat_template_kwargs.enable_thinking"); !r.Exists() || r.Bool() || gjson.GetBytes(b, "reasoning_effort").Exists() {
+		t.Errorf("want only the template switch disabled: %s", b)
+	}
+	opts.ReasoningEffort = "high"
+	if opts.Validate("openai", model) == nil {
+		t.Error("a boolean switch cannot select an effort tier")
 	}
 }
 

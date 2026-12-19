@@ -30,6 +30,24 @@ class ActionTests(GitRepoCase):
         self.run_script("prepare", "--wave", "demo", "--from", self.base, "--to", target,
                         "--worktree", str(tree), expected=2)
 
+    def test_prepare_ignores_diff_noprefix_when_filtering_imports(self):
+        self.git("config", "diff.noprefix", "true")
+        for folder in ("external/cli/markup", "external/cli/markup/xwindow"):
+            self.write(folder + "/new.go", "package leaf\n")
+            self.write(folder + "/empty", "")
+            self.write(folder + "/image.bin", "\0bytes")
+        self.commit("add files to imported package and local subpackage")
+        tree = self.root / "worktrees" / "prefix"
+        report = json.loads(self.run_script("prepare", "--wave", "prefix", "--from", self.base,
+                            "--to", "HEAD", "--fork-base", self.base, "--worktree", str(tree),
+                            "--format", "json").stdout)
+        patch = Path(report["bundle"]) / "adapted.patch"
+        self.assertEqual(sum("Direct module import omitted" in w for w in report["warnings"]), 3)
+        self.git("-C", str(tree), "apply", str(patch))
+        for name in ("new.go", "empty", "image.bin"):
+            self.assertFalse((tree / "external/cli/markup" / name).exists())
+            self.assertTrue((tree / "external/cli/markup/xwindow" / name).is_file())
+
     def test_prepare_dry_run_and_collision_do_not_create_branch(self):
         tree = self.root / "worktrees" / "wave"
         self.run_script("prepare", "--wave", "demo", "--from", self.base, "--to", self.base,

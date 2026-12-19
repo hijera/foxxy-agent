@@ -9,9 +9,21 @@ import time
 from upstream_ledger import load_yaml
 
 NO_TESTS = re.compile(
-    r"no tests to run|no test files|\[no tests to run\]"
-    r"|build constraints exclude all Go files|no non-test Go files",
+    r"no tests to run|build constraints exclude all Go files|no non-test Go files",
     re.IGNORECASE)
+GO_PACKAGE_PASSED = re.compile(r"^ok[ \t]+\S+[ \t]+(?:\d+(?:\.\d+)?s|\(cached\))(?:\s|$)", re.MULTILINE)
+
+
+def no_tests(item: dict, output: str) -> bool:
+    if NO_TESTS.search(output):
+        return True
+    if "no test files" not in output.lower():
+        return False
+    # A package without tests is normal in a suite. Keep named guards strict
+    # and require evidence that at least one Go package ran tests.
+    command = item["command"]
+    suite = command == ["make", "test"] or command[:2] == ["go", "test"]
+    return not (suite and not item.get("tests") and GO_PACKAGE_PASSED.search(output))
 
 
 def package_of(path: str) -> str:
@@ -128,7 +140,7 @@ def run_plan(commands: list[dict], repo, runner=None) -> list[dict]:
             outcome = runner(item["command"])
         code, out, err = outcome
         output = (out or "") + (err or "")
-        if code == 0 and NO_TESTS.search(output):
+        if code == 0 and no_tests(item, output):
             status = "no_tests"
         elif code == 0:
             status = "passed"

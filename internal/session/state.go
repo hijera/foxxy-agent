@@ -277,6 +277,8 @@ type State struct {
 	// surfaceSystemPrompt is the block the surface running the current turn
 	// contributed to the system prompt; turn-scoped and never persisted.
 	surfaceSystemPrompt string
+	// ideSnapshotID binds the current turn to one pre-send editor snapshot.
+	ideSnapshotID string
 	// turnRestriction is what the surface running the current turn took away
 	// from it; turn-scoped and never persisted.
 	turnRestriction *TurnRestriction
@@ -1734,6 +1736,20 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Lock()
 	s.surfaceSystemPrompt = strings.TrimSpace(block)
 	s.mu.Unlock()
+}
+
+// SetIDESnapshotID binds the current turn to one pre-send editor snapshot.
+func (s *State) SetIDESnapshotID(id string) {
+	s.mu.Lock()
+	s.ideSnapshotID = strings.TrimSpace(id)
+	s.mu.Unlock()
+}
+
+// GetIDESnapshotID returns the current turn's pre-send snapshot identifier.
+func (s *State) GetIDESnapshotID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ideSnapshotID
 }
 
 // SetTurnLang records the language of the surface running the current turn:

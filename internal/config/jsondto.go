@@ -1333,11 +1333,11 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 	}
 }
 
-// escapeYAMLSecrets returns a copy of cfg with always-literal proxy URLs "$"-escaped for disk.
-// It copies only what it mutates (the Providers slice and the gateway proxy string), leaving the
-// caller's in-memory *Config untouched — the live config keeps the real, unescaped values.
+// escapeYAMLSecrets escapes literal dollar signs in credentials before writing YAML.
+// The live config retains the original values.
 func escapeYAMLSecrets(cfg *Config) *Config {
 	out := *cfg
+	out.Metrics.Token = escapeYAMLDollar(cfg.Metrics.Token)
 	if len(cfg.Providers) > 0 {
 		out.Providers = make([]ProviderConfig, len(cfg.Providers))
 		copy(out.Providers, cfg.Providers)

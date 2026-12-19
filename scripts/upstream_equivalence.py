@@ -19,18 +19,24 @@ def build_equivalence(repo, commit: str, fork: str, git, changes, fork_path) -> 
     from upstream_overlap import build_overlap
     overlap = build_overlap(repo, base, commit, fork, changes, fork_path)
     implementation, tests, editorial = [], [], []
+    touches_import = False
     for row in overlap["files"]:
         path = row["fork_path"]
-        if path.startswith("docs/") or path.startswith(".github/") or path.startswith("packaging/"):
+        # A rename can move a file out of an imported package into an editorial directory.
+        if any(name.rpartition("/")[0] in PACKAGES for name in (path, row.get("old_path", ""))):
+            touches_import = True
+        elif path.startswith(("docs/", ".github/", "packaging/")):
             editorial.append(row)
-        elif is_test_path(path):
+            continue
+        if is_test_path(path):
             tests.append(row)
         else:
             implementation.append(row)
     compared = implementation + tests
     if not compared:
         raise ValueError("The commit has no implementation or test files to compare")
-    identical = all(row["status"] in {"identical", "already_absent"} for row in compared)
+    # The fork tree cannot prove what files the pinned module contains.
+    identical = not touches_import and all(row["status"] in {"identical", "already_absent"} for row in compared)
     recommendation = "identical_upstream" if identical else "adapt_upstream"
     status = "ported" if identical else "adapted"
     rationale = (
@@ -49,11 +55,10 @@ def build_equivalence(repo, commit: str, fork: str, git, changes, fork_path) -> 
         "adapt_upstream is the default whenever any compared file differs, is binary, non-UTF-8 or structurally undecided.",
         "A merge commit is compared against its first parent; review its constituent commits separately.",
     ]
-    if any(path.rpartition("/")[0] in PACKAGES for row in compared
-           for path in (row["fork_path"], row.get("old_path", ""))):
-        rationale = ("For directly imported packages, verify the pinned revision with pin-imports and run "
-                     "make test-imports. Keep their sources and tests in the module. Review any remaining "
-                     "files against the fork separately.")
+    if touches_import:
+        rationale = ("The file statuses describe only the fork. Manually verify the imported packages at the "
+                     "revision pinned in go.mod, even for files marked already_absent. Preview any pin change "
+                     "with pin-imports and run make test-imports. Review the remaining files separately.")
     return {"schema_version": 1, "command": "equivalence", "base": base, "target": commit,
             "fork_head": fork, "recommendation": recommendation, "suggested_status": status,
             "identical": identical, "rationale": rationale, "counts": overlap["counts"],

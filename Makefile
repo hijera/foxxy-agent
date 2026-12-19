@@ -94,6 +94,7 @@ build-desktop: ui-build
 # current directory on Windows npm, so it fails at the repo root with a confusing
 # "Could not read package.json" pointing at a file that was never meant to exist.
 # Changing directory works the same way on every platform.
+.PHONY: ui-deps ui-build
 ui-deps:
 	cd external/ui && npm install --no-fund --no-audit
 
@@ -182,10 +183,8 @@ install:
 # published release: make brew VERSION=X.Y.Z
 #
 # `brew-cask-check` installs that rendered cask with a real Homebrew out of a
-# throwaway local tap and checks what it linked (macOS only); BREW_TAP=
-# foxxycode-project/foxxycode-agent checks the published cask by name instead. `brew-publish`
-# commits the rendered cask to the tap foxxycode-project/homebrew-foxxycode-agent, which the
-# release job does for every release.
+# throwaway local tap (macOS only). BREW_TAP=owner/name checks a published tap.
+# For manual publication pass BREW_TAP_REPO with the destination Git URL.
 #
 # `brew-formula` renders the Homebrew formula (packaging/homebrew/foxxycode-formula.rb.tmpl)
 # for the source archive of a release - that is the artefact homebrew/core takes,
@@ -214,7 +213,7 @@ brew-cask-check:
 	scripts/check-homebrew-cask.sh $(if $(BREW_TAP),--tap "$(BREW_TAP)",--cask "$(DIST_DIR)/foxxycode.rb")
 
 brew-publish:
-	scripts/publish-homebrew-tap.sh --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
+	scripts/publish-homebrew-tap.sh --tap-repo "$(BREW_TAP_REPO)" --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
 
 brew-formula:
 	scripts/build-homebrew-formula.sh --version "$(VERSION)" --out "$(DIST_DIR)/formula"
@@ -295,10 +294,17 @@ skills-vendor:
 skills-vendor-check:
 	scripts/vendor-bundled-skills.sh --check
 
+# Prefer the native Python launcher on Windows, where python3 can be a Store alias.
+ifeq ($(OS),Windows_NT)
+PYTHON ?= python
+else
+PYTHON ?= $(shell command -v python3 >/dev/null 2>&1 && echo python3 || echo python)
+endif
+
 # Test every repository adapter that attaches Cursor rules to another host.
 test-agent-rules:
-	python -m unittest -v scripts/test_agent_rule_adapters.py
-	python -m unittest discover -s .kimi-code/tests -v
+	$(PYTHON) -m unittest -v scripts/test_agent_rule_adapters.py
+	$(PYTHON) -m unittest discover -s .kimi-code/tests -v
 	$(MAKE) test-opencode-rules
 
 # Test the project plugin that attaches Cursor rules to OpenCode sessions.
@@ -378,7 +384,18 @@ TEST_TAG_SETS := \
 
 .PHONY: test-imports
 test-imports:
-	python scripts/upstream_imports.py
+	$(PYTHON) scripts/upstream_imports.py
+
+# Run selected Go tests from a clean checkout, with the shipped tags by default.
+# Both -tags spellings (http,ui and "http ui") need assets before Go loads packages.
+.PHONY: test-go
+TEST_ARGS ?= ./...
+TEST_TAGS := $(if $(strip $(TAGS)),$(strip $(TAGS)),$(FULL_TAGS))
+ifneq ($(filter ui,$(subst $(comma), ,$(TEST_TAGS))),)
+test-go: ui-build
+endif
+test-go:
+	go test -tags="$(TEST_TAGS)" $(TEST_ARGS)
 
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
@@ -504,7 +521,6 @@ check-windows:
 	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=swarm ./...
 	GOOS=windows go vet -tags=http,swarm ./...
-	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
 
@@ -546,6 +562,7 @@ fmt-check:
 	if [ -n "$$out" ]; then \
 		echo "gofmt -s would reformat these files (fix: gofmt -s -w <file>):" >&2; \
 		echo "$$out" >&2; \
+		echo "For an existing Windows checkout with CRLF files, see CONTRIBUTING.md (Code style)." >&2; \
 		exit 1; \
 	fi
 

@@ -139,8 +139,10 @@ sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb   # or: sudo dnf install
 
 **macOS** - the Homebrew cask from the same release:
 
+If the publisher provides a tap, replace **`owner/name`** with its name. Otherwise download the macOS archive from [Releases](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Or download an archive for your platform from **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** and put the **`foxxycode`** binary on **`PATH`**. Every method is in **[`docs/getting-started/install.md`](docs/getting-started/install.md)**.
@@ -167,8 +169,10 @@ Upgrade later with **`foxxycode update -y`** ([How to update](#how-to-update)).
 
 **Install with Go (lean module default, no `http` / UI tags)**
 
+Run this command from the root of a clone. Versioned installation with `@latest` is incompatible with the `replace` directive in `go.mod`.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
 Note: `go install` names the binary after the package directory (**`foxxycode`**). For **`foxxycode http`**, the bundled SPA, scheduler, and memory, use a **release archive** or **build from source** (see [Install](#install)).
@@ -708,7 +712,7 @@ FoxxyCode is one source tree and one binary; builds differ by their **tag set** 
 | **Full build from source** | `make build TAGS="http ui scheduler memory cli browser gateway"` | same as the release archive | Anyone hacking on the fork, or building for a platform the releases do not cover |
 | **Lean, ACP only** | `make build` (no tags) | ACP server, sessions, prompts, tools | Embedding into an editor or a script over ACP, and minimal containers (`scratch`, distroless, read-only rootfs): no HTTP, no SPA, no scheduler, no memory - the smallest binary |
 | **Messenger gateway** | already in the CLI release archive and the desktop app; slim self-build: `make build TAGS="http ui scheduler memory gateway.telegram"` or `docker-compose.dev.yml` | the `foxxycode gateway` subcommand | A Telegram bot with per-user isolated sessions. Only the published Docker image lacks the `gateway` tag - build your own image for that |
-| **`go install`** | `go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest` | no optional tags | A quick try when all you need is ACP. No `foxxycode http`, no SPA, no scheduler - use a release archive for those |
+| **`go install`** | `go install ./cmd/foxxycode` | no optional tags | A quick try when all you need is ACP. No `foxxycode http`, no SPA, no scheduler - use a release archive for those |
 
 For a non-standard tag set, the **`python scripts/build.py`** wizard offers tag presets and
 target platforms - see **[docs/contributing/build.md](docs/contributing/build.md#interactive-build-wizard)**.

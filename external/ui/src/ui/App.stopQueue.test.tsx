@@ -918,7 +918,9 @@ test("a failed Stop of a watched turn resumes the relay after the frame it showe
   expect(stopAlert).toHaveTextContent(/stop.*try again/i);
   await waitFor(() => expect(backend.relays).toHaveLength(2));
   const rejoin = backend.requests
-    .filter((r) => r.path.startsWith(`/foxxycode/sessions/${A}/composer-stream`))
+    .filter((r) =>
+      r.path.startsWith(`/foxxycode/sessions/${A}/composer-stream`),
+    )
     .at(-1)!;
   expect(new Headers(rejoin.init.headers).get("Last-Event-ID")).toBe("1");
   await act(async () => {
@@ -993,7 +995,9 @@ test("a failed Stop does not bring an answered permission prompt back", async ()
   });
   fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }));
   await waitFor(() =>
-    expect(backend.count(`/foxxycode/sessions/${A}/permission`, "POST")).toBe(1),
+    expect(backend.count(`/foxxycode/sessions/${A}/permission`, "POST")).toBe(
+      1,
+    ),
   );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull(),
@@ -1078,7 +1082,9 @@ test("a turn stopped at its permission prompt leaves nothing waiting for the rea
     expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument(),
   );
   await waitFor(() =>
-    expect(backend.count(`/foxxycode/sessions/${A}/messages`)).toBeGreaterThan(2),
+    expect(backend.count(`/foxxycode/sessions/${A}/messages`)).toBeGreaterThan(
+      2,
+    ),
   );
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2031,4 +2037,150 @@ describe("a send the server never took keeps the prompt and its images", () => {
       await screen.findByText(/413/, { selector: ".msg-system-preview" }),
     ).toBeInTheDocument();
   });
+});
+
+describe("paste-chip recovery", () => {
+  test("accepting one send preserves a new paste of the same range", async () => {
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    const admitted = deferred<Response>();
+    backend.override = (r) => {
+      if (r.path === "/foxxycode/ide/paste-classify")
+        return json({
+          kind: "file",
+          pathRel: "a.go",
+          startLine: 1,
+          endLine: 1,
+        });
+      if (r.path === "/v1/responses" && !backend.posts.length) {
+        backend.posts.push({
+          sid: A,
+          stream: new ControlledStream(r.init.signal),
+        });
+        return admitted.promise;
+      }
+      return undefined;
+    };
+    await mount();
+    for (const literal of ["first pasted fragment", "second pasted fragment"]) {
+      fireEvent.paste(composer(), {
+        clipboardData: { getData: () => literal },
+      });
+      await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+      if (literal === "first pasted fragment") {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(backend.posts).toHaveLength(1));
+      }
+    }
+    await act(async () => {
+      admitted.resolve(backend.posts[0]!.stream.response);
+      backend.posts[0]!.stream.end();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(2));
+    const requests = backend.requests.filter((r) => r.path === "/v1/responses");
+    expect(
+      JSON.parse(String(requests[1]!.init.body)).attachments[0].source.literal,
+    ).toBe("second pasted fragment");
+  });
+
+  test("a refused first post returns the literal to the newly opened chat", async () => {
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    history.replaceState(null, "", "/#/");
+    let refused = false;
+    backend.override = (r) => {
+      if (r.path === "/foxxycode/ide/paste-classify")
+        return json({
+          kind: "file",
+          pathRel: "a.go",
+          startLine: 1,
+          endLine: 1,
+        });
+      if (r.path === "/v1/responses" && !refused) {
+        refused = true;
+        return json({ error: { message: "too large" } }, 413);
+      }
+      return undefined;
+    };
+    render(
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.paste(composer(), {
+      clipboardData: { getData: () => "unsaved first paste" },
+    });
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    const requests = backend.requests.filter((r) => r.path === "/v1/responses");
+    expect(
+      JSON.parse(String(requests[1]!.init.body)).attachments?.[0].source
+        .literal,
+    ).toBe("unsaved first paste");
+  });
+
+  test("Stop during the pre-send wait preserves the copied literal for retry", async () => {
+    const gate = deferred<void>();
+    const beforeSend = vi.fn(() => gate.promise);
+    (
+      window as unknown as { foxxycodeBeforeSend?: typeof beforeSend }
+    ).foxxycodeBeforeSend = beforeSend;
+    window.sessionStorage.setItem("foxxycode.embed", "intellij");
+    backend.override = (r) =>
+      r.path === "/foxxycode/ide/paste-classify"
+        ? json({ kind: "file", pathRel: "a.go", startLine: 1, endLine: 1 })
+        : undefined;
+    await mount();
+    fireEvent.paste(composer(), {
+      clipboardData: { getData: () => "copied literal body" },
+    });
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(beforeSend).toHaveBeenCalled());
+    fireEvent.click(stop());
+    gate.resolve();
+    await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    const request = backend.requests.find((r) => r.path === "/v1/responses")!;
+    const body = JSON.parse(String(request.init.body));
+    expect(body.attachments[0].source.literal).toBe("copied literal body");
+    expect(body.metadata.ideSnapshotId).toBeTruthy();
+    delete (window as unknown as { foxxycodeBeforeSend?: unknown })
+      .foxxycodeBeforeSend;
+    window.sessionStorage.removeItem("foxxycode.embed");
+  });
+});
+
+test("a discarded paste stays out of a later typed mention in another chat", async () => {
+  window.sessionStorage.setItem("foxxycode.embed", "intellij");
+  backend.override = (r) =>
+    r.path === "/foxxycode/ide/paste-classify"
+      ? json({ kind: "file", pathRel: "a.go", startLine: 1, endLine: 1 })
+      : undefined;
+  await mount();
+  fireEvent.paste(composer(), {
+    clipboardData: { getData: () => "DISCARDED ORIGINAL" },
+  });
+  await waitFor(() => expect(composer()).toHaveValue("@a.go:1-1 "));
+  await send("unrelated prompt");
+  backend.activity.set(A, false);
+  await act(async () => {
+    backend.posts[0]!.stream.end();
+  });
+  await navigate(B);
+  fireEvent.change(composer(), { target: { value: "show current @a.go:1-1" } });
+  await screen.findByRole("button", { name: "Send" });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(backend.posts).toHaveLength(2));
+  const bodies = backend.requests
+    .filter((r) => r.path === "/v1/responses")
+    .map((r) => JSON.parse(String(r.init.body)));
+  expect(bodies[0].attachments).toBeUndefined();
+  expect(bodies[1].attachments).toBeUndefined();
 });

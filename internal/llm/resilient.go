@@ -131,7 +131,8 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context, _ *attemptClock) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		return p.inner.Complete(ctx, stripped, tools)
 	})
 }
@@ -139,6 +140,7 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
 	ctx, finish := startDiagnosticCall(ctx, "stream")
 	defer finish()
+	hasReceiver := onChunk != nil && ctx.Value(idleGuardOnlyKey{}) == nil
 	started := time.Now()
 	var first sync.Once
 	// Only a request the endpoint refused outright can be safely re-issued: once a
@@ -158,7 +160,7 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 	}
 	resp, err := p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded))
+		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded, hasReceiver))
 	})
 	if emitted.Load() || !isVisionRejection(err, messages) {
 		return resp, err
@@ -166,8 +168,9 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
 	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		attempt.Add(1)
-		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded))
+		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded, hasReceiver))
 	})
 }
 
@@ -541,10 +544,14 @@ func isRetryableLLMError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	// A request the provider refused for its size is refused again the same
-	// way. Typed statuses already keep it out of the switch below, but an
-	// error that reached this far as text is read for a status by its digits,
-	// and "your messages resulted in 4500 tokens" holds a "500 ".
+	// The message of an in-band error can itself describe a transport
+	// failure. Never replay a delivered delta, whatever the message says.
+	var sse *streamServerError
+	if errors.As(err, &sse) && sse.emitted {
+		return false
+	}
+	// Retrying a context refusal requires a smaller request, even when
+	// the provider wraps it in an otherwise retryable status.
 	if IsContextOverflow(err) {
 		return false
 	}
@@ -743,6 +750,12 @@ func httpStatusFromError(err error) int {
 		return dev.status
 	}
 	s := err.Error()
+	if code := outageStatusFromText(s); code != 0 {
+		return code
+	}
+	// The fallback also sees counts in the middle of a message. Remove
+	// complete counts before looking for a status anywhere in the text.
+	s = tokenCountInError.ReplaceAllString(s, "")
 	for _, code := range []int{429, 408, 500, 502, 503, 504} {
 		needle := strconv.Itoa(code)
 		if strings.Contains(s, needle+" ") || strings.Contains(s, `"code":"`+needle+`"`) {
@@ -750,6 +763,28 @@ func httpStatusFromError(err error) int {
 		}
 	}
 	return 0
+}
+
+const tokenCountSuffix = `\s+(?:(?:input|output|prompt|completion)\s+)?tokens?\b`
+
+var (
+	tokenCountInError   = regexp.MustCompile(`(?i)\b\d+` + tokenCountSuffix)
+	labeledOutageStatus = regexp.MustCompile(`(?i)\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)(?:\s*[:=]\s*|\s+)(408|429|5\d\d)\b`)
+	leadingOutageStatus = regexp.MustCompile(`(?i)(?:^|\b(?:codex|openai|anthropic) (?:stream|complete):)\s*(408|429|5\d\d)\b(` + tokenCountSuffix + `)?`)
+)
+
+// A flattened error can start with a bare status, including just after
+// the provider prefix. Keep "503 input tokens" a count in that position.
+func outageStatusFromText(text string) int {
+	match := labeledOutageStatus.FindStringSubmatch(text)
+	if match == nil {
+		match = leadingOutageStatus.FindStringSubmatch(text)
+		if match == nil || match[2] != "" {
+			return 0
+		}
+	}
+	code, _ := strconv.Atoi(match[1])
+	return code
 }
 
 // HTTPStatus returns the HTTP status behind a provider error, or 0 when the error is not an

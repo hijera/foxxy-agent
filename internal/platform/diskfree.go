@@ -11,8 +11,8 @@ var ErrDiskFreeUnsupported = errors.New("the free space of this disk cannot be r
 // DiskFree reports what the disk holding path has: the bytes a process without
 // privileges can still write there (the reserve of the superuser on Unix and
 // the share over an account's quota on Windows do not count) and the size of
-// the disk. The path must exist. It is one system call that reads no file, so
-// it is cheap enough to ask on every scrape.
+// the disk. The path must name an existing file or directory. A directory
+// takes one system call, cheap enough to ask on every scrape.
 func DiskFree(path string) (availableBytes, sizeBytes uint64, err error) {
 	available, size, err := readDiskFree(path)
 	if err != nil {

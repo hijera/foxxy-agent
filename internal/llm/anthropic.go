@@ -30,12 +30,15 @@ type anthropicProvider struct {
 	deterministic bool
 }
 
-// withTuning copies the generation knobs a caller may set beyond model, budget
-// and temperature. NoThinking has no Anthropic counterpart: extended thinking is
-// only ever on when a reasoning effort is selected.
+// withTuning applies the same thinking choice to the request and its replay.
 func (p *anthropicProvider) withTuning(in ProviderInput) *anthropicProvider {
 	p.stop = in.Stop
 	p.deterministic = in.Deterministic
+	if in.NoThinking && p.reasoningEffort == "" {
+		if t := config.ClaudeThinkingFor(p.model); t.OnByDefault && !t.AlwaysOn {
+			p.reasoningEffort = reasoningOff
+		}
+	}
 	return p
 }
 
@@ -152,7 +155,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	stream := p.client.Messages.NewStreaming(ctx, params)
 	defer func() { _ = stream.Close() }()
 
-	var fullContent string
+	var contentBuf strings.Builder
 	var toolCalls []ToolCall
 	var stopReason string
 	var inputTokens, outputTokens, cachedInputTokens int
@@ -167,9 +170,10 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	// the whole answer, text and thinking blocks included, so the keys of this
 	// map are not 0..n-1: a tool_use behind a text block sits at index 1.
 	type toolUseAccum struct {
-		id    string
-		name  string
-		input string
+		id      string
+		name    string
+		initial string
+		input   string
 	}
 	toolUseMap := make(map[int64]*toolUseAccum)
 
@@ -203,39 +207,55 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	// model is writing, and never through emit (see openai_stream.go).
 	progress := func() { onChunk(StreamChunk{Progress: true}) }
 
+	// A gateway can put the first fragment in content_block_start. Keep
+	// the visible stream and the signed replay in sync for both event types.
+	writeText := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		contentBuf.WriteString(text)
+		if b != nil {
+			b.text.WriteString(text)
+		}
+		emit(StreamChunk{TextDelta: text})
+	}
+	writeThinking := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		// Separate thinking blocks for display only. Each signature covers
+		// the original text of its block.
+		if b != nil {
+			if b.thinking.Len() == 0 && thinkingBuf.Len() > 0 {
+				thinkingBuf.WriteString("\n\n")
+				emit(StreamChunk{ReasoningDelta: "\n\n"})
+			}
+			b.thinking.WriteString(text)
+		}
+		thinkingBuf.WriteString(text)
+		emit(StreamChunk{ReasoningDelta: text})
+	}
+
 	for stream.Next() {
 		event := stream.Current()
 		switch e := event.AsAny().(type) {
 		case anthropic.ContentBlockDeltaEvent:
 			switch d := e.Delta.AsAny().(type) {
 			case anthropic.TextDelta:
-				fullContent += d.Text
-				if b := blockLog[e.Index]; b != nil {
-					b.Text += d.Text
-				}
-				emit(StreamChunk{TextDelta: d.Text})
+				writeText(blockLog[e.Index], d.Text)
 			case anthropic.ThinkingDelta:
-				b := blockLog[e.Index]
-				// A later thinking block (a progress note before the next tool
-				// call) reads as a paragraph of its own.
-				if d.Thinking != "" && b != nil && b.Thinking == "" && thinkingBuf.Len() > 0 {
-					thinkingBuf.WriteString("\n\n")
-					emit(StreamChunk{ReasoningDelta: "\n\n"})
-				}
-				if b != nil {
-					b.Thinking += d.Thinking
-				}
-				thinkingBuf.WriteString(d.Thinking)
-				emit(StreamChunk{ReasoningDelta: d.Thinking})
+				writeThinking(blockLog[e.Index], d.Thinking)
 			case anthropic.SignatureDelta:
 				if b := blockLog[e.Index]; b != nil {
-					b.Signature = d.Signature
+					b.signature.WriteString(d.Signature)
 				}
 				progress()
 			case anthropic.InputJSONDelta:
 				// Fire regardless of the lookup: the bytes arrived either way, and
 				// this is the Anthropic twin of the openai tool-argument case.
-				if acc, ok := toolUseMap[e.Index]; ok {
+				if acc, ok := toolUseMap[e.Index]; ok && d.PartialJSON != "" {
 					acc.input += d.PartialJSON
 					// Argument fragments stay on emit: a retry after them would
 					// replay the fragments into the same progress state, doubling
@@ -245,20 +265,38 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				progress()
 			}
 
+		case anthropic.ContentBlockStopEvent:
+			// Only the stop confirms a call without argument deltas. Its
+			// initial input is usually {}, but a gateway may send it in full.
+			if acc := toolUseMap[e.Index]; acc != nil && acc.input == "" {
+				acc.input = acc.initial
+			}
+			if b := blockLog[e.Index]; b != nil {
+				b.stopped = true
+			}
+
 		case anthropic.ContentBlockStartEvent:
 			cb := e.ContentBlock
 			switch cb.Type {
 			case anthropicBlockThinking:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockThinking, Signature: cb.Signature}
+				b := &anthropicStreamBlock{kind: cb.Type}
+				b.signature.WriteString(cb.Signature)
+				blockLog[e.Index] = b
+				writeThinking(b, cb.Thinking)
+				continue
 			case anthropicBlockRedacted:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockRedacted, Data: cb.Data}
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, data: cb.Data}
 			case anthropicBlockText:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockText}
+				b := &anthropicStreamBlock{kind: cb.Type}
+				blockLog[e.Index] = b
+				writeText(b, cb.Text)
+				continue
 			case anthropicBlockToolUse:
-				blockLog[e.Index] = &anthropicReplayBlock{Type: anthropicBlockToolUse, ID: cb.ID}
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, id: cb.ID}
 				toolUseMap[e.Index] = &toolUseAccum{
-					id:   cb.ID,
-					name: cb.Name,
+					id:      cb.ID,
+					name:    cb.Name,
+					initial: cb.JSON.Input.Raw(),
 				}
 				// An announcement is a hint, not output: it goes to onChunk
 				// directly, as the openai path does, so a stream cut while the
@@ -268,8 +306,13 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageDeltaEvent:
-			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
-			outputTokens = int(e.Usage.OutputTokens)
+			// A usage-only update may follow the terminal delta.
+			if e.Delta.StopReason != "" {
+				stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
+			}
+			if e.Usage.JSON.OutputTokens.Valid() {
+				outputTokens = int(e.Usage.OutputTokens)
+			}
 			// A final delta normally carries only output usage. Anthropic may
 			// also replace the input counters after a model fallback mid-stream.
 			if anthropicDeltaReportsInput(e.Usage) {
@@ -288,6 +331,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageStartEvent:
+			outputTokens = int(e.Message.Usage.OutputTokens)
 			uncachedInput = e.Message.Usage.InputTokens
 			cacheCreation = e.Message.Usage.CacheCreationInputTokens
 			cacheRead = e.Message.Usage.CacheReadInputTokens
@@ -297,6 +341,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		}
 	}
 
+	fullContent := contentBuf.String()
 	if err := stream.Err(); err != nil {
 		if errors.Is(err, context.Canceled) {
 			partialTools := finalizeAnthropicToolUses()
@@ -512,12 +557,8 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 				params.OutputConfig.Effort = anthropic.OutputConfigEffort(p.reasoningEffort)
 			}
 		}
-		// They take no sampling parameters either: a configured temperature
-		// stays off the request, and one the caller asked for travels, as next
-		// to extended thinking, for the backend to answer.
-		if p.tempSet {
-			params.Temperature = anthropic.Float(p.temp)
-		}
+		// Adaptive models do not take sampling parameters, even with thinking
+		// disabled. Validate rejects a caller's non-default temperature.
 	} else if budget >= anthropicMinThinkingBudget {
 		// Extended thinking requires room for a response beyond the thinking budget
 		// and forbids a custom temperature (only the default is allowed).

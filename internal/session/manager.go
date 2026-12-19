@@ -1468,6 +1468,11 @@ type PromptRunOpts struct {
 	// language of the prompt; turn-scoped like SurfaceSystemPrompt.
 	Lang string
 
+	// IDESnapshotID binds one pre-send editor snapshot to this prompt. It is
+	// turn-scoped and never persisted; background turns carry no ID and cannot
+	// consume another submission's unsaved buffers.
+	IDESnapshotID string
+
 	// BackgroundWake says the prompt was not typed by anybody: finished
 	// background tasks that finished with notification enabled started this
 	// turn, and the prompt is the instruction that reports them. The turn's
@@ -1974,6 +1979,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if opts != nil && strings.TrimSpace(opts.SurfaceSystemPrompt) != "" {
 		state.SetSurfaceSystemPrompt(opts.SurfaceSystemPrompt)
 		defer state.SetSurfaceSystemPrompt("")
+	}
+	if opts != nil && strings.TrimSpace(opts.IDESnapshotID) != "" {
+		state.SetIDESnapshotID(opts.IDESnapshotID)
+		defer state.SetIDESnapshotID("")
 	}
 	if opts != nil && opts.Restriction != nil {
 		state.SetTurnRestriction(opts.Restriction)

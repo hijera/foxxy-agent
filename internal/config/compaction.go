@@ -59,7 +59,7 @@ type CompactionConfig struct {
 	// AutoEnabled controls the threshold trigger independently of manual compaction.
 	AutoEnabled *bool `yaml:"auto_enable"`
 
-	// Model selects a cfg.models entry for the summarization pass. Empty uses agent.model.
+	// Model selects a cfg.models entry for the summarization pass. Empty uses the session model.
 	Model string `yaml:"model"`
 
 	// FallbackModels are the models[].model ids tried, in order, when the
@@ -90,15 +90,15 @@ type CompactionConfig struct {
 	ResultEviction ResultEviction `yaml:"result_eviction"`
 }
 
+// Compaction is the upstream name of CompactionConfig.
+type Compaction = CompactionConfig
+
 // ResultEviction is the YAML compaction.result_eviction section: collapsing
 // superseded tool results to short placeholders when building the LLM request,
 // so paging a large file, a wide search or a fan-out of directory listings cannot
 // pin dead lines in every later turn. Unmarked read and grep results go by a
 // window of results (KeepRecent); the listings of glob, print_tree, websearch and
 // webfetch go by a fixed window of whole steps (internal/agent).
-// Compaction is the upstream name of CompactionConfig.
-type Compaction = CompactionConfig
-
 type ResultEviction struct {
 	// Enabled toggles the projection. A nil pointer means the default (true).
 	Enabled *bool `yaml:"enable"`
