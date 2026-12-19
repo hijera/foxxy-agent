@@ -3,7 +3,10 @@ package session
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
 // UserMessageText is what a text surface - the console, an editor over ACP -
@@ -14,8 +17,12 @@ import (
 // there. A prompt typed in the console names its pictures with those markers
 // itself, and is shown as typed.
 func UserMessageText(content string) string {
+	return userMessageText(content, nil)
+}
+
+func userMessageText(content string, parts []llm.ImagePart) string {
 	text, withAssets := displayPrompt(content)
-	marks := attachmentPlaceholders(withAssets, text)
+	marks := attachmentPlaceholders(withAssets, text, parts)
 	if len(marks) == 0 {
 		return text
 	}
@@ -28,7 +35,7 @@ func UserMessageText(content string) string {
 // attachmentPlaceholders names the files the <foxxycode_session_assets> note of a
 // message lists (filePathsNote in internal/agent: one "- <path>" line each,
 // the original name in parentheses when the saved one differs).
-func attachmentPlaceholders(content, text string) []string {
+func attachmentPlaceholders(content, text string, parts []llm.ImagePart) []string {
 	const open, close = "<foxxycode_session_assets>", "</foxxycode_session_assets>"
 	var out []string
 	images := 0
@@ -47,7 +54,7 @@ func attachmentPlaceholders(content, text string) []string {
 			if !ok || entry == "" {
 				continue
 			}
-			name := attachmentName(entry)
+			name := attachmentName(entry, parts)
 			if isPictureName(name) {
 				images++
 				mark := fmt.Sprintf("[image #%d]", images)
@@ -64,7 +71,17 @@ func attachmentPlaceholders(content, text string) []string {
 
 // Match the outer parentheses of the original name, which may have its
 // own parentheses, as in "saved.pdf (book (copy).pdf)".
-func attachmentName(entry string) string {
+func attachmentName(entry string, parts []llm.ImagePart) string {
+	// Match the complete asset line. A literal filename may itself end in
+	// parentheses, and the saved and original names may both contain them.
+	for _, p := range parts {
+		if p.FilePath == "" || p.Name == "" {
+			continue
+		}
+		if entry == p.FilePath || entry == p.FilePath+" ("+p.Name+")" {
+			return p.Name
+		}
+	}
 	if strings.HasSuffix(entry, ")") {
 		depth := 0
 		for i := len(entry) - 1; i > 0; i-- {
@@ -74,7 +91,18 @@ func attachmentName(entry string) string {
 			case '(':
 				depth--
 				if depth == 0 && entry[i-1] == ' ' {
-					return entry[i+1 : len(entry)-1]
+					original := entry[i+1 : len(entry)-1]
+					saved := filepath.Base(entry[:i-1])
+					// Legacy notes can lack image parts. For extensionless
+					// names only a collision suffix distinguishes the alias
+					// "README_1 (README)" from the literal "photo (1)".
+					if filepath.Ext(original) == "" || filepath.Ext(saved) == "" {
+						suffix, ok := strings.CutPrefix(saved, original+"_")
+						if n, err := strconv.Atoi(suffix); !ok || err != nil || n < 1 {
+							return filepath.Base(entry)
+						}
+					}
+					return original
 				}
 			}
 		}

@@ -58,7 +58,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			// (mention.ForDisplay, the web UI's stripFoxxyCodeAttachments twin),
 			// and the files saved with it as [image #N] or [file: name], since
 			// a text surface cannot show the picture (UserMessageText).
-			content := UserMessageText(msg.Content)
+			content := userMessageText(msg.Content, msg.ImageParts)
 			if content != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "user_message_chunk",

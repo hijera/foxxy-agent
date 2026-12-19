@@ -176,19 +176,38 @@
       column: column || 0,
     });
   }
+  // Thrown values can have throwing getters, cycles or no string conversion.
+  function describeValue(value) {
+    try {
+      if (value instanceof Error) return String(value.name) + ": " + String(value.message);
+      if (typeof value === "object") {
+        var encoded = JSON.stringify(value);
+        if (encoded !== undefined) return encoded;
+      }
+    } catch (e) {
+      // Try the value's own string representation below.
+    }
+    try {
+      return String(value);
+    } catch (e) {
+      return "[unprintable]";
+    }
+  }
+  function exceptionText(value, fallback, withName) {
+    try {
+      var message = value && value.message;
+      if (message) {
+        var prefix = withName ? String(value.name || "Error") + ": " : "";
+        return prefix + String(message);
+      }
+    } catch (e) {
+      // Prefer the browser's own diagnostic when the thrown value is opaque.
+    }
+    return fallback || describeValue(value);
+  }
   function describe(args) {
     var parts = [];
-    for (var i = 0; i < args.length; i++) {
-      var a = args[i];
-      if (a instanceof Error) parts.push(a.name + ": " + a.message);
-      else if (typeof a === "object") {
-        try {
-          parts.push(JSON.stringify(a));
-        } catch (e) {
-          parts.push(String(a));
-        }
-      } else parts.push(String(a));
-    }
+    for (var i = 0; i < args.length; i++) parts.push(describeValue(args[i]));
     return parts.join(" ");
   }
   ["error", "warn"].forEach(function (level) {
@@ -215,9 +234,7 @@
       }
       report(
         "error",
-        ev.error && ev.error.message
-          ? (ev.error.name || "Error") + ": " + ev.error.message
-          : ev.message,
+        exceptionText(ev.error, ev.message, true),
         ev.filename,
         ev.lineno,
         ev.colno,
@@ -226,12 +243,7 @@
     true,
   );
   window.addEventListener("unhandledrejection", function (ev) {
-    var r = ev.reason;
-    report(
-      "error",
-      "Unhandled rejection: " +
-        (r && r.message ? r.message : describe([r])),
-    );
+    report("error", "Unhandled rejection: " + exceptionText(ev.reason, "", false));
   });
 
   // Escape inside the frame still reaches the window, which owns the key.

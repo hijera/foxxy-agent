@@ -115,3 +115,20 @@ func TestReplayConversationDistinguishesSteerFromDeferredPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayUsesOriginalAttachmentName(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	msg := llm.Message{Role: llm.RoleUser, Content: "hello\n<foxxycode_session_assets>\n- /a/photo (1)\n- /a/saved (name (copy))\n</foxxycode_session_assets>",
+		ImageParts: []llm.ImagePart{{FilePath: "/a/photo (1)", Name: "photo (1)"}, {FilePath: "/a/saved", Name: "name (copy)"}}}
+	if err := m.replayConversation("sess_assets", []llm.Message{msg}, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.ups) != 1 {
+		t.Fatal(sender.ups)
+	}
+	frame, ok := sender.ups[0].(acp.MessageChunkUpdate)
+	if !ok || frame.Content.Text != "[file: photo (1)] [file: name (copy)] hello" {
+		t.Fatalf("replayed %+v", frame)
+	}
+}

@@ -51,3 +51,59 @@ test("Canvas picks only a unique target and never sends a truncated selector", (
     iframe.remove();
   }
 });
+
+test("Canvas reports unprintable exceptions without throwing a second error", () => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  const win = iframe.contentWindow as Window & typeof globalThis;
+  const post = vi.spyOn(win.parent, "postMessage").mockImplementation(() => {});
+  try {
+    win.eval(bridge);
+    win.dispatchEvent(
+      new win.MessageEvent("message", {
+        source: win.parent,
+        origin: window.location.origin,
+        data: { proto: "foxxycode-canvas/1", type: "hello" },
+      }),
+    );
+    const cycle = Object.create(null);
+    cycle.self = cycle;
+    const rejected = new win.Event("unhandledrejection");
+    Object.defineProperty(rejected, "reason", { value: cycle });
+    win.dispatchEvent(rejected);
+    win.dispatchEvent(
+      new win.ErrorEvent("error", {
+        error: { message: Symbol("detail") },
+        filename: "app.js",
+        lineno: 12,
+      }),
+    );
+    win.dispatchEvent(
+      new win.ErrorEvent("error", {
+        error: {
+          get message() {
+            throw new Error("getter");
+          },
+        },
+        message: "page failed",
+      }),
+    );
+    const reports = post.mock.calls
+      .map(([m]) => m)
+      .filter((m) => m.type === "console");
+    expect(reports).toEqual([
+      expect.objectContaining({
+        message: "Unhandled rejection: [unprintable]",
+      }),
+      expect.objectContaining({
+        message: "Error: Symbol(detail)",
+        source: "app.js",
+        line: 12,
+      }),
+      expect.objectContaining({ message: "page failed" }),
+    ]);
+  } finally {
+    post.mockRestore();
+    iframe.remove();
+  }
+});

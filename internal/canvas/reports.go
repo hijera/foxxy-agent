@@ -101,8 +101,14 @@ func (r *Reports) Put(rep Report) {
 			prev.Closed, prev.At = true, rep.At
 		}
 		rep = prev
-	} else if closed, ok := r.closed[k]; ok && rep.Stamp == closed.Stamp {
-		delete(r.closed, k)
+	} else {
+		// A new load can arrive before a waiter woken by the close has
+		// reacquired the lock. Preserve that close just like a late one.
+		if ok && prev.Closed && prev.Stamp != "" && prev.Stamp != rep.Stamp {
+			r.closed[k] = prev
+		} else if closed, found := r.closed[k]; found && rep.Stamp == closed.Stamp {
+			delete(r.closed, k)
+		}
 	}
 	if _, ok := r.entries[k]; !ok {
 		r.order = append(r.order, k)

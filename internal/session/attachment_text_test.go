@@ -40,6 +40,11 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 			"[image #1]",
 		},
 		{
+			"literal parentheses and disambiguated names",
+			"hello" + note("- /a/photo (1)", "- /a/photo (1)_1 (photo (1))", "- /a/notes (final (copy))", "- /a/README_1 (README)"),
+			"[file: photo (1)] [file: photo (1)] [file: notes (final (copy))] [file: README] hello",
+		},
+		{
 			"no files",
 			"just text",
 			"just text",
@@ -70,7 +75,7 @@ func TestUserMessageTextOnlyNamesCompleteTopLevelAssetNotes(t *testing.T) {
 	if got := UserMessageText(txt + "\n" + note); got != "[file: report.pdf] @doc.md" {
 		t.Fatalf("with an uploaded file: %q", got)
 	}
-	if got := attachmentPlaceholders("<foxxycode_session_assets>\n- /a/report.pdf", ""); len(got) != 0 {
+	if got := attachmentPlaceholders("<foxxycode_session_assets>\n- /a/report.pdf", "", nil); len(got) != 0 {
 		t.Fatalf("incomplete note: %q", got)
 	}
 }

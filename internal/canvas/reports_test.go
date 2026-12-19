@@ -132,3 +132,27 @@ func TestReportsKeepOldClosureAcrossCurrentConsoleUpdates(t *testing.T) {
 		t.Fatalf("reopened report = %+v, fresh = %v", rep, fresh)
 	}
 }
+
+func TestReportsRememberCloseBeforeNextLoad(t *testing.T) {
+	for _, loaded := range []bool{false, true} {
+		r := NewReports()
+		old := Report{SessionID: "s", FrameID: "f", Stamp: "old", Loaded: true, Title: "old page"}
+		if loaded {
+			r.Put(old)
+		}
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+		got, fresh := r.Wait(context.Background(), "s", "f", "old", 0)
+		if !fresh || !got.Closed || got.Stamp != "old" || got.Loaded != loaded || (loaded && got.Title != old.Title) {
+			t.Fatalf("loaded=%v: lost old close: %+v fresh=%v", loaded, got, fresh)
+		}
+		if current, ok := r.Get("s", "f"); !ok || current.Stamp != "new" || current.Closed {
+			t.Fatalf("current = %+v", current)
+		}
+		r.Put(old)
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+		if got, fresh := r.Wait(context.Background(), "s", "f", "old", 0); fresh || got.Closed {
+			t.Fatalf("stale close after reopening: %+v", got)
+		}
+	}
+}
