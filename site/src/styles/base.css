@@ -102,6 +102,8 @@ p {
   align-items: center;
   gap: 16px;
   min-height: 74px;
+  /* Let the navigation grow past the default container cap on wide screens with large text. */
+  max-width: max(var(--container), 60rem);
 }
 
 .brand {
@@ -225,7 +227,7 @@ p {
   margin-left: auto;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1120px), (max-width: 70em) {
   .menu-btn {
     display: inline-grid;
   }
@@ -594,13 +596,13 @@ p {
   gap: 16px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1120px), (max-width: 70em) {
   .install-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 620px) {
+@media (max-width: 620px), (max-width: 30em) {
   .install-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -608,6 +610,7 @@ p {
 
 .install-card {
   --platform: #21a9ff;
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-rows: subgrid;
   grid-row: span 4;
@@ -691,7 +694,6 @@ p {
   padding-top: 12px;
   border-top: 1px solid var(--border);
   font-size: 0.9rem;
-  overflow-wrap: anywhere;
 }
 
 .install-guide summary,

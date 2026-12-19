@@ -3822,9 +3822,7 @@
         },
         "cline": {
           "sandbox": {
-            "s": "partial",
-            "en": "cloud sessions",
-            "ru": "облачные сессии"
+            "s": "unknown"
           },
           "permissions": {
             "s": "yes",
@@ -4240,6 +4238,10 @@
     {
       "label": "Cline documentation",
       "url": "https://docs.cline.bot/"
+    },
+    {
+      "label": "Cline Cloud task deprecation",
+      "url": "https://docs.cline.bot/joining-replit"
     },
     {
       "label": "Cline repository",
