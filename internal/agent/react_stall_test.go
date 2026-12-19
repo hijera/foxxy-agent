@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,13 +28,21 @@ type stallSender struct {
 	resumePermissionSender
 	mu      sync.Mutex
 	retries []acp.LLMRetryUpdate
+	events  []string
 }
 
 func (s *stallSender) SendSessionUpdate(_ string, update interface{}) error {
-	if u, ok := update.(acp.LLMRetryUpdate); ok {
-		s.mu.Lock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch u := update.(type) {
+	case acp.LLMRetryUpdate:
 		s.retries = append(s.retries, u)
-		s.mu.Unlock()
+	case acp.ToolCallUpdate:
+		s.events = append(s.events, "call:"+u.ToolCallID)
+	case acp.MessageChunkUpdate:
+		if u.SessionUpdate == acp.UpdateTypeAgentMessageChunk && u.Content.Text != "" {
+			s.events = append(s.events, u.Content.Text)
+		}
 	}
 	return nil
 }
@@ -90,6 +99,7 @@ type stallBehaviour struct {
 	// alongside err: a stream the transport cut mid-answer, part of whose calls
 	// arrived whole.
 	cutWithToolCalls []llm.ToolCall
+	streamedCall     *llm.ToolCall
 }
 
 // stallProvider simulates the reported hub. Each entry of script says how the
@@ -145,6 +155,11 @@ func (p *stallProvider) Stream(ctx context.Context, messages []llm.Message, _ []
 	}
 
 	switch {
+	case b.streamedCall != nil:
+		onChunk(llm.StreamChunk{ToolCallNamed: b.streamedCall})
+		onChunk(llm.StreamChunk{ToolCall: b.streamedCall})
+		return &llm.Response{ToolCalls: []llm.ToolCall{*b.streamedCall}, StopReason: "tool_calls"}, b.err
+
 	case b.cancelWithToolCall:
 		onChunk(llm.StreamChunk{TextDelta: b.deltaThenErr})
 		return &llm.Response{
@@ -985,5 +1000,46 @@ func TestHealthyTurnAnnouncesNoPark(t *testing.T) {
 		if p == acp.LLMRetryPhaseContinuing {
 			t.Fatalf("a healthy turn announced a park: %v", h.sender.phases())
 		}
+	}
+}
+
+func TestInterruptedFileMarkersOnEmptyContinuation(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancelAfterTool=%v", cancel), func(t *testing.T) {
+			last := stallBehaviour{}
+			if cancel {
+				last = stallBehaviour{streamedCall: &llm.ToolCall{ID: "second", Name: "read", InputJSON: `{"path":"file.txt"}`}, err: context.Canceled}
+			}
+			p := &stallProvider{script: []stallBehaviour{
+				{streamedCall: &llm.ToolCall{ID: "first", Name: "share_file", InputJSON: `{"path":"file.txt"}`}},
+				{partial: "partial"}, last,
+			}}
+			h := newStallHarness(t, p, nil)
+			if err := os.WriteFile(filepath.Join(h.st.CWD, "file.txt"), []byte("report"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			stop, err := h.run(t)
+			if !cancel && (err != nil || stop != string(acp.StopReasonEndTurn)) {
+				t.Fatalf("stop=%q err=%v", stop, err)
+			}
+			h.sender.mu.Lock()
+			defer h.sender.mu.Unlock()
+			var markers string
+			for _, m := range h.assistantMessages() {
+				if strings.HasPrefix(m.Content, "partial") {
+					markers = session.ArtifactMarkers(m.Artifacts)
+					if m.Truncated || len(m.Artifacts) != 1 || m.Content != "partial\n\n"+markers {
+						t.Fatalf("fragment=%+v events=%q", m, h.sender.events)
+					}
+				}
+			}
+			want := "call:first|partial|\n\n" + markers
+			if cancel {
+				want += "|call:second"
+			}
+			if got := strings.Join(h.sender.events, "|"); markers == "" || got != want {
+				t.Fatalf("stop=%q err=%v events=%q, want %q", stop, err, got, want)
+			}
+		})
 	}
 }

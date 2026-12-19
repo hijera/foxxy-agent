@@ -277,7 +277,9 @@
   }
   function outline(el) {
     if (!el || !el.getBoundingClientRect) {
-      if (box) box.style.display = "none";
+      if (host) host.remove();
+      host = null;
+      box = null;
       return;
     }
     var b = ensureBox();

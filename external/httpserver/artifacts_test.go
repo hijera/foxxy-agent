@@ -336,7 +336,7 @@ func TestHistoryRestoresSteerAndLegacySegmentedArtifacts(t *testing.T) {
 	rows := llmMsgsToFoxxyCodeOpenAIForSession("sess_test", "", []llm.Message{
 		{Role: llm.RoleUser, Queued: true, FollowUp: true, Content: "steer"},
 		{Role: llm.RoleAssistant, Content: "hello\n\n" + marker, Artifacts: []llm.Artifact{{ID: "original"}}, Segments: []llm.MessageSegment{
-			{Kind: llm.SegmentKindContent, Text: "hello"}, {Kind: llm.SegmentKindReasoning, Text: "think"},
+			{Kind: llm.SegmentKindContent, Text: "    hel"}, {Kind: llm.SegmentKindReasoning, Text: "think"}, {Kind: llm.SegmentKindContent, Text: "lo  "},
 		}},
 		{Role: llm.RoleUser, Queued: true, Content: "next"},
 	})
@@ -344,7 +344,7 @@ func TestHistoryRestoresSteerAndLegacySegmentedArtifacts(t *testing.T) {
 		t.Fatal(rows)
 	}
 	segs, ok := rows[1]["segments"].([]map[string]interface{})
-	if !ok || len(segs) != 3 || segs[2]["text"] != "\n\n"+marker {
+	if !ok || len(segs) != 4 || segs[0]["text"] != "hel" || segs[1]["text"] != "think" || segs[2]["text"] != "lo" || segs[3]["text"] != "\n\n"+marker {
 		t.Fatal(rows[1])
 	}
 }

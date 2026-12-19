@@ -205,6 +205,9 @@ func NodeKey(file, id string) string {
 // parent's (<parent>/subagents/<child>/) and a person looks at the parent's
 // chat.
 func BoardBundle(sessionDir string) string {
+	if strings.TrimSpace(sessionDir) == "" {
+		return ""
+	}
 	dir := filepath.Clean(sessionDir)
 	for {
 		parent := filepath.Dir(dir)
@@ -218,7 +221,11 @@ func BoardBundle(sessionDir string) string {
 // SessionIDOfBundle is the id of the session whose bookkeeping a bundle holds:
 // the folder name of the root of the spawn tree.
 func SessionIDOfBundle(sessionDir string) string {
-	return filepath.Base(BoardBundle(sessionDir))
+	bundle := BoardBundle(sessionDir)
+	if bundle == "" {
+		return ""
+	}
+	return filepath.Base(bundle)
 }
 
 // LoadState reads a chat's bookkeeping; a bundle without any has none yet.
@@ -583,7 +590,7 @@ func resolveSize(device string, width, height int) (string, int, int, error) {
 		if width < MinWidth || width > MaxWidth || height < MinHeight || height > MaxHeight {
 			return "", 0, 0, fmt.Errorf("a frame is %d-%d pixels wide and %d-%d pixels tall", MinWidth, MaxWidth, MinHeight, MaxHeight)
 		}
-		return "", width, height, nil
+		return inferDevice(width, height), width, height, nil
 	}
 	if device == "" {
 		device = DeviceDesktop
@@ -942,6 +949,9 @@ func announce(c Change) {
 // ChatWorkspace is the working directory a bundle's session records, "" when
 // it records none: the workspace a chat's boards are files of.
 func ChatWorkspace(bundle string) string {
+	if strings.TrimSpace(bundle) == "" {
+		return ""
+	}
 	raw, err := os.ReadFile(filepath.Join(bundle, sessionMetaFile))
 	if err != nil {
 		return ""

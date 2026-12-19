@@ -942,13 +942,16 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
-	defer func() {
-		if stallContinues > 0 && (runErr != nil || stop == string(acp.StopReasonCancelled)) {
+	// Even a successful end_turn can leave the fragment unanswered if all
+	// continuation attempts were empty.
+	finishInterrupted := func() {
+		if stallContinues > 0 {
 			if st := sessionStatePtr(a.state); st != nil {
 				a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
 			}
 		}
-	}()
+	}
+	defer finishInterrupted()
 	// A notice belongs to the turn that set it.
 	a.state.SetTurnStopNotice("")
 	// Set when the client has been told the turn is parked behind a partial answer,
@@ -1338,6 +1341,7 @@ func (a *Agent) runReActLoop(
 		// tool_call, so a call announced by name is not announced again when it
 		// completes: everything after the first is a tool_call_update.
 		announced := make(map[string]bool)
+		toolStarted := false
 		response, streamErr = transport.provider.Stream(streamCtx, sendMessages, callDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
 				return
@@ -1375,6 +1379,14 @@ func (a *Agent) runReActLoop(
 				emitText(chunk.TextDelta, now, true)
 			} else if chunk.TextDelta != "" {
 				emitText(chunk.TextDelta, now, false)
+			}
+			// Replay places the file next to the fragment. Close it before
+			// announcing a tool if the continuation has supplied no answer.
+			if !toolStarted && (chunk.ToolCallNamed != nil || chunk.ToolCallDelta != nil || chunk.ToolCall != nil) {
+				toolStarted = true
+				if strings.TrimSpace(answerBuf.String()) == "" {
+					finishInterrupted()
+				}
 			}
 			// A call the model has only named yet announces the same pending row:
 			// the arguments can take seconds to stream, and without the row the
@@ -1448,6 +1460,10 @@ func (a *Agent) runReActLoop(
 				noteProgress(now)
 			}
 		})
+		// Some providers only return calls in the completed response.
+		if !toolStarted && response != nil && len(response.ToolCalls) > 0 && strings.TrimSpace(response.Content) == "" {
+			finishInterrupted()
+		}
 		// fork(cut-keeps-complete-calls): a stream cut mid-answer may still have
 		// delivered whole tool calls - arguments that parse. Those are the step
 		// the model finished asking for: below, they run like a delivered tool
@@ -2010,11 +2026,7 @@ func (a *Agent) runReActLoop(
 			if response.StopReason == "max_tokens" {
 				// The notice itself appends an assistant row. Close an unanswered
 				// fragment before that row hides it from FinishInterruptedAnswer.
-				if stallContinues > 0 {
-					if st := sessionStatePtr(a.state); st != nil {
-						a.sendArtifactMarkers(sessionID, st.FinishInterruptedAnswer())
-					}
-				}
+				finishInterrupted()
 				a.noteStopNotice(maxTokensNotice(a.effectiveMaxTokens(), response.OutputTokens))
 				return string(acp.StopReasonMaxTokens), nil
 			}

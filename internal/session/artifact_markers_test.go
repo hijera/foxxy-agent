@@ -312,3 +312,27 @@ func TestFinishInterruptedAnswerAcrossSilentToolCalls(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantSegmentsLegacyTrimOnlyWithVerifiedSuffix(t *testing.T) {
+	m := llm.Message{Role: llm.RoleAssistant, Artifacts: []llm.Artifact{markerA}, Segments: []llm.MessageSegment{
+		{Kind: llm.SegmentKindContent, Text: "\t"},
+		{Kind: llm.SegmentKindReasoning, Text: "thinking"},
+		{Kind: llm.SegmentKindContent, Text: " hello "},
+		{Kind: llm.SegmentKindContent, Text: "\n"},
+	}}
+	suffix := "\n\n" + ArtifactMarkers(m.Artifacts)
+	m.Content = "hello" + suffix
+	got := AssistantSegments(m)
+	if len(got) != 5 || got[0].Text != "" || got[1] != m.Segments[1] || got[2].Text != "hello" || got[3].Text != "" || got[4].Text != suffix {
+		t.Fatalf("replayed segments: %+v", got)
+	}
+	if m.Segments[2].Text != " hello " {
+		t.Fatal("modified original history")
+	}
+	for _, stale := range []string{"changed" + suffix, "hello\n\n" + ArtifactMarkers([]llm.Artifact{markerB})} {
+		m.Content = stale
+		if AssistantSegments(m) != nil {
+			t.Fatalf("replayed stale segments for %q", stale)
+		}
+	}
+}

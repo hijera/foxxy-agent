@@ -420,6 +420,12 @@ func TestGoalChainRetriesABusySession(t *testing.T) {
 // another goal.
 func TestGoalChainRetryChecksAgainUnderTheLock(t *testing.T) {
 	for name, meanwhile := range map[string]func(h *chainHarness, id string){
+		"plan": func(h *chainHarness, id string) {
+			plan := "plan"
+			if _, err := h.mgr.ApplySessionSettings(context.Background(), id, session.SettingsChange{Mode: &plan}); err != nil {
+				h.t.Error(err)
+			}
+		},
 		"goal replaced": func(h *chainHarness, id string) {
 			if _, err := h.mgr.SetGoalObjective(id, "another goal"); err != nil {
 				h.t.Fatal(err)
@@ -447,6 +453,9 @@ func TestGoalChainRetryChecksAgainUnderTheLock(t *testing.T) {
 			next := h.waitStarted()
 			if runs := h.runsIn(next); len(runs) != 0 {
 				t.Fatalf("the kickoff ran after %s: %+v", name, runs)
+			}
+			if hasNotice(h.st(next), "/goal resume") != (name == "plan") {
+				t.Fatalf("after %s: %q", name, notices(h.st(next)))
 			}
 		})
 	}

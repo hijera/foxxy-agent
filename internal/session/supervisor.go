@@ -170,7 +170,11 @@ func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp
 		if kickoff := opts.takeGoalKickoff(); kickoff != nil {
 			// The first turn of a session a goal chain opened, decided again
 			// here under the turn lock.
-			if !m.chainKickoffPending(st, kickoff.goalID) || st.GetMode() != string(ModeAgent) {
+			if !m.chainKickoffPending(st, kickoff.goalID) {
+				return promptRunResult{stopReason: string(acp.StopReasonEndTurn)}, nil
+			}
+			if st.GetMode() != string(ModeAgent) {
+				st.AppendUILogNotice(0, "Goal chain: the first turn did not start. Switch to agent mode and run /goal resume.")
 				return promptRunResult{stopReason: string(acp.StopReasonEndTurn)}, nil
 			}
 			first = kickoff.marker

@@ -599,3 +599,34 @@ func TestNodeSizeWithDeviceField(t *testing.T) {
 		t.Fatal("accepted both a device and a size")
 	}
 }
+
+func TestEmptyBoardBundleCannotUseCurrentDirectory(t *testing.T) {
+	ws, _ := workspace(t, "page.html")
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(sessionMetaFile, []byte(`{"cwd":"other"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "  "} {
+		bundle := BoardBundle(dir)
+		if bundle != "" || SessionIDOfBundle(dir) != "" || ChatWorkspace(bundle) != "" {
+			t.Errorf("unexpected bundle %q, id %q, workspace %q", bundle, SessionIDOfBundle(dir), ChatWorkspace(bundle))
+		}
+		if _, err := Show(Ref{Bundle: bundle, Workspace: ws}, ShowRequest{Path: "page.html"}); err == nil {
+			t.Error("Show accepted missing bundle")
+		}
+	}
+	if _, err := os.Stat(FileName); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected canvas state: %v", err)
+	}
+}
+
+func TestShowInfersDeviceForPresetDimensions(t *testing.T) {
+	ref := boardOn(t, "page.html")
+	res, err := Show(ref, ShowRequest{Path: "page.html", Width: 390, Height: 844})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Frame.Device != DevicePhone || len(res.Board.Frames) != 1 || res.Board.Frames[0].Device != res.Frame.Device {
+		t.Fatalf("frame=%+v board=%+v", res.Frame, res.Board.Frames)
+	}
+}

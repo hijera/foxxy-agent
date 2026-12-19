@@ -98,9 +98,8 @@ func ArtifactMarkers(artifacts []llm.Artifact) string {
 	return strings.Join(markers, "\n")
 }
 
-// FinishInterruptedAnswer closes the last fragment when the turn ends during
-// a retry (for example a cancellation during backoff). No further fragment
-// will arrive to receive this turn's file markers.
+// FinishInterruptedAnswer closes the last fragment when the turn ends or
+// a continuation starts a tool call without supplying more answer text.
 // It returns the new placements for the live stream exactly once.
 func (s *State) FinishInterruptedAnswer() string {
 	s.mu.Lock()
@@ -149,19 +148,38 @@ func AssistantSegments(m llm.Message) []llm.MessageSegment {
 	if text.String() == m.Content {
 		return m.Segments
 	}
-	if markers := ArtifactMarkers(m.Artifacts); markers != "" && strings.TrimRightFunc(text.String(), unicode.IsSpace)+"\n\n"+markers == m.Content {
-		out := append([]llm.MessageSegment(nil), m.Segments...)
-		for i := len(out) - 1; i >= 0; i-- {
+	markers := ArtifactMarkers(m.Artifacts)
+	suffix := "\n\n" + markers
+	if markers == "" || !strings.HasSuffix(m.Content, suffix) {
+		return nil
+	}
+	body := strings.TrimSuffix(m.Content, suffix)
+	original := strings.TrimRightFunc(text.String(), unicode.IsSpace)
+	// Older histories trimmed both ends when appending the markers.
+	trimStart := body != original
+	if trimStart && body != strings.TrimLeftFunc(original, unicode.IsSpace) {
+		return nil
+	}
+	out := append([]llm.MessageSegment(nil), m.Segments...)
+	if trimStart {
+		for i := range out {
 			if out[i].Kind == llm.SegmentKindContent {
-				out[i].Text = strings.TrimRightFunc(out[i].Text, unicode.IsSpace)
+				out[i].Text = strings.TrimLeftFunc(out[i].Text, unicode.IsSpace)
 				if out[i].Text != "" {
 					break
 				}
 			}
 		}
-		return append(out, llm.MessageSegment{Kind: llm.SegmentKindContent, Text: "\n\n" + markers})
 	}
-	return nil
+	for i := len(out) - 1; i >= 0; i-- {
+		if out[i].Kind == llm.SegmentKindContent {
+			out[i].Text = strings.TrimRightFunc(out[i].Text, unicode.IsSpace)
+			if out[i].Text != "" {
+				break
+			}
+		}
+	}
+	return append(out, llm.MessageSegment{Kind: llm.SegmentKindContent, Text: suffix})
 }
 
 func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {

@@ -137,9 +137,22 @@ test("interact leaves the page alone and restores the cursor after comments", ()
     expect(style.getPropertyPriority("cursor")).toBe("important");
     expect(doc.querySelector("foxxycode-canvas-outline")).toBeNull();
     send("mode", "comment");
+    const hover = () =>
+      doc.body.dispatchEvent(
+        new win.MouseEvent("mousemove", { bubbles: true }),
+      );
+    hover();
+    expect(doc.querySelector("foxxycode-canvas-outline")).not.toBeNull();
+    expect(doc.body.matches(":last-child")).toBe(false);
     style.cursor = "progress";
     send("mode", "interact");
     expect(style.cursor).toBe("progress");
+    expect(doc.body.matches(":last-child")).toBe(true);
+    send("mode", "comment");
+    hover();
+    expect(doc.querySelectorAll("foxxycode-canvas-outline")).toHaveLength(1);
+    send("mode", "interact");
+    expect(doc.querySelector("foxxycode-canvas-outline")).toBeNull();
   } finally {
     iframe.remove();
   }
