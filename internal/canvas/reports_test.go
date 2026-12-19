@@ -84,6 +84,23 @@ func TestAClosedReportSaysSo(t *testing.T) {
 	}
 }
 
+func TestReportsCloseOnlyTheMatchingStamp(t *testing.T) {
+	r := NewReports()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+	if got, _ := r.Get("s", "f"); got.Closed || got.Stamp != "new" || !got.Loaded {
+		t.Fatalf("late close changed report: %+v", got)
+	}
+	if closed, ok := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !ok || !closed.Closed || closed.Loaded || closed.Stamp != "old" {
+		t.Fatalf("waiting for the closed version returned %+v, fresh=%v", closed, ok)
+	}
+	// A browser closing the whole frame can omit the stamp.
+	r.Put(Report{SessionID: "s", FrameID: "f", Closed: true})
+	if got, _ := r.Get("s", "f"); !got.Closed || got.Stamp != "new" || !got.Loaded {
+		t.Fatalf("frame close lost the last report: %+v", got)
+	}
+}
+
 func TestAWaitThatTimesOutLeavesNoWaiterBehind(t *testing.T) {
 	r := NewReports()
 	ctx, cancel := context.WithCancel(context.Background())

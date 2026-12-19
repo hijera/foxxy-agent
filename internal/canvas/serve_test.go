@@ -199,6 +199,9 @@ func TestServeFrameAnswersAPageThatGrewTooLargeWithTheBridge(t *testing.T) {
 func TestInjectBridgePlacement(t *testing.T) {
 	const tag = `<meta name="referrer" content="no-referrer"><script src="x.js"></script>`
 	cases := []struct{ in, want string }{
+		{`<!-- <head> --><html><head data-test=">"><title>x`, `<!-- <head> --><html><head data-test=">">` + tag + "<title>x"},
+		{"<!-- head --><!doctype html><p>bare", "<!-- head --><!doctype html>" + tag + "<p>bare"},
+		{`<script>let title = "<head>"</script>`, tag + `<script>let title = "<head>"</script>`},
 		{"<!doctype html><html><head><title>t</title></head></html>", "<!doctype html><html><head>" + tag + "<title>t</title></head></html>"},
 		{"<HTML><HEAD lang=en><TITLE>t</TITLE>", "<HTML><HEAD lang=en>" + tag + "<TITLE>t</TITLE>"},
 		{"<!DOCTYPE html>\n<html lang=\"en\"><body>b</body></html>", "<!DOCTYPE html>\n<html lang=\"en\">" + tag + "<body>b</body></html>"},
@@ -229,12 +232,12 @@ func TestBridgeSrcClimbsToTheRoot(t *testing.T) {
 }
 
 func TestValidateSource(t *testing.T) {
-	for _, ok := range []string{"https://cdn.jsdelivr.net", "https://*.example.com", "https://fonts.gstatic.com:443", "http://localhost:5173", "https://cdn.jsdelivr.net/npm/"} {
+	for _, ok := range []string{"https://cdn.jsdelivr.net", "https://*.example.com", "https://fonts.gstatic.com:443", "https://localhost:5173", "https://cdn.jsdelivr.net/npm/"} {
 		if err := ValidateSource(ok); err != nil {
 			t.Errorf("ValidateSource(%q): %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "https:", "http:", "'unsafe-inline'", "*", "https://a.com; script-src *", "https://a.com https://b.com", "data:", "'self'", "javascript:", "https://a.com/'x"} {
+	for _, bad := range []string{"", "https:", "http:", "http://localhost:5173", "'unsafe-inline'", "*", "https://a.com; script-src *", "https://a.com https://b.com", "data:", "'self'", "javascript:", "https://a.com/'x"} {
 		if err := ValidateSource(bad); err == nil {
 			t.Errorf("ValidateSource(%q) accepted", bad)
 		}

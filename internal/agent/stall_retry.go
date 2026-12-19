@@ -350,8 +350,10 @@ func (a *Agent) persistStalledMessage(
 	}
 
 	a.addAssistantMessage(llm.Message{
-		Role:                llm.RoleAssistant,
-		Content:             content,
+		Role:    llm.RoleAssistant,
+		Content: content,
+		// Keep the line boundary chosen by trimToResumeBoundary.
+		Truncated:           strings.HasSuffix(content, "\n"),
 		Reasoning:           reasonStore,
 		ReasoningSignature:  reasonSig,
 		ReasoningDurationMs: reasoningMs,

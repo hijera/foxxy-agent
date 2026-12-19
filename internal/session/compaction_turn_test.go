@@ -638,14 +638,34 @@ func TestSummaryReplayText(t *testing.T) {
 	}
 }
 
-// chunkRecorder keeps the text of the user message chunks a replay sends.
-type chunkRecorder struct{ users []string }
+// chunkRecorder keeps the text of the message chunks a replay sends.
+type chunkRecorder struct{ users, answers []string }
 
 func (r *chunkRecorder) SendSessionUpdate(_ string, u interface{}) error {
-	if c, ok := u.(acp.MessageChunkUpdate); ok && c.SessionUpdate == "user_message_chunk" {
-		r.users = append(r.users, c.Content.Text)
+	if c, ok := u.(acp.MessageChunkUpdate); ok {
+		switch c.SessionUpdate {
+		case "user_message_chunk":
+			r.users = append(r.users, c.Content.Text)
+		case "agent_message_chunk":
+			r.answers = append(r.answers, c.Content.Text)
+		}
 	}
 	return nil
+}
+
+func TestReplayKeepsAnswerBoundaries(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "first ", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " second"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "third\n", Truncated: true})
+	rec := &chunkRecorder{}
+	m := &Manager{server: rec}
+	if err := m.replayConversation("sess", st.GetMessages(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rec.answers, ""); got != "first  secondthird\n" {
+		t.Fatalf("replayed chunks = %q", rec.answers)
+	}
 }
 
 func (r *chunkRecorder) RequestPermission(context.Context, acp.PermissionRequestParams) (*acp.PermissionResult, error) {

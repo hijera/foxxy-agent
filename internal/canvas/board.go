@@ -149,7 +149,9 @@ type Board struct {
 	// readItems are its other nodes as read, so only the ones dragged here
 	// are written.
 	readItems map[string]Item
-	fileOK    bool
+	// HTML nodes reserve slots even when their page is temporarily missing.
+	slots  int
+	fileOK bool
 	// dirty says a change touched the file's nodes; only then is it written,
 	// so reading a board never rewrites its file.
 	dirty bool
@@ -183,7 +185,13 @@ type State struct {
 	// Roots are the frames' roots that are wider than the page's own folder
 	// ("." for the whole workspace), by NodeKey: a .canvas file that arrives
 	// with a checkout cannot widen what its pages read.
-	Roots map[string]string `json:"roots,omitempty"`
+	// Older unbound "roots" must not authorize whichever page now has the ID.
+	Roots map[string]pageRoot `json:"page_roots,omitempty"`
+}
+
+type pageRoot struct {
+	Page string `json:"page"`
+	Root string `json:"root"`
 }
 
 // NodeKey names a node of one file in the chat's bookkeeping and its reports.
@@ -344,7 +352,7 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 				return f.ID, nil
 			}
 		}
-		if len(b.Frames) >= MaxFrames {
+		if b.slots >= MaxFrames {
 			return "", ErrTooManyFrames
 		}
 		f := Frame{
@@ -741,17 +749,24 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 			}
 		}
 		prefix := b.File + "#"
-		for k := range st.Roots {
-			if strings.HasPrefix(k, prefix) {
-				delete(st.Roots, k)
+		for k, grant := range st.Roots {
+			id, here := strings.CutPrefix(k, prefix)
+			if !here {
+				continue
 			}
+			// A page missing during a reload is listed as an item. Keep its
+			// grant dormant only while the same file node is still there.
+			if item, ok := b.readItems[id]; ok && item.Type == NodeFile && item.File == grant.Page {
+				continue
+			}
+			delete(st.Roots, k)
 		}
 		for _, fr := range b.Frames {
 			if fr.Root != defaultRoot(fr.Path) {
 				if st.Roots == nil {
-					st.Roots = map[string]string{}
+					st.Roots = map[string]pageRoot{}
 				}
-				st.Roots[NodeKey(b.File, fr.ID)] = rootOrDot(fr.Root)
+				st.Roots[NodeKey(b.File, fr.ID)] = pageRoot{Page: fr.Path, Root: rootOrDot(fr.Root)}
 			}
 		}
 	}

@@ -67,10 +67,10 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			}
 
 		case llm.RoleAssistant:
-			if txt := strings.TrimSpace(msg.Content); txt != "" {
+			if strings.TrimSpace(msg.Content) != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "agent_message_chunk",
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: txt},
+					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: msg.Content},
 				})
 			}
 			for _, tc := range msg.ToolCalls {

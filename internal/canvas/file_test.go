@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -194,8 +195,12 @@ func TestChangesOfABoardAreWrittenBackToItsFile(t *testing.T) {
 		t.Fatal("a refused change of nodes wrote part of itself")
 	}
 
-	if _, err := Remove(ref, "fedcba9876543210"); err != nil {
+	removed, err := Remove(ref, "fedcba9876543210")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(removed.Edges) != 1 || removed.Edges[0].ID != "e2" {
+		t.Fatalf("edges returned after removal: %+v", removed.Edges)
 	}
 	d = readDoc(t, file)
 	if d.findNode("fedcba9876543210") >= 0 {
@@ -316,6 +321,102 @@ func TestAWriteLeavesTheNodesFoxxyCodeDidNotMoveAsTheyWere(t *testing.T) {
 	if !bytes.Contains(raw, []byte(`{"id":"aaaaaaaaaaaaaaaa","type":"file","file":"site/index.html","x":10.5,"y":0,"width":200,"height":100}`)) {
 		t.Fatalf("a node FoxxyCode did not move was rewritten:\n%s", raw)
 	}
+}
+
+func TestCanvasPartialMovePreservesOtherFields(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[
+		{"id":"a","type":"file","file":"a.html","x":10.5,"y":0,"width":200,"height":100,"foxxycode":{"extra":true}},
+		{"id":"my node","type":"file","file":"a.html","x":10.5,"y":0,"width":200,"height":100},
+		{"id":"b","type":"text","x":10.5,"y":0,"width":200,"height":100}]}`)
+	y := 42
+	if _, err := UpdateNodes(ref, []NodeChange{{ID: "a", Y: &y}, {ID: "my node", Y: &y}, {ID: "b", Y: &y}}); err != nil {
+		t.Fatal(err)
+	}
+	doc := readDoc(t, filepath.Join(ref.Workspace, ref.File))
+	for _, n := range doc.nodes {
+		x, _ := n.get("x")
+		if string(x) != "10.5" || n.num("y") != y || n.num("width") != 200 || n.num("height") != 100 {
+			t.Errorf("partial move: %s", mustJSON(n))
+		}
+	}
+	if _, err := Show(ref, ShowRequest{FrameID: "a", Path: "a.html", Title: "new title"}); err != nil {
+		t.Fatal(err)
+	}
+	doc = readDoc(t, filepath.Join(ref.Workspace, ref.File))
+	n := doc.nodes[doc.findNode("a")]
+	if !strings.Contains(mustJSON(n), `"extra":true`) || n.ext().Title != "new title" {
+		t.Fatalf("updated extension: %s", mustJSON(n))
+	}
+}
+
+func TestCanvasShowHonorsOccupiedSlots(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i < MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"missing.html"}`, i))
+	}
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes, ",")+`]}`)
+	if _, err := Show(ref, ShowRequest{Path: "a.html"}); !errors.Is(err, ErrTooManyFrames) {
+		t.Fatalf("Show on a full board: %v", err)
+	}
+}
+
+func TestCanvasOversizedWriteKeepsOriginal(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	before := `{"key":"` + strings.Repeat("x", maxDocumentBytes-50) + `"}`
+	writeFile(t, ref.Workspace, ref.File, before)
+	if _, err := Show(ref, ShowRequest{Path: "a.html"}); err == nil {
+		t.Fatal("accepted a board too large to read")
+	}
+	if raw, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(raw) != before {
+		t.Fatalf("board changed on failure: %v", err)
+	}
+}
+
+func TestCanvasRootFollowsOnlyTheApprovedPage(t *testing.T) {
+	ref := boardOn(t, "site/a.html", "other/b.html")
+	res, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := filepath.Join(ref.Workspace, "site", "a.html")
+	if err := os.Rename(page, page+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(page+".bak", page); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		fr, err := FrameOf(ref, res.Frame.ID)
+		if err != nil || fr.Root != want {
+			t.Errorf("FrameOf root = %q, want %q, err=%v", fr.Root, want, err)
+		}
+		b, err := Load(ref)
+		if err != nil || len(b.Frames) != 1 || b.Frames[0].Root != want {
+			t.Errorf("Load frames = %+v, want root %q, err=%v", b.Frames, want, err)
+		}
+	}
+	check("")
+	if _, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(ref.Workspace, ref.File)
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, strings.Replace(string(raw), "site/a.html", "other/b.html", 1))
+	check("other")
+	if _, err := Open(ref); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, string(raw))
+	check("site")
 }
 
 func TestAFileCannotWidenWhatItsPagesRead(t *testing.T) {

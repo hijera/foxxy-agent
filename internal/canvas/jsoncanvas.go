@@ -361,6 +361,29 @@ func (d *Document) edgeList() []Edge {
 	return out
 }
 
+type geometry struct{ x, y, width, height int }
+
+func (f Frame) geometry() geometry { return geometry{f.X, f.Y, f.Width, f.Height} }
+func (i Item) geometry() geometry  { return geometry{i.X, i.Y, i.Width, i.Height} }
+
+// Keep untouched values as written. Display coordinates lose fractions and
+// the dimensions of a live frame are clamped to the supported range.
+func (o *object) setGeometry(before, after geometry, create bool) bool {
+	if create || before.x != after.x {
+		o.set("x", after.x)
+	}
+	if create || before.y != after.y {
+		o.set("y", after.y)
+	}
+	if create || before.width != after.width {
+		o.set("width", after.width)
+	}
+	if create || before.height != after.height {
+		o.set("height", after.height)
+	}
+	return create || before != after
+}
+
 // foxxycodeExt is the namespaced key the canvas keeps a frame's own settings in
 // on its node: Obsidian keeps an unknown key of a node, and a node without one
 // is read from its standard fields alone.
@@ -381,6 +404,41 @@ func (o object) ext() frameExt {
 		_ = json.Unmarshal(raw, &e)
 	}
 	return e
+}
+
+// Merge only the fields we changed, preserving other tools' extension keys.
+func (o *object) updateFrameExt(before, after Frame) {
+	var ext object
+	if raw, ok := o.get(foxxycodeExt); ok {
+		if err := json.Unmarshal(raw, &ext); err != nil {
+			return
+		}
+	}
+	update := func(key, value string) {
+		if value == "" {
+			ext.del(key)
+		} else {
+			ext.set(key, value)
+		}
+	}
+	if before.Device != after.Device {
+		device := after.Device
+		if device == inferDevice(after.Width, after.Height) {
+			device = ""
+		}
+		update("device", device)
+	}
+	if before.Title != after.Title {
+		update("title", after.Title)
+	}
+	if before.AddedBy != after.AddedBy {
+		update("added_by", after.AddedBy)
+	}
+	if len(ext) == 0 {
+		o.del(foxxycodeExt)
+	} else {
+		o.set(foxxycodeExt, ext)
+	}
 }
 
 // newNodeID returns an id in Obsidian's own shape: 16 hex digits.

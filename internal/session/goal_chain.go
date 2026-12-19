@@ -85,12 +85,30 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	}
 
 	typed := strings.TrimSpace(done.ThenFile)
-	path := goalChainPath(st.GetCWD(), typed)
-	text, err := readGoalChainFile(path)
+	path, err := goalChainPath(st.GetCWD(), typed)
+	if err != nil {
+		m.goalChainNotice(st, "Goal chain stopped: "+err.Error())
+		return
+	}
+	// Claim before reading. A new task written to the original path while
+	// this session is created must neither be archived nor overwritten.
+	consumed, err := consumeGoalChainFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		m.goalChainNotice(st, "Goal chain ended: "+typed+" does not exist")
 		return
+	case err != nil:
+		m.goalChainNotice(st, "Goal chain stopped: "+err.Error())
+		return
+	}
+	linked := false
+	defer func() {
+		if !linked {
+			restoreGoalChainFile(consumed, path, m)
+		}
+	}()
+	text, err := readGoalChainFile(consumed)
+	switch {
 	case err != nil:
 		m.goalChainNotice(st, "Goal chain stopped: "+err.Error())
 		return
@@ -106,13 +124,6 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	next.Model, next.Reasoning = done.Model, done.Reasoning
 	next.ThenFile, next.ChainIndex, next.ContinuedFrom = done.ThenFile, done.ChainIndex+1, st.ID
 
-	// Consumed before the session exists: a crash in between runs the task
-	// at most once, and its text stays in the renamed file.
-	consumed, err := consumeGoalChainFile(path)
-	if err != nil {
-		m.goalChainNotice(st, "Goal chain stopped: "+err.Error())
-		return
-	}
 	res, err := m.newSession(context.Background(), acp.SessionNewParams{CWD: st.GetCWD()}, "", "")
 	var ns *State
 	if err == nil {
@@ -121,7 +132,6 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 		}
 	}
 	if err != nil {
-		restoreGoalChainFile(consumed, path, m)
 		m.goalChainNotice(st, "Goal chain stopped: the new session could not be created: "+err.Error())
 		return
 	}
@@ -137,13 +147,22 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	ns.AppendUILogNotice(0, fmt.Sprintf("Goal chain: continued from session %s (link %d of %d)", st.ID, next.ChainIndex, cfg.Supervisor.ChainSessionLimit()))
 
 	link := "Goal chain: continued in session " + ns.ID
-	st.UpdateGoal(link, func(g *GoalState) bool {
-		if g.ID != done.ID {
+	linked = st.UpdateGoal(link, func(g *GoalState) bool {
+		if g.ID != done.ID || g.Status != GoalComplete || g.ContinuedIn != "" {
 			return false
 		}
 		g.ContinuedIn = ns.ID
 		return true
 	})
+	if !linked {
+		if m.store == nil {
+			m.ForgetLiveSession(ns.ID)
+		} else if err := m.DeleteEmptySessionTree(ns.ID, nil); err != nil {
+			m.log.Warn("goal chain: could not discard unused session", "session", ns.ID, "error", err)
+		}
+		m.goalChainNotice(st, "Goal chain stopped: the goal changed before the next session could start")
+		return
+	}
 	st.AppendUILogNotice(CountUserTurns(st.GetMessages()), link)
 	m.log.Info("goal chain continued", "from", st.ID, "to", ns.ID, "link", next.ChainIndex, "file", consumed)
 
@@ -206,18 +225,24 @@ func (m *Manager) goalChainNotice(st *State, notice string) {
 // goalChainPath resolves the follow-up file as the operator typed it: an
 // absolute path as it is, a leading ~ against the home folder, anything else
 // against the session's workspace.
-func goalChainPath(cwd, typed string) string {
+func goalChainPath(cwd, typed string) (string, error) {
 	p := strings.TrimSpace(typed)
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
-			p = home + p[1:]
+	if goalChainHomePath(p) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve %s: %w", p, err)
 		}
+		p = filepath.Join(home, strings.TrimLeft(p[1:], `/\`))
 	}
 	p = filepath.FromSlash(p)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(cwd, p)
 	}
-	return filepath.Clean(p)
+	return filepath.Clean(p), nil
+}
+
+func goalChainHomePath(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
 }
 
 // readGoalChainFile reads a follow-up file, which must be a regular file: a
@@ -225,7 +250,7 @@ func goalChainPath(cwd, typed string) string {
 // cannot be cancelled. At most goalChainReadLimit bytes are read; NewGoal
 // refuses the text when it is longer than an objective may be.
 func readGoalChainFile(path string) (string, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err
 	}
@@ -250,35 +275,43 @@ func readGoalChainFile(path string) (string, error) {
 	return string(data), nil
 }
 
-// consumeGoalChainFile renames <stem><ext> to <stem>.started-<UTC><ext> next
-// to it, never over a file that is already there, and returns the new path.
+// Reserve a unique sibling before renaming the task over our own placeholder.
+// A concurrent consumer either takes another task or finds the source gone.
 func consumeGoalChainFile(path string) (string, error) {
-	ext := filepath.Ext(path)
-	stem := strings.TrimSuffix(path, ext) + ".started-" + time.Now().UTC().Format("20060102T150405Z")
-	for n := 1; n <= 100; n++ {
-		target := stem + ext
-		if n > 1 {
-			target = fmt.Sprintf("%s-%d%s", stem, n, ext)
-		}
-		if _, err := os.Lstat(target); err == nil {
-			continue
-		}
-		if err := os.Rename(path, target); err != nil {
-			return "", err
-		}
-		return target, nil
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("no free name to rename %s to", path)
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	pattern := strings.TrimSuffix(base, ext) + ".started-" + time.Now().UTC().Format("20060102T150405Z") + "-*" + ext
+	f, err := os.CreateTemp(filepath.Dir(path), pattern)
+	if err != nil {
+		return "", err
+	}
+	target := f.Name()
+	if err = f.Close(); err == nil {
+		err = os.Rename(path, target)
+	}
+	if err != nil {
+		_ = os.Remove(target)
+		return "", err
+	}
+	return target, nil
 }
 
 // restoreGoalChainFile puts a consumed file back when its session could not
 // be created, unless a new follow-up file took its place meanwhile.
 func restoreGoalChainFile(consumed, path string, m *Manager) {
-	if _, err := os.Lstat(path); err == nil {
-		m.log.Warn("goal chain: a new follow-up file appeared; the consumed one stays renamed", "file", consumed)
+	// Link creates the name only if free, even when a writer races the restore.
+	if err := os.Link(consumed, path); err != nil {
+		m.log.Warn("goal chain: the consumed file stays renamed", "file", consumed, "error", err)
 		return
 	}
-	if err := os.Rename(consumed, path); err != nil {
-		m.log.Warn("goal chain: could not restore the follow-up file", "file", consumed, "error", err)
+	if err := os.Remove(consumed); err != nil {
+		m.log.Warn("goal chain: could not remove the restored file's extra name", "file", consumed, "error", err)
 	}
 }

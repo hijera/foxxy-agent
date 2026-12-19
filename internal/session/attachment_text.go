@@ -3,7 +3,6 @@ package session
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -16,10 +15,7 @@ import (
 // itself, and is shown as typed.
 func UserMessageText(content string) string {
 	text := UserMessageDisplayText(content)
-	if imageMarkerRE.MatchString(text) {
-		return text
-	}
-	marks := attachmentPlaceholders(content)
+	marks := attachmentPlaceholders(content, text)
 	if len(marks) == 0 {
 		return text
 	}
@@ -29,14 +25,10 @@ func UserMessageText(content string) string {
 	return strings.Join(marks, " ") + " " + text
 }
 
-// imageMarkerRE matches the [image #N] marker a console prompt names a pasted
-// picture with.
-var imageMarkerRE = regexp.MustCompile(`\[image #\d+\]`)
-
 // attachmentPlaceholders names the files the <foxxycode_session_assets> note of a
 // message lists (filePathsNote in internal/agent: one "- <path>" line each,
 // the original name in parentheses when the saved one differs).
-func attachmentPlaceholders(content string) []string {
+func attachmentPlaceholders(content, text string) []string {
 	const open, close = "<foxxycode_session_assets>", "</foxxycode_session_assets>"
 	var out []string
 	images := 0
@@ -55,13 +47,13 @@ func attachmentPlaceholders(content string) []string {
 			if !ok || entry == "" {
 				continue
 			}
-			name := filepath.Base(entry)
-			if i := strings.LastIndex(entry, " ("); i > 0 && strings.HasSuffix(entry, ")") {
-				name = entry[i+2 : len(entry)-1]
-			}
+			name := attachmentName(entry)
 			if isPictureName(name) {
 				images++
-				out = append(out, fmt.Sprintf("[image #%d]", images))
+				mark := fmt.Sprintf("[image #%d]", images)
+				if !strings.Contains(text, mark) {
+					out = append(out, mark)
+				}
 			} else {
 				out = append(out, "[file: "+name+"]")
 			}
@@ -71,6 +63,26 @@ func attachmentPlaceholders(content string) []string {
 		}
 		content = rest[end+len(close):]
 	}
+}
+
+// Match the outer parentheses of the original name, which may have its
+// own parentheses, as in "saved.pdf (book (copy).pdf)".
+func attachmentName(entry string) string {
+	if strings.HasSuffix(entry, ")") {
+		depth := 0
+		for i := len(entry) - 1; i > 0; i-- {
+			switch entry[i] {
+			case ')':
+				depth++
+			case '(':
+				depth--
+				if depth == 0 && entry[i-1] == ' ' {
+					return entry[i+1 : len(entry)-1]
+				}
+			}
+		}
+	}
+	return filepath.Base(entry)
 }
 
 func isPictureName(name string) bool {

@@ -70,8 +70,11 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *s
 		reasoningMs = max(end.Sub(clockStart), 0).Milliseconds()
 	}
 	a.addAssistantMessage(llm.Message{
-		Role:                llm.RoleAssistant,
-		Content:             text,
+		Role:    llm.RoleAssistant,
+		Content: text,
+		// The next attempt starts a new line. Preserve its separator when
+		// the transcript joins this prefix to the continuation.
+		Truncated:           strings.HasSuffix(text, "\n"),
 		Reasoning:           reasonTrim,
 		ReasoningDurationMs: reasoningMs,
 		Segments:            segmentsFromLedger(segments, reasonTrim, text),

@@ -12,6 +12,11 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 	}
 	cases := []struct{ name, content, want string }{
 		{
+			"only the picture already named is skipped",
+			"See [image #1]" + note("- /a/a.png", "- /a/b.jpg", "- /a/book.pdf (book (copy).pdf)"),
+			"[image #2] [file: book (copy).pdf] See [image #1]",
+		},
+		{
 			"a console prompt keeps its own markers",
 			"[image #1] what is circled here?" + note("- /h/sessions/s/assets/pasted-1.png"),
 			"[image #1] what is circled here?",

@@ -15,6 +15,9 @@ var safeArtifactMarkerID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // the server. The UI associates markers only with the artifacts persisted on
 // the same assistant message; markers are never model instructions.
 func StripArtifactMarkers(content string) string {
+	if !foxxycodeFileMarker.MatchString(content) {
+		return content
+	}
 	return strings.TrimSpace(WithoutArtifactMarkers(content))
 }
 

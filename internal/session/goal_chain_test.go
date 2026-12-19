@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,6 +19,46 @@ import (
 )
 
 const nextTask = ".foxxycode/next-task.md"
+
+func TestGoalChainClearedDuringSessionCreation(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement=%v", replace), func(t *testing.T) {
+			h := newChainHarness(t)
+			h.writeAt(nextTask, "task A")
+			var child string
+			h.mgr.SetInitialSaveHookForTest(func(id string) {
+				child = id
+				if err := h.mgr.ClearGoal(h.sid); err != nil {
+					t.Error(err)
+				}
+				if replace {
+					h.writeAt(nextTask, "task B")
+				}
+			})
+			h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+			if child == "" || h.mgr.SessionByID(child) != nil || h.startCount() != 0 {
+				t.Fatalf("unexpected child %q, starts=%d", child, h.startCount())
+			}
+			want, archives := "task A", 0
+			if replace {
+				want, archives = "task B", 1
+			}
+			data, err := os.ReadFile(filepath.Join(h.cwd, nextTask))
+			if err != nil || string(data) != want {
+				t.Fatalf("next task = %q, %v", data, err)
+			}
+			copies := h.startedCopies(nextTask)
+			if len(copies) != archives {
+				t.Fatalf("started copies = %v", copies)
+			}
+			if replace {
+				if kept, err := os.ReadFile(copies[0]); err != nil || string(kept) != "task A" {
+					t.Fatalf("original task = %q, %v", kept, err)
+				}
+			}
+		})
+	}
+}
 
 // A process with nothing to run a session nobody opened - a local console, a
 // local foxxycode acp - refuses the follow-up file when the goal is set.

@@ -1,11 +1,30 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 )
+
+func TestGoalChainPromptDescribesPathBase(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	for _, tc := range []struct{ path, want string }{
+		{"next.md", filepath.Join(cwd, "next.md")},
+		{filepath.Join(home, "next.md"), filepath.Join(home, "next.md")},
+		{"~/next.md", filepath.Join(home, "next.md")},
+	} {
+		if got := goalChainBlock(GoalState{ThenFile: tc.path}); strings.Contains(got, "relative to the workspace") != (tc.path == "next.md") {
+			t.Errorf("misleading path for %q: %s", tc.path, got)
+		}
+		if got, err := goalChainPath(cwd, tc.path); err != nil || got != tc.want {
+			t.Errorf("path for %q = %q, want %q, err=%v", tc.path, got, tc.want, err)
+		}
+	}
+}
 
 func TestGoalStatePersistsWithSession(t *testing.T) {
 	fs := &FileStore{Root: t.TempDir()}

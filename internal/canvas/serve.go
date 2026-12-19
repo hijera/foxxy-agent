@@ -12,9 +12,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/hijera/foxxycode-agent/internal/webfs"
 )
@@ -279,12 +281,6 @@ func BridgeSrc(rel string) string {
 	return strings.Repeat("../", depth) + BridgePath
 }
 
-var (
-	headTagRe = regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`)
-	htmlTagRe = regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`)
-	doctypeRe = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
-)
-
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
 // InjectBridge puts the referrer meta and the bridge script at the start of
@@ -297,16 +293,42 @@ func InjectBridge(page []byte, src string) []byte {
 	if bytes.HasPrefix(page, utf8BOM) {
 		start = len(utf8BOM)
 	}
-	at := start
-	if m := headTagRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	} else if m := htmlTagRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	} else if m := doctypeRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	}
+	at := start + bridgeOffset(page[start:])
 	out := make([]byte, 0, len(page)+len(tag))
 	out = append(out, page[:at]...)
 	out = append(out, tag...)
 	return append(out, page[at:]...)
+}
+
+// Only scan the document prefix. Raw token lengths retain the original
+// spelling, including comments and quoted attribute values containing '>'.
+func bridgeOffset(page []byte) int {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	at, end := 0, 0
+	for {
+		kind := z.Next()
+		raw := z.Raw()
+		end += len(raw)
+		switch kind {
+		case html.CommentToken:
+		case html.TextToken:
+			if len(bytes.TrimSpace(raw)) != 0 {
+				return at
+			}
+		case html.DoctypeToken:
+			at = end
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			switch atom.Lookup(name) {
+			case atom.Head:
+				return end
+			case atom.Html:
+				at = end
+			default:
+				return at
+			}
+		default:
+			return at
+		}
+	}
 }

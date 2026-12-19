@@ -51,7 +51,6 @@ func readBoardFile(b *Board) {
 		return
 	}
 	b.fileOK = true
-	pages := 0
 	for _, n := range doc.nodes {
 		id, typ := n.str("id"), n.str("type")
 		if id == "" || typ == "" {
@@ -59,19 +58,17 @@ func readBoardFile(b *Board) {
 		}
 		item := nodeItem(n)
 		if typ == NodeFile && webfs.IsHTML(item.File) {
-			if why := pageSlot(id, &pages); why != "" {
+			item.Note = pageSlot(id, &b.slots)
+			if item.Note == "" {
+				frame, why := frameFromNode(b, n, item)
+				if why == "" {
+					b.Frames = append(b.Frames, frame)
+					b.inDoc[id] = true
+					b.read[id] = frame
+					continue
+				}
 				item.Note = why
-				b.Items = append(b.Items, item)
-				continue
 			}
-			frame, why := frameFromNode(b, n, item)
-			if why == "" {
-				b.Frames = append(b.Frames, frame)
-				b.inDoc[id] = true
-				b.read[id] = frame
-				continue
-			}
-			item.Note = why
 		}
 		b.Items = append(b.Items, item)
 		b.readItems[id] = item
@@ -152,10 +149,11 @@ func FrameOf(ref Ref, id string) (Frame, error) {
 func frameFromNode(b *Board, n object, item Item) (Frame, string) {
 	ext := n.ext()
 	key := NodeKey(b.File, item.ID)
-	root := b.state.Roots[key]
-	page, err := resolvePage(b.Workspace, item.File, root)
-	if err != nil && root != "" {
-		// The page left the root it was shown with: its own folder then.
+	grant := b.state.Roots[key]
+	page, err := resolvePage(b.Workspace, item.File, grant.Root)
+	if grant.Root != "" && (err != nil || page.path != grant.Page) {
+		// Node IDs survive external edits. Only the canonical page that
+		// received the grant can keep it.
 		page, err = resolvePage(b.Workspace, item.File, "")
 	}
 	if err != nil {
@@ -240,30 +238,11 @@ func writeBoardFile(b *Board) error {
 		if !read || was.Path != fr.Path {
 			node.set("file", fr.Path)
 		}
-		// A frame FoxxyCode did not move keeps the node's own numbers: a node
-		// smaller than a frame may be is drawn at the frame bounds but stays
-		// as Obsidian has it.
-		moved := !read || was.X != fr.X || was.Y != fr.Y || was.Width != fr.Width || was.Height != fr.Height
-		if moved {
-			node.set("x", fr.X)
-			node.set("y", fr.Y)
-			node.set("width", fr.Width)
-			node.set("height", fr.Height)
-		}
+		moved := node.setGeometry(was.geometry(), fr.geometry(), !read)
 		changed := moved || was.Path != fr.Path
-		if moved || was.Title != fr.Title || was.Device != fr.Device || was.AddedBy != fr.AddedBy {
+		if !read || was.Title != fr.Title || was.Device != fr.Device || was.AddedBy != fr.AddedBy {
 			changed = true
-			ext := frameExt{Title: fr.Title, AddedBy: fr.AddedBy}
-			if fr.Device != "" && inferDevice(fr.Width, fr.Height) != fr.Device {
-				ext.Device = fr.Device
-			}
-			if _, has := node.get(foxxycodeExt); has || ext != (frameExt{}) {
-				if ext == (frameExt{}) {
-					node.del(foxxycodeExt)
-				} else if node.ext() != ext {
-					node.set(foxxycodeExt, ext)
-				}
-			}
+			node.updateFrameExt(was, fr)
 		}
 		if changed {
 			node.obsidianOrder()
@@ -276,19 +255,22 @@ func writeBoardFile(b *Board) error {
 	}
 	for _, it := range b.Items {
 		was, ok := b.readItems[it.ID]
-		if !ok || (was.X == it.X && was.Y == it.Y && was.Width == it.Width && was.Height == it.Height) {
+		if !ok || was == it {
 			continue
 		}
 		if i := doc.findNode(it.ID); i >= 0 {
 			node := &doc.nodes[i]
-			node.set("x", it.X)
-			node.set("y", it.Y)
-			node.set("width", it.Width)
-			node.set("height", it.Height)
-			node.obsidianOrder()
+			if node.setGeometry(was.geometry(), it.geometry(), false) {
+				node.obsidianOrder()
+			}
 		}
 	}
-	return writeFileAtomic(b.filePath(), doc.Marshal())
+	raw := doc.Marshal()
+	if len(raw) > maxDocumentBytes {
+		return fmt.Errorf("the canvas file would exceed %d MB", maxDocumentBytes>>20)
+	}
+	b.Edges = doc.edgeList()
+	return writeFileAtomic(b.filePath(), raw)
 }
 
 // fileLocks serialise the read-modify-write of one board file in this process
