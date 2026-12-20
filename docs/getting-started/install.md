@@ -145,8 +145,10 @@ See [build.md](../contributing/build.md#distribution-packages).
 
 ## macOS (Homebrew)
 
+If the publisher provides a tap, replace **`owner/name`** with its name. Otherwise download the macOS archive from [Releases](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Every release publishes **`foxxycode.rb`** beside the archives, rendered with the checksums of the macOS
@@ -159,8 +161,7 @@ for a console session that outlives the terminal. Removal goes through Homebrew:
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Upgrading means running the install command again: Homebrew tracks new versions of a cask it got from
-a tap, not of one installed from a URL.
+Run **`brew upgrade --cask foxxycode`** to upgrade from the tap.
 
 **`brew install --cask foxxycode`** by name needs FoxxyCode in one of Homebrew's own repositories, and that is
 still open. Homebrew routes open-source command-line software to **homebrew/core** as a formula built
@@ -209,7 +210,7 @@ systemd.
 
 ### Desktop MSI (per user)
 
-A Windows build can package the WebView2 desktop app as an MSI:
+On Windows, run GNU Make in Git Bash or MSYS2 to package the WebView2 desktop app as an MSI.
 
 ```bash
 make msi
@@ -225,6 +226,9 @@ msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
 The installer places two binaries in **`%LOCALAPPDATA%\Programs\foxxycode`**: **`foxxycode.exe`** (the full CLI, including **`-p`**, the interactive console and **`acp`**) and **`foxxycode-desktop.exe`** (the WebView2 GUI). It creates a Start menu shortcut for the desktop app and prepends that directory to the **user `Path`**. It is a per-user installation and does not require elevation. Open a new terminal after installation; **`foxxycode -p "..."`** then runs a one-shot prompt, while the Start menu shortcut opens the desktop app.
 
 Upgrade both binaries by installing the newer MSI. **`foxxycode update`** updates only the CLI executable; it does not update the desktop app. Do not run **`foxxycode-desktop update`**: that command downloads the CLI archive and would replace the desktop executable. Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Uninstall removes both executables, the shortcut and its `Path` entry, but preserves **`%USERPROFILE%\.foxxycode`** with the configuration and sessions.
+
+When you launch from the Start menu without a saved project or an explicit working directory,
+the app starts in **`FoxxyCode`** under your Windows Documents folder. Uninstall leaves your files there.
 
 ### Install locations
 

@@ -15,6 +15,7 @@ export interface FoxxyCodeSettings {
   followVscodeTheme: boolean;
   nativeDiffs: boolean;
   autoApproveEdits: boolean;
+  ideToolExecution: boolean;
   trackOpenFiles: boolean;
   trackTerminals: boolean;
   /** Snapshot the active terminal's visible buffer through the clipboard
@@ -39,6 +40,7 @@ export function readSettings(): FoxxyCodeSettings {
     followVscodeTheme: c.get<boolean>("followVscodeTheme", true),
     nativeDiffs: c.get<boolean>("nativeDiffs", true),
     autoApproveEdits: c.get<boolean>("autoApproveEdits", false),
+    ideToolExecution: c.get<boolean>("ideToolExecution", true),
     trackOpenFiles: c.get<boolean>("trackOpenFiles", true),
     trackTerminals: c.get<boolean>("trackTerminals", true),
     terminalClipboardCapture: c.get<boolean>("terminalClipboardCapture", false),

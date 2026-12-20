@@ -5,6 +5,6 @@ checkpoint:
   tag: 1.3.2
   fork_commit: 6be3197a2e470e2206f2a85f79a7149c6f02e06e
 target:
-  upstream_sha: c63f30db86be9fbd929469fb01711ab08d9f1694
-  tag: 1.3.2
+  upstream_sha: d20b67354531568777a1b759c83edf3a8195fa8b
+  tag: 1.3.22
 selective_ports: []

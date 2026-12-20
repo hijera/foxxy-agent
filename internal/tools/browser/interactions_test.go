@@ -427,6 +427,41 @@ func TestFindReportsMatchingControls(t *testing.T) {
 	}
 }
 
+// Chrome can acknowledge CloseTarget while the closing tab is still listed.
+type delayedTabClose struct {
+	closed target.ID
+	lists  int
+}
+
+func (d *delayedTabClose) Execute(_ context.Context, method string, params, result any) error {
+	switch method {
+	case target.CommandCloseTarget:
+		d.closed = params.(*target.CloseTargetParams).TargetID
+	case target.CommandGetTargets:
+		d.lists++
+		pages := []*target.Info{{TargetID: "other", Type: "page"}}
+		if d.lists == 1 {
+			pages = append(pages, &target.Info{TargetID: "closing", Type: "page"})
+		}
+		result.(*target.GetTargetsReturns).TargetInfos = pages
+	default:
+		return fmt.Errorf("unexpected command %s", method)
+	}
+	return nil
+}
+
+func TestClosePageTargetWaitsUntilUnlisted(t *testing.T) {
+	chrome := &delayedTabClose{}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := closePageTarget(cdp.WithExecutor(ctx, chrome), "closing"); err != nil {
+		t.Fatal(err)
+	}
+	if chrome.closed != "closing" || chrome.lists != 2 {
+		t.Fatalf("closed %q, read the tab list %d times, want closing and 2", chrome.closed, chrome.lists)
+	}
+}
+
 func TestTabsOpenListSwitchClose(t *testing.T) {
 	m := newTestManager(t)
 	env := testEnv(t, "tabs")

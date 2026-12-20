@@ -134,8 +134,10 @@ make rpm
 
 ## macOS (Homebrew)
 
+Если издатель настроил tap, замените **`owner/name`** его именем. Для установки без tap скачайте архив macOS из [релизов](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Каждый релиз рядом с архивами публикует **`foxxycode.rb`**, собранный с контрольными суммами
@@ -148,8 +150,7 @@ macOS-архивов того же тега. Cask ставит тот же би�
 brew uninstall --cask foxxycode      # brew zap --cask foxxycode also removes ~/.foxxycode
 ```
 
-Чтобы обновиться, снова выполните команду установки. Homebrew отслеживает новые версии cask,
-полученного из tap, но не установленного по URL.
+Для обновления из tap выполните **`brew upgrade --cask foxxycode`**.
 
 Для **`brew install --cask foxxycode`** по имени FoxxyCode должен попасть в один из собственных
 репозиториев Homebrew, и этот вопрос ещё открыт. Открытые консольные программы Homebrew направляет в
@@ -202,7 +203,7 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ### MSI для текущего пользователя
 
-В Windows можно собрать установщик MSI для настольного приложения на WebView2.
+В Windows запустите GNU Make из Git Bash или MSYS2, чтобы собрать MSI для настольного приложения на WebView2.
 
 ```bash
 make msi
@@ -225,6 +226,9 @@ msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
 Не запускайте **`foxxycode-desktop update`**, иначе команда заменит настольное приложение бинарником CLI.
 Для удаления воспользуйтесь параметрами Windows или командой **`msiexec /x <path-to-the-msi>`**.
 Windows удалит оба бинарника, ярлык и запись в **`Path`**. Настройки и сессии останутся в **`%USERPROFILE%\.foxxycode`**.
+
+Если проект ещё не сохранён и рабочий каталог не задан явно, при запуске из меню "Пуск" приложение откроет
+папку **`FoxxyCode`** в "Документах" Windows. При удалении приложения файлы в этой папке сохранятся.
 
 ### Куда ставится FoxxyCode
 
@@ -275,4 +279,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=bd929398d882ae86 -->
+<!-- docsgen:source sha256=7a624775c5236bee -->

@@ -137,8 +137,13 @@ jobs:
               sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$apt_sources"
             fi
           done
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y ripgrep
+          # Only Ubuntu supplies ripgrep. A third-party feed outage must not block tests.
+          apt_opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            apt_opts+=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          fi
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y ripgrep
 
       # proxy.golang.org occasionally drops a stream mid-download, and the job then
       # fails on a module fetch rather than on code. Warming the module cache with
@@ -154,6 +159,12 @@ jobs:
       - name: Verify Chrome for chromedp
         if: contains(matrix.tags, 'browser')
         run: bash scripts/ci-check-chrome.sh
+
+      - name: Check module dependencies and test imported packages
+        if: matrix.tags == 'cli'
+        run: |
+          go mod tidy -diff
+          python3 scripts/upstream_imports.py
 
       - name: Run tests
         run: go test -tags=${{ matrix.tags }} ./...
@@ -306,7 +317,7 @@ jobs:
 
       - name: Install tgfake
         id: tgfake
-        uses: EvilFreelancer/tgfake@v1.0.0
+        uses: EvilFreelancer/tgfake@v1.1.0
         with:
           version: ${{ steps.pin.outputs.version }}
 
@@ -455,11 +466,19 @@ jobs:
         run: go test ./internal/session -run '^(TestRemoveSessionBundle.*|TestDeleteEmptySessionTree.*)$' -count=1
 
       - name: Run console TUI tests (fake terminal, no pty)
-        run: go test -tags=cli ./external/cli/...
+        run: |
+          go test -tags=cli ./external/cli/...
+          python scripts/upstream_imports.py
 
       # These tests cover file handles, CRLF and Windows path expectations.
       - name: Run file and path tests
         run: go test ./cmd/foxxycode/... ./internal/config/... ./internal/dryrun/... ./internal/swarm/... ./internal/textenc/... ./internal/gitws/...
+
+      - name: Check MSI install, repair, rollback, upgrade and removal
+        shell: powershell
+        env:
+          MSI_TEST_RUNNER: ${{ runner.environment }}
+        run: ./scripts/test-msi.ps1 -Install
 
   # Nothing gated formatting before: `gofmt -l` is unusable on a Windows checkout
   # (core.autocrlf=true rewrites .go files to CRLF, which gofmt reports as
@@ -563,7 +582,9 @@ jobs:
         run: go test ./internal/platform/... ./internal/bgtask/... ./internal/tools/shell/... ./internal/update/... ./internal/hooks/... ./internal/rules/...
 
       - name: Run console TUI tests (fake terminal, no pty)
-        run: go test -tags=cli ./external/cli/...
+        run: |
+          go test -tags=cli ./external/cli/...
+          python3 scripts/upstream_imports.py
 
       - name: Build the console
         run: make build TAGS=cli

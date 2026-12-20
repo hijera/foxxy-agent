@@ -7,6 +7,7 @@ type Config struct {
 
 	Providers    []ProviderConfig   `yaml:"providers"`
 	Models       []ModelEntry       `yaml:"models"`
+	Toolsets     []Toolset          `yaml:"toolsets"`
 	Agent        Agent              `yaml:"agent"`
 	Supervisor   Supervisor         `yaml:"supervisor"`
 	Autocomplete AutocompleteConfig `yaml:"autocomplete"`
@@ -28,6 +29,7 @@ type Config struct {
 	HTTPServer   HTTPServerConfig   `yaml:"httpserver"`
 	Scheduler    SchedulerConfig    `yaml:"scheduler"`
 	Gateways     GatewayConfig      `yaml:"gateways"`
+	Metrics      MetricsConfig      `yaml:"metrics"`
 	UI           UIConfig           `yaml:"ui"`
 	Browser      BrowserConfig      `yaml:"browser"`
 	VCS          VCSConfig          `yaml:"vcs"`

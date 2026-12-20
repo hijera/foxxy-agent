@@ -155,7 +155,17 @@ func TestMSIStartMenuShortcutLaunchesInstalledBinary(t *testing.T) {
 	if got := attr(shortcut, "Target"); got != "[#FoxxyCodeDesktopExecutable]" {
 		t.Errorf("Shortcut Target = %q, want installed foxxycode-desktop.exe", got)
 	}
-	if got := attr(shortcut, "WorkingDirectory"); got != "INSTALLFOLDER" {
+	if got := attr(shortcut, "WorkingDirectory"); got != "ProjectsFolder" {
 		t.Errorf("Shortcut WorkingDirectory = %q", got)
 	}
+	for _, dir := range elements(root, "Directory") {
+		if attr(dir, "Id") == "PersonalFolder" {
+			for _, child := range dir.Children {
+				if attr(child, "Id") == "ProjectsFolder" && attr(child, "Name") == "FoxxyCode" {
+					return
+				}
+			}
+		}
+	}
+	t.Error("shortcut must start in Documents/FoxxyCode, outside the installed binaries")
 }

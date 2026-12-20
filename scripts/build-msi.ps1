@@ -73,26 +73,32 @@ if ([string]::IsNullOrWhiteSpace($candle)) {
     $candle = Join-Path $wixPath "candle.exe"
     $light = Join-Path $wixPath "light.exe"
     if (!(Test-Path -LiteralPath $candle -PathType Leaf) -or !(Test-Path -LiteralPath $light -PathType Leaf)) {
-        New-Item -ItemType Directory -Force -Path $toolsPath | Out-Null
-        $zipPath = Join-Path $toolsPath "wix314-binaries.zip"
-        Write-Host "Downloading portable WiX 3.14.1..."
-        Invoke-WebRequest -UseBasicParsing -Uri $wixUri -OutFile $zipPath
-        $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
-        if ($actualHash -ne $wixSHA256) {
-            throw "WiX archive checksum mismatch: expected $wixSHA256, got $actualHash."
-        }
+        # Publish a complete directory in one rename. A concurrent build can
+        # win that race, but neither build may replace tools already in use.
+        $download = Join-Path $toolsPath ("wix-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $download -Force | Out-Null
+        try {
+            $zipPath = Join-Path $download "wix314-binaries.zip"
+            Write-Host "Downloading portable WiX 3.14.1..."
+            Invoke-WebRequest -UseBasicParsing -Uri $wixUri -OutFile $zipPath
+            $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+            if ($actualHash -ne $wixSHA256) {
+                throw "WiX archive checksum mismatch: expected $wixSHA256, got $actualHash."
+            }
 
-        $extractPath = Join-Path $toolsPath "wix-3.14.1.extracting"
-        if (Test-Path -LiteralPath $extractPath) {
-            Remove-Item -LiteralPath $extractPath -Recurse -Force
+            $extractPath = Join-Path $download "extracted"
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractPath)
+            try {
+                [IO.Directory]::Move($extractPath, $wixPath)
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                if (!(Test-Path -LiteralPath $candle -PathType Leaf) -or !(Test-Path -LiteralPath $light -PathType Leaf)) {
+                    throw
+                }
+            }
+        } finally {
+            Remove-Item -LiteralPath $download -Recurse -Force
         }
-        New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractPath)
-        if (Test-Path -LiteralPath $wixPath) {
-            Remove-Item -LiteralPath $wixPath -Recurse -Force
-        }
-        Move-Item -LiteralPath $extractPath -Destination $wixPath
     }
 }
 

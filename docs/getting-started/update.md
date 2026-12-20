@@ -148,7 +148,7 @@ Fetching the list is a second request to the GitHub API, bounded to 15 seconds, 
 | **`make install`** | You built from a clone and want **`build/foxxycode`** on **`PATH`**. |
 | **`make build TAGS="..."`** | You need custom tags or local changes not in releases. |
 | **Docker** | **`docker compose pull`** / image tag **`X.Y.Z`** on [GHCR](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent). |
-| **`go install ...@latest`** | Quick install without release assets; default module tags only (no **`http`** / UI unless you build from source). |
+| **`go install ./cmd/foxxycode`** | Install from the root of a clone, default module tags only (no **`http`** / UI unless you build from source). |
 
 ## Limitations
 

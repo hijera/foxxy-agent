@@ -7,7 +7,67 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-19
+
+**New contact email.**
+For questions about the FoxxyCode plugin, write to hi-jera@yandex.ru. The plugin manifest now lists this address.
+
+## 0.3.72 — 2026-12-19
+
+**Downloads and installation on the FoxxyCode website.**
+Choose the VS Code extension, JetBrains plugin, Windows app or console on the home page. Each download now has its own installation steps. The updated comparison covers 24 tools, with details on IDE support, memory and permissions.
+
+## 0.3.71 — 2026-12-19
+
+**Tool results.**
+Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
+
+**Attachments and chat titles.**
+Sent logs and documents show a file icon and their name. Turning off automatic titles also stops the chat from sending a separate model request for a name. If the model replies in Russian that the log is missing, the chat uses your message for the title.
+
+**Chat replies and attachments.**
+A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors and output limits from context overflow. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically. Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex and OpenAI-compatible providers retry a 503 before the first reply even when the error mentions the context window.
+
+**Browser tabs.**
+After closing a tab, the browser tool waits until it disappears from the list. The next command sees the updated tab numbers.
+
+**Streaming replies.**
+Claude keeps the first words of each reply and reasoning block. Empty updates allow a retry if the connection drops before any text appears. Late token counts no longer make a finished reply look interrupted. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
+
+**Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
+
+## 0.3.70 — 2026-12-17
+
+**Building the plugin from source.**
+The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the plugin ZIP.
+
+## 0.3.69 — 2026-12-16
+
+**Restoring several IntelliJ windows.** With Coddy 1.4.95 or later and the default launch settings, each restored window opens new local chats in its own project. A second window can reconnect to the Coddy server started by the same plugin.
+
+**New Coddy chats.** After a restart or plugin update, new local chats open in the IntelliJ project, including when it is in a Git worktree. Fixed a startup error that could prevent the installed plugin from registering file edits with Coddy.
+
+**Inline diffs with Coddy.** When the plugin saves a Coddy edit, IntelliJ opens the file and highlights the changes in the editor. To keep files from opening automatically, turn off native inline diffs in FoxxyCode settings.
+
+**File edits and Coddy startup.** On Windows the agent handles paths such as `\notes.txt` directly so the operation targets the file you approved. Rollback preserves changes made during a failed save. The plugin recognizes Coddy in folders with spaces in their names. The chat also shows the plan card when session storage is disabled.
+
+**Commands in the IntelliJ terminal.** With Coddy, you can enable terminal interception in FoxxyCode settings. This beta feature is off by default. The bundled FoxxyCode agent runs commands itself.
+
+**Starting Coddy.** The first window starts `coddy serve -d` on the configured port (12345 by default). Closing the window leaves the server running. The plugin reports when another program occupies the port. Startup no longer opens a console window on Windows.
+
+**Coddy panel.** The panel shows the selected agent’s name on startup and restart. The plugin updates its JCEF compatibility package without stopping the server. Theme cards and the composer now render correctly in older IntelliJ versions using Chromium 104.
+
+**Wrapped Coddy hint in Settings.** The alternative-binary description under Settings | Tools | FoxxyCode wraps at word boundaries and follows the window width instead of being clipped to one line.
+
+**Tool execution through the IDE.** IntelliJ applies `write`, `edit` and `apply_patch` in the editor with undo and diff support. You can enable reads from open documents and operations on files and folders. The bundled FoxxyCode agent can also delegate `plan_write` to IntelliJ. Coddy saves its own plans.
+
+**Coddy connection.** The binary path accepts Coddy 1.4.60+: the plugin starts `coddy serve` and intercepts edits through `ToolExecute` while preserving user hooks. A frontend package with JCEF polyfills and legacy CSS is installed automatically through `--add-extension`.
+
+**Context and notifications.** IntelliJ sends open buffers before the first message, including unsaved edits. `Question` and `TurnEnd` let hooks show questions and turn completion; `FirstPrompt` adds context to only the first turn without changing the cached system prompt.
+
+**Protecting edits.** The plugin reports failed saves and preserves newer user edits. Cancelling a request or losing a response after dispatch to the editor no longer runs the tool twice. If you change Coddy launch settings, stop the old server before reconnecting.
+
+## 0.3.68 — 2026-12-12
 
 **Command safety, files and notifications.** An optional decisions check screens shell commands before asking for permission. The Files window now highlights source code and previews images, SVG, PDFs and sandboxed HTML. The web UI can be installed as an app and can send system notifications when background work finishes.
 

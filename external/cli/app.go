@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hijera/foxxycode-agent/external/cli/tui"
+	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -498,9 +498,8 @@ func (a *App) refreshFooterModel() {
 	}
 	reasoning := a.currentReasoning()
 	if reasoning == "" {
-		if entry := a.config().FindModelEntry(a.modelID); entry != nil {
-			reasoning = entry.ReasoningDefault
-		}
+		cfg := a.config()
+		reasoning = cfg.DefaultReasoningLevelFor(cfg.FindModelEntry(a.modelID))
 	}
 	a.foot.SetModel(a.modelID, reasoning)
 }

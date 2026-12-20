@@ -27,7 +27,7 @@ export class EditorStateService {
   private debounce: ReturnType<typeof setTimeout> | null = null;
   private last: EditorStateSnapshot | null = null;
 
-  constructor(private readonly log?: (line: string) => void) {}
+  constructor(private readonly workspaceRoot: string | undefined, private readonly log?: (line: string) => void) {}
 
   /** Starts (or, after a server restart on a new port, re-points) reporting. */
   startIfNeeded(baseUrl: string): void {
@@ -110,6 +110,7 @@ export class EditorStateService {
       this.collectOpenFiles(),
       this.activeFile(),
       this.currentSelection(),
+      this.workspaceRoot,
     );
     if (this.last && sameSnapshot(this.last, snap)) return;
     this.last = snap;

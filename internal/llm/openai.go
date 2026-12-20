@@ -2,12 +2,13 @@ package llm
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/version"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
@@ -23,6 +24,9 @@ type openAIProvider struct {
 	// tempSet sends temp even at zero: the caller asked for that value.
 	tempSet         bool
 	reasoningEffort string
+	// modelParams is what the provider's model listing says the model takes
+	// (ProviderInput.SupportedParameters); nil when nothing is known.
+	modelParams []string
 	// Generation tuning taken from ProviderInput; see withTuning.
 	stop          []string
 	deterministic bool
@@ -76,7 +80,11 @@ func (p *openAIProvider) CompleteRaw(ctx context.Context, prompt string) (*Respo
 	}, nil
 }
 
-func newOpenAIProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string, userAgent string) *openAIProvider {
+func newOpenAIProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string, userAgents ...string) *openAIProvider {
+	userAgent := ""
+	if len(userAgents) > 0 {
+		userAgent = userAgents[0]
+	}
 	opts := []option.RequestOption{option.WithMaxRetries(0), option.WithMiddleware(diagnosticMiddleware)}
 	if userAgent == "foxxycode" {
 		opts = append(opts, option.WithHeader("User-Agent", "Foxxycode/"+version.Get()))
@@ -139,13 +147,10 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 						parts = append(parts, openai.TextContentPart(
 							strings.TrimPrefix(attachmentText(ip, kind, mime), "\n")))
 					} else {
-						// Non-image data URL: decode and inject as labelled text block.
-						decoded := decodeDataURL(ip.DataURL)
-						label := ip.Name
-						if label == "" {
-							label = "file"
-						}
-						parts = append(parts, openai.TextContentPart(fmt.Sprintf("[File: %s]\n%s", label, decoded)))
+						// Any other file: its text as a labelled block, or a
+						// line naming a file that is not text.
+						mime, _, _ := parseDataURL(ip.DataURL)
+						parts = append(parts, openai.TextContentPart(fileText(ip, mime)))
 					}
 				}
 				oaiMessages = append(oaiMessages, openai.UserMessage(parts))
@@ -215,14 +220,42 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 		Messages: oaiMessages,
 	}
 
-	// "off" is the pseudo level that turns thinking off. Qwen3 has a real
-	// switch in its chat template, and the request is then an ordinary chat
-	// request; any other model it is offered for takes the "none" tier.
 	effort := p.reasoningEffort
-	qwenOff := false
-	if effort == reasoningOff {
-		if isQwenChatTemplateModel(p.model) {
-			effort, qwenOff = "", true
+	qwenTemplate := p.sendsQwenTemplateSwitch()
+	// Ignore an unavailable configured default. Explicit levels are checked
+	// against the same capabilities by RequestOptions.Validate.
+	if !supportsOpenAIReasoning(p.model, effort, p.modelParams) {
+		effort = ""
+	}
+	// For inline completion prefer the boolean switch even when an effort
+	// tier is also available. This keeps max_tokens and greedy sampling.
+	inlineOff := effort == "" && p.noThinking && isQwenChatTemplateModel(p.model)
+	if inlineOff && (qwenTemplate || p.listsParam("reasoning")) {
+		effort = reasoningOff
+	}
+
+	// An OpenRouter-style aggregator lists the unified reasoning object for a
+	// model that does not take OpenAI's reasoning_effort: the level goes there,
+	// and the request is otherwise an ordinary chat request (issue #258).
+	if effort != "" && p.listsParam("reasoning") && (inlineOff || !p.listsParam("reasoning_effort")) {
+		reasoning := map[string]any{"effort": effort}
+		if effort == reasoningOff {
+			reasoning = map[string]any{"enabled": false}
+		}
+		extra := map[string]any{"reasoning": reasoning}
+		// Here the listing is known, so the Qwen3 switch goes only where it
+		// names it, and follows the level.
+		if qwenTemplate {
+			extra["chat_template_kwargs"] = map[string]any{"enable_thinking": effort != reasoningOff}
+		}
+		params.SetExtraFields(extra)
+		effort = ""
+	} else if effort == reasoningOff {
+		if qwenTemplate {
+			params.SetExtraFields(map[string]any{
+				"chat_template_kwargs": map[string]any{"enable_thinking": false},
+			})
+			effort = ""
 		} else {
 			effort = "none"
 		}
@@ -239,7 +272,7 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 		// Qwen3-family thinking is a chat-template switch (vLLM/SGLang convention for
 		// open-weight Qwen), not an effort tier: pin it on so the selected effort is
 		// honored even when the serving template defaults thinking off.
-		if isQwenChatTemplateModel(p.model) {
+		if qwenTemplate {
 			params.SetExtraFields(map[string]any{
 				"chat_template_kwargs": map[string]any{"enable_thinking": true},
 			})
@@ -259,24 +292,17 @@ func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition,
 		} else if p.deterministic {
 			params.Temperature = openai.Float(0)
 		}
-		// The mirror image of the reasoning branch above: with no effort selected
-		// the serving template's default decides whether Qwen3 thinks, and a
-		// caller with a tiny budget (inline completion) cannot afford that.
-		if p.noThinking && isQwenChatTemplateModel(p.model) {
-			params.SetExtraFields(map[string]any{
-				"chat_template_kwargs": map[string]any{"enable_thinking": false},
-			})
-		}
-		if qwenOff {
-			params.SetExtraFields(map[string]any{
-				"chat_template_kwargs": map[string]any{"enable_thinking": false},
-			})
-		}
 	}
+
+	return p.finishParams(params, tools, streaming)
+}
+
+// finishParams adds what every request carries whatever its reasoning: the
+// stops, tools and, on a stream, the usage request.
+func (p *openAIProvider) finishParams(params openai.ChatCompletionNewParams, tools []ToolDefinition, streaming bool) openai.ChatCompletionNewParams {
 	if len(p.stop) > 0 {
 		params.Stop = openai.ChatCompletionNewParamsStopUnion{OfStringArray: p.stop}
 	}
-
 	if len(tools) > 0 {
 		oaiTools := make([]openai.ChatCompletionToolParam, len(tools))
 		for i, t := range tools {
@@ -313,9 +339,36 @@ const reasoningOff = "off"
 
 // isQwenChatTemplateModel matches Qwen3-family models whose thinking mode is
 // controlled by the chat template (chat_template_kwargs.enable_thinking) rather
-// than reasoning_effort alone. Qwen2.5 has no thinking mode.
+// than reasoning_effort alone. Qwen2.5 has no thinking mode. The vendor an
+// aggregator or a Hugging Face id puts in front (qwen/qwen3.8-flash,
+// Qwen/Qwen3-32B) is not part of the model's name.
 func isQwenChatTemplateModel(model string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "qwen3")
+	return config.IsQwenThinking(model)
+}
+
+// listsParam reports whether the model listing names param. Only meaningful
+// when the listing was read (modelParams != nil).
+func (p *openAIProvider) listsParam(param string) bool {
+	return slices.Contains(p.modelParams, param)
+}
+
+// A nil listing leaves the legacy model-based behaviour intact. A known
+// listing can offer a Qwen on/off switch without supporting effort tiers.
+func supportsOpenAIReasoning(model, effort string, params []string) bool {
+	if effort == "" || params == nil || slices.Contains(params, "reasoning") || slices.Contains(params, "reasoning_effort") {
+		return true
+	}
+	return effort == reasoningOff && isQwenChatTemplateModel(model) && slices.Contains(params, "chat_template_kwargs")
+}
+
+// sendsQwenTemplateSwitch reports whether a Qwen3 request carries the chat
+// template switch: always when nothing is known about the server (vLLM and
+// SGLang list nothing), and otherwise only where the listing names it.
+func (p *openAIProvider) sendsQwenTemplateSwitch() bool {
+	if !isQwenChatTemplateModel(p.model) {
+		return false
+	}
+	return p.modelParams == nil || p.listsParam("chat_template_kwargs")
 }
 
 func (p *openAIProvider) parseCompletion(resp *openai.ChatCompletion) (*Response, error) {
@@ -327,11 +380,12 @@ func (p *openAIProvider) parseCompletion(resp *openai.ChatCompletion) (*Response
 
 	r := &Response{
 		Content:           msg.Content,
-		Reasoning:         openAIMessageReasoning(msg.RawJSON()),
+		Reasoning:         openAIReasoningText(msg.RawJSON()),
 		StopReason:        mapOpenAIStopReason(string(choice.FinishReason)),
 		InputTokens:       int(resp.Usage.PromptTokens),
 		OutputTokens:      int(resp.Usage.CompletionTokens),
 		CachedInputTokens: int(resp.Usage.PromptTokensDetails.CachedTokens),
+		ReasoningTokens:   int(resp.Usage.CompletionTokensDetails.ReasoningTokens),
 	}
 
 	for _, tc := range msg.ToolCalls {
@@ -345,18 +399,24 @@ func (p *openAIProvider) parseCompletion(resp *openai.ChatCompletion) (*Response
 	return r, nil
 }
 
-// openAIMessageReasoning pulls the thinking text out of a non-streamed assistant
-// message. Neither field is part of the OpenAI schema, so they are read off the
-// raw JSON: reasoning_content is what vLLM, SGLang, and llama.cpp emit, thinking
-// is the older spelling. Precedence matches the streaming path.
-func openAIMessageReasoning(raw string) string {
+// openAIReasoningText pulls the thinking text out of a non-streamed assistant
+// message or a streamed delta. None of the fields is part of the OpenAI
+// schema, so they are read off the raw JSON: reasoning_content is what vLLM,
+// SGLang and llama.cpp emit, reasoning is OpenRouter's and RouterAI's name (and
+// vLLM's newer one, sent next to reasoning_content while it moved, so the first
+// name that carries text is the only one read), thinking is the older spelling.
+func openAIReasoningText(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if r := gjson.Get(raw, "reasoning_content").String(); r != "" {
-		return r
+	for _, field := range []string{"reasoning_content", "reasoning", "thinking"} {
+		// Text only: an aggregator may echo the request's reasoning object,
+		// and its JSON is not reasoning.
+		if r := gjson.Get(raw, field); r.Type == gjson.String && r.Str != "" {
+			return r.Str
+		}
 	}
-	return gjson.Get(raw, "thinking").String()
+	return ""
 }
 
 func mapOpenAIStopReason(reason string) string {
@@ -370,17 +430,4 @@ func mapOpenAIStopReason(reason string) string {
 	default:
 		return reason
 	}
-}
-
-// decodeDataURL extracts and base64-decodes the payload from a data URI.
-// Returns the raw string on failure (best-effort).
-func decodeDataURL(dataURL string) string {
-	_, isBase64, payload := parseDataURL(dataURL)
-	if isBase64 {
-		decoded, err := base64.StdEncoding.DecodeString(payload)
-		if err == nil {
-			return string(decoded)
-		}
-	}
-	return payload
 }

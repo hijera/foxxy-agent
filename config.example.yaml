@@ -98,7 +98,7 @@ models:
 
   # Reasoning models expose a reasoning-level selector in the composer.
   # Levels are auto-detected from the model id (gpt-5* -> minimal,low,medium,high;
-  # o-series, gpt-oss*, qwen3* — qwen3, qwen3.5, qwen3.6, ... — and Claude thinking
+  # o-series, gpt-oss*, hybrid Qwen3 models and Claude thinking
   # models -> low,medium,high). Override or disable below.
   # - model: "openai/gpt-5"
   #   max_tokens: 8192
@@ -132,6 +132,29 @@ models:
   # - model: "local/qwen3-30b"
   #   max_tokens: 8192
   #   stream: false
+
+  # A small-window local model is not sent the schemas of tools it never calls:
+  # it names a toolset (below), and a session can pick another with /toolset.
+  # - model: "local/qwen3.6-35b"
+  #   max_tokens: 4096
+  #   max_context_tokens: 49152
+  #   toolset: coding
+
+# Named presets of the tools a session is offered. tools is an allowlist of tool
+# names, * or a prefix* (context7__* is every tool of that MCP server); empty or
+# absent offers every tool the mode would. This one list takes the request's tool
+# definitions from about 11,700 tokens to about 3,800. disallowed_tools removes
+# names after it, with the same syntax. Both only narrow: a tool the mode or a
+# subagent definition hides stays hidden, and a call to a tool the session was
+# not offered is refused. A model without a toolset keeps every tool, and
+# /toolset default does the same for one session. foxxycode -t warns about a name
+# that matches no tool.
+# toolsets:
+#   - name: coding
+#     tools: [read, write, edit, apply_patch, glob, grep, print_tree, keep_result, run_command,
+#             background_output, background_wait, background_stop, compact_context]
+#   - name: no-remote
+#     disallowed_tools: [ssh_run_command, http_request]  # everything except these
 
 agent:
   model: "openai/gpt-4o"
@@ -226,6 +249,7 @@ autocomplete:
 #   verify: true                  # a read-only subagent confirms a met goal against the files
 #   max_continuations: 10         # automatic turns per goal, then one wrap-up turn
 #   token_budget: 0               # uncached input + output tokens per goal; 0 = no cap
+#   max_chain_sessions: 10        # maximum sessions in a goal chain; 0 = chains off
 #   stall_seconds: 300            # 0 disables the timer; wakeable work gets one extra interval
 #   max_nudges: 2                 # recovery turns after a stall, a loop or a failed turn
 #   loop_repeat: 3                # repeated identical tool operations; 0 disables
@@ -234,6 +258,34 @@ sessions:
   # Directory to store session bundles.
   # Leave empty to use default $FOXXYCODE_HOME/sessions.
   dir: ""
+
+# Context compaction: summarize older history so long sessions keep fitting the
+# model context window. The window comes from models[].max_context_tokens,
+# then the provider's listing, then the default of 128000 tokens.
+# Older configs with engine: opencode switch to Coddy automatically and
+# log a migration notice.
+# compaction:
+#   enable: true             # master switch (manual command and automation)
+#   auto_enable: true        # automatic compaction: the threshold trigger, the fold of a long turn's
+#                            # earlier steps behind its prompt, and one compaction and retry after a
+#                            # request the provider refused as too large; false keeps manual /compact
+#   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
+#   keep_recent_turns: 2     # 0 lets /compact summarize all turns. Automatic compaction keeps the current prompt.
+#   model: ""                # optional models[].model for the summarizer; empty = session model
+#   fallback_models: []      # tried in order when the summarizer above them fails; the session
+#                            # model is the last resort whether or not it is listed
+#   # Collapse superseded tool results to placeholders in the LLM request (the
+#   # persisted transcript stays complete). read/grep results survive while marked
+#   # or recent; glob, print_tree, websearch and webfetch results survive in the
+#   # latest three steps that hold one and, for glob and print_tree, until a write
+#   # lands under the folder they listed.
+#   result_eviction:
+#     enable: true           # master switch
+#     keep_recent: 2         # most recent evictable read/grep results kept as a working window; 0 keeps none
+#     min_result_bytes: 2000 # results this size or smaller are never evicted
+#     start_percent: 50      # wait until the context is this full before evicting; 0 = from the
+#                            # first result. A placeholder written into the middle of the history
+#                            # invalidates every token the provider cached behind it.
 
 prompts:
   # Directory containing prompt templates (Go text/template).
@@ -408,6 +460,16 @@ tools:
   #   enable: true
   #   host: 127.0.0.1       # bind address; 0.0.0.0 inside a container exposes the files
   #   public_host: ""       # host written into the URL, when the browser is elsewhere
+
+  # The canvas of the web UI: a board of live frames beside a chat, each a page of the
+  # workspace (HTML, CSS, JS) running in a sandbox. The agent puts pages there with
+  # canvas_show and reads what the browser saw (load, console errors) with canvas_inspect;
+  # you point at an element and say what to change. A page reads every file under its
+  # folder and can send it to the hosts it may load from.
+  # canvas:
+  #   enable: true
+  #   allow_cdn: true        # jsDelivr, unpkg, cdnjs, the Tailwind CDN, Google Fonts
+  #   allowed_sources: []    # further hosts, e.g. https://cdn.example.com
 
   # Web search: which engines the websearch tool asks, in what order their results merge,
   # and what it may spend asking them. Every engine reports its own outcome next to the
@@ -591,28 +653,6 @@ tools:
 #                                  # notes; never answer the task itself"; the main agent never sees them
 #   additional_prompt_max_chars: 0 # cut additional_prompt at this many characters (a warning is logged); 0 = no cap
 
-# Automatic context compaction: when the running prompt approaches the model's context window
-# (models[].max_context_tokens, else the window the provider's model listing reports, else
-# 128000), older turns are summarized into one message so the session can continue. Enabled by default; it only fires near the window. compaction.model is used ONLY for
-# the summary pass — leave empty to reuse agent.model.
-# Coddy inserts a summary row and keeps the recent context. Older configs with
-# engine: opencode switch to Coddy automatically and log a migration notice.
-# compaction:
-#   enable: true
-#   auto_enable: true      # false disables only the automatic threshold trigger
-#   model: ""
-#   fallback_models: []     # tried in order when the summarizer above them fails; the session
-#                           # model is the last resort whether or not it is listed
-#   threshold_percent: 80   # trigger at this % of the model context window
-#   keep_recent_turns: 2    # most recent user turns kept verbatim
-#   result_eviction:
-#     enable: true
-#     keep_recent: 2         # working window; 0 keeps none
-#     min_result_bytes: 2000 # smaller results are never evicted
-#     start_percent: 50      # wait until the context is this full before evicting; 0 = from the
-#                            # first result. A placeholder written into the middle of the history
-#                            # invalidates every token the provider cached behind it.
-
 # Automatic session title: after the first exchange in a fresh, non-pinned session, a hidden
 # internal "title" agent generates a short thread title. Runs backend-side for all clients
 # (SPA, IntelliJ, VS Code, ACP, CLI). A user-pinned title always wins and is never overwritten.
@@ -743,6 +783,17 @@ tools:
 #       dial:
 #         proxy: "socks5://127.0.0.1:1080"
 #         ca_file: "/etc/foxxycode/internal-ca.pem"
+
+# ----------------------------------------------------------------------------
+# metrics - the Prometheus exporter: GET /metrics on a port of its own, run by
+# foxxycode serve. Needs a binary built with -tags metrics; others refuse enable.
+# Full reference: docs/reference/config.md
+# ----------------------------------------------------------------------------
+# metrics:
+#   enable: false                    # off by default
+#   host: "127.0.0.1"                # empty: 127.0.0.1; set a token before binding wider
+#   port: 12347                      # 0: 12347
+#   token: "${FOXXYCODE_METRICS_TOKEN}"  # a scrape must send it as a bearer token
 
 logger:
   level: "info"

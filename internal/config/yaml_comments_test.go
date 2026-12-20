@@ -788,3 +788,28 @@ func TestSettingsSaveMergesHeadersAcrossAnEmptyMap(t *testing.T) {
 		t.Errorf("a form that added the first header wrote %v, want %v:\n%s", got, want, first)
 	}
 }
+
+func TestSettingsSaveMetricsToken(t *testing.T) {
+	t.Setenv("FOXXYCODE_TEST_METRICS_TOKEN", "original$value")
+	live, _ := settingsSaveFixture(t, spelledConfig+"metrics:\n  token: ${FOXXYCODE_TEST_METRICS_TOKEN}\n")
+	got := saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "metrics")["enable"] = true
+	})
+	if !strings.Contains(got, "token: ${FOXXYCODE_TEST_METRICS_TOKEN}") || strings.Contains(got, "original") {
+		t.Fatal("saving another setting replaced the token reference")
+	}
+	const token = "demo$FOXXYCODE_TEST_METRICS_TOKEN$$"
+	got = saveFromSettings(t, live, func(doc map[string]any) {
+		object(t, doc, "metrics")["token"] = token
+	})
+	if err := os.WriteFile(live.Paths.ConfigPath, []byte(got), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadWithPaths(live.Paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Metrics.Token != token {
+		t.Errorf("reloaded token = %q, want %q", reloaded.Metrics.Token, token)
+	}
+}
