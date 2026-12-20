@@ -20,6 +20,9 @@ func TestGoalChainPromptDescribesPathBase(t *testing.T) {
 		if got := goalChainBlock(GoalState{ThenFile: tc.path}); strings.Contains(got, "relative to the workspace") != (tc.path == "next.md") {
 			t.Errorf("misleading path for %q: %s", tc.path, got)
 		}
+		if goalChainHomePath(tc.path) && !strings.Contains(goalChainBlock(GoalState{ThenFile: tc.path}), tc.want) {
+			t.Errorf("missing resolved path %q in prompt", tc.want)
+		}
 		if got, err := goalChainPath(cwd, tc.path); err != nil || got != tc.want {
 			t.Errorf("path for %q = %q, want %q, err=%v", tc.path, got, tc.want, err)
 		}

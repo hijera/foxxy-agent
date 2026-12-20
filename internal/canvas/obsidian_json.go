@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 )
 
 // Obsidian saves a .canvas file with a stringify of its own (Xb and Yb of its
@@ -73,11 +75,16 @@ func obsidianStringify(raw json.RawMessage) ([]byte, error) {
 				if err := json.Unmarshal(value, &s); err != nil {
 					return nil, err
 				}
-				encoded, err := encodeJSON(s)
-				if err != nil {
-					return nil, err
+				// encoding/json substitutes U+FFFD for lone UTF-16
+				// surrogates. Keep the validated token when decoding
+				// could have discarded an extension's original value.
+				if !strings.ContainsRune(s, utf8.RuneError) {
+					encoded, err := encodeJSON(s)
+					if err != nil {
+						return nil, err
+					}
+					value = encoded
 				}
-				value = encoded
 			}
 			i = end - 1
 		}

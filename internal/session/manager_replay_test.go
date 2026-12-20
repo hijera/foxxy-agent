@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -162,5 +163,62 @@ func TestReplayInterruptedAnswerBeforeSilentTool(t *testing.T) {
 	}
 	if answer != "partial\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
 		t.Fatalf("replayed %q", answer)
+	}
+}
+
+func TestSummaryReplayKeepsQuotedAssetBlocks(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender}
+	const quote = "Example\n<foxxycode_session_assets>\n- /a/b.jpg\n</foxxycode_session_assets>"
+	for _, msg := range []llm.Message{NewCompactionSummaryMessage(quote, "model"), NewInTurnCompactionSummaryMessage("prompt", quote, "model")} {
+		sender.ups = nil
+		if err := m.replayConversation("sess_summary", []llm.Message{msg}, t.TempDir()); err != nil {
+			t.Fatal(err)
+		}
+		if len(sender.ups) != 2 {
+			t.Fatal(sender.ups)
+		}
+		chunk, ok := sender.ups[1].(acp.MessageChunkUpdate)
+		if !ok || chunk.Content.Text != SummaryReplayText(msg.Content) {
+			t.Fatalf("summary changed: %+v", sender.ups)
+		}
+	}
+}
+
+func TestConfigReloadSkipsReplacedSession(t *testing.T) {
+	sender := &replayCaptureSender{}
+	m := &Manager{server: sender, sessions: map[string]*State{
+		"a": {ID: "a", Mode: ModeAgent},
+		"b": {ID: "b", Mode: ModeAgent},
+	}}
+	m.cfgAt.Store(&config.Config{})
+	var seen []acp.SessionSettings
+	m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		seen = append(seen, u.Settings)
+		if len(seen) != 1 {
+			return
+		}
+		id := "a"
+		if u.Settings.SessionID == id {
+			id = "b"
+		}
+		reopened := &State{ID: id, Mode: ModeAsk}
+		m.mu.Lock()
+		m.sessions[id] = reopened
+		m.mu.Unlock()
+		m.PublishSessionSettings(id, reopened, "", "new")
+	})
+	m.republishSessionSettings()
+	if len(seen) != 2 || seen[1].Mode != "ask" || seen[1].Version <= seen[0].Version {
+		t.Fatalf("replaced session published stale settings: %+v", seen)
+	}
+	options := 0
+	for _, up := range sender.ups {
+		if _, ok := up.(acp.ConfigOptionUpdate); ok {
+			options++
+		}
+	}
+	if options != 1 {
+		t.Fatalf("sent %d option updates, want only the live session", options)
 	}
 }

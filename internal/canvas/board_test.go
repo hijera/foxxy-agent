@@ -700,3 +700,18 @@ func TestChangeListenerCanLoadCommittedBoard(t *testing.T) {
 		t.Fatalf("listener read revision %d, want %d", revision, res.Board.Revision)
 	}
 }
+
+func TestOpenLeavesNewerBookkeepingUntouched(t *testing.T) {
+	ref := boardOn(t, "site/page.html")
+	path := filepath.Join(ref.Bundle, FileName)
+	const raw = `{"version":2,"future":true}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ref); err == nil {
+		t.Fatal("opened unsupported state")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != raw {
+		t.Fatalf("state changed: %q, %v", got, err)
+	}
+}

@@ -81,7 +81,13 @@ func goalChainBlock(g GoalState) string {
 	}
 	base := " (relative to the workspace)"
 	if goalChainHomePath(path) {
-		base = " (~ denotes the home directory)"
+		// The write tool resolves relative paths against the workspace
+		// and does not expand a leading tilde.
+		resolved, err := goalChainPath("", path)
+		if err != nil {
+			return "The next task file could not be resolved. Do not write a follow-up task. Report this error: " + err.Error()
+		}
+		path, base = resolved, ""
 	} else if filepath.IsAbs(filepath.FromSlash(path)) {
 		base = ""
 	}

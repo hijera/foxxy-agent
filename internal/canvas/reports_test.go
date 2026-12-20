@@ -167,3 +167,20 @@ func TestCloseRetainsFinalError(t *testing.T) {
 		t.Fatalf("close lost final error: %+v", got)
 	}
 }
+
+func TestRepeatedLateClosePreservesPriorObservation(t *testing.T) {
+	r := NewReports()
+	old := Report{SessionID: "s", FrameID: "f", Stamp: "old", Title: "Page", Loaded: true, Error: "final"}
+	r.Put(old)
+	closeOld := Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true}
+	r.Put(closeOld)
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Title: "Current"})
+	r.Put(closeOld)
+	got, ok := r.Wait(context.Background(), "s", "f", "old", 0)
+	if !ok || !got.Closed || !got.Loaded || got.Title != old.Title || got.Error != old.Error {
+		t.Fatalf("lost report: %+v", got)
+	}
+	if cur, _ := r.Get("s", "f"); cur.Title != "Current" || cur.Closed {
+		t.Fatalf("changed current frame: %+v", cur)
+	}
+}

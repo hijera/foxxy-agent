@@ -257,7 +257,7 @@ func TestGoalChainResumeAndBound(t *testing.T) {
 	for _, tc := range []struct {
 		index, limit int
 		chain        bool
-	}{{index: 3, chain: true}, {index: 10, chain: false}, {index: 2, limit: 3, chain: true}, {index: 3, limit: 3, chain: false}} {
+	}{{index: 3, chain: true}, {index: 10, chain: false}, {index: 2, limit: 3, chain: true}, {index: 3, limit: 3, chain: false}, {index: 5, limit: 3, chain: false}} {
 		h := newChainHarness(t)
 		want := 10
 		if tc.limit > 0 {
@@ -271,7 +271,7 @@ func TestGoalChainResumeAndBound(t *testing.T) {
 		h.prompt(h.sid, "/goal resume")
 		first := h.st(h.sid)
 		if !tc.chain {
-			if first.GetGoal().ContinuedIn != "" || h.startCount() != 0 || !h.exists(nextTask) || !hasNotice(first, fmt.Sprintf("Goal chain stopped: it opened %d sessions", want)) {
+			if first.GetGoal().ContinuedIn != "" || h.startCount() != 0 || !h.exists(nextTask) || !hasNotice(first, fmt.Sprintf("Goal chain stopped: it opened %d sessions (supervisor.max_chain_sessions: %d)", tc.index, want)) {
 				t.Fatalf("index %d: goal=%+v starts=%d notices=%q", tc.index, first.GetGoal(), h.startCount(), notices(first))
 			}
 			continue

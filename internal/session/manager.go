@@ -2442,12 +2442,21 @@ func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
 	}
 }
 
+func (m *Manager) ownsSettingsState(sessionID string, state *State) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[sessionID] == state
+}
+
 func (m *Manager) sendCurrentConfigOptions(sessionID string, state *State) {
 	sender := m.currentSender()
 	if sender == nil {
 		return
 	}
 	opts := BuildACPConfigOptions(m.activeCfg(), state)
+	if !m.ownsSettingsState(sessionID, state) {
+		return
+	}
 	if err := sender.SendSessionUpdate(sessionID, acp.ConfigOptionUpdate{
 		SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
 		ConfigOptions: opts,

@@ -248,8 +248,11 @@ func LoadState(bundle string) (State, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return State{}, fmt.Errorf("the canvas bookkeeping %s does not parse: %w", filepath.Join(bundle, FileName), err)
 	}
-	if st.Version == 0 {
+	switch st.Version {
+	case 0, 1:
 		st.Version = 1
+	default:
+		return State{}, fmt.Errorf("unsupported canvas bookkeeping version %d in %s", st.Version, filepath.Join(bundle, FileName))
 	}
 	return st, nil
 }

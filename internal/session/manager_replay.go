@@ -28,7 +28,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 				SessionUpdate: acp.UpdateTypeCompaction,
 				Phase:         acp.CompactionPhaseDone,
 			})
-			if text := UserMessageText(SummaryReplayText(msg.Content)); text != "" {
+			if text := strings.TrimSpace(SummaryReplayText(msg.Content)); text != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: "agent_message_chunk",
 					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},

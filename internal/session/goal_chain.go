@@ -78,7 +78,7 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 		return
 	case done.ChainIndex >= cfg.Supervisor.ChainSessionLimit():
 		// A backstop: what ends a chain is a follow-up file nobody wrote.
-		m.goalChainNotice(st, fmt.Sprintf("Goal chain stopped: it opened %d sessions (supervisor.max_chain_sessions)", cfg.Supervisor.ChainSessionLimit()))
+		m.goalChainNotice(st, fmt.Sprintf("Goal chain stopped: it opened %d sessions (supervisor.max_chain_sessions: %d)", done.ChainIndex, cfg.Supervisor.ChainSessionLimit()))
 		return
 	case m.goalChainStart == nil:
 		m.goalChainNotice(st, "Goal chain stopped: this process cannot start a session on its own; the chain continues under foxxycode serve")

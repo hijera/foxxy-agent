@@ -9,6 +9,8 @@
 
 ## Unreleased — 2026-12-20
 
+**Reopened chats.** Reloading settings no longer replaces the mode of a reopened chat with its old value. Quoted attachment examples in summaries stay as text.
+
 **Plan cards.**
 Plan changes now show the affected item in a card. You can still see removed and archived items in chat history.
 

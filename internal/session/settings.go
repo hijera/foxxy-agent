@@ -142,6 +142,15 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) ac
 	if out.PermissionMode == "" {
 		out.PermissionMode = out.ConfiguredPermissionMode
 	}
+	if publish {
+		// The session can be replaced while a reload is computing a
+		// snapshot. Reserve its version only while it owns this ID.
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		if m.sessions[sessionID] != st {
+			return acp.SessionSettings{}
+		}
+	}
 	out.Version = settingsVersionSeq.Add(1)
 	if publish {
 		st.publishedSettings.Store(out.Version)
@@ -155,6 +164,9 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) ac
 // resend and for a change the operator made.
 func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, source string) acp.SessionSettings {
 	snap := m.settingsSnapshot(sessionID, st, true)
+	if snap.Version == 0 {
+		return acp.SessionSettings{}
+	}
 	update := acp.SessionSettingsUpdate{
 		SessionUpdate: acp.UpdateTypeSessionSettings,
 		Settings:      snap,
@@ -177,6 +189,9 @@ func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, so
 	}
 	o.mu.Unlock()
 	for _, fn := range fns {
+		if !m.ownsSettingsState(sessionID, st) {
+			break
+		}
 		fn(update)
 	}
 	return snap

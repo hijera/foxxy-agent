@@ -95,22 +95,13 @@ func (r *Reports) Put(rep Report) {
 	r.mu.Lock()
 	if prev, ok := r.entries[k]; ok && rep.Closed {
 		if rep.Stamp != "" && prev.Stamp != rep.Stamp {
+			if prior, found := r.closed[k]; found && prior.Stamp == rep.Stamp {
+				rep = mergeClose(prior, rep)
+			}
 			r.closed[k] = rep
 		} else {
 			// A close without a stamp puts away the whole frame.
-			prev.Closed, prev.At = true, rep.At
-			// A bare close keeps the last observation. A final report can
-			// include errors or console output since the last update.
-			if rep.Error != "" {
-				prev.Error = rep.Error
-			}
-			if rep.Title != "" {
-				prev.Title = rep.Title
-			}
-			if len(rep.Console) != 0 {
-				prev.Console = rep.Console
-			}
-			prev.Loaded = prev.Loaded || rep.Loaded
+			prev = mergeClose(prev, rep)
 		}
 		rep = prev
 	} else {
@@ -233,4 +224,21 @@ func cut(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// A bare close keeps the last observation, including on repeated delivery.
+// The closing report may carry a final error or a newer console snapshot.
+func mergeClose(prev, closing Report) Report {
+	prev.Closed, prev.At = true, closing.At
+	if closing.Error != "" {
+		prev.Error = closing.Error
+	}
+	if closing.Title != "" {
+		prev.Title = closing.Title
+	}
+	if len(closing.Console) != 0 {
+		prev.Console = closing.Console
+	}
+	prev.Loaded = prev.Loaded || closing.Loaded
+	return prev
 }
