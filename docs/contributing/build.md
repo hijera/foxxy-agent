@@ -307,6 +307,43 @@ $env:FOXXYCODE_HOME = $smokeHome
 # The onboarding modal stays closed. Remove only $smokeHome afterwards.
 ```
 
+### Desktop MSI
+
+On Windows, **`make msi`** builds the WebView2 desktop app and the full CLI, then creates
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. The per-user package installs
+**`foxxycode.exe`** and **`foxxycode-desktop.exe`** under **`%LOCALAPPDATA%\Programs\foxxycode`**, adds that directory
+to the user's **`Path`**, and creates a Start menu shortcut for the desktop binary. No administrator rights are
+required, and uninstall leaves **`~/.foxxycode`** intact.
+Run GNU Make from Git Bash or MSYS2 with **`env`** and Windows PowerShell on **`PATH`**.
+
+```bash
+make msi
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+**`packaging/windows/product.wxs`** defines the package. Concurrent **`make msi`** commands in one checkout
+take turns building the UI and embedding it into both executables. Each build passes its own private
+copies to WiX v3. If another build is already writing the same MSI, **`scripts/build-msi.ps1`** stops
+with an error. A leftover lock file alone does not block a rebuild. Choose a different **`DIST_DIR`**
+to keep both packages.
+
+WiX writes the MSI to a temporary directory inside **`DIST_DIR`**. The script publishes it only after
+WiX validation and SHA-256 calculation succeed. If either step fails, the previous MSI stays in place.
+
+After creating the MSI, the script updates the standalone executables in **`BUILD_DIR`**. If one is
+in use, the script warns you and keeps the previous pair. The new MSI is ready to use.
+
+Set **`WIX`** to the installation root or the directory containing
+**`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
+If it cannot find them there, the script downloads portable WiX 3.14.1, verifies the archive's pinned
+SHA-256 and caches the tools in **`build/tools/wix-3.14.1`**. Concurrent builds share one download.
+If an executable or a required runtime file is missing or empty, the script prepares a verified replacement and
+saves the old directory as **`build/tools/wix-3.14.1.incomplete-<id>`**.
+
+The MSI version is the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build).
+The artifact name keeps the full version string. Windows Installer accepts replacements with the same three numbers.
+For example, installing **`1.2.3-rc1`** over **`1.2.3`** replaces the release with the preview.
+
 ## Distribution packages
 
 **`make deb`** and **`make rpm`** build the Linux packages a release publishes; **`make brew`**
@@ -1025,9 +1062,11 @@ Prompt-cache regressions run separately with `make test-cache`; context and timi
 
 ## Release binaries (CI)
 
-On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives to the matching **GitHub Release**:
+On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives and packages to the matching **GitHub Release**.
 
-| Archive | Platform |
+The Windows runner extracts both executables from the release ZIPs and packages them in the MSI. Rebuilding an older tag without MSI sources still produces both ZIPs.
+
+| Asset | Platform |
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
@@ -1038,7 +1077,8 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
 | **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
-| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.msi`** | Per-user installer for the CLI and desktop app on Windows x64 |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives, MSI and Linux packages. The cask pins the macOS checksums separately |
 
 Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 

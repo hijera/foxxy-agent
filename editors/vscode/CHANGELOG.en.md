@@ -16,6 +16,9 @@ be sent, you can reopen it in History. Its text and attachments stay out of the 
 Reopening the draft shows the branch you chose. If the server refuses a retry,
 the message keeps its own attachments.
 
+**One installer for the Windows x64 desktop app and CLI.**
+Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.
+
 ## 0.3.72 — 2026-12-19
 
 **Downloads and installation on the FoxxyCode website.**
