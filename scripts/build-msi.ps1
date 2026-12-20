@@ -4,7 +4,8 @@ param(
     [string]$Version,
     [string]$CLIBinary = "",
     [string]$DesktopBinary = "",
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [string]$BuildDir = ""
 )
 
 Set-StrictMode -Version Latest
@@ -31,10 +32,10 @@ if ([string]::IsNullOrWhiteSpace($DesktopBinary)) {
 }
 $cliPath = Resolve-FullPath $CLIBinary
 $desktopPath = Resolve-FullPath $DesktopBinary
-if (!(Test-Path -LiteralPath $cliPath -PathType Leaf)) {
+if (!$BuildDir -and !(Test-Path -LiteralPath $cliPath -PathType Leaf)) {
     throw "CLI binary not found: $cliPath. Run 'make msi' to build it."
 }
-if (!(Test-Path -LiteralPath $desktopPath -PathType Leaf)) {
+if (!$BuildDir -and !(Test-Path -LiteralPath $desktopPath -PathType Leaf)) {
     throw "Desktop binary not found: $desktopPath. Run 'make build-desktop' first."
 }
 
@@ -70,27 +71,50 @@ $toolsPath = Join-Path $root "build\tools"
 $wixPath = Join-Path $toolsPath "wix-3.14.1"
 
 function Test-PortableWix {
-    return (Test-Path -LiteralPath $candle -PathType Leaf) -and (Test-Path -LiteralPath $light -PathType Leaf)
+    # Both tools can survive an interrupted extraction without their runtime.
+    foreach ($name in @(
+        'candle.exe', 'light.exe', 'candle.exe.config', 'light.exe.config',
+        'wix.dll', 'winterop.dll', 'wconsole.dll', 'darice.cub',
+        'Microsoft.Deployment.Compression.dll', 'Microsoft.Deployment.Compression.Cab.dll',
+        'Microsoft.Deployment.WindowsInstaller.dll', 'Microsoft.Deployment.Resources.dll'
+    )) {
+        $file = [IO.FileInfo]::new((Join-Path $wixPath $name))
+        if (!$file.Exists -or !$file.Length) { return $false }
+    }
+    return $true
 }
 
-function Initialize-PortableWix {
-    if (Test-PortableWix) { return }
-
-    # Serialize writers across processes. The handle is released even if a
-    # build is killed, so an existing lock file never means a stale lock.
-    [IO.Directory]::CreateDirectory($toolsPath) | Out-Null
-    $lockPath = "$wixPath.lock"
+function Wait-ForWriter([string]$lockPath) {
+    # A handle, not the presence of the file, identifies an active writer.
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     while ($true) {
         try {
-            $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-            break
+            return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
         } catch [IO.IOException] {
             # Only retry a Windows sharing violation (ERROR_SHARING_VIOLATION).
             if (($_.Exception.HResult -band 0xffff) -ne 32 -or [DateTime]::UtcNow -ge $deadline) { throw }
             Start-Sleep -Milliseconds 200
         }
     }
+}
+
+function Move-WixDirectory([string]$from, [string]$to) {
+    # Windows may still have the freshly extracted files open for scanning.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.Directory]::Move($from, $to)
+            return
+        } catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge 20 -or ($_.Exception.HResult -band 0xffff) -notin 5, 32) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+function Initialize-PortableWix {
+    if (Test-PortableWix) { return }
+    [IO.Directory]::CreateDirectory($toolsPath) | Out-Null
+    $lock = Wait-ForWriter "$wixPath.lock"
     try {
         # A previous writer may have repaired the cache while we waited.
         if (Test-PortableWix) { return }
@@ -112,10 +136,10 @@ function Initialize-PortableWix {
                 # Preserve unknown contents. Only move the incomplete cache
                 # aside once its verified replacement is ready to publish.
                 $backup = "$wixPath.incomplete-" + [guid]::NewGuid().ToString("N")
-                [IO.Directory]::Move($wixPath, $backup)
+                Move-WixDirectory $wixPath $backup
                 Write-Warning "Moved incomplete WiX cache to $backup"
             }
-            [IO.Directory]::Move($extractPath, $wixPath)
+            Move-WixDirectory $extractPath $wixPath
         } finally {
             Remove-Item -LiteralPath $download -Recurse -Force
         }
@@ -124,10 +148,10 @@ function Initialize-PortableWix {
     }
 }
 
-if ([string]::IsNullOrWhiteSpace($candle)) {
-    $candle = Join-Path $wixPath "candle.exe"
-    $light = Join-Path $wixPath "light.exe"
-    Initialize-PortableWix
+function Build-Payload([string]$path, [string]$tags, [string]$flags) {
+    if (!$tags -or !$flags) { throw "Missing build flags. Use 'make msi' with -BuildDir." }
+    & go build -tags $tags -trimpath -ldflags $flags -o $path ./cmd/foxxycode/
+    if ($LASTEXITCODE -ne 0) { throw "Go build failed for $path with exit code $LASTEXITCODE." }
 }
 
 $versionMatch = [regex]::Match($Version.Trim(), "^[vV]?(\d+)\.(\d+)\.(\d+)")
@@ -150,10 +174,40 @@ if ([string]::IsNullOrWhiteSpace($safeVersion)) {
 $target = Join-Path $outputPath "foxxycode-desktop_${safeVersion}_windows_amd64.msi"
 $workPath = Join-Path $root ("build\msi-" + [guid]::NewGuid().ToString("N"))
 $stagePath = Join-Path $workPath "stage"
-New-Item -ItemType Directory -Path $stagePath | Out-Null
 try {
-    Copy-Item -LiteralPath $cliPath -Destination (Join-Path $stagePath "foxxycode.exe")
-    Copy-Item -LiteralPath $desktopPath -Destination (Join-Path $stagePath "foxxycode-desktop.exe")
+    # The explicit enum avoids the FileStream overload taking a Boolean useAsync.
+    $publisher = [IO.FileStream]::new("$target.lock", [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+} catch [IO.IOException] {
+    if (($_.Exception.HResult -band 0xffff) -in 32, 80, 183) { throw "MSI already being built: $target" }
+    throw
+}
+try {
+    New-Item -ItemType Directory -Path $stagePath | Out-Null
+    $cli = Join-Path $stagePath "foxxycode.exe"
+    $desktop = Join-Path $stagePath "foxxycode-desktop.exe"
+    if ($BuildDir) {
+        Build-Payload $desktop $env:MSI_DESKTOP_TAGS $env:MSI_DESKTOP_LDFLAGS
+        Build-Payload $cli $env:MSI_CLI_TAGS $env:MSI_CLI_LDFLAGS
+        # Retain the usual standalone outputs, but never read them back into an MSI.
+        $buildPath = Resolve-FullPath $BuildDir
+        [IO.Directory]::CreateDirectory($buildPath) | Out-Null
+        $writer = Wait-ForWriter (Join-Path $buildPath '.msi-binaries.lock')
+        try {
+            Copy-Item -LiteralPath $cli, $desktop -Destination $buildPath -Force
+        } finally {
+            $writer.Dispose()
+        }
+    } else {
+        Copy-Item -LiteralPath $cliPath -Destination $cli
+        Copy-Item -LiteralPath $desktopPath -Destination $desktop
+    }
+
+    if (!$candle) {
+        $candle = Join-Path $wixPath "candle.exe"
+        $light = Join-Path $wixPath "light.exe"
+        Initialize-PortableWix
+    }
 
     $objectPath = Join-Path $workPath "product.wixobj"
     $wxsPath = Join-Path $root "packaging\windows\product.wxs"
@@ -166,11 +220,12 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "WiX linker failed with exit code $LASTEXITCODE."
     }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
+    Write-Host "MSI: $target"
+    Write-Host "SHA256: $hash"
 } finally {
-    Remove-Item -LiteralPath $workPath -Recurse -Force
+    $publisher.Dispose()
+    if ([IO.Directory]::Exists($workPath)) {
+        Remove-Item -LiteralPath $workPath -Recurse -Force
+    }
 }
-
-$artifact = Get-Item -LiteralPath $target
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
-Write-Host "MSI: $($artifact.FullName)"
-Write-Host "SHA256: $hash"

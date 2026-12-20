@@ -321,12 +321,16 @@ make msi
 make msi DIST_DIR=dist VERSION=0.2.63
 ```
 
-**`packaging/windows/product.wxs`** defines the package. **`scripts/build-msi.ps1`** copies both binaries to a
-temporary directory and invokes WiX v3. Set **`WIX`** to the installation root or the directory containing
+**`packaging/windows/product.wxs`** defines the package. Each **`make msi`** builds both executables in a
+private directory and passes those files to WiX v3. Builds sharing **`BUILD_DIR`** leave the last pair of
+standalone executables there. If another build is already writing the same MSI, **`scripts/build-msi.ps1`**
+stops with an error. Choose a different **`DIST_DIR`** to keep both packages.
+
+Set **`WIX`** to the installation root or the directory containing
 **`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
 If it cannot find them there, the script downloads portable WiX 3.14.1, verifies the archive's pinned
 SHA-256 and caches the tools in **`build/tools/wix-3.14.1`**. Concurrent builds share one download.
-If either executable is missing from the cache, the script prepares a verified replacement and
+If an executable or a required runtime file is missing or empty, the script prepares a verified replacement and
 saves the old directory as **`build/tools/wix-3.14.1.incomplete-<id>`**.
 
 The MSI version is the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build).

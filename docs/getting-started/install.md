@@ -225,7 +225,14 @@ msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
 
 The installer places two binaries in **`%LOCALAPPDATA%\Programs\foxxycode`**: **`foxxycode.exe`** (the full CLI, including **`-p`**, the interactive console and **`acp`**) and **`foxxycode-desktop.exe`** (the WebView2 GUI). It creates a Start menu shortcut for the desktop app and prepends that directory to the **user `Path`**. It is a per-user installation and does not require elevation. Open a new terminal after installation; **`foxxycode -p "..."`** then runs a one-shot prompt, while the Start menu shortcut opens the desktop app.
 
-Upgrade both binaries by installing the newer MSI. **`foxxycode update`** updates only the CLI executable; it does not update the desktop app. Do not run **`foxxycode-desktop update`**: that command downloads the CLI archive and would replace the desktop executable. Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Uninstall removes both executables, the shortcut and its `Path` entry, but preserves **`%USERPROFILE%\.foxxycode`** with the configuration and sessions.
+Upgrade both binaries by installing the newer MSI. **`foxxycode update`** updates only the CLI.
+A forced repair with **`msiexec /fa <path-to-the-msi>`** restores both executables from the package,
+even if you updated the CLI separately. Do not run **`foxxycode-desktop update`** because it would replace
+the desktop app with the CLI.
+
+Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Windows removes both executables,
+the shortcut and any **`Path`** entry the MSI added. An existing absolute path to the installation folder
+stays in place. Configuration and sessions remain in **`%USERPROFILE%\.foxxycode`**.
 
 When you launch from the Start menu without a saved project or an explicit working directory,
 the app starts in **`FoxxyCode`** under your Windows Documents folder. Uninstall leaves your files there.

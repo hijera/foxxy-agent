@@ -18,8 +18,25 @@
                   DowngradeErrorMessage="A newer version of FoxxyCode Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- AppSearch runs before removal of an older product. Keep ownership
+         across upgrades, but never claim an entry the user already had. -->
+    <Property Id="PATHMANAGED">
+      <RegistrySearch Id="FindPathMarker" Root="HKCU" Key="Software\FoxxyCode" Name="PathManaged" Type="raw" />
+    </Property>
+    <Property Id="USERPATH">
+      <RegistrySearch Id="FindUserPath" Root="HKCU" Key="Environment" Name="Path" Type="raw" />
+    </Property>
+    <!-- Delimit whole entries, including the first one in a REG_EXPAND_SZ
+         value (RegLocator prefixes the raw string with #%). -->
+    <SetProperty Id="PathEntries" Value=";[USERPATH];" Before="CostFinalize" />
+    <SetProperty Id="PathPlain" Value=";[LocalAppDataFolder]Programs\foxxycode;" Before="CostFinalize" />
+    <SetProperty Id="PathSlash" Value=";[LocalAppDataFolder]Programs\foxxycode\;" Before="CostFinalize" />
+    <SetProperty Id="PathExpand" Value=";#%[LocalAppDataFolder]Programs\foxxycode;" Before="CostFinalize" />
+    <SetProperty Id="PathExpandSlash" Value=";#%[LocalAppDataFolder]Programs\foxxycode\;" Before="CostFinalize" />
+
     <Feature Id="Complete" Title="FoxxyCode Agent" Level="1">
       <ComponentRef Id="Application" />
+      <ComponentRef Id="UserPath" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
 
@@ -51,6 +68,13 @@
                        KeyPath="yes" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
         <RemoveFolder Id="RemoveLocalProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+      </Component>
+      <Component Id="UserPath" Guid="A260088F-1EAB-4569-AC0A-C42B905F5554">
+        <Condition><![CDATA[PATHMANAGED OR NOT (
+            PathEntries ~>< PathPlain OR PathEntries ~>< PathSlash OR
+            PathEntries ~>< PathExpand OR PathEntries ~>< PathExpandSlash)]]></Condition>
+        <RegistryValue Root="HKCU" Key="Software\FoxxyCode" Name="PathManaged"
+                       Type="integer" Value="1" KeyPath="yes" />
         <Environment Id="FoxxyCodePath"
                      Action="set"
                      Name="Path"
