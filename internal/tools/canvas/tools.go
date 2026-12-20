@@ -291,7 +291,7 @@ func executeInspect(ctx context.Context, argsJSON string, env *tooling.Env) (str
 		if i > 0 {
 			out.WriteString("\n")
 		}
-		stamp := board.Stamp(f.Workspace, f.Root)
+		stamp := f.ReportStamp()
 		key := board.NodeKey(b.File, f.ID)
 		rep, fresh := reports.Get(sessionID, key)
 		if fresh {

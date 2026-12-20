@@ -7,13 +7,15 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-20
 
 **Command safety, files and notifications.** An optional decisions check screens shell commands before asking for permission. The Files window now highlights source code and previews images, SVG, PDFs and sandboxed HTML. The web UI can be installed as an app and can send system notifications when background work finishes.
 
 **Answer recovery.** After a failed Stop, the partial answer is kept and the live turn resumes; a new chat shows its first message immediately, with its title and tags added when ready.
 
 **First-message and notification reliability.** A workspace application failure immediately restores the text and picks without deleting a chat another client has already started. A stream failure replaces the successful notification for the same turn, and refused plan or goal actions no longer become ordinary draft text. Legacy print-run continuation, idempotency-key retries and the Russian documentation are fixed too. Repeating a conditional delete for an absent session stops its background tasks without an error, and a refused delete no longer hides its History row. The scheduler's active-run count keeps refreshing slowly until the run actually settles, including after a malformed server response, while a disabled or permanently unreachable scheduler stops retrying. A recovered scheduler read clears stale errors and counts, and a disabled scheduler keeps its explanatory drawer available. Session cleanup preserves linked directories, rolls back a failed first save, and stops a child's parent-owned task. Concurrent creation admits only completed bundles, maximum-length session ids work without per-session lock residue, and non-regular prompt attachments are rejected before turn admission. Scheduler recovery preserves newer counts, job metadata, and Run or Cancel action errors. A workspace change during attachment hydration is rejected instead of mixing files and tools from different folders.
+
+**Canvas reports.** After a frame switches pages, inspection waits for a report from the new page. Late updates from the previous page no longer replace it.
 
 ## 0.3.67 — 2026-12-10
 

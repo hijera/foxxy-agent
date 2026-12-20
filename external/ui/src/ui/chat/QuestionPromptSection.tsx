@@ -14,7 +14,7 @@ import type {
   FoxxyCodeQuestionPayload,
   QuestionResolvedState,
 } from "./questionTypes";
-import { letterForOptionIndex } from "./questionTypes";
+import { letterForOptionIndex, offersOwnAnswer } from "./questionTypes";
 
 const HDR = "X-FoxxyCode-Session-ID";
 
@@ -24,9 +24,8 @@ const OTHER_SENTINEL = "__foxxycode_other__";
 export function questionPromptFocusComposer(): void {
   window.requestAnimationFrame(() => {
     const el =
-      document.querySelector<HTMLElement>(
-        '[data-slot="composer"] textarea',
-      ) ?? document.querySelector<HTMLElement>('[data-slot="composer"]');
+      document.querySelector<HTMLElement>('[data-slot="composer"] textarea') ??
+      document.querySelector<HTMLElement>('[data-slot="composer"]');
 
     try {
       el?.focus?.({ preventScroll: true });
@@ -120,8 +119,7 @@ function readyToSubmit(args: {
       const picks = sel.filter((l) => l !== OTHER_SENTINEL);
       const ex = String(args.extraText[qi] ?? "").trim();
       if (wantsFree && ex.length === 0) return false;
-      const ok =
-        picks.length > 0 || (wantsFree && ex.length > 0);
+      const ok = picks.length > 0 || (wantsFree && ex.length > 0);
       if (!ok) return false;
     } else {
       const pick = String(args.singleSel[qi] ?? "").trim();
@@ -171,7 +169,10 @@ function formatResolvedSummaryLine(
  * card as much as outside it: Return on the focused Skip button has to skip, not
  * send the answer.
  */
-function keyBelongsToCard(el: EventTarget | null, card: HTMLElement | null): boolean {
+function keyBelongsToCard(
+  el: EventTarget | null,
+  card: HTMLElement | null,
+): boolean {
   if (el === null || el === document || el === document.body) return true;
   if (!(el instanceof HTMLElement)) return false;
   if (el.tagName.toLowerCase() === "html") return true;
@@ -181,9 +182,11 @@ function keyBelongsToCard(el: EventTarget | null, card: HTMLElement | null): boo
 
 function rowLettersForQuestion(q: FoxxyCodeQuestionItem): readonly string[] {
   const opts = Math.max(q.options?.length ?? 0, 0);
-  const total = opts + (q.custom ? 1 : 0);
+  // The options, then the reader's own answer unless the question turned it off.
+  const total = opts + (offersOwnAnswer(q) ? 1 : 0);
   const list: string[] = [];
-  for (let i = 0; i < Math.min(total, 26); i++) list.push(letterForOptionIndex(i));
+  for (let i = 0; i < Math.min(total, 26); i++)
+    list.push(letterForOptionIndex(i));
   return list;
 }
 
@@ -207,17 +210,13 @@ export function QuestionPromptSection(props: QuestionPromptSectionProps) {
       qq: q.question,
       oo: q.options.map((o) => o.label),
       m: q.multiple === true,
-      c: q.custom === true,
+      c: offersOwnAnswer(q),
     })),
   );
 
   const [multiSel, setMultiSel] = useState<string[][]>(() => qs.map(() => []));
-  const [singleSel, setSingleSel] = useState<string[]>(() =>
-    qs.map(() => ""),
-  );
-  const [extraText, setExtraText] = useState<string[]>(() =>
-    qs.map(() => ""),
-  );
+  const [singleSel, setSingleSel] = useState<string[]>(() => qs.map(() => ""));
+  const [extraText, setExtraText] = useState<string[]>(() => qs.map(() => ""));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const frameRef = useRef<HTMLElement | null>(null);
@@ -348,12 +347,16 @@ export function QuestionPromptSection(props: QuestionPromptSectionProps) {
           <div className="question-prompt-head">
             <div className="question-prompt-head-left">
               <span className="question-prompt-icon" aria-hidden />
-              <span className="question-prompt-title">{t("prompts.questions")}</span>
+              <span className="question-prompt-title">
+                {t("prompts.questions")}
+              </span>
             </div>
           </div>
           <div className="question-prompt-body question-prompt-resolved-body">
             {resolved.skipped ? (
-              <p className="question-prompt-skipped-note">{t("prompts.skipped")}</p>
+              <p className="question-prompt-skipped-note">
+                {t("prompts.skipped")}
+              </p>
             ) : null}
             {qs.map((q, qi) => {
               const parts = (resolved.answers[qi] ?? [])
@@ -365,9 +368,7 @@ export function QuestionPromptSection(props: QuestionPromptSectionProps) {
                 <div
                   key={`${qi}-${q.question}`}
                   className={
-                    qi === 0
-                      ? undefined
-                      : "question-prompt-resolved-block"
+                    qi === 0 ? undefined : "question-prompt-resolved-block"
                   }
                 >
                   <div className="question-prompt-resolved-pair">
@@ -401,86 +402,154 @@ export function QuestionPromptSection(props: QuestionPromptSectionProps) {
         </div>
 
         <div className="question-prompt-body">
-          {props.inactive ? <p className="muted">{t("prompts.questionInactive")}</p> : null}
-          {!props.inactive && qs.map((q, qi) => {
-            const letters = rowLettersForQuestion(q);
-            return (
-              <div
-                key={`${qi}-${q.question}`}
-                className={qi === 0 ? undefined : "question-prompt-resolved-block"}
-              >
-                <div className="question-prompt-qline">
-                  {n > 1 ? (
-                    <span className="question-prompt-qnum">{qi + 1}.</span>
-                  ) : null}
-                  <p className="question-prompt-qtext">{q.question}</p>
-                </div>
-
-                <ul
-                  className="question-prompt-rows"
-                  aria-label={t("prompts.optionsAriaLabel", { index: qi + 1 })}
+          {props.inactive ? (
+            <p className="muted">{t("prompts.questionInactive")}</p>
+          ) : null}
+          {!props.inactive &&
+            qs.map((q, qi) => {
+              const letters = rowLettersForQuestion(q);
+              return (
+                <div
+                  key={`${qi}-${q.question}`}
+                  className={
+                    qi === 0 ? undefined : "question-prompt-resolved-block"
+                  }
                 >
-                  {q.options.map((op, oi) => {
-                    const bubble = letters[oi];
-                    if (!bubble) return null;
-                    if (q.multiple) {
-                      const checked =
-                        (multiSel[qi] || []).indexOf(op.label) >= 0;
+                  <div className="question-prompt-qline">
+                    {n > 1 ? (
+                      <span className="question-prompt-qnum">{qi + 1}.</span>
+                    ) : null}
+                    <p className="question-prompt-qtext">{q.question}</p>
+                  </div>
+
+                  <ul
+                    className="question-prompt-rows"
+                    aria-label={t("prompts.optionsAriaLabel", {
+                      index: qi + 1,
+                    })}
+                  >
+                    {q.options.map((op, oi) => {
+                      const bubble = letters[oi];
+                      if (!bubble) return null;
+                      if (q.multiple) {
+                        const checked =
+                          (multiSel[qi] || []).indexOf(op.label) >= 0;
+                        return (
+                          <li key={op.label} className="question-prompt-li">
+                            <label
+                              className={
+                                "question-prompt-row" +
+                                (checked ? " question-prompt-row--active" : "")
+                              }
+                            >
+                              <input
+                                className="sr-only"
+                                type="checkbox"
+                                checked={checked}
+                                disabled={submitting}
+                                onChange={(e) => {
+                                  const on = e.target.checked;
+                                  setMultiSel((prev) => {
+                                    const next = [...prev];
+                                    const set = new Set(next[qi] || []);
+                                    if (on) set.add(op.label);
+                                    else set.delete(op.label);
+                                    next[qi] = Array.from(set);
+                                    return next;
+                                  });
+                                }}
+                              />
+                              <span className="question-prompt-bubble">
+                                {bubble}
+                              </span>
+                              <span className="question-prompt-row-text">
+                                {op.label}
+                                {op.description ? (
+                                  <span className="muted">
+                                    {" "}
+                                    - {op.description}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      }
+                      const picked = singleSel[qi] === op.label;
                       return (
                         <li key={op.label} className="question-prompt-li">
                           <label
                             className={
                               "question-prompt-row" +
-                              (checked ? " question-prompt-row--active" : "")
+                              (picked ? " question-prompt-row--active" : "")
                             }
                           >
                             <input
                               className="sr-only"
-                              type="checkbox"
-                              checked={checked}
+                              type="radio"
+                              name={`${itemId}-pick-${qi}`}
+                              checked={picked}
                               disabled={submitting}
-                              onChange={(e) => {
-                                const on = e.target.checked;
-                                setMultiSel((prev) => {
-                                  const next = [...prev];
-                                  const set = new Set(next[qi] || []);
-                                  if (on) set.add(op.label);
-                                  else set.delete(op.label);
-                                  next[qi] = Array.from(set);
-                                  return next;
+                              onMouseDown={(e) => {
+                                if (picked) {
+                                  e.preventDefault();
+                                  setSingleSel((prev) => {
+                                    const nx = [...prev];
+                                    nx[qi] = "";
+                                    return nx;
+                                  });
+                                }
+                              }}
+                              onChange={() => {
+                                setSingleSel((prev) => {
+                                  const nx = [...prev];
+                                  nx[qi] = op.label;
+                                  return nx;
                                 });
                               }}
                             />
-                            <span className="question-prompt-bubble">{bubble}</span>
+                            <span className="question-prompt-bubble">
+                              {bubble}
+                            </span>
                             <span className="question-prompt-row-text">
                               {op.label}
                               {op.description ? (
-                                <span className="muted"> - {op.description}</span>
+                                <span className="muted">
+                                  {" "}
+                                  - {op.description}
+                                </span>
                               ) : null}
                             </span>
                           </label>
                         </li>
                       );
-                    }
-                    const picked = singleSel[qi] === op.label;
-                    return (
-                      <li key={op.label} className="question-prompt-li">
+                    })}
+
+                    {!q.multiple && offersOwnAnswer(q) ? (
+                      <li className="question-prompt-li">
                         <label
                           className={
-                            "question-prompt-row" +
-                            (picked ? " question-prompt-row--active" : "")
+                            "question-prompt-row question-prompt-row--other" +
+                            (singleSel[qi] === OTHER_SENTINEL
+                              ? " question-prompt-row--active"
+                              : "")
                           }
                         >
                           <input
                             className="sr-only"
                             type="radio"
                             name={`${itemId}-pick-${qi}`}
-                            checked={picked}
+                            checked={singleSel[qi] === OTHER_SENTINEL}
                             disabled={submitting}
                             onMouseDown={(e) => {
-                              if (picked) {
+                              if (singleSel[qi] === OTHER_SENTINEL) {
                                 e.preventDefault();
                                 setSingleSel((prev) => {
+                                  const nx = [...prev];
+                                  nx[qi] = "";
+                                  return nx;
+                                });
+                                setExtraText((prev) => {
                                   const nx = [...prev];
                                   nx[qi] = "";
                                   return nx;
@@ -490,162 +559,111 @@ export function QuestionPromptSection(props: QuestionPromptSectionProps) {
                             onChange={() => {
                               setSingleSel((prev) => {
                                 const nx = [...prev];
-                                nx[qi] = op.label;
+                                nx[qi] = OTHER_SENTINEL;
                                 return nx;
                               });
                             }}
                           />
-                          <span className="question-prompt-bubble">{bubble}</span>
-                          <span className="question-prompt-row-text">
-                            {op.label}
-                            {op.description ? (
-                              <span className="muted"> - {op.description}</span>
-                            ) : null}
+                          <span className="question-prompt-bubble">
+                            {letters[q.options.length] ?? "?"}
                           </span>
-                        </label>
-                      </li>
-                    );
-                  })}
-
-                  {!q.multiple && q.custom ? (
-                    <li className="question-prompt-li">
-                      <label
-                        className={
-                          "question-prompt-row question-prompt-row--other" +
-                          (singleSel[qi] === OTHER_SENTINEL
-                            ? " question-prompt-row--active"
-                            : "")
-                        }
-                      >
-                        <input
-                          className="sr-only"
-                          type="radio"
-                          name={`${itemId}-pick-${qi}`}
-                          checked={singleSel[qi] === OTHER_SENTINEL}
-                          disabled={submitting}
-                          onMouseDown={(e) => {
-                            if (singleSel[qi] === OTHER_SENTINEL) {
-                              e.preventDefault();
+                          <input
+                            className="question-prompt-other-input"
+                            type="text"
+                            value={extraText[qi] || ""}
+                            autoComplete="off"
+                            spellCheck={false}
+                            disabled={submitting}
+                            placeholder={t("prompts.otherPlaceholder")}
+                            aria-label={t("prompts.otherAriaLabel")}
+                            data-testid={`question-other-${qi}`}
+                            onFocus={() => {
                               setSingleSel((prev) => {
                                 const nx = [...prev];
-                                nx[qi] = "";
+                                nx[qi] = OTHER_SENTINEL;
                                 return nx;
                               });
+                            }}
+                            onChange={(e) => {
+                              const v = e.target.value;
                               setExtraText((prev) => {
                                 const nx = [...prev];
-                                nx[qi] = "";
+                                nx[qi] = v;
                                 return nx;
                               });
-                            }
-                          }}
-                          onChange={() => {
-                            setSingleSel((prev) => {
-                              const nx = [...prev];
-                              nx[qi] = OTHER_SENTINEL;
-                              return nx;
-                            });
-                          }}
-                        />
-                        <span className="question-prompt-bubble">
-                          {letters[q.options.length] ?? "?"}
-                        </span>
-                        <input
-                          className="question-prompt-other-input"
-                          type="text"
-                          value={extraText[qi] || ""}
-                          autoComplete="off"
-                          spellCheck={false}
-                          disabled={submitting}
-                          placeholder={t("prompts.otherPlaceholder")}
-                          aria-label={t("prompts.otherAriaLabel")}
-                          data-testid={`question-other-${qi}`}
-                          onFocus={() => {
-                            setSingleSel((prev) => {
-                              const nx = [...prev];
-                              nx[qi] = OTHER_SENTINEL;
-                              return nx;
-                            });
-                          }}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setExtraText((prev) => {
-                              const nx = [...prev];
-                              nx[qi] = v;
-                              return nx;
-                            });
-                          }}
-                        />
-                      </label>
-                    </li>
-                  ) : null}
+                            }}
+                          />
+                        </label>
+                      </li>
+                    ) : null}
 
-                  {q.multiple && q.custom ? (
-                    <li className="question-prompt-li">
-                      <label
-                        className={
-                          "question-prompt-row question-prompt-row--other" +
-                          ((multiSel[qi] || []).includes(OTHER_SENTINEL)
-                            ? " question-prompt-row--active"
-                            : "")
-                        }
-                      >
-                        <input
-                          className="sr-only"
-                          type="checkbox"
-                          checked={(multiSel[qi] || []).includes(
-                            OTHER_SENTINEL,
-                          )}
-                          disabled={submitting}
-                          onChange={(e) => {
-                            const on = e.target.checked;
-                            setMultiSel((prev) => {
-                              const next = [...prev];
-                              const set = new Set(next[qi] || []);
-                              if (on) set.add(OTHER_SENTINEL);
-                              else set.delete(OTHER_SENTINEL);
-                              next[qi] = Array.from(set);
-                              return next;
-                            });
-                          }}
-                        />
-                        <span className="question-prompt-bubble">
-                          {letters[q.options.length] ?? "?"}
-                        </span>
-                        <input
-                          className="question-prompt-other-input"
-                          type="text"
-                          value={extraText[qi] || ""}
-                          autoComplete="off"
-                          spellCheck={false}
-                          disabled={submitting}
-                          placeholder={t("prompts.otherPlaceholder")}
-                          aria-label={t("prompts.otherAriaLabel")}
-                          data-testid={`question-other-multi-${qi}`}
-                          onFocus={() => {
-                            setMultiSel((prev) => {
-                              const next = [...prev];
-                              const set = new Set(next[qi] || []);
-                              set.add(OTHER_SENTINEL);
-                              next[qi] = Array.from(set);
-                              return next;
-                            });
-                          }}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setExtraText((prev) => {
-                              const nx = [...prev];
-                              nx[qi] = v;
-                              return nx;
-                            });
-                          }}
-                        />
-                      </label>
-                    </li>
-                  ) : null}
-                </ul>
-              </div>
-            );
-          })}
+                    {q.multiple && offersOwnAnswer(q) ? (
+                      <li className="question-prompt-li">
+                        <label
+                          className={
+                            "question-prompt-row question-prompt-row--other" +
+                            ((multiSel[qi] || []).includes(OTHER_SENTINEL)
+                              ? " question-prompt-row--active"
+                              : "")
+                          }
+                        >
+                          <input
+                            className="sr-only"
+                            type="checkbox"
+                            checked={(multiSel[qi] || []).includes(
+                              OTHER_SENTINEL,
+                            )}
+                            disabled={submitting}
+                            onChange={(e) => {
+                              const on = e.target.checked;
+                              setMultiSel((prev) => {
+                                const next = [...prev];
+                                const set = new Set(next[qi] || []);
+                                if (on) set.add(OTHER_SENTINEL);
+                                else set.delete(OTHER_SENTINEL);
+                                next[qi] = Array.from(set);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span className="question-prompt-bubble">
+                            {letters[q.options.length] ?? "?"}
+                          </span>
+                          <input
+                            className="question-prompt-other-input"
+                            type="text"
+                            value={extraText[qi] || ""}
+                            autoComplete="off"
+                            spellCheck={false}
+                            disabled={submitting}
+                            placeholder={t("prompts.otherPlaceholder")}
+                            aria-label={t("prompts.otherAriaLabel")}
+                            data-testid={`question-other-multi-${qi}`}
+                            onFocus={() => {
+                              setMultiSel((prev) => {
+                                const next = [...prev];
+                                const set = new Set(next[qi] || []);
+                                set.add(OTHER_SENTINEL);
+                                next[qi] = Array.from(set);
+                                return next;
+                              });
+                            }}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setExtraText((prev) => {
+                                const nx = [...prev];
+                                nx[qi] = v;
+                                return nx;
+                              });
+                            }}
+                          />
+                        </label>
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              );
+            })}
         </div>
 
         {submitError ? (

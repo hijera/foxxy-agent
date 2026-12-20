@@ -384,3 +384,33 @@ func TestCanvasFrameAnswersHEADWithoutACredential(t *testing.T) {
 		t.Fatalf("HEAD of a frame's address answered %d %v", head.Code, head.Header())
 	}
 }
+
+func TestCanvasLateReportCannotOverwriteRotatedFrame(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	a := addCanvasFrame(t, e, "site/index.html", nil)
+	key := canvas.NodeKey(a.File, a.Frame.ID)
+	defer canvas.DefaultReports().Forget(e.id, key)
+	path := "/foxxycode/sessions/" + e.id + "/canvas/frames/" + a.Frame.ID
+	post := func(stamp string, closed bool) {
+		t.Helper()
+		body, _ := json.Marshal(canvas.Report{Stamp: stamp, Loaded: true, Closed: closed})
+		w := canvasRequest(e, "POST", path+"/report?file="+a.File, string(body), nil)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("post: %d %s", w.Code, w.Body)
+		}
+	}
+	post(a.Frame.Stamp, false)
+	w := canvasRequest(e, "POST", path+"/rotate?file="+a.File, "", nil)
+	var rotated addedFrame
+	if err := json.Unmarshal(w.Body.Bytes(), &rotated); err != nil || rotated.Frame.Stamp == "" || rotated.Frame.Stamp == a.Frame.Stamp {
+		t.Fatalf("rotate: %s %v", w.Body, err)
+	}
+	post(rotated.Frame.Stamp, false)
+	post(a.Frame.Stamp, false)
+	post(a.Frame.Stamp, true)
+	post("", true)
+	if rep, ok := canvas.DefaultReports().Get(e.id, key); !ok || rep.Stamp != rotated.Frame.Stamp || rep.Closed {
+		t.Fatalf("late report replaced current page: %+v", rep)
+	}
+}
