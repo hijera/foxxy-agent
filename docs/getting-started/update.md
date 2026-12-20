@@ -145,6 +145,7 @@ Fetching the list is a second request to the GitHub API, bounded to 15 seconds, 
 | Method | When to use |
 |--------|-------------|
 | **`foxxycode update`** | You already have a release binary on disk and want the next (or a specific) GitHub release. |
+| [Windows desktop MSI](install.md#desktop-msi-per-user) | Install a newer MSI to update the desktop app and CLI together. |
 | **`make install`** | You built from a clone and want **`build/foxxycode`** on **`PATH`**. |
 | **`make build TAGS="..."`** | You need custom tags or local changes not in releases. |
 | **Docker** | **`docker compose pull`** / image tag **`X.Y.Z`** on [GHCR](https://github.com/hijera/foxxy-agent/pkgs/container/foxxy-agent). |

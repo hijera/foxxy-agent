@@ -7,7 +7,12 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-20
+
+**One installer for the Windows x64 desktop app and CLI.**
+Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.
+
+## 0.3.73 — 2026-12-19
 
 **New contact email.**
 For questions about the FoxxyCode plugin, write to hi-jera@yandex.ru. The plugin manifest now lists this address.
