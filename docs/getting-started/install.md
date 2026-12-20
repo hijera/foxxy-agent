@@ -230,9 +230,12 @@ A forced repair with **`msiexec /fa <path-to-the-msi>`** restores both executabl
 even if you updated the CLI separately. Do not run **`foxxycode-desktop update`** because it would replace
 the desktop app with the CLI.
 
+The installation directory is fixed. Passing **`INSTALLFOLDER`** on the command line does not change it.
+If the directory is already in your **`Path`**, the MSI leaves the entry alone. It recognizes the absolute
+path and **`%LOCALAPPDATA%\Programs\foxxycode`**, including entries in quotes or with a trailing backslash.
+
 Uninstall through Windows Settings or **`msiexec /x <path-to-the-msi>`**. Windows removes both executables,
-the shortcut and any **`Path`** entry the MSI added. An existing absolute path to the installation folder
-stays in place. Configuration and sessions remain in **`%USERPROFILE%\.foxxycode`**.
+the shortcut and any **`Path`** entry the MSI added. Configuration and sessions remain in **`%USERPROFILE%\.foxxycode`**.
 
 When you launch from the Start menu without a saved project or an explicit working directory,
 the app starts in **`FoxxyCode`** under your Windows Documents folder. Uninstall leaves your files there.

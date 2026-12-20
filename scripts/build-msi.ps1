@@ -84,9 +84,9 @@ function Test-PortableWix {
     return $true
 }
 
-function Wait-ForWriter([string]$lockPath) {
+function Wait-ForWriter([string]$lockPath, [int]$minutes = 3) {
     # A handle, not the presence of the file, identifies an active writer.
-    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    $deadline = [DateTime]::UtcNow.AddMinutes($minutes)
     while ($true) {
         try {
             return [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
@@ -154,6 +154,50 @@ function Build-Payload([string]$path, [string]$tags, [string]$flags) {
     if ($LASTEXITCODE -ne 0) { throw "Go build failed for $path with exit code $LASTEXITCODE." }
 }
 
+function Publish-Binaries([string]$directory) {
+    # Stage on the destination volume. Keep the first backup until both
+    # replacements succeed, including when a running EXE blocks the second.
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+    $writer = Wait-ForWriter (Join-Path $directory '.msi-binaries.lock')
+    $temp = Join-Path $directory ('.msi-' + [guid]::NewGuid().ToString('N'))
+    $published = @()
+    $keepBackup = $false
+    try {
+        [IO.Directory]::CreateDirectory($temp) | Out-Null
+        Copy-Item -LiteralPath $cli, $desktop -Destination $temp
+        foreach ($name in 'foxxycode.exe', 'foxxycode-desktop.exe') {
+            $source = Join-Path $temp $name
+            $dest = Join-Path $directory $name
+            if ([IO.File]::Exists($dest)) {
+                [IO.File]::Replace($source, $dest, "$source.old")
+            } else {
+                [IO.File]::Move($source, $dest)
+            }
+            $published += $name
+        }
+    } catch {
+        $keepBackup = $true
+        foreach ($name in $published) {
+            $backup = Join-Path $temp "$name.old"
+            $dest = Join-Path $directory $name
+            if ([IO.File]::Exists($backup)) {
+                [IO.File]::Replace($backup, $dest, "$backup.discard")
+            } else {
+                [IO.File]::Move($dest, (Join-Path $temp $name))
+            }
+        }
+        $keepBackup = $false
+        throw
+    } finally {
+        $writer.Dispose()
+        if ($keepBackup) {
+            Write-Warning "Could not roll back standalone outputs. Recovery files retained in '$temp'."
+        } elseif ([IO.Directory]::Exists($temp)) {
+            Remove-Item -LiteralPath $temp -Recurse -Force
+        }
+    }
+}
+
 $versionMatch = [regex]::Match($Version.Trim(), "^[vV]?(\d+)\.(\d+)\.(\d+)")
 if ($versionMatch.Success) {
     $major = [int]$versionMatch.Groups[1].Value
@@ -176,10 +220,10 @@ $workPath = Join-Path $root ("build\msi-" + [guid]::NewGuid().ToString("N"))
 $stagePath = Join-Path $workPath "stage"
 try {
     # The explicit enum avoids the FileStream overload taking a Boolean useAsync.
-    $publisher = [IO.FileStream]::new("$target.lock", [IO.FileMode]::CreateNew,
+    $publisher = [IO.FileStream]::new("$target.lock", [IO.FileMode]::OpenOrCreate,
         [IO.FileAccess]::Write, [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 } catch [IO.IOException] {
-    if (($_.Exception.HResult -band 0xffff) -in 32, 80, 183) { throw "MSI already being built: $target" }
+    if (($_.Exception.HResult -band 0xffff) -eq 32) { throw "MSI already being built: $target" }
     throw
 }
 try {
@@ -187,16 +231,16 @@ try {
     $cli = Join-Path $stagePath "foxxycode.exe"
     $desktop = Join-Path $stagePath "foxxycode-desktop.exe"
     if ($BuildDir) {
-        Build-Payload $desktop $env:MSI_DESKTOP_TAGS $env:MSI_DESKTOP_LDFLAGS
-        Build-Payload $cli $env:MSI_CLI_TAGS $env:MSI_CLI_LDFLAGS
-        # Retain the usual standalone outputs, but never read them back into an MSI.
-        $buildPath = Resolve-FullPath $BuildDir
-        [IO.Directory]::CreateDirectory($buildPath) | Out-Null
-        $writer = Wait-ForWriter (Join-Path $buildPath '.msi-binaries.lock')
+        # ui-build replaces shared chunks. Hold the checkout lock until both
+        # binaries have embedded them, even with separate BUILD_DIR values.
+        $uiLock = Wait-ForWriter (Join-Path $root 'build\.msi-ui.lock') 30
         try {
-            Copy-Item -LiteralPath $cli, $desktop -Destination $buildPath -Force
+            & $env:MSI_MAKE ui-build "VERSION=$Version"
+            if ($LASTEXITCODE) { throw "UI build failed with exit code $LASTEXITCODE." }
+            Build-Payload $desktop $env:MSI_DESKTOP_TAGS $env:MSI_DESKTOP_LDFLAGS
+            Build-Payload $cli $env:MSI_CLI_TAGS $env:MSI_CLI_LDFLAGS
         } finally {
-            $writer.Dispose()
+            $uiLock.Dispose()
         }
     } else {
         Copy-Item -LiteralPath $cliPath -Destination $cli
@@ -223,6 +267,13 @@ try {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
     Write-Host "MSI: $target"
     Write-Host "SHA256: $hash"
+    if ($BuildDir) {
+        try {
+            Publish-Binaries (Resolve-FullPath $BuildDir)
+        } catch {
+            Write-Warning "MSI created, but could not publish standalone binaries to '$BuildDir': $_"
+        }
+    }
 } finally {
     $publisher.Dispose()
     if ([IO.Directory]::Exists($workPath)) {

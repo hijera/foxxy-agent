@@ -26,13 +26,29 @@
     <Property Id="USERPATH">
       <RegistrySearch Id="FindUserPath" Root="HKCU" Key="Environment" Name="Path" Type="raw" />
     </Property>
-    <!-- Delimit whole entries, including the first one in a REG_EXPAND_SZ
-         value (RegLocator prefixes the raw string with #%). -->
-    <SetProperty Id="PathEntries" Value=";[USERPATH];" Before="CostFinalize" />
-    <SetProperty Id="PathPlain" Value=";[LocalAppDataFolder]Programs\foxxycode;" Before="CostFinalize" />
-    <SetProperty Id="PathSlash" Value=";[LocalAppDataFolder]Programs\foxxycode\;" Before="CostFinalize" />
-    <SetProperty Id="PathExpand" Value=";#%[LocalAppDataFolder]Programs\foxxycode;" Before="CostFinalize" />
-    <SetProperty Id="PathExpandSlash" Value=";#%[LocalAppDataFolder]Programs\foxxycode\;" Before="CostFinalize" />
+    <!-- Pin the documented per-user location before the component condition
+         is evaluated. Use the same property for the files and the comparison. -->
+    <SetProperty Id="INSTALLFOLDER" Value="[LocalAppDataFolder]Programs\foxxycode" After="CostInitialize" />
+    <SetProperty Id="LocalPath" Value="%LOCALAPPDATA%\Programs\foxxycode" After="CostInitialize" />
+    <SetProperty Id="PathEntries" Value=";[USERPATH];" After="FileCost" />
+    <!-- Match whole entries with optional quotes and trailing slash. The
+         first entry of a raw REG_EXPAND_SZ has a #% prefix from RegLocator. -->
+    <?foreach base in INSTALLFOLDER;LocalPath?>
+      <SetProperty Id="Plain$(var.base)" Value=";[$(var.base)];" After="FileCost" />
+      <SetProperty Id="Slash$(var.base)" Value=";[$(var.base)]\;" After="FileCost" />
+      <SetProperty Id="Quoted$(var.base)" Value=";&quot;[$(var.base)]&quot;;" After="FileCost" />
+      <SetProperty Id="QuotedSlash$(var.base)" Value=";&quot;[$(var.base)]\&quot;;" After="FileCost" />
+      <SetProperty Id="First$(var.base)" Value=";#%[$(var.base)];" After="FileCost" />
+      <SetProperty Id="FirstSlash$(var.base)" Value=";#%[$(var.base)]\;" After="FileCost" />
+      <SetProperty Id="FirstQuoted$(var.base)" Value=";#%&quot;[$(var.base)]&quot;;" After="FileCost" />
+      <SetProperty Id="FirstQuotedSlash$(var.base)" Value=";#%&quot;[$(var.base)]\&quot;;" After="FileCost" />
+      <SetProperty Id="Has$(var.base)" Value="1" Before="CostFinalize"><![CDATA[
+        PathEntries ~>< Plain$(var.base) OR PathEntries ~>< Slash$(var.base) OR
+        PathEntries ~>< Quoted$(var.base) OR PathEntries ~>< QuotedSlash$(var.base)]]></SetProperty>
+      <SetProperty Id="HasFirst$(var.base)" Value="1" Before="CostFinalize"><![CDATA[
+        PathEntries ~>< First$(var.base) OR PathEntries ~>< FirstSlash$(var.base) OR
+        PathEntries ~>< FirstQuoted$(var.base) OR PathEntries ~>< FirstQuotedSlash$(var.base)]]></SetProperty>
+    <?endforeach?>
 
     <Feature Id="Complete" Title="FoxxyCode Agent" Level="1">
       <ComponentRef Id="Application" />
@@ -70,9 +86,7 @@
         <RemoveFolder Id="RemoveLocalProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
       </Component>
       <Component Id="UserPath" Guid="A260088F-1EAB-4569-AC0A-C42B905F5554">
-        <Condition><![CDATA[PATHMANAGED OR NOT (
-            PathEntries ~>< PathPlain OR PathEntries ~>< PathSlash OR
-            PathEntries ~>< PathExpand OR PathEntries ~>< PathExpandSlash)]]></Condition>
+        <Condition>PATHMANAGED OR NOT (HasINSTALLFOLDER OR HasFirstINSTALLFOLDER OR HasLocalPath OR HasFirstLocalPath)</Condition>
         <RegistryValue Root="HKCU" Key="Software\FoxxyCode" Name="PathManaged"
                        Type="integer" Value="1" KeyPath="yes" />
         <Environment Id="FoxxyCodePath"

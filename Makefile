@@ -208,8 +208,9 @@ rpm:
 
 # Windows-only desktop MSI. The script uses installed WiX v3 or a pinned portable
 # copy under build/tools; installation itself is per-user and updates user Path.
-msi: ui-build
-	# Build both payloads in the packager's private staging directory.
+msi: export MSI_MAKE := $(MAKE)
+msi:
+	# The packager runs ui-build under the same lock as both go:embed reads.
 	env -u PSModulePath GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 	  MSI_CLI_TAGS="$(FULL_TAGS)" MSI_CLI_LDFLAGS="$(LDFLAGS)" \
 	  MSI_DESKTOP_TAGS="$(DESKTOP_TAGS)" MSI_DESKTOP_LDFLAGS="$(DESKTOP_LDFLAGS)" \

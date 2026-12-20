@@ -321,10 +321,14 @@ make msi
 make msi DIST_DIR=dist VERSION=0.2.63
 ```
 
-**`packaging/windows/product.wxs`** defines the package. Each **`make msi`** builds both executables in a
-private directory and passes those files to WiX v3. Builds sharing **`BUILD_DIR`** leave the last pair of
-standalone executables there. If another build is already writing the same MSI, **`scripts/build-msi.ps1`**
-stops with an error. Choose a different **`DIST_DIR`** to keep both packages.
+**`packaging/windows/product.wxs`** defines the package. Concurrent **`make msi`** commands in one checkout
+take turns building the UI and embedding it into both executables. Each build passes its own private
+copies to WiX v3. If another build is already writing the same MSI, **`scripts/build-msi.ps1`** stops
+with an error. A leftover lock file alone does not block a rebuild. Choose a different **`DIST_DIR`**
+to keep both packages.
+
+After creating the MSI, the script updates the standalone executables in **`BUILD_DIR`**. If one is
+in use, the script warns you and keeps the previous pair. The new MSI is ready to use.
 
 Set **`WIX`** to the installation root or the directory containing
 **`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.

@@ -19,26 +19,33 @@ $first = "$env:SystemRoot\System32\whoami.exe"
 $second = "$env:SystemRoot\System32\hostname.exe"
 
 function Test-InterleavedBuilds {
-    # Finish a second make between the old desktop prerequisite and CLI
-    # recipe. A tiny Go module makes the version of each payload observable.
-    Copy-Item -LiteralPath "$root\Makefile" -Destination $scratch
+    # Exercise the real make target. Substitute only the npm commands with a
+    # versioned asset so both binaries can report the UI they embedded.
+    $makefile = [IO.File]::ReadAllText("$root\Makefile").Replace(
+        'cd external/ui && npm install --no-fund --no-audit', 'echo Preparing UI').Replace(
+        'cd external/ui && npm run build:go', 'echo $(VERSION) > cmd/foxxycode/ui.txt && sleep 2')
+    [IO.File]::WriteAllText("$scratch\Makefile", $makefile)
     New-Item -ItemType Directory -Path "$scratch\internal\version", "$scratch\cmd\foxxycode" | Out-Null
     Set-Content "$scratch\go.mod" 'module github.com/hijera/foxxycode-agent' -Encoding ascii
     Set-Content "$scratch\internal\version\version.go" 'package version; var Version = "unset"' -Encoding ascii
     Set-Content "$scratch\cmd\foxxycode\main.go" @'
 package main
-import ("fmt"; "github.com/hijera/foxxycode-agent/internal/version")
-func main() { fmt.Print(version.Version) }
-'@ -Encoding ascii
-    Set-Content "$scratch\interleave.mk" @'
-msi: interleave
-interleave:
-	$(MAKE) -o ui-build msi VERSION=3.0.0
+import (_ "embed"; "fmt"; "github.com/hijera/foxxycode-agent/internal/version")
+//go:embed ui.txt
+var ui string
+func main() { fmt.Print(version.Version, "/", ui) }
 '@ -Encoding ascii
     Push-Location $scratch
     try {
-        & make -o ui-build -f Makefile -f interleave.mk msi VERSION=2.0.0 'BUILD_DIR=shared build' 'DIST_DIR=shared build'
-        if ($LASTEXITCODE) { throw 'Interleaved make failed.' }
+        $jobs = foreach ($version in '2.0.0', '3.0.0') {
+            Start-Job -ArgumentList $scratch, $version -ScriptBlock {
+                param($dir, $ver)
+                Set-Location -LiteralPath $dir
+                & make msi "VERSION=$ver" 'BUILD_DIR=shared build' 'DIST_DIR=shared build'
+                if ($LASTEXITCODE) { throw "Parallel make failed for $ver" }
+            }
+        }
+        $jobs | Wait-Job | Receive-Job -ErrorAction Stop
         foreach ($version in '2.0.0', '3.0.0') {
             $package = "shared build\foxxycode-desktop_${version}_windows_amd64.msi"
             & "$cache\dark.exe" -nologo -x $version -o "$version.wxs" $package
@@ -47,8 +54,22 @@ interleave:
                 $exe = "$scratch\$version\$id.exe"
                 Copy-Item -LiteralPath "$version\File\$id" -Destination $exe
                 $actual = & $exe | Out-String
-                if ($actual.Trim() -ne $version) { throw "$package contains $id version $actual" }
+                if ($actual.Trim() -ne "$version/$version") { throw "$package contains $id binary/UI $actual" }
             }
+        }
+
+        # A running application must not prevent packaging or split the EXE pair.
+        $outputs = @('shared build\foxxycode.exe', 'shared build\foxxycode-desktop.exe')
+        $before = (Get-FileHash -LiteralPath $outputs).Hash
+        $busy = [IO.File]::Open((Resolve-Path $outputs[1]).Path, 'Open', 'Read', 'Read')
+        try {
+            & make msi VERSION=4.0.0 'BUILD_DIR=shared build' 'DIST_DIR=shared build'
+            if ($LASTEXITCODE -or !(Test-Path 'shared build\foxxycode-desktop_4.0.0_windows_amd64.msi')) {
+                throw 'A locked standalone EXE prevented MSI creation.'
+            }
+        } finally { $busy.Dispose() }
+        if (Compare-Object $before (Get-FileHash -LiteralPath $outputs).Hash) {
+            throw 'A locked standalone EXE left a mixed pair.'
         }
     } finally { Pop-Location }
 }
@@ -98,7 +119,9 @@ try {
 } finally {
     $busy.Dispose()
 }
+[IO.File]::WriteAllText("$old.lock", '')
 & $builder -Version 1.0.0 -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
+if (Test-Path -LiteralPath "$old.lock") { throw 'Stale lock was not reclaimed.' }
 
 # Inject a failure into the test copy only, after old-product removal and
 # before commit. Require discovery of the earlier installation to trigger it.
@@ -133,6 +156,7 @@ foreach ($path in @($folder, $shortcut, $projects)) {
 function Invoke-Installer([string]$Action, [string]$Package, [string]$Step, [switch]$FailUpgrade) {
     $log = Join-Path $scratch "$Step.log"
     $arguments = "$Action `"$Package`" /qn /norestart /l*v `"$log`""
+    if ($Step -eq 'manual-install') { $arguments += " INSTALLFOLDER=`"$scratch\override`"" }
     if ($FailUpgrade) { $arguments += ' FAIL_UPGRADE=1' }
     $process = Start-Process msiexec.exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($FailUpgrade -and $process.ExitCode -eq 1603 -and
@@ -145,7 +169,7 @@ function Invoke-Installer([string]$Action, [string]$Package, [string]$Step, [swi
 
 function Get-InstallPathCount {
     $entries = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
-    return @($entries | Where-Object { $_.TrimEnd('\') -eq $folder }).Count
+    return @($entries | Where-Object { $_.Trim('"').TrimEnd('\') -eq $folder }).Count
 }
 
 function Assert-Installation([string]$ExpectedCLI, [string]$ExpectedDesktop) {
@@ -182,12 +206,26 @@ if ((Get-InstallPathCount) -ne 0 -or (Get-Content -LiteralPath $sample) -ne 'kee
     throw 'Uninstall left a Path entry or lost user data.'
 }
 
+if ($TestPortable) {
+    # The Go fixtures have no Windows file version. Replace the CLI between
+    # installs as a separate CLI update would, without forcing a repair.
+    Invoke-Installer /i "$scratch\shared build\foxxycode-desktop_2.0.0_windows_amd64.msi" go-install
+    Assert-Installation "$scratch\2.0.0\FoxxyCodeExecutable.exe" "$scratch\2.0.0\FoxxyCodeDesktopExecutable.exe"
+    Copy-Item -LiteralPath "$scratch\3.0.0\FoxxyCodeExecutable.exe" -Destination $cli -Force
+    Invoke-Installer /i "$scratch\shared build\foxxycode-desktop_4.0.0_windows_amd64.msi" go-upgrade
+    foreach ($exe in $cli, $desktop) {
+        if ((& $exe | Out-String).Trim() -ne '4.0.0/4.0.0') { throw "Go upgrade left an old executable: $exe" }
+    }
+    Invoke-Installer /x "$scratch\shared build\foxxycode-desktop_4.0.0_windows_amd64.msi" go-uninstall
+    if ((Get-InstallPathCount) -ne 0) { throw 'Go upgrade left a Path entry.' }
+}
+
 # The first entry of a REG_EXPAND_SZ Path has a special prefix in AppSearch.
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 $original = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
 if ($null -ne $original) { $kind = $key.GetValueKind('Path') }
 try {
-    $key.SetValue('Path', "$folder\;$original", 'ExpandString')
+    $key.SetValue('Path', '"%LOCALAPPDATA%\Programs\foxxycode\";' + $original, 'ExpandString')
     Invoke-Installer /i $old manual-install
     Assert-Installation $first $second
     Invoke-Installer /fa $old manual-repair
@@ -196,6 +234,16 @@ try {
     Assert-Installation $second $first
     Invoke-Installer /x $new manual-uninstall
     if ((Get-InstallPathCount) -ne 1) { throw 'Uninstall removed the pre-existing Path entry.' }
+    foreach ($entry in "$folder\", "`"$folder`"", '%LOCALAPPDATA%\Programs\foxxycode') {
+        $raw = "$original;$entry"
+        $key.SetValue('Path', $raw, 'ExpandString')
+        Invoke-Installer /i $old existing-install
+        Assert-Installation $first $second
+        Invoke-Installer /x $old existing-uninstall
+        if ($key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') -cne $raw) {
+            throw "Changed a pre-existing Path entry: $entry"
+        }
+    }
 } finally {
     if ($null -eq $original) { $key.DeleteValue('Path', $false) }
     else { $key.SetValue('Path', $original, $kind) }
