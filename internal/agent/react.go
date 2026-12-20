@@ -2609,7 +2609,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if st := sessionStatePtr(a.state); st != nil {
 		if r := st.GetTurnRestriction(); r != nil {
 			if err := checkRestrictedCall(r, tc, env.CWD, a.cfg); err != nil {
-				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled", nil)
 				return err.Error(), nil
 			}
 		}
@@ -2622,7 +2622,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// as every other outcome, so the child's transcript records it as failed.
 	if a.subagent != nil && !a.subagentAllows(tc.Name) {
 		reason := fmt.Sprintf("tool %s is not available to this subagent", tc.Name)
-		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed")
+		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed", nil)
 		return "", fmt.Errorf("%s", reason)
 	}
 
@@ -2630,7 +2630,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// call replayed from history can still name a hidden tool; refuse it here so
 	// the mode boundary holds at execution time too.
 	if refusal, refused := toolCallRefusedByMode(mode, tc.Name, a.cfg.Tools.PlanNoSelfRunEnabled()); refused {
-		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled", nil)
 		return refusal, nil
 	}
 
@@ -2647,21 +2647,21 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		hookRes, ran = a.runPreToolUseHooks(ctx, &tc, mode)
 		if ran && hookRes.blocked {
 			result := "blocked by hook: " + hookRes.reason
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// The turn was cancelled while a hook was running: the hooks answered
 		// nothing, and the call must not run on the strength of that silence.
 		if ran && ctx.Err() != nil {
 			result := "cancelled before the tool ran"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && skipPermission && !sameToolArgs(tc.InputJSON, original) {
 			// The user approved the arguments the prompt showed; a hook that
 			// changes them again on the resume is not covered by that answer.
 			result := "cancelled: a hook changed the approved arguments after the approval; run the call again"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && !sameToolArgs(tc.InputJSON, original) {
@@ -2722,7 +2722,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				requiresPerm = env.PermissionMode != config.PermModeBypass && permission.RunCommandCWDOutside(env.CWD, tc.InputJSON)
 			case env.PermissionMode == config.PermModeBypass:
 				rejection := verdict.refusal()
-				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled", nil)
 				return rejection, nil
 			default:
 				requiresPerm = true
@@ -2755,7 +2755,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 		if argsPersistErr != nil {
 			result := "cancelled: the arguments could not be persisted before the permission prompt: " + argsPersistErr.Error()
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// Notification hooks learn that a prompt is about to wait for the
@@ -2809,7 +2809,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 
 		if err != nil || !permission.Approved(permResult) {
 			result := permissionDeniedResult(permResult)
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if st := sessionStatePtr(a.state); st != nil {
@@ -2830,14 +2830,14 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 	if cancelled {
 		result := "cancelled before the tool ran"
-		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	}
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName, toolName := tc.Name[:idx], tc.Name[idx+2:]
 		if allowed := a.state.GetMCPToolFilter(); !allowed(serverName, toolName) {
 			execErr = fmt.Errorf("MCP tool %s is disabled", tc.Name)
-			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn, nil)
 		}
 	}
 
@@ -2851,11 +2851,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		case external.Stop:
 			a.hookStopReason = stopReasonOr(external.StopReason)
 			result := "the turn was stopped by a hook: " + a.hookStopReason
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Blocked():
 			result := "blocked by hook: " + reasonOr(external.Reason, "blocked by a hook")
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Handled:
 			if msg := strings.TrimSpace(external.ToolError); msg != "" {
@@ -2864,16 +2864,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
 				notifyExternalToolSuccess(env, tc, preview)
 			}
-			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn, nil)
 		case ctx.Err() != nil:
 			result := "cancelled before the tool ran"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 	}
 
 	// A connected IDE client gets the call after the generic external-execution
 	// hooks and before local dispatch. A declined call still runs locally.
+	var snapshot []acp.PlanEntry
 	var handled bool
 	if previewErr == nil {
 		handled, result, execErr = a.tryDelegateToolCall(ctx, tc, env, sessionID, preview)
@@ -2886,7 +2887,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	} else if ctx.Err() != nil {
 		result := "cancelled before the tool ran"
-		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
@@ -2904,15 +2905,32 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		if tc.Name == "question" {
 			a.runQuestionHooks(ctx, mode, tc)
 		}
+		// Removal and archiving discard the very rows the card needs.
+		if tc.Name == todo.ToolNameItemRemove || tc.Name == todo.ToolNamePlanArchive {
+			snapshot = a.state.GetPlan()
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
+		if execErr != nil {
+			snapshot = nil
+		} else {
+			switch tc.Name {
+			case todo.ToolNamePlanArchive:
+				// Archive finalizes every entry before clearing the active plan.
+				for i := range snapshot {
+					snapshot[i].Status = "completed"
+				}
+			case todo.ToolNameItemAdd, todo.ToolNameItemUpdate, todo.ToolNameItemMove, todo.ToolNamePlanReplace, todo.ToolNamePlanRead:
+				snapshot = a.state.GetPlan()
+			}
+		}
 	}
-	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn, snapshot)
 }
 
 // completeToolCall closes one tool call: PostToolUse feedback and the
 // PreToolUse context travel with the result, then the outcome is persisted and
 // announced. Shared by a local run and a ToolExecute handler's external run.
-func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int) (string, error) {
+func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int, snapshot []acp.PlanEntry) (string, error) {
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
@@ -2942,7 +2960,7 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 		"status":       status,
 		"ok":           execErr == nil,
 	})
-	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status)
+	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status, snapshot)
 	return result, execErr
 }
 
@@ -2971,12 +2989,7 @@ func toolResultMessage(tc llm.ToolCall, result string, execErr error, callRules 
 // The plan snapshot is written before the call is marked finished: a transcript
 // reload that reads meta.json in between then sees an in_progress call that
 // already carries its plan rows, never a completed call without them.
-func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string) {
-	var todoPlanSnapshot []acp.PlanEntry
-	if status == "completed" {
-		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
-	}
-
+func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, todoPlanSnapshot []acp.PlanEntry) {
 	if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
 		finalText := result
 		if execErr != nil {
@@ -3045,22 +3058,6 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		Content:       content,
 		Meta:          previewMeta,
 	})
-}
-
-func todoPlanSnapshotAfterToolCall(toolName string, state SessionState, execErr error) []acp.PlanEntry {
-	if execErr != nil || state == nil {
-		return nil
-	}
-	switch toolName {
-	case todo.ToolNameItemUpdate, todo.ToolNamePlanReplace:
-		entries := state.GetPlan()
-		if len(entries) == 0 {
-			return nil
-		}
-		return append([]acp.PlanEntry(nil), entries...)
-	default:
-		return nil
-	}
 }
 
 // currentToolDefinitions builds the definition list for mode, reflecting the

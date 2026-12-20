@@ -336,3 +336,22 @@ func TestAssistantSegmentsLegacyTrimOnlyWithVerifiedSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingArtifactDoesNotChangeSignedToolText(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "task"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "share"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "share", Artifacts: []llm.Artifact{{ID: "file"}}})
+	const want = "  read "
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: want, ToolCalls: []llm.ToolCall{{ID: "next"}}, ReasoningSignature: "fixture"})
+	saved := st.GetMessages()[3]
+	got := StripArtifactMarkers(saved.Content)
+	if got != want || saved.Content != want {
+		t.Fatalf("stored %q, projected %q, want %q", saved.Content, got, want)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "next"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "done"})
+	if last := st.GetMessages()[5]; len(last.Artifacts) != 1 || last.Artifacts[0].ID != "file" {
+		t.Fatalf("lost pending file: %+v", last)
+	}
+}

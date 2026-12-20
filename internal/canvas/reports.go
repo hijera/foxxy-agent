@@ -99,6 +99,18 @@ func (r *Reports) Put(rep Report) {
 		} else {
 			// A close without a stamp puts away the whole frame.
 			prev.Closed, prev.At = true, rep.At
+			// A bare close keeps the last observation. A final report can
+			// include errors or console output since the last update.
+			if rep.Error != "" {
+				prev.Error = rep.Error
+			}
+			if rep.Title != "" {
+				prev.Title = rep.Title
+			}
+			if len(rep.Console) != 0 {
+				prev.Console = rep.Console
+			}
+			prev.Loaded = prev.Loaded || rep.Loaded
 		}
 		rep = prev
 	} else {

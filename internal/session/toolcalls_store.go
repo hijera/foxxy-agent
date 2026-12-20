@@ -147,7 +147,7 @@ func WriteToolCallMeta(sessionDir, toolCallID string, meta ToolCallMeta) error {
 	return writeJSONAtomic(filepath.Join(dir, "meta.json"), meta)
 }
 
-// WriteToolCallPlanSnapshot stores the final todo state that a mutating tool call produced.
+// WriteToolCallPlanSnapshot stores the rows shown for this call, including removed or archived rows.
 // It lets historical tool cards render their original rows after later plan mutations.
 // A call whose meta.json does not exist yet gets a fresh one, so the snapshot may be
 // written before the call is marked started or finished.

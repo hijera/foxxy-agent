@@ -156,3 +156,14 @@ func TestReportsRememberCloseBeforeNextLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseRetainsFinalError(t *testing.T) {
+	r := NewReports()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "a", Title: "Page", Loaded: true})
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "a", Title: "Page", Loaded: true, Closed: true, Error: "final error"})
+	got, ok := r.Get("s", "f")
+
+	if !ok || !got.Closed || got.Error != "final error" {
+		t.Fatalf("close lost final error: %+v", got)
+	}
+}

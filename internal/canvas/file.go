@@ -58,7 +58,7 @@ func (b *Board) applyDocument(doc *Document) {
 	b.inDoc = map[string]string{}
 	b.read = map[string]Frame{}
 	b.readItems = map[string]Item{}
-	b.Frames, b.Items, b.slots = nil, nil, 0
+	b.Frames, b.Items, b.slots, b.frameRight = nil, nil, 0, 0
 	b.fileOK = true
 	for _, n := range doc.nodes {
 		id, typ := n.str("id"), n.str("type")
@@ -72,6 +72,7 @@ func (b *Board) applyDocument(doc *Document) {
 				frame, why := frameFromNode(b, n, item)
 				if why == "" {
 					b.Frames = append(b.Frames, frame)
+					b.frameRight = max(b.frameRight, item.X+item.Width)
 					b.inDoc[id] = item.File
 					b.read[id] = frame
 					continue
@@ -197,6 +198,9 @@ func inferDevice(w, h int) string {
 // nextX is where a new frame goes: right of everything on the board.
 func nextX(b *Board) int {
 	x := 0
+	if b.frameRight > 0 {
+		x = b.frameRight + frameGap
+	}
 	for _, f := range b.Frames {
 		if end := f.X + f.Width + frameGap; end > x {
 			x = end

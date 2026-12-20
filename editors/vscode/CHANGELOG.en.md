@@ -8,7 +8,10 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-20
+
+**Plan cards.**
+Plan changes now show the affected item in a card. You can still see removed and archived items in chat history.
 
 **Resuming an interrupted answer.**
 When a connection drops, the chat rejoins words split across attempts and keeps line breaks between list items. Files from an interrupted answer stay with that turn. If you send a clarification while the answer is being written, it still includes files prepared earlier in the turn. If the agent shares an updated file, both versions appear as separate cards. Reopening a chat preserves spaces between parts of an answer and shows filenames alongside pasted images.

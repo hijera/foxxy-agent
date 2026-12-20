@@ -220,7 +220,9 @@ func placePendingArtifacts(msgs []llm.Message, assistant *llm.Message) {
 	// joined with nothing between, so markers after it would stand inside that
 	// text. A truncated message takes none: the message that completes the
 	// answer takes them.
-	if assistant.Content == "" || assistant.Truncated {
+	// Appending a placement would add separators and trim the signed
+	// text on replay. Leave these files pending for the next answer.
+	if signedCall || assistant.Content == "" || assistant.Truncated {
 		return
 	}
 	// A stopped turn can leave tool results with no final text. Never

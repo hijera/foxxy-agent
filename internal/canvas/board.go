@@ -150,6 +150,8 @@ type Board struct {
 	// readItems are its other nodes as read, so only the ones dragged here
 	// are written.
 	readItems map[string]Item
+	// Right edge of imported frames before viewport size limits are applied.
+	frameRight int
 	// HTML nodes reserve slots even when their page is temporarily missing.
 	slots  int
 	fileOK bool
@@ -667,7 +669,7 @@ func resolvePage(workspace, pagePath, rootPath string, showing bool) (resolvedPa
 	// Existing pages can grow. Keep resolving their frame so the handler
 	// can return the bridged 413 page at the original address.
 	if showing && info.Size() > MaxInjectBytes {
-		return resolvedPage{}, fmt.Errorf("%s is %d MB; the canvas runs pages up to %d MB: move inlined data into files of its folder", pagePath, info.Size()>>20, MaxInjectBytes>>20)
+		return resolvedPage{}, fmt.Errorf("%s is %d bytes; the canvas runs pages up to %d MB: move inlined data into files of its folder", pagePath, info.Size(), MaxInjectBytes>>20)
 	}
 	rootRel := defaultRoot(pageRel)
 	if strings.TrimSpace(rootPath) != "" {

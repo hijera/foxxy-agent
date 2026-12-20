@@ -822,3 +822,17 @@ func TestCanvasMissingBundleIgnoresProcessDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestShowPlacesNewFrameBeyondUnclampedPage(t *testing.T) {
+	_, ws := siteFrame(t)
+	ref := Ref{Bundle: t.TempDir(), Workspace: ws, File: "layout.canvas"}
+	writeFile(t, ws, "layout.canvas", `{"nodes":[{"id":"abc","type":"file","file":"site/index.html","x":0,"y":0,"width":5000,"height":600}],"edges":[]}`)
+	writeFile(t, ws, "site/next.html", "<html></html>")
+	r, err := Show(ref, ShowRequest{Path: "site/next.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Frame.X != 5000+frameGap {
+		t.Fatalf("new page starts at %d, want %d", r.Frame.X, 5000+frameGap)
+	}
+}

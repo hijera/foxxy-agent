@@ -181,7 +181,7 @@ func serveHTML(w http.ResponseWriter, r *http.Request, file io.Reader, info fs.F
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusRequestEntityTooLarge)
 	if r.Method != http.MethodHead {
-		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, size>>20, MaxInjectBytes>>20)), BridgeSrc(rel))
+		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, size, MaxInjectBytes>>20)), BridgeSrc(rel))
 		_, _ = w.Write(page)
 	}
 }
@@ -227,7 +227,7 @@ func openFrameRoot(f Frame) (*os.Root, error) {
 
 const tooLargePage = `<!doctype html><html><head><meta charset="utf-8"><title>Too large for the canvas</title></head>` +
 	`<body style="font:15px system-ui,sans-serif;margin:32px;color:#333">` +
-	`<p>This page is %d MB; the canvas runs pages up to %d MB.</p></body></html>`
+	`<p>This page is %d bytes; the canvas runs pages up to %d MB.</p></body></html>`
 
 // openNoLinks opens a regular file of the root whose every path element is a
 // real folder or, last, a regular file: a frame serves no symbolic links at

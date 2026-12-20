@@ -382,3 +382,19 @@ assert.deepEqual(calls, [x, x]);
 		t.Fatalf("bridge: %v\n%s", err, output)
 	}
 }
+
+func TestOversizedPageReportsExactBytes(t *testing.T) {
+	f, ws := siteFrame(t)
+	writeFile(t, ws, "site/big.html", strings.Repeat("x", MaxInjectBytes+1))
+	rec := serve(t, f, "GET", "big.html")
+	_, err := Show(Ref{Bundle: t.TempDir(), Workspace: ws}, ShowRequest{Path: "site/big.html"})
+	if err == nil || rec.Code != 413 {
+		t.Fatal("unexpected success")
+	}
+
+	for _, s := range []string{rec.Body.String(), err.Error()} {
+		if !strings.Contains(s, "10485761 bytes") {
+			t.Errorf("missing exact size: %s", s)
+		}
+	}
+}

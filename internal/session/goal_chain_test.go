@@ -571,3 +571,13 @@ func TestGoalChainStopsBeforeRetryBeyondDeadline(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+func TestGoalChainReadErrorNamesOriginalFile(t *testing.T) {
+	h := newChainHarness(t)
+	h.writeAt(nextTask, "a\x00b")
+	h.expectRefusedFile("Goal chain stopped:")
+	got := strings.Join(notices(h.st(h.sid)), " ")
+	if !strings.Contains(got, nextTask) || strings.Contains(got, ".started-") {
+		t.Fatalf("wrong path in %q", got)
+	}
+}

@@ -113,7 +113,8 @@ func (m *Manager) continueGoalChain(st *State, done GoalState, verifyRan bool, u
 	text, err := readGoalChainFile(consumed)
 	switch {
 	case err != nil:
-		m.goalChainNotice(st, "Goal chain stopped: "+err.Error())
+		// The claim is temporary. A failed restore reports its own recovery path.
+		m.goalChainNotice(st, "Goal chain stopped: "+strings.ReplaceAll(err.Error(), consumed, typed))
 		return
 	case strings.TrimSpace(text) == "":
 		m.goalChainNotice(st, "Goal chain ended: "+typed+" is empty")

@@ -2432,3 +2432,112 @@ test("a picture without a thumbnail previews its original, and a failed read non
   );
   expect(screen.queryByTestId("tool-image-thumb")).toBeNull();
 });
+
+test("an older add call shows its text without JSON, a guessed position or tool boilerplate", () => {
+  const { container } = render(
+    <ToolCallMessage
+      toolCallId="old-add"
+      title="foxxycode_todo_item_add"
+      status="completed"
+      argsText={JSON.stringify({ content: "Create CanvasPlayground.vue" })}
+      resultText="added plan item (1 rows total)"
+      durationMs={2407}
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByText("Added item")).toBeTruthy();
+  expect(screen.getByText("Create CanvasPlayground.vue")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/added plan item|item 0|"content"/);
+});
+
+test.each([
+  ["item_move", { from_index: 1, to_index: 0 }, "Moved item"],
+  ["item_remove", { index: 0 }, "Removed item"],
+  ["plan_read", {}, "Todo plan"],
+  ["plan_archive", {}, "Archived plan"],
+] as const)("todo %s displays the saved rows", (op, args, header) => {
+  render(
+    <ToolCallMessage
+      toolCallId="saved"
+      title={"foxxycode_todo_" + op}
+      status="completed"
+      argsText={JSON.stringify(args)}
+      todoPlan={[
+        { content: "First", status: "completed" },
+        { content: "Second", status: "completed" },
+      ]}
+      resultText="saved to plan.md"
+      durationMs={4}
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByText(header)).toBeTruthy();
+  expect(screen.getByText("First")).toBeTruthy();
+  expect(Boolean(screen.queryByText("Second"))).toBe(op.startsWith("plan_"));
+  expect(screen.getByText("saved to plan.md")).toBeTruthy();
+});
+
+test("a failed addition leaves the error visible", () => {
+  render(
+    <ToolCallMessage
+      toolCallId="failed-add"
+      title="foxxycode_todo_item_add"
+      status="failed"
+      argsText={JSON.stringify({ content: "Try me" })}
+      resultText="Invalid index"
+      durationMs={4}
+    />,
+  );
+  openToolDetails();
+  expect(screen.queryByText("Added item")).toBeNull();
+  expect(screen.getByText("Invalid index")).toBeTruthy();
+});
+
+test("a successful addition retains appended hook feedback", () => {
+  render(
+    <ToolCallMessage
+      toolCallId="warn"
+      title="foxxycode_todo_item_add"
+      status="completed"
+      argsText='{"content":"Inspect"}'
+      resultText={"added plan item (1 rows total)\n\nCheck permission"}
+      durationMs={1}
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByText(/Check permission/)).toBeTruthy();
+});
+test("a move to the same position shows no transition", () => {
+  const { container } = render(
+    <ToolCallMessage
+      toolCallId="noop"
+      title="foxxycode_todo_item_move"
+      status="completed"
+      argsText='{"from_index":0,"to_index":0}'
+      todoPlan={[{ content: "Inspect", status: "pending" }]}
+      resultText="item 0 unchanged (from_index equals to_index)"
+      durationMs={1}
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByText("Position unchanged")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/→|from_index|Moved item/);
+});
+test.each([
+  ["remove", { index: 1 }],
+  ["move", { from_index: 1, to_index: 0 }],
+] as const)("legacy %s never invents a row status", (op, args) => {
+  const { container } = render(
+    <ToolCallMessage
+      toolCallId="legacy"
+      title={"foxxycode_todo_item_" + op}
+      status="completed"
+      argsText={JSON.stringify(args)}
+      durationMs={1}
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByRole("listitem", { name: "Item 2" })).toBeTruthy();
+  expect(container.querySelector(".todo-tool-preview-mark")).toBeNull();
+  expect(screen.getAllByText(/item 2/i)).toHaveLength(1);
+});
