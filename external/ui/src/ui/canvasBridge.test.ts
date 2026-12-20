@@ -44,7 +44,9 @@ test("Canvas picks only a unique target and never sends a truncated selector", (
     pick(80);
     expect(post.mock.calls.some(([m]) => m.type === "pick")).toBe(false);
     expect(
-      post.mock.calls.some(([m]) => m.type === "console" && m.level === "warn"),
+      post.mock.calls.some(
+        ([m]) => m.type === "console" && m.level === "warning",
+      ),
     ).toBe(true);
   } finally {
     post.mockRestore();

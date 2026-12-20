@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -283,5 +284,51 @@ func TestConfigReloadDefaultModelUpdatesToolset(t *testing.T) {
 	m.ReplaceConfig(next)
 	if len(seen) != 1 || seen[0].SessionID != res.SessionID || seen[0].Toolset != "coding" {
 		t.Fatalf("model change published %+v", seen)
+	}
+}
+
+// A client keeps the highest version, even when reload and mode events arrive out of order.
+func TestToolsetReloadKeepsLatestSessionSettings(t *testing.T) {
+	a, b := settingsTestConfig(), toolsetTestConfig()
+	a.Paths.Home = t.TempDir()
+	b.Paths.Home = a.Paths.Home
+	m := session.NewManager(a, nil, noopRunner, slog.New(slog.DiscardHandler), "", nil)
+	ctx := context.Background()
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var last acp.SessionSettings
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		mu.Lock()
+		defer mu.Unlock()
+		if u.Settings.Version > last.Version {
+			last = u.Settings
+		}
+	})()
+	for i := 0; i < 200; i++ {
+		mode := "ask"
+		cfg := b
+		if i%2 != 0 {
+			mode = "agent"
+			cfg = a
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.ReplaceConfig(cfg)
+		}()
+		snap, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Mode: &mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if version := m.SessionByID(res.SessionID).PublishedSettingsVersion(); version != last.Version {
+			t.Fatalf("published version %d, highest event %d", version, last.Version)
+		}
+		if last.Mode != mode || (len(last.ToolsetChoices) > 0) != (cfg == b) {
+			t.Fatalf("round %d: applied %s at v%d, latest event v%d mode=%s toolsets=%v", i, mode, snap.Version, last.Version, last.Mode, last.ToolsetChoices)
+		}
 	}
 }

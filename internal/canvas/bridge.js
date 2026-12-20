@@ -362,7 +362,7 @@
   function pick(el) {
     var selector = selectorOf(el);
     if (!selector) {
-      report("warn", "Canvas could not identify this element with a unique selector.");
+      report("warning", "Canvas could not identify this element with a unique selector.");
       return;
     }
     var r = el.getBoundingClientRect();
