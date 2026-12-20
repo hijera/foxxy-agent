@@ -3,6 +3,8 @@ package session_test
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -330,5 +332,91 @@ func TestToolsetReloadKeepsLatestSessionSettings(t *testing.T) {
 		if last.Mode != mode || (len(last.ToolsetChoices) > 0) != (cfg == b) {
 			t.Fatalf("round %d: applied %s at v%d, latest event v%d mode=%s toolsets=%v", i, mode, snap.Version, last.Version, last.Mode, last.ToolsetChoices)
 		}
+	}
+}
+
+func TestSessionReloadNotifiesEveryOpenSession(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOXXYCODE_HOME", dir)
+	path := filepath.Join(dir, "config.yaml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("agent: {max_turns: 8}\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), dir, nil)
+	seen := make(map[string][]string)
+	for range 2 {
+		res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[res.SessionID] = nil
+	}
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		id := u.Settings.SessionID
+		seen[id] = append(seen[id], strings.Join(u.Settings.ToolsetChoices, ","))
+	})()
+	write("toolsets:\n  - name: coding\n    tools: [read]\n")
+	for id := range seen {
+		if _, err := m.ReloadConfigForSession(ctx, m.SessionByID(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, changes := range seen {
+		if len(changes) != 1 || changes[0] != "coding,default" {
+			t.Fatalf("session %s saw %v, want one update with coding,default", id, changes)
+		}
+	}
+}
+
+type optionSender struct {
+	noopSender
+	onOptions func([]acp.ConfigOption)
+}
+
+func (s *optionSender) SendSessionUpdate(_ string, update interface{}) error {
+	if u, ok := update.(acp.ConfigOptionUpdate); ok && s.onOptions != nil {
+		s.onOptions(u.ConfigOptions)
+	}
+	return nil
+}
+
+// Change mode while a reload's update is in flight. A sender can call
+// back into the manager, so holding a lock across delivery would deadlock.
+func TestConfigReloadDeliversNewestOptionsLast(t *testing.T) {
+	s := &optionSender{}
+	m := session.NewManager(settingsTestConfig(), s, noopRunner, slog.Default(), "", nil)
+	ctx := context.Background()
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modes []string
+	changed := false
+	s.onOptions = func(opts []acp.ConfigOption) {
+		if !changed {
+			changed = true
+			mode := "ask"
+			if _, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Mode: &mode}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, opt := range opts {
+			if opt.ID == "mode" {
+				modes = append(modes, opt.CurrentValue)
+			}
+		}
+	}
+	m.ReplaceConfig(toolsetTestConfig())
+	if strings.Join(modes, ",") != "agent,ask" {
+		t.Fatalf("delivered modes %v, want agent then ask", modes)
 	}
 }

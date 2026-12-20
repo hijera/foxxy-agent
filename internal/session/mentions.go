@@ -711,30 +711,16 @@ func (r *mentionResolver) sessionDigest(id string) (string, string, error) {
 	}
 	fmt.Fprintf(&b, "Full transcript (JSON): %s\n", filepath.Join(dir, MessagesFileName))
 
-	// The window opens with the chain of summary rows (LLMWindow): together they
-	// are the earlier conversation, oldest first, and a chain too long for its
-	// share loses its oldest rows, not the newest. The request an in-turn row
-	// carries in front of its summary is kept apart and clipped on its own: it
-	// is the oldest text of the chain, and no later summary repeats it.
 	window := MessagesForLLM(msgs)
-	var summaries []string
-	request := ""
-	for len(window) > 0 && window[0].CompactionSummary {
-		text := strings.TrimSpace(window[0].Content)
-		if prompt, summary, ok := SplitInTurnSummary(window[0].Content); ok && request == "" {
-			request = clipText(strings.TrimSpace(prompt), sessionDigestMessageBytes) + "\n\n" + strings.TrimSpace(inTurnSummaryPreamble)
-			text = strings.TrimSpace(summary)
-		}
-		summaries = append(summaries, text)
-		window = window[1:]
+	n := 0
+	for n < len(window) && window[n].CompactionSummary {
+		n++
 	}
-	if len(summaries) > 0 {
+	if n > 0 {
 		b.WriteString("\nSummary of its earlier conversation:\n")
-		if request != "" {
-			b.WriteString(request + "\n")
-		}
-		b.WriteString(clipTextFront(strings.Join(summaries, "\n\n"), sessionDigestBytes/3))
+		b.WriteString(digestSummaries(window[:n]))
 		b.WriteString("\n")
+		window = window[n:]
 	}
 	lines := digestLines(window)
 	budget := sessionDigestBytes - b.Len()
@@ -754,6 +740,39 @@ func (r *mentionResolver) sessionDigest(id string) (string, string, error) {
 		b.WriteByte('\n')
 	}
 	return strings.TrimRight(b.String(), "\n"), title, nil
+}
+
+// digestSummaries keeps each opening request beside its own summary.
+// Reserve the most recent request separately so even a long chain of
+// subsequent blocks cannot push it out of the digest.
+func digestSummaries(rows []llm.Message) string {
+	const budget = sessionDigestBytes / 3
+	var b strings.Builder
+	start, end := 0, 0
+	for i, row := range rows {
+		if i > 0 {
+			b.WriteString("\n\n")
+		}
+		text := row.Content
+		if prompt, summary, ok := SplitInTurnSummary(text); ok {
+			start = b.Len()
+			b.WriteString(clipText(strings.TrimSpace(prompt), sessionDigestMessageBytes))
+			b.WriteString("\n\n")
+			b.WriteString(inTurnSummaryPreamble)
+			end = b.Len()
+			text = summary
+		}
+		b.WriteString(strings.TrimSpace(text))
+	}
+	chain := b.String()
+	if end == 0 {
+		return clipTextFront(chain, budget)
+	}
+	// Trim older rows first, then the front of the remaining summaries.
+	if len(chain)-end >= budget {
+		return chain[start:end] + clipTextFront(chain[end:], budget)
+	}
+	return clipTextFront(chain, budget+end-start)
 }
 
 func (r *mentionResolver) liveSession(id string) *State {
@@ -824,7 +843,7 @@ func clipText(s string, limit int) string {
 	for !utf8.ValidString(cut) && len(cut) > 0 {
 		cut = cut[:len(cut)-1]
 	}
-	return cut + " […]"
+	return cut + " [вЂ¦]"
 }
 
 // clipTextFront is clipText from the other end: it keeps the last limit bytes
@@ -837,7 +856,7 @@ func clipTextFront(s string, limit int) string {
 	for !utf8.ValidString(cut) && len(cut) > 0 {
 		cut = cut[1:]
 	}
-	return "[…] " + cut
+	return "[вЂ¦] " + cut
 }
 
 // resolveRule attaches a rule's body: "@rule:<name>" names any rule of the

@@ -286,9 +286,6 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 		return
 	}
 	previous, previousTrust := m.storeConfig(next)
-	if previous != nil && toolsetsMoved(previous, next) {
-		m.republishSessionSettings()
-	}
 	if previous != nil && !mcpTrustChanged(next, previousTrust) {
 		return
 	}
@@ -334,9 +331,7 @@ func (m *Manager) republishSessionSettings() {
 	m.mu.RUnlock()
 	for i, st := range states {
 		m.PublishSessionSettings(ids[i], st, "", "config")
-		if m.server != nil {
-			m.sendConfigOptionUpdate(ids[i], st)
-		}
+		m.sendConfigOptionUpdate(ids[i], st)
 	}
 }
 
@@ -587,6 +582,16 @@ func (m *Manager) SetMCPTrust(ctx context.Context, cwd, name, fingerprint string
 // policy the live sessions were reconciled under, so callers can decide
 // whether active MCP clients need reconnecting.
 func (m *Manager) storeConfig(next *config.Config) (*config.Config, string) {
+	previous, previousTrust := m.swapConfig(next)
+	// Both a process-wide replacement and a reload from one session
+	// change the choices in every session. Notify outside cfgReplaceMu.
+	if previous != nil && toolsetsMoved(previous, next) {
+		m.republishSessionSettings()
+	}
+	return previous, previousTrust
+}
+
+func (m *Manager) swapConfig(next *config.Config) (*config.Config, string) {
 	m.cfgReplaceMu.Lock()
 	defer m.cfgReplaceMu.Unlock()
 	previous := m.activeCfg()
@@ -2401,7 +2406,32 @@ func (m *Manager) SetConfigOptionFrom(ctx context.Context, params acp.SessionSet
 	return &acp.SessionSetConfigOptionResult{ConfigOptions: BuildACPConfigOptions(m.activeCfg(), state)}, nil
 }
 
+// ACP config options have no version. Only one caller per session may
+// build and send them at a time. Changes during a send request a fresh
+// snapshot, even if the sender itself triggered the change.
 func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
+	q := &state.optionUpdates
+	q.mu.Lock()
+	if q.sending {
+		q.pending = true
+		q.mu.Unlock()
+		return
+	}
+	q.sending = true
+	for {
+		q.mu.Unlock()
+		m.sendCurrentConfigOptions(sessionID, state)
+		q.mu.Lock()
+		if !q.pending {
+			q.sending = false
+			q.mu.Unlock()
+			return
+		}
+		q.pending = false
+	}
+}
+
+func (m *Manager) sendCurrentConfigOptions(sessionID string, state *State) {
 	sender := m.currentSender()
 	if sender == nil {
 		return

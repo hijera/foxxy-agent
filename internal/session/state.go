@@ -323,6 +323,10 @@ type State struct {
 	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.
 	publishedSettings atomic.Uint64
+	optionUpdates     struct {
+		mu               sync.Mutex
+		sending, pending bool
+	}
 
 	// childRun marks the state a run of the subagent runtime works on, from
 	// CreateSubagentSession to RetireSubagentSession, as opposed to a finished
