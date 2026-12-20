@@ -420,3 +420,60 @@ func TestConfigReloadDeliversNewestOptionsLast(t *testing.T) {
 		t.Fatalf("delivered modes %v, want agent then ask", modes)
 	}
 }
+
+func TestReloadPublishesEffectiveModelToolset(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOXXYCODE_HOME", dir)
+	path := filepath.Join(dir, "config.yaml")
+	write := func(rule string) {
+		t.Helper()
+		body := `providers:
+  - name: local
+    type: openai
+models:
+  - model: local/qwen
+    toolset: coding
+agent:
+  model: local/qwen
+toolsets:
+  - name: coding
+    ` + rule + "\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tools: [read]")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s := &optionSender{}
+	m := session.NewManager(cfg, s, noopRunner, slog.Default(), dir, nil)
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings, options []string
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		settings = append(settings, u.Settings.Toolset)
+	})()
+	s.onOptions = func(opts []acp.ConfigOption) {
+		for _, opt := range opts {
+			if opt.ID == "toolset" {
+				options = append(options, opt.CurrentValue)
+			}
+		}
+	}
+	for _, rule := range []string{"tools: []", "disallowed_tools: [read]", "tools: []"} {
+		write(rule)
+		if _, err := m.ReloadConfigForSession(ctx, m.SessionByID(res.SessionID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.ReplaceConfig(cfg)
+	const want = "default,coding,default,coding"
+	if strings.Join(settings, ",") != want || strings.Join(options, ",") != want {
+		t.Fatalf("settings %v, ACP %v, want %s", settings, options, want)
+	}
+}

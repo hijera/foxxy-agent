@@ -64,3 +64,29 @@ func TestStampOfAMissingRootIsStable(t *testing.T) {
 		t.Fatalf("missing root stamps %q %q", a, b)
 	}
 }
+
+func TestStampIgnoresBoardMovesInsidePageRoot(t *testing.T) {
+	for _, page := range []string{"index.html", "site/index.html"} {
+		t.Run(page, func(t *testing.T) {
+			ref := boardOn(t, page)
+			res, err := Show(ref, ShowRequest{Path: page, Root: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := Stamp(ref.Workspace, res.Frame.Root)
+			x := res.Frame.X + 123456
+			if _, err := UpdateNodes(ref, []NodeChange{{ID: res.Frame.ID, X: &x}}); err != nil {
+				t.Fatal(err)
+			}
+			if Stamp(ref.Workspace, res.Frame.Root) != before {
+				t.Fatal("moving a frame changed the page stamp")
+			}
+			if err := os.WriteFile(filepath.Join(ref.Workspace, "design", "page.css"), []byte("body{color:red}"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if Stamp(ref.Workspace, res.Frame.Root) == before {
+				t.Fatal("a stylesheet next to the board did not change the page stamp")
+			}
+		})
+	}
+}

@@ -843,7 +843,7 @@ func clipText(s string, limit int) string {
 	for !utf8.ValidString(cut) && len(cut) > 0 {
 		cut = cut[:len(cut)-1]
 	}
-	return cut + " [вЂ¦]"
+	return cut + " […]"
 }
 
 // clipTextFront is clipText from the other end: it keeps the last limit bytes
@@ -856,7 +856,7 @@ func clipTextFront(s string, limit int) string {
 	for !utf8.ValidString(cut) && len(cut) > 0 {
 		cut = cut[1:]
 	}
-	return "[вЂ¦] " + cut
+	return "[…] " + cut
 }
 
 // resolveRule attaches a rule's body: "@rule:<name>" names any rule of the

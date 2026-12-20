@@ -55,6 +55,11 @@ func Stamp(workspace, root string) string {
 			}
 			return nil
 		}
+		// Board edits have their own revision. Moving a frame must not
+		// reload the page when its root also contains the board.
+		if IsCanvasFile(name) {
+			return nil
+		}
 		info, ierr := d.Info()
 		if ierr != nil {
 			return nil

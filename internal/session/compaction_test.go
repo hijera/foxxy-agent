@@ -403,3 +403,13 @@ func TestSessionDigestKeepsEachRequestWithItsSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDigestClipMarkers(t *testing.T) {
+	// The byte limit falls inside the middle rune in both directions.
+	if got := clipText("абв", 3); got != "а […]" {
+		t.Fatalf("clipped end: %q", got)
+	}
+	if got := clipTextFront("абв", 3); got != "[…] в" {
+		t.Fatalf("clipped beginning: %q", got)
+	}
+}

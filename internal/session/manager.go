@@ -298,8 +298,16 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 // settings snapshot says of its toolset: the presets by name, or the one a
 // model names.
 func toolsetsMoved(previous, next *config.Config) bool {
-	if previous.Agent.Model != next.Agent.Model || strings.Join(previous.ToolsetNames(), "\x00") != strings.Join(next.ToolsetNames(), "\x00") {
+	if previous.Agent.Model != next.Agent.Model || len(previous.Toolsets) != len(next.Toolsets) {
 		return true
+	}
+	// The selector lists even empty presets, but a model inheriting an
+	// empty preset shows default until the preset restricts tools again.
+	for i := range previous.Toolsets {
+		before, after := &previous.Toolsets[i], &next.Toolsets[i]
+		if before.Name != after.Name || before.Restricts() != after.Restricts() {
+			return true
+		}
 	}
 	of := func(cfg *config.Config) map[string]string {
 		out := make(map[string]string, len(cfg.Models))
