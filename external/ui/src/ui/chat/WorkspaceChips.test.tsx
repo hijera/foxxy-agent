@@ -58,10 +58,13 @@ const svnCtx: WorkspaceContext = {
   },
 };
 
-function renderChips(
-  overrides: Partial<React.ComponentProps<typeof WorkspaceChips>> = {},
-) {
-  const props: React.ComponentProps<typeof WorkspaceChips> = {
+type StartChoices = Extract<
+  React.ComponentProps<typeof WorkspaceChips>,
+  { newChat?: false }
+>;
+
+function renderChips(overrides: Partial<StartChoices> = {}) {
+  const props: StartChoices = {
     context: gitCtx,
     worktreePref: false,
     svnFolderPref: false,

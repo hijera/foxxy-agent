@@ -230,6 +230,8 @@ export function ChatScreen(props: {
   svnFolderPref?: boolean;
   /** The workspace is chosen once: locked as soon as the conversation starts. */
   workspaceLocked?: boolean;
+  /** Desktop keeps the folder picker available for starting another chat. */
+  onNewChatInWorkspace?: (path: string) => void;
   onWorkspacePickFolder?: (path: string) => void;
   onWorkspacePickBranch?: (
     branch: string,
@@ -731,10 +733,8 @@ export function ChatScreen(props: {
       {props.workspaceError}
     </p>
   ) : null;
-  // Once the chat runs, where it works is a fact rather than a choice: a plate
-  // joined to the top of the composer card names it.
-  // The plate of a running chat carries the goal mark (left of the count),
-  // even outside a repository; SVN keeps its branch plate as before.
+  // Outside a repository the desktop folder picker and the goal mark each
+  // still need the plate. Neither unlocks the current chat's workspace.
   const hasGoal = !!props.goalActions && !!props.goal;
   const workspaceCtx = props.workspaceCtx;
   const workspaceBar =
@@ -742,10 +742,14 @@ export function ChatScreen(props: {
     props.sessionId &&
     props.workspaceLocked &&
     workspaceCtx &&
-    (workspaceCtx.is_git_repo || workspaceCtx.is_svn_repo || hasGoal)
+    (props.onNewChatInWorkspace ||
+      workspaceCtx.is_git_repo ||
+      workspaceCtx.is_svn_repo ||
+      hasGoal)
       ? (goalMark: ReactNode) => (
           <WorkspaceBar
             context={workspaceCtx}
+            onNewChatInWorkspace={props.onNewChatInWorkspace}
             workingCopy={useCard ? undefined : workingCopy}
             onOpenEdits={useCard ? undefined : props.onOpenEdits}
             goal={goalMark}

@@ -2615,6 +2615,8 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.decisions.threshold.label": "Порог небезопасности",
   "settings.schema.decisions.threshold.desc":
     'Вероятность опции "небезопасно", начиная с которой команда считается небезопасной. 0 - значение по умолчанию (0,5); ниже - строже, выше - допускает пограничные команды.',
+  "app.workspaceFolderUnavailable":
+    "Не удалось открыть {path}. Новый чат начнётся в папке по умолчанию.",
   "app.workspacePrepareFailed":
     "Не удалось подготовить рабочую папку: {reason}. Сообщение не отправлено.",
   "app.workspacePrepareFailedUnknown": "ошибка сети",

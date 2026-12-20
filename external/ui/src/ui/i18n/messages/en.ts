@@ -2525,6 +2525,8 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.decisions.threshold.label": "Unsafe threshold",
   "settings.schema.decisions.threshold.desc":
     "The probability of the unsafe option at or above which a command counts as unsafe. 0 uses the default (0.5); lower is stricter, higher lets borderline commands through.",
+  "app.workspaceFolderUnavailable":
+    "Could not open {path}. The new chat will use the default folder.",
   "app.workspacePrepareFailed":
     "The workspace could not be prepared: {reason}. The message was not sent.",
   "app.workspacePrepareFailedUnknown": "network error",

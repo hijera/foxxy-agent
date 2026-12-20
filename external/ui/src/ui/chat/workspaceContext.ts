@@ -44,6 +44,36 @@ export type WorkspaceContext = {
   svn?: WorkspaceSvn;
 };
 
+export type WorkspaceSelection = Readonly<{
+  path?: string;
+  branch?: string;
+  branchRef?: string | undefined;
+  worktree?: boolean;
+  vcs?: "git" | "svn";
+}>;
+
+/** Before admission, the branch to be sent takes precedence over the checkout. */
+export function withWorkspaceSelection(
+  context: WorkspaceContext,
+  selection: WorkspaceSelection | null,
+): WorkspaceContext {
+  if (!selection?.branch) return context;
+  if (selection.vcs === "svn") {
+    return {
+      ...context,
+      svn: {
+        ...(context.svn ?? { available: true }),
+        branch: selection.branch,
+      },
+    };
+  }
+  return {
+    ...context,
+    branch: selection.branch,
+    is_worktree: Boolean(selection.worktree),
+  };
+}
+
 /**
  * The outcome of POST /foxxycode/workspace/fetch, the refresh of the remote
  * branches the branch list waits for. A failed one leaves the list as it was

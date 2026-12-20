@@ -1637,10 +1637,28 @@ tooltip) and the branch; at the right edge, while the folder has uncommitted cha
 git's `+A −D` for it. The count sits in a light frame so it reads as a button; on hover
 the frame and the ground brighten, and it opens the edits window. A chat that runs in a
 linked worktree shows the same branch icon, and the tooltip names the worktree's
-folder. The plate is git's: a running chat in a folder that is in no git repository has
-no plate, and its composer card keeps its rounded top. The count's right edge is the
+folder. The count's right edge is the
 improve-prompt wand's under it, and on a phone or a touch screen the count keeps its slim
 look with an invisible 40px hit area laid over it.
+
+The desktop app keeps the folder button above the message field even outside Git and SVN.
+Click the folder name and choose a recent folder or **Open folder…** to start a new chat
+in another folder. The original chat keeps its folder and history. The new chat shows
+the selected folder immediately and offers branches once it has read that folder.
+If the folder no longer exists, FoxxyCode warns you and returns to the server's default
+folder. If you already pressed Send, the message stays in the composer for you to review
+and send again. A previous chat finishing its setup cannot change the new chat's folder.
+If you switch folders or open another chat while the first message is being prepared
+and it cannot be sent, open **History** to find that message as a separate draft.
+Reopening the draft restores the selected folder and branch, including a branch picked
+in the server's default folder. If you retry and the server refuses the message, the
+composer puts back that message's attachments. Files and workspace selections stay
+in the current tab until you reload or close it.
+In the browser, a chat outside a repository shows the bar only when it has a goal.
+
+![Desktop chat with the Notes folder button above the message field](../assets/ui-folder-picker/desktop-plain-folder-dark-1280.png)
+
+*The Notes folder has no repository. Its button opens the folder menu for a new chat.*
 
 ### The edits window
 

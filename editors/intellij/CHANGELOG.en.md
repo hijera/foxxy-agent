@@ -9,6 +9,12 @@
 
 ## Unreleased — 2026-12-20
 
+**Unsent messages stay with their drafts.**
+If you switch folders or chats while the first message is being prepared and it cannot
+be sent, you can reopen it in History. Its text and attachments stay out of the new chat.
+Reopening the draft shows the branch you chose. If the server refuses a retry,
+the message keeps its own attachments.
+
 **One installer for the Windows x64 desktop app and CLI.**
 Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.
 

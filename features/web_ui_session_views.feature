@@ -33,6 +33,10 @@ Feature: The views of a chat
     And the start screen opens on the folder and the worktree choice remembered in this browser
     And the start screen shows the branch the folder is on now
 
+  Scenario: Picking another folder in a desktop chat
+    Then a desktop chat outside a repository keeps the folder picker
+    And a desktop folder choice opens a new chat without moving the previous session
+
   Scenario: The edits window is framed and headed like the Files window
     Then the edits window is headed like the Files window
     And the menu of the edits holds side by side, collapse all and discard all

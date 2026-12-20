@@ -13,12 +13,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ChatScreen } from "./ChatScreen";
+import { WORKSPACE_RECENTS_KEY, pushWorkspaceRecent } from "./workspaceRecents";
 import type { TokenUsage } from "./types";
 import type { TranscriptItem } from "./types";
 import type { BackgroundTask } from "../tasks/types";
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(`${WORKSPACE_RECENTS_KEY}::local`);
   document.cookie = "foxxycode_edits_presentation=; Path=/; Max-Age=0";
 });
 
@@ -1350,21 +1352,58 @@ test("a running chat names its repository and reviews changes below the transcri
   vi.unstubAllGlobals();
 });
 
-// The plate is git's: a running chat in a folder outside any repository has
-// no branch and no count to show, so it has no plate at all.
-test("a running chat in a folder with no git has no plate over the composer", () => {
+const plain = {
+  path: "/tmp/plain",
+  name: "plain",
+  is_git_repo: false,
+  is_worktree: false,
+};
+
+test("a running browser chat in a folder with no git has no plate over the composer", () => {
   stubSessionChanges(0);
-  const plain = {
-    path: "/tmp/plain",
-    name: "plain",
-    is_git_repo: false,
-    is_worktree: false,
-  };
   render(turnLineScreen({ ...workspaceProps(true), workspaceCtx: plain }));
   expect(screen.queryByTestId("workspace-bar")).toBeNull();
   expect(document.querySelector(".composer-card")).not.toHaveClass(
     "composer-card--joined",
   );
+  vi.unstubAllGlobals();
+});
+
+test("a desktop chat outside a repository keeps the folder picker", () => {
+  const onNewChatInWorkspace = vi.fn();
+  const onWorkspacePickFolder = vi.fn();
+  pushWorkspaceRecent({ path: "/tmp/other", name: "other" });
+  render(
+    turnLineScreen({
+      ...workspaceProps(true),
+      workspaceCtx: plain,
+      onNewChatInWorkspace,
+      onWorkspacePickFolder,
+    }),
+  );
+  const bar = screen.getByTestId("workspace-bar");
+  expect(bar.nextElementSibling).toHaveClass("composer-card--joined");
+  expect(screen.queryByTestId("composer-branch-chip")).toBeNull();
+  expect(screen.queryByTestId("composer-worktree-checkbox")).toBeNull();
+  expect(screen.queryByTestId("workspace-bar-edits")).toBeNull();
+  fireEvent.click(within(bar).getByRole("button", { name: "plain" }));
+  fireEvent.click(screen.getByTestId("workspace-recent-row-other"));
+  expect(onNewChatInWorkspace).toHaveBeenCalledWith("/tmp/other");
+  expect(onWorkspacePickFolder).not.toHaveBeenCalled();
+});
+
+test("the desktop folder picker leaves the running chat's branch and edits in place", async () => {
+  stubSessionChanges(2);
+  render(
+    turnLineScreen({ ...workspaceProps(true), onNewChatInWorkspace: vi.fn() }),
+  );
+  expect(screen.getByTestId("composer-workspace-chip")).toBeEnabled();
+  expect(screen.getByTestId("workspace-bar-branch")).toHaveTextContent(
+    repoCtx.branch,
+  );
+  expect(screen.queryByTestId("composer-branch-chip")).toBeNull();
+  expect(screen.queryByTestId("composer-worktree-checkbox")).toBeNull();
+  expect(await screen.findByTestId("workspace-bar-edits")).toBeEnabled();
   vi.unstubAllGlobals();
 });
 
