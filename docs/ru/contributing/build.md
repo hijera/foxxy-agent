@@ -631,9 +631,11 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 
 ## Релизные бинарники (CI)
 
-На каждом git-теге SemVer **`X.Y.Z`**, находящемся на **`main`**, workflow [**Release binaries**](../../../.github/workflows/release-binaries.yaml) (отдельный от Docker CI) загружает архивы в соответствующий **GitHub Release**.
+На каждом git-теге SemVer **`X.Y.Z`**, находящемся на **`main`**, workflow [**Release binaries**](../../../.github/workflows/release-binaries.yaml) (отдельный от Docker CI) загружает архивы и пакеты в соответствующий **GitHub Release**.
 
-| Архив | Платформа |
+На Windows workflow извлекает оба EXE из ZIP-архивов релиза и упаковывает их в MSI. При повторном выпуске старого тега без исходников MSI сохраняются оба ZIP-архива.
+
+| Файл | Платформа |
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
@@ -644,7 +646,8 @@ python -m unittest discover -s scripts -p "test_upstream*.py"
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask, собранный из архивов macOS |
 | **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Оболочка desktop Windows на WebView2 |
-| **`SHA256SUMS`** | Контрольные суммы архивов CLI, desktop и пакетов Linux выше, но не ассетов плагинов редакторов; cask сам закрепляет контрольные суммы macOS |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.msi`** | Установщик CLI и настольного приложения для текущего пользователя Windows x64 |
+| **`SHA256SUMS`** | Контрольные суммы архивов CLI и настольного приложения, установщика MSI и пакетов Linux. Cask хранит контрольные суммы macOS отдельно |
 
 Теги соответствуют полному набору возможностей: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Ручной запуск после существования тега:
 
@@ -666,4 +669,4 @@ go install ./cmd/foxxycode
 
 Это компилирует то, что по умолчанию делает модуль, **без** ваших локальных **`TAGS`**. Для известного набора возможностей (HTTP, UI, scheduler, memory) используйте **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (или **`go build -tags=...`**, как выше).
 
-<!-- docsgen:source sha256=1dd7564ccaf617ec -->
+<!-- docsgen:source sha256=d5f47733e35cd6e5 -->

@@ -203,18 +203,15 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ### MSI для текущего пользователя
 
-В Windows запустите GNU Make из Git Bash или MSYS2, чтобы собрать MSI для настольного приложения на WebView2.
+Скачайте `foxxycode-desktop_<version>_windows_amd64.msi` со страницы [GitHub Releases](https://github.com/hijera/foxxy-agent/releases). Там же доступны отдельные ZIP-архивы CLI и настольного приложения. Сверьте SHA-256 установщика с записью в `SHA256SUMS` того же релиза.
 
-```bash
-make msi
-# -> dist/foxxycode-desktop_<version>_windows_amd64.msi
-```
-
-Откройте MSI двойным щелчком или запустите установку из PowerShell.
+Откройте MSI двойным щелчком или выполните команду в PowerShell из папки с файлом. Подставьте номер версии вместо `<version>`.
 
 ```powershell
-msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
+msiexec /i .\foxxycode-desktop_<version>_windows_amd64.msi
 ```
+
+Чтобы собрать MSI из исходников в Windows, выполните `make msi` в Git Bash или MSYS2. Установщик появится в папке `dist`.
 
 Установщик помещает два бинарника в **`%LOCALAPPDATA%\Programs\foxxycode`**. В **`foxxycode.exe`** входит полная
 версия CLI с **`-p`**, интерактивной консолью и **`acp`**. Файл **`foxxycode-desktop.exe`** запускает графический
@@ -287,4 +284,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=ba03e3f0028721cb -->
+<!-- docsgen:source sha256=24ce97e1237298ba -->

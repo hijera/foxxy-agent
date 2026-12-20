@@ -210,18 +210,15 @@ systemd.
 
 ### Desktop MSI (per user)
 
-On Windows, run GNU Make in Git Bash or MSYS2 to package the WebView2 desktop app as an MSI.
+Download `foxxycode-desktop_<version>_windows_amd64.msi` from [GitHub Releases](https://github.com/hijera/foxxy-agent/releases). Separate CLI and desktop ZIPs are also available. Check the installer's SHA-256 against its entry in `SHA256SUMS` from the same release.
 
-```bash
-make msi
-# -> dist/foxxycode-desktop_<version>_windows_amd64.msi
-```
-
-Install it by double-clicking, or from PowerShell:
+Double-click the MSI or run this command in PowerShell from the download folder. Replace `<version>` with the release number.
 
 ```powershell
-msiexec /i .\dist\foxxycode-desktop_<version>_windows_amd64.msi
+msiexec /i .\foxxycode-desktop_<version>_windows_amd64.msi
 ```
+
+To build the MSI from source on Windows, run `make msi` in Git Bash or MSYS2. The installer lands in `dist`.
 
 The installer places two binaries in **`%LOCALAPPDATA%\Programs\foxxycode`**: **`foxxycode.exe`** (the full CLI, including **`-p`**, the interactive console and **`acp`**) and **`foxxycode-desktop.exe`** (the WebView2 GUI). It creates a Start menu shortcut for the desktop app and prepends that directory to the **user `Path`**. It is a per-user installation and does not require elevation. Open a new terminal after installation; **`foxxycode -p "..."`** then runs a one-shot prompt, while the Start menu shortcut opens the desktop app.
 

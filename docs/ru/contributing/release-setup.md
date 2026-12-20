@@ -1,7 +1,6 @@
 # Настройка релизов в GitHub
 
-Как выпускать сборки foxxyCode на `github.com/hijera/foxxy-agent`  -  тот же набор
-дистрибутивов, что и у upstream coddy, плюс foxxy-специфичный desktop `.exe`.
+Как выпускать сборки FoxxyCode на `github.com/hijera/foxxy-agent`. Для Windows x64 каждый новый релиз включает отдельные ZIP-архивы консоли и настольного приложения и общий установщик MSI.
 
 > У форка есть опубликованные релизы. Их фактические теги и файлы показывают команды `gh release list -R hijera/foxxy-agent` и `gh release view <tag> -R hijera/foxxy-agent`. Всегда указывай репозиторий: без `-R` `gh` может выбрать upstream `coddy-project/coddy-agent`.
 
@@ -16,7 +15,7 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
     но не ниже границы линии MIN_VERSION (сейчас 0.3.0)
   • пушит новый тег
   • через workflow_call запускает дочерние сборки:
-      ├─ Release binaries   → CLI-бинарники + desktop .exe + SHA256SUMS → GitHub Release
+      ├─ Release binaries   → CLI-бинарники + desktop ZIP + MSI + SHA256SUMS → GitHub Release
       ├─ Docker build&push  → образ в ghcr.io/hijera/foxxy-agent
       ├─ IntelliJ plugin    → zip плагина → GitHub Release
       │                      + updatePlugins.xml → docs/ в main и ассет релиза (раздел 5)
@@ -123,8 +122,9 @@ GitHub Release (`hijera/foxxy-agent/releases`) с ассетами:
 | `foxxycode_<ver>_windows_amd64.zip` | CLI Windows |
 | `foxxycode_<ver>_linux_amd64.deb` / `_linux_arm64.deb` и соответствующие `.rpm` | Пакеты Linux |
 | `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop-приложение (WebView2)** |
+| `foxxycode-desktop_<ver>_windows_amd64.msi` | Установщик CLI и настольного приложения для текущего пользователя Windows x64 |
 | `foxxycode.rb` | Сгенерированный Homebrew cask |
-| `SHA256SUMS` | Контрольные суммы архивов CLI и desktop и пакетов Linux, но не ассетов плагинов редакторов |
+| `SHA256SUMS` | Контрольные суммы архивов CLI и настольного приложения, установщика MSI и пакетов Linux |
 | `*.vsix` | расширение VS Code (universal) |
 | `*.zip` (IntelliJ) | плагин JetBrains |
 | `updatePlugins.xml` | документ репозитория плагинов (см. раздел 5) |
@@ -224,4 +224,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=3a04a7785d9b78be -->
+<!-- docsgen:source sha256=331e33a60916a1b0 -->

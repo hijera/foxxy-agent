@@ -1062,9 +1062,11 @@ Prompt-cache regressions run separately with `make test-cache`; context and timi
 
 ## Release binaries (CI)
 
-On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives to the matching **GitHub Release**:
+On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives and packages to the matching **GitHub Release**.
 
-| Archive | Platform |
+The Windows runner extracts both executables from the release ZIPs and packages them in the MSI. Rebuilding an older tag without MSI sources still produces both ZIPs.
+
+| Asset | Platform |
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
@@ -1075,7 +1077,8 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
 | **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
-| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.msi`** | Per-user installer for the CLI and desktop app on Windows x64 |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives, MSI and Linux packages. The cask pins the macOS checksums separately |
 
 Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 
