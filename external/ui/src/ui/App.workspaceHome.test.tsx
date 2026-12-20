@@ -260,6 +260,14 @@ function mountApp() {
 
 const state = () => screen.getByTestId("workspace-state");
 
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 async function openDesktopFolderPicker() {
   history.replaceState(null, "", "/?desktop=1#/s/sess_active");
   localStorage.setItem("foxxycode.tourSeen", "1");
@@ -327,6 +335,84 @@ test("a missing desktop pick warns and forgets the unavailable path before sendi
   expect(
     fetchMock.mock.calls.some(([url]) => String(url).endsWith("/workspace")),
   ).toBe(false);
+});
+
+test("a missing folder during the first send cannot redirect the prompt to the default", async () => {
+  const info = deferred();
+  const preview = deferred();
+  const request = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/foxxycode/info") await info.promise;
+      if (url.startsWith("/foxxycode/workspace/context?path=")) {
+        await preview.promise;
+        return json({ error: { message: "folder not found" } }, 400);
+      }
+      if (url.endsWith("/workspace")) {
+        return json({ error: { message: "folder not found" } }, 400);
+      }
+      return fetchMock(input, init);
+    },
+  );
+  vi.stubGlobal("fetch", request);
+  await openDesktopFolderPicker();
+  await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await act(async () => preview.release());
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
+  );
+  await act(async () => info.release());
+  expect(request.mock.calls.some(([url]) => url === "/v1/responses")).toBe(
+    false,
+  );
+  expect(screen.getByTestId("workspace-draft")).toHaveTextContent(
+    "keep this draft",
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(PICKED);
+});
+
+test("a late workspace response cannot replace or clear the next chat's pick", async () => {
+  const first = deferred();
+  const paths: string[] = [];
+  let sends = 0;
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) {
+        const { path } = JSON.parse(String(init?.body)) as { path: string };
+        paths.push(path);
+        if (path === ACTIVE_WORKSPACE) await first.promise;
+        return json({ path, is_git_repo: true, branch: "main" });
+      }
+      if (url === "/v1/responses") {
+        sends++;
+        return heldStream();
+      }
+      return fetchMock(input, init);
+    },
+  );
+  history.replaceState(null, "", "/?desktop=1#/");
+  localStorage.setItem("foxxycode.tourSeen", "1");
+  writeLastWorkspaceDir(ACTIVE_WORKSPACE);
+  mountApp();
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${ACTIVE_WORKSPACE}`),
+  );
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await waitFor(() => expect(paths).toEqual([ACTIVE_WORKSPACE]));
+  fireEvent.click(screen.getByText("New chat in folder"));
+  await waitFor(() => {
+    expect(state().textContent).toBe(`home:${PICKED}`);
+    expect(state()).toHaveAttribute("data-branch", "main");
+  });
+  await act(async () => first.release());
+  await waitFor(() => expect(sends).toBe(1));
+  expect(state().textContent).toBe(`home:${PICKED}`);
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await waitFor(() => expect(sends).toBe(2));
+  expect(paths).toEqual([ACTIVE_WORKSPACE, PICKED]);
 });
 
 // The start screen opens on the folder last picked in this browser, not on the

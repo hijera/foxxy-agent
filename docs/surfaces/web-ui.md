@@ -1646,7 +1646,9 @@ Click the folder name and choose a recent folder or **Open folder…** to start 
 in another folder. The original chat keeps its folder and history. The new chat shows
 the selected folder immediately and offers branches once it has read that folder.
 If the folder no longer exists, FoxxyCode warns you and returns to the server's default
-folder. In the browser, a chat outside a repository shows the bar only when it has a goal.
+folder. If you already pressed Send, the message stays in the composer for you to review
+and send again. A previous chat finishing its setup cannot change the new chat's folder.
+In the browser, a chat outside a repository shows the bar only when it has a goal.
 
 ![Desktop chat with the Notes folder button above the message field](../assets/ui-folder-picker/desktop-plain-folder-dark-1280.png)
 

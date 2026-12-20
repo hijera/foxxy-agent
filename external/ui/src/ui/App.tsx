@@ -428,6 +428,14 @@ async function markFoxxyCodeSessionActivityRead(id: string): Promise<void> {
 const SCHEDULER_JOBS_POLL_MS = 12_000;
 const SCHEDULER_SETTLE_MAX_FAILURES = 8;
 
+type WorkspaceSelection = Readonly<{
+  path?: string;
+  branch?: string;
+  branchRef?: string | undefined;
+  worktree?: boolean;
+  vcs?: "git" | "svn";
+}>;
+
 type SchedulerEditorState =
   | null
   | { mode: "create" }
@@ -657,26 +665,13 @@ export function App() {
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   // Pre-session workspace choices, applied right before the first send creates the session.
-  const pendingWorkspaceRef = useRef<{
-    path?: string;
-    branch?: string;
-    branchRef?: string | undefined;
-    worktree?: boolean;
-    vcs?: "git" | "svn";
-  } | null>(null);
+  const pendingWorkspaceRef = useRef<WorkspaceSelection | null>(null);
   // The folder of pendingWorkspaceRef as state, set the moment it is picked:
   // what a new chat lists and highlights (skills, mentions, subagents) follows
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const setPendingWorkspace = useCallback(
-    (
-      next: {
-        path?: string;
-        branch?: string;
-        worktree?: boolean;
-        vcs?: "git" | "svn";
-      } | null,
-    ) => {
+    (next: WorkspaceSelection | null) => {
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
     },
@@ -2840,15 +2835,24 @@ export function App() {
   // (issue #357). The pick is cleared once the session holds it, so the folder
   // the chat is scoped to never falls back to a stale preview in between, and
   // kept when it did not take, for the start screen the send returns to.
-  async function applyPendingWorkspace(sid: string): Promise<string | null> {
-    const pending = pendingWorkspaceRef.current;
+  async function applyPendingWorkspace(
+    sid: string,
+    pending: WorkspaceSelection | null,
+    pick: number,
+  ): Promise<string | null> {
     if (!pending || (!pending.path && !pending.branch)) {
-      setPendingWorkspace(null);
       return null;
     }
+    // The request still belongs to sid after navigation. Only that chat may
+    // publish its context or consume the choice that started the request.
+    const stillCurrent = () =>
+      viewedSessionIdRef.current.trim() === sid &&
+      workspacePickRef.current === pick;
     const base = { "Content-Type": "application/json", [HDR]: sid };
     const keepFailedPickVisible = (reason: string): string => {
+      if (!stillCurrent()) return reason;
       workspaceCtxGenRef.current += 1;
+      setPendingWorkspace(pending);
       setWorkspaceCtx((prev) =>
         prev
           ? {
@@ -2892,9 +2896,9 @@ export function App() {
             ? reason
             : remoteHttpErrorMessage(res.status, getEnv(), reason);
         }
-        const gen = ++workspaceCtxGenRef.current;
         const ctx = (await res.json()) as WorkspaceContext;
-        if (gen === workspaceCtxGenRef.current) {
+        if (stillCurrent()) {
+          workspaceCtxGenRef.current += 1;
           setWorkspaceCtx(ctx);
         }
         return null;
@@ -2923,7 +2927,7 @@ export function App() {
         );
         if (failed) return keepFailedPickVisible(failed);
       }
-      setPendingWorkspace(null);
+      if (stillCurrent()) setPendingWorkspace(null);
       return null;
     } catch (err) {
       return keepFailedPickVisible(
@@ -6742,6 +6746,10 @@ export function App() {
     const modeEditSeqAtTurnStart = modeEditSeqRef.current;
     let postCursor: ComposerStreamCursor | undefined;
     const isNewChatFirstSend = !sessionId.trim();
+    // Capture the complete choice before waiting for the server's mode.
+    // A folder preview can fail or a different chat can open during that wait.
+    const submittedWorkspace = pendingWorkspaceRef.current;
+    const submittedPick = workspacePickRef.current;
     setStartNotice("");
     let releaseSessionId: ((id: string) => void) | undefined;
     const sessionIdWhenKnown = isNewChatFirstSend
@@ -6778,6 +6786,20 @@ export function App() {
           ...files,
           ...prev.filter((f) => !files.includes(f)),
         ]);
+    };
+    // A refused first send belongs on the start screen, even if a different
+    // conversation has opened while this request was waiting.
+    const restoreFirstDraft = () => {
+      if (!opts?.restoreOnRefusal) return;
+      if (!viewedSessionIdRef.current.trim()) {
+        restoreToComposer("");
+      } else {
+        startScreenRestoreRef.current = {
+          text,
+          pastes: sentPastes,
+          files: opts.files ?? [],
+        };
+      }
     };
     const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
@@ -6830,6 +6852,15 @@ export function App() {
             reading,
             new Promise((resolve) => setTimeout(resolve, 1500)),
           ]);
+          if (
+            viewedSessionIdRef.current.trim() ||
+            submittedWorkspace !== pendingWorkspaceRef.current
+          ) {
+            // The folder shown at submission is no longer the active pick.
+            // In particular a 400 may already have restored the default.
+            restoreFirstDraft();
+            return;
+          }
         }
         setPendingPermissionMode(
           pendingPermissionModeRef.current.mode ||
@@ -7027,7 +7058,11 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
-        const workspaceFailed = await applyPendingWorkspace(sid);
+        const workspaceFailed = await applyPendingWorkspace(
+          sid,
+          submittedWorkspace,
+          submittedPick,
+        );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still
@@ -7056,22 +7091,8 @@ export function App() {
           setStartNotice(
             t("app.workspacePrepareFailed", { reason: workspaceFailed }),
           );
-          // The text goes back to the start screen wherever the operator is
-          // now: at once when they are on it, when they next open it when
-          // they went on to another chat.
-          const viewing = viewedSessionIdRef.current.trim();
-          if (opts?.restoreOnRefusal) {
-            if (!viewing) {
-              restoreToComposer("");
-            } else {
-              startScreenRestoreRef.current = {
-                text,
-                pastes: sentPastes,
-                files: opts.files ?? [],
-              };
-            }
-          }
-          if (viewing === sid) clearSessionRoute();
+          restoreFirstDraft();
+          if (viewedSessionIdRef.current.trim() === sid) clearSessionRoute();
           completedNormally = true;
           return;
         }
