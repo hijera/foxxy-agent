@@ -477,3 +477,52 @@ toolsets:
 		t.Fatalf("settings %v, ACP %v, want %s", settings, options, want)
 	}
 }
+
+func TestReloadPublishesFallbackForRemovedModel(t *testing.T) {
+	a, b := toolsetTestConfig(), toolsetTestConfig()
+	for i, m := range b.Models {
+		if m.Model == "nd/qwen3.8-27b" {
+			b.Models[0], b.Models[i] = b.Models[i], b.Models[0]
+			break
+		}
+	}
+	root := t.TempDir()
+	store := &session.FileStore{Root: t.TempDir()}
+	orig := toolsetTestConfig()
+	orig.Models = append(orig.Models, config.ModelEntry{Model: "p1/retired"})
+	m := session.NewManager(orig, noopSender{}, noopRunner, slog.Default(), root, store)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "p1/retired"
+	ctx := context.Background()
+	if _, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Model: &id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(m.SessionByID(res.SessionID)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &optionSender{}
+	m = session.NewManager(a, sender, noopRunner, slog.Default(), root, store)
+	if _, err := m.HandleSessionLoad(ctx, acp.SessionLoadParams{SessionID: res.SessionID, CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	if m.SessionByID(res.SessionID).GetSelectedModelID() != id {
+		t.Fatal("model lost")
+	}
+	var seen acp.SessionSettings
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) { seen = u.Settings })()
+	var toolset string
+	sender.onOptions = func(opts []acp.ConfigOption) {
+		for _, opt := range opts {
+			if opt.ID == "toolset" {
+				toolset = opt.CurrentValue
+			}
+		}
+	}
+	m.ReplaceConfig(b)
+	if seen.Model != b.Models[0].Model || seen.Toolset != "coding" || toolset != "coding" {
+		t.Fatalf("settings %s/%s, ACP toolset %q", seen.Model, seen.Toolset, toolset)
+	}
+}

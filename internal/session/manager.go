@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -309,14 +308,18 @@ func toolsetsMoved(previous, next *config.Config) bool {
 			return true
 		}
 	}
-	of := func(cfg *config.Config) map[string]string {
-		out := make(map[string]string, len(cfg.Models))
-		for _, m := range cfg.Models {
-			out[m.Model] = m.Toolset
-		}
-		return out
+	// Order matters: normalizeModelID falls back to the first model
+	// when the session's saved choice is no longer configured.
+	if len(previous.Models) != len(next.Models) {
+		return true
 	}
-	return !maps.Equal(of(previous), of(next))
+	for i, before := range previous.Models {
+		after := next.Models[i]
+		if before.Model != after.Model || before.Toolset != after.Toolset {
+			return true
+		}
+	}
+	return false
 }
 
 // republishSessionSettings publishes the settings snapshot of every live

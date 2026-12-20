@@ -651,8 +651,8 @@ func (a *Agent) wireFileEditHook(env *tools.Env) {
 
 // maxEmptyAssistantContinuations bounds how many times the ReAct loop re-prompts a model
 // that ended a turn with no visible answer and no tool call (only reasoning, or nothing).
-// It guards against dead-ending the conversation on a thinking-only bubble — seen with
-// gpt-oss / harmony endpoints that leak a tool call into the reasoning channel — while
+// It guards against dead-ending the conversation on a thinking-only bubble вЂ” seen with
+// gpt-oss / harmony endpoints that leak a tool call into the reasoning channel вЂ” while
 // preventing an unbounded empty-turn loop.
 const maxEmptyAssistantContinuations = 2
 
@@ -1341,7 +1341,12 @@ func (a *Agent) runReActLoop(
 		// tool_call, so a call announced by name is not announced again when it
 		// completes: everything after the first is a tool_call_update.
 		announced := make(map[string]bool)
-		toolStarted := false
+		// A provisional tool call on a textless continuation can disappear
+		// on retry. Only publish its row and metadata if the call survives.
+		holdTools := false
+		if st := sessionStatePtr(a.state); stallContinues > 0 && st != nil {
+			holdTools = st.HasInterruptedAnswer()
+		}
 		response, streamErr = transport.provider.Stream(streamCtx, sendMessages, callDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
 				return
@@ -1380,13 +1385,8 @@ func (a *Agent) runReActLoop(
 			} else if chunk.TextDelta != "" {
 				emitText(chunk.TextDelta, now, false)
 			}
-			// Replay places the file next to the fragment. Close it before
-			// announcing a tool if the continuation has supplied no answer.
-			if !toolStarted && (chunk.ToolCallNamed != nil || chunk.ToolCallDelta != nil || chunk.ToolCall != nil) {
-				toolStarted = true
-				if strings.TrimSpace(answerBuf.String()) == "" {
-					finishInterrupted()
-				}
+			if holdTools && len(announced) == 0 && len(inputProgress) == 0 && strings.TrimSpace(chunk.TextDelta) != "" {
+				holdTools = false
 			}
 			// A call the model has only named yet announces the same pending row:
 			// the arguments can take seconds to stream, and without the row the
@@ -1402,7 +1402,7 @@ func (a *Agent) runReActLoop(
 				}
 				p.add(tc.InputJSON)
 				a.progress.streamed(tc.InputJSON)
-				if u := p.update(tc.ID, now, false); u != nil {
+				if u := p.update(tc.ID, now, false); u != nil && !holdTools {
 					_ = a.server.SendSessionUpdate(sessionID, *u)
 				}
 			}
@@ -1418,7 +1418,7 @@ func (a *Agent) runReActLoop(
 						a.progress.streamedRunes(missing)
 					}
 					a.progress.streamed(tc.Name)
-					if u := p.update(tc.ID, now, true); u != nil {
+					if u := p.update(tc.ID, now, true); u != nil && !holdTools {
 						_ = a.server.SendSessionUpdate(sessionID, *u)
 					}
 				}
@@ -1428,7 +1428,7 @@ func (a *Agent) runReActLoop(
 				announce = chunk.ToolCallNamed
 			}
 			if announce != nil && announce.Name != "" {
-				if chunk.ToolCall == nil {
+				if chunk.ToolCall == nil && !holdTools {
 					namedMu.Lock()
 					namedOnly[announce.ID] = announce.Name
 					namedMu.Unlock()
@@ -1440,30 +1440,12 @@ func (a *Agent) runReActLoop(
 					return
 				}
 				announced[id] = true
-				if st := sessionStatePtr(a.state); st != nil {
-					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
-						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
-							ToolCallID: strings.TrimSpace(announce.ID),
-							Name:       announce.Name,
-							Kind:       toolKind(announce.Name),
-							Status:     "pending",
-						})
-					}
+				if !holdTools {
+					a.announcePendingCall(sessionID, announce)
 				}
-				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
-					SessionUpdate: acp.UpdateTypeToolCall,
-					ToolCallID:    announce.ID,
-					Title:         announce.Name, // plain name, no "Calling: " prefix
-					Kind:          toolKind(announce.Name),
-					Status:        "pending",
-				})
 				noteProgress(now)
 			}
 		})
-		// Some providers only return calls in the completed response.
-		if !toolStarted && response != nil && len(response.ToolCalls) > 0 && strings.TrimSpace(response.Content) == "" {
-			finishInterrupted()
-		}
 		// fork(cut-keeps-complete-calls): a stream cut mid-answer may still have
 		// delivered whole tool calls - arguments that parse. Those are the step
 		// the model finished asking for: below, they run like a delivered tool
@@ -1476,6 +1458,33 @@ func (a *Agent) runReActLoop(
 			!errors.Is(streamErr, context.Canceled) && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
 			keptCutCalls = llm.WholeToolCalls(response.ToolCalls)
 			cutRunsWholeCalls = len(keptCutCalls) > 0
+		}
+		if holdTools {
+			// Use the final calls, not the names or partial JSON of abandoned
+			// attempts. Keep just the last progress snapshot for each call.
+			calls := keptCutCalls
+			if response != nil {
+				switch {
+				case streamErr == nil:
+					calls = response.ToolCalls
+				case errors.Is(streamErr, context.Canceled):
+					calls = stoppedToolCalls(response.ToolCalls)
+				}
+			}
+			if response != nil && len(calls) > 0 && strings.TrimSpace(answerBuf.String()) == "" && strings.TrimSpace(response.Content) == "" {
+				finishInterrupted()
+			}
+			for i := range calls {
+				tc := &calls[i]
+				a.announcePendingCall(sessionID, tc)
+				if p := inputProgress[tc.ID]; p != nil {
+					if u := p.update(tc.ID, time.Now(), true); u != nil {
+						_ = a.server.SendSessionUpdate(sessionID, *u)
+					}
+				}
+			}
+			// There are no visible rows for discarded calls to close.
+			inputProgress = nil
 		}
 		if streamErr != nil {
 			status := "failed"
@@ -1805,12 +1814,7 @@ func (a *Agent) runReActLoop(
 				// llm.WholeToolCalls above: a builder with no arguments yet is
 				// recorded and closed here, never executed, and its id still
 				// owes a result.
-				var completeCalls []llm.ToolCall
-				for _, call := range response.ToolCalls {
-					if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
-						completeCalls = append(completeCalls, call)
-					}
-				}
+				completeCalls := stoppedToolCalls(response.ToolCalls)
 				if hasText || reasonTrim != "" || len(completeCalls) > 0 {
 					var reasoningMs int64
 					if reasonTrim != "" && !reasonClockStart.IsZero() {
@@ -1996,10 +2000,10 @@ func (a *Agent) runReActLoop(
 			a.startTitleGeneration(transport.provider)
 		}
 
-		// If no tool calls, we're done — unless the model produced no visible answer at
+		// If no tool calls, we're done вЂ” unless the model produced no visible answer at
 		// all (empty content). Some models (notably gpt-oss / harmony endpoints) sometimes
-		// end a turn with only internal reasoning — occasionally leaking a tool call into
-		// the reasoning channel — emitting neither final content nor a tool_calls array.
+		// end a turn with only internal reasoning вЂ” occasionally leaking a tool call into
+		// the reasoning channel вЂ” emitting neither final content nor a tool_calls array.
 		// Returning here would dead-end the conversation on a lone "thinking" bubble, so
 		// re-prompt the model a bounded number of times before giving up.
 		if len(response.ToolCalls) == 0 {
@@ -2064,7 +2068,7 @@ func (a *Agent) runReActLoop(
 			// content) and the model never recovered after the continuation nudges.
 			// Surface a clear notice (rendered as a system message with a Retry
 			// control in the UI) instead of dead-ending silently on a thinking-only
-			// turn — otherwise the user sees no assistant reply. Seen with gpt-oss /
+			// turn вЂ” otherwise the user sees no assistant reply. Seen with gpt-oss /
 			// harmony endpoints that route the tool call through the reasoning channel.
 			if strings.TrimSpace(response.Content) == "" && !turnHadVisibleText {
 				return string(acp.StopReasonRefused), fmt.Errorf("model produced no reply: only internal reasoning, with no answer text or tool call")
@@ -2306,7 +2310,7 @@ func (a *Agent) runReActLoop(
 
 		// The model made progress (executed tool calls), so reset the empty-turn counter. The
 		// give-up notice is for CONSECUTIVE stalls (no answer and no tool call), not for a slow
-		// multi-step task that keeps acting between reasoning-only thoughts — otherwise a model
+		// multi-step task that keeps acting between reasoning-only thoughts вЂ” otherwise a model
 		// that alternates thinking and tool calls (gpt-oss / harmony) is abandoned mid-task.
 		// The replay budgets follow the same rule: a lane that answered once earns a
 		// fresh one.
@@ -2440,6 +2444,38 @@ func (a *Agent) sendSkippedToolCallUpdates(calls []llm.ToolCall, reason string) 
 		})
 	}
 	a.refreshConversationContextUsage(true)
+}
+
+// stoppedToolCalls retains named calls with complete arguments, including
+// empty builders that need a cancellation result but must never execute.
+func stoppedToolCalls(calls []llm.ToolCall) []llm.ToolCall {
+	var completeCalls []llm.ToolCall
+	for _, call := range calls {
+		if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
+			completeCalls = append(completeCalls, call)
+		}
+	}
+	return completeCalls
+}
+
+func (a *Agent) announcePendingCall(sessionID string, announce *llm.ToolCall) {
+	if st := sessionStatePtr(a.state); st != nil {
+		if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
+			_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
+				ToolCallID: strings.TrimSpace(announce.ID),
+				Name:       announce.Name,
+				Kind:       toolKind(announce.Name),
+				Status:     "pending",
+			})
+		}
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
+		SessionUpdate: acp.UpdateTypeToolCall,
+		ToolCallID:    announce.ID,
+		Title:         announce.Name, // plain name, no "Calling: " prefix
+		Kind:          toolKind(announce.Name),
+		Status:        "pending",
+	})
 }
 
 // retractUnarrivedToolCalls closes the pending rows of calls that were announced
@@ -3126,7 +3162,7 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // buildMessages constructs the message slice to send to the LLM.
 // The most recent user message is augmented with bodies of any explicitly invoked (/name) skills
 // so the LLM sees the full skill instructions immediately before the user's request.
-// The stored history content is never modified — only the slice sent to the LLM differs.
+// The stored history content is never modified вЂ” only the slice sent to the LLM differs.
 func (a *Agent) buildMessages(systemPrompt string) []llm.Message {
 	history := a.llmVisibleMessages()
 	// UI-only rows (a bare plan document between a call and its result) must be
@@ -3678,7 +3714,7 @@ func hasURIScheme(s string) bool {
 }
 
 // fileURIPath turns a file:// URI into a filesystem path. On Windows the
-// authority-less form is file:///C:/proj/x.go, whose leading slash must go —
+// authority-less form is file:///C:/proj/x.go, whose leading slash must go вЂ”
 // "/C:/proj/x.go" matches no rule scope and no glob. A POSIX path that merely
 // contains a colon (/a:b) keeps its slash: the drive form requires a separator
 // after the colon, or nothing at all.

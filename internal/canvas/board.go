@@ -267,12 +267,38 @@ func Load(ref Ref) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
+	ref.File = rel
+	release, err := lockBundle(ref.Bundle, false)
+	if err != nil {
+		return Board{}, err
+	}
+	defer release()
+	unlock, err := lockBoard(ref.Workspace, rel)
+	if err != nil {
+		return Board{}, err
+	}
+	defer unlock()
+	return loadLocked(ref)
+}
+
+// loadLocked reads the two files as one revision. The caller has resolved
+// the board path and acquired the bundle lock before the board lock.
+func loadLocked(ref Ref) (Board, error) {
+	// A path may have been replaced while we waited. Never follow it
+	// to a different file under the original board's lock.
+	rel, err := resolveCanvasFile(ref.Workspace, ref.File, true)
+	if err != nil {
+		return Board{}, err
+	}
+	if rel != ref.File {
+		return Board{}, fmt.Errorf("canvas path changed while opening %s", ref.File)
+	}
 	st, err := LoadState(ref.Bundle)
 	if err != nil {
 		return Board{}, err
 	}
 	st = st.in(ref.Workspace)
-	b := Board{File: rel, Workspace: ref.Workspace, Revision: st.Revision, state: st}
+	b := Board{File: ref.File, Workspace: ref.Workspace, Revision: st.Revision, state: st}
 	readBoardFile(&b)
 	return b, nil
 }
@@ -703,13 +729,44 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 	if strings.TrimSpace(ref.Bundle) == "" {
 		return errors.New("the session is not persisted, so it has no canvas")
 	}
-	mu := lockFor(ref.Bundle)
-	mu.Lock()
-	defer mu.Unlock()
-	if err := os.MkdirAll(ref.Bundle, 0o700); err != nil {
+	var change Change
+	if err := mutateBundle(ref, pick, fn, &change, out, created); err != nil {
 		return err
 	}
-	release, err := platform.LockFile(filepath.Join(ref.Bundle, FileName+".lock"))
+	change.Reason = reason()
+	announce(change)
+	return nil
+}
+
+// Reads never create a session directory. A missing bundle has no state.
+func lockBundle(bundle string, create bool) (func(), error) {
+	if strings.TrimSpace(bundle) == "" {
+		return func() {}, nil
+	}
+	mu := lockFor(bundle)
+	mu.Lock()
+	if create {
+		if err := os.MkdirAll(bundle, 0o700); err != nil {
+			mu.Unlock()
+			return nil, err
+		}
+	}
+	release, err := platform.LockFile(filepath.Join(bundle, FileName+".lock"))
+	if err != nil {
+		if !create && errors.Is(err, os.ErrNotExist) {
+			return mu.Unlock, nil
+		}
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		release()
+		mu.Unlock()
+	}, nil
+}
+
+func mutateBundle(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (string, error), change *Change, out *Board, created *bool) error {
+	release, err := lockBundle(ref.Bundle, true)
 	if err != nil {
 		return err
 	}
@@ -728,7 +785,7 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 			if !fresh {
 				break
 			}
-			err = createAndMutate(ref, fn, reason, out)
+			err = createAndMutate(ref, fn, change, out)
 			if errors.Is(err, errCanvasExists) {
 				// Another session took this name after we selected it.
 				continue
@@ -739,10 +796,10 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 			return err
 		}
 	}
-	return mutateFile(ref, fn, reason, out)
+	return mutateFile(ref, fn, change, out)
 }
 
-func createAndMutate(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
+func createAndMutate(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
 	unlock, err := lockBoard(ref.Workspace, ref.File)
 	if err != nil {
 		return err
@@ -752,7 +809,7 @@ func createAndMutate(ref Ref, fn func(*Board) (string, error), reason func() str
 	if err != nil {
 		return err
 	}
-	if err := mutateLocked(ref, fn, reason, out); err != nil {
+	if err := mutateLocked(ref, fn, change, out); err != nil {
 		// An external editor does not take our lock. Leave any replacement
 		// or edited document alone, even if the first Show failed.
 		removeEmptyBoard(filepath.Join(ref.Workspace, filepath.FromSlash(ref.File)), original)
@@ -761,7 +818,7 @@ func createAndMutate(ref Ref, fn func(*Board) (string, error), reason func() str
 	return nil
 }
 
-func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
+func mutateFile(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
 	rel, err := resolveCanvasFile(ref.Workspace, ref.File, true)
 	if err != nil {
 		return err
@@ -772,11 +829,11 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 		return err
 	}
 	defer unlock()
-	return mutateLocked(ref, fn, reason, out)
+	return mutateLocked(ref, fn, change, out)
 }
 
-func mutateLocked(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
-	b, err := Load(ref)
+func mutateLocked(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
+	b, err := loadLocked(ref)
 	if err != nil {
 		return err
 	}
@@ -838,7 +895,7 @@ func mutateLocked(ref Ref, fn func(*Board) (string, error), reason func() string
 	}
 	b.Revision = st.Revision
 	*out = b
-	announce(Change{SessionID: filepath.Base(ref.Bundle), File: b.File, Revision: b.Revision, FrameID: frameID, Reason: reason()})
+	*change = Change{SessionID: filepath.Base(ref.Bundle), File: b.File, Revision: b.Revision, FrameID: frameID}
 	return nil
 }
 
@@ -919,8 +976,8 @@ var (
 
 // OnChange registers fn for every change of every board in this process and
 // returns the function that unregisters it. The HTTP server turns these into
-// the canvas_changed event. Callbacks run under the session and file locks
-// and must not mutate boards synchronously.
+// the canvas_changed event. Callbacks run after both locks are released
+// so a listener can load the board. A newer revision may already exist.
 func OnChange(fn func(Change)) func() {
 	hooksMu.Lock()
 	defer hooksMu.Unlock()

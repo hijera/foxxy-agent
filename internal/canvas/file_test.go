@@ -388,7 +388,7 @@ func TestCanvasStateCommitFailureLeavesOriginalBoard(t *testing.T) {
 		b.Frames[0].Gen++
 		b.dirty = true
 		return b.Frames[0].ID, nil
-	}, func() string { return ReasonUpdated }, &out)
+	}, &Change{}, &out)
 	if err == nil {
 		t.Fatal("write unexpectedly succeeded")
 	}

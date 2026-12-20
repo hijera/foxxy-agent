@@ -98,11 +98,16 @@ func ArtifactMarkers(artifacts []llm.Artifact) string {
 	return strings.Join(markers, "\n")
 }
 
-// FinishInterruptedAnswer closes the last fragment when the turn ends or
-// a continuation starts a tool call without supplying more answer text.
-// It returns the new placements for the live stream exactly once.
-func (s *State) FinishInterruptedAnswer() string {
-	s.mu.Lock()
+// HasInterruptedAnswer reports whether a continued reply still has an
+// open fragment. It may have to receive file markers before the next tool.
+func (s *State) HasInterruptedAnswer() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.interruptedAnswerIndex() >= 0
+}
+
+// The caller holds s.mu.
+func (s *State) interruptedAnswerIndex() int {
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		msg := &s.Messages[i]
 		// A continuation may have called a tool without producing text.
@@ -119,16 +124,29 @@ func (s *State) FinishInterruptedAnswer() string {
 		if !msg.Truncated || len(msg.ToolCalls) != 0 {
 			break
 		}
-		msg.Truncated = false
-		placePendingArtifacts(s.Messages[:i], msg)
-		markers := ArtifactMarkers(msg.Artifacts)
-		s.markMessagesEdited()
-		s.mu.Unlock()
-		s.touchPersist()
-		return markers
+		return i
 	}
+	return -1
+}
+
+// FinishInterruptedAnswer closes the last fragment when the turn ends or
+// a continuation starts a tool call without supplying more answer text.
+// It returns the new placements for the live stream exactly once.
+func (s *State) FinishInterruptedAnswer() string {
+	s.mu.Lock()
+	i := s.interruptedAnswerIndex()
+	if i < 0 {
+		s.mu.Unlock()
+		return ""
+	}
+	msg := &s.Messages[i]
+	msg.Truncated = false
+	placePendingArtifacts(s.Messages[:i], msg)
+	markers := ArtifactMarkers(msg.Artifacts)
+	s.markMessagesEdited()
 	s.mu.Unlock()
-	return ""
+	s.touchPersist()
+	return markers
 }
 
 // AssistantSegments keeps the streaming order when file placements were added

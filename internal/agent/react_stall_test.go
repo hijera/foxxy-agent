@@ -100,6 +100,7 @@ type stallBehaviour struct {
 	// arrived whole.
 	cutWithToolCalls []llm.ToolCall
 	streamedCall     *llm.ToolCall
+	deltaOnly        bool
 }
 
 // stallProvider simulates the reported hub. Each entry of script says how the
@@ -157,6 +158,10 @@ func (p *stallProvider) Stream(ctx context.Context, messages []llm.Message, _ []
 	switch {
 	case b.streamedCall != nil:
 		onChunk(llm.StreamChunk{ToolCallNamed: b.streamedCall})
+		if b.deltaOnly {
+			onChunk(llm.StreamChunk{ToolCallDelta: b.streamedCall})
+			return nil, b.err
+		}
 		onChunk(llm.StreamChunk{ToolCall: b.streamedCall})
 		return &llm.Response{ToolCalls: []llm.ToolCall{*b.streamedCall}, StopReason: "tool_calls"}, b.err
 
@@ -1041,5 +1046,67 @@ func TestInterruptedFileMarkersOnEmptyContinuation(t *testing.T) {
 				t.Fatalf("stop=%q err=%v events=%q, want %q", stop, err, got, want)
 			}
 		})
+	}
+}
+
+func TestInterruptedToolRetryKeepsFileAfterContinuedText(t *testing.T) {
+	for _, deltaOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deltaOnly=%v", deltaOnly), func(t *testing.T) {
+			p := &stallProvider{script: []stallBehaviour{
+				{streamedCall: &llm.ToolCall{ID: "first", Name: "share_file", InputJSON: `{"path":"file.txt"}`}},
+				{partial: "part"},
+				{deltaOnly: deltaOnly, streamedCall: &llm.ToolCall{ID: "second", Name: "read", InputJSON: `{"path":"`}, err: fmt.Errorf("openai stream: 503 Service Unavailable")},
+				{answer: "ial"},
+			}}
+			h := newStallHarness(t, p, nil)
+			h.ag.cfg.Agent.LLMContinueErrorDelaysMS = []int{1}
+			if err := os.WriteFile(filepath.Join(h.st.CWD, "file.txt"), []byte("report"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			stop, err := h.run(t)
+			if err != nil || stop != string(acp.StopReasonEndTurn) {
+				t.Fatalf("stop=%q err=%v", stop, err)
+			}
+			var text strings.Builder
+			var markers string
+			for _, msg := range h.assistantMessages() {
+				text.WriteString(msg.Content)
+				markers += session.ArtifactMarkers(msg.Artifacts)
+			}
+			h.sender.mu.Lock()
+			defer h.sender.mu.Unlock()
+			want := "partial\n\n" + markers
+			if markers == "" || text.String() != want || strings.Join(h.sender.events, "") != "call:first"+want {
+				t.Fatalf("history=%q events=%q want=%q", text.String(), h.sender.events, want)
+			}
+		})
+	}
+}
+
+func TestInterruptedAnswerClosesBeforeRetainedTool(t *testing.T) {
+	p := &stallProvider{script: []stallBehaviour{
+		{streamedCall: &llm.ToolCall{ID: "first", Name: "share_file", InputJSON: `{"path":"file.txt"}`}},
+		{partial: "partial"},
+		{streamedCall: &llm.ToolCall{ID: "second", Name: "read", InputJSON: `{"path":"file.txt"}`}, err: fmt.Errorf("openai stream: 503 Service Unavailable")},
+		{answer: "done"},
+	}}
+	h := newStallHarness(t, p, nil)
+	if err := os.WriteFile(filepath.Join(h.st.CWD, "file.txt"), []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stop, err := h.run(t); err != nil || stop != string(acp.StopReasonEndTurn) {
+		t.Fatalf("stop=%q err=%v", stop, err)
+	}
+	h.sender.mu.Lock()
+	defer h.sender.mu.Unlock()
+	var markers string
+	for _, msg := range h.assistantMessages() {
+		if strings.HasPrefix(msg.Content, "partial") {
+			markers = session.ArtifactMarkers(msg.Artifacts)
+		}
+	}
+	want := "call:first|partial|\n\n" + markers + "|call:second|done"
+	if got := strings.Join(h.sender.events, "|"); markers == "" || got != want {
+		t.Fatalf("events=%q, want %q", got, want)
 	}
 }

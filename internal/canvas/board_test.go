@@ -522,7 +522,7 @@ func TestNewBoardRollbackPreservesExternalEdit(t *testing.T) {
 	err := createAndMutate(ref, func(*Board) (string, error) {
 		writeFile(t, ws, ref.File, edit)
 		return "", ErrFrameNotFound
-	}, func() string { return ReasonUpdated }, &out)
+	}, &Change{}, &out)
 	if !errors.Is(err, ErrFrameNotFound) {
 		t.Fatal(err)
 	}
@@ -628,5 +628,75 @@ func TestShowInfersDeviceForPresetDimensions(t *testing.T) {
 	}
 	if res.Frame.Device != DevicePhone || len(res.Board.Frames) != 1 || res.Board.Frames[0].Device != res.Frame.Device {
 		t.Fatalf("frame=%+v board=%+v", res.Frame, res.Board.Frames)
+	}
+}
+
+func TestLoadMatchesFrameToRevisionDuringShow(t *testing.T) {
+	ref := boardOn(t, "site/a.html", "site/b.html")
+	res, err := Show(ref, ShowRequest{Path: "site/a.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	defer func() { close(done); wg.Wait() }()
+	for j := 0; j < 3; j++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				b, e := Load(ref)
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				fr, ok := b.Frame(res.Frame.ID)
+				if !ok {
+					t.Errorf("missing frame at revision %d", b.Revision)
+					return
+				}
+				if (fr.Path == "site/a.html") != (b.Revision%2 == 1) {
+					t.Errorf("torn read: rev=%d gen=%d path=%s", b.Revision, fr.Gen, fr.Path)
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < 20 && !t.Failed(); i++ {
+		r, e := Show(ref, ShowRequest{Path: []string{"site/b.html", "site/a.html"}[i%2], FrameID: res.Frame.ID})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if r.Board.Revision != int64(i+2) {
+			t.Fatal("unexpected revision")
+		}
+	}
+}
+
+func TestChangeListenerCanLoadCommittedBoard(t *testing.T) {
+	ref := boardOn(t, "index.html")
+	var revision int64
+	defer OnChange(func(c Change) {
+		if c.SessionID != filepath.Base(ref.Bundle) || c.File != ref.File {
+			return
+		}
+		b, err := Load(ref)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		revision = b.Revision
+	})()
+	res, err := Show(ref, ShowRequest{Path: "index.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision != res.Board.Revision {
+		t.Fatalf("listener read revision %d, want %d", revision, res.Board.Revision)
 	}
 }
