@@ -11,7 +11,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
-import { readClientDraftSessions } from "./sessions/draftSessions";
+import {
+  readClientDraftSessions,
+  upsertClientDraftSession,
+} from "./sessions/draftSessions";
 import {
   FOXXYCODE_WORKSPACE_DIR_COOKIE,
   FOXXYCODE_WORKTREE_COOKIE,
@@ -47,7 +50,9 @@ vi.mock("./chat/ChatScreen", () => ({
     ) => void;
     onSend: (text: string, files?: File[]) => void;
     onDraftChange: (text: string) => void;
+    onPasteChipCaptured: (key: string, literal: string) => void;
     attachedFiles: File[];
+    onAttachedFilesChange: (files: File[]) => void;
     draft: string;
     workspaceError?: string;
     startNotice?: string;
@@ -113,6 +118,30 @@ vi.mock("./chat/ChatScreen", () => ({
         {props.attachedFiles.map((file) => file.name).join(",")}
       </output>
       <button onClick={() => props.onDraftChange("second")}>type second</button>
+      <button
+        onClick={() => {
+          props.onDraftChange("second @file.go:2-3");
+          props.onPasteChipCaptured("file.go:2-3", "unsaved changes");
+        }}
+      >
+        paste lines
+      </button>
+      <button onClick={() => props.onDraftChange("first")}>type first</button>
+      <button
+        onClick={() =>
+          props.onAttachedFilesChange([new File(["reports"], "b.txt")])
+        }
+      >
+        attach b
+      </button>
+      <button
+        onClick={() => {
+          props.onAttachedFilesChange([]);
+          props.onSend(props.draft, props.attachedFiles);
+        }}
+      >
+        resend
+      </button>
       <button
         onClick={() => props.onSend("first", [new File(["notes"], "a.txt")])}
       >
@@ -389,11 +418,38 @@ test("a missing folder during the first send cannot redirect the prompt to the d
   expect(screen.getByRole("alert")).toHaveTextContent(PICKED);
 });
 
-test.each(["info", "workspace"])(
+function navigateTo(hash: string) {
+  act(() => {
+    history.replaceState(null, "", hash);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
+
+async function openHome(path = ACTIVE_WORKSPACE) {
+  history.replaceState(null, "", "/?desktop=1#/");
+  localStorage.setItem("foxxycode.tourSeen", "1");
+  if (path !== DEFAULT_WORKSPACE) writeLastWorkspaceDir(path);
+  mountApp();
+  await waitFor(() => expect(state().textContent).toBe(`home:${path}`));
+}
+
+test.each(["info", "workspace", "file read", "responses"])(
   "a first send interrupted during %s keeps its draft and files out of the next folder",
   async (stage) => {
     const gate = deferred();
     const started = deferred();
+    if (stage === "file read") {
+      vi.stubGlobal(
+        "FileReader",
+        class {
+          onerror?: () => void;
+          readAsDataURL() {
+            started.release();
+            void gate.promise.then(() => this.onerror?.());
+          }
+        },
+      );
+    }
     const request = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
@@ -401,7 +457,14 @@ test.each(["info", "workspace"])(
           started.release();
           await gate.promise;
         }
-        if (url.endsWith("/workspace")) {
+        if (url.endsWith("/workspace") && stage !== "workspace") {
+          return json({
+            path: ACTIVE_WORKSPACE,
+            is_git_repo: true,
+            branch: "main",
+          });
+        }
+        if (url.endsWith("/workspace") || url === "/v1/responses") {
           started.release();
           await gate.promise;
           return json({ error: { message: "first folder refused" } }, 400);
@@ -410,13 +473,7 @@ test.each(["info", "workspace"])(
       },
     );
     vi.stubGlobal("fetch", request);
-    history.replaceState(null, "", "/?desktop=1#/");
-    localStorage.setItem("foxxycode.tourSeen", "1");
-    writeLastWorkspaceDir(ACTIVE_WORKSPACE);
-    mountApp();
-    await waitFor(() =>
-      expect(state().textContent).toBe(`home:${ACTIVE_WORKSPACE}`),
-    );
+    await openHome();
     fireEvent.click(screen.getByText("send with file"));
     await act(async () => started.promise);
     fireEvent.click(
@@ -430,15 +487,12 @@ test.each(["info", "workspace"])(
     expect(screen.getByTestId("workspace-draft").textContent).toBe("second");
     expect(screen.getByTestId("workspace-files")).toBeEmptyDOMElement();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(request.mock.calls.some(([url]) => url === "/v1/responses")).toBe(
-      false,
-    );
+    expect(
+      request.mock.calls.filter(([url]) => url === "/v1/responses"),
+    ).toHaveLength(stage === "responses" ? 1 : 0);
     const [saved] = readClientDraftSessions();
     expect(saved?.draftText).toBe("first");
-    act(() => {
-      history.replaceState(null, "", `#/draft/${saved!.localId}`);
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
+    navigateTo(`#/draft/${saved!.localId}`);
     await waitFor(() =>
       expect(state().textContent).toBe(`home:${ACTIVE_WORKSPACE}`),
     );
@@ -454,6 +508,241 @@ test.each(["info", "workspace"])(
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
+
+test.each([true, false])(
+  "a refused retry restores only its own file (other draft has a file: %s)",
+  async (withOtherFile) => {
+    const gate = deferred();
+    const started = deferred();
+    let attempts = 0;
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/workspace")) {
+          if (++attempts === 1) {
+            started.release();
+            await gate.promise;
+            return json({ error: { message: "refused" } }, 400);
+          }
+          return json({
+            path: ACTIVE_WORKSPACE,
+            branch: "main",
+            is_git_repo: true,
+          });
+        }
+        if (url === "/v1/responses") {
+          const body = JSON.parse(String(init?.body));
+          sent.push(...body.inline_files.map((f: { name: string }) => f.name));
+          return json({ error: { message: "retry refused" } }, 400);
+        }
+        return fetchMock(input, init);
+      },
+    );
+    await openHome();
+    fireEvent.click(screen.getByText("send with file"));
+    await act(async () => started.promise);
+    fireEvent.click(screen.getByText("New chat in folder"));
+    await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+    if (withOtherFile) fireEvent.click(screen.getByText("attach b"));
+    await act(async () => gate.release());
+    const [saved] = readClientDraftSessions();
+    navigateTo(`#/draft/${saved!.localId}`);
+    expect(screen.getByTestId("workspace-files").textContent).toBe("a.txt");
+    fireEvent.click(screen.getByText("resend"));
+    await waitFor(() => expect(sent).toEqual(["a.txt"]));
+    await waitFor(() =>
+      expect(screen.getByTestId("workspace-draft").textContent).toBe("first"),
+    );
+    expect(screen.getByTestId("workspace-files").textContent).toBe("a.txt");
+    navigateTo("#/");
+    await waitFor(() =>
+      expect(screen.getByTestId("workspace-files").textContent).toBe(
+        withOtherFile ? "b.txt" : "",
+      ),
+    );
+  },
+);
+
+test.each(["first", "earlier text"])(
+  "a saved draft interrupted during the mode read reuses its row (saved as %s)",
+  async (stored) => {
+    const gate = deferred();
+    vi.stubGlobal(
+      "fetch",
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (input === "/foxxycode/info") await gate.promise;
+        return fetchMock(input, init);
+      },
+    );
+    const localId = "draft_original";
+    upsertClientDraftSession({
+      localId,
+      draftText: stored,
+      updatedAt: new Date().toISOString(),
+    });
+    history.replaceState(null, "", "/#/draft/" + localId);
+    mountApp();
+    await waitFor(() =>
+      expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
+    );
+    fireEvent.click(screen.getByText("type first"));
+    fireEvent.click(screen.getByText("send with file"));
+    fireEvent.click(screen.getByTestId("pick-folder"));
+    fireEvent.click(screen.getByText("type second"));
+    fireEvent.click(screen.getByText("attach b"));
+    await act(async () => gate.release());
+    expect(readClientDraftSessions()).toEqual([
+      expect.objectContaining({ localId, draftText: "first" }),
+    ]);
+    expect(state().textContent).toBe(`home:${PICKED}`);
+    expect(screen.getByTestId("workspace-draft").textContent).toBe("second");
+    expect(screen.getByTestId("workspace-files").textContent).toBe("b.txt");
+    fireEvent.click(screen.getByTestId("new-chat"));
+    expect(
+      readClientDraftSessions()
+        .map((row) => row.draftText)
+        .sort(),
+    ).toEqual(["first", "second"]);
+    navigateTo("#/draft/" + localId);
+    expect(screen.getByTestId("workspace-files").textContent).toBe("a.txt");
+  },
+);
+
+test("a workspace refusal keeps follow-up text, pasted lines and files in the same chat", async () => {
+  const gate = deferred();
+  const started = deferred();
+  const retries: unknown[] = [];
+  let refused = false;
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) {
+        if (refused) return json({ path: ACTIVE_WORKSPACE });
+        started.release();
+        await gate.promise;
+        refused = true;
+        return json({ error: { message: "refused" } }, 400);
+      }
+      if (url === "/v1/responses") {
+        retries.push(JSON.parse(String(init?.body)));
+        return heldStream();
+      }
+      return fetchMock(input, init);
+    },
+  );
+  await openHome();
+  fireEvent.click(screen.getByText("send with file"));
+  await act(async () => started.promise);
+  fireEvent.click(screen.getByText("paste lines"));
+  fireEvent.click(screen.getByText("attach b"));
+  await act(async () => gate.release());
+  expect(screen.getByTestId("workspace-draft").textContent).toBe(
+    "first\n\nsecond @file.go:2-3",
+  );
+  expect(screen.getByTestId("workspace-files").textContent).toBe("a.txt,b.txt");
+  fireEvent.click(screen.getByText("resend"));
+  await waitFor(() => expect(retries).toHaveLength(1));
+  expect(retries[0]).toMatchObject({
+    attachments: [
+      {
+        path: "file.go",
+        source: { startLine: 2, endLine: 3, literal: "unsaved changes" },
+      },
+    ],
+  });
+});
+
+test("a recovered default folder keeps its selected branch during preview and on retry", async () => {
+  const gate = deferred();
+  const preview = deferred();
+  const posts: unknown[] = [];
+  let holdPreview = false;
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/foxxycode/info") await gate.promise;
+      if (url === "/foxxycode/workspace/context" && holdPreview)
+        await preview.promise;
+      if (url.endsWith("/workspace")) {
+        posts.push(JSON.parse(String(init?.body)));
+        return json({
+          path: DEFAULT_WORKSPACE,
+          branch: "feat/fresh",
+          is_git_repo: true,
+        });
+      }
+      if (url === "/v1/responses") return heldStream();
+      return fetchMock(input, init);
+    },
+  );
+  await openHome(DEFAULT_WORKSPACE);
+  fireEvent.click(screen.getByTestId("pick-remote-branch"));
+  fireEvent.click(screen.getByText("send with file"));
+  fireEvent.click(screen.getByTestId("pick-folder"));
+  await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+  await act(async () => gate.release());
+  const [saved] = readClientDraftSessions();
+  holdPreview = true;
+  navigateTo(`#/draft/${saved!.localId}`);
+  const loading = state().textContent;
+  await act(async () => preview.release());
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByText("confirm current folder")),
+  );
+  const branch = state().getAttribute("data-branch");
+  fireEvent.click(screen.getByText("resend"));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect({ loading, branch, posts }).toEqual({
+    loading: `home:${DEFAULT_WORKSPACE}`,
+    branch: "feat/fresh",
+    posts: [
+      { branch: "refs/remotes/origin/feat/fresh", worktree: true, vcs: "git" },
+    ],
+  });
+});
+
+test("revisiting the pending session after a new chat cannot return its files to that chat", async () => {
+  const gate = deferred();
+  const started = deferred();
+  let sid = "";
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/workspace")) {
+        sid = new Headers(init?.headers).get("X-FoxxyCode-Session-ID")!;
+        started.release();
+        await gate.promise;
+        return json({ error: { message: "refused" } }, 400);
+      }
+      if (sid && url.startsWith(`/foxxycode/sessions/${sid}/messages`))
+        return json({ session_id: sid, messages: [] });
+      return fetchMock(input, init);
+    },
+  );
+  await openHome();
+  fireEvent.click(screen.getByText("send with file"));
+  await act(async () => started.promise);
+  fireEvent.click(screen.getByText("New chat in folder"));
+  await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+  fireEvent.click(screen.getByText("attach b"));
+  navigateTo("#/s/" + sid);
+  await waitFor(() => expect(state().textContent).toContain(sid));
+  await act(async () => gate.release());
+  expect(state().textContent).toBe(`home:${PICKED}`);
+  expect(screen.getByTestId("workspace-files").textContent).toBe("b.txt");
+  expect(screen.getByTestId("workspace-draft")).toBeEmptyDOMElement();
+  expect(readClientDraftSessions().map((row) => row.draftText)).toEqual([
+    "first",
+  ]);
+});
 
 test.each([PICKED, DEFAULT_WORKSPACE])(
   "confirming %s during the mode read keeps the first send",
