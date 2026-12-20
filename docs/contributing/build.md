@@ -327,6 +327,9 @@ copies to WiX v3. If another build is already writing the same MSI, **`scripts/b
 with an error. A leftover lock file alone does not block a rebuild. Choose a different **`DIST_DIR`**
 to keep both packages.
 
+WiX writes the MSI to a temporary directory inside **`DIST_DIR`**. The script publishes it only after
+WiX validation and SHA-256 calculation succeed. If either step fails, the previous MSI stays in place.
+
 After creating the MSI, the script updates the standalone executables in **`BUILD_DIR`**. If one is
 in use, the script warns you and keeps the previous pair. The new MSI is ready to use.
 

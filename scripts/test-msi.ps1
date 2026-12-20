@@ -123,6 +123,32 @@ try {
 & $builder -Version 1.0.0 -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
 if (Test-Path -LiteralPath "$old.lock") { throw 'Stale lock was not reclaimed.' }
 
+# ICE64 runs after light has written the database. Swap the payloads so
+# publishing that invalid database would change the previous package's hash.
+$source = [IO.File]::ReadAllText($authoring)
+$invalid = $source.Replace('<RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />', '')
+$before = (Get-FileHash -LiteralPath $old).Hash
+try {
+    [IO.File]::WriteAllText($authoring, $invalid)
+    foreach ($version in '1.0.0', '1.0.0-failed') {
+        $log = Join-Path $scratch "ice64-$version.log"
+        try {
+            & $builder -Version $version -CLIBinary $second -DesktopBinary $first -OutputDir $scratch > $log
+            throw 'WiX accepted a package with a missing RemoveFolder.'
+        } catch {
+            if ($_.Exception.Message -notlike 'WiX linker failed*' -or
+                !(Select-String -LiteralPath $log -SimpleMatch 'ICE64' -Quiet)) { throw }
+        }
+        if ((Get-FileHash -LiteralPath $old).Hash -ne $before) { throw 'ICE64 replaced the previous MSI.' }
+        if (@(Get-ChildItem -LiteralPath $scratch -File -Filter '*.msi' -Force).Count -ne 1 -or
+            (Get-ChildItem -LiteralPath $scratch -Directory -Filter '.msi-*' -Force)) {
+            throw 'ICE64 left an invalid MSI or staging directory in the output directory.'
+        }
+    }
+} finally {
+    [IO.File]::WriteAllText($authoring, $source)
+}
+
 # Inject a failure into the test copy only, after old-product removal and
 # before commit. Require discovery of the earlier installation to trigger it.
 $fault = @'
@@ -131,7 +157,6 @@ $fault = @'
       <Custom Action="TestRollback" Before="InstallFinalize">FAIL_UPGRADE AND WIX_UPGRADE_DETECTED</Custom>
     </InstallExecuteSequence>
 '@
-$source = [IO.File]::ReadAllText($authoring)
 [IO.File]::WriteAllText($authoring, $source.Replace('</Product>', "$fault</Product>"))
 & $builder -Version 1.0.1 -CLIBinary $second -DesktopBinary $first -OutputDir $scratch
 $new = Join-Path $scratch 'foxxycode-desktop_1.0.1_windows_amd64.msi'

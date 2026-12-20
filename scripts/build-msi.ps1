@@ -260,11 +260,26 @@ try {
         throw "WiX compiler failed with exit code $LASTEXITCODE."
     }
 
-    & $light -nologo -sice:ICE61 -sice:ICE69 -sice:ICE91 -out $target -pdbout (Join-Path $workPath "foxxycode.wixpdb") $objectPath
-    if ($LASTEXITCODE -ne 0) {
-        throw "WiX linker failed with exit code $LASTEXITCODE."
+    # light can write a database before ICE validation fails. Keep it private
+    # on the destination volume until validation and hashing both succeed.
+    $publishDir = Join-Path $outputPath ('.msi-' + [guid]::NewGuid().ToString('N'))
+    $candidate = Join-Path $publishDir ([IO.Path]::GetFileName($target))
+    New-Item -ItemType Directory -Path $publishDir | Out-Null
+    try {
+        & $light -nologo -sice:ICE61 -sice:ICE69 -sice:ICE91 -out $candidate -pdbout (Join-Path $workPath "foxxycode.wixpdb") $objectPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "WiX linker failed with exit code $LASTEXITCODE."
+        }
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $candidate).Hash.ToLowerInvariant()
+        if ([IO.File]::Exists($target)) {
+            [IO.File]::Replace($candidate, $target, [NullString]::Value)
+        } else {
+            [IO.File]::Move($candidate, $target)
+        }
+    } finally {
+        [IO.File]::Delete($candidate)
+        [IO.Directory]::Delete($publishDir)
     }
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
     Write-Host "MSI: $target"
     Write-Host "SHA256: $hash"
     if ($BuildDir) {
