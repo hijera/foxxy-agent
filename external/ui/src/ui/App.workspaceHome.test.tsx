@@ -30,7 +30,11 @@ vi.mock("./nav/NavRail", () => ({
 vi.mock("./chat/ChatScreen", () => ({
   ChatScreen: (props: {
     sessionId?: string;
-    workspaceCtx?: { path?: string; branch?: string } | null;
+    workspaceCtx?: {
+      path?: string;
+      branch?: string;
+      is_git_repo?: boolean;
+    } | null;
     worktreePref?: boolean;
     onWorktreeToggle?: () => void;
     onWorkspacePickFolder?: (path: string) => void;
@@ -50,6 +54,7 @@ vi.mock("./chat/ChatScreen", () => ({
       <output
         data-testid="workspace-state"
         data-branch={props.workspaceCtx?.branch || ""}
+        data-git={String(props.workspaceCtx?.is_git_repo === true)}
         data-worktree={String(props.worktreePref === true)}
         data-remote={(
           (props.workspaceCtx as { remote_branches?: string[] } | null)
@@ -255,7 +260,7 @@ function mountApp() {
 
 const state = () => screen.getByTestId("workspace-state");
 
-test("a desktop folder choice opens a new chat without moving the previous session", async () => {
+async function openDesktopFolderPicker() {
   history.replaceState(null, "", "/?desktop=1#/s/sess_active");
   localStorage.setItem("foxxycode.tourSeen", "1");
   mountApp();
@@ -263,12 +268,64 @@ test("a desktop folder choice opens a new chat without moving the previous sessi
     expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
   );
   fireEvent.click(screen.getByText("New chat in folder"));
+}
+
+test("a desktop folder choice hides the old branches until the new folder loads", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("/foxxycode/workspace/context?path=")) {
+        await held;
+        return json({ path: PICKED, is_git_repo: true, branch: "new-main" });
+      }
+      return fetchMock(input, init);
+    },
+  );
+  await openDesktopFolderPicker();
   await waitFor(() => expect(state().textContent).toBe(`home:${PICKED}`));
+  expect(state()).toHaveAttribute("data-git", "false");
+  expect(state()).toHaveAttribute("data-branch", "");
+  await act(async () => release());
+  await waitFor(() =>
+    expect(state()).toHaveAttribute("data-branch", "new-main"),
+  );
+  expect(state()).toHaveAttribute("data-git", "true");
   expect(readLastWorkspaceDir()).toBe(PICKED);
   expect(
     fetchMock.mock.calls.some(([input]) =>
       String(input).includes("/sessions/sess_active/workspace"),
     ),
+  ).toBe(false);
+});
+
+test("a missing desktop pick warns and forgets the unavailable path before sending", async () => {
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("/foxxycode/workspace/context?path=")) {
+        return json({ error: { message: "folder not found" } }, 400);
+      }
+      return fetchMock(input, init);
+    },
+  );
+  await openDesktopFolderPicker();
+  expect(await screen.findByRole("alert")).toHaveTextContent(PICKED);
+  await waitFor(() =>
+    expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
+  );
+  expect(readLastWorkspaceDir()).toBe("");
+  fireEvent.click(screen.getByTestId("send-workspace-draft"));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === "/v1/responses"),
+    ).toBe(true),
+  );
+  expect(
+    fetchMock.mock.calls.some(([url]) => String(url).endsWith("/workspace")),
   ).toBe(false);
 });
 

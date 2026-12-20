@@ -13,13 +13,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ChatScreen } from "./ChatScreen";
-import { pushWorkspaceRecent } from "./workspaceRecents";
+import { WORKSPACE_RECENTS_KEY, pushWorkspaceRecent } from "./workspaceRecents";
 import type { TokenUsage } from "./types";
 import type { TranscriptItem } from "./types";
 import type { BackgroundTask } from "../tasks/types";
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(`${WORKSPACE_RECENTS_KEY}::local`);
   document.cookie = "foxxycode_edits_presentation=; Path=/; Max-Age=0";
 });
 

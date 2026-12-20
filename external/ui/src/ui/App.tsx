@@ -162,7 +162,7 @@ import { transcriptHasFilledAssistant } from "./chat/streamSyncLocalAssistant";
 import { applyMemoryRunToItems } from "./chat/memoryRun";
 import type { TokenUsage, TranscriptItem } from "./chat/types";
 import type { ProviderUsage } from "./chat/providerUsage";
-import type { WorkspaceBranchFetch } from "./chat/workspaceContext";
+import { pathBasename, type WorkspaceBranchFetch } from "./chat/workspaceContext";
 import { shellStackMaxWidthMediaQuery } from "./shellBreakpoint";
 import { SwarmView } from "./swarm/SwarmView";
 import { probeSwarm } from "./swarm/api";
@@ -2524,6 +2524,18 @@ export function App() {
       await refreshWorkspaceContext("");
       return;
     }
+    // A pick already scopes the first send. Never offer the previous folder's
+    // branches while reading this one. A focus refresh keeps its own choices.
+    setWorkspaceCtx((prev) =>
+      prev?.path === path
+        ? prev
+        : {
+            path,
+            name: pathBasename(path) || path,
+            is_git_repo: false,
+            is_worktree: false,
+          },
+    );
     const gen = ++workspaceCtxGenRef.current;
     try {
       const res = await fetch(
@@ -2538,17 +2550,20 @@ export function App() {
           writeLastWorkspaceDir("");
         }
         setPendingWorkspace(null);
+        setWorkspaceCtx(null);
+        setWorkspaceError(t("app.workspaceFolderUnavailable", { path }));
         await refreshWorkspaceContext("");
         return;
       }
       if (!res.ok) {
-        return;
+        throw await workspaceRequestError(res);
       }
       const ctx = (await res.json()) as WorkspaceContext;
       if (gen !== workspaceCtxGenRef.current) {
         return;
       }
       const picked = pendingWorkspaceRef.current;
+      setWorkspaceError("");
       setWorkspaceCtx(
         picked?.branch
           ? {
@@ -2558,10 +2573,14 @@ export function App() {
             }
           : ctx,
       );
-    } catch {
-      // ignore: the plate keeps the context it has
+    } catch (err) {
+      if (gen === workspaceCtxGenRef.current) {
+        setWorkspaceError(
+          errorDetail(err) || remoteSendErrorMessage(err, getEnv()),
+        );
+      }
     }
-  }, [refreshWorkspaceContext]);
+  }, [refreshWorkspaceContext, setPendingWorkspace]);
 
   /**
    * Fetches the remotes of the folder the branch list is about - the session's,
@@ -2753,21 +2772,7 @@ export function App() {
         ...(payload.branch ? { branchRef: remoteRef } : {}),
       });
       if (payload.path) {
-        const gen = ++workspaceCtxGenRef.current;
-        try {
-          const res = await fetch(
-            "/foxxycode/workspace/context?path=" +
-              encodeURIComponent(payload.path),
-          );
-          if (res.ok) {
-            const ctx = (await res.json()) as WorkspaceContext;
-            if (gen === workspaceCtxGenRef.current) {
-              setWorkspaceCtx(ctx);
-            }
-          }
-        } catch {
-          // ignore
-        }
+        await refreshHomeWorkspace();
       } else if (payload.branch) {
         const nextBranch = payload.branch;
         setWorkspaceCtx((prev) => {
