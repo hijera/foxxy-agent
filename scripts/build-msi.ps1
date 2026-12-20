@@ -69,12 +69,31 @@ $wixSHA256 = "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31"
 $toolsPath = Join-Path $root "build\tools"
 $wixPath = Join-Path $toolsPath "wix-3.14.1"
 
-if ([string]::IsNullOrWhiteSpace($candle)) {
-    $candle = Join-Path $wixPath "candle.exe"
-    $light = Join-Path $wixPath "light.exe"
-    if (!(Test-Path -LiteralPath $candle -PathType Leaf) -or !(Test-Path -LiteralPath $light -PathType Leaf)) {
-        # Publish a complete directory in one rename. A concurrent build can
-        # win that race, but neither build may replace tools already in use.
+function Test-PortableWix {
+    return (Test-Path -LiteralPath $candle -PathType Leaf) -and (Test-Path -LiteralPath $light -PathType Leaf)
+}
+
+function Initialize-PortableWix {
+    if (Test-PortableWix) { return }
+
+    # Serialize writers across processes. The handle is released even if a
+    # build is killed, so an existing lock file never means a stale lock.
+    [IO.Directory]::CreateDirectory($toolsPath) | Out-Null
+    $lockPath = "$wixPath.lock"
+    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    while ($true) {
+        try {
+            $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+            break
+        } catch [IO.IOException] {
+            # Only retry a Windows sharing violation (ERROR_SHARING_VIOLATION).
+            if (($_.Exception.HResult -band 0xffff) -ne 32 -or [DateTime]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    try {
+        # A previous writer may have repaired the cache while we waited.
+        if (Test-PortableWix) { return }
         $download = Join-Path $toolsPath ("wix-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $download -Force | Out-Null
         try {
@@ -89,17 +108,26 @@ if ([string]::IsNullOrWhiteSpace($candle)) {
             $extractPath = Join-Path $download "extracted"
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractPath)
-            try {
-                [IO.Directory]::Move($extractPath, $wixPath)
-            } catch [IO.IOException], [UnauthorizedAccessException] {
-                if (!(Test-Path -LiteralPath $candle -PathType Leaf) -or !(Test-Path -LiteralPath $light -PathType Leaf)) {
-                    throw
-                }
+            if ([IO.Directory]::Exists($wixPath)) {
+                # Preserve unknown contents. Only move the incomplete cache
+                # aside once its verified replacement is ready to publish.
+                $backup = "$wixPath.incomplete-" + [guid]::NewGuid().ToString("N")
+                [IO.Directory]::Move($wixPath, $backup)
+                Write-Warning "Moved incomplete WiX cache to $backup"
             }
+            [IO.Directory]::Move($extractPath, $wixPath)
         } finally {
             Remove-Item -LiteralPath $download -Recurse -Force
         }
+    } finally {
+        $lock.Dispose()
     }
+}
+
+if ([string]::IsNullOrWhiteSpace($candle)) {
+    $candle = Join-Path $wixPath "candle.exe"
+    $light = Join-Path $wixPath "light.exe"
+    Initialize-PortableWix
 }
 
 $versionMatch = [regex]::Match($Version.Trim(), "^[vV]?(\d+)\.(\d+)\.(\d+)")

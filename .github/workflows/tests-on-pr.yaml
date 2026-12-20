@@ -474,11 +474,11 @@ jobs:
       - name: Run file and path tests
         run: go test ./cmd/foxxycode/... ./internal/config/... ./internal/dryrun/... ./internal/swarm/... ./internal/textenc/... ./internal/gitws/...
 
-      - name: Check MSI install, repair, rollback, upgrade and removal
+      - name: Check WiX cache recovery and MSI install, repair, rollback, upgrades and removal
         shell: powershell
         env:
           MSI_TEST_RUNNER: ${{ runner.environment }}
-        run: ./scripts/test-msi.ps1 -Install
+        run: ./scripts/test-msi.ps1 -TestPortable -Install
 
   # Nothing gated formatting before: `gofmt -l` is unusable on a Windows checkout
   # (core.autocrlf=true rewrites .go files to CRLF, which gofmt reports as

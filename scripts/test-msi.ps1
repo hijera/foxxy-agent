@@ -1,6 +1,6 @@
 # Package small, distinct Windows binaries. Only a disposable CI runner may
 # exercise the real per-user installation, shortcut and environment changes.
-param([switch]$Install)
+param([switch]$Install, [switch]$TestPortable)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Install -and $env:MSI_TEST_RUNNER -ne 'github-hosted') {
@@ -17,7 +17,28 @@ Copy-Item -LiteralPath "$root\packaging\windows\product.wxs" -Destination $autho
 
 $first = "$env:SystemRoot\System32\whoami.exe"
 $second = "$env:SystemRoot\System32\hostname.exe"
-& $builder -Version 1.0.0 -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
+if ($TestPortable) {
+    # Exercise the portable fallback even on a runner with WiX preinstalled.
+    $cache = Join-Path $scratch 'build\tools\wix-3.14.1'
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    $savedWix = $env:WIX
+    $savedPath = $env:Path
+    try {
+        $env:WIX = $null
+        $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+        & $builder -Version 1.0.0 -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
+        foreach ($tool in 'candle.exe', 'light.exe') {
+            if (!(Test-Path -LiteralPath (Join-Path $cache $tool) -PathType Leaf)) {
+                throw "Portable cache recovery did not restore $tool"
+            }
+        }
+    } finally {
+        $env:WIX = $savedWix
+        $env:Path = $savedPath
+    }
+} else {
+    & $builder -Version 1.0.0 -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
+}
 $old = Join-Path $scratch 'foxxycode-desktop_1.0.0_windows_amd64.msi'
 
 # Inject a failure into the test copy only, after old-product removal and
@@ -32,8 +53,11 @@ $source = [IO.File]::ReadAllText($authoring)
 [IO.File]::WriteAllText($authoring, $source.Replace('</Product>', "$fault</Product>"))
 & $builder -Version 1.0.1 -CLIBinary $second -DesktopBinary $first -OutputDir $scratch
 $new = Join-Path $scratch 'foxxycode-desktop_1.0.1_windows_amd64.msi'
-if (!(Test-Path -LiteralPath $old) -or !(Test-Path -LiteralPath $new)) {
-    throw 'Expected both MSI packages in the output directory.'
+[IO.File]::WriteAllText($authoring, $source)
+& $builder -Version 1.0.1-rebuild -CLIBinary $first -DesktopBinary $second -OutputDir $scratch
+$rebuild = Join-Path $scratch 'foxxycode-desktop_1.0.1-rebuild_windows_amd64.msi'
+foreach ($package in $old, $new, $rebuild) {
+    if (!(Test-Path -LiteralPath $package -PathType Leaf)) { throw "Missing MSI: $package" }
 }
 if (!$Install) { return }
 
@@ -66,6 +90,7 @@ function Get-InstallPathCount {
 }
 
 function Assert-Installation([string]$ExpectedCLI, [string]$ExpectedDesktop) {
+    if ((Get-Content -LiteralPath $sample) -ne 'keep') { throw 'Lost the project file.' }
     if ((Get-FileHash $cli).Hash -ne (Get-FileHash $ExpectedCLI).Hash -or
         (Get-FileHash $desktop).Hash -ne (Get-FileHash $ExpectedDesktop).Hash) {
         throw 'Unexpected installed binaries.'
@@ -79,8 +104,8 @@ function Assert-Installation([string]$ExpectedCLI, [string]$ExpectedDesktop) {
 }
 
 Invoke-Installer /i $old install
-Assert-Installation $first $second
 Set-Content -LiteralPath $sample -Value 'keep'
+Assert-Installation $first $second
 Remove-Item -LiteralPath $cli
 Invoke-Installer /fa $old repair
 Assert-Installation $first $second
@@ -88,7 +113,9 @@ Invoke-Installer /i $new rollback -FailUpgrade
 Assert-Installation $first $second
 Invoke-Installer /i $new upgrade
 Assert-Installation $second $first
-Invoke-Installer /x $new uninstall
+Invoke-Installer /i $rebuild same-version
+Assert-Installation $first $second
+Invoke-Installer /x $rebuild uninstall
 foreach ($path in @($cli, $desktop, $shortcut)) {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
 }

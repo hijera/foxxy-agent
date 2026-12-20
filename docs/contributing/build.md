@@ -324,10 +324,13 @@ make msi DIST_DIR=dist VERSION=0.2.63
 **`packaging/windows/product.wxs`** defines the package. **`scripts/build-msi.ps1`** copies both binaries to a
 temporary directory and invokes WiX v3. Set **`WIX`** to the installation root or the directory containing
 **`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
-If it cannot find them there, the script downloads portable WiX 3.14.1
-into **`build/tools/wix-3.14.1`**, verifies its pinned SHA-256, and never installs a global tool. The MSI version is
-the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build), while the artifact name
-keeps the full version string. Windows Installer accepts replacements with the same three numbers.
+If it cannot find them there, the script downloads portable WiX 3.14.1, verifies the archive's pinned
+SHA-256 and caches the tools in **`build/tools/wix-3.14.1`**. Concurrent builds share one download.
+If either executable is missing from the cache, the script prepares a verified replacement and
+saves the old directory as **`build/tools/wix-3.14.1.incomplete-<id>`**.
+
+The MSI version is the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build).
+The artifact name keeps the full version string. Windows Installer accepts replacements with the same three numbers.
 For example, installing **`1.2.3-rc1`** over **`1.2.3`** replaces the release with the preview.
 
 ## Distribution packages
