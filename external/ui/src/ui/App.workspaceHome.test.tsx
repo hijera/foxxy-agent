@@ -270,7 +270,7 @@ async function openDesktopFolderPicker() {
   fireEvent.click(screen.getByText("New chat in folder"));
 }
 
-test("a desktop folder choice hides the old branches until the new folder loads", async () => {
+test("a desktop folder choice opens a new chat without moving the previous session", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
