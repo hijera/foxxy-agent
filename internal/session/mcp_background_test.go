@@ -492,8 +492,13 @@ func TestHeldServerIsReportedNotDialed(t *testing.T) {
 // the snapshot the surface shows says the connect it was following is over,
 // ordered after every snapshot read before it.
 func TestReloadClearsTheConnectRecord(t *testing.T) {
-	f := newBackgroundFixture(t, nil, func(m *Manager) { m.SetMCPConnectTimeoutForTest(300 * time.Millisecond) })
+	// The gate holds the handshake until reload. Keep the normal timeout so
+	// process startup on a busy runner cannot exhaust a short test deadline.
+	f := newBackgroundFixture(t, nil, nil)
 	first, _ := f.st.MCPConnectSnapshot()
+	if first.Done {
+		t.Fatal("the gated connect finished before reload")
+	}
 	if first.Generation == 0 {
 		t.Fatal("the first snapshot carries no generation")
 	}
