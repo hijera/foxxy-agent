@@ -100,6 +100,7 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			LoopRepeat:       intPtr(SupervisorDefaultLoopRepeat),
 			TokenBudget:      intPtr(0),
 			Verify:           boolPtr(true),
+			MaxChainSessions: intPtr(SupervisorDefaultMaxChainSessions),
 		},
 		Prompts: PromptsJSON{
 			Dir:         "",
@@ -161,6 +162,12 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			Model:            "",
 			ThresholdPercent: CompactionDefaultThresholdCoddy,
 			KeepRecentTurns:  &compactionKeepRecent,
+			ResultEviction: ResultEvictionJSON{
+				Enabled:        boolPtr(true),
+				KeepRecent:     intPtr(ResultEvictionDefaultKeepRecent),
+				MinResultBytes: intPtr(ResultEvictionDefaultMinResultBytes),
+				StartPercent:   intPtr(ResultEvictionDefaultStartPercent),
+			},
 		},
 		Title: TitleJSON{
 			Enabled:   &titleEnabled,

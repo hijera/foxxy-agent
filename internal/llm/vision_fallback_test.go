@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -91,6 +92,30 @@ func TestResilientRetriesWithoutImagesOnVisionRejection(t *testing.T) {
 				if len(m.ImageParts) > 0 {
 					t.Fatal("second attempt still carried images")
 				}
+			}
+		})
+	}
+}
+
+func TestVisionFallbackReportsRetry(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			inner := &visionRejectingProvider{rejection: visionRejections[0]}
+			p := wrapResilient(inner, ResilientOptions{Name: t.Name(), RetryDisabled: true, Logger: discardLogger()})
+			var retries []bool
+			defer AddCallObserver(func(ev CallEvent) {
+				if ev.Provider == t.Name() {
+					retries = append(retries, ev.Retry)
+				}
+			})()
+			var err error
+			if stream {
+				_, err = p.Stream(context.Background(), visionMessages(), nil, nil)
+			} else {
+				_, err = p.Complete(context.Background(), visionMessages(), nil)
+			}
+			if err != nil || !slices.Equal(retries, []bool{false, true}) {
+				t.Fatalf("retries=%v, err=%v", retries, err)
 			}
 		})
 	}

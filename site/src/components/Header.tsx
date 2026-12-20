@@ -7,13 +7,23 @@ import { GitHubIcon, MenuIcon, MoonIcon, SunIcon } from "./Icons";
 
 export type PageId = "landing" | "compare" | "changelog";
 
+export function Wordmark() {
+  const { m } = usePrefs();
+  return (
+    <span className="brand-name">
+      {m.brand.name}
+      <span className="brand-suffix">{m.brand.suffix}</span>
+    </span>
+  );
+}
+
 export function Logo() {
   const { m } = usePrefs();
   return (
     <a className="brand" href={pages.home} aria-label={m.nav.home}>
       <img className="brand-mark brand-mark--dark" src={markDark} alt="" width="30" height="38" />
       <img className="brand-mark brand-mark--light" src={markLight} alt="" width="30" height="38" />
-      <span className="brand-name">FoxxyCode</span>
+      <Wordmark />
     </a>
   );
 }

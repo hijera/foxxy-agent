@@ -72,22 +72,37 @@ export const ExternalIcon = (p: IconProps) => (
   </Icon>
 );
 
-export const PuzzleIcon = (p: IconProps) => (
+export const ForkIcon = (p: IconProps) => (
   <Icon {...p}>
-    <path d="M10 4a2 2 0 1 1 4 0v1h4a1 1 0 0 1 1 1v4h-1a2 2 0 1 0 0 4h1v4a1 1 0 0 1-1 1h-4v-1a2 2 0 1 0-4 0v1H6a1 1 0 0 1-1-1v-4h1a2 2 0 1 0 0-4H5V6a1 1 0 0 1 1-1h4Z" />
+    <circle cx="6" cy="5" r="2.5" />
+    <circle cx="18" cy="5" r="2.5" />
+    <circle cx="12" cy="19" r="2.5" />
+    <path d="M6 8v1a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V8M12 12v4" />
   </Icon>
 );
 
-export const PlugIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8ZM12 17v4" />
+export const VSCodeIcon = (p: IconProps) => (
+  <Icon stroke="none" {...p}>
+    <path fill="#178ddd" d="m1 6 3-2 13 10V1l6 3v16l-6 3z" />
+    <path fill="#23b5ff" d="m1 18 3 2 13-10v13l6-3V4l-6-3z" />
+    <path fill="#0878bf" d="m17 1 6 3v16l-6 3z" />
+  </Icon>
+);
+
+export const JetBrainsIcon = (p: IconProps) => (
+  <Icon stroke="none" {...p}>
+    <path fill="#ff8035" d="M0 5 14 0l9 8-7 12L4 18Z" />
+    <path fill="#9952ff" d="m5 7 11-6 8 15-12 8L0 17Z" />
+    <path fill="#ff236b" d="m1 11 22-6-3 15-16 2Z" />
+    <path fill="#080810" d="M5 5h14v14H5z" />
+    <path stroke="white" strokeWidth="1.25" d="M10 7.5v4a1.5 1.5 0 0 1-3 0M12 7.5v5h2.5a1.25 1.25 0 0 0 0-2.5H12h2a1.25 1.25 0 0 0 0-2.5Z" />
+    <path stroke="white" strokeWidth="1.4" strokeLinecap="butt" d="M7 16h6" />
   </Icon>
 );
 
 export const WindowIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <rect x="3" y="4" width="18" height="16" rx="2.5" />
-    <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
+  <Icon stroke="none" fill="currentColor" {...p}>
+    <path d="M1 1h10v10H1zM13 1h10v10H13zM1 13h10v10H1zM13 13h10v10H13z" />
   </Icon>
 );
 

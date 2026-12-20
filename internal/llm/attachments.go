@@ -1,8 +1,13 @@
 package llm
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/hijera/foxxycode-agent/internal/textenc"
 )
 
 // pictureTypes are the picture types the Anthropic Messages API and the
@@ -103,7 +108,8 @@ func sortAttachment(ip ImagePart) (kind int, mime, payload string) {
 // do instead of being dropped.
 func AttachmentText(ip ImagePart) string {
 	if !IsPicture(ip) {
-		return attachmentText(ip, attachedText, "")
+		mime, _, _ := parseDataURL(ip.DataURL)
+		return attachmentText(ip, attachedText, mime)
 	}
 	kind, mime, _ := sortAttachment(ip)
 	return attachmentText(ip, kind, mime)
@@ -123,5 +129,66 @@ func attachmentText(ip ImagePart, kind int, mime string) string {
 		}
 		return fmt.Sprintf("\n\n[File: %s: a %s this provider cannot be sent as a picture]", label, mime)
 	}
-	return fmt.Sprintf("\n\n[File: %s]\n%s", label, decodeDataURL(ip.DataURL))
+	return "\n\n" + fileText(ip, mime)
+}
+
+// maxInlinedFileBytes is how much of an attached text file a message writes
+// out: about 16K tokens. A longer file - a log a person sent the Telegram
+// bot, a dump - is cut there, since one message larger than the context
+// window would stay in the history and fail every request after it; the
+// session keeps the whole file with its assets, and the prompt says where.
+const maxInlinedFileBytes = 64 << 10
+
+// fileText is how an attached file that is not a picture reads in a message:
+// its text under a label, its beginning when it is longer than
+// maxInlinedFileBytes, or, for a file that is not text - a PDF, an archive -
+// a line naming it. Bytes that are not text written out as text are noise
+// that fills the context window. A PDF counts as one whatever its bytes,
+// since one written in ASCII is still no text a model reads.
+func fileText(ip ImagePart, mime string) string {
+	label := ip.Name
+	if label == "" {
+		label = "file"
+	}
+	data := decodeDataURL(ip.DataURL)
+	// Uploads without a specific media type can still be all-ASCII PDFs.
+	if (mime == "" || mime == "application/octet-stream") && bytes.HasPrefix(data, []byte("%PDF-")) {
+		mime = "application/pdf"
+	}
+	if mime == "application/pdf" {
+		return omittedFile(label, mime)
+	}
+	body, _, err := textenc.DecodeToUTF8(data)
+	// A text file can contain a literal NUL. Keep a single one in declared
+	// text, but still reject binary payloads sent under a generic MIME type.
+	nuls := strings.Count(body, "\x00")
+	if err != nil || nuls > 1 || (nuls == 1 && !strings.HasPrefix(mime, "text/")) {
+		return omittedFile(label, mime)
+	}
+	if len(body) > maxInlinedFileBytes {
+		cut := body[:maxInlinedFileBytes]
+		for !utf8.ValidString(cut) {
+			cut = cut[:len(cut)-1]
+		}
+		return fmt.Sprintf("[File: %s, the first %d of %d UTF-8 bytes]\n%s\n[The rest of %s is not written out here.]", label, len(cut), len(body), cut, label)
+	}
+	return fmt.Sprintf("[File: %s]\n%s", label, body)
+}
+
+func omittedFile(label, mime string) string {
+	if mime == "" {
+		mime = "binary"
+	}
+	return fmt.Sprintf("[File: %s (%s), not text, so it is not written out here]", label, mime)
+}
+
+// decodeDataURL keeps the original bytes until textenc decides their encoding.
+func decodeDataURL(dataURL string) []byte {
+	_, isBase64, payload := parseDataURL(dataURL)
+	if isBase64 {
+		if decoded, err := base64.StdEncoding.DecodeString(payload); err == nil {
+			return decoded
+		}
+	}
+	return []byte(payload)
 }

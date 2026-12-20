@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
 
@@ -27,16 +30,23 @@ type anthropicProvider struct {
 	deterministic bool
 }
 
-// withTuning copies the generation knobs a caller may set beyond model, budget
-// and temperature. NoThinking has no Anthropic counterpart: extended thinking is
-// only ever on when a reasoning effort is selected.
+// withTuning applies the same thinking choice to the request and its replay.
 func (p *anthropicProvider) withTuning(in ProviderInput) *anthropicProvider {
 	p.stop = in.Stop
 	p.deterministic = in.Deterministic
+	if in.NoThinking && p.reasoningEffort == "" {
+		if t := config.ClaudeThinkingFor(p.model); t.OnByDefault && !t.AlwaysOn {
+			p.reasoningEffort = reasoningOff
+		}
+	}
 	return p
 }
 
-func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string, userAgent string) *anthropicProvider {
+func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client, maxTokens int, temp float64, reasoningEffort string, userAgents ...string) *anthropicProvider {
+	userAgent := ""
+	if len(userAgents) > 0 {
+		userAgent = userAgents[0]
+	}
 	opts := []option.RequestOption{option.WithMaxRetries(0), option.WithMiddleware(diagnosticMiddleware)}
 	if userAgent == "foxxycode" {
 		opts = append(opts, option.WithHeader("User-Agent", "Foxxycode/"+version.Get()))
@@ -65,9 +75,31 @@ func newAnthropicProvider(model, apiKey, baseURL string, httpClient *http.Client
 // anthropicMinThinkingBudget is the smallest budget the Anthropic API accepts for extended thinking.
 const anthropicMinThinkingBudget int64 = 1024
 
-// thinkingEnabled reports whether this request enables extended thinking.
+// thinkingEnabled reports whether the model thinks on this request, so its
+// signed thinking has to be replayed in front of the tool calls it made.
 func (p *anthropicProvider) thinkingEnabled() bool {
+	if t := config.ClaudeThinkingFor(p.model); t.Adaptive {
+		switch p.reasoningEffort {
+		case reasoningOff:
+			return false
+		case "":
+			return t.OnByDefault
+		}
+		return true
+	}
 	return anthropicThinkingBudget(p.reasoningEffort, p.maxTokens) >= anthropicMinThinkingBudget
+}
+
+// validateAnthropicReasoningEffort refuses a level the model cannot run before
+// anything is sent: "off" for a model whose thinking cannot be turned off,
+// which the API would answer with HTTP 400. The configuration never offers it
+// for such a model (config.ReasoningOffOffered); this guards the callers that
+// name a level of their own.
+func validateAnthropicReasoningEffort(model, effort string) error {
+	if effort == reasoningOff && config.ClaudeThinkingFor(model).AlwaysOn {
+		return fmt.Errorf("reasoning_effort %q is not supported by model %q: its thinking cannot be turned off", effort, model)
+	}
+	return nil
 }
 
 // anthropicThinkingBudget maps a reasoning level to an extended-thinking token budget.
@@ -123,33 +155,39 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	stream := p.client.Messages.NewStreaming(ctx, params)
 	defer func() { _ = stream.Close() }()
 
-	var fullContent string
+	var contentBuf strings.Builder
 	var toolCalls []ToolCall
 	var stopReason string
 	var inputTokens, outputTokens, cachedInputTokens int
 	var uncachedInput, cacheCreation, cacheRead int64
 	var thinkingBuf strings.Builder
-	var thinkingSig string
+	// Every block of the answer by index, which is what its thinking is
+	// replayed from (anthropicThinkingSignature).
+	blockLog := anthropicBlockLog{}
+	thinkingSignature := func() string { return anthropicThinkingSignature(blockLog.ordered()) }
 
-	// Accumulate tool use blocks by index.
+	// Accumulate tool use blocks by index. The index is the block's position in
+	// the whole answer, text and thinking blocks included, so the keys of this
+	// map are not 0..n-1: a tool_use behind a text block sits at index 1.
 	type toolUseAccum struct {
-		id    string
-		name  string
-		input string
+		id      string
+		name    string
+		initial string
+		input   string
 	}
 	toolUseMap := make(map[int64]*toolUseAccum)
-	// toolUseOrder keeps the content-block indexes of the tool_use blocks in
-	// the order they started. The indexes are block positions in the message,
-	// so a text block before a tool call makes the call's index 1, not 0.
-	var toolUseOrder []int64
 
+	// finalizeAnthropicToolUses returns every tool_use block started so far, in
+	// the order the model wrote them.
 	finalizeAnthropicToolUses := func() []ToolCall {
+		indexes := make([]int64, 0, len(toolUseMap))
+		for i := range toolUseMap {
+			indexes = append(indexes, i)
+		}
+		sort.Slice(indexes, func(a, b int) bool { return indexes[a] < indexes[b] })
 		var out []ToolCall
-		for _, idx := range toolUseOrder {
-			acc, ok := toolUseMap[idx]
-			if !ok {
-				continue
-			}
+		for _, i := range indexes {
+			acc := toolUseMap[i]
 			out = append(out, ToolCall{ID: acc.id, Name: acc.name, InputJSON: acc.input})
 		}
 		return out
@@ -169,24 +207,55 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	// model is writing, and never through emit (see openai_stream.go).
 	progress := func() { onChunk(StreamChunk{Progress: true}) }
 
+	// A gateway can put the first fragment in content_block_start. Keep
+	// the visible stream and the signed replay in sync for both event types.
+	writeText := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		contentBuf.WriteString(text)
+		if b != nil {
+			b.text.WriteString(text)
+		}
+		emit(StreamChunk{TextDelta: text})
+	}
+	writeThinking := func(b *anthropicStreamBlock, text string) {
+		if text == "" {
+			progress()
+			return
+		}
+		// Separate thinking blocks for display only. Each signature covers
+		// the original text of its block.
+		if b != nil {
+			if b.thinking.Len() == 0 && thinkingBuf.Len() > 0 {
+				thinkingBuf.WriteString("\n\n")
+				emit(StreamChunk{ReasoningDelta: "\n\n"})
+			}
+			b.thinking.WriteString(text)
+		}
+		thinkingBuf.WriteString(text)
+		emit(StreamChunk{ReasoningDelta: text})
+	}
+
 	for stream.Next() {
 		event := stream.Current()
 		switch e := event.AsAny().(type) {
 		case anthropic.ContentBlockDeltaEvent:
 			switch d := e.Delta.AsAny().(type) {
 			case anthropic.TextDelta:
-				fullContent += d.Text
-				emit(StreamChunk{TextDelta: d.Text})
+				writeText(blockLog[e.Index], d.Text)
 			case anthropic.ThinkingDelta:
-				thinkingBuf.WriteString(d.Thinking)
-				emit(StreamChunk{ReasoningDelta: d.Thinking})
+				writeThinking(blockLog[e.Index], d.Thinking)
 			case anthropic.SignatureDelta:
-				thinkingSig = d.Signature
+				if b := blockLog[e.Index]; b != nil {
+					b.signature.WriteString(d.Signature)
+				}
 				progress()
 			case anthropic.InputJSONDelta:
 				// Fire regardless of the lookup: the bytes arrived either way, and
 				// this is the Anthropic twin of the openai tool-argument case.
-				if acc, ok := toolUseMap[e.Index]; ok {
+				if acc, ok := toolUseMap[e.Index]; ok && d.PartialJSON != "" {
 					acc.input += d.PartialJSON
 					// Argument fragments stay on emit: a retry after them would
 					// replay the fragments into the same progress state, doubling
@@ -196,15 +265,38 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				progress()
 			}
 
+		case anthropic.ContentBlockStopEvent:
+			// Only the stop confirms a call without argument deltas. Its
+			// initial input is usually {}, but a gateway may send it in full.
+			if acc := toolUseMap[e.Index]; acc != nil && acc.input == "" {
+				acc.input = acc.initial
+			}
+			if b := blockLog[e.Index]; b != nil {
+				b.stopped = true
+			}
+
 		case anthropic.ContentBlockStartEvent:
 			cb := e.ContentBlock
-			if cb.Type == "tool_use" {
-				if _, seen := toolUseMap[e.Index]; !seen {
-					toolUseOrder = append(toolUseOrder, e.Index)
-				}
+			switch cb.Type {
+			case anthropicBlockThinking:
+				b := &anthropicStreamBlock{kind: cb.Type}
+				b.signature.WriteString(cb.Signature)
+				blockLog[e.Index] = b
+				writeThinking(b, cb.Thinking)
+				continue
+			case anthropicBlockRedacted:
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, data: cb.Data}
+			case anthropicBlockText:
+				b := &anthropicStreamBlock{kind: cb.Type}
+				blockLog[e.Index] = b
+				writeText(b, cb.Text)
+				continue
+			case anthropicBlockToolUse:
+				blockLog[e.Index] = &anthropicStreamBlock{kind: cb.Type, id: cb.ID}
 				toolUseMap[e.Index] = &toolUseAccum{
-					id:   cb.ID,
-					name: cb.Name,
+					id:      cb.ID,
+					name:    cb.Name,
+					initial: cb.JSON.Input.Raw(),
 				}
 				// An announcement is a hint, not output: it goes to onChunk
 				// directly, as the openai path does, so a stream cut while the
@@ -214,8 +306,13 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageDeltaEvent:
-			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
-			outputTokens = int(e.Usage.OutputTokens)
+			// A usage-only update may follow the terminal delta.
+			if e.Delta.StopReason != "" {
+				stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
+			}
+			if e.Usage.JSON.OutputTokens.Valid() {
+				outputTokens = int(e.Usage.OutputTokens)
+			}
 			// A final delta normally carries only output usage. Anthropic may
 			// also replace the input counters after a model fallback mid-stream.
 			if anthropicDeltaReportsInput(e.Usage) {
@@ -234,6 +331,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			progress()
 
 		case anthropic.MessageStartEvent:
+			outputTokens = int(e.Message.Usage.OutputTokens)
 			uncachedInput = e.Message.Usage.InputTokens
 			cacheCreation = e.Message.Usage.CacheCreationInputTokens
 			cacheRead = e.Message.Usage.CacheReadInputTokens
@@ -243,6 +341,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		}
 	}
 
+	fullContent := contentBuf.String()
 	if err := stream.Err(); err != nil {
 		if errors.Is(err, context.Canceled) {
 			partialTools := finalizeAnthropicToolUses()
@@ -259,7 +358,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 					Content:            fullContent,
 					ToolCalls:          partialTools,
 					Reasoning:          thinkingBuf.String(),
-					ReasoningSignature: thinkingSig,
+					ReasoningSignature: thinkingSignature(),
 					StopReason:         sr,
 					InputTokens:        inputTokens,
 					OutputTokens:       outputTokens,
@@ -283,7 +382,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 				return &Response{
 					Content:            fullContent,
 					Reasoning:          thinkingBuf.String(),
-					ReasoningSignature: thinkingSig,
+					ReasoningSignature: thinkingSignature(),
 					ToolCalls:          whole,
 					InputTokens:        inputTokens,
 					OutputTokens:       outputTokens,
@@ -301,7 +400,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			return &Response{
 				Content:            fullContent,
 				Reasoning:          thinkingBuf.String(),
-				ReasoningSignature: thinkingSig,
+				ReasoningSignature: thinkingSignature(),
 				ToolCalls:          whole,
 				InputTokens:        inputTokens,
 				OutputTokens:       outputTokens,
@@ -324,7 +423,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			return &Response{
 				Content:            fullContent,
 				Reasoning:          thinkingBuf.String(),
-				ReasoningSignature: thinkingSig,
+				ReasoningSignature: thinkingSignature(),
 				ToolCalls:          whole,
 				InputTokens:        inputTokens,
 				OutputTokens:       outputTokens,
@@ -344,7 +443,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		Content:            fullContent,
 		ToolCalls:          toolCalls,
 		Reasoning:          thinkingBuf.String(),
-		ReasoningSignature: thinkingSig,
+		ReasoningSignature: thinkingSignature(),
 		StopReason:         stopReason,
 		InputTokens:        inputTokens,
 		OutputTokens:       outputTokens,
@@ -354,6 +453,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 
 // splitMessages extracts the system message and converts messages to Anthropic format.
 func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthropic.MessageParam, error) {
+	if err := validateAnthropicReasoningEffort(p.model, p.reasoningEffort); err != nil {
+		return "", nil, err
+	}
 	var system string
 	var result []anthropic.MessageParam
 	var skippedTrailingAssistant bool
@@ -370,24 +472,13 @@ func (p *anthropicProvider) splitMessages(messages []Message) (string, []anthrop
 			skippedTrailingAssistant = false
 
 		case RoleAssistant:
-			var blocks []anthropic.ContentBlockParamUnion
-			// Extended thinking requires the signed thinking block to be replayed (first,
-			// before tool_use) when thinking is enabled, or the API rejects the turn. The text
-			// must be the exact unmodified reasoning so the signature validates.
-			if p.thinkingEnabled() && m.ReasoningSignature != "" && m.Reasoning != "" {
-				blocks = append(blocks, anthropic.NewThinkingBlock(m.ReasoningSignature, m.Reasoning))
-			}
-			if strings.TrimSpace(m.Content) != "" {
-				blocks = append(blocks, anthropic.NewTextBlock(m.Content))
-			}
-			for _, tc := range m.ToolCalls {
-				var inputMap map[string]interface{}
-				_ = json.Unmarshal([]byte(tc.InputJSON), &inputMap)
-				blocks = append(blocks, anthropic.NewToolUseBlock(tc.ID, inputMap, tc.Name))
-			}
+			// Thinking requires the signed thinking blocks to be replayed
+			// unchanged (in front of the tool_use they lead to) when thinking is
+			// on, or the API rejects the turn.
+			blocks := anthropicAssistantBlocks(m, p.thinkingEnabled())
 			if len(blocks) == 0 {
-				// Nothing in this assistant turn can be replayed. In particular,
-				// a signature without thinking text cannot form a valid block.
+				// Nothing in this assistant turn can be replayed: no text, no
+				// call, and no thinking this request takes back.
 				skippedTrailingAssistant = true
 				continue
 			}
@@ -448,7 +539,27 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 	}
 
 	budget := anthropicThinkingBudget(p.reasoningEffort, p.maxTokens)
-	if budget >= anthropicMinThinkingBudget {
+	if thinking := config.ClaudeThinkingFor(p.model); thinking.Adaptive {
+		// These models refuse a thinking budget: the level is the output
+		// effort, and no level keeps the model's own default (thinking on or
+		// off, by model). The summarized display gives the chat readable
+		// reasoning; the API default sends thinking blocks with empty text.
+		switch {
+		case p.reasoningEffort == reasoningOff:
+			params.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
+		case p.reasoningEffort == "" && !thinking.OnByDefault:
+			// Opus 4.7 and 4.8 think only when a request asks them to.
+		default:
+			params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{
+				Display: anthropic.ThinkingConfigAdaptiveDisplaySummarized,
+			}}
+			if p.reasoningEffort != "" {
+				params.OutputConfig.Effort = anthropic.OutputConfigEffort(p.reasoningEffort)
+			}
+		}
+		// Adaptive models do not take sampling parameters, even with thinking
+		// disabled. Validate rejects a caller's non-default temperature.
+	} else if budget >= anthropicMinThinkingBudget {
 		// Extended thinking requires room for a response beyond the thinking budget
 		// and forbids a custom temperature (only the default is allowed).
 		if params.MaxTokens <= budget {
@@ -507,22 +618,30 @@ func (p *anthropicProvider) parseResponse(resp anthropic.Message) (*Response, er
 		CachedInputTokens: int(resp.Usage.CacheReadInputTokens),
 	}
 
+	var blocks []anthropicReplayBlock
 	for _, block := range resp.Content {
 		switch b := block.AsAny().(type) {
 		case anthropic.TextBlock:
 			r.Content += b.Text
+			blocks = append(blocks, anthropicReplayBlock{Type: anthropicBlockText, Text: b.Text})
 		case anthropic.ThinkingBlock:
+			if b.Thinking != "" && r.Reasoning != "" {
+				r.Reasoning += "\n\n"
+			}
 			r.Reasoning += b.Thinking
-			// Last signature wins; the common case is a single thinking block per turn.
-			r.ReasoningSignature = b.Signature
+			blocks = append(blocks, anthropicReplayBlock{Type: anthropicBlockThinking, Thinking: b.Thinking, Signature: b.Signature})
+		case anthropic.RedactedThinkingBlock:
+			blocks = append(blocks, anthropicReplayBlock{Type: anthropicBlockRedacted, Data: b.Data})
 		case anthropic.ToolUseBlock:
 			r.ToolCalls = append(r.ToolCalls, ToolCall{
 				ID:        b.ID,
 				Name:      b.Name,
 				InputJSON: string(b.Input),
 			})
+			blocks = append(blocks, anthropicReplayBlock{Type: anthropicBlockToolUse, ID: b.ID})
 		}
 	}
+	r.ReasoningSignature = anthropicThinkingSignature(blocks)
 
 	return r, nil
 }

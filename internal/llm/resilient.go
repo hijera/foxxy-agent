@@ -29,6 +29,11 @@ const (
 
 // ResilientOptions configures retry and pacing for LLM calls.
 type ResilientOptions struct {
+	// Name and Model say which provider row the wrapper calls
+	// (ProviderInput.Name and .Model): they label the CallEvent of every
+	// attempt. A bare wrapper leaves them empty.
+	Name, Model string
+
 	RetryMax int
 	// RetryDisabled means retries were explicitly turned off (llm_retry_max: 0):
 	// a zero RetryMax alone still falls back to the default, so the zero value
@@ -118,7 +123,7 @@ func (p *resilientProvider) Unwrap() Provider { return p.inner }
 func (p *resilientProvider) Complete(ctx context.Context, messages []Message, tools []ToolDefinition) (*Response, error) {
 	ctx, finish := startDiagnosticCall(ctx, "complete")
 	defer finish()
-	resp, err := p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	resp, err := p.callWithRetry(ctx, func(ctx context.Context, _ *attemptClock) (*Response, error) {
 		return p.inner.Complete(ctx, messages, tools)
 	})
 	if !isVisionRejection(err, messages) {
@@ -126,7 +131,8 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		return p.inner.Complete(ctx, stripped, tools)
 	})
 }
@@ -134,6 +140,7 @@ func (p *resilientProvider) Complete(ctx context.Context, messages []Message, to
 func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
 	ctx, finish := startDiagnosticCall(ctx, "stream")
 	defer finish()
+	hasReceiver := onChunk != nil && ctx.Value(idleGuardOnlyKey{}) == nil
 	started := time.Now()
 	var first sync.Once
 	// Only a request the endpoint refused outright can be safely re-issued: once a
@@ -151,18 +158,19 @@ func (p *resilientProvider) Stream(ctx context.Context, messages []Message, tool
 			onChunk(c)
 		}
 	}
-	resp, err := p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	resp, err := p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
 		attempt.Add(1)
-		return p.inner.Stream(ctx, messages, tools, guarded)
+		return p.inner.Stream(ctx, messages, tools, clock.watch(guarded, hasReceiver))
 	})
 	if emitted.Load() || !isVisionRejection(err, messages) {
 		return resp, err
 	}
 	p.logVisionFallback(ctx, err)
 	stripped := messagesWithoutImages(messages)
-	return p.callWithRetry(ctx, func(ctx context.Context) (*Response, error) {
+	return p.callWithRetry(ctx, func(ctx context.Context, clock *attemptClock) (*Response, error) {
+		clock.retry = true
 		attempt.Add(1)
-		return p.inner.Stream(ctx, stripped, tools, guarded)
+		return p.inner.Stream(ctx, stripped, tools, clock.watch(guarded, hasReceiver))
 	})
 }
 
@@ -174,7 +182,7 @@ func (p *resilientProvider) logVisionFallback(ctx context.Context, err error) {
 		"error", err)
 }
 
-func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.Context) (*Response, error)) (*Response, error) {
+func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.Context, *attemptClock) (*Response, error)) (*Response, error) {
 	var lastErr error
 	start := time.Now()
 	// What the caller's unit of work had spent on limits before this call:
@@ -195,7 +203,9 @@ func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.C
 		attemptStart := time.Now()
 		diagnosticEvent(ctx, "llm.attempt.start", "attempt", attempt+1)
 		allowance.recordAttempt(attempt > 0)
-		resp, err := fn(ctx)
+		clock := &attemptClock{began: time.Now(), retry: attempt > 0}
+		resp, err := fn(ctx, clock)
+		p.observeAttempt(clock, resp, err)
 		diagnosticEvent(ctx, "llm.attempt.end", "attempt", attempt+1, "elapsed_ms", time.Since(attemptStart).Milliseconds(), "status", httpStatusFromError(err), "failed", err != nil)
 		p.markCallFinished()
 		if err == nil {
@@ -534,6 +544,17 @@ func isRetryableLLMError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
+	// The message of an in-band error can itself describe a transport
+	// failure. Never replay a delivered delta, whatever the message says.
+	var sse *streamServerError
+	if errors.As(err, &sse) && sse.emitted {
+		return false
+	}
+	// Retrying a context refusal requires a smaller request, even when
+	// the provider wraps it in an otherwise retryable status.
+	if IsContextOverflow(err) {
+		return false
+	}
 	// Ahead of the deadline gate: a dial that ran out of time matches
 	// context.DeadlineExceeded just like the caller's own timer does, and
 	// the caller's timer is already ruled out by the ctx.Err() check in
@@ -729,6 +750,12 @@ func httpStatusFromError(err error) int {
 		return dev.status
 	}
 	s := err.Error()
+	if code := outageStatusFromText(s); code != 0 {
+		return code
+	}
+	// The fallback also sees counts in the middle of a message. Remove
+	// complete counts before looking for a status anywhere in the text.
+	s = tokenCountInError.ReplaceAllString(s, "")
 	for _, code := range []int{429, 408, 500, 502, 503, 504} {
 		needle := strconv.Itoa(code)
 		if strings.Contains(s, needle+" ") || strings.Contains(s, `"code":"`+needle+`"`) {
@@ -736,6 +763,28 @@ func httpStatusFromError(err error) int {
 		}
 	}
 	return 0
+}
+
+const tokenCountSuffix = `\s+(?:(?:input|output|prompt|completion)\s+)?tokens?\b`
+
+var (
+	tokenCountInError   = regexp.MustCompile(`(?i)\b\d+` + tokenCountSuffix)
+	labeledOutageStatus = regexp.MustCompile(`(?i)\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)(?:\s*[:=]\s*|\s+)(408|429|5\d\d)\b`)
+	leadingOutageStatus = regexp.MustCompile(`(?i)(?:^|\b(?:codex|openai|anthropic) (?:stream|complete):)\s*(408|429|5\d\d)\b(` + tokenCountSuffix + `)?`)
+)
+
+// A flattened error can start with a bare status, including just after
+// the provider prefix. Keep "503 input tokens" a count in that position.
+func outageStatusFromText(text string) int {
+	match := labeledOutageStatus.FindStringSubmatch(text)
+	if match == nil {
+		match = leadingOutageStatus.FindStringSubmatch(text)
+		if match == nil || match[2] != "" {
+			return 0
+		}
+	}
+	code, _ := strconv.Atoi(match[1])
+	return code
 }
 
 // HTTPStatus returns the HTTP status behind a provider error, or 0 when the error is not an
@@ -767,6 +816,8 @@ func WithAgentResilience(in ProviderInput, retryMax, retryBaseMS, minIntervalMS 
 
 func applyResilientWrap(p Provider, in ProviderInput) Provider {
 	return wrapResilient(p, ResilientOptions{
+		Name:           in.Name,
+		Model:          in.Model,
 		RetryMax:       in.RetryMax,
 		RetryDisabled:  in.RetryDisabled,
 		RetryBase:      in.RetryBase,
