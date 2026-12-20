@@ -147,8 +147,6 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     // Renewed only with an address the board signed since: the same one
     // again would end as soon.
     const nearEnd = Date.now() >= loaded.renewAt && frame.url !== loaded.url;
-    // The frame pointed at another page or root keeps its stamp and its
-    // generation, and its page changes all the same.
     if (
       frame.stamp !== loaded.stamp ||
       frame.gen !== loaded.gen ||
@@ -211,6 +209,12 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     return () => window.clearInterval(timer);
   }, [props.sessionId, props.file, frame.id, loaded.stamp]);
 
+  // The cleanup must identify the last loaded page, even after navigation.
+  const reportStamp = useRef(loaded.stamp);
+  useEffect(() => {
+    reportStamp.current = loaded.stamp;
+  }, [loaded.stamp]);
+
   // Put away (the window closing, the frame removed): say so, best effort.
   useEffect(() => {
     const sid = props.sessionId;
@@ -222,7 +226,12 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
         sid,
         file,
         id,
-        { stamp: "", loaded: b.loadedFlag, closed: true, console: [] },
+        {
+          stamp: reportStamp.current,
+          loaded: b.loadedFlag,
+          closed: true,
+          console: [],
+        },
         true,
       );
     };

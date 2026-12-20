@@ -141,11 +141,11 @@ func (s *Server) frameJSON(sessionID, file string, f canvas.Frame, now time.Time
 	out := canvasFrameJSON{
 		ID: f.ID, Path: f.Path, Root: f.Root, Title: f.Title, Device: f.Device, Width: f.Width, Height: f.Height,
 		X: f.X, Y: f.Y, AddedBy: f.AddedBy, Gen: f.Gen,
-		Stamp:     canvas.Stamp(f.Workspace, f.Root),
+		Stamp:     f.ReportStamp(),
 		URL:       canvasFilePrefix + token + "/" + escapeSlashPath(f.PageInRoot()),
 		ExpiresAt: now.Add(canvas.CapabilityTTL).UTC(),
 	}
-	if rep, ok := canvas.DefaultReports().Get(sessionID, canvas.NodeKey(file, f.ID)); ok {
+	if rep, ok := canvas.DefaultReports().Get(sessionID, canvas.NodeKey(file, f.ID)); ok && rep.Stamp == out.Stamp {
 		sum := &canvasReportSummary{Stamp: rep.Stamp, Loaded: rep.Loaded, Closed: rep.Closed, Error: rep.Error, Title: rep.Title, At: rep.At}
 		for _, e := range rep.Console {
 			if e.Level == "warning" {
@@ -354,7 +354,8 @@ func (s *Server) canvasReport(w http.ResponseWriter, r *http.Request) {
 		writeCanvasError(w, err)
 		return
 	}
-	if _, ok := b.Frame(frame); !ok {
+	current, ok := b.Frame(frame)
+	if !ok {
 		writeSubagentsError(w, http.StatusNotFound, "no such frame on the canvas")
 		return
 	}
@@ -368,6 +369,12 @@ func (s *Server) canvasReport(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, maxCanvasReportBytes)).Decode(&req) != nil {
 		writeSubagentsError(w, http.StatusBadRequest, "invalid report")
+		return
+	}
+	// A browser can finish a previous load after navigation or rotation.
+	// Acknowledge obsolete reports without overwriting the current page.
+	if req.Stamp != current.ReportStamp() {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	canvas.DefaultReports().Put(canvas.Report{

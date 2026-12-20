@@ -195,7 +195,8 @@ test("a frame is its page in a sandbox that grants no origin, at its own size", 
   );
   expect(el.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(el.getAttribute("src")).toBe(
-    new URL("/foxxycode/canvas/tok.sig/index.html", window.location.origin).href,
+    new URL("/foxxycode/canvas/tok.sig/index.html", window.location.origin)
+      .href,
   );
   // At its own size in the world layer; the camera scales the layer.
   const box = screen.getByTestId("canvas-frame");
@@ -374,6 +375,13 @@ test("a new stamp reloads that frame alone", async () => {
   expect(oneAfter).not.toBe(oneBefore);
   expect(oneAfter).toContain("/foxxycode/canvas/tok2.sig/");
   expect(twoAfter).toBe(twoBefore);
+  view.unmount();
+  const closed = fetches
+    .filter(({ url }) => url.includes("/report"))
+    .map(({ init }) => JSON.parse(String(init?.body)))
+    .filter((report) => report.closed)
+    .map((report) => report.stamp);
+  expect(closed.sort()).toEqual(["s2", "t1"]);
 });
 
 test("a document that leaves with no next one saying ready left the canvas", async () => {
