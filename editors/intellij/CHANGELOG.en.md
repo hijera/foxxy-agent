@@ -7,7 +7,13 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-20
+
+**Unsent messages stay with their drafts.**
+If you switch folders or chats while the first message is being prepared and it cannot
+be sent, you can reopen it in History. Its text and attachments stay out of the new chat.
+
+## 0.3.73 — 2026-12-19
 
 **New contact email.**
 For questions about the FoxxyCode plugin, write to hi-jera@yandex.ru. The plugin manifest now lists this address.

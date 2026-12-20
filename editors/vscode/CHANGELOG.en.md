@@ -8,6 +8,12 @@
 
 # FoxxyCode for VS Code changes
 
+## Unreleased — 2026-12-20
+
+**Unsent messages stay with their drafts.**
+If you switch folders or chats while the first message is being prepared and it cannot
+be sent, you can reopen it in History. Its text and attachments stay out of the new chat.
+
 ## 0.3.72 — 2026-12-19
 
 **Downloads and installation on the FoxxyCode website.**

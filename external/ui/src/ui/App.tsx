@@ -12,7 +12,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, SetStateAction } from "react";
 import { ChatScreen } from "./chat/ChatScreen";
 import { useStableHandler } from "./components/useStableHandler";
 import type { QueuedMessage, QueueMode } from "./chat/Composer";
@@ -436,6 +436,12 @@ type WorkspaceSelection = Readonly<{
   vcs?: "git" | "svn";
 }>;
 
+type RecoveredDraft = {
+  workspace: WorkspaceSelection | null;
+  files: File[];
+  notice: string;
+};
+
 type SchedulerEditorState =
   | null
   | { mode: "create" }
@@ -656,7 +662,7 @@ export function App() {
   }
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
-  const [composerFiles, setComposerFiles] = useState<File[]>([]);
+  const [sharedFiles, setSharedFiles] = useState<File[]>([]);
   // Workspace context chips: folder / git branch / worktree state per session.
   const [svnFolderPref, setSvnFolderPref] = useState(false);
   const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(
@@ -698,6 +704,35 @@ export function App() {
   const [activeDraftId, setActiveDraftId] = useState(() =>
     initialRoute.branch === "draft" ? initialRoute.draftId.trim() : "",
   );
+  // Two different new chats can both have an empty session id. Back to the
+  // same start screen keeps its identity, an explicit new chat replaces it.
+  const firstDraftEpoch = useRef(0);
+  const [recoveredDrafts, setRecoveredDrafts] = useState(
+    () => new Map<string, RecoveredDraft>(),
+  );
+  const recoveredDraft = recoveredDrafts.get(activeDraftId);
+  const composerFiles = recoveredDraft?.files ?? sharedFiles;
+  const setRecoveredFiles = useCallback(
+    (update: SetStateAction<File[]>) => {
+      setRecoveredDrafts((prev) => {
+        const current = prev.get(activeDraftId);
+        if (!current) return prev;
+        const files = typeof update === "function" ? update(current.files) : update;
+        return new Map(prev).set(activeDraftId, { ...current, files });
+      });
+    },
+    [activeDraftId],
+  );
+  const setComposerFiles = recoveredDraft ? setRecoveredFiles : setSharedFiles;
+  function removeDraft(id: string) {
+    setClientDraftSessions(removeClientDraftSession(id));
+    setRecoveredDrafts((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  }
   useEffect(() => setWorkspaceError(""), [sessionId, activeDraftId]);
   const [permissionPendingSids, setPermissionPendingSids] = useState<
     Set<string>
@@ -1952,8 +1987,7 @@ export function App() {
   // Why the last first send of a new chat was not sent, shown on the start
   // screen it returned to (issue #357); cleared by the next send.
   const [startNotice, setStartNotice] = useState("");
-  // What the start screen gets back when a first send returns to it: set just
-  // before the route leaves the chat, taken by the effect that sees it go.
+  // Only for the immediate return from the failed session to its own draft.
   const startScreenRestoreRef = useRef<{
     text: string;
     files: File[];
@@ -2648,6 +2682,23 @@ export function App() {
       }
     }, [sessionId]);
 
+  const recoveredWorkspace = recoveredDraft?.workspace;
+  const recoveredNotice = recoveredDraft?.notice;
+  useLayoutEffect(() => {
+    if (activeDraftId) firstDraftEpoch.current += 1;
+    if (sessionId || startScreenRestoreRef.current) return;
+    setStartNotice(recoveredNotice ?? "");
+    if (recoveredWorkspace === undefined) return;
+    setPendingWorkspace(recoveredWorkspace);
+    return () => setPendingWorkspace(null);
+  }, [
+    activeDraftId,
+    sessionId,
+    recoveredWorkspace,
+    recoveredNotice,
+    setPendingWorkspace,
+  ]);
+
   // Load the workspace context whenever the viewed session changes. A pending
   // home workspace survives the route change so the next chat starts where the
   // user left off, and is read again for the branch it is on now.
@@ -2664,7 +2715,10 @@ export function App() {
       void switchWorkspace({ path: String(wanted?.path ?? "") });
       return;
     }
-    if (!sessionId && pendingWorkspaceRef.current?.path) {
+    if (
+      !sessionId &&
+      (pendingWorkspaceRef.current?.path || recoveredWorkspace !== undefined)
+    ) {
       void refreshHomeWorkspace();
       return;
     }
@@ -2679,6 +2733,8 @@ export function App() {
     void refreshWorkspaceContext(sessionId);
   }, [
     sessionId,
+    activeDraftId,
+    recoveredWorkspace,
     refreshWorkspaceContext,
     refreshHomeWorkspace,
     newChatWorkspaceEpoch,
@@ -2740,6 +2796,18 @@ export function App() {
     };
   }, [sessionId, refreshHomeWorkspace]);
 
+  function pickComposerFolder(path: string) {
+    // Reconfirming the displayed folder (including the server default) in
+    // the dialog is a refresh. Preserve the branch and any first send.
+    if (!sessionId && path === chatWorkspace) {
+      writeLastWorkspaceDir(path);
+      setWorkspaceError("");
+      void refreshHomeWorkspace();
+      return;
+    }
+    void switchWorkspace({ path });
+  }
+
   async function switchWorkspace(
     payload: {
       path?: string;
@@ -2749,20 +2817,19 @@ export function App() {
     },
     remoteRef?: string,
   ) {
-    workspacePickRef.current += 1;
     const sid = sessionId.trim();
     setWorkspaceError("");
+    if (!sid && payload.path) {
+      writeLastWorkspaceDir(payload.path);
+      firstDraftEpoch.current += 1;
+      setStartNotice("");
+    }
+    workspacePickRef.current += 1;
     if (!sid) {
       // No session yet: remember the choice and preview the target context.
-      // A folder picked is this browser's for the next start screen too.
-      if (payload.path) {
-        writeLastWorkspaceDir(payload.path);
-      }
       const picked = pendingWorkspaceRef.current;
-      const keepPick =
-        !payload.path || payload.path === (picked?.path ?? workspaceCtx?.path);
       setPendingWorkspace({
-        ...(keepPick ? picked : null),
+        ...(payload.path ? null : picked),
         ...payload,
         ...(payload.branch ? { branchRef: remoteRef } : {}),
       });
@@ -5246,6 +5313,8 @@ export function App() {
     // The chat left hands nothing of its workspace to the next one: the start
     // screen opens on the folder last picked in this browser (the effect on
     // the session id reads it once the chat is gone), on that folder's branch.
+    firstDraftEpoch.current += 1;
+    setStartNotice("");
     persistComposerDraftBeforeLeave();
     setSessionsOpen(false);
     setSchedulerOpen(false);
@@ -5280,8 +5349,7 @@ export function App() {
       if (!ok) {
         return;
       }
-      const rows = removeClientDraftSession(id);
-      setClientDraftSessions(rows);
+      removeDraft(id);
       if (id === activeDraftId || id === sidebarActiveId) {
         setSessionsOpen(false);
         goHome();
@@ -5755,7 +5823,7 @@ export function App() {
       startScreenRestoreRef.current = null;
       setItems([]);
       if (back) restorePastes("", back.pastes);
-      setDraft(back ? back.text : "");
+      if (!activeDraftId) setDraft(back ? back.text : "");
       if (back && back.files.length > 0) setComposerFiles(back.files);
       setSessionLoading(false);
       void loadSessionsList(true);
@@ -6750,6 +6818,7 @@ export function App() {
     // A folder preview can fail or a different chat can open during that wait.
     const submittedWorkspace = pendingWorkspaceRef.current;
     const submittedPick = workspacePickRef.current;
+    const submittedDraft = isNewChatFirstSend ? ++firstDraftEpoch.current : 0;
     setStartNotice("");
     let releaseSessionId: ((id: string) => void) | undefined;
     const sessionIdWhenKnown = isNewChatFirstSend
@@ -6787,19 +6856,42 @@ export function App() {
           ...prev.filter((f) => !files.includes(f)),
         ]);
     };
-    // A refused first send belongs on the start screen, even if a different
-    // conversation has opened while this request was waiting.
-    const restoreFirstDraft = () => {
-      if (!opts?.restoreOnRefusal) return;
-      if (!viewedSessionIdRef.current.trim()) {
-        restoreToComposer("");
-      } else {
-        startScreenRestoreRef.current = {
-          text,
-          pastes: sentPastes,
-          files: opts.files ?? [],
-        };
+    const restoreFirstDraft = (notice = "") => {
+      const viewing = viewedSessionIdRef.current.trim();
+      const returning = !!restoreKey && viewing === restoreKey;
+      if (returning || (!viewing && submittedDraft === firstDraftEpoch.current)) {
+        setStartNotice(notice);
+        if (!opts?.restoreOnRefusal) return;
+        if (returning) {
+          startScreenRestoreRef.current = {
+            text,
+            pastes: sentPastes,
+            files: opts.files ?? [],
+          };
+        } else {
+          restoreToComposer(activeDraftId);
+        }
+        return;
       }
+      if (!opts?.restoreOnRefusal) return;
+      // Another composer is open. Give the refused send its own History row
+      // and keep the original File objects in this tab, never in localStorage.
+      const localId = newClientDraftId();
+      restorePastes(localId, sentPastes);
+      setRecoveredDrafts((prev) =>
+        new Map(prev).set(localId, {
+          workspace: submittedWorkspace,
+          files: opts.files ?? [],
+          notice,
+        }),
+      );
+      setClientDraftSessions(
+        upsertClientDraftSession({
+          localId,
+          draftText: text,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
     };
     const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
@@ -6810,11 +6902,12 @@ export function App() {
       for (const url of optimisticBlobUrls) URL.revokeObjectURL(url);
       optimisticBlobUrls = [];
       if (
+        returningHome ||
         !opts?.restoreOnRefusal ||
         (key && viewedSessionIdRef.current.trim() !== key)
       )
         return;
-      restoreToComposer(returningHome ? "" : key || sidebarActiveId);
+      restoreToComposer(key || sidebarActiveId);
     };
     // The opened session's settings are still being read, so the selectors
     // name another session's, and what a prompt takes from them (the mode as
@@ -6854,6 +6947,7 @@ export function App() {
           ]);
           if (
             viewedSessionIdRef.current.trim() ||
+            submittedDraft !== firstDraftEpoch.current ||
             submittedWorkspace !== pendingWorkspaceRef.current
           ) {
             // The folder shown at submission is no longer the active pick.
@@ -6872,9 +6966,7 @@ export function App() {
         setPermissionMode(startPermissionMode);
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
         if (activeDraftId.trim()) {
-          setClientDraftSessions(
-            removeClientDraftSession(activeDraftId.trim()),
-          );
+          removeDraft(activeDraftId.trim());
           setActiveDraftId("");
         }
         openSessionFromRoute(sid);
@@ -7088,10 +7180,9 @@ export function App() {
             });
           naming?.cancel();
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
-          setStartNotice(
+          restoreFirstDraft(
             t("app.workspacePrepareFailed", { reason: workspaceFailed }),
           );
-          restoreFirstDraft();
           if (viewedSessionIdRef.current.trim() === sid) clearSessionRoute();
           completedNormally = true;
           return;
@@ -9841,9 +9932,7 @@ export function App() {
             {...(isDesktopShell() && !isEditorEmbed()
               ? { onNewChatInWorkspace: newChatInWorkspace }
               : {})}
-            onWorkspacePickFolder={(p: string) =>
-              void switchWorkspace({ path: p })
-            }
+            onWorkspacePickFolder={pickComposerFolder}
             onWorkspacePickBranch={(branch, worktree, remoteRef) =>
               void switchWorkspace({ branch, worktree }, remoteRef)
             }
