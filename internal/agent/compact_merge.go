@@ -150,9 +150,10 @@ func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, ins
 	} else {
 		prompt = ""
 	}
+	prefix := carriedPrompt(msgs, prompt)
 	instructions = withChainMergeInstructions(instructions)
 	if prompt != "" {
-		instructions = withInTurnSummaryInstructions(instructions)
+		instructions = withInTurnSummaryInstructions(instructions, prefix.Shortened)
 	}
 	sumWindow, _ := a.contextWindowFor(chain[0].modelID)
 	budget := compactionInputBudget(sumWindow, session.EstimateContextTokens(instructions))
@@ -162,7 +163,7 @@ func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, ins
 	}
 	row := session.NewCompactionSummaryMessage(summary, modelID)
 	if prompt != "" {
-		row = session.NewInTurnCompactionSummaryMessage(prompt, summary, modelID)
+		row = prefix.SummaryMessage(summary, modelID)
 	}
 	a.state.InsertCompactionSummary(blocks[k-1]+1, row)
 	return k, nil

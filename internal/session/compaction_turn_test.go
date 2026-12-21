@@ -828,3 +828,17 @@ func TestTurnStepSplitKeepsAContinuedAnswerTogether(t *testing.T) {
 		t.Fatalf("continued answer = %q", got)
 	}
 }
+
+func TestZeroKeptStepsPreservePendingFollowUps(t *testing.T) {
+	turn := concatMessages([]llm.Message{userMsg("fix")}, stepOf("c1"))
+	end := len(turn)
+	turn = append(turn, followUpMsg("read the screenshot"), followUpMsg("and check the footer"))
+	if idx, ok := TurnStepSplitIndex(turn, 0); !ok || idx != end {
+		t.Fatalf("zero-step split=%d ok=%v want %d", idx, ok, end)
+	}
+	row := NewInTurnCompactionSummaryMessage("fix", "read the file", "m")
+	msgs := concatMessages(turn[:end], []llm.Message{row}, turn[end:], []llm.Message{assistantMsg("done"), userMsg("next")})
+	if idx, ok := CompactionSplitIndex(msgs, 1); !ok || idx != len(msgs)-1 {
+		t.Fatalf("next turn cannot fold the answered follow-ups: idx=%d ok=%v", idx, ok)
+	}
+}

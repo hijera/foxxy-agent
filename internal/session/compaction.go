@@ -101,6 +101,8 @@ const compactionBlockPreamble = "The conversation after the summary above was co
 // same boundary.
 const inTurnSummaryPreamble = "The text above is the message this turn started with, verbatim. FoxxyCode compacted the conversation before this point, including the earlier steps of the work on it. Summary of the compacted part:\n\n"
 
+const shortenedPromptPreamble = "The text above contains the beginning and end of the opening message. Its middle was omitted. The summary includes the earlier steps of the work on it. Summary of the compacted part:\n\n"
+
 // StopHookPrefix marks the follow-up a Stop hook submits as the next user
 // message, so the transcript says where it came from. The text after it is hook
 // output, not something the user typed.
@@ -138,8 +140,8 @@ func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
 // never folded again. ok is false when the tail has no full user turn to fold
 // away.
 //
-// A tail that opens with an assistant message straight after the last summary
-// row is the remainder of a turn whose prompt an in-turn fold took away. That
+// A tail that opens with an assistant step or a follow-up after the last
+// summary belongs to a turn whose prompt an in-turn fold took away. That
 // row counts as the start of a turn, so the remainder can be folded the way any
 // older turn is once a new prompt arrives; a summary followed by a user message
 // is a regular compaction and stays out of the count.
@@ -159,7 +161,7 @@ func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart
 	}
 	blocks, start := LLMWindow(msgs)
 	var userIdx []int
-	if len(blocks) > 0 && start < len(msgs) && msgs[start].Role == llm.RoleAssistant {
+	if len(blocks) > 0 && start < len(msgs) && (msgs[start].Role == llm.RoleAssistant || msgs[start].FollowUp) {
 		userIdx = append(userIdx, start-1)
 	}
 	for i := start; i < len(msgs) && i <= lastTurnStart; i++ {
@@ -179,7 +181,7 @@ func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart
 // TurnStepSplitIndex returns the absolute index in msgs where the last
 // keepSteps steps of the turn being answered begin, for a fold that stays
 // inside the turn. A step is an assistant message with the tool results that
-// follow it, so the boundary is always an assistant message: a batch of
+// follow it, so a kept step starts at an assistant message. A batch of
 // parallel calls is never cut between its call and its results, and the head
 // ends on a complete batch.
 //
@@ -189,7 +191,8 @@ func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart
 // summary row, that row at the start of the window is where the turn starts
 // (an earlier in-turn fold took the prompt away and left the rest of the turn
 // behind it). Steps of earlier turns are not counted. keepSteps below zero
-// counts as zero, and zero keeps nothing: the result is len(msgs). ok is false
+// counts as zero. Zero still keeps follow-ups after the last complete step,
+// since the provider may never have seen them. ok is false
 // when the turn has no more steps than keepSteps, or when there is no turn.
 func TurnStepSplitIndex(msgs []llm.Message, keepSteps int) (idx int, ok bool) {
 	if keepSteps < 0 {
@@ -200,7 +203,11 @@ func TurnStepSplitIndex(msgs []llm.Message, keepSteps int) (idx int, ok bool) {
 		return 0, false
 	}
 	if keepSteps == 0 {
-		return len(msgs), true
+		idx = len(msgs)
+		for idx > steps[len(steps)-1] && isRealUser(msgs[idx-1]) && msgs[idx-1].FollowUp {
+			idx--
+		}
+		return idx, true
 	}
 	return steps[len(steps)-keepSteps], true
 }
@@ -257,21 +264,33 @@ func isUIOnlyRow(m llm.Message) bool {
 	return m.PlanDocument != nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Reasoning) == ""
 }
 
-// NewInTurnCompactionSummaryMessage builds the summary row of a fold that
-// stayed inside the turn being answered. The row becomes the start of the
-// replay window and the prompt it replaced must not vanish with the steps, so
-// the row begins with the prompt itself, verbatim (prompt is already capped by
-// the caller), then says what the text above it is, then carries the summary.
-// The prompt's pictures are not copied onto the row.
-func NewInTurnCompactionSummaryMessage(prompt, summary, model string) llm.Message {
+// InTurnPrompt is the part of the opening request carried ahead of a
+// summary. A shortened request needs a distinct label even after a merge.
+type InTurnPrompt struct {
+	Text      string
+	Shortened bool
+}
+
+// SummaryMessage keeps the prompt and the summary together in the replay
+// window. The original pictures stay in the transcript.
+func (p InTurnPrompt) SummaryMessage(summary, model string) llm.Message {
+	preamble := inTurnSummaryPreamble
+	if p.Shortened {
+		preamble = shortenedPromptPreamble
+	}
 	m := NewCompactionSummaryMessage(summary, model)
-	m.Content = prompt + "\n\n" + inTurnSummaryPreamble + strings.TrimSpace(summary)
+	m.Content = p.Text + "\n\n" + preamble + strings.TrimSpace(summary)
 	return m
+}
+
+// NewInTurnCompactionSummaryMessage carries the whole opening request.
+func NewInTurnCompactionSummaryMessage(prompt, summary, model string) llm.Message {
+	return InTurnPrompt{Text: prompt}.SummaryMessage(summary, model)
 }
 
 // SplitInTurnSummary splits the content of an in-turn summary row, as
 // NewInTurnCompactionSummaryMessage wrote it, into the opening message of the
-// turn in front of the summary, verbatim, and the summary the worker's model
+// turn (possibly shortened) and the summary the worker's model
 // wrote. ok is false for any other content, a plain summary row included.
 //
 // The split is at the first occurrence of the preamble, so every reader of a row
@@ -284,11 +303,15 @@ func SplitInTurnSummary(content string) (prompt, summary string, ok bool) {
 	if strings.HasPrefix(content, compactionSummaryPreamble) || strings.HasPrefix(content, compactionBlockPreamble) {
 		return "", "", false
 	}
-	before, after, found := strings.Cut(content, "\n\n"+inTurnSummaryPreamble)
-	if !found {
+	at := strings.Index(content, "\n\n"+inTurnSummaryPreamble)
+	short := strings.Index(content, "\n\n"+shortenedPromptPreamble)
+	if short >= 0 && (at < 0 || short < at) {
+		return content[:short], content[short+2+len(shortenedPromptPreamble):], true
+	}
+	if at < 0 {
 		return "", "", false
 	}
-	return before, after, true
+	return content[:at], content[at+2+len(inTurnSummaryPreamble):], true
 }
 
 // SummaryReplayText is the text of a summary row as a client that replays the
@@ -296,8 +319,8 @@ func SplitInTurnSummary(content string) (prompt, summary string, ok bool) {
 // with the opening message, which the replay has already shown at its own place,
 // so it is shown from its preamble on.
 func SummaryReplayText(content string) string {
-	if _, summary, ok := SplitInTurnSummary(content); ok {
-		return inTurnSummaryPreamble + summary
+	if prompt, _, ok := SplitInTurnSummary(content); ok {
+		return content[len(prompt)+2:]
 	}
 	return content
 }

@@ -261,6 +261,12 @@ func (a *Agent) foldOnePass(
 			req := compactionRequest(earlier, carry, chunk.body, instructions)
 			resp, callErr := cand.provider.Complete(ctx, req, nil)
 			if callErr == nil {
+				// A nonempty fragment can still be missing whole decisions.
+				// Retry the same pass on a fallback before replacing any rows.
+				if resp.StopReason == "max_tokens" {
+					lastErr = errors.New("compaction summary interrupted by the output limit")
+					break
+				}
 				out := strings.TrimSpace(resp.Content)
 				if out != "" {
 					return out, cand.modelID, chunk.count, nil

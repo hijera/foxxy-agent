@@ -232,13 +232,6 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if splitIdx <= tailStart || onlyCompactCommands(msgs[tailStart:splitIdx]) {
 		return nil, ErrNothingToCompact
 	}
-	// What goes in front of the summary when an in-turn fold takes the turn's
-	// opening prompt out of the window.
-	prefix := ""
-	if plan != nil {
-		prefix = plan.prompt
-	}
-
 	// PreCompact hooks see the trigger and may veto: the manual command
 	// reports the veto, an automatic compaction is skipped for this check. An
 	// in-turn fold and the recovery from a refused request are automatic.
@@ -262,7 +255,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// that the request stays ahead of its summary: in front of it on the first
 	// fold of the turn, in the row of that fold on a later one.
 	if plan != nil && !plan.regular {
-		instructions = withInTurnSummaryInstructions(instructions)
+		instructions = withInTurnSummaryInstructions(instructions, plan.prompt.Shortened)
 	}
 
 	// The summarizer can evict stale results even below the replay gate.
@@ -309,8 +302,8 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// so the row that replaces them begins with it (the prompt's pictures stay
 	// in the transcript; they are not copied onto the row).
 	summaryRow := session.NewCompactionBlockMessage(summary, modelID, len(blocks) > 0)
-	if prefix != "" {
-		summaryRow = session.NewInTurnCompactionSummaryMessage(prefix, summary, modelID)
+	if plan != nil && plan.prompt.Text != "" {
+		summaryRow = plan.prompt.SummaryMessage(summary, modelID)
 		summaryRow.CompactionBlock = true
 	}
 	a.state.InsertCompactionSummary(splitIdx, summaryRow)

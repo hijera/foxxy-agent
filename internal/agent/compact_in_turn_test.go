@@ -430,8 +430,8 @@ func TestInTurnTarget(t *testing.T) {
 	if got := inTurnTargetTokens(49152, 70); got != 17203 {
 		t.Fatalf("target = %d, want 17203: half of 70%% of the window", got)
 	}
-	if got := inTurnTargetTokens(100000, 80); got != 40000 {
-		t.Fatalf("target = %d, want 40000", got)
+	if got := inTurnTargetTokens(1_000_000, 80); got != 400_000 {
+		t.Fatalf("target = %d, want 400000", got)
 	}
 	if got := inTurnTargetTokens(0, 80); got != 0 {
 		t.Fatalf("target = %d for an unknown limit, want 0", got)
@@ -480,7 +480,7 @@ func TestInTurnPromptPrefix(t *testing.T) {
 // names no author: a goal turn's instruction or a woken turn's notice is not the
 // user's request, and the note must not call it so.
 func TestInTurnSummaryInstructions(t *testing.T) {
-	got := withInTurnSummaryInstructions("")
+	got := withInTurnSummaryInstructions("", false)
 	for _, want := range []string{"middle of the agent's work", "stays verbatim ahead of your summary", "what remains to be done"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("note %q does not say %q", got, want)
@@ -490,7 +490,7 @@ func TestInTurnSummaryInstructions(t *testing.T) {
 		t.Fatalf("the note calls the opening message the user's: %q", got)
 	}
 
-	got = withInTurnSummaryInstructions("keep the file paths")
+	got = withInTurnSummaryInstructions("keep the file paths", false)
 	if !strings.HasPrefix(got, "keep the file paths\n\n") || !strings.Contains(got, "stays verbatim") {
 		t.Fatalf("the operator's instructions must come first, then the note: %q", got)
 	}
@@ -1412,4 +1412,41 @@ func TestDeliveredRulesDoesNotCountABlockTheCapCutThrough(t *testing.T) {
 			t.Fatalf("delivered = %v: the block was whole and in the kept head", got)
 		}
 	})
+}
+
+func TestInTurnShortenedPromptPreservesInstructionsThroughMerge(t *testing.T) {
+	const constraint = "Leave every test file unchanged."
+	prompt := strings.Repeat("a", 6000) + constraint + strings.Repeat("b", 6000)
+	st := inTurnSession(t, prompt, 6)
+	p := &compactCannedProvider{t: t, summary: constraint}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	ag.cfg.Models[0].MaxContextTokens = 30000
+	if _, err := ag.CompactSession(t.Context(), CompactOptions{InTurn: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(transcriptText(p.requests[0]), constraint) {
+		t.Fatal("missing constraint in summarizer input")
+	}
+	check := func() {
+		t.Helper()
+		input := transcriptText(p.requests[len(p.requests)-1])
+		if strings.Contains(input, "stays verbatim") || !strings.Contains(input, "constraints and exact values from the omitted middle") {
+			t.Fatal("summarizer was not asked to preserve the omitted constraints")
+		}
+		row := windowOf(st)[0].Content
+		prefix, summary, ok := session.SplitInTurnSummary(row)
+		if !ok || strings.Contains(prefix, constraint) || summary != constraint || strings.Contains(row, "verbatim") ||
+			!strings.Contains(session.SummaryReplayText(row), "middle was omitted") {
+			t.Fatal("shortened prompt or summary lost its boundary or label")
+		}
+	}
+	check()
+	for _, name := range []string{"B", "C"} {
+		st.InsertCompactionSummary(len(st.GetMessages()), chainBlock(name, 1200))
+	}
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 8192, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("merge=%d err=%v", n, err)
+	}
+	check()
 }

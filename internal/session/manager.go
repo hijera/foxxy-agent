@@ -738,14 +738,14 @@ func (m *Manager) currentSender() acp.UpdateSender {
 }
 
 func (m *Manager) makePersist(st *State) func() {
+	if st != nil {
+		st.bundleDeleted = m.store.bundleDeletion(st.SessionDir)
+	}
 	return func() {
 		if m.store == nil || st == nil || strings.TrimSpace(st.SessionDir) == "" {
 			return
 		}
-		if st.superseded.Load() {
-			// Another state owns the bundle now (a resumed child took over
-			// the copy a surface had loaded): two writers would put the older
-			// history back over the run's.
+		if st.writerRetired() {
 			return
 		}
 		if err := m.store.Save(st); err != nil {

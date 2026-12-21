@@ -396,3 +396,28 @@ func TestAMergeOfTheTurnsRowsCountsItsPrompt(t *testing.T) {
 		t.Fatalf("the window holds the prompt %d times, want once", got)
 	}
 }
+
+type interruptedSummaryProvider struct{ compactCannedProvider }
+
+func (p *interruptedSummaryProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+	return &llm.Response{Content: "The user asked to", StopReason: "max_tokens"}, nil
+}
+
+func TestMergeChainRejectsTruncatedSummary(t *testing.T) {
+	st := stateOf(t, []llm.Message{chainBlock("A", 1200), chainBlock("B", 1200), chainBlock("C", 1200)})
+	p := &interruptedSummaryProvider{}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+	before := transcriptText(windowOf(st))
+	n, err := ag.mergeChain(t.Context(), chain, "", 8192, nil)
+	if err == nil || n != 0 || transcriptText(windowOf(st)) != before {
+		t.Fatalf("interrupted merge changed the chain: merged=%d err=%v", n, err)
+	}
+	fallback := &compactCannedProvider{t: t, summary: "complete summary"}
+	chain = append(chain, compactionCandidate{provider: fallback, modelID: "fake/backup"})
+	n, err = ag.mergeChain(t.Context(), chain, "", 8192, nil)
+	row := windowOf(st)[0]
+	if err != nil || n != 2 || row.Model != "fake/backup" || !strings.Contains(row.Content, fallback.summary) {
+		t.Fatalf("fallback merge: merged=%d model=%s err=%v", n, row.Model, err)
+	}
+}

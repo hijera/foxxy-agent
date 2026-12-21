@@ -337,6 +337,8 @@ type State struct {
 	// resumed run takes its live entry over: from then on the copy's persist
 	// hook writes nothing, since the run's state owns the bundle.
 	superseded atomic.Bool
+	// Bound once before publication. Shared across unloads until deletion.
+	bundleDeleted *atomic.Bool
 	// bundleDeferred says the session's bundle waits for its first prompt
 	// (Manager.SetDeferNewSessionBundle): SessionDir is empty until then.
 	bundleDeferred atomic.Bool
@@ -694,6 +696,10 @@ func (s *State) Subagent() *SubagentMeta {
 // supersede retires a writer when its bundle is deleted or taken over by
 // another state of the same session.
 func (s *State) supersede() { s.superseded.Store(true) }
+
+func (s *State) writerRetired() bool {
+	return s.superseded.Load() || (s.bundleDeleted != nil && s.bundleDeleted.Load())
+}
 
 // IsSubagentRun reports whether this session is a child spawned by another
 // session, and therefore a read-only transcript for everyone but its own run.

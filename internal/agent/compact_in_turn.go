@@ -158,7 +158,8 @@ func inTurnTargetTokens(limit, thresholdPercent int) int {
 	if limit <= 0 {
 		return 0
 	}
-	return limit * thresholdPercent * inTurnAimPercent / 10000
+	// Million-token windows can overflow a 32-bit intermediate product.
+	return int(int64(limit) * int64(thresholdPercent) * inTurnAimPercent / 10000)
 }
 
 // inTurnPromptPrefix is what goes in front of the summary: the opening prompt,
@@ -208,13 +209,22 @@ func (a *Agent) inTurnPrefix(msgs []llm.Message, split, limit int) (prefix strin
 	return inTurnPromptPrefix(msgs[open].Content, limit), true
 }
 
-// withInTurnSummaryInstructions tells the summarizer the transcript it reads
-// stops in the middle of the work, and that the message the turn answers is
-// kept verbatim ahead of its summary.
-func withInTurnSummaryInstructions(instructions string) string {
+// Compare with the stored request rather than guessing from marker text
+// the user could have typed. A picture-only request uses a synthetic label.
+func carriedPrompt(msgs []llm.Message, text string) session.InTurnPrompt {
+	open, ok := session.OpeningPromptIndex(msgs)
+	shortened := ok && text != "" && strings.TrimSpace(msgs[open].Content) != "" && text != msgs[open].Content
+	return session.InTurnPrompt{Text: text, Shortened: shortened}
+}
+
+func withInTurnSummaryInstructions(instructions string, shortened bool) string {
+	promptNote := "That message stays verbatim ahead of your summary, so do not repeat it. "
+	if shortened {
+		promptNote = "Only the beginning and end of the opening message stay ahead of your summary. " +
+			"Preserve all requirements, constraints and exact values from the omitted middle, including any already captured in earlier summaries. "
+	}
 	note := "The transcript ends in the middle of the agent's work on the message this turn started with. " +
-		"That message stays verbatim ahead of your summary, so do not repeat it. " +
-		"Summarize what was done for it so far, what it found, the files touched, and what remains to be done."
+		promptNote + "Summarize what was done for it so far, what it found, the files touched, and what remains to be done."
 	if instructions == "" {
 		return note
 	}
@@ -258,7 +268,7 @@ type inTurnPlan struct {
 	inTurnSplit
 	// prompt is the text that begins the summary row of a step boundary, already
 	// capped; empty for a regular boundary and for a history with no prompt.
-	prompt string
+	prompt session.InTurnPrompt
 }
 
 // planInTurn decides where an in-turn compaction cuts, and the prompt that goes
@@ -280,8 +290,10 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 	overhead := a.requestOverhead()
 
 	prefixTokens := 0
+	var prompt session.InTurnPrompt
 	if prefix, ok := a.inTurnPrefix(msgs, len(msgs), limit); ok {
-		prefixTokens = session.EstimateContextTokens(session.NewInTurnCompactionSummaryMessage(prefix, "", "").Content)
+		prompt = carriedPrompt(msgs, prefix)
+		prefixTokens = session.EstimateContextTokens(prompt.SummaryMessage("", "").Content)
 		open, _ := session.OpeningPromptIndex(msgs)
 		kept, _ := selectPictures(msgs[open:open+1], a.modelReadsImages(), nil)
 		prefixTokens += len(kept) * imageTokensEach
@@ -290,7 +302,7 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 	// The summary rows of the chain stay in every request after the fold, in
 	// front of what it keeps, so they come off both budgets. A merge after the
 	// fold can only make them smaller.
-	_, tailStart := session.LLMWindow(msgs)
+	blocks, tailStart := session.LLMWindow(msgs)
 	chain := visible[:tailStart-viewOffset]
 	chainTokens := conversationTokens(chain, a.modelReadsImages()) + session.EstimateContextTokens(compactionSummaryText(chain))
 
@@ -312,7 +324,12 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 	}
 	plan := &inTurnPlan{inTurnSplit: choice}
 	if !choice.regular {
-		plan.prompt, _ = a.inTurnPrefix(msgs, choice.idx, limit)
+		plan.prompt = prompt
+		if prompt.Text == "" {
+			// Later folds keep the first block's prefix where it is.
+			_, prior, _ := turnPromptRow(msgs, blocks)
+			plan.prompt.Shortened = carriedPrompt(msgs, prior).Shortened
+		}
 	}
 	return plan, nil
 }

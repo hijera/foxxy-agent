@@ -804,3 +804,36 @@ func TestForcedEvictionOpensTheGateOnlyAfterARefusal(t *testing.T) {
 		}
 	})
 }
+
+func TestOverflowRecoveryRetainsUnreadQueuedImage(t *testing.T) {
+	p := &recoveryProvider{steps: readSteps(1)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	f.ag.cfg.Models[0].Multimodal = true
+	f.st.OpenMessageQueue()
+	defer f.st.CloseMessageQueue()
+	p.refuse = func(n int) error {
+		switch n {
+		case 0:
+			_, err := f.st.EnqueueMessageWithMode("inspect the new screenshot", session.QueueModeSteer, []acp.ImagePartRef{{Name: "shot.png", DataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/L9kAAAAASUVORK5CYII="}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		case 1:
+			return recoveryRefusalOf(8192, 9000)
+		}
+		return nil
+	}
+	stop, err := f.run(t, "Read notes")
+	if err != nil || len(p.refused) != 1 || len(p.seen) != 2 {
+		t.Fatalf("stop=%s err=%v refused=%d seen=%d", stop, err, len(p.refused), len(p.seen))
+	}
+	orig, _ := selectPictures(p.refused[0], true, nil)
+	retry, _ := selectPictures(p.seen[1], true, nil)
+	saved, _ := selectPictures(f.st.GetMessages(), true, nil)
+	if len(orig) != 1 || len(saved) != 1 || len(retry) != 1 {
+		t.Fatalf("images: saved=%d refused=%d replay=%d", len(saved), len(orig), len(retry))
+	}
+	if strings.Count(transcriptText(p.seen[1]), "inspect the new screenshot") != 1 {
+		t.Fatal("missing or duplicate queued instruction on replay")
+	}
+}
