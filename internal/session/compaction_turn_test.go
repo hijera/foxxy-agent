@@ -56,7 +56,7 @@ func followUpTurn() []llm.Message {
 		stepOf("c1"),
 		[]llm.Message{followUpMsg("also keep the tests green")},
 		stepOf("c2"),
-		[]llm.Message{userMsg(StopHookPrefix + "run the linter")},
+		[]llm.Message{followUpMsg(StopHookPrefix + "run the linter")},
 		stepOf("c3"),
 	)
 }
@@ -100,14 +100,8 @@ func TestOpeningPromptIndex(t *testing.T) {
 	t.Run("without markers the last user message counts", func(t *testing.T) {
 		// A transcript written before the marker existed cannot tell a queued
 		// follow-up from the prompt: its last user message opens the turn.
-		if idx, ok := OpeningPromptIndex(withoutMarkers(turn)); !ok || idx != 5 {
-			t.Fatalf("idx = %d ok = %v, want 5 (the unmarked queued follow-up)", idx, ok)
-		}
-		// A Stop-hook follow-up is known by its prefix and never counts, marker or not.
-		plain := concatMessages([]llm.Message{userMsg("old"), assistantMsg("a"), userMsg("the prompt")}, stepOf("c1"),
-			[]llm.Message{userMsg(StopHookPrefix + "again")}, stepOf("c2"))
-		if idx, ok := OpeningPromptIndex(plain); !ok || idx != 2 {
-			t.Fatalf("idx = %d ok = %v, want 2: a Stop-hook follow-up is never the prompt", idx, ok)
+		if idx, ok := OpeningPromptIndex(withoutMarkers(turn)); !ok || idx != 8 {
+			t.Fatalf("idx = %d ok = %v, want 8 (last unmarked message)", idx, ok)
 		}
 	})
 
@@ -139,7 +133,7 @@ func TestOpeningPromptIndex(t *testing.T) {
 		for name, msgs := range map[string][]llm.Message{
 			"an empty history":     nil,
 			"assistant rows alone": {assistantMsg("a"), assistantMsg("b")},
-			"follow-ups alone":     {followUpMsg("x"), assistantMsg("a"), userMsg(StopHookPrefix + "y")},
+			"follow-ups alone":     {followUpMsg("x"), assistantMsg("a"), followUpMsg(StopHookPrefix + "y")},
 		} {
 			if idx, ok := OpeningPromptIndex(msgs); ok {
 				t.Errorf("%s: idx = %d, want no prompt", name, idx)
@@ -241,10 +235,10 @@ func TestCompactionSplitIndexUpToIgnoresFollowUps(t *testing.T) {
 		}
 	})
 
-	t.Run("unbounded it cuts at the latest user message, as CompactionSplitIndex does", func(t *testing.T) {
+	t.Run("unbounded it still ignores marked follow-ups", func(t *testing.T) {
 		unbounded, ok := CompactionSplitIndex(turn, 1)
-		if !ok || unbounded != 8 {
-			t.Fatalf("CompactionSplitIndex = %d ok = %v, want 8", unbounded, ok)
+		if !ok || unbounded != open {
+			t.Fatalf("CompactionSplitIndex = %d ok = %v, want the opening prompt", unbounded, ok)
 		}
 		if idx, ok := CompactionSplitIndexUpTo(turn, 1, len(turn)-1); !ok || idx != unbounded {
 			t.Fatalf("an unbounded UpTo = %d ok = %v, want %d", idx, ok, unbounded)
@@ -273,10 +267,8 @@ func TestCompactionSplitIndexUpToIgnoresFollowUps(t *testing.T) {
 		if idx, ok := CompactionSplitIndexUpTo(msgs, 1, open); ok {
 			t.Fatalf("ok at %d: the follow-up was taken for a turn boundary", idx)
 		}
-		// The unbounded split is the bug this one exists to avoid: it cuts at the
-		// follow-up and folds the row, and the prompt with it, into a plain summary.
-		if idx, ok := CompactionSplitIndex(msgs, 1); !ok || msgs[idx].Content != "and the docs" {
-			t.Fatalf("fixture: the unbounded split should land on the follow-up, got %d ok = %v", idx, ok)
+		if idx, ok := CompactionSplitIndex(msgs, 1); ok {
+			t.Fatalf("split at %d would fold the hidden opening prompt", idx)
 		}
 	})
 }
@@ -530,10 +522,9 @@ func TestTurnStepsCountFromTheOpeningPrompt(t *testing.T) {
 	if idx, ok := TurnStepSplitIndex(turn, 2); !ok || idx != 6 {
 		t.Fatalf("idx = %d ok = %v, want 6", idx, ok)
 	}
-	// Without markers the queued follow-up looks like the prompt and the first
-	// step is lost from the count.
-	if got := TurnStepCount(withoutMarkers(turn)); got != 2 {
-		t.Fatalf("steps = %d without markers, want 2 (counted after the queued follow-up)", got)
+	// Without markers the last user message opens a turn.
+	if got := TurnStepCount(withoutMarkers(turn)); got != 1 {
+		t.Fatalf("steps = %d without markers, want 1", got)
 	}
 
 	t.Run("a prompt hidden behind a row starts the turn at the row, follow-ups after it included", func(t *testing.T) {
@@ -638,14 +629,34 @@ func TestSummaryReplayText(t *testing.T) {
 	}
 }
 
-// chunkRecorder keeps the text of the user message chunks a replay sends.
-type chunkRecorder struct{ users []string }
+// chunkRecorder keeps the text of the message chunks a replay sends.
+type chunkRecorder struct{ users, answers []string }
 
 func (r *chunkRecorder) SendSessionUpdate(_ string, u interface{}) error {
-	if c, ok := u.(acp.MessageChunkUpdate); ok && c.SessionUpdate == "user_message_chunk" {
-		r.users = append(r.users, c.Content.Text)
+	if c, ok := u.(acp.MessageChunkUpdate); ok {
+		switch c.SessionUpdate {
+		case "user_message_chunk":
+			r.users = append(r.users, c.Content.Text)
+		case "agent_message_chunk":
+			r.answers = append(r.answers, c.Content.Text)
+		}
 	}
 	return nil
+}
+
+func TestReplayKeepsAnswerBoundaries(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "first ", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " second"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "third\n", Truncated: true})
+	rec := &chunkRecorder{}
+	m := &Manager{server: rec}
+	if err := m.replayConversation("sess", st.GetMessages(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rec.answers, ""); got != "first  secondthird\n" {
+		t.Fatalf("replayed chunks = %q", rec.answers)
+	}
 }
 
 func (r *chunkRecorder) RequestPermission(context.Context, acp.PermissionRequestParams) (*acp.PermissionResult, error) {
@@ -671,23 +682,12 @@ func TestReplayShowsAnInTurnRowFromItsPreambleOn(t *testing.T) {
 	if err := m.replayConversation("sess", msgs, ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.users) != 4 {
-		t.Fatalf("replayed %d user rows, want 4: %q", len(rec.users), rec.users)
+	if len(rec.users) != 2 || rec.users[0] != prompt || rec.users[1] != "and the docs" {
+		t.Fatalf("replayed user prompts = %q", rec.users)
 	}
-	if rec.users[0] != prompt {
-		t.Fatalf("the prompt must be replayed at its own place, got %q", rec.users[0])
-	}
-	if want := inTurnSummaryPreamble + "the worker changed two functions"; rec.users[1] != want {
-		t.Fatalf("the in-turn row replays as %q, want %q", rec.users[1], want)
-	}
-	if got := strings.Count(strings.Join(rec.users, "\n"), prompt); got != 1 {
-		t.Fatalf("the prompt is replayed %d times, want once: %q", got, rec.users)
-	}
-	if rec.users[2] != "and the docs" {
-		t.Fatalf("a follow-up replays as %q, want its text", rec.users[2])
-	}
-	if !strings.HasPrefix(rec.users[3], "The earlier conversation was compacted.") {
-		t.Fatalf("a plain row must replay as stored, got %q", rec.users[3])
+	if len(rec.answers) != 2 || rec.answers[0] != inTurnSummaryPreamble+"the worker changed two functions" ||
+		!strings.HasPrefix(rec.answers[1], "The earlier conversation was compacted.") {
+		t.Fatalf("replayed summaries = %q", rec.answers)
 	}
 }
 
@@ -811,4 +811,20 @@ func TestGoalStartIndexSkipsASummaryRow(t *testing.T) {
 			t.Fatalf("goalStartIndex = %d, want 0", got)
 		}
 	})
+}
+
+func TestTurnStepSplitKeepsAContinuedAnswerTogether(t *testing.T) {
+	part := assistantMsg("butt")
+	part.Truncated = true
+	last := stepOf("read")
+	last[0].Content = "on"
+	msgs := concatMessages([]llm.Message{userMsg("fix")}, stepOf("list"),
+		[]llm.Message{part, {Role: llm.RoleAssistant, Reasoning: "retry"}}, last)
+	idx, ok := TurnStepSplitIndex(msgs, 1)
+	if !ok || idx != 3 || TurnStepCount(msgs) != 2 {
+		t.Fatalf("split = %d, %v, steps = %d", idx, ok, TurnStepCount(msgs))
+	}
+	if got := ContinuedAnswer(msgs[idx:], len(msgs)-idx-2); got != "button" {
+		t.Fatalf("continued answer = %q", got)
+	}
 }

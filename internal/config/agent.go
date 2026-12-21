@@ -115,7 +115,7 @@ type Agent struct {
 	// stays private so callers keep using the integer MaxTurns API.
 	maxTurnsSet bool `yaml:"-"`
 	// LLMRetryMax caps extra attempts shared by transport retries and consecutive
-	// no-answer, first-token and output-limit (max_tokens) recoveries. Tool
+	// no-answer or first-token recoveries. Tool
 	// progress or a new follow-up starts a fresh budget.
 	// Nil means 10; explicit 0 disables these retries. Loop guards, Stop hooks,
 	// model fallbacks and opt-in quota waits retain their independent limits.

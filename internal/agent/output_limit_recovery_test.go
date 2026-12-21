@@ -118,7 +118,7 @@ func TestPromptCacheProviderRecoveryRunsTheFailedRequestAgain(t *testing.T) {
 		{"two unsigned empty answers, then a text", []outputLimitStep{unsignedEmptyStep, unsignedEmptyStep, partialStep, silent}, "", map[string]int{emptyAssistantContinuationNudge: 1, outputLimitContinueNudge: 1}},
 		{"an empty answer, then a text, then thinking", []outputLimitStep{signedEmptyStep, partialStep, cutOff, silent}, "", map[string]int{outputLimitContinueNudge: 1, outputLimitNudge: 1}},
 		{"two empty answers, then thinking cut off", []outputLimitStep{signedEmptyStep, signedEmptyStep, cutOff, silent}, "", map[string]int{emptyAssistantContinuationNudge: 1, outputLimitNudge: 1}},
-		{"an answer the failure kept", []outputLimitStep{failsAfter("The notes hold ")}, "The notes hold", map[string]int{}},
+		{"an answer the failure kept", []outputLimitStep{failsAfter("The notes hold ")}, "The notes hold ", map[string]int{}},
 		// The message the step earned stays where it was sent, before the answer
 		// it led to.
 		{"thinking cut off, then an answer the failure kept", []outputLimitStep{cutOff, failsAfter("The module starts with")}, "The module starts with", map[string]int{outputLimitNudge: 1}},
@@ -196,18 +196,9 @@ func TestKeptAnswerOf(t *testing.T) {
 	}
 }
 
-// TestPromptCacheNextTurnAfterAKeptProviderAnswerSendsOneAssistantMessage: the
-// answer a provider failure cut off and the step run again after it are one
-// assistant message in the next turn's history. An answer of its own is not one
-// text with the step: the stream ended wherever the failure hit it and the step
-// run again may go on from the last character or start the answer over, so the
-// answer is stored as any other (not truncated, trimmed), the history separates
-// the two with a blank line, which reads right either way, and the report of the
-// run is the answer the step run again wrote. A part of an answer the output
-// limit cut off and the model was asked to continue is a part of that answer:
-// the step run again is asked to go on from it, so it is stored truncated, as it
-// streamed, and the next turn and the report read the whole answer, the cut
-// text, the kept part and the rest, joined with nothing between.
+// A provider interruption and an output limit both leave a fragment of
+// the same answer. The next request and the report preserve every character
+// the user saw, even when the model restarted a sentence.
 func TestPromptCacheNextTurnAfterAKeptProviderAnswerSendsOneAssistantMessage(t *testing.T) {
 	type part struct {
 		content   string
@@ -225,18 +216,18 @@ func TestPromptCacheNextTurnAfterAKeptProviderAnswerSendsOneAssistantMessage(t *
 		next string
 	}{
 		{
-			name:   "an answer of its own, the step goes on from the last character",
+			name:   "a dropped stream, the step goes on from the last character",
 			steps:  []outputLimitStep{{text: "The module starts with ", err: errConnectionReset}, {text: "an import block.", stop: "end_turn"}},
-			stored: []part{{"The module starts with", false}, {"an import block.", false}},
-			report: "an import block.",
-			next:   "The module starts with\n\nan import block.",
+			stored: []part{{"The module starts with ", true}, {"an import block.", false}},
+			report: "The module starts with an import block.",
+			next:   "The module starts with an import block.",
 		},
 		{
-			name:   "an answer of its own, the step starts it over",
+			name:   "a dropped stream, the step starts it over",
 			steps:  []outputLimitStep{{text: "The module sta", err: errConnectionReset}, {text: "The module starts with an import block.", stop: "end_turn"}},
-			stored: []part{{"The module sta", false}, {"The module starts with an import block.", false}},
-			report: "The module starts with an import block.",
-			next:   "The module sta\n\nThe module starts with an import block.",
+			stored: []part{{"The module sta", true}, {"The module starts with an import block.", false}},
+			report: "The module staThe module starts with an import block.",
+			next:   "The module staThe module starts with an import block.",
 		},
 		{
 			name: "a part of a continued answer",

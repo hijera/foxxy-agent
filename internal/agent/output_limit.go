@@ -116,7 +116,7 @@ func (a *Agent) dropCutOffToolCall(tc llm.ToolCall) {
 	if st := sessionStatePtr(a.state); st != nil {
 		sessionDir = strings.TrimSpace(st.GetPersistedSessionDir())
 	}
-	a.finishToolCall(sessionDir, a.state.GetID(), tc, cutOffToolCallResult, nil, "failed")
+	a.finishToolCall(sessionDir, a.state.GetID(), tc, cutOffToolCallResult, nil, "failed", nil)
 }
 
 // stopsPartway says whether a step's text stops partway because the output limit
@@ -138,8 +138,7 @@ func stopsPartway(response *llm.Response, cutCall *llm.ToolCall) bool {
 // alternation refuse two assistant messages in a row for the rest of the
 // session. A message goes on from a truncated one with nothing between,
 // whitespace at the join as it streamed; otherwise the two texts are separated
-// by a blank line, which also keeps an answer a provider failure cut off apart
-// from the step that started it over. The result carries the later message's
+// by a blank line. The result carries the later message's
 // calls and reasoning. A step with signed reasoning keeps its message, since a
 // provider that signs replays it as it is, and so does a step with a tool call
 // before what follows it.

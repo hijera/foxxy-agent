@@ -1,11 +1,33 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 )
+
+func TestGoalChainPromptDescribesPathBase(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	for _, tc := range []struct{ path, want string }{
+		{"next.md", filepath.Join(cwd, "next.md")},
+		{filepath.Join(home, "next.md"), filepath.Join(home, "next.md")},
+		{"~/next.md", filepath.Join(home, "next.md")},
+	} {
+		if got := goalChainBlock(GoalState{ThenFile: tc.path}); strings.Contains(got, "relative to the workspace") != (tc.path == "next.md") {
+			t.Errorf("misleading path for %q: %s", tc.path, got)
+		}
+		if goalChainHomePath(tc.path) && !strings.Contains(goalChainBlock(GoalState{ThenFile: tc.path}), tc.want) {
+			t.Errorf("missing resolved path %q in prompt", tc.want)
+		}
+		if got, err := goalChainPath(cwd, tc.path); err != nil || got != tc.want {
+			t.Errorf("path for %q = %q, want %q, err=%v", tc.path, got, tc.want, err)
+		}
+	}
+}
 
 func TestGoalStatePersistsWithSession(t *testing.T) {
 	fs := &FileStore{Root: t.TempDir()}
@@ -82,6 +104,8 @@ func TestParseGoalCommand(t *testing.T) {
 		"/goal --then-file=a.md -m mini ship it":       {Kind: GoalCommandSet, Objective: "ship it", Model: "mini", ThenFile: "a.md"},
 		"/goal --then-file":                            {Kind: GoalCommandSet, Err: "--then-file needs a value"},
 		"/goal --then-file a.md resume":                {Kind: GoalCommandResume, ThenFile: "a.md", Err: "--then-file goes with a new goal"},
+		"/goal resume --then-file a.md":                {Kind: GoalCommandResume, ThenFile: "a.md", Err: "--then-file goes with a new goal"},
+		"/goal --then-file a.md resume -m mini":        {Kind: GoalCommandResume, Model: "mini", ThenFile: "a.md", Err: "--then-file goes with a new goal"},
 		"/goal --then-file a.md clear":                 {Kind: GoalCommandClear, ThenFile: "a.md", Err: "--then-file goes with a new goal"},
 		`/goal --then-file "my next.md" ship it`:       {Kind: GoalCommandSet, Objective: `next.md" ship it`, ThenFile: `"my`, Err: "--then-file takes a path without quotes or spaces"},
 		"/goals":                                       {},

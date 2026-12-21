@@ -202,3 +202,156 @@ func TestStripAssistantContent(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingArtifactsStayInTheirTurn(t *testing.T) {
+	st := &State{}
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "saved\n", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "new question"})
+	st.AddMessage(sharedBy("two", markerB))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "another answer"})
+	got := st.GetMessages()[4]
+	if len(got.Artifacts) != 1 || got.Artifacts[0].ID != markerB.ID || got.Content != "another answer\n\n"+ArtifactMarkers([]llm.Artifact{markerB}) {
+		t.Fatalf("next answer = %+v", got)
+	}
+}
+
+func TestFinishInterruptedAnswerPlacesPendingArtifactsOnce(t *testing.T) {
+	st := &State{}
+	st.AddMessage(sharedBy("one", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "part ", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " two\n", Truncated: true})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Reasoning: "out of tokens"})
+	if got := st.FinishInterruptedAnswer(); got != ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("live markers: %q", got)
+	}
+	if got := st.FinishInterruptedAnswer(); got != "" {
+		t.Fatalf("duplicate live markers: %q", got)
+	}
+	msgs := st.GetMessages()
+	if !msgs[1].Truncated || msgs[2].Truncated || len(msgs[2].Artifacts) != 1 ||
+		ContinuedAnswer(msgs, 2) != "part  two\n\n"+ArtifactMarkers([]llm.Artifact{markerA}) {
+		t.Fatalf("interrupted answer = %+v", msgs)
+	}
+}
+
+func TestSignedCallPreservesWhitespaceOnlyContent(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: " \n", ToolCalls: []llm.ToolCall{{ID: "call"}}, ReasoningSignature: "fixture"})
+	if got := st.GetMessages()[0].Content; got != " \n" {
+		t.Fatalf("signed whitespace stored as %q", got)
+	}
+}
+
+func TestLiteralStopHookPrefixStartsANewTurn(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "old"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "call", Artifacts: []llm.Artifact{{ID: "old"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "[Stop hook] explain this error"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "new"})
+	if got := st.GetMessages()[4]; len(got.Artifacts) != 0 {
+		t.Fatalf("new answer = %q", got.Content)
+	}
+}
+
+func TestArtifactMarkersPreserveIndentationAndSegmentOrder(t *testing.T) {
+	const code = "    one\n    two"
+	var st State
+	st.AddMessage(sharedBy("id", markerA))
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: code, Reasoning: "thinking", Segments: []llm.MessageSegment{
+		{Kind: llm.SegmentKindContent, Text: code}, {Kind: llm.SegmentKindReasoning, Text: "thinking"},
+	}})
+	m := st.GetMessages()[1]
+	if len(m.Segments) != 3 || m.Segments[1].Text != "thinking" || m.Segments[0].Text+m.Segments[2].Text != m.Content || m.Content != code+"\n\n"+ArtifactMarkers(m.Artifacts) {
+		t.Fatalf("%+v", m)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: code})
+	if got := st.GetMessages()[2].Content; got != code {
+		t.Fatalf("saved %q", got)
+	}
+}
+
+func TestFinishInterruptedAnswerAcrossSilentToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tail   []llm.Message
+		finish bool
+	}{
+		{"call in progress", nil, true},
+		{"tool returned a later file", []llm.Message{sharedBy("two", markerB)}, true},
+		{"steer", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleUser, Content: "more", FollowUp: true}}, true},
+		{"next prompt", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleUser, Content: "next", Queued: true}}, false},
+		{"later answer", []llm.Message{sharedBy("two", markerB), {Role: llm.RoleAssistant, Content: "done"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st State
+			st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "start"})
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "one"}}})
+			st.AddMessage(sharedBy("one", markerA))
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "partial", Truncated: true})
+			st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "two"}}})
+			for _, m := range tc.tail {
+				st.AddMessage(m)
+			}
+			want, content := "", "partial"
+			if tc.finish {
+				want = ArtifactMarkers([]llm.Artifact{markerA})
+				content += "\n\n" + want
+			}
+			if got := st.FinishInterruptedAnswer(); got != want {
+				t.Fatalf("stream markers = %q, want %q", got, want)
+			}
+			m := st.GetMessages()[3]
+			if m.Truncated == tc.finish || m.Content != content {
+				t.Fatalf("persisted fragment: %+v", m)
+			}
+			if got := st.FinishInterruptedAnswer(); got != "" {
+				t.Fatalf("duplicate markers %q", got)
+			}
+		})
+	}
+}
+
+func TestAssistantSegmentsLegacyTrimOnlyWithVerifiedSuffix(t *testing.T) {
+	m := llm.Message{Role: llm.RoleAssistant, Artifacts: []llm.Artifact{markerA}, Segments: []llm.MessageSegment{
+		{Kind: llm.SegmentKindContent, Text: "\t"},
+		{Kind: llm.SegmentKindReasoning, Text: "thinking"},
+		{Kind: llm.SegmentKindContent, Text: " hello "},
+		{Kind: llm.SegmentKindContent, Text: "\n"},
+	}}
+	suffix := "\n\n" + ArtifactMarkers(m.Artifacts)
+	m.Content = "hello" + suffix
+	got := AssistantSegments(m)
+	if len(got) != 5 || got[0].Text != "" || got[1] != m.Segments[1] || got[2].Text != "hello" || got[3].Text != "" || got[4].Text != suffix {
+		t.Fatalf("replayed segments: %+v", got)
+	}
+	if m.Segments[2].Text != " hello " {
+		t.Fatal("modified original history")
+	}
+	for _, stale := range []string{"changed" + suffix, "hello\n\n" + ArtifactMarkers([]llm.Artifact{markerB})} {
+		m.Content = stale
+		if AssistantSegments(m) != nil {
+			t.Fatalf("replayed stale segments for %q", stale)
+		}
+	}
+}
+
+func TestPendingArtifactDoesNotChangeSignedToolText(t *testing.T) {
+	st := &State{}
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "task"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "share"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "share", Artifacts: []llm.Artifact{{ID: "file"}}})
+	const want = "  read "
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: want, ToolCalls: []llm.ToolCall{{ID: "next"}}, ReasoningSignature: "fixture"})
+	saved := st.GetMessages()[3]
+	got := StripArtifactMarkers(saved.Content)
+	if got != want || saved.Content != want {
+		t.Fatalf("stored %q, projected %q, want %q", saved.Content, got, want)
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "next"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "done"})
+	if last := st.GetMessages()[5]; len(last.Artifacts) != 1 || last.Artifacts[0].ID != "file" {
+		t.Fatalf("lost pending file: %+v", last)
+	}
+}

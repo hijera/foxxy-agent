@@ -57,6 +57,7 @@ Feature: A turn ends for a reason the user can see, and a sick provider does not
     Then the turn ends with the model's answer
     And the transcript keeps "The project holds" that the user already saw
     And the next request carried that part and asked the model to continue
+    And the turn announced the pause before it went on
     And the session's log carries a notice that the provider failed and the turn went on
 
   Scenario: A step cut off at the output limit before it produced anything does not end the turn

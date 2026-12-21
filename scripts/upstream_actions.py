@@ -44,6 +44,12 @@ def adapt_patch(patch: bytes, replacements: dict) -> tuple[bytes, list[str]]:
         file_headers = part.split(b"\n@@", 1)[0].splitlines()
         paths = [line[4:].rstrip(b"\t").strip(b'"').decode("utf-8", errors="surrogateescape")
                  for line in file_headers if line.startswith((b"--- ", b"+++ "))]
+        # Binary, empty and mode-only changes lack ---/+++ headers. With
+        # --no-renames both paths are identical, even when they contain spaces.
+        if not paths:
+            match = re.fullmatch(r'diff --git "?a/(.+)"? "?b/\1"?', header)
+            if match:
+                paths = ["a/" + match[1]]
         if any(path[2:].rpartition("/")[0] in PACKAGES for path in paths if path.startswith(("a/", "b/"))):
             warnings.append(f"Direct module import omitted from adapted patch: {header}")
             continue
@@ -88,7 +94,9 @@ def prepare(repo: Path, args, git, resolve, build_report, markdown, replacements
                           to=args.to, ledger=args.ledger, fork_ref=fork_base))
     for rev in (report["base"], report["target"]):
         check_mappings(tree(repo, rev), fork_path)
-    original = raw_git(repo, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+    # adapt_patch and git apply both rely on these prefixes, regardless of diff.noprefix.
+    original = raw_git(repo, "diff", "--src-prefix=a/", "--dst-prefix=b/",
+                       "--binary", "--full-index", "--no-renames", "--no-ext-diff",
                        "--no-textconv", report["base"], report["target"], "--")
     adapted, warnings = adapt_patch(original, replacements)
     result = {"command": "prepare", "dry_run": args.dry_run, "branch": branch,

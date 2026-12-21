@@ -277,6 +277,8 @@ type State struct {
 	// surfaceSystemPrompt is the block the surface running the current turn
 	// contributed to the system prompt; turn-scoped and never persisted.
 	surfaceSystemPrompt string
+	// ideSnapshotID binds the current turn to one pre-send editor snapshot.
+	ideSnapshotID string
 	// turnRestriction is what the surface running the current turn took away
 	// from it; turn-scoped and never persisted.
 	turnRestriction *TurnRestriction
@@ -317,8 +319,14 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// snapshotMu orders settings reads and version assignment across publishers and readers.
+	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.
 	publishedSettings atomic.Uint64
+	optionUpdates     struct {
+		mu               sync.Mutex
+		sending, pending bool
+	}
 
 	// childRun marks the state a run of the subagent runtime works on, from
 	// CreateSubagentSession to RetireSubagentSession, as opposed to a finished
@@ -1736,6 +1744,20 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Unlock()
 }
 
+// SetIDESnapshotID binds the current turn to one pre-send editor snapshot.
+func (s *State) SetIDESnapshotID(id string) {
+	s.mu.Lock()
+	s.ideSnapshotID = strings.TrimSpace(id)
+	s.mu.Unlock()
+}
+
+// GetIDESnapshotID returns the current turn's pre-send snapshot identifier.
+func (s *State) GetIDESnapshotID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ideSnapshotID
+}
+
 // SetTurnLang records the language of the surface running the current turn:
 // the documentation the turn's @foxxycode: mentions attach and the agent's
 // documentation tools read is in that language. Turn-scoped like
@@ -2037,22 +2059,15 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 	s.mu.Unlock()
 }
 
-// RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
+// RestoreMetaWithoutPersist restores mode, model, reasoning, toolset and memory from disk.
 // The permission mode is restored separately by RestorePermissionModeWithoutPersist.
-func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
+func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, selectedToolset, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode
 	s.SelectedModelID = selectedModelID
 	s.SelectedReasoning = selectedReasoning
+	s.SelectedToolset = selectedToolset
 	s.AgentMemory = agentMemory
-	s.mu.Unlock()
-}
-
-// RestoreToolsetWithoutPersist restores the session's pick of a toolset from
-// disk (no persistence callback).
-func (s *State) RestoreToolsetWithoutPersist(name string) {
-	s.mu.Lock()
-	s.SelectedToolset = name
 	s.mu.Unlock()
 }
 

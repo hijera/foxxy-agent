@@ -51,19 +51,35 @@ func LLMWindow(msgs []llm.Message) (blocks []int, tailStart int) {
 // MessagesForLLM returns the history visible to the LLM: the summary rows of
 // the chain, oldest first, then everything after the last of them (LLMWindow).
 // The messages the summaries cover stay in the persisted transcript for UI
-// replay only. A window with at most one summary row is a slice of msgs; a
-// longer chain is a fresh slice.
+// replay. Project the active prompt's images onto its in-turn row, including
+// after a merge, without storing another copy of the image data in the bundle.
 func MessagesForLLM(msgs []llm.Message) []llm.Message {
 	blocks, tailStart := LLMWindow(msgs)
-	switch len(blocks) {
-	case 0:
+	if len(blocks) == 0 {
 		return msgs
-	case 1:
+	}
+	imageRow := -1
+	open, ok := OpeningPromptIndex(msgs)
+	if ok && open < tailStart && len(msgs[open].ImageParts) > 0 {
+		for _, idx := range blocks {
+			if idx > open {
+				if _, _, inTurn := SplitInTurnSummary(msgs[idx].Content); inTurn {
+					imageRow = idx
+				}
+				break
+			}
+		}
+	}
+	if len(blocks) == 1 && imageRow < 0 {
 		return msgs[blocks[0]:]
 	}
 	out := make([]llm.Message, 0, len(blocks)+len(msgs)-tailStart)
 	for _, i := range blocks {
-		out = append(out, msgs[i])
+		m := msgs[i]
+		if i == imageRow {
+			m.ImageParts = msgs[open].ImageParts
+		}
+		out = append(out, m)
 	}
 	return append(out, msgs[tailStart:]...)
 }
@@ -95,24 +111,19 @@ func isRealUser(m llm.Message) bool {
 	return m.Role == llm.RoleUser && !m.CompactionSummary
 }
 
-// isFollowUp reports a user message that belongs to the turn it was sent in
-// rather than opening one: a message the user queued while the turn ran
-// (llm.Message.FollowUp) or the follow-up a Stop hook submitted (StopHookPrefix).
-func isFollowUp(m llm.Message) bool {
-	return m.FollowUp || strings.HasPrefix(m.Content, StopHookPrefix)
-}
-
 // OpeningPromptIndex returns the absolute index in msgs of the message the turn
 // in progress opened with: the last real user message that is not a follow-up
-// (isFollowUp). A woken turn's or a goal turn's first message counts, it is that
+// (FollowUp). A woken turn's or a goal turn's first message counts, it is that
 // turn's request. ok is false when there is no such message.
 //
+// A Stop hook and a steer both set FollowUp. A person may type the same
+// prefix, so unmarked messages always start a turn.
 // The user messages after the opening prompt are follow-ups: they belong to the
 // turn and never start a turn of their own. A transcript written before the
 // marker existed has none, and its last user message counts as the opening one.
 func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if isRealUser(msgs[i]) && !isFollowUp(msgs[i]) {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
 			return i, true
 		}
 	}
@@ -121,7 +132,7 @@ func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
 
 // CompactionSplitIndex returns the absolute index in msgs where the kept tail
 // begins when compacting with keepRecentTurns: the boundary sits at the
-// keepRecentTurns-th from last real user message of the verbatim tail after
+// keepRecentTurns-th from last opening prompt of the verbatim tail after
 // the last summary row (LLMWindow; keepRecentTurns 0 keeps nothing verbatim).
 // The head to summarize is msgs[tailStart:idx]: the summaries of the chain are
 // never folded again. ok is false when the tail has no full user turn to fold
@@ -152,7 +163,7 @@ func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart
 		userIdx = append(userIdx, start-1)
 	}
 	for i := start; i < len(msgs) && i <= lastTurnStart; i++ {
-		if isRealUser(msgs[i]) {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
 			userIdx = append(userIdx, i)
 		}
 	}
@@ -216,9 +227,23 @@ func turnSteps(msgs []llm.Message) []int {
 		return nil
 	}
 	var steps []int
+	continuing := false
 	for i := from + 1; i < len(msgs); i++ {
-		if msgs[i].Role == llm.RoleAssistant && !isUIOnlyRow(msgs[i]) {
+		m := msgs[i]
+		if m.Role != llm.RoleAssistant {
+			continuing = false
+			continue
+		}
+		if isUIOnlyRow(m) {
+			continue
+		}
+		// Keep every fragment of ContinuedAnswer together, including
+		// empty attempts between the cutoff and the continuation.
+		if !continuing {
 			steps = append(steps, i)
+		}
+		if len(m.ToolCalls) != 0 || strings.TrimSpace(m.Content) != "" {
+			continuing = m.Truncated && len(m.ToolCalls) == 0
 		}
 	}
 	return steps

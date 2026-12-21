@@ -126,9 +126,12 @@ func withChainMergeInstructions(instructions string) string {
 // mergeChain merges the earliest rows of the chain when it has outgrown its
 // share of the session's window (chainMergeCount), and reports how many rows
 // the merge retold; 0 with a nil error when no merge was due.
-func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, instructions string, progress compactionProgress) (int, error) {
+func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, instructions string, limit int, progress compactionProgress) (int, error) {
 	msgs := a.state.GetMessages()
 	window, _ := a.contextWindow()
+	if limit > 0 && (window <= 0 || limit < window) {
+		window = limit
+	}
 	k, ok := chainMergeCount(msgs, window)
 	if !ok {
 		return 0, nil

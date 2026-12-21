@@ -125,12 +125,6 @@ func executeShow(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 	if ref.File != "" && !board.IsCanvasFile(ref.File) {
 		return "", fmt.Errorf("file %s is not a .canvas file", ref.File)
 	}
-	if ref.File != "" {
-		// A board named by the agent is made when it is not there yet.
-		if err := board.Ensure(ref); err != nil {
-			return "", err
-		}
-	}
 	addedBy := "agent"
 	if env.SubagentDepth > 0 {
 		addedBy = "subagent"
@@ -138,7 +132,7 @@ func executeShow(_ context.Context, argsJSON string, env *tooling.Env) (string, 
 	res, err := board.Show(ref, board.ShowRequest{
 		Path: args.Path, Root: args.Root, Title: args.Title,
 		Device: args.Device, Width: args.Width, Height: args.Height,
-		FrameID: args.Frame, AddedBy: addedBy,
+		FrameID: args.Frame, AddedBy: addedBy, CreateFile: true,
 	})
 	if err != nil {
 		return "", err
@@ -291,18 +285,16 @@ func executeInspect(ctx context.Context, argsJSON string, env *tooling.Env) (str
 		if i > 0 {
 			out.WriteString("\n")
 		}
-		stamp := board.Stamp(f.Workspace, f.Root)
+		stamp := f.ReportStamp()
 		key := board.NodeKey(b.File, f.ID)
-		rep, fresh := reports.Get(sessionID, key)
-		if fresh {
-			fresh = rep.Stamp == stamp
-		}
+		rep, had := reports.Get(sessionID, key)
+		fresh := had && rep.Stamp == stamp
 		if !fresh && args.WaitSeconds > 0 {
 			if left := time.Until(deadline); left > 0 {
 				rep, fresh = reports.Wait(ctx, sessionID, key, stamp, left)
+				had = fresh || !rep.At.IsZero()
 			}
 		}
-		_, had := reports.Get(sessionID, key)
 		describeReport(&out, f, rep, had, fresh, time.Now())
 	}
 	return strings.TrimRight(out.String(), "\n"), nil

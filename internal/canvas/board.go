@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/webfs"
 )
@@ -142,14 +143,18 @@ type Board struct {
 	Error string
 
 	state State
-	inDoc map[string]bool
+	inDoc map[string]string // frame ID to original file field, before resolving aliases
 	// read is each frame of the file as it was read, so a write touches only
 	// the frames that changed.
 	read map[string]Frame
 	// readItems are its other nodes as read, so only the ones dragged here
 	// are written.
 	readItems map[string]Item
-	fileOK    bool
+	// Right edge of imported frames before viewport size limits are applied.
+	frameRight int
+	// HTML nodes reserve slots even when their page is temporarily missing.
+	slots  int
+	fileOK bool
 	// dirty says a change touched the file's nodes; only then is it written,
 	// so reading a board never rewrites its file.
 	dirty bool
@@ -183,7 +188,13 @@ type State struct {
 	// Roots are the frames' roots that are wider than the page's own folder
 	// ("." for the whole workspace), by NodeKey: a .canvas file that arrives
 	// with a checkout cannot widen what its pages read.
-	Roots map[string]string `json:"roots,omitempty"`
+	// Older unbound "roots" must not authorize whichever page now has the ID.
+	Roots map[string]pageRoot `json:"page_roots,omitempty"`
+}
+
+type pageRoot struct {
+	Page string `json:"page"`
+	Root string `json:"root"`
 }
 
 // NodeKey names a node of one file in the chat's bookkeeping and its reports.
@@ -196,6 +207,9 @@ func NodeKey(file, id string) string {
 // parent's (<parent>/subagents/<child>/) and a person looks at the parent's
 // chat.
 func BoardBundle(sessionDir string) string {
+	if strings.TrimSpace(sessionDir) == "" {
+		return ""
+	}
 	dir := filepath.Clean(sessionDir)
 	for {
 		parent := filepath.Dir(dir)
@@ -209,11 +223,20 @@ func BoardBundle(sessionDir string) string {
 // SessionIDOfBundle is the id of the session whose bookkeeping a bundle holds:
 // the folder name of the root of the spawn tree.
 func SessionIDOfBundle(sessionDir string) string {
-	return filepath.Base(BoardBundle(sessionDir))
+	bundle := BoardBundle(sessionDir)
+	if bundle == "" {
+		return ""
+	}
+	return filepath.Base(bundle)
 }
 
 // LoadState reads a chat's bookkeeping; a bundle without any has none yet.
 func LoadState(bundle string) (State, error) {
+	// An unpersisted session has no state. Never resolve FileName in the
+	// process working directory on its behalf.
+	if strings.TrimSpace(bundle) == "" {
+		return State{Version: 1}, nil
+	}
 	raw, err := os.ReadFile(filepath.Join(bundle, FileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return State{Version: 1}, nil
@@ -225,8 +248,11 @@ func LoadState(bundle string) (State, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return State{}, fmt.Errorf("the canvas bookkeeping %s does not parse: %w", filepath.Join(bundle, FileName), err)
 	}
-	if st.Version == 0 {
+	switch st.Version {
+	case 0, 1:
 		st.Version = 1
+	default:
+		return State{}, fmt.Errorf("unsupported canvas bookkeeping version %d in %s", st.Version, filepath.Join(bundle, FileName))
 	}
 	return st, nil
 }
@@ -246,12 +272,38 @@ func Load(ref Ref) (Board, error) {
 	if err != nil {
 		return Board{}, err
 	}
+	ref.File = rel
+	release, err := lockBundle(ref.Bundle, false)
+	if err != nil {
+		return Board{}, err
+	}
+	defer release()
+	unlock, err := lockBoard(ref.Workspace, rel)
+	if err != nil {
+		return Board{}, err
+	}
+	defer unlock()
+	return loadLocked(ref)
+}
+
+// loadLocked reads the two files as one revision. The caller has resolved
+// the board path and acquired the bundle lock before the board lock.
+func loadLocked(ref Ref) (Board, error) {
+	// A path may have been replaced while we waited. Never follow it
+	// to a different file under the original board's lock.
+	rel, err := resolveCanvasFile(ref.Workspace, ref.File, true)
+	if err != nil {
+		return Board{}, err
+	}
+	if rel != ref.File {
+		return Board{}, fmt.Errorf("canvas path changed while opening %s", ref.File)
+	}
 	st, err := LoadState(ref.Bundle)
 	if err != nil {
 		return Board{}, err
 	}
 	st = st.in(ref.Workspace)
-	b := Board{File: rel, Workspace: ref.Workspace, Revision: st.Revision, state: st}
+	b := Board{File: ref.File, Workspace: ref.Workspace, Revision: st.Revision, state: st}
 	readBoardFile(&b)
 	return b, nil
 }
@@ -268,6 +320,8 @@ func Current(bundle, workspace string) (string, error) {
 
 // ShowRequest asks for a page on a board.
 type ShowRequest struct {
+	// CreateFile allows Show to create a named board after validating the page.
+	CreateFile bool
 	// Path is the page, relative to the workspace or absolute inside it.
 	Path string
 	// Root is the folder the page may load files from; default its own folder.
@@ -295,7 +349,7 @@ type ShowResult struct {
 // shows on the chat's current file, or on a new canvas/<folder>.canvas made
 // for it when the chat has none.
 func Show(ref Ref, req ShowRequest) (ShowResult, error) {
-	page, err := resolvePage(ref.Workspace, req.Path, req.Root)
+	page, err := resolvePage(ref.Workspace, req.Path, req.Root, true)
 	if err != nil {
 		return ShowResult{}, err
 	}
@@ -307,6 +361,15 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 	var pick func(State) (string, bool, error)
 	if ref.File == "" {
 		pick = func(st State) (string, bool, error) { return currentOrNew(ref.Workspace, st, page.path) }
+	} else if req.CreateFile {
+		pick = func(State) (string, bool, error) {
+			rel, err := resolveCanvasFile(ref.Workspace, ref.File, false)
+			if errors.Is(err, errCanvasExists) {
+				rel, err = resolveCanvasFile(ref.Workspace, ref.File, true)
+				return rel, false, err
+			}
+			return rel, true, err
+		}
 	}
 	title := strings.TrimSpace(req.Title)
 	err = mutate(ref, pick, func(b *Board) (string, error) {
@@ -320,8 +383,10 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 			if f.Path != page.path {
 				// Another page: the browser loads it at a new address.
 				f.Gen++
+				f.Path, f.Root = page.path, page.root
+			} else if strings.TrimSpace(req.Root) != "" {
+				f.Root = page.root
 			}
-			f.Path, f.Root = page.path, page.root
 			f.Device, f.Width, f.Height = device, width, height
 			if title != "" {
 				f.Title = title
@@ -333,7 +398,7 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 		for i := range b.Frames {
 			f := &b.Frames[i]
 			if f.Path == page.path && f.Width == width && f.Height == height {
-				if req.Root != "" {
+				if strings.TrimSpace(req.Root) != "" {
 					f.Root = page.root
 				}
 				if title != "" && f.Title != title {
@@ -344,7 +409,7 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 				return f.ID, nil
 			}
 		}
-		if len(b.Frames) >= MaxFrames {
+		if b.slots >= MaxFrames {
 			return "", ErrTooManyFrames
 		}
 		f := Frame{
@@ -388,9 +453,8 @@ func currentOrNew(workspace string, st State, page string) (string, bool, error)
 		if err != nil {
 			return "", false, err
 		}
-		if err := createCanvasFile(workspace, rel); err != nil {
-			return "", false, err
-		}
+		// Only pick a candidate. Creation happens under the same file lock
+		// as the first write and any rollback.
 		return rel, true, nil
 	}
 	return "", false, errors.New("no free name for a new canvas file under canvas/")
@@ -458,13 +522,16 @@ func applyNodeChange(b *Board, c NodeChange) error {
 		pos(&f.X, c.X)
 		pos(&f.Y, c.Y)
 		switch {
-		case c.Device != nil:
+		case c.Device != nil && c.Width == nil && c.Height == nil:
 			d, w, h, err := resolveSize(*c.Device, 0, 0)
 			if err != nil {
 				return err
 			}
 			f.Device, f.Width, f.Height = d, w, h
 		case c.Width != nil || c.Height != nil:
+			if c.Device != nil && strings.TrimSpace(*c.Device) != "" {
+				return errors.New("give either a device or a width and a height, not both")
+			}
 			w, h := f.Width, f.Height
 			if c.Width != nil {
 				w = *c.Width
@@ -565,7 +632,7 @@ func resolveSize(device string, width, height int) (string, int, int, error) {
 		if width < MinWidth || width > MaxWidth || height < MinHeight || height > MaxHeight {
 			return "", 0, 0, fmt.Errorf("a frame is %d-%d pixels wide and %d-%d pixels tall", MinWidth, MaxWidth, MinHeight, MaxHeight)
 		}
-		return "", width, height, nil
+		return inferDevice(width, height), width, height, nil
 	}
 	if device == "" {
 		device = DeviceDesktop
@@ -586,7 +653,7 @@ type resolvedPage struct {
 // dot-named folder, and that its root is a folder of the workspace holding it,
 // with links resolved: a frame serves files to a browser, so it serves nothing
 // the session could not already read in its own working directory.
-func resolvePage(workspace, pagePath, rootPath string) (resolvedPage, error) {
+func resolvePage(workspace, pagePath, rootPath string, showing bool) (resolvedPage, error) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" || !filepath.IsAbs(workspace) {
 		return resolvedPage{}, errors.New("the session has no working directory for the canvas")
@@ -613,8 +680,10 @@ func resolvePage(workspace, pagePath, rootPath string) (resolvedPage, error) {
 	if !webfs.IsHTML(pageRel) {
 		return resolvedPage{}, fmt.Errorf("%s is not an HTML page (.html or .htm)", pagePath)
 	}
-	if info.Size() > MaxInjectBytes {
-		return resolvedPage{}, fmt.Errorf("%s is %d MB; the canvas runs pages up to %d MB: move inlined data into files of its folder", pagePath, info.Size()>>20, MaxInjectBytes>>20)
+	// Existing pages can grow. Keep resolving their frame so the handler
+	// can return the bridged 413 page at the original address.
+	if showing && info.Size() > MaxInjectBytes {
+		return resolvedPage{}, fmt.Errorf("%s is %d bytes; the canvas runs pages up to %d MB: move inlined data into files of its folder", pagePath, info.Size(), MaxInjectBytes>>20)
 	}
 	rootRel := defaultRoot(pageRel)
 	if strings.TrimSpace(rootPath) != "" {
@@ -676,45 +745,111 @@ func mutate(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (fr
 	if strings.TrimSpace(ref.Bundle) == "" {
 		return errors.New("the session is not persisted, so it has no canvas")
 	}
-	mu := lockFor(ref.Bundle)
+	var change Change
+	if err := mutateBundle(ref, pick, fn, &change, out, created); err != nil {
+		return err
+	}
+	change.Reason = reason()
+	announce(change)
+	return nil
+}
+
+// Reads never create a session directory. A missing bundle has no state.
+func lockBundle(bundle string, create bool) (func(), error) {
+	if strings.TrimSpace(bundle) == "" {
+		return func() {}, nil
+	}
+	mu := lockFor(bundle)
 	mu.Lock()
-	defer mu.Unlock()
-	made := false
+	if create {
+		if err := os.MkdirAll(bundle, 0o700); err != nil {
+			mu.Unlock()
+			return nil, err
+		}
+	}
+	release, err := platform.LockFile(filepath.Join(bundle, FileName+".lock"))
+	if err != nil {
+		if !create && errors.Is(err, os.ErrNotExist) {
+			return mu.Unlock, nil
+		}
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		release()
+		mu.Unlock()
+	}, nil
+}
+
+func mutateBundle(ref Ref, pick func(State) (string, bool, error), fn func(*Board) (string, error), change *Change, out *Board, created *bool) error {
+	release, err := lockBundle(ref.Bundle, true)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if pick != nil {
 		st, err := LoadState(ref.Bundle)
 		if err != nil {
 			return err
 		}
-		ref.File, made, err = pick(st)
-		if err != nil {
+		for {
+			rel, fresh, err := pick(st)
+			if err != nil {
+				return err
+			}
+			ref.File = rel
+			if !fresh {
+				break
+			}
+			err = createAndMutate(ref, fn, change, out)
+			if errors.Is(err, errCanvasExists) {
+				// Another session took this name after we selected it.
+				continue
+			}
+			if created != nil {
+				*created = err == nil
+			}
 			return err
 		}
 	}
-	err := mutateFile(ref, fn, reason, out)
-	if err != nil && made {
-		// Nothing went onto the file this Show made: it goes too, or the next
-		// Show would number its name.
-		_ = os.Remove(filepath.Join(ref.Workspace, filepath.FromSlash(ref.File)))
-		made = false
-	}
-	if created != nil {
-		*created = made
-	}
-	return err
+	return mutateFile(ref, fn, change, out)
 }
 
-func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, out *Board) error {
+func createAndMutate(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
+	unlock, err := lockBoard(ref.Workspace, ref.File)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	original, err := createCanvasFile(ref.Workspace, ref.File)
+	if err != nil {
+		return err
+	}
+	if err := mutateLocked(ref, fn, change, out); err != nil {
+		// An external editor does not take our lock. Leave any replacement
+		// or edited document alone, even if the first Show failed.
+		removeEmptyBoard(filepath.Join(ref.Workspace, filepath.FromSlash(ref.File)), original)
+		return err
+	}
+	return nil
+}
+
+func mutateFile(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
 	rel, err := resolveCanvasFile(ref.Workspace, ref.File, true)
 	if err != nil {
 		return err
 	}
 	ref.File = rel
-	// The whole read-modify-write of one file is one turn across chats, so
-	// two of them never replay a stale board over each other's change.
-	fmu := fileLockFor(ref.Workspace, rel)
-	fmu.Lock()
-	defer fmu.Unlock()
-	b, err := Load(ref)
+	unlock, err := lockBoard(ref.Workspace, rel)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return mutateLocked(ref, fn, change, out)
+}
+
+func mutateLocked(ref Ref, fn func(*Board) (string, error), change *Change, out *Board) error {
+	b, err := loadLocked(ref)
 	if err != nil {
 		return err
 	}
@@ -740,63 +875,102 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 				st.Gens[NodeKey(b.File, id)] = was.Gen + 1
 			}
 		}
-		prefix := b.File + "#"
-		for k := range st.Roots {
-			if strings.HasPrefix(k, prefix) {
-				delete(st.Roots, k)
+		for k, grant := range st.Roots {
+			// A board name can contain '#', a frame ID cannot.
+			sep := strings.LastIndexByte(k, '#')
+			if sep < 0 || k[:sep] != b.File {
+				continue
 			}
+			id := k[sep+1:]
+			// A page missing during a reload is listed as an item. Keep its
+			// grant dormant only while the same file node is still there.
+			// Compare relative spellings here; frameFromNode checks the
+			// resolved page again before actually using the grant.
+			if item, ok := b.readItems[id]; ok && item.Type == NodeFile {
+				page := filepath.Clean(filepath.FromSlash(strings.TrimSpace(item.File)))
+				if filepath.ToSlash(page) == grant.Page {
+					continue
+				}
+			}
+			delete(st.Roots, k)
 		}
 		for _, fr := range b.Frames {
 			if fr.Root != defaultRoot(fr.Path) {
 				if st.Roots == nil {
-					st.Roots = map[string]string{}
+					st.Roots = map[string]pageRoot{}
 				}
-				st.Roots[NodeKey(b.File, fr.ID)] = rootOrDot(fr.Root)
+				st.Roots[NodeKey(b.File, fr.ID)] = pageRoot{Page: fr.Path, Root: rootOrDot(fr.Root)}
 			}
-		}
-	}
-	if b.dirty {
-		if err := writeBoardFile(&b); err != nil {
-			return err
 		}
 	}
 	st.Version = 1
 	st.Revision++
 	st.Workspace = ref.Workspace
-	if err := writeState(ref.Bundle, *st); err != nil {
+	if err := saveBoard(ref.Bundle, &b); err != nil {
 		return err
 	}
 	b.Revision = st.Revision
 	*out = b
-	announce(Change{SessionID: filepath.Base(ref.Bundle), File: b.File, Revision: b.Revision, FrameID: frameID, Reason: reason()})
+	*change = Change{SessionID: filepath.Base(ref.Bundle), File: b.File, Revision: b.Revision, FrameID: frameID}
 	return nil
 }
 
-func writeState(bundle string, st State) error {
-	raw, err := json.MarshalIndent(st, "", "  ")
+func saveBoard(bundle string, b *Board) error {
+	raw, err := json.MarshalIndent(b.state, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		return fmt.Errorf("write the canvas: %w", err)
 	}
-	tmp, err := os.CreateTemp(bundle, ".canvas-*.json")
+	state := filepath.Join(bundle, FileName)
+	next, err := stageFile(state, append(raw, '\n'), 0o600)
 	if err != nil {
 		return fmt.Errorf("write the canvas: %w", err)
 	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	defer func() { _ = os.Remove(next) }()
+	if !b.dirty {
+		return os.Rename(next, state)
 	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	board, err := stageBoardFile(b)
+	if err != nil {
+		return err
 	}
-	if err := os.Rename(name, filepath.Join(bundle, FileName)); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("write the canvas: %w", err)
+	defer func() { _ = os.Remove(board.path) }()
+	return commitBoard(state, next, b.filePath(), board)
+}
+
+// Publish the user's file last. Keep a ready-to-rename copy of the previous
+// bookkeeping so a failed board rename can be undone even on a full disk.
+// The caller holds both the bundle and the board locks.
+func commitBoard(state, next, file string, board stagedBoard) error {
+	var backup string
+	raw, err := os.ReadFile(state)
+	if err == nil {
+		backup, err = stageFile(state, raw, 0o600)
+		if err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(next, state); err != nil {
+		if backup != "" {
+			_ = os.Remove(backup)
+		}
+		return err
+	}
+	if err := board.publish(file); err != nil {
+		var restore error
+		if backup == "" {
+			restore = os.Remove(state)
+		} else {
+			restore = os.Rename(backup, state)
+		}
+		return errors.Join(err, restore)
+	}
+	if backup != "" {
+		_ = os.Remove(backup)
 	}
 	return nil
 }
@@ -818,7 +992,8 @@ var (
 
 // OnChange registers fn for every change of every board in this process and
 // returns the function that unregisters it. The HTTP server turns these into
-// the canvas_changed event.
+// the canvas_changed event. Callbacks run after both locks are released
+// so a listener can load the board. A newer revision may already exist.
 func OnChange(fn func(Change)) func() {
 	hooksMu.Lock()
 	defer hooksMu.Unlock()
@@ -847,6 +1022,9 @@ func announce(c Change) {
 // ChatWorkspace is the working directory a bundle's session records, "" when
 // it records none: the workspace a chat's boards are files of.
 func ChatWorkspace(bundle string) string {
+	if strings.TrimSpace(bundle) == "" {
+		return ""
+	}
 	raw, err := os.ReadFile(filepath.Join(bundle, sessionMetaFile))
 	if err != nil {
 		return ""

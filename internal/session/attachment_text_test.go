@@ -1,6 +1,10 @@
 package session
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hijera/foxxycode-agent/internal/mention"
+)
 
 func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 	note := func(lines ...string) string {
@@ -11,6 +15,11 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 		return s + "</foxxycode_session_assets>"
 	}
 	cases := []struct{ name, content, want string }{
+		{
+			"only the picture already named is skipped",
+			"See [image #1]" + note("- /a/a.png", "- /a/b.jpg", "- /a/book.pdf (book (copy).pdf)"),
+			"[image #2] [file: book (copy).pdf] See [image #1]",
+		},
 		{
 			"a console prompt keeps its own markers",
 			"[image #1] what is circled here?" + note("- /h/sessions/s/assets/pasted-1.png"),
@@ -31,6 +40,11 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 			"[image #1]",
 		},
 		{
+			"literal parentheses and disambiguated names",
+			"hello" + note("- /a/photo (1)", "- /a/photo (1)_1 (photo (1))", "- /a/notes (final (copy))", "- /a/README_1 (README)"),
+			"[file: photo (1)] [file: photo (1)] [file: notes (final (copy))] [file: README] hello",
+		},
+		{
 			"no files",
 			"just text",
 			"just text",
@@ -49,5 +63,19 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 	// The digest a model reads keeps the plain display text.
 	if got := UserMessageDisplayText("describe them" + note("- /a/pasted-1.png")); got != "describe them" {
 		t.Errorf("UserMessageDisplayText changed: %q", got)
+	}
+}
+
+func TestUserMessageTextOnlyNamesCompleteTopLevelAssetNotes(t *testing.T) {
+	note := "<foxxycode_session_assets>\n- /a/report.pdf\n</foxxycode_session_assets>"
+	txt := "@doc.md\n" + mention.Attachment{Path: "doc.md", Body: note}.XML()
+	if got := UserMessageText(txt); got != "@doc.md" {
+		t.Fatalf("from CDATA: %q", got)
+	}
+	if got := UserMessageText(txt + "\n" + note); got != "[file: report.pdf] @doc.md" {
+		t.Fatalf("with an uploaded file: %q", got)
+	}
+	if got := attachmentPlaceholders("<foxxycode_session_assets>\n- /a/report.pdf", "", nil); len(got) != 0 {
+		t.Fatalf("incomplete note: %q", got)
 	}
 }

@@ -122,6 +122,7 @@ func (o *object) UnmarshalJSON(data []byte) error {
 		return errors.New("not a JSON object")
 	}
 	var out object
+	seen := make(map[string]bool)
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -131,6 +132,10 @@ func (o *object) UnmarshalJSON(data []byte) error {
 		if !ok {
 			return errors.New("object key is not a string")
 		}
+		if seen[key] {
+			return fmt.Errorf("duplicate canvas key %q", key)
+		}
+		seen[key] = true
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
 			return err
@@ -226,6 +231,17 @@ func ParseDocument(r io.Reader) (*Document, error) {
 			return nil, fmt.Errorf("not a JSON Canvas file: %s: %w", key, err)
 		}
 		if key == "nodes" {
+			// A frame's generation, grants and edges are addressed by ID.
+			// Ambiguous IDs must fail both the full and single-frame readers.
+			seen := make(map[string]bool, len(list))
+			for _, node := range list {
+				if id := node.str("id"); id != "" {
+					if seen[id] {
+						return nil, fmt.Errorf("duplicate canvas node id %q", id)
+					}
+					seen[id] = true
+				}
+			}
 			d.nodes = list
 		} else {
 			d.edges = list
@@ -237,7 +253,13 @@ func ParseDocument(r io.Reader) (*Document, error) {
 // Marshal writes the document the way Obsidian does (obsidianStringify):
 // the top-level keys in their order, nodes and edges first if the file had
 // none, and the file ending where it ended (Obsidian's at the closing brace).
+// It returns nil if the formatted document exceeds the board limits.
 func (d *Document) Marshal() []byte {
+	raw, _ := d.marshalChecked()
+	return raw
+}
+
+func (d *Document) marshalChecked() ([]byte, error) {
 	top := d.top
 	if _, ok := top.get("nodes"); !ok {
 		top = append(object{{Key: "nodes"}}, top...)
@@ -248,27 +270,35 @@ func (d *Document) Marshal() []byte {
 	doc := make(object, len(top))
 	for i, m := range top {
 		doc[i] = m
+		var err error
 		switch m.Key {
 		case "nodes":
-			doc[i].Value = listJSON(d.nodes)
+			doc[i].Value, err = listJSON(d.nodes)
 		case "edges":
-			doc[i].Value = listJSON(d.edges)
+			doc[i].Value, err = listJSON(d.edges)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	raw, err := doc.MarshalJSON()
-	if err == nil {
-		raw, err = obsidianStringify(raw)
-	}
 	if err != nil {
-		raw = []byte("{}")
+		return nil, err
+	}
+	raw, err = obsidianStringify(raw)
+	if err != nil {
+		return nil, err
 	}
 	if d.newlineAtEnd {
+		if len(raw) >= maxDocumentBytes {
+			return nil, errFormattedSize
+		}
 		raw = append(raw, '\n')
 	}
-	return raw
+	return raw, nil
 }
 
-func listJSON(list []object) json.RawMessage {
+func listJSON(list []object) (json.RawMessage, error) {
 	var b bytes.Buffer
 	b.WriteByte('[')
 	for i, o := range list {
@@ -277,12 +307,15 @@ func listJSON(list []object) json.RawMessage {
 		}
 		raw, err := o.MarshalJSON()
 		if err != nil {
-			raw = []byte("{}")
+			return nil, err
+		}
+		if b.Len()+len(raw)+1 > maxDocumentBytes {
+			return nil, errFormattedSize
 		}
 		b.Write(raw)
 	}
 	b.WriteByte(']')
-	return b.Bytes()
+	return b.Bytes(), nil
 }
 
 // Item is a node of a board that is not a live frame: a text card, a
@@ -361,6 +394,29 @@ func (d *Document) edgeList() []Edge {
 	return out
 }
 
+type geometry struct{ x, y, width, height int }
+
+func (f Frame) geometry() geometry { return geometry{f.X, f.Y, f.Width, f.Height} }
+func (i Item) geometry() geometry  { return geometry{i.X, i.Y, i.Width, i.Height} }
+
+// Keep untouched values as written. Display coordinates lose fractions and
+// the dimensions of a live frame are clamped to the supported range.
+func (o *object) setGeometry(before, after geometry, create bool) bool {
+	if create || before.x != after.x {
+		o.set("x", after.x)
+	}
+	if create || before.y != after.y {
+		o.set("y", after.y)
+	}
+	if create || before.width != after.width {
+		o.set("width", after.width)
+	}
+	if create || before.height != after.height {
+		o.set("height", after.height)
+	}
+	return create || before != after
+}
+
 // foxxycodeExt is the namespaced key the canvas keeps a frame's own settings in
 // on its node: Obsidian keeps an unknown key of a node, and a node without one
 // is read from its standard fields alone.
@@ -381,6 +437,42 @@ func (o object) ext() frameExt {
 		_ = json.Unmarshal(raw, &e)
 	}
 	return e
+}
+
+// Merge only the fields we changed, preserving other tools' extension keys.
+func (o *object) updateFrameExt(before, after Frame) error {
+	var ext object
+	if raw, ok := o.get(foxxycodeExt); ok {
+		if err := json.Unmarshal(raw, &ext); err != nil {
+			return fmt.Errorf("cannot update %s extension: %w", foxxycodeExt, err)
+		}
+	}
+	update := func(key, value string) {
+		if value == "" {
+			ext.del(key)
+		} else {
+			ext.set(key, value)
+		}
+	}
+	if before.Device != after.Device {
+		device := after.Device
+		if device == inferDevice(after.Width, after.Height) {
+			device = ""
+		}
+		update("device", device)
+	}
+	if before.Title != after.Title {
+		update("title", after.Title)
+	}
+	if before.AddedBy != after.AddedBy {
+		update("added_by", after.AddedBy)
+	}
+	if len(ext) == 0 {
+		o.del(foxxycodeExt)
+	} else {
+		o.set(foxxycodeExt, ext)
+	}
+	return nil
 }
 
 // newNodeID returns an id in Obsidian's own shape: 16 hex digits.

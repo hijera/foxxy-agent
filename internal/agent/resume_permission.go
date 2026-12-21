@@ -11,6 +11,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/bgtask"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/hooks"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/permission"
 	"github.com/hijera/foxxycode-agent/internal/plans"
@@ -45,7 +46,7 @@ func (e *answeredToolCallError) Error() string {
 
 // ResumeAfterPermission executes a tool call that was approved via POST /permission after the HTTP
 // stream ended or the server restarted, then continues the ReAct loop from persisted messages.
-func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, perm *acp.PermissionResult) (string, error) {
+func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, perm *acp.PermissionResult) (turnStop string, turnErr error) {
 	toolCallID = strings.TrimSpace(toolCallID)
 	if toolCallID == "" {
 		return "", fmt.Errorf("toolCallId is required")
@@ -85,6 +86,13 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 		}
 	}
 	mode := a.state.EffectiveMode()
+	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
+	a.turnEndAssistantText = ""
+	defer func() {
+		if hasTurnEnd {
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
+		}
+	}()
 	toolEnv := a.buildToolEnv(mode, sd)
 	if !permission.Approved(perm) {
 		// A refusal needs nothing from the bundle: the gate is cleared and
@@ -148,6 +156,10 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 	result, execErr := a.executeToolCall(ctx, tc, toolEnv, mode, a.state.GetID(), !askAgain, 0)
 	a.state.AddMessage(a.callResultMessage(tc, result, execErr, callRules))
 	a.closeUnexecutedPermissionBatch(toolCallID)
+	if reason := a.hookStopReason; reason != "" {
+		a.hookStopReason = ""
+		return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
+	}
 	return a.continueReAct(ctx, mode, toolEnv)
 }
 
@@ -396,6 +408,9 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 	a.wireWorkspaceTool(env)
 	a.applySubagentEnv(env, mode)
 	a.wireFileEditHook(env)
+	env.SendDesignPlanUpdate = func(doc plans.Document) {
+		tools.SendDesignPlanUpdate(env, doc)
+	}
 	if a.subagent == nil && a.settings() != nil {
 		env.SwitchModel = a.switchModel
 	}

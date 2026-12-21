@@ -80,7 +80,7 @@ The row a compaction draws for itself is live: it reaches whoever is watching th
 
 ## What is kept and what is summarised
 
-The boundary is the `keep_recent_turns`-th most recent user message (2 by default). Everything from that message on - the user turns, the replies and the tool activity after each - stays verbatim. Everything before it is sent to the summariser as a flattened transcript, tool calls rendered as labelled lines, and is replaced in the model's view by one summary row inserted at the boundary. A previous summary is part of the older history, so a second compaction folds it into the new one and the model always sees exactly one. `keep_recent_turns: 0` summarises the whole window.
+The boundary is the `keep_recent_turns`-th most recent user message (2 by default). Everything from that message on - the user turns, the replies and the tool activity after each - stays verbatim. Everything before it is sent to the summariser as a flattened transcript, tool calls rendered as labelled lines, and is replaced in the model's view by one summary row inserted at the boundary. A previous summary is part of the older history, so a second compaction folds it into the new one and the model always sees exactly one. With `keep_recent_turns: 0`, `/compact` summarises the whole window. Automatic compaction still keeps the prompt being answered.
 
 The summary is requested from `compaction.model` when set, otherwise from the session's model, with a fixed system prompt that asks, in order, for the user's goals and constraints, the decisions taken and the approaches rejected, the state of the work, the exact paths, names, commands and values that matter, and the open questions and next steps. The result-eviction projection below is applied to the history first, so a page the model had already moved past is not summarised in full.
 
@@ -138,7 +138,7 @@ compaction:
   enable: true             # master switch: the command and the automatic trigger
   auto_enable: true        # false keeps manual compaction and disables the threshold trigger
   threshold_percent: 80    # auto-compact at this percent of the model's context window (1..100)
-  keep_recent_turns: 2     # user turns kept verbatim; 0 summarises everything
+  keep_recent_turns: 2     # 0 lets /compact summarize all turns. Automatic compaction keeps the current prompt.
   model: ""                # models[].model for the summariser; empty = the session's model
   result_eviction:
     enable: true
@@ -166,16 +166,20 @@ throws away the cached copy of every message behind it. With a sliding working
 window that happens on nearly every step, and a long conversation is then
 reprocessed at full price to save a few thousand tokens the window was not short
 of yet. Below the mark the history therefore goes out exactly as the provider
-already has it; above it, the room matters more than the cache. Agent requests
-measure the threshold against the resolved context window. A compaction
-summarizer lifts the gate: eviction applies whenever it is enabled, even below
-`start_percent`, so a read made stale by a later write is not summarized as
-current. When eviction applies, it inspects the whole visible window for writes
+already has it; above it, the room matters more than the cache.
+
+When eviction is enabled, `read` and `grep` use the model entry's
+`max_context_tokens` for this threshold. If it is unset, their results are
+eligible immediately. Listing tools use the [resolved context window](#the-context-window),
+including the provider's window or the default. The summarizer ignores
+`start_percent` for `read` and `grep` so it can discard stale results before
+summarizing a later write. Listings still use the threshold. After a context
+overflow, the agent lifts both thresholds for the rest of the turn. When eviction applies, it inspects the whole visible window for writes
 and pins before sending the older turns to the summarizer. See *The turn context block* in
 [react-agent.md](../contributing/react-agent.md) for the other half of the same
 story - what FoxxyCode stopped putting in the system prompt for the same reason.
 
-The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`). The window the threshold is a percent of belongs to the model entry: its `max_context_tokens`, else what its provider reports, else 128000 ([The context window](#the-context-window)).
+The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`). The window for automatic compaction belongs to the model entry: its `max_context_tokens`, else what its provider reports, else 128000 ([The context window](#the-context-window)).
 
 ## Testing
 

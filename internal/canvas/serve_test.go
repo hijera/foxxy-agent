@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -199,6 +200,9 @@ func TestServeFrameAnswersAPageThatGrewTooLargeWithTheBridge(t *testing.T) {
 func TestInjectBridgePlacement(t *testing.T) {
 	const tag = `<meta name="referrer" content="no-referrer"><script src="x.js"></script>`
 	cases := []struct{ in, want string }{
+		{`<!-- <head> --><html><head data-test=">"><title>x`, `<!-- <head> --><html><head data-test=">">` + tag + "<title>x"},
+		{"<!-- head --><!doctype html><p>bare", "<!-- head --><!doctype html>" + tag + "<p>bare"},
+		{`<script>let title = "<head>"</script>`, tag + `<script>let title = "<head>"</script>`},
 		{"<!doctype html><html><head><title>t</title></head></html>", "<!doctype html><html><head>" + tag + "<title>t</title></head></html>"},
 		{"<HTML><HEAD lang=en><TITLE>t</TITLE>", "<HTML><HEAD lang=en>" + tag + "<TITLE>t</TITLE>"},
 		{"<!DOCTYPE html>\n<html lang=\"en\"><body>b</body></html>", "<!DOCTYPE html>\n<html lang=\"en\">" + tag + "<body>b</body></html>"},
@@ -220,6 +224,7 @@ func TestBridgeSrcClimbsToTheRoot(t *testing.T) {
 		"":                 ".foxxycode/bridge.js",
 		"pages/about.html": "../.foxxycode/bridge.js",
 		"a/b/c.html":       "../../.foxxycode/bridge.js",
+		"a//c.html":        "../../.foxxycode/bridge.js",
 		"blog/":            "../.foxxycode/bridge.js",
 	} {
 		if got := BridgeSrc(rel); got != want {
@@ -229,12 +234,12 @@ func TestBridgeSrcClimbsToTheRoot(t *testing.T) {
 }
 
 func TestValidateSource(t *testing.T) {
-	for _, ok := range []string{"https://cdn.jsdelivr.net", "https://*.example.com", "https://fonts.gstatic.com:443", "http://localhost:5173", "https://cdn.jsdelivr.net/npm/"} {
+	for _, ok := range []string{"https://cdn.jsdelivr.net", "https://*.example.com", "https://fonts.gstatic.com:443", "https://localhost:5173", "https://cdn.jsdelivr.net/npm/"} {
 		if err := ValidateSource(ok); err != nil {
 			t.Errorf("ValidateSource(%q): %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "https:", "http:", "'unsafe-inline'", "*", "https://a.com; script-src *", "https://a.com https://b.com", "data:", "'self'", "javascript:", "https://a.com/'x"} {
+	for _, bad := range []string{"", "https:", "http:", "http://localhost:5173", "'unsafe-inline'", "*", "https://a.com; script-src *", "https://a.com https://b.com", "data:", "'self'", "javascript:", "https://a.com/'x"} {
 		if err := ValidateSource(bad); err == nil {
 			t.Errorf("ValidateSource(%q) accepted", bad)
 		}
@@ -301,6 +306,95 @@ func TestServeFrameRefusesABackslashInThePath(t *testing.T) {
 		ServeFrame(rec, req, f, rel, ServeOptions{})
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%q answered %d", rel, rec.Code)
+		}
+	}
+}
+
+func TestServeFrameDirectoryRedirectPreservesAddress(t *testing.T) {
+	f, ws := siteFrame(t)
+	writeFile(t, ws, "site/a #b/index.html", "ok")
+	req := httptest.NewRequest(http.MethodGet, "/mount/token/a%20%23b?q=a%2Bb", nil)
+	rec := httptest.NewRecorder()
+	ServeFrame(rec, req, f, "a #b", ServeOptions{})
+	location, err := req.URL.Parse(rec.Header().Get("Location"))
+	if err != nil || rec.Code != 301 || location.String() != "/mount/token/a%20%23b/?q=a%2Bb" {
+		t.Fatalf("redirect = %v %v (status %d)", location, err, rec.Code)
+	}
+}
+
+func TestServeHTMLRejectsGrowthAfterStat(t *testing.T) {
+	_, ws := siteFrame(t)
+	info, err := os.Stat(filepath.Join(ws, "site", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/token/index.html", nil)
+	serveHTML(rec, req, strings.NewReader(strings.Repeat("x", MaxInjectBytes+1)), info, "index.html")
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), BridgePath) {
+		t.Fatalf("grew during read: status %d, body size %d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestServeFrameResolvesTheMainPageAfterItOutgrowsTheLimit(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	x, e := Show(ref, ShowRequest{Path: "a.html"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Truncate(filepath.Join(ref.Workspace, "a.html"), MaxInjectBytes+1); e != nil {
+		t.Fatal(e)
+	}
+	f, e := FrameOf(ref, x.Frame.ID)
+	if e != nil {
+		t.Fatalf("FrameOf before ServeFrame: %v", e)
+	}
+	w := httptest.NewRecorder()
+	ServeFrame(w, httptest.NewRequest("GET", "/a.html", nil), f, "a.html", ServeOptions{})
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), BridgePath) {
+		t.Fatalf("got %d without bridge", w.Code)
+	}
+}
+
+func TestBridgeForwardsUnprintableConsoleArguments(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is needed to run the bridge")
+	}
+	const script = `
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const noop = () => {};
+const calls = [];
+const env = {
+  window: { parent: { postMessage: noop }, addEventListener: noop },
+  document: { addEventListener: noop },
+  console: { warn: x => calls.push(x), error: x => calls.push(x) },
+  setInterval: noop
+};
+vm.runInNewContext(fs.readFileSync("bridge.js", "utf8"), env);
+const x = Object.create(null);
+x.self = x;
+env.console.warn(x);
+env.console.error(x);
+assert.deepEqual(calls, [x, x]);
+`
+	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("bridge: %v\n%s", err, output)
+	}
+}
+
+func TestOversizedPageReportsExactBytes(t *testing.T) {
+	f, ws := siteFrame(t)
+	writeFile(t, ws, "site/big.html", strings.Repeat("x", MaxInjectBytes+1))
+	rec := serve(t, f, "GET", "big.html")
+	_, err := Show(Ref{Bundle: t.TempDir(), Workspace: ws}, ShowRequest{Path: "site/big.html"})
+	if err == nil || rec.Code != 413 {
+		t.Fatal("unexpected success")
+	}
+
+	for _, s := range []string{rec.Body.String(), err.Error()} {
+		if !strings.Contains(s, "10485761 bytes") {
+			t.Errorf("missing exact size: %s", s)
 		}
 	}
 }

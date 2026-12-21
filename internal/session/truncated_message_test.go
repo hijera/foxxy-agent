@@ -11,10 +11,8 @@ import (
 // An assistant message the output limit cut off, and the message that goes on
 // from it, are stored as they streamed at the join: the whitespace there is part
 // of the text, and trimming it ("and then" + "the second half") would run the
-// words together wherever the two are joined. Every other assistant message keeps
-// being stored without the whitespace around it, an answer a provider failure cut
-// off included: it is not marked truncated, since the step run again may start it
-// over instead of going on from its last character.
+// words together wherever the two are joined. Markdown indentation and trailing
+// line breaks also belong to a standalone message.
 
 func assistantContents(st *session.State) []string {
 	var out []string
@@ -38,22 +36,22 @@ func TestAddMessageStoresTheJoinOfATruncatedMessageAsStreamed(t *testing.T) {
 		{
 			name: "the end of the cut text and the start of the continuation",
 			in:   []llm.Message{assistant("  The module and then ", true), assistant(" the second half.\n", false)},
-			want: []string{"The module and then ", " the second half."},
+			want: []string{"  The module and then ", " the second half.\n"},
 		},
 		{
 			name: "a chain",
 			in:   []llm.Message{assistant("a ", true), assistant(" b ", true), assistant(" c\n", false)},
-			want: []string{"a ", " b ", " c"},
+			want: []string{"a ", " b ", " c\n"},
 		},
 		{
 			name: "a message after one that was not cut",
 			in:   []llm.Message{assistant("  a  ", false), assistant("  b  ", false)},
-			want: []string{"a", "b"},
+			want: []string{"  a  ", "  b  "},
 		},
 		{
 			name: "an answer a provider failure cut off and the step run again after it",
 			in:   []llm.Message{assistant("The module starts with ", false), assistant(" an import block.", false)},
-			want: []string{"The module starts with", "an import block."},
+			want: []string{"The module starts with ", " an import block."},
 		},
 		{
 			name: "a placement marker is still taken out",
@@ -61,9 +59,9 @@ func TestAddMessageStoresTheJoinOfATruncatedMessageAsStreamed(t *testing.T) {
 			want: []string{"a ", " b"},
 		},
 		{
-			name: "an assistant message after a user message is trimmed at its start",
+			name: "an assistant message after a user message keeps its indentation",
 			in:   []llm.Message{assistant("a ", true), {Role: llm.RoleUser, Content: "go"}, assistant("  b", false)},
-			want: []string{"a ", "b"},
+			want: []string{"a ", "  b"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

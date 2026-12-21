@@ -294,6 +294,14 @@ func (a *Agent) foldOnePass(
 			// and what the provider says it counted, so a refusal at a size the
 			// estimate called safe shows how far off the estimate was.
 			detail := llm.OverflowDetailOf(callErr)
+			// Earlier blocks are optional reference material. Drop them before
+			// cutting new history, preserving the running summary of this pass.
+			if earlier != "" {
+				a.log.Warn(why+"; retrying without earlier summaries", "model", cand.modelID,
+					"estimatedTokens", estimateMessagesTokens(req), "providerLimit", detail.Limit)
+				earlier = ""
+				continue
+			}
 			// Cut what was actually sent, not the room it was allowed: the
 			// budget can be far larger than the pass that filled it, and
 			// cutting the allowance would send the identical request again.

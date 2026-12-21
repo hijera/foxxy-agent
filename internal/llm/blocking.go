@@ -60,6 +60,7 @@ func (p *blockingProvider) Stream(ctx context.Context, messages []Message, tools
 		InputTokens:        resp.InputTokens,
 		OutputTokens:       resp.OutputTokens,
 		CachedInputTokens:  resp.CachedInputTokens,
+		ReasoningTokens:    resp.ReasoningTokens,
 		ReasoningSignature: resp.ReasoningSignature,
 	}
 	any := false

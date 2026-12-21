@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // A user message with a picture and a text file, the shape prompt attachments
@@ -231,15 +233,34 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	}{
 		"long log": {
 			part: ImagePart{Name: "app.log", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(long))},
-			want: fmt.Sprintf("[File: app.log, the first %d of its %d bytes]", maxInlinedFileBytes, len(long)), not: "LAST LINE",
+			want: fmt.Sprintf("[File: app.log, the first %d of %d UTF-8 bytes]", maxInlinedFileBytes, len(long)), not: "LAST LINE",
 		},
 		"ascii pdf": {
 			part: ImagePart{Name: "plain.pdf", DataURL: "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
 			want: "[File: plain.pdf (application/pdf), not text", not: "/Catalog",
 		},
+		"ascii pdf without a media type": {
+			part: ImagePart{Name: "upload", DataURL: "data:;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
+			want: "[File: upload (application/pdf), not text", not: "/Catalog",
+		},
+		"ascii pdf with a generic media type": {
+			part: ImagePart{Name: "upload", DataURL: "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString([]byte(asciiPDF))},
+			want: "[File: upload (application/pdf), not text", not: "/Catalog",
+		},
+		"text with a generic media type": {
+			part: ImagePart{Name: "notes", DataURL: "data:application/octet-stream,see %PDF-1.4"},
+			want: "[File: notes]\nsee %PDF-1.4", not: "not text",
+		},
+		"binary upload": {
+			part: ImagePart{Name: "archive", DataURL: "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString([]byte("PK\x03\x04\x00\x00content"))},
+			want: "[File: archive (application/octet-stream), not text", not: "content",
+		},
 	} {
 		mime, _, _ := parseDataURL(tc.part.DataURL)
 		got := fileText(tc.part, mime)
+		if tool := AttachmentText(tc.part); tool != "\n\n"+got {
+			t.Errorf("%s: tool attachment differs from prompt: %.200q", name, tool)
+		}
 		if !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("%s: %.200q, want %q and no %q", name, got, tc.want, tc.not)
 		}
@@ -248,5 +269,38 @@ func TestALongTextFileIsCutAndAPDFNeverWrittenOut(t *testing.T) {
 	multi := strings.Repeat("я", maxInlinedFileBytes) // two bytes each
 	if got := fileText(ImagePart{Name: "ru.txt", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(multi))}, "text/plain"); !utf8.ValidString(got) {
 		t.Error("the cut split a character")
+	}
+}
+
+func TestTextAttachmentWithIsolatedNUL(t *testing.T) {
+	body := strings.Repeat("status OK\n", 100) + "\x00last line"
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	ip := ImagePart{Name: "out.log", DataURL: "data:text/plain;base64," + encoded}
+	if got := AttachmentText(ip); !strings.Contains(got, body) {
+		t.Fatalf("text attachment lost: %.100q", got)
+	}
+	ip.DataURL = "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte("PK\x03\x04\x00\x00content"))
+	if got := AttachmentText(ip); strings.Contains(got, "content") {
+		t.Fatalf("binary attachment inlined: %q", got)
+	}
+}
+
+func TestWindows1251AttachmentDecodedBeforeTruncation(t *testing.T) {
+	const line = "ERROR 412 Ошибка доступа к файлу при записи данных\n"
+	for _, n := range []int{1, 900} {
+		data, err := charmap.Windows1251.NewEncoder().String(strings.Repeat(line, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ip := ImagePart{Name: "error.log", DataURL: "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte(data))}
+		got := AttachmentText(ip)
+		if !strings.Contains(got, line) || !utf8.ValidString(got) {
+			t.Fatalf("decoded attachment: %.150q", got)
+		}
+		if cut := strings.Contains(got, "The rest of error.log"); cut != (len(line)*n > maxInlinedFileBytes) {
+			t.Errorf("cut = %t for %d bytes of UTF-8", cut, len(line)*n)
+		} else if cut && !strings.Contains(got, fmt.Sprintf("of %d UTF-8 bytes]", len(line)*n)) {
+			t.Errorf("missing decoded byte count: %.100q", got)
+		}
 	}
 }

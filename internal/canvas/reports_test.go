@@ -84,6 +84,23 @@ func TestAClosedReportSaysSo(t *testing.T) {
 	}
 }
 
+func TestReportsCloseOnlyTheMatchingStamp(t *testing.T) {
+	r := NewReports()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+	if got, _ := r.Get("s", "f"); got.Closed || got.Stamp != "new" || !got.Loaded {
+		t.Fatalf("late close changed report: %+v", got)
+	}
+	if closed, ok := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !ok || !closed.Closed || closed.Loaded || closed.Stamp != "old" {
+		t.Fatalf("waiting for the closed version returned %+v, fresh=%v", closed, ok)
+	}
+	// A browser closing the whole frame can omit the stamp.
+	r.Put(Report{SessionID: "s", FrameID: "f", Closed: true})
+	if got, _ := r.Get("s", "f"); !got.Closed || got.Stamp != "new" || !got.Loaded {
+		t.Fatalf("frame close lost the last report: %+v", got)
+	}
+}
+
 func TestAWaitThatTimesOutLeavesNoWaiterBehind(t *testing.T) {
 	r := NewReports()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -97,5 +114,73 @@ func TestAWaitThatTimesOutLeavesNoWaiterBehind(t *testing.T) {
 	r.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d waiters left after waits that ended without a report", n)
+	}
+}
+
+func TestReportsKeepOldClosureAcrossCurrentConsoleUpdates(t *testing.T) {
+	r := NewReports()
+	current := Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true}
+	r.Put(current)
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+	current.Console = []ConsoleEntry{{Message: "warning"}}
+	r.Put(current)
+	if rep, fresh := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !fresh || !rep.Closed {
+		t.Fatalf("after console update, got stamp=%s closed=%v fresh=%v", rep.Stamp, rep.Closed, fresh)
+	}
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Loaded: true})
+	if rep, fresh := r.Wait(context.Background(), "s", "f", "old", time.Millisecond); !fresh || rep.Closed {
+		t.Fatalf("reopened report = %+v, fresh = %v", rep, fresh)
+	}
+}
+
+func TestReportsRememberCloseBeforeNextLoad(t *testing.T) {
+	for _, loaded := range []bool{false, true} {
+		r := NewReports()
+		old := Report{SessionID: "s", FrameID: "f", Stamp: "old", Loaded: true, Title: "old page"}
+		if loaded {
+			r.Put(old)
+		}
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true})
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+		got, fresh := r.Wait(context.Background(), "s", "f", "old", 0)
+		if !fresh || !got.Closed || got.Stamp != "old" || got.Loaded != loaded || (loaded && got.Title != old.Title) {
+			t.Fatalf("loaded=%v: lost old close: %+v fresh=%v", loaded, got, fresh)
+		}
+		if current, ok := r.Get("s", "f"); !ok || current.Stamp != "new" || current.Closed {
+			t.Fatalf("current = %+v", current)
+		}
+		r.Put(old)
+		r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Loaded: true})
+		if got, fresh := r.Wait(context.Background(), "s", "f", "old", 0); fresh || got.Closed {
+			t.Fatalf("stale close after reopening: %+v", got)
+		}
+	}
+}
+
+func TestCloseRetainsFinalError(t *testing.T) {
+	r := NewReports()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "a", Title: "Page", Loaded: true})
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "a", Title: "Page", Loaded: true, Closed: true, Error: "final error"})
+	got, ok := r.Get("s", "f")
+
+	if !ok || !got.Closed || got.Error != "final error" {
+		t.Fatalf("close lost final error: %+v", got)
+	}
+}
+
+func TestRepeatedLateClosePreservesPriorObservation(t *testing.T) {
+	r := NewReports()
+	old := Report{SessionID: "s", FrameID: "f", Stamp: "old", Title: "Page", Loaded: true, Error: "final"}
+	r.Put(old)
+	closeOld := Report{SessionID: "s", FrameID: "f", Stamp: "old", Closed: true}
+	r.Put(closeOld)
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "new", Title: "Current"})
+	r.Put(closeOld)
+	got, ok := r.Wait(context.Background(), "s", "f", "old", 0)
+	if !ok || !got.Closed || !got.Loaded || got.Title != old.Title || got.Error != old.Error {
+		t.Fatalf("lost report: %+v", got)
+	}
+	if cur, _ := r.Get("s", "f"); cur.Title != "Current" || cur.Closed {
+		t.Fatalf("changed current frame: %+v", cur)
 	}
 }

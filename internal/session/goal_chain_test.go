@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,6 +19,69 @@ import (
 )
 
 const nextTask = ".foxxycode/next-task.md"
+
+func TestGoalChainContinuesAfterQueuedStatus(t *testing.T) {
+	h := newChainHarness(t)
+	h.onRun = func(st *session.State, run int) {
+		if run == 0 {
+			h.writeAt(nextTask, "write the release notes")
+			if _, _, err := h.mgr.EnqueueTurnMessageWithMode(st.ID, "/goal", session.QueueModeAfterTurn, nil); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	goal := h.st(h.sid).GetGoal()
+	if goal.Status != session.GoalComplete || goal.ContinuedIn == "" || h.exists(nextTask) {
+		t.Fatalf("goal=%+v notices=%q", goal, notices(h.st(h.sid)))
+	}
+	if id := h.waitStarted(); id != goal.ContinuedIn || h.startCount() != 1 {
+		t.Fatalf("started %q, want exactly one start of %q", id, goal.ContinuedIn)
+	}
+}
+
+func TestGoalChainClearedDuringSessionCreation(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacement=%v", replace), func(t *testing.T) {
+			h := newChainHarness(t)
+			h.writeAt(nextTask, "task A")
+			var child string
+			h.mgr.SetInitialSaveHookForTest(func(id string) {
+				child = id
+				if err := h.mgr.ClearGoal(h.sid); err != nil {
+					t.Error(err)
+				}
+				if replace {
+					h.writeAt(nextTask, "task B")
+				}
+			})
+			h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+			if child == "" || h.mgr.SessionByID(child) != nil || h.startCount() != 0 {
+				t.Fatalf("unexpected child %q, starts=%d", child, h.startCount())
+			}
+			want, archives := "task A", 0
+			if replace {
+				want, archives = "task B", 1
+			}
+			data, err := os.ReadFile(filepath.Join(h.cwd, nextTask))
+			if err != nil || string(data) != want {
+				t.Fatalf("next task = %q, %v", data, err)
+			}
+			copies := h.startedCopies(nextTask)
+			if len(copies) != archives {
+				t.Fatalf("started copies = %v", copies)
+			}
+			if replace {
+				if !hasNotice(h.st(h.sid), copies[0]) {
+					t.Fatalf("no recovery path in notices for %s", copies[0])
+				}
+				if kept, err := os.ReadFile(copies[0]); err != nil || string(kept) != "task A" {
+					t.Fatalf("original task = %q, %v", kept, err)
+				}
+			}
+		})
+	}
+}
 
 // A process with nothing to run a session nobody opened - a local console, a
 // local foxxycode acp - refuses the follow-up file when the goal is set.
@@ -193,7 +257,7 @@ func TestGoalChainResumeAndBound(t *testing.T) {
 	for _, tc := range []struct {
 		index, limit int
 		chain        bool
-	}{{index: 3, chain: true}, {index: 10, chain: false}, {index: 2, limit: 3, chain: true}, {index: 3, limit: 3, chain: false}} {
+	}{{index: 3, chain: true}, {index: 10, chain: false}, {index: 2, limit: 3, chain: true}, {index: 3, limit: 3, chain: false}, {index: 5, limit: 3, chain: false}} {
 		h := newChainHarness(t)
 		want := 10
 		if tc.limit > 0 {
@@ -207,7 +271,7 @@ func TestGoalChainResumeAndBound(t *testing.T) {
 		h.prompt(h.sid, "/goal resume")
 		first := h.st(h.sid)
 		if !tc.chain {
-			if first.GetGoal().ContinuedIn != "" || h.startCount() != 0 || !h.exists(nextTask) || !hasNotice(first, fmt.Sprintf("Goal chain stopped: it opened %d sessions", want)) {
+			if first.GetGoal().ContinuedIn != "" || h.startCount() != 0 || !h.exists(nextTask) || !hasNotice(first, fmt.Sprintf("Goal chain stopped: it opened %d sessions (supervisor.max_chain_sessions: %d)", tc.index, want)) {
 				t.Fatalf("index %d: goal=%+v starts=%d notices=%q", tc.index, first.GetGoal(), h.startCount(), notices(first))
 			}
 			continue
@@ -227,6 +291,7 @@ func TestGoalChainRefusesAFileItCannotUse(t *testing.T) {
 		notice string
 	}{
 		"empty":     {prep: func(h *chainHarness) { h.writeAt(nextTask, " \n\t\n") }, notice: "Goal chain ended: .foxxycode/next-task.md is empty"},
+		"binary":    {prep: func(h *chainHarness) { h.writeAt(nextTask, "a\x00b") }, notice: "Goal chain stopped:"},
 		"too long":  {prep: func(h *chainHarness) { h.writeAt(nextTask, strings.Repeat("x", 20000)) }, notice: "Goal chain stopped:"},
 		"directory": {prep: func(h *chainHarness) { h.writeAt(nextTask+"/inside", "x") }, notice: "is not a regular file"},
 	} {
@@ -355,6 +420,12 @@ func TestGoalChainRetriesABusySession(t *testing.T) {
 // another goal.
 func TestGoalChainRetryChecksAgainUnderTheLock(t *testing.T) {
 	for name, meanwhile := range map[string]func(h *chainHarness, id string){
+		"plan": func(h *chainHarness, id string) {
+			plan := "plan"
+			if _, err := h.mgr.ApplySessionSettings(context.Background(), id, session.SettingsChange{Mode: &plan}); err != nil {
+				h.t.Error(err)
+			}
+		},
 		"goal replaced": func(h *chainHarness, id string) {
 			if _, err := h.mgr.SetGoalObjective(id, "another goal"); err != nil {
 				h.t.Fatal(err)
@@ -382,6 +453,9 @@ func TestGoalChainRetryChecksAgainUnderTheLock(t *testing.T) {
 			next := h.waitStarted()
 			if runs := h.runsIn(next); len(runs) != 0 {
 				t.Fatalf("the kickoff ran after %s: %+v", name, runs)
+			}
+			if hasNotice(h.st(next), "/goal resume") != (name == "plan") {
+				t.Fatalf("after %s: %q", name, notices(h.st(next)))
 			}
 		})
 	}
@@ -460,5 +534,50 @@ func TestGoalChainTellsTheWorkerWhereTheNextTaskGoes(t *testing.T) {
 	plain.prompt(plain.sid, "/goal ship the fix")
 	if r := plain.runsIn(plain.sid); strings.Contains(r[0].prompt, "chain") {
 		t.Fatalf("a goal without a follow-up file mentions a chain:\n%s", r[0].prompt)
+	}
+}
+
+func TestGoalChainReadsUTF16Objective(t *testing.T) {
+	h := newChainHarness(t)
+	h.writesInFirstTurn(nextTask, "\xff\xfe\x42\x04\x35\x04\x41\x04\x42\x04")
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	child := h.waitStarted()
+	if got := h.st(child).GetGoal().Objective; got != "тест" {
+		t.Fatalf("child objective=%q", got)
+	}
+}
+
+func TestGoalChainStopsBeforeRetryBeyondDeadline(t *testing.T) {
+	h := newChainHarness(t)
+	h.mgr.SetGoalChainRetryForTest(100*time.Millisecond, 100*time.Millisecond, 20*time.Millisecond)
+	calls := make(chan time.Time, 3)
+	h.mgr.SetGoalChainStarter(func(context.Context, acp.SessionPromptParams, *session.PromptRunOpts) error {
+		calls <- time.Now()
+		return session.ErrSessionTurnBusy
+	})
+	h.writesInFirstTurn(nextTask, "continue")
+	h.prompt(h.sid, "/goal --then-file "+nextTask+" ship it")
+	var first time.Time
+	select {
+	case first = <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no starter call")
+	}
+	select {
+	case second := <-calls:
+		if second.Sub(first) > 20*time.Millisecond {
+			t.Fatalf("retry after %s exceeds 20ms", second.Sub(first))
+		}
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestGoalChainReadErrorNamesOriginalFile(t *testing.T) {
+	h := newChainHarness(t)
+	h.writeAt(nextTask, "a\x00b")
+	h.expectRefusedFile("Goal chain stopped:")
+	got := strings.Join(notices(h.st(h.sid)), " ")
+	if !strings.Contains(got, nextTask) || strings.Contains(got, ".started-") {
+		t.Fatalf("wrong path in %q", got)
 	}
 }

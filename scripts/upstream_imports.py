@@ -1,5 +1,6 @@
 """Exact Go package boundaries, including for mixed-ownership subdirectories."""
 
+import os
 import re
 import subprocess
 
@@ -28,8 +29,9 @@ def dependency_line(path: str, line: str) -> bool:
     text = line.strip()
     if path.endswith(".go"):
         return bool(re.fullmatch(r'(?:import\s+)?(?:[\w.]+\s+)?(["\x60])(?:' +
-                                 "|".join(map(re.escape, IMPORTS)) + r')\1', text))
+                                 "|".join(map(re.escape, IMPORTS)) + r')\1(?:\s*//.*)?', text))
     if path == "go.mod":
+        text = text.partition("//")[0].rstrip()
         return bool(re.fullmatch(rf"(?:require )?{re.escape(MODULE)} v[\w.+-]+|"
                                  rf"replace {re.escape(MODULE)} => {re.escape(REPOSITORY)} v[\w.+-]+", text))
     return path == "go.sum" and text.startswith(REPOSITORY + " v")
@@ -37,4 +39,6 @@ def dependency_line(path: str, line: str) -> bool:
 
 if __name__ == "__main__":
     # The fork's ./... no longer discovers tests in the dependency.
-    raise SystemExit(subprocess.call(["go", "test", "-tags=cli,gateway", *IMPORTS]))
+    # A parent go.work can redirect these imports to an unpinned checkout.
+    raise SystemExit(subprocess.call(["go", "test", "-tags=cli,gateway", *IMPORTS],
+                                     env={**os.environ, "GOWORK": "off"}))

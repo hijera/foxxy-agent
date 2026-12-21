@@ -914,3 +914,57 @@ func TestCodexConfiguredMaxTokensNeverReachesTheWire(t *testing.T) {
 		t.Errorf("the config does not report the unsent max_tokens: %+v", got)
 	}
 }
+
+func TestCodexStreamOutageBeforeAndAfterOutput(t *testing.T) {
+	for _, emitted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("emitted=%v", emitted), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if emitted {
+					sse(w, "response.output_text.delta", map[string]any{"delta": "partial"})
+				}
+				sse(w, "response.failed", map[string]any{"response": map[string]any{
+					"error": map[string]any{"code": "server_error", "message": "503 no workers, maximum context length is 8192 tokens"},
+				}})
+			}))
+			defer srv.Close()
+			_, err := newCodexTestProvider(t, srv.URL).Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if IsContextOverflow(err) || UpstreamStatus(err) != 503 || isRetryableLLMError(err) != !emitted {
+				t.Fatalf("outage %v: status=%d overflow=%v retry=%v", err, UpstreamStatus(err), IsContextOverflow(err), isRetryableLLMError(err))
+			}
+		})
+	}
+}
+
+func TestCodexStreamContextOverflowCode(t *testing.T) {
+	for _, tc := range []struct {
+		event, message string
+		emitted        bool
+	}{
+		{"error", "request rejected", false},
+		{"error", "", true},
+		{"response.failed", "", false},
+		{"response.failed", "503 tokens requested, maximum context length is 256 tokens", false},
+		{"response.failed", "request rejected", true},
+	} {
+		t.Run(fmt.Sprintf("%s/emitted=%v", tc.event, tc.emitted), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.emitted {
+					sse(w, "response.output_text.delta", map[string]any{"delta": "partial"})
+				}
+				data := map[string]any{"code": contextOverflowCode, "message": tc.message}
+				if tc.event == "response.failed" {
+					data = map[string]any{"response": map[string]any{"error": data}}
+				}
+				sse(w, tc.event, data)
+			}))
+			defer srv.Close()
+			_, err := newCodexTestProvider(t, srv.URL).Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			var frame *streamServerError
+			if !errors.As(err, &frame) || frame.providerCode != contextOverflowCode || frame.emitted != tc.emitted || !IsContextOverflow(err) || isRetryableLLMError(err) {
+				t.Fatalf("want a non-retryable context overflow with emitted=%v, got %v", tc.emitted, err)
+			}
+		})
+	}
+}

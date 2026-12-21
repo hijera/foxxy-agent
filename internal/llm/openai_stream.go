@@ -146,9 +146,11 @@ func streamErrorSnippet(payload []byte) string {
 // already delivered to the caller before the failure: retrying such a call
 // would stream the same deltas twice, so classification refuses the code.
 type streamServerError struct {
-	code    int
-	msg     string
-	emitted bool
+	code         int    // HTTP-style status
+	providerCode string // e.g. context_length_exceeded
+	param        string // request parameter the provider rejected
+	msg          string
+	emitted      bool
 }
 
 func (e *streamServerError) Error() string {
@@ -311,7 +313,17 @@ func newStreamServerError(obj []byte, emitted bool) error {
 	if msg == "" {
 		msg = streamErrorSnippet(obj)
 	}
-	return &streamServerError{code: int(gjson.GetBytes(obj, "code").Int()), msg: msg, emitted: emitted}
+	code := gjson.GetBytes(obj, "code")
+	status := int(code.Int())
+	// A gateway may put the status at the start of the message alongside
+	// a symbolic code. Read it before Error adds the stream error prefix.
+	if status == 0 && code.Str != contextOverflowCode {
+		status = outageStatusFromText(msg)
+	}
+	return &streamServerError{
+		code: status, providerCode: code.Str, param: gjson.GetBytes(obj, "param").Str,
+		msg: msg, emitted: emitted,
+	}
 }
 
 // Stream implements Provider.Stream over the lenient SSE path.
@@ -446,13 +458,25 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 			break
 		}
 
+		// A finish chunk and a later usage-only summary can report different
+		// subsets of the counters. Only an explicit zero resets a counter.
+		if u := &chunk.Usage; chunk.JSON.Usage.Valid() {
+			if u.JSON.PromptTokens.Valid() {
+				inputTokens = int(u.PromptTokens)
+			}
+			if u.JSON.CompletionTokens.Valid() {
+				outputTokens = int(u.CompletionTokens)
+			}
+			if u.PromptTokensDetails.JSON.CachedTokens.Valid() {
+				cachedInputTokens = int(u.PromptTokensDetails.CachedTokens)
+			}
+			if u.CompletionTokensDetails.JSON.ReasoningTokens.Valid() {
+				reasoningTokens = int(u.CompletionTokensDetails.ReasoningTokens)
+			}
+		}
 		if len(chunk.Choices) == 0 {
 			if chunk.Usage.TotalTokens > 0 {
-				tr.marker("usage", fmt.Sprintf("in=%d out=%d", chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens))
-				inputTokens = int(chunk.Usage.PromptTokens)
-				outputTokens = int(chunk.Usage.CompletionTokens)
-				cachedInputTokens = int(chunk.Usage.PromptTokensDetails.CachedTokens)
-				reasoningTokens = int(chunk.Usage.CompletionTokensDetails.ReasoningTokens)
+				tr.marker("usage", fmt.Sprintf("in=%d out=%d", inputTokens, outputTokens))
 			}
 			progress()
 			continue
@@ -515,13 +539,6 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 				onChunk(StreamChunk{ToolCallDelta: &ToolCall{ID: b.id, Name: b.name, InputJSON: b.args[b.progressBytes:]}})
 				b.progressBytes = len(b.args)
 			}
-		}
-
-		if chunk.Usage.TotalTokens > 0 {
-			inputTokens = int(chunk.Usage.PromptTokens)
-			outputTokens = int(chunk.Usage.CompletionTokens)
-			cachedInputTokens = int(chunk.Usage.PromptTokensDetails.CachedTokens)
-			reasoningTokens = int(chunk.Usage.CompletionTokensDetails.ReasoningTokens)
 		}
 
 		var newToolCall string
@@ -617,6 +634,7 @@ func (p *openAIProvider) Stream(ctx context.Context, messages []Message, tools [
 				InputTokens:       inputTokens,
 				OutputTokens:      outputTokens,
 				CachedInputTokens: cachedInputTokens,
+				ReasoningTokens:   reasoningTokens,
 			}, fmt.Errorf("openai stream: %w", streamErr)
 		}
 		return nil, fmt.Errorf("openai stream: %w", streamErr)

@@ -901,6 +901,40 @@ func TestIsTransientProviderErrorFromProviderErrors(t *testing.T) {
 	}
 }
 
+func TestBlockingReplayKeepsUsageWhenCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := newBlockingProvider(&stubProvider{completeFn: func(context.Context, []Message, []ToolDefinition) (*Response, error) {
+		return &Response{Reasoning: "thought", Content: "answer", OutputTokens: 10, ReasoningTokens: 7}, nil
+	}})
+	resp, err := p.Stream(ctx, nil, nil, func(StreamChunk) { cancel() })
+	if !errors.Is(err, context.Canceled) || resp == nil || resp.Reasoning != "thought" || resp.Content != "" ||
+		resp.OutputTokens != 10 || resp.ReasoningTokens != 7 {
+		t.Fatalf("canceled replay = %+v, %v, want only reasoning and full usage", resp, err)
+	}
+}
+
+func TestCallObserverWithoutChunkReceiver(t *testing.T) {
+	for _, idle := range []time.Duration{0, time.Minute} {
+		t.Run(idle.String(), func(t *testing.T) {
+			calls := recordCalls(t, t.Name())
+			p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, send func(StreamChunk)) (*Response, error) {
+				if send == nil {
+					t.Fatal("the internal progress guard was bypassed")
+				}
+				send(StreamChunk{TextDelta: "answer"})
+				return &Response{Content: "answer"}, nil
+			}}, ResilientOptions{Name: t.Name()})
+			if _, err := WithStreamIdleGuard(p, idle).Stream(context.Background(), nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if events := calls(); len(events) != 1 || events[0].FirstContent != 0 {
+				t.Fatalf("events = %+v, want zero time without a receiver", events)
+			}
+		})
+	}
+}
+
 // recordCalls attaches a call observer for the rest of the test and returns
 // what it has seen of the provider row called name; the observer is process
 // wide, so other tests' rows are not its business.
@@ -1174,6 +1208,20 @@ func TestCallObserverOneEventPerAttempt(t *testing.T) {
 			t.Fatalf("events = %+v, want the first content after the usage chunk and before the text", events)
 		}
 	})
+	t.Run("an observer joining during the stream sees the first token time", func(t *testing.T) {
+		var calls func() []CallEvent
+		p := wrapResilient(&stubProvider{streamFn: func(_ context.Context, _ []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+			calls = recordCalls(t, opts.Name)
+			onChunk(StreamChunk{TextDelta: "a"})
+			return &Response{Content: "a"}, nil
+		}}, opts)
+		if _, err := p.Stream(context.Background(), nil, nil, func(StreamChunk) {}); err != nil {
+			t.Fatal(err)
+		}
+		if events := calls(); len(events) != 1 || events[0].FirstContent <= 0 {
+			t.Fatalf("events = %+v, want the time of the first text chunk", events)
+		}
+	})
 	t.Run("an attempt with no content has no first token", func(t *testing.T) {
 		calls := recordCalls(t, opts.Name)
 		p := wrapResilient(&stubProvider{
@@ -1342,6 +1390,20 @@ func TestCallEventHoldsNoRequestReference(t *testing.T) {
 			field.Type == reflect.TypeFor[time.Duration]():
 		default:
 			t.Errorf("CallEvent.%s is a %s; only strings, ints, bools and a time.Duration may be fields", field.Name, field.Type)
+		}
+	}
+}
+
+func TestTokenCountsAreNotHTTPStatuses(t *testing.T) {
+	for _, msg := range []string{"503 input tokens", "openai stream: 429 tokens", "usage: 502 completion tokens", "request contains 4500 tokens"} {
+		err := errors.New(msg)
+		if got := HTTPStatus(err); got != 0 || isRetryableLLMError(err) {
+			t.Errorf("%q: status %d, want no status or retry", msg, got)
+		}
+	}
+	for _, msg := range []string{"HTTP 503: 429 tokens", "upstream returned 503 Service Unavailable after 429 tokens", `{"code":"503","message":"429 tokens"}`} {
+		if got := HTTPStatus(errors.New(msg)); got != 503 {
+			t.Errorf("%q: status %d, want 503", msg, got)
 		}
 	}
 }

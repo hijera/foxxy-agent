@@ -9,12 +9,15 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/hijera/foxxycode-agent/internal/webfs"
 )
@@ -133,7 +136,10 @@ func ServeFrame(w http.ResponseWriter, r *http.Request, f Frame, rel string, opt
 		if rel != "" && !strings.HasSuffix(rel, "/") {
 			// A folder's index opens with the folder's own address, so the
 			// page's relative addresses resolve inside it.
-			http.Redirect(w, r, path.Base(clean)+"/", http.StatusMovedPermanently)
+			// A relative Location keeps any mount prefix added by the relay.
+			target := url.URL{Path: "./" + path.Base(clean) + "/", RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+			w.Header().Set("Location", target.String())
+			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		}
 		name = path.Join(name, "index.html")
@@ -149,26 +155,35 @@ func ServeFrame(w http.ResponseWriter, r *http.Request, f Frame, rel string, opt
 	} else if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	if webfs.IsHTML(name) && info.Size() > MaxInjectBytes {
-		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, info.Size()>>20, MaxInjectBytes>>20)), BridgeSrc(rel))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(page)
-		}
+	if webfs.IsHTML(name) {
+		serveHTML(w, r, file, info, rel)
 		return
 	}
-	if webfs.IsHTML(name) {
+	http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+}
+
+func serveHTML(w http.ResponseWriter, r *http.Request, file io.Reader, info fs.FileInfo, rel string) {
+	size := info.Size()
+	if size <= MaxInjectBytes {
 		raw, err := io.ReadAll(io.LimitReader(file, MaxInjectBytes+1))
 		if err != nil {
 			http.Error(w, "read failed", http.StatusInternalServerError)
 			return
 		}
-		page := InjectBridge(raw, BridgeSrc(rel))
-		http.ServeContent(w, r, path.Base(name), info.ModTime(), bytes.NewReader(page))
-		return
+		// The page may have grown between Stat and Read.
+		size = int64(len(raw))
+		if size <= MaxInjectBytes {
+			page := InjectBridge(raw, BridgeSrc(rel))
+			http.ServeContent(w, r, info.Name(), info.ModTime(), bytes.NewReader(page))
+			return
+		}
 	}
-	http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusRequestEntityTooLarge)
+	if r.Method != http.MethodHead {
+		page := InjectBridge([]byte(fmt.Sprintf(tooLargePage, size, MaxInjectBytes>>20)), BridgeSrc(rel))
+		_, _ = w.Write(page)
+	}
 }
 
 var errIsDir = errors.New("is a directory")
@@ -212,7 +227,7 @@ func openFrameRoot(f Frame) (*os.Root, error) {
 
 const tooLargePage = `<!doctype html><html><head><meta charset="utf-8"><title>Too large for the canvas</title></head>` +
 	`<body style="font:15px system-ui,sans-serif;margin:32px;color:#333">` +
-	`<p>This page is %d MB; the canvas runs pages up to %d MB.</p></body></html>`
+	`<p>This page is %d bytes; the canvas runs pages up to %d MB.</p></body></html>`
 
 // openNoLinks opens a regular file of the root whose every path element is a
 // real folder or, last, a regular file: a frame serves no symbolic links at
@@ -266,24 +281,9 @@ func openNoLinks(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 // resolves inside the frame's address wherever the browser reached it from:
 // a node directly or a relay's mount.
 func BridgeSrc(rel string) string {
-	dir := rel
-	if strings.HasSuffix(dir, "/") {
-		dir = strings.TrimSuffix(dir, "/")
-	} else {
-		dir = path.Dir(dir)
-	}
-	depth := 0
-	if dir != "." && dir != "" {
-		depth = strings.Count(dir, "/") + 1
-	}
-	return strings.Repeat("../", depth) + BridgePath
+	// Browsers keep empty path segments when resolving a relative URL.
+	return strings.Repeat("../", strings.Count(rel, "/")) + BridgePath
 }
-
-var (
-	headTagRe = regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`)
-	htmlTagRe = regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`)
-	doctypeRe = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
-)
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
@@ -297,16 +297,42 @@ func InjectBridge(page []byte, src string) []byte {
 	if bytes.HasPrefix(page, utf8BOM) {
 		start = len(utf8BOM)
 	}
-	at := start
-	if m := headTagRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	} else if m := htmlTagRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	} else if m := doctypeRe.FindIndex(page[start:]); m != nil {
-		at = start + m[1]
-	}
+	at := start + bridgeOffset(page[start:])
 	out := make([]byte, 0, len(page)+len(tag))
 	out = append(out, page[:at]...)
 	out = append(out, tag...)
 	return append(out, page[at:]...)
+}
+
+// Only scan the document prefix. Raw token lengths retain the original
+// spelling, including comments and quoted attribute values containing '>'.
+func bridgeOffset(page []byte) int {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	at, end := 0, 0
+	for {
+		kind := z.Next()
+		raw := z.Raw()
+		end += len(raw)
+		switch kind {
+		case html.CommentToken:
+		case html.TextToken:
+			if len(bytes.TrimSpace(raw)) != 0 {
+				return at
+			}
+		case html.DoctypeToken:
+			at = end
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			switch atom.Lookup(name) {
+			case atom.Head:
+				return end
+			case atom.Html:
+				at = end
+			default:
+				return at
+			}
+		default:
+			return at
+		}
+	}
 }

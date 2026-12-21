@@ -799,7 +799,7 @@ const followUpPrompt = "Audit every module.\n\nReport each finding with its file
 //	0 opening, 1-4 two steps, 5 queued, 6-9 two steps, 10 Stop hook, 11-14 two steps,
 //	15-16 a step, 17 queued (tail), 18-19 a step
 //
-// marked says whether the queued ones carry the FollowUp marker, as they do since
+// marked says whether follow-ups carry the FollowUp marker, as they do since
 // readQueuedMessages sets it; a transcript written before the marker existed has
 // none.
 func followUpTurn(marked bool) []llm.Message {
@@ -811,7 +811,7 @@ func followUpTurn(marked bool) []llm.Message {
 	return concatMsgs(
 		[]llm.Message{userText(followUpPrompt)}, steps("a", 2),
 		[]llm.Message{queued("Also keep the tests green.")}, steps("b", 2),
-		[]llm.Message{userText(stopHookPrefix + "run the linter before you finish")}, steps("c", 2),
+		[]llm.Message{queued(stopHookPrefix + "run the linter before you finish")}, steps("c", 2),
 		steps("d", 1),
 		[]llm.Message{queued("And leave the docs alone.")}, steps("e", 1),
 	)
@@ -928,7 +928,7 @@ func TestOpeningPromptSurvivesARestart(t *testing.T) {
 }
 
 // Without the marker - a transcript written before it existed - the opening
-// prompt is the last user message that is not a Stop-hook follow-up.
+// prompt is the last unmarked user message.
 func TestInTurnPrefixFallsBackToTheLastUserMessageWithoutMarkers(t *testing.T) {
 	st := stateOf(t, followUpTurn(false))
 	ag := inTurnAgent(t, st, config.Compaction{}, &compactCannedProvider{t: t, summary: "unused"})
@@ -950,7 +950,7 @@ func TestInTurnPrefixFallsBackToTheLastUserMessageWithoutMarkers(t *testing.T) {
 func TestInTurnFoldSkipsStopHookFollowUpsWhenLookingForThePrompt(t *testing.T) {
 	turn := concatMsgs(
 		[]llm.Message{userText(followUpPrompt)}, steps("a", 3),
-		[]llm.Message{userText(stopHookPrefix + "run the linter")}, steps("b", 3),
+		[]llm.Message{{Role: llm.RoleUser, Content: stopHookPrefix + "run the linter", FollowUp: true}}, steps("b", 3),
 	)
 	st := stateOf(t, turn)
 	provider := &compactCannedProvider{t: t, summary: "summary"}

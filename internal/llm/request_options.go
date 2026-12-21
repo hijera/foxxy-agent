@@ -31,6 +31,9 @@ type RequestOptions struct {
 // asked, so the caller refuses the request before anything reaches the
 // provider instead of the value being dropped on the way.
 func (o RequestOptions) Validate(providerType, model string) error {
+	if (providerType == "openai" || providerType == "neuraldeep") && !supportsOpenAIReasoning(model, o.ReasoningEffort, o.SupportedParameters) {
+		return fmt.Errorf("reasoning_effort %q is not supported by model %q", o.ReasoningEffort, model)
+	}
 	if providerType == "anthropic" {
 		if err := validateAnthropicReasoningEffort(model, o.ReasoningEffort); err != nil {
 			return err
@@ -57,8 +60,13 @@ func (o RequestOptions) Validate(providerType, model string) error {
 		if t := *o.Temperature; t < 0 || t > highest {
 			return fmt.Errorf("temperature must be between 0 and %g", highest)
 		}
-		if providerType == "anthropic" && *o.Temperature != 1 && anthropicThinkingBudget(o.ReasoningEffort, 0) >= anthropicMinThinkingBudget {
-			return fmt.Errorf("temperature must be 1 when Anthropic thinking is enabled")
+		if providerType == "anthropic" && *o.Temperature != 1 {
+			if config.ClaudeThinkingFor(model).Adaptive {
+				return fmt.Errorf("temperature must be 1 for model %q regardless of the thinking setting", model)
+			}
+			if anthropicThinkingBudget(o.ReasoningEffort, 0) >= anthropicMinThinkingBudget {
+				return fmt.Errorf("temperature must be 1 when Anthropic thinking is enabled")
+			}
 		}
 	}
 	if o.MaxTokens != nil && providerType == "anthropic" && !config.ClaudeThinkingFor(model).Adaptive {

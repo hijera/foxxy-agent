@@ -212,6 +212,7 @@ var describeAnswerOpeners = []string{
 	"please provide", "please upload", "please attach", "please share", "please send",
 	"it seems", "it looks like",
 	"я не ", "к сожалению", "извините", "простите", "пожалуйста, ", "не вижу", "нет изображения",
+	"приложите файл", "пришлите файл", "пришлите текст лога",
 }
 
 // describeIsAnswerLine reports whether a line of a model reply answers the
@@ -219,6 +220,14 @@ var describeAnswerOpeners = []string{
 // back to the user's own words rather than read "No image has been provided".
 func describeIsAnswerLine(line string) bool {
 	l := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
+	// Russian replies can put the missing attachment before the refusal.
+	if strings.HasPrefix(l, "вложенного ") || strings.HasPrefix(l, "вложения ") {
+		for _, word := range strings.Fields(l) {
+			if strings.TrimRight(word, ".,:;!?") == "нет" {
+				return true
+			}
+		}
+	}
 	for _, opener := range describeAnswerOpeners {
 		if strings.HasPrefix(l, opener) {
 			return true
@@ -1518,9 +1527,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		if m.ReasoningDurationMs > 0 {
 			item["reasoning_duration_ms"] = m.ReasoningDurationMs
 		}
-		if len(m.Segments) > 0 {
-			segs := make([]map[string]interface{}, 0, len(m.Segments))
-			for _, s := range m.Segments {
+		if segments := session.AssistantSegments(m); len(segments) > 0 {
+			segs := make([]map[string]interface{}, 0, len(segments))
+			for _, s := range segments {
 				segs = append(segs, map[string]interface{}{"kind": s.Kind, "text": s.Text})
 			}
 			item["segments"] = segs
@@ -1565,6 +1574,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		// running turn can find the prompt the turn started from.
 		if m.Queued && m.Role == llm.RoleUser {
 			item["queued"] = true
+		}
+		if m.Role == llm.RoleUser && m.FollowUp {
+			item["followUp"] = true
 		}
 		if m.Role == llm.RoleUser && m.BackgroundWake != nil {
 			// Nobody typed this message: a woken turn opened with it.

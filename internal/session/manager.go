@@ -285,9 +285,6 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 		return
 	}
 	previous, previousTrust := m.storeConfig(next)
-	if previous != nil && toolsetsMoved(previous, next) {
-		m.republishSessionSettings()
-	}
 	if previous != nil && !mcpTrustChanged(next, previousTrust) {
 		return
 	}
@@ -300,22 +297,25 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 // settings snapshot says of its toolset: the presets by name, or the one a
 // model names.
 func toolsetsMoved(previous, next *config.Config) bool {
-	if strings.Join(previous.ToolsetNames(), "\x00") != strings.Join(next.ToolsetNames(), "\x00") {
+	if previous.Agent.Model != next.Agent.Model || len(previous.Toolsets) != len(next.Toolsets) {
 		return true
 	}
-	of := func(cfg *config.Config) map[string]string {
-		out := make(map[string]string, len(cfg.Models))
-		for _, m := range cfg.Models {
-			out[m.Model] = m.Toolset
+	// The selector lists even empty presets, but a model inheriting an
+	// empty preset shows default until the preset restricts tools again.
+	for i := range previous.Toolsets {
+		before, after := &previous.Toolsets[i], &next.Toolsets[i]
+		if before.Name != after.Name || before.Restricts() != after.Restricts() {
+			return true
 		}
-		return out
 	}
-	a, b := of(previous), of(next)
-	if len(a) != len(b) {
+	// Order matters: normalizeModelID falls back to the first model
+	// when the session's saved choice is no longer configured.
+	if len(previous.Models) != len(next.Models) {
 		return true
 	}
-	for k, v := range a {
-		if b[k] != v {
+	for i, before := range previous.Models {
+		after := next.Models[i]
+		if before.Model != after.Model || before.Toolset != after.Toolset {
 			return true
 		}
 	}
@@ -342,9 +342,7 @@ func (m *Manager) republishSessionSettings() {
 	m.mu.RUnlock()
 	for i, st := range states {
 		m.PublishSessionSettings(ids[i], st, "", "config")
-		if m.server != nil {
-			m.sendConfigOptionUpdate(ids[i], st)
-		}
+		m.sendConfigOptionUpdate(ids[i], st)
 	}
 }
 
@@ -595,6 +593,16 @@ func (m *Manager) SetMCPTrust(ctx context.Context, cwd, name, fingerprint string
 // policy the live sessions were reconciled under, so callers can decide
 // whether active MCP clients need reconnecting.
 func (m *Manager) storeConfig(next *config.Config) (*config.Config, string) {
+	previous, previousTrust := m.swapConfig(next)
+	// Both a process-wide replacement and a reload from one session
+	// change the choices in every session. Notify outside cfgReplaceMu.
+	if previous != nil && toolsetsMoved(previous, next) {
+		m.republishSessionSettings()
+	}
+	return previous, previousTrust
+}
+
+func (m *Manager) swapConfig(next *config.Config) (*config.Config, string) {
 	m.cfgReplaceMu.Lock()
 	defer m.cfgReplaceMu.Unlock()
 	previous := m.activeCfg()
@@ -1130,8 +1138,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	if !IsValidMode(string(mode)) {
 		mode = ModeAgent
 	}
-	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
-	st.RestoreToolsetWithoutPersist(snap.Meta.SelectedToolset)
+	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedToolset, snap.Meta.AgentMemory)
 	if snap.Meta.Goal != nil {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
@@ -1467,6 +1474,11 @@ type PromptRunOpts struct {
 	// language the documentation is not written in, leaves the choice to the
 	// language of the prompt; turn-scoped like SurfaceSystemPrompt.
 	Lang string
+
+	// IDESnapshotID binds one pre-send editor snapshot to this prompt. It is
+	// turn-scoped and never persisted; background turns carry no ID and cannot
+	// consume another submission's unsaved buffers.
+	IDESnapshotID string
 
 	// BackgroundWake says the prompt was not typed by anybody: finished
 	// background tasks that finished with notification enabled started this
@@ -1975,6 +1987,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		state.SetSurfaceSystemPrompt(opts.SurfaceSystemPrompt)
 		defer state.SetSurfaceSystemPrompt("")
 	}
+	if opts != nil && strings.TrimSpace(opts.IDESnapshotID) != "" {
+		state.SetIDESnapshotID(opts.IDESnapshotID)
+		defer state.SetIDESnapshotID("")
+	}
 	if opts != nil && opts.Restriction != nil {
 		state.SetTurnRestriction(opts.Restriction)
 		defer state.SetTurnRestriction(nil)
@@ -2401,12 +2417,46 @@ func (m *Manager) SetConfigOptionFrom(ctx context.Context, params acp.SessionSet
 	return &acp.SessionSetConfigOptionResult{ConfigOptions: BuildACPConfigOptions(m.activeCfg(), state)}, nil
 }
 
+// ACP config options have no version. Only one caller per session may
+// build and send them at a time. Changes during a send request a fresh
+// snapshot, even if the sender itself triggered the change.
 func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
+	q := &state.optionUpdates
+	q.mu.Lock()
+	if q.sending {
+		q.pending = true
+		q.mu.Unlock()
+		return
+	}
+	q.sending = true
+	for {
+		q.mu.Unlock()
+		m.sendCurrentConfigOptions(sessionID, state)
+		q.mu.Lock()
+		if !q.pending {
+			q.sending = false
+			q.mu.Unlock()
+			return
+		}
+		q.pending = false
+	}
+}
+
+func (m *Manager) ownsSettingsState(sessionID string, state *State) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[sessionID] == state
+}
+
+func (m *Manager) sendCurrentConfigOptions(sessionID string, state *State) {
 	sender := m.currentSender()
 	if sender == nil {
 		return
 	}
 	opts := BuildACPConfigOptions(m.activeCfg(), state)
+	if !m.ownsSettingsState(sessionID, state) {
+		return
+	}
 	if err := sender.SendSessionUpdate(sessionID, acp.ConfigOptionUpdate{
 		SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
 		ConfigOptions: opts,

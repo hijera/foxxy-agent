@@ -70,6 +70,7 @@
 
   var parentWin = window.parent;
   var parentOrigin = null;
+  var loadedSent = false;
   var gen = 0;
   var frameId = "";
   var pending = [];
@@ -118,9 +119,7 @@
         frameId = typeof d.frame === "string" ? d.frame.slice(0, 64) : "";
         parentOrigin = ev.origin && ev.origin !== "null" ? ev.origin : "*";
         post({ type: "location", href: String(location.href) });
-        if (document.readyState === "complete") {
-          post({ type: "loaded", title: cut(document.title, MAX_TEXT) });
-        }
+        if (document.readyState === "complete") reportLoaded();
         var q = pending;
         pending = [];
         for (var i = 0; i < q.length; i++) post(q[i]);
@@ -131,19 +130,18 @@
     if (d.type === "mode") {
       setMode(d.mode === "comment" ? "comment" : "interact");
     } else if (d.type === "highlight" && typeof d.selector === "string") {
-      var el = null;
-      try {
-        el = document.querySelector(d.selector);
-      } catch (e) {
-        el = null;
-      }
+      var el = uniqueMatch(d.selector);
       outline(el);
     }
   });
 
-  window.addEventListener("load", function () {
+  // Either load or hello can arrive first. Send once, after both.
+  function reportLoaded() {
+    if (loadedSent || parentOrigin === null) return;
+    loadedSent = true;
     post({ type: "loaded", title: cut(document.title, MAX_TEXT) });
-  });
+  }
+  window.addEventListener("load", reportLoaded);
 
   // The document is going away: the window then expects the next one's
   // "ready", and a navigation that brings none (another site, an error page)
@@ -178,25 +176,48 @@
       column: column || 0,
     });
   }
+  // Thrown values can have throwing getters, cycles or no string conversion.
+  function describeValue(value) {
+    try {
+      if (value instanceof Error) return String(value.name) + ": " + String(value.message);
+      if (typeof value === "object") {
+        var encoded = JSON.stringify(value);
+        if (encoded !== undefined) return encoded;
+      }
+    } catch (e) {
+      // Try the value's own string representation below.
+    }
+    try {
+      return String(value);
+    } catch (e) {
+      return "[unprintable]";
+    }
+  }
+  function exceptionText(value, fallback, withName) {
+    try {
+      var message = value && value.message;
+      if (message) {
+        var prefix = withName ? String(value.name || "Error") + ": " : "";
+        return prefix + String(message);
+      }
+    } catch (e) {
+      // Prefer the browser's own diagnostic when the thrown value is opaque.
+    }
+    return fallback || describeValue(value);
+  }
   function describe(args) {
     var parts = [];
-    for (var i = 0; i < args.length; i++) {
-      var a = args[i];
-      if (a instanceof Error) parts.push(a.name + ": " + a.message);
-      else if (typeof a === "object") {
-        try {
-          parts.push(JSON.stringify(a));
-        } catch (e) {
-          parts.push(String(a));
-        }
-      } else parts.push(String(a));
-    }
+    for (var i = 0; i < args.length; i++) parts.push(describeValue(args[i]));
     return parts.join(" ");
   }
   ["error", "warn"].forEach(function (level) {
     var orig = console[level];
     console[level] = function () {
-      report(level === "warn" ? "warning" : "error", describe(arguments));
+      try {
+        report(level === "warn" ? "warning" : "error", describe(arguments));
+      } catch {
+        // Logging must still work for values that cannot be serialized or coerced.
+      }
       return orig.apply(console, arguments);
     };
   });
@@ -213,9 +234,7 @@
       }
       report(
         "error",
-        ev.error && ev.error.message
-          ? (ev.error.name || "Error") + ": " + ev.error.message
-          : ev.message,
+        exceptionText(ev.error, ev.message, true),
         ev.filename,
         ev.lineno,
         ev.colno,
@@ -224,12 +243,7 @@
     true,
   );
   window.addEventListener("unhandledrejection", function (ev) {
-    var r = ev.reason;
-    report(
-      "error",
-      "Unhandled rejection: " +
-        (r && r.message ? r.message : describe([r])),
-    );
+    report("error", "Unhandled rejection: " + exceptionText(ev.reason, "", false));
   });
 
   // Escape inside the frame still reaches the window, which owns the key.
@@ -262,11 +276,13 @@
     return box;
   }
   function outline(el) {
-    var b = ensureBox();
     if (!el || !el.getBoundingClientRect) {
-      b.style.display = "none";
+      if (host) host.remove();
+      host = null;
+      box = null;
       return;
     }
+    var b = ensureBox();
     var r = el.getBoundingClientRect();
     b.style.display = "block";
     b.style.left = r.left + "px";
@@ -277,6 +293,15 @@
   function pickable(t) {
     return t && t.nodeType === 1 && t !== host && t !== document.documentElement;
   }
+  function uniqueMatch(selector) {
+    if (!selector || selector.length > MAX_TEXT) return null;
+    try {
+      var matches = document.querySelectorAll(selector);
+      return matches.length === 1 ? matches[0] : null;
+    } catch (e) {
+      return null;
+    }
+  }
   function selectorOf(el) {
     var esc =
       window.CSS && CSS.escape
@@ -286,25 +311,13 @@
           };
     var parts = [];
     var node = el;
-    for (var depth = 0; node && node.nodeType === 1 && depth < 8; depth++) {
+    while (node && node.nodeType === 1) {
       var tag = node.tagName.toLowerCase();
       if (node.id) {
-        try {
-          if (document.querySelectorAll("#" + esc(node.id)).length === 1) {
-            parts.unshift("#" + esc(node.id));
-            break;
-          }
-        } catch (e) {
-          /* an id the selector syntax cannot hold */
-        }
-      }
-      if (tag === "body" || tag === "html") {
-        parts.unshift(tag);
-        break;
+        var anchored = ["#" + esc(node.id)].concat(parts).join(" > ");
+        if (uniqueMatch(anchored) === el) return anchored;
       }
       var part = tag;
-      var classes = node.classList ? Array.prototype.slice.call(node.classList, 0, 2) : [];
-      for (var i = 0; i < classes.length; i++) part += "." + esc(classes[i]);
       var parent = node.parentElement;
       if (parent) {
         var same = 0;
@@ -318,9 +331,12 @@
         if (same > 1) part += ":nth-of-type(" + index + ")";
       }
       parts.unshift(part);
+      var candidate = parts.join(" > ");
+      if (candidate.length > MAX_TEXT) break;
+      if (uniqueMatch(candidate) === el) return candidate;
       node = parent;
     }
-    return parts.join(" > ");
+    return "";
   }
   function styleOf(el) {
     var out = {};
@@ -344,10 +360,15 @@
     return out;
   }
   function pick(el) {
+    var selector = selectorOf(el);
+    if (!selector) {
+      report("warning", "Canvas could not identify this element with a unique selector.");
+      return;
+    }
     var r = el.getBoundingClientRect();
     post({
       type: "pick",
-      selector: cut(selectorOf(el), MAX_TEXT),
+      selector: selector,
       tag: el.tagName.toLowerCase(),
       id: cut(el.id || "", 120),
       classes: el.classList
@@ -379,11 +400,26 @@
       pick(ev.target);
     }
   }
+  var savedCursor = null;
   function setMode(next) {
+    if (next !== "comment") outline(null);
+    if (next === mode) return;
     mode = next;
-    if (mode !== "comment") outline(null);
-    if (document.documentElement) {
-      document.documentElement.style.cursor = mode === "comment" ? "crosshair" : "";
+    var root = document.documentElement;
+    if (mode === "comment" && root) {
+      var style = root.style;
+      savedCursor = {
+        style: style,
+        value: style.cursor,
+        priority: style.getPropertyPriority("cursor"),
+      };
+      style.cursor = "crosshair";
+    } else if (savedCursor) {
+      // The page may have changed its own cursor while comments were active.
+      if (savedCursor.style.cursor === "crosshair") {
+        savedCursor.style.setProperty("cursor", savedCursor.value, savedCursor.priority);
+      }
+      savedCursor = null;
     }
   }
   document.addEventListener("mousemove", onMove, true);

@@ -329,7 +329,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// The chain grows by a row per compaction; one that outgrew its share of the
 	// window has its earliest rows retold as one. A merge that fails leaves the
 	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, row.step)
+	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, opts.LimitTokens, row.step)
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
 	}
@@ -553,7 +553,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
 		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
 	})
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
 		Model:     a.state.EffectiveModelID(a.cfg),

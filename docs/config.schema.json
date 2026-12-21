@@ -112,7 +112,7 @@
           },
           "reasoning_levels": {
             "type": "array",
-            "description": "Override the reasoning levels offered for this model. Omit to auto-detect from the model id (gpt-5* -> minimal,low,medium,high; OpenAI o-series, gpt-oss*, qwen3*, kimi-* except the non-thinking kimi-k2-instruct checkpoints, including vendor-namespace ids such as moonshotai/kimi-k2-thinking, and Claude extended-thinking models -> low,medium,high). An explicit empty list hides the selector. Settings fills this field from GET /foxxycode/config/reasoning-levels behind its Fetch reasoning levels button.",
+            "description": "Override the reasoning levels offered for this model. Omit to auto-detect from the model id (gpt-5* -> minimal,low,medium,high; OpenAI o-series, gpt-oss*, hybrid Qwen3 models, kimi-* except the non-thinking kimi-k2-instruct checkpoints, including vendor-namespace ids such as moonshotai/kimi-k2-thinking, and Claude extended-thinking models -> low,medium,high). An explicit empty list hides the selector. Settings fills this field from GET /foxxycode/config/reasoning-levels behind its Fetch reasoning levels button.",
             "items": {
               "type": "string"
             }
@@ -435,7 +435,7 @@
             "integer",
             "null"
           ],
-          "description": "Sessions one goal chain (/goal --then-file) may open one after another; when the goal of the last one is met, the chain stops. 0 turns goal chains off.",
+          "description": "Maximum number of sessions in a goal chain. Set to 0 to disable goal chains.",
           "default": 10,
           "minimum": 0
         }
@@ -1216,7 +1216,7 @@
         },
         "enable": {
           "type": "boolean",
-          "description": "Turn on auto-compaction. Unset defaults to true; set false to disable.",
+          "description": "Enable both manual and automatic compaction. Defaults to true. To keep only manual compaction, set auto_enable to false.",
           "default": true
         },
         "enabled": {
@@ -1226,7 +1226,7 @@
         },
         "model": {
           "type": "string",
-          "description": "Exact models[].model id used for the summarization pass; empty falls back to agent.model.",
+          "description": "Exact models[].model id for summarization. Leave empty to use the current session model.",
           "default": ""
         },
         "fallback_models": {
@@ -1245,7 +1245,7 @@
         },
         "keep_recent_turns": {
           "type": "integer",
-          "description": "Number of most recent user turns preserved verbatim (never summarized). Default 2.",
+          "description": "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt.",
           "default": 2
         },
         "max_tokens": {
@@ -1346,12 +1346,12 @@
         },
         "host": {
           "type": "string",
-          "description": "Default bind address when foxxycode http does not pass -H/--host. Empty falls back to 0.0.0.0.",
+          "description": "HTTP bind address. If unset, foxxycode serve listens on 127.0.0.1 and foxxycode http on all interfaces (0.0.0.0). The -H/--host flag overrides this setting.",
           "default": ""
         },
         "port": {
           "type": "integer",
-          "description": "Default listen port when foxxycode http does not pass -P/--port. 0 falls back to 12345.",
+          "description": "HTTP port for foxxycode serve and foxxycode http. The -P/--port flag overrides this setting. A configured value of 0 uses port 12345.",
           "default": 0,
           "minimum": 0,
           "maximum": 65535
@@ -1449,7 +1449,7 @@
         },
         "remotes": {
           "type": "array",
-          "description": "Remote foxxycode http servers offered in the UI environment selector. Tokens are not stored here; the UI keeps them client-side per remote.",
+          "description": "Remote servers and swarm relays available in the environment selector and via foxxycode --remote <name>. Each entry can include a bearer token. Without one, the browser stores a token per remote and the CLI uses --remote-token or FOXXYCODE_REMOTE_TOKEN.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -1728,7 +1728,7 @@
       "properties": {
         "enable": {
           "type": "boolean",
-          "description": "Run the scheduler daemon and expose the foxxycode_scheduler_* tools. Can also be forced per process with foxxycode acp|http -scheduler-enabled.",
+          "description": "Run the scheduler and expose the foxxycode_scheduler_* tools. To enable it for one process, use foxxycode serve --scheduler, foxxycode http -scheduler-enabled or foxxycode acp -scheduler-enabled.",
           "default": false
         },
         "enabled": {
@@ -1776,7 +1776,7 @@
           "properties": {
             "enable": {
               "type": "boolean",
-              "description": "Activate the Telegram adapter when foxxycode gateway starts.",
+              "description": "Enable the Telegram adapter when foxxycode serve or foxxycode gateway starts.",
               "default": false
             },
             "enabled": {

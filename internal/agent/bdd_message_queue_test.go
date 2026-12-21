@@ -283,6 +283,9 @@ func (s *queueFeatureState) clientsSeeDeferredPromptBetweenAnswers(text string) 
 		case chunk.SessionUpdate == acp.UpdateTypeAgentMessageChunk && chunk.Content.Text == "done" && first < 0:
 			first = i
 		case chunk.SessionUpdate == acp.UpdateTypeUserMessageChunk && strings.Contains(chunk.Content.Text, text) && user < 0:
+			if chunk.FollowUp {
+				return fmt.Errorf("deferred prompt %q marked as a follow-up", text)
+			}
 			user = i
 		case chunk.SessionUpdate == acp.UpdateTypeAgentMessageChunk && chunk.Content.Text == "changelog updated" && second < 0:
 			second = i
@@ -388,7 +391,15 @@ func (s *queueFeatureState) agentReadsOnNextStep(text string) error {
 	}
 	for _, got := range s.userMessages() {
 		if strings.Contains(got, text) {
-			return nil
+			s.client.mu.Lock()
+			defer s.client.mu.Unlock()
+			for _, update := range s.client.updates {
+				chunk, ok := update.(acp.MessageChunkUpdate)
+				if ok && chunk.SessionUpdate == acp.UpdateTypeUserMessageChunk && chunk.FollowUp && strings.Contains(chunk.Content.Text, text) {
+					return nil
+				}
+			}
+			return fmt.Errorf("missing live follow-up frame for %q", text)
 		}
 	}
 	return fmt.Errorf("the transcript has no queued message %q; user messages: %v", text, s.userMessages())

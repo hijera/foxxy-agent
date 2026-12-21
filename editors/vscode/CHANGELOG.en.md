@@ -8,7 +8,64 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-12
+## Unreleased — 2026-12-21
+
+**Reopened chats.** Reloading settings no longer replaces the mode of a reopened chat with its old value. Quoted attachment examples in summaries stay as text.
+
+**Plan cards.**
+Plan changes now show the affected item in a card. You can still see removed and archived items in chat history.
+
+**Resuming an interrupted answer.**
+When a connection drops, the chat rejoins words split across attempts and keeps line breaks between list items. Files from an interrupted answer stay with that turn. If you send a clarification while the answer is being written, it still includes files prepared earlier in the turn. If the agent shares an updated file, both versions appear as separate cards. Reopening a chat preserves spaces between parts of an answer and shows filenames alongside pasted images.
+
+**Shared sessions.**
+When you change the toolset in another window, the next message in this window keeps your choice.
+
+## 0.3.74 — 2026-12-20
+
+**One installer for the Windows x64 desktop app and CLI.**
+Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.
+
+## 0.3.72 — 2026-12-19
+
+**Downloads and installation on the FoxxyCode website.**
+Choose the VS Code extension, JetBrains plugin, Windows app or console on the home page. Each download now has its own installation steps. The updated comparison covers 24 tools, with details on IDE support, memory and permissions.
+
+## 0.3.71 — 2026-12-19
+
+**Tool results.**
+Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
+
+**Attachments and chat titles.**
+Sent logs and documents show a file icon and their name. Turning off automatic titles also stops the chat from sending a separate model request for a name. If the model replies in Russian that the log is missing, the chat uses your message for the title.
+
+**Chat replies and attachments.**
+A gateway error no longer repeats text or reasoning you have already seen. The chat reads Windows-1251 logs and distinguishes setup errors and output limits from context overflow. Qwen3 Instruct-2507 and Qwen3-Coder Instruct no longer offer reasoning levels automatically. Chat preserves text logs with a single NUL byte and shows your own answer alongside the question’s options. Codex and OpenAI-compatible providers retry a 503 before the first reply even when the error mentions the context window.
+
+**Browser tabs.**
+After closing a tab, the browser tool waits until it disappears from the list. The next command sees the updated tab numbers.
+
+**Streaming replies.**
+Claude keeps the first words of each reply and reasoning block. Empty updates allow a retry if the connection drops before any text appears. Late token counts no longer make a finished reply look interrupted. Long Claude replies require less copying, and token counts survive incomplete usage reports. If a Claude reply stops mid-signature, the next request leaves out the unfinished thinking block.
+
+**Reasoning and compaction settings.** A saved `off` default no longer blocks new chats on Claude models that always use thinking. Automatic compaction now has its own label in settings.
+
+## 0.3.70 — 2026-12-17
+
+**Building the extension from source.**
+The repository no longer includes a prebuilt chat interface. The standard build packages the interface, Mermaid renderer and math fonts together in the VSIX.
+
+## 0.3.69 — 2026-12-16
+
+**Coddy startup and plans.** The extension recognizes Coddy in folders with spaces in their names, including `Program Files`. Plans written by external handlers now appear in chat even when session storage is disabled.
+
+**Coddy connection and editor-applied edits.** `foxxycode.binaryPath` accepts Coddy 1.4.60+: the extension starts `coddy serve` and applies `write`/`edit`/`apply_patch` through VS Code documents and `WorkspaceEdit`, with undo and save. `ToolExecute` hooks preserve user settings and are removed on shutdown. Unsaved buffers produce a conflict and are never overwritten; non-UTF-8 files, subagents and other workspaces decline to native tools. `foxxycode.ideToolExecution` controls the behavior.
+
+**Hooks and notifications.** After permission checks, a `ToolExecute` hook can run a tool and return its result or an error. `FirstPrompt` adds context to the first message. Use `Question` and `TurnEnd` to set up notifications about questions and turn completion.
+
+**Protecting edits.** VS Code reports its workspace to the agent. If a save fails, the extension preserves newer user edits. Cancelled calls stay out of execution, and losing a reply after dispatch to the editor no longer runs the tool twice.
+
+## 0.3.68 — 2026-12-12
 
 **Files and notifications.** The Files window colours source code, renders images, SVG, PDFs and sandboxed HTML, and offers Copy image and Save image. The web UI can be installed as an app and can send system notifications when background work finishes. An optional decisions check screens unsafe shell commands before asking for permission.
 
