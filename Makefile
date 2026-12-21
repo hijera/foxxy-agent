@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck fmt-check check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-cask-check brew-publish brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp build-desktop msi brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck fmt-check check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-cask-check brew-publish brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -84,11 +84,11 @@ icon: brand
 	go run github.com/akavel/rsrc -arch amd64 -ico build/foxxycode.ico -o cmd/foxxycode/rsrc_windows_amd64.syso
 
 build-desktop: ui-build
-	@mkdir -p $(BUILD_DIR)
+	@mkdir -p "$(BUILD_DIR)"
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 	go build -tags "$(DESKTOP_TAGS)" -trimpath \
 	  -ldflags "$(DESKTOP_LDFLAGS)" \
-	  -o $(BUILD_DIR)/foxxycode-desktop.exe ./cmd/foxxycode/
+	  -o "$(BUILD_DIR)/foxxycode-desktop.exe" ./cmd/foxxycode/
 
 # `npm --prefix DIR` installs INTO DIR but still reads package.json from the
 # current directory on Windows npm, so it fails at the repo root with a confusing
@@ -205,6 +205,17 @@ deb:
 
 rpm:
 	TAGS="$(PKG_TAGS)" scripts/build-packages.sh --version "$(VERSION)" --arch "$(PKG_ARCHS)" --out "$(DIST_DIR)" --formats rpm
+
+# Windows-only desktop MSI. The script uses installed WiX v3 or a pinned portable
+# copy under build/tools; installation itself is per-user and updates user Path.
+msi: export MSI_MAKE := $(MAKE)
+msi:
+	# The packager runs ui-build under the same lock as both go:embed reads.
+	env -u PSModulePath GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+	  MSI_CLI_TAGS="$(FULL_TAGS)" MSI_CLI_LDFLAGS="$(LDFLAGS)" \
+	  MSI_DESKTOP_TAGS="$(DESKTOP_TAGS)" MSI_DESKTOP_LDFLAGS="$(DESKTOP_LDFLAGS)" \
+	  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msi.ps1 \
+	  -Version "$(VERSION)" -BuildDir "$(BUILD_DIR)" -OutputDir "$(DIST_DIR)"
 
 brew:
 	scripts/build-homebrew-cask.sh --version "$(VERSION)" --out "$(DIST_DIR)"

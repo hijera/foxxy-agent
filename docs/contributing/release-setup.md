@@ -1,6 +1,6 @@
 # GitHub release setup
 
-How to publish FoxxyCode builds to `github.com/hijera/foxxy-agent`: the same set of distributions as upstream coddy, plus the FoxxyCode-specific desktop `.exe`.
+How to publish FoxxyCode builds to `github.com/hijera/foxxy-agent`. Each new Windows x64 release includes separate CLI and desktop ZIPs and a single MSI that installs both.
 
 > The fork has published releases. List their actual tags and assets with `gh release list -R hijera/foxxy-agent` and `gh release view <tag> -R hijera/foxxy-agent`. Always name the repository: without `-R`, `gh` may resolve to upstream `coddy-project/coddy-agent` instead.
 
@@ -15,7 +15,7 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
     but never goes below the MIN_VERSION line floor (currently 0.3.0)
   * pushes the new tag
   * invokes child builds through workflow_call:
-      |- Release binaries   -> CLI binaries + desktop .exe + SHA256SUMS -> GitHub Release
+      |- Release binaries   -> CLI binaries + desktop ZIP + MSI + SHA256SUMS -> GitHub Release
       |- Docker build&push  -> image in ghcr.io/hijera/foxxy-agent
       |- IntelliJ plugin    -> plugin zip -> GitHub Release
       |                      + updatePlugins.xml -> docs/ on main and a release asset (section 5)
@@ -97,8 +97,9 @@ A GitHub Release at `hijera/foxxy-agent/releases` contains:
 | `foxxycode_<ver>_windows_amd64.zip` | Windows CLI |
 | `foxxycode_<ver>_linux_amd64.deb` / `_linux_arm64.deb`, and the corresponding `.rpm` files | Linux packages |
 | `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop application (WebView2)** |
+| `foxxycode-desktop_<ver>_windows_amd64.msi` | Per-user installer for the CLI and desktop app on Windows x64 |
 | `foxxycode.rb` | Rendered Homebrew cask |
-| `SHA256SUMS` | Checksums for the CLI and desktop archives and Linux packages, not the editor plugin assets |
+| `SHA256SUMS` | Checksums for the CLI and desktop archives, MSI and Linux packages |
 | `*.vsix` | VS Code extension (universal) |
 | `*.zip` (IntelliJ) | JetBrains plugin |
 | `updatePlugins.xml` | Plugin repository document (see section 5) |

@@ -201,12 +201,46 @@ systemd нет, используйте **`foxxycode serve --daemon`**.
 
 ## Windows
 
+### MSI для текущего пользователя
+
+Скачайте `foxxycode-desktop_<version>_windows_amd64.msi` со страницы [GitHub Releases](https://github.com/hijera/foxxy-agent/releases). Там же доступны отдельные ZIP-архивы CLI и настольного приложения. Сверьте SHA-256 установщика с записью в `SHA256SUMS` того же релиза.
+
+Откройте MSI двойным щелчком или выполните команду в PowerShell из папки с файлом. Подставьте номер версии вместо `<version>`.
+
+```powershell
+msiexec /i .\foxxycode-desktop_<version>_windows_amd64.msi
+```
+
+Чтобы собрать MSI из исходников в Windows, выполните `make msi` в Git Bash или MSYS2. Установщик появится в папке `dist`.
+
+Установщик помещает два бинарника в **`%LOCALAPPDATA%\Programs\foxxycode`**. В **`foxxycode.exe`** входит полная
+версия CLI с **`-p`**, интерактивной консолью и **`acp`**. Файл **`foxxycode-desktop.exe`** запускает графический
+интерфейс на WebView2. Установщик создаёт ярлык в меню "Пуск" и добавляет каталог в начало пользовательской
+переменной **`Path`**. Права администратора не нужны. Откройте новый терминал и выполните **`foxxycode -p "..."`**
+для разового запроса. Для запуска настольного приложения используйте ярлык.
+
+Чтобы обновить оба бинарника, установите более новый MSI. Команда **`foxxycode update`** обновляет только CLI.
+Принудительное восстановление командой **`msiexec /fa <path-to-the-msi>`** вернёт оба бинарника из пакета,
+даже если вы обновили CLI отдельно.
+Не запускайте **`foxxycode-desktop update`**, иначе команда заменит настольное приложение бинарником CLI.
+
+Каталог установки фиксирован. Параметр **`INSTALLFOLDER`** в командной строке его не меняет.
+Если каталог уже есть в **`Path`**, установщик сохраняет запись. Он распознаёт абсолютный путь и
+**`%LOCALAPPDATA%\Programs\foxxycode`**, в том числе в кавычках или с обратной косой чертой в конце.
+
+Для удаления воспользуйтесь параметрами Windows или командой **`msiexec /x <path-to-the-msi>`**.
+Windows удалит оба бинарника, ярлык и запись, которую установщик добавил в **`Path`**.
+Настройки и сессии останутся в **`%USERPROFILE%\.foxxycode`**.
+
+Если проект ещё не сохранён и рабочий каталог не задан явно, при запуске из меню "Пуск" приложение откроет
+папку **`FoxxyCode`** в "Документах" Windows. При удалении приложения файлы в этой папке сохранятся.
 
 ### Куда ставится FoxxyCode
 
 | Что | Путь |
 |------|------|
-| Бинарник | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| CLI | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode.exe` |
+| Настольное приложение | `%LOCALAPPDATA%\Programs\foxxycode\foxxycode-desktop.exe` |
 | Конфигурация | `%USERPROFILE%\.foxxycode\config.yaml` |
 | Сессии и память | `%USERPROFILE%\.foxxycode\sessions\` |
 
@@ -250,4 +284,4 @@ foxxycode update -y
 
 См. [build.md](../contributing/build.md) и раздел README **Other installation methods**.
 
-<!-- docsgen:source sha256=fb1139ec5f02571e -->
+<!-- docsgen:source sha256=24ce97e1237298ba -->

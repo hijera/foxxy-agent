@@ -24,6 +24,14 @@ describe("comparison data", () => {
     }
   });
 
+  it("reports the same desktop support in the IDE and surfaces tables", () => {
+    const ide = compare.tables.find((table) => table.id === "ide")!;
+    const surfaces = compare.tables.find((table) => table.id === "surfaces")!;
+    for (const id of ids) {
+      expect(surfaces.rows[id]!.desktop!.s, id).toBe(ide.rows[id]!.desktop!.s);
+    }
+  });
+
   it("uses known verdicts and gives every text in both languages", () => {
     const check = (where: string, cell: Cell) => {
       expect(STATUSES, where).toContain(cell.s);

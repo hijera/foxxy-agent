@@ -8,7 +8,7 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-20
+## Unreleased — 2026-12-21
 
 **Reopened chats.** Reloading settings no longer replaces the mode of a reopened chat with its old value. Quoted attachment examples in summaries stay as text.
 
@@ -20,6 +20,18 @@ When a connection drops, the chat rejoins words split across attempts and keeps 
 
 **Shared sessions.**
 When you change the toolset in another window, the next message in this window keeps your choice.
+
+## 0.3.74 — 2026-12-20
+
+**One installer for the Windows x64 desktop app and CLI.**
+Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.
+
+## 0.3.72 — 2026-12-19
+
+**Downloads and installation on the FoxxyCode website.**
+Choose the VS Code extension, JetBrains plugin, Windows app or console on the home page. Each download now has its own installation steps. The updated comparison covers 24 tools, with details on IDE support, memory and permissions.
+
+## 0.3.71 — 2026-12-19
 
 **Tool results.**
 Claude keeps completed calls without arguments if the stream breaks. Settings now shows that older tool results are collapsed by default.
