@@ -27,7 +27,7 @@ from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, read_blobs, tree, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
-from upstream_tags import UPSTREAM_TAG_PREFIX
+from upstream_tags import UPSTREAM_TAG_PREFIX, exact_ref
 from upstream_wave import build_waves, commit_log, numstat_rows, wave_markdown
 from upstream_wave_verify import build_wave_verification, wave_verification_markdown
 
@@ -52,10 +52,7 @@ def resolve(repo: Path, ref: str, *, upstream: bool = False) -> str:
     elif upstream and ref not in {"HEAD", "@"} and not ref.startswith("refs/") and not SHA.fullmatch(ref):
         # An exact ref lookup cannot reinterpret HEAD~1 or tag^{commit}
         # relative to a different object in the mirror. Peel annotated tags below.
-        try:
-            ref = git(repo, "show-ref", "--hash", "--verify", "--", UPSTREAM_TAG_PREFIX + ref).strip()
-        except PortError:
-            pass
+        ref = exact_ref(repo, UPSTREAM_TAG_PREFIX + ref, git) or ref
     try:
         return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
     except PortError as exc:
@@ -399,9 +396,10 @@ def fetch_upstream(repo: Path, args) -> dict:
     except PortError:
         try:
             git(repo, "remote", "add", "upstream", configured)
+            # Git applies url.*.insteadOf even to a newly configured remote.
+            remote = git(repo, "remote", "get-url", "upstream").rstrip("\r\n")
         except PortError:
-            raise PortError("Cannot add upstream. Check the state URL and Git configuration.") from None
-        remote = configured
+            raise PortError("Cannot configure upstream. Check the state URL and Git configuration.") from None
     if canonical_repository(remote) != canonical_repository(configured):
         raise PortError("Remote upstream does not match the repository in the state file. "
                         "Check both addresses before fetching.")

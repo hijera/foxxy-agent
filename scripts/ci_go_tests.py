@@ -16,13 +16,19 @@ NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp"
 def requires_full_suite(path: Path) -> bool:
     return (path.name in {"go.mod", "go.sum", "go.work", "go.work.sum"}
             or "testdata" in path.parts or path.suffix == ".feature"
-            or path.suffix.lower() in NATIVE_SUFFIXES)
+            or path.suffix.lower() in NATIVE_SUFFIXES
+            # Go tests also read build and distribution files directly.
+            or path.as_posix() in {"Dockerfile", "Makefile"}
+            or path.is_relative_to(".github/workflows")
+            or path.is_relative_to("packaging")
+            or (path.is_relative_to("scripts") and path.suffix in {".sh", ".ps1"})
+            or (path.is_relative_to("editors") and path.suffix != ".go"))
 
 
 def build_packages(root: Path, tags: str):
     # go list emits consecutive objects, including only buildable packages for
     # this matrix job. Run it after the UI build so embedded files exist.
-    fields = ("Dir,ImportPath,Imports,TestImports,XTestImports,"
+    fields = ("Dir,Module,ImportPath,Imports,TestImports,XTestImports,"
               "EmbedFiles,TestEmbedFiles,XTestEmbedFiles")
     data = subprocess.check_output(
         ["go", "list", f"-tags={tags}", f"-json={fields}", "./..."], cwd=root, encoding="utf-8")
@@ -53,12 +59,16 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
     if "ui" in tags.split(",") and any(path.is_relative_to("external/ui") for path in paths):
         touched.add(Path("external/ui"))
     directories = {}
+    module_path = None
     importers = defaultdict(set)
     selected = set()
     for package in build_packages(root, tags):
         directory = Path(package["Dir"]).relative_to(root)
         name = package["ImportPath"]
         directories[name] = directory
+        module = package.get("Module")
+        if module and Path(module["Dir"]) == root:
+            module_path = module["Path"]
         for field in ("Imports", "TestImports", "XTestImports"):
             for dependency in package.get(field, []):
                 importers[dependency].add(name)
@@ -69,6 +79,11 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
             selected.add(name)
 
     pending = list(selected)
+    # A deleted or build-tagged package can disappear from go list while
+    # TestImports still names it. Run its importers, never the missing path.
+    if module_path:
+        for directory in touched - set(directories.values()):
+            pending.append((Path(module_path) / directory).as_posix())
     while pending:
         for importer in importers[pending.pop()] - selected:
             selected.add(importer)

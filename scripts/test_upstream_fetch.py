@@ -40,6 +40,27 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         self.assertIn("does not match", result.stderr)
         self.assertEqual(self.git("for-each-ref", "refs/remotes/upstream"), "")
 
+    def test_first_fetch_checks_rewritten_remote_before_importing_refs(self):
+        source = self.root / "source.git"
+        other = self.root / "other.git"
+        for path in (source, other):
+            self.git("init", "--bare", "-q", str(path))
+        self.git("push", "-q", str(other), "HEAD:refs/heads/main", "HEAD:refs/tags/trunk")
+        self.git("config", f"url.{other.as_posix()}.insteadOf", source.as_posix())
+        self.write_state(source.as_posix())
+        result = self.run_script("fetch", expected=2)
+        self.assertIn("does not match", result.stderr)
+        self.assertEqual(self.git("remote", "get-url", "upstream").strip(), other.as_posix())
+        self.assertEqual(self.git("for-each-ref", "refs/remotes/upstream", "refs/upstream"), "")
+
+    def test_state_and_scan_reject_a_mirrored_tree_even_with_a_local_commit_tag(self):
+        self.write_state("example")
+        self.git("tag", "trunk", self.base)
+        self.git("update-ref", "refs/upstream/tags/trunk", "HEAD^{tree}")
+        result = self.run_script("state", expected=2)
+        self.assertIn("refs/upstream/tags/trunk", result.stderr)
+        self.run_script("scan", "--from", self.base, "--to", "trunk", expected=2)
+
     def test_remote_credentials_stay_out_of_errors_and_reports(self):
         url = "https://reader:dummy-pass@example.invalid/project.git?token=dummy-query#dummy-fragment"
         self.write_state(url)

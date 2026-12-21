@@ -18,12 +18,16 @@ target; the tracker holds the standing registry; use
 wave needs. If the state and tracker are absent, use the operator's
 explicit range and known port history; do not invent a synchronization checkpoint.
 
-Inspect `git status --short` and `git remote -v`. For an authorized sync, run
-`python scripts/upstream.py fetch`. It adds a missing `upstream` from the state URL,
-refuses to replace a different remote, and stores upstream tags under
-`refs/upstream/tags/*` so same-named fork tags survive. Without state, fetch the
-requested revision explicitly with `git fetch --no-tags upstream <ref>`. Resolve the requested
-release/ref to a full SHA so the wave does not change while work is in progress.
+Inspect `git status --short` and `git remote` before an authorized sync.
+
+Without state, add a missing remote with `git remote add upstream <agreed-url>`.
+Check that `git remote get-url upstream` points to the agreed repository. Stop on
+a mismatch. Run `git fetch --no-tags upstream <ref>` and pin the full SHA from
+`git rev-parse --verify "FETCH_HEAD^{commit}"`. Use explicit SHAs for the range.
+
+With state, the following commands use the pinned repository. The helper adds a
+missing `upstream`, checks its effective URL after Git rewrites and stores tags
+under `refs/upstream/tags/*` so same-named fork tags survive.
 
 ```bash
 python scripts/upstream.py fetch

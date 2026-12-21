@@ -5,12 +5,22 @@ from upstream_ledger import PortError
 UPSTREAM_TAG_PREFIX = "refs/upstream/tags/"
 
 
+def exact_ref(repo, ref: str, git) -> str | None:
+    try:
+        return git(repo, "show-ref", "--hash", "--verify", "--", ref).strip()
+    except PortError:
+        return None
+
+
 def tag_commit(repo, tag: str, git) -> str | None:
     for ref in (f"{UPSTREAM_TAG_PREFIX}{tag}", f"refs/tags/{tag}"):
-        try:
-            return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
-        except PortError:
+        oid = exact_ref(repo, ref, git)
+        if oid is None:
             continue
+        try:
+            return git(repo, "rev-parse", "--verify", "--end-of-options", oid + "^{commit}").strip()
+        except PortError as exc:
+            raise PortError(f"Tag {ref} does not resolve to a commit.") from exc
     return None
 
 

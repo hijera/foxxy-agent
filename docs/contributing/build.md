@@ -265,14 +265,19 @@ against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see 
 
 A draft pull request runs Go tests for each tag combination. After building any embedded
 UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources or
-`go:embed` inputs and follows their importers, including test imports. A change to
-`go.mod`, `go.sum`, `go.work`, `go.work.sum`, a file under `testdata/`, a `.feature`
-scenario or a native source or header runs all Go packages for that tag combination.
+`go:embed` inputs and follows their importers, including test imports. It also
+tests importers when a dependency disappears after a deletion or build tag change.
+CI tests all Go packages for that tag combination when a change touches `go.mod`,
+`go.sum`, `go.work`, `go.work.sum`, `testdata/`, a `.feature` scenario or native
+sources and headers. The same applies to files that tests read directly, including
+`Dockerfile`, `Makefile`, files under `packaging/` or `.github/workflows/`, shell and
+PowerShell scripts under `scripts/` and non-Go files under `editors/`.
 Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
 and upstream-helper checks where applicable. The `ready_for_review` event starts the
 full suite, including integration, platform, race, packaging, Docker, lint and plugin
 builds. New pushes cancel stale PR test and plugin runs. Release builds of the two
-plugins run independently.
+plugins run independently. Only scans for the same PR can cancel each other.
+Security scans on `main`, scheduled scans and manual runs each have their own group.
 
 The **Docker image** job builds the `linux/amd64` and `linux/arm64` release variants.
 It checks each variant's binary with **`make check-image`**. See
@@ -510,16 +515,21 @@ python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.js
 python scripts/upstream.py ledger-check
 ```
 
-Run `fetch` before scanning a remote ref. It reads the state URL, adds a missing
-`upstream` and accepts SSH and HTTPS URLs for the same GitHub repository. Other
+With a state file, run `python scripts/upstream.py fetch` before scanning a remote ref.
+It adds a missing `upstream` and checks the effective URL after Git applies
+`url.*.insteadOf`. It accepts SSH and HTTPS URLs for the same GitHub repository. Other
 addresses and local paths must match exactly. It refuses to replace a different
 remote. Reports and fetch errors omit URL credentials, queries and fragments.
-Without state, use `git fetch --no-tags upstream <ref>`
-and record the full SHA from `FETCH_HEAD`.
+
+Without a state file, add a missing remote with `git remote add upstream <agreed-url>`.
+Check that `git remote get-url upstream` points to the agreed repository. Stop on a
+mismatch. Run `git fetch --no-tags upstream <ref>` and record the full SHA from
+`git rev-parse --verify "FETCH_HEAD^{commit}"`.
 
 `fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.
 Pruning this mirror leaves all local tags intact. For a short upstream release name,
-the helper looks for an exact match in the mirror first. When several tags point at
+the helper looks for an exact match in the mirror first. If that tag exists but does
+not resolve to a commit, the helper reports an error. When several tags point at
 the same commit, `close-wave` prefers a mirrored tag for the checkpoint. Git resolves
 expressions such as `HEAD~1` and fork arguments such as `--fork-base` as usual.
 The helper also requests missing `selective_ports` commits by SHA.

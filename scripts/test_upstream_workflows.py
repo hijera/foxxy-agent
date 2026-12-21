@@ -36,10 +36,14 @@ class WorkflowTests(unittest.TestCase):
             groups.add(config["group"])
         self.assertEqual(len(groups), 2)
 
-    def test_other_pr_workflows_cancel_stale_runs(self):
-        for name in ("upstream-helper.yaml", "security.yaml"):
-            with self.subTest(workflow=name):
-                self.assertIn("cancel-in-progress: true", self.workflow(name))
+    def test_helper_cancels_stale_pr_runs(self):
+        self.assertIn("cancel-in-progress: true", self.workflow("upstream-helper.yaml"))
+
+    def test_only_pr_security_scans_can_cancel_each_other(self):
+        config = yaml.safe_load(self.workflow("security.yaml"))["concurrency"]
+        self.assertEqual(config["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        self.assertIn("github.event.pull_request.number", config["group"])
+        self.assertIn("|| github.run_id", config["group"])
 
     def test_helper_watches_every_workflow_covered_by_contract_tests(self):
         triggers = yaml.load(self.workflow("upstream-helper.yaml"), Loader=yaml.BaseLoader)["on"]
@@ -64,13 +68,34 @@ class DraftTests(GitRepoCase):
         self.write("pkg/pkg.go", "package pkg\n")
         self.commit("Go module")
         for path in ("internal/mention/testdata/grammar_cases.json", "features/config_migration_safety.feature",
-                     "pkg/native.c", "pkg/arch.S", "pkg/include/common.h"):
+                     "pkg/native.c", "pkg/arch.S", "pkg/include/common.h", "packaging/windows/product.wxs",
+                     "Makefile", "Dockerfile", ".github/workflows/site.yaml", "scripts/build-homebrew-cask.sh",
+                     "editors/vscode/scripts/prepare-binary.mjs"):
             with self.subTest(path=path):
                 base = self.git("rev-parse", "HEAD").strip()
                 self.write(path, "fixture\n")
                 self.commit("input")
                 with patch("ci_go_tests.build_packages", return_value=[]):
                     self.assertEqual(selected_packages(self.root, "http", base), ["./..."])
+
+    def test_test_importer_survives_a_hidden_or_deleted_dependency(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("dep/dep.go", "package dep\n")
+        self.write("app/app.go", "package app\n")
+        self.write("app/app_test.go", 'package app_test\nimport _ "example.org/sample/dep"\n')
+        self.write("unrelated/other.go", "package unrelated\n")
+        self.commit("test import")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("dep/dep.go", "//go:build cli\n\npackage dep\n")
+        self.commit("gate dependency")
+        self.assertEqual(selected_packages(self.root, "", base), ["./app"])
+        self.assertEqual(selected_packages(self.root, "cli", base), ["./app", "./dep"])
+        self.git("rm", "-q", "dep/dep.go")
+        self.commit("delete dependency")
+        self.assertEqual(selected_packages(self.root, "cli", base), ["./app"])
 
     def test_run_passes_each_package_as_one_argument(self):
         from ci_go_tests import main
