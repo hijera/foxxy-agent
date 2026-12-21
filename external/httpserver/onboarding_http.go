@@ -22,10 +22,8 @@ type onboardingStatusDTO struct {
 	HasProviders  bool `json:"has_providers"`
 	HasModels     bool `json:"has_models"`
 	HasAgentModel bool `json:"has_agent_model"`
-	// HasAgentCredentials is true when the provider named by agent.model has at
-	// least one credential source (see providerHasCredentials). This is what the
-	// SPA gates the provider picker on: a keyless provider the agent does not use
-	// must not reopen onboarding on every save and start.
+	// Any configured model can be selected in chat, independently of agent.model.
+	HasConfiguredModel  bool `json:"has_configured_model"`
 	HasAgentCredentials bool `json:"has_agent_credentials"`
 	// MissingAPIKeys lists every provider with no credential source at all.
 	// Informational; the picker is not gated on it.
@@ -52,16 +50,12 @@ func (s *Server) foxxycodeOnboardingStatusGet(w http.ResponseWriter, r *http.Req
 	hasModels := len(c.Models) > 0
 	hasAgentModel := strings.TrimSpace(c.Agent.Model) != ""
 
-	missing := missingProviderAPIKeys(c)
-
 	dto := onboardingStatusDTO{
-		FirstRun:            firstRun,
-		HasConfig:           hasConfig,
-		HasProviders:        hasProviders,
-		HasModels:           hasModels,
-		HasAgentModel:       hasAgentModel,
-		HasAgentCredentials: agentProviderHasCredentials(c),
-		MissingAPIKeys:      missing,
+		FirstRun:      firstRun,
+		HasConfig:     hasConfig,
+		HasProviders:  hasProviders,
+		HasModels:     hasModels,
+		HasAgentModel: hasAgentModel,
 		SuggestedDefaults: map[string]interface{}{
 			"provider_name": "openai",
 			"provider_type": "openai",
@@ -70,45 +64,36 @@ func (s *Server) foxxycodeOnboardingStatusGet(w http.ResponseWriter, r *http.Req
 			"temperature":   0.2,
 		},
 	}
+	dto.inspectProviders(c)
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(dto); err != nil {
 		s.log.Error("foxxycode onboarding status encode", "error", err)
 	}
 }
 
-// missingProviderAPIKeys lists the providers that have no credential source at
-// all. Informational only; see providerHasCredentials for what counts.
-func missingProviderAPIKeys(c *config.Config) []string {
-	if c == nil {
-		return nil
-	}
-	var out []string
+// Inspect credentials once per provider, even when several models share it.
+// An explicit compatible endpoint can be keyless (e.g. Ollama). A stock
+// OpenAI placeholder with no key or endpoint still needs setup.
+func (s *onboardingStatusDTO) inspectProviders(c *config.Config) {
+	agentProvider, _, _ := config.SplitModelRef(c.Agent.Model)
+	configured := make(map[string]bool, len(c.Providers))
 	for _, p := range c.Providers {
-		if providerHasCredentials(c.Paths.Home, p, c.ProviderMayUseCLILogin(p.Name, p.Type)) {
-			continue
+		hasCredentials := providerHasCredentials(c.Paths.Home, p, c.ProviderMayUseCLILogin(p.Name, p.Type))
+		if !hasCredentials {
+			s.MissingAPIKeys = append(s.MissingAPIKeys, p.Name)
 		}
-		out = append(out, p.Name)
+		if p.Name == agentProvider {
+			s.HasAgentCredentials = hasCredentials
+		}
+		configured[p.Name] = hasCredentials || (p.APIBase != "" && (p.Type == "openai" || p.Type == "anthropic"))
 	}
-	return out
-}
-
-// agentProviderHasCredentials reports whether the provider named by agent.model
-// exists and has a credential source. False when agent.model is empty or names
-// a provider that is not configured: either way the agent cannot run a turn and
-// the provider picker is the right thing to show.
-func agentProviderHasCredentials(c *config.Config) bool {
-	if c == nil {
-		return false
+	for _, m := range c.Models {
+		name, _, err := config.SplitModelRef(m.Model)
+		if err == nil && configured[name] {
+			s.HasConfiguredModel = true
+			return
+		}
 	}
-	name, _, err := config.SplitModelRef(c.Agent.Model)
-	if err != nil {
-		return false
-	}
-	prov := c.FindProvider(name)
-	if prov == nil {
-		return false
-	}
-	return providerHasCredentials(c.Paths.Home, *prov, c.ProviderMayUseCLILogin(prov.Name, prov.Type))
 }
 
 // providerHasCredentials mirrors the resolution order of
@@ -117,7 +102,7 @@ func agentProviderHasCredentials(c *config.Config) bool {
 // "${VAR}" reference that failed to expand all count - the user did configure
 // one), an api_key_command (never run here - the status is read on every UI
 // start and must not spawn a shell), the conventional NAME_API_KEY variable, or
-// a stored hub / ChatGPT login for the neuraldeep and codex provider types.
+// a stored login for neuraldeep, codex or devin.
 func providerHasCredentials(home string, p config.ProviderConfig, cliLogin bool) bool {
 	if strings.TrimSpace(p.APIKey) != "" {
 		return true
@@ -134,6 +119,9 @@ func providerHasCredentials(home string, p config.ProviderConfig, cliLogin bool)
 		return err == nil && st.Connected
 	case "codex":
 		st, err := llm.InspectCodexAuth(config.CodexAuthPath(home, p.Name), cliLogin)
+		return err == nil && st.Connected
+	case "devin":
+		st, err := llm.InspectDevinAuth(config.DevinAuthPath(home, p.Name), cliLogin)
 		return err == nil && st.Connected
 	}
 	return false

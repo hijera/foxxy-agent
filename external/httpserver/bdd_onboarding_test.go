@@ -262,41 +262,21 @@ func (s *onboardingBDDState) fetchStatus() (map[string]any, error) {
 	return body, nil
 }
 
-// pickerWouldOpen mirrors shouldShowOnboarding in the SPA
-// (external/ui/src/ui/onboarding/onboardingStatus.ts).
-func pickerWouldOpen(st map[string]any) bool {
-	if st["first_run"] == true {
-		return true
-	}
-	for _, k := range []string{"has_providers", "has_models", "has_agent_model", "has_agent_credentials"} {
-		if st[k] != true {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *onboardingBDDState) statusKeepsPickerClosed() error {
 	st, err := s.fetchStatus()
 	if err != nil {
 		return err
 	}
-	if pickerWouldOpen(st) {
+	if st["has_configured_model"] != true {
 		return fmt.Errorf("onboarding status would open the picker: %+v", st)
 	}
 	return nil
 }
 
-func (s *onboardingBDDState) statusAsksForPicker() error {
-	st, err := s.fetchStatus()
-	if err != nil {
-		return err
-	}
+func (s *onboardingBDDState) statusReportsMissingAgentCredentials() error {
+	st := s.lastStatus
 	if st["has_agent_credentials"] != false {
 		return fmt.Errorf("has_agent_credentials = %v, want false: %+v", st["has_agent_credentials"], st)
-	}
-	if !pickerWouldOpen(st) {
-		return fmt.Errorf("onboarding status would keep the picker closed: %+v", st)
 	}
 	return nil
 }
@@ -358,7 +338,7 @@ func initializeOnboardingScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^I retype the openai provider to neuraldeep through the settings REST flow$`, s.retypeOpenAIToNeuralDeep)
 	sc.Step(`^the save succeeds and the saved config holds the openai provider as neuraldeep$`, s.savedConfigHoldsOpenAIAsNeuralDeep)
 	sc.Step(`^the onboarding status keeps the provider picker closed$`, s.statusKeepsPickerClosed)
-	sc.Step(`^the onboarding status asks for the provider picker$`, s.statusAsksForPicker)
+	sc.Step(`^the onboarding status reports missing agent credentials$`, s.statusReportsMissingAgentCredentials)
 	sc.Step(`^the onboarding status lists "([^"]+)" among the providers without a key$`, s.statusListsProviderWithoutKey)
 	sc.Step(`^the onboarding status lists no providers without a key$`, s.statusListsNoProviderWithoutKey)
 	sc.Step(`^I ask the NeuralDeep sign-in status for the openai provider before saving$`, s.askSignInStatusBeforeSave)

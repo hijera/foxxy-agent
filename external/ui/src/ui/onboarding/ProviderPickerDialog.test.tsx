@@ -69,7 +69,25 @@ describe("shouldShowOnboarding", () => {
     ).toBe(false);
   });
 
-  it("returns true when the agent's own provider has no credentials", () => {
+  it.each([true, false])(
+    "keeps the picker closed with a configured model even if first_run is %s",
+    (firstRun) => {
+      expect(
+        shouldShowOnboarding({
+          first_run: firstRun,
+          has_config: !firstRun,
+          has_providers: true,
+          has_models: true,
+          has_agent_model: !firstRun,
+          has_agent_credentials: false,
+          has_configured_model: true,
+          missing_api_keys: ["openai"],
+        }),
+      ).toBe(false);
+    },
+  );
+
+  it("opens when the only model is missing credentials", () => {
     expect(
       shouldShowOnboarding({
         first_run: false,
@@ -78,6 +96,7 @@ describe("shouldShowOnboarding", () => {
         has_models: true,
         has_agent_model: true,
         has_agent_credentials: false,
+        has_configured_model: false,
         missing_api_keys: ["neuraldeep"],
       }),
     ).toBe(true);

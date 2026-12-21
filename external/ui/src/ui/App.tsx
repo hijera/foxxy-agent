@@ -203,7 +203,9 @@ import type { WorkspaceContext } from "./chat/workspaceContext";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
 import {
+  dismissOnboarding,
   fetchOnboardingStatus,
+  isOnboardingDismissed,
   shouldShowOnboarding,
 } from "./onboarding/onboardingStatus";
 import { ProviderPickerDialog } from "./onboarding/ProviderPickerDialog";
@@ -3753,15 +3755,19 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [configEpoch]);
 
-  // Onboarding is decided once per page load. It used to re-run on configEpoch,
-  // so every Settings save re-fetched the status and reopened a picker the user
-  // had already dismissed. Re-entry is the "Restart onboarding" button
-  // (restartOnboarding below), not a save.
+  // Only automatic startup honours dismissal. Settings can always reopen it.
   useEffect(() => {
+    if (isOnboardingDismissed()) return;
+    let active = true;
     void (async () => {
       const status = await fetchOnboardingStatus();
-      setShowProviderPicker(shouldShowOnboarding(status));
+      if (active && shouldShowOnboarding(status) && !isOnboardingDismissed()) {
+        setShowProviderPicker(true);
+      }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Apply the opened session's saved mode/model/reasoning once the backends
@@ -8887,7 +8893,9 @@ export function App() {
 
   // After the onboarding form is dismissed (saved or skipped), play the guided
   // tour once — desktop shell only, and only if it has not been seen before.
-  const maybeStartTour = useCallback(() => {
+  const closeProviderPicker = useCallback(() => {
+    dismissOnboarding();
+    setShowProviderPicker(false);
     if (isDesktopShell() && !isTourSeen()) {
       setShowTour(true);
     }
@@ -10070,14 +10078,10 @@ export function App() {
         <ProviderPickerDialog
           open={showProviderPicker}
           onSaved={() => {
-            setShowProviderPicker(false);
             setConfigEpoch((e) => e + 1);
-            maybeStartTour();
+            closeProviderPicker();
           }}
-          onSkip={() => {
-            setShowProviderPicker(false);
-            maybeStartTour();
-          }}
+          onSkip={closeProviderPicker}
         />
         <GuidedTour
           open={showTour}

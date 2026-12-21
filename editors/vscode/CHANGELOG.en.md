@@ -8,7 +8,12 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-20
+## Unreleased — 2026-12-21
+
+**FoxxyCode remembers when you skip provider setup.**
+The provider picker stays closed after you choose “Skip for now” or if any model already has a configured provider. You can reopen it from Settings → Appearance → Restart onboarding.
+
+## 0.3.74 — 2026-12-20
 
 **One installer for the Windows x64 desktop app and CLI.**
 Download the MSI from GitHub Releases to install both programs without administrator rights. Open FoxxyCode from the Start menu or run `foxxycode` in a new terminal. The separate ZIP downloads are still available.

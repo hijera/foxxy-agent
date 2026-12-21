@@ -123,6 +123,24 @@ agent:
 	if body["has_agent_model"] != true {
 		t.Fatalf("has_agent_model %v want true", body["has_agent_model"])
 	}
+	if body["has_configured_model"] != false {
+		t.Fatalf("a keyless OpenAI placeholder is not configured: %v", body)
+	}
+}
+
+func TestOnboardingStatusKeylessLocalModel(t *testing.T) {
+	t.Setenv("LOCAL_API_KEY", "")
+	body := onboardingStatusFor(t, `
+providers:
+  - name: local
+    type: openai
+    api_base: http://127.0.0.1:11434/v1
+models:
+  - model: local/llama3.2
+`)
+	if body["has_configured_model"] != true || body["has_agent_credentials"] != false {
+		t.Fatalf("a local model needs no API key or default selection: %v", body)
+	}
 }
 
 func TestOnboardingStatusAgentModelNamesUnknownProvider(t *testing.T) {
@@ -138,6 +156,9 @@ agent:
 `)
 	if body["has_agent_credentials"] != false {
 		t.Fatalf("has_agent_credentials %v want false for a provider that is not configured", body["has_agent_credentials"])
+	}
+	if body["has_configured_model"] != false {
+		t.Fatalf("an unrelated key without a model must not count: %v", body)
 	}
 }
 
@@ -178,5 +199,20 @@ func TestProviderHasCredentialsStoredNeuralDeepLogin(t *testing.T) {
 	}
 	if !providerHasCredentials(home, config.ProviderConfig{Name: "neuraldeep", Type: "neuraldeep"}, true) {
 		t.Fatal("a stored hub login must count as a credential")
+	}
+}
+
+func TestProviderHasCredentialsStoredDevinLogin(t *testing.T) {
+	t.Setenv("DEVIN_API_KEY", "")
+	home := t.TempDir()
+	path := config.DevinAuthPath(home, "devin")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"session_token":"test-session"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !providerHasCredentials(home, config.ProviderConfig{Name: "devin", Type: "devin"}, false) {
+		t.Fatal("a stored Devin login must count as a credential")
 	}
 }

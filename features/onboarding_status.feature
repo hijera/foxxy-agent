@@ -1,10 +1,6 @@
-Feature: Onboarding status follows the agent's own provider
-  The embedded UI asks GET /foxxycode/onboarding/status once per page load and
-  opens the provider picker when the agent cannot run a turn. A second provider
-  row that was saved without a key - typically an "openai" row retyped to
-  neuraldeep before its hub login exists - is listed in missing_api_keys for
-  information, but must not reopen the picker after every Settings save and on
-  every start while the agent's own provider is keyed.
+Feature: One configured model keeps onboarding closed
+  The provider picker stays closed when any model has a configured provider.
+  The status still reports missing credentials for the agent's default model.
 
   @http
   Scenario: Retyping a keyless openai provider to neuraldeep saves without reopening onboarding
@@ -29,9 +25,10 @@ Feature: Onboarding status follows the agent's own provider
     And the onboarding status lists no providers without a key
 
   @http
-  Scenario: The picker opens when the agent's own provider has no credentials
+  Scenario: A configured alternative keeps the picker closed when the default provider lacks credentials
     Given the agent model is going to point at the openai provider
     And a foxxycode HTTP server whose config has a keyed neuraldeep agent provider and a keyless openai provider
     When I retype the openai provider to neuraldeep through the settings REST flow
     Then the save succeeds and the saved config holds the openai provider as neuraldeep
-    And the onboarding status asks for the provider picker
+    And the onboarding status keeps the provider picker closed
+    And the onboarding status reports missing agent credentials
