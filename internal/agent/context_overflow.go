@@ -121,8 +121,27 @@ func recoveryLimitTokens(window int, detail llm.OverflowDetail, estimateAtSend i
 func (a *Agent) compactForOverflow(ctx context.Context, streamErr error, estimateAtSend int) (*CompactionResult, int, error) {
 	window, _ := a.contextWindow()
 	limit := recoveryLimitTokens(window, llm.OverflowDetailOf(streamErr), estimateAtSend)
-	res, err := a.CompactSession(ctx, CompactOptions{InTurn: true, Recovery: true, LimitTokens: limit})
-	return res, limit, err
+	opts := CompactOptions{InTurn: true, Recovery: true, LimitTokens: limit}
+	res, err := a.CompactSession(ctx, opts)
+	if err != nil || limit <= 0 || res.InTurn || a.inTurnRequestTokens(1) <= limit {
+		return res, limit, err
+	}
+	// The summary of earlier turns exceeded its reserve. With the actual
+	// summary now in the chain, fold the current turn once before spending
+	// the single retry. Never cut the protected answer or opening prompt.
+	if session.TurnStepCount(a.state.GetMessages()) == 0 {
+		return res, limit, nil
+	}
+	next, err := a.CompactSession(ctx, opts)
+	if errors.Is(err, ErrNothingToCompact) {
+		return res, limit, nil
+	}
+	if err != nil {
+		return nil, limit, err
+	}
+	next.CompactedMessages += res.CompactedMessages
+	next.Steps += res.Steps
+	return next, limit, nil
 }
 
 // recoverFromContextOverflow runs the compaction a refused request asks for and

@@ -691,8 +691,8 @@ func (s *State) Subagent() *SubagentMeta {
 	return &out
 }
 
-// supersede marks the state as replaced in the live map by another state of
-// the same session, which owns the bundle from now on.
+// supersede retires a writer when its bundle is deleted or taken over by
+// another state of the same session.
 func (s *State) supersede() { s.superseded.Store(true) }
 
 // IsSubagentRun reports whether this session is a child spawned by another

@@ -54,18 +54,24 @@ func TestCompactionDropsOptionalEarlierSummariesOnOverflow(t *testing.T) {
 	p := &compactSizeRefusingProvider{limit: 5000, summary: "ok", refusal: func(int) error { return errors.New("400 Bad Request: this model's maximum context length is exceeded") }}
 	ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{}, &compactCannedProvider{t: t, summary: "ok"})
 	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
-	for _, earlier := range []string{"", strings.Repeat("SummaryE ", 670)} {
-		p.requests = nil
-		_, _, _, err := ag.foldCompactionHead(context.Background(), chain, earlier, longHead(1, 1000), "", 10000, nil)
-		want := 1
-		if earlier != "" {
-			want++
-		}
-		if len(p.requests) != want {
-			t.Errorf("reference length %d: got %d calls, want %d", len(earlier), len(p.requests), want)
-		}
-		if err != nil {
-			t.Errorf("fold failed: %v", err)
+	for _, tc := range []struct{ size, limit, cuts int }{
+		{1000, 5000, 0},
+		{21000, 3800, compactionShrinkAttempts},
+	} {
+		p.limit = tc.limit
+		for _, earlier := range []string{"", strings.Repeat("SummaryE ", 670)} {
+			p.requests = nil
+			_, _, _, err := ag.foldCompactionHead(context.Background(), chain, earlier, longHead(1, tc.size), "", 10000, nil)
+			want := 1 + tc.cuts
+			if earlier != "" {
+				want++
+			}
+			if len(p.requests) != want {
+				t.Errorf("reference length %d: got %d calls, want %d", len(earlier), len(p.requests), want)
+			}
+			if err != nil {
+				t.Errorf("fold failed: %v", err)
+			}
 		}
 	}
 }
@@ -105,5 +111,54 @@ func TestEvictionCountsTheSystemPromptOnce(t *testing.T) {
 	f.st.SetLastContextBreakdown(&session.ContextBreakdown{SystemPrompt: sysT, Conversation: conv, EstimatedTotal: sysT + conv})
 	if f.ag.evictionDue(hist) || f.ag.evictionDue(req) {
 		t.Fatalf("history plus prompt %d+%d < 24576 but read/grep gate open at send", conv, sysT)
+	}
+}
+
+func TestInTurnMeasuresTailWithReplayEvictionGate(t *testing.T) {
+	// At 90% the gate is closed throughout. At 60% it closes only
+	// after the fold, when the kept results return to their full size.
+	for _, start := range []int{90, 60} {
+		msgs := fixtureTurn("current", 6, 1, 3450)
+		one, on := 1, true
+		comp := config.Compaction{ThresholdPercent: 50, ResultEviction: config.ResultEviction{
+			Enabled: &on, StartPercent: &start, KeepRecent: &one, MinResultBytes: &one,
+		}}
+		st := stateOf(t, msgs)
+		ag, _ := windowAgent(t, st, comp, &compactCannedProvider{t: t, summary: "sum"}, 9000, 0, conversationTokens(msgs, false))
+		if ag.evictionDue(msgs) != (start == 60) || !ag.maybeAutoCompact(t.Context()) {
+			t.Fatalf("start=%d: unexpected initial gate or no fold", start)
+		}
+		if size := ag.inTurnRequestTokens(1); size >= 4500 || ag.inTurnFoldSpent {
+			t.Errorf("start=%d: after fold size=%d threshold=4500 keptSteps=%d spent=%v", start, size, session.TurnStepCount(st.GetMessages()), ag.inTurnFoldSpent)
+		}
+	}
+}
+
+func TestOverflowRecoveryMakesRoomForSummary(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		room, words, folds int
+	}{
+		{"too little room for a summary", 100, 180, 1},
+		{"summary exceeds reserve", 1200, 550, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			earlier := []llm.Message{userText("old"), {Role: llm.RoleAssistant, Content: strings.Repeat("x", 9000)}}
+			current := fixtureTurn("current", 5, 1, 4500)
+			limit := conversationTokens(current, false) + tc.room
+			st := stateOf(t, concatMsgs(earlier, current))
+			provider := &compactCannedProvider{t: t, summary: strings.Repeat("summary ", tc.words)}
+			ag := inTurnAgent(t, st, config.Compaction{}, provider)
+			off := false
+			ag.cfg.Compaction.ResultEviction.Enabled = &off
+			ag.cfg.Models[0].MaxContextTokens = 128000
+			res, _, err := ag.compactForOverflow(t.Context(), recoveryRefusalOf(limit, limit+1), limit+1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if size := ag.inTurnRequestTokens(1); size > limit || !res.InTurn || len(provider.requests) != tc.folds {
+				t.Errorf("estimated=%d limit=%d inTurn=%v summarizer calls=%d want %d", size, limit, res.InTurn, len(provider.requests), tc.folds)
+			}
+		})
 	}
 }

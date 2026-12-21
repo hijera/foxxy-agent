@@ -40,6 +40,9 @@ const (
 	// turn has room for its next steps (and for the summary, which the budget
 	// does not count) before the trigger fires again.
 	inTurnAimPercent = 50
+	// Leave room for the new summary when deciding whether earlier turns
+	// alone will suffice. The actual summary is checked before replay.
+	recoverySummarySharePercent = 10
 	// inTurnPromptSharePercent is the most of the window, in estimate tokens, the
 	// prompt at the start of the summary row may take. A prompt that is a pasted
 	// log must not be the thing that fills the window the fold exists to clear.
@@ -57,13 +60,9 @@ const inTurnPromptCutMarker = "\n[... %d characters omitted from the middle of t
 type inTurnSplitRequest struct {
 	// msgs is the whole transcript. Every index is absolute.
 	msgs []llm.Message
-	// viewOffset maps the tail after the last summary row into projected:
-	// msgs[i] is projected[i-viewOffset] for every index of the tail.
-	viewOffset int
-	// projected is the window as the fold summarizes it and as the next request
-	// replays it (result eviction applied): the summary rows of the chain, then
-	// the tail. The kept tail is measured on it.
-	projected []llm.Message
+	// tailTokens measures a candidate from an absolute transcript index.
+	// The projection can drop rows without changing the boundary.
+	tailTokens func(int) int
 	// keepSteps is the most steps kept (inTurnKeepRecentSteps).
 	keepSteps int
 	// recovery marks a request the provider refused: the floor is no step kept
@@ -79,7 +78,6 @@ type inTurnSplitRequest struct {
 	// regularBudget is the same for a regular split, which writes no prompt in
 	// front of the summary.
 	regularBudget int
-	readsImages   bool
 }
 
 // inTurnSplit is where a fold cuts.
@@ -107,9 +105,6 @@ type inTurnSplit struct {
 // step at all (its first request was the refused one) has nothing else to fold.
 // ErrNothingToCompact is the answer when there is no boundary to cut at.
 func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
-	tail := func(idx int) int {
-		return conversationTokens(r.projected[idx-r.viewOffset:], r.readsImages)
-	}
 	steps := session.TurnStepCount(r.msgs)
 	hasSteps := steps > 0
 
@@ -121,7 +116,7 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 			last = open
 		}
 		if idx, ok := session.CompactionSplitIndexUpTo(r.msgs, 1, last); ok {
-			if !hasSteps || tail(idx) <= r.regularBudget {
+			if !hasSteps || r.tailTokens(idx) <= r.regularBudget {
 				return inTurnSplit{idx: idx, regular: true}, nil
 			}
 		}
@@ -144,7 +139,7 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 			continue
 		}
 		last, found = inTurnSplit{idx: idx, keptSteps: k}, true
-		if tail(idx) <= r.budget {
+		if r.tailTokens(idx) <= r.budget {
 			return last, nil
 		}
 	}
@@ -269,7 +264,7 @@ type inTurnPlan struct {
 // planInTurn decides where an in-turn compaction cuts, and the prompt that goes
 // in front of its summary. opts.LimitTokens is the limit the next request has to
 // fit under; unset, it is the session's window.
-func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset int, projected []llm.Message) (*inTurnPlan, error) {
+func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset int, visible []llm.Message) (*inTurnPlan, error) {
 	comp := &a.cfg.Compaction
 	limit := a.promptShareLimit(opts.LimitTokens)
 	target := inTurnTargetTokens(limit, comp.EffectiveThresholdPercent())
@@ -296,18 +291,21 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 	// front of what it keeps, so they come off both budgets. A merge after the
 	// fold can only make them smaller.
 	_, tailStart := session.LLMWindow(msgs)
-	chain := projected[:tailStart-viewOffset]
+	chain := visible[:tailStart-viewOffset]
 	chainTokens := conversationTokens(chain, a.modelReadsImages()) + session.EstimateContextTokens(compactionSummaryText(chain))
 
 	choice, err := chooseInTurnSplit(inTurnSplitRequest{
-		msgs:          msgs,
-		viewOffset:    viewOffset,
-		projected:     projected,
+		msgs: msgs,
+		tailTokens: func(idx int) int {
+			// Removing the head can close the result-eviction gate. Measure
+			// the candidate by itself, before adding the unknown new summary.
+			tail := a.prunedForLLM(visible[idx-viewOffset:])
+			return conversationTokens(tail, a.modelReadsImages())
+		},
 		keepSteps:     inTurnKeepRecentSteps,
 		recovery:      opts.Recovery,
 		budget:        target - overhead - chainTokens - prefixTokens,
-		regularBudget: limit - overhead - chainTokens - regularPreamble,
-		readsImages:   a.modelReadsImages(),
+		regularBudget: limit - overhead - chainTokens - regularPreamble - limit*recoverySummarySharePercent/100,
 	})
 	if err != nil {
 		return nil, err

@@ -171,23 +171,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	viewOffset := tailStart - len(blocks)
 	var splitIdx int
 	var plan *inTurnPlan
-	// The projection the fold summarizes, built once and only when something
-	// needs it: an in-turn cut measures the kept tail on it, and the fold reads
-	// the head off it.
-	var projected []llm.Message
-	project := func() []llm.Message {
-		if projected == nil {
-			// Analyze the full visible window before selecting the compacted
-			// head: pins and writes in the kept tail can change whether an older
-			// result is useful or stale, even though the tail itself is not sent
-			// to the summarizer.
-			projected = a.prunedForSummary(visible)
-		}
-		return projected
-	}
 	if opts.InTurn {
 		var planErr error
-		if plan, planErr = a.planInTurn(opts, msgs, viewOffset, project()); planErr != nil {
+		if plan, planErr = a.planInTurn(opts, msgs, viewOffset, visible); planErr != nil {
 			return nil, planErr
 		}
 		splitIdx = plan.idx
@@ -279,7 +265,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		instructions = withInTurnSummaryInstructions(instructions)
 	}
 
-	head := project()[len(blocks) : splitIdx-viewOffset]
+	// The summarizer can evict stale results even below the replay gate.
+	// Inspect the whole window for pins and writes before slicing the head.
+	head := a.prunedForSummary(visible)[len(blocks) : splitIdx-viewOffset]
 
 	chain, err := a.compactionChain(override, reasoning)
 	if err != nil {

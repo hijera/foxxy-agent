@@ -257,7 +257,7 @@ func (a *Agent) foldOnePass(
 ) (summary string, modelID string, covered int, err error) {
 	var lastErr error
 	for i, cand := range chain {
-		for attempt := 0; ; attempt++ {
+		for cutsMade := 0; ; {
 			req := compactionRequest(earlier, carry, chunk.body, instructions)
 			resp, callErr := cand.provider.Complete(ctx, req, nil)
 			if callErr == nil {
@@ -283,7 +283,7 @@ func (a *Agent) foldOnePass(
 			case status == 400 || status == 413:
 				cuts = compactionUnrecognisedCuts
 			}
-			if attempt >= cuts {
+			if cutsMade >= cuts {
 				break
 			}
 			why := "compaction pass refused as too large"
@@ -304,6 +304,9 @@ func (a *Agent) foldOnePass(
 					"estimatedTokens", estimateMessagesTokens(req), "providerLimit", detail.Limit)
 				continue
 			}
+			// Removing optional references can happen only once. It does
+			// not consume one of the bounded cuts to the transcript itself.
+			cutsMade++
 			// Cut what was actually sent, not the room it was allowed: the
 			// budget can be far larger than the pass that filled it, and
 			// cutting the allowance would send the identical request again.

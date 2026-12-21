@@ -577,6 +577,28 @@ func TestDeleteEmptySessionTreeLeavesAnActiveTurnAlone(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionTreeRetiresDetachedTitleWriter(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "throwaway question"})
+	if err := m.DeleteSessionTree(parent.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A title completion holds the old State even after deletion. Reuse
+	// the directory so a missing parent cannot mask a stale save.
+	dir := store.SessionPath(parent.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent.SetTitleAuto("late title")
+	if err := store.Save(parent); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("retired writer touched a deleted session: files=%v err=%v", files, err)
+	}
+}
+
 func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
 	m, store, root := newSubagentTestManager(t)
 	parent := newParent(t, m, root)

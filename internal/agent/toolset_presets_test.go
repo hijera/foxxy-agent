@@ -26,6 +26,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/skills"
 	"github.com/hijera/foxxycode-agent/internal/subagents"
 	"github.com/hijera/foxxycode-agent/internal/tools"
+	toolcanvas "github.com/hijera/foxxycode-agent/internal/tools/canvas"
 )
 
 // toolRow is a models[] row with the lists of the toolset it names, for the
@@ -855,6 +856,14 @@ func TestToolsetPickedMidTurnTakesEffectFromTheNextRequest(t *testing.T) {
 func TestCanvasToolsRequireASavedChatInTheSameWorkspace(t *testing.T) {
 	names := []string{"canvas_inspect", "canvas_show"}
 	ag, st, _ := modelToolsAgentMeta(t, session.ModeAgent, "", &session.SubagentMeta{Depth: 1, Tools: names}, toolRow{Model: "fake/model"})
+	// This release has no browser report producer. Exercise the session
+	// filter with an explicitly installed Canvas integration.
+	for _, name := range names {
+		if _, ok := ag.registry.Get(name); ok {
+			t.Fatalf("registered %s without browser support", name)
+		}
+	}
+	toolcanvas.RegisterBuiltins(ag.registry.Register)
 	st.SessionDir = ""
 	if got := offeredNames(ag, "agent"); len(got) != 0 {
 		t.Fatalf("unsaved session offered %v", got)

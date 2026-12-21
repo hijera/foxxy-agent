@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,33 @@ func addBrowserScreenshots(messages []llm.Message, shots []browserScreenshot) []
 		})
 	}
 	return messages
+}
+
+// restoreBrowserScreenshots takes the last batch from the live request so
+// frames already replaced by descriptions stay replaced. A continuation can
+// have added answer fragments or follow-ups after the batch. Keep those
+// after the frames even when compaction folded the tool results themselves.
+func restoreBrowserScreenshots(history, live []llm.Message, count int) []llm.Message {
+	if count == 0 {
+		return history
+	}
+	end := len(live)
+	for end > 0 && !live[end-1].BrowserScreenshot {
+		end--
+	}
+	start := end
+	for start > 0 && end-start < count && live[start-1].BrowserScreenshot {
+		start--
+	}
+	at := len(history)
+	for at > 0 {
+		m := history[at-1]
+		if m.CompactionSummary || (m.Role != llm.RoleAssistant && !m.FollowUp) {
+			break
+		}
+		at--
+	}
+	return slices.Insert(history, at, live[start:end]...)
 }
 
 func (a *Agent) fitBrowserScreenshots(ctx context.Context, transport llmTransport, messages []llm.Message) {

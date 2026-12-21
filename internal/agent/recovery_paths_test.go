@@ -125,66 +125,94 @@ func TestPromptCacheRebuiltRequestKeepsCutWriteAfterSilentFailure(t *testing.T) 
 	}
 }
 
-func TestOutputLimitPausePropagatesDeadline(t *testing.T) {
-	p := &outputLimitProvider{steps: []outputLimitStep{partialStep, answered}}
-	ag, st := outputLimitAgent(t, p, func(c *config.Config) { c.Agent.LLMContinueErrorDelaysMS = []int{120000} })
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	stop, err := ag.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "write module"}})
-	if p.calls != 1 {
-		t.Fatalf("expected 1 call, got %d", p.calls)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) || stop != string(acp.StopReasonRefused) {
-		t.Fatalf("deadline surfaced as %s, err=%v, user cancelled=%v, notice=%q", stop, err, st.IsUserCancelledTurn(), st.TakeTurnStopNotice())
+func TestOutputLimitFinalizesSharedAnswerOnFailure(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		p := &outputLimitProvider{steps: []outputLimitStep{{calls: []llm.ToolCall{shareNotes}, stop: "tool_use"}, partialStep, {err: errors.New("bad request")}}}
+		ag, st, sender := cutCallAgent(t, p, func(c *config.Config) {
+			if deadline {
+				c.Agent.LLMContinueErrorDelaysMS = []int{120000}
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		stop, err := ag.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "write module"}})
+		cancel()
+		want := 3
+		if deadline {
+			want = 2
+		}
+		if p.calls != want || err == nil || errors.Is(err, context.DeadlineExceeded) != deadline || stop != string(acp.StopReasonRefused) {
+			t.Fatalf("deadline=%v calls=%d stop=%s err=%v", deadline, p.calls, stop, err)
+		}
+		msgs := st.GetMessages()
+		markers := strings.Count(strings.Join(agentChunks(sender), ""), "<foxxycode_file")
+		if st.HasInterruptedAnswer() || len(msgs[len(msgs)-1].Artifacts) != 1 || markers != 1 {
+			t.Errorf("deadline=%v open=%v artifacts=%d markers=%d", deadline, st.HasInterruptedAnswer(), len(msgs[len(msgs)-1].Artifacts), markers)
+		}
 	}
 }
 
 func TestOutputLimitDeliversScreenshotsFromCompletedCalls(t *testing.T) {
-	for _, tc := range []struct{ cut, fold bool }{{}, {cut: true}, {fold: true}, {cut: true, fold: true}} {
-		adjust, arm := armedCompaction()
-		step := cutWriteStep("", llm.ToolCall{ID: "call_r", Name: "fake_browser_shot", InputJSON: "{}"}, cutWrite("call_w"))
-		if !tc.cut {
-			step.calls = step.calls[:1]
-			step.stop = "tool_use"
-		}
-		if tc.fold {
-			step.during = arm
-		}
-		p := &outputLimitProvider{steps: []outputLimitStep{step, answered}}
-		ag, st, _ := cutCallAgent(t, p, func(c *config.Config) {
-			adjust(c)
-			c.Models[0].MaxContextTokens = 128000
-			c.Models[0].Multimodal = true
+	for _, retry := range []struct {
+		name string
+		step *outputLimitStep
+	}{
+		{name: "direct"},
+		{"empty", &outputLimitStep{stop: "end_turn"}},
+		{"output limit", &partialStep},
+		{"connection reset", &outputLimitStep{text: "first half", err: errConnectionReset}},
+	} {
+		t.Run(retry.name, func(t *testing.T) {
+			for _, tc := range []struct{ cut, fold bool }{{}, {cut: true}, {fold: true}, {cut: true, fold: true}} {
+				adjust, arm := armedCompaction()
+				step := cutWriteStep("", llm.ToolCall{ID: "call_r", Name: "fake_browser_shot", InputJSON: "{}"}, cutWrite("call_w"))
+				if !tc.cut {
+					step.calls = step.calls[:1]
+					step.stop = "tool_use"
+				}
+				steps := []outputLimitStep{step}
+				if retry.step != nil {
+					steps = append(steps, *retry.step)
+				}
+				if tc.fold {
+					steps[len(steps)-1].during = arm
+				}
+				p := &outputLimitProvider{steps: append(steps, answered)}
+				ag, st, _ := cutCallAgent(t, p, func(c *config.Config) {
+					adjust(c)
+					c.Models[0].MaxContextTokens = 128000
+					c.Models[0].Multimodal = true
+				})
+				addEarlierTurn(st)
+				ag.registry.Register(&tools.Tool{
+					Definition: llm.ToolDefinition{Name: "fake_browser_shot", InputSchema: map[string]interface{}{"type": "object"}},
+					Execute: func(_ context.Context, _ string, env *tools.Env) (string, error) {
+						env.AddBrowserScreenshot("data:image/png;base64,AA==", "", "page.png", "")
+						return "ok", nil
+					},
+				})
+				stop, err := runOutputLimitTurn(ag)
+				if err != nil || p.calls != len(p.steps) {
+					t.Fatalf("%v %v", stop, err)
+				}
+				shots := 0
+				for _, m := range p.seen[len(steps)] {
+					if m.BrowserScreenshot {
+						shots += len(m.ImageParts)
+					}
+					if (m.Content == cutOffToolCallNudge("write") || (retry.step != nil && retry.step.text != "" && m.Content == retry.step.text)) && shots != 1 {
+						t.Fatal("retry text preceded its screenshot")
+					}
+				}
+				if compacted(p.seen[len(steps)]) != tc.fold || shots != 1 || len(ag.pendingToolImages) != 0 {
+					t.Errorf("%+v compacted=%v shots=%d stale buffer=%d", tc, compacted(p.seen[len(steps)]), shots, len(ag.pendingToolImages))
+				}
+				for _, m := range st.GetMessages() {
+					if m.BrowserScreenshot {
+						t.Fatal("browser screenshot persisted as a user message")
+					}
+				}
+			}
 		})
-		addEarlierTurn(st)
-		ag.registry.Register(&tools.Tool{
-			Definition: llm.ToolDefinition{Name: "fake_browser_shot", InputSchema: map[string]interface{}{"type": "object"}},
-			Execute: func(_ context.Context, _ string, env *tools.Env) (string, error) {
-				env.AddBrowserScreenshot("data:image/png;base64,AA==", "", "page.png", "")
-				return "ok", nil
-			},
-		})
-		stop, err := runOutputLimitTurn(ag)
-		if err != nil || p.calls != 2 {
-			t.Fatalf("%v %v", stop, err)
-		}
-		shots := 0
-		for _, m := range p.seen[1] {
-			if m.BrowserScreenshot {
-				shots += len(m.ImageParts)
-			}
-			if m.Content == cutOffToolCallNudge("write") && shots != 1 {
-				t.Fatal("retry instruction preceded its screenshot")
-			}
-		}
-		if compacted(p.seen[1]) != tc.fold || shots != 1 || len(ag.pendingToolImages) != 0 {
-			t.Errorf("%+v compacted=%v shots=%d stale buffer=%d", tc, compacted(p.seen[1]), shots, len(ag.pendingToolImages))
-		}
-		for _, m := range st.GetMessages() {
-			if m.BrowserScreenshot {
-				t.Fatal("browser screenshot persisted as a user message")
-			}
-		}
 	}
 }
 
@@ -302,5 +330,19 @@ func TestPromptCacheSignedToolCallPreservesWhitespace(t *testing.T) {
 				t.Fatal("missing signed tool call")
 			}
 		}
+	}
+}
+
+func TestOverflowRecoveryDoesNotRenewEmptyReplyRetries(t *testing.T) {
+	empty := outputLimitStep{stop: "end_turn"}
+	p := &outputLimitProvider{steps: []outputLimitStep{empty, {err: errors.New(mlxContextLimitRefusal)}, empty, answered}}
+	ag, st := outputLimitAgent(t, p, func(c *config.Config) {
+		llmRetryMax(1)(c)
+		c.Models[0].MaxContextTokens = 49152
+	})
+	addEarlierTurn(st)
+	stop, err := runOutputLimitTurn(ag)
+	if err == nil || p.calls != 3 || stop != string(acp.StopReasonRefused) {
+		t.Fatalf("calls=%d stop=%s err=%v, expected refusal after one empty replay and one overflow recovery", p.calls, stop, err)
 	}
 }

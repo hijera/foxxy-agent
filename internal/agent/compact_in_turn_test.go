@@ -155,8 +155,7 @@ func tailTokens(msgs []llm.Message, idx int) int {
 func splitRequest(msgs []llm.Message, mod func(*inTurnSplitRequest)) inTurnSplitRequest {
 	r := inTurnSplitRequest{
 		msgs:       msgs,
-		viewOffset: 0,
-		projected:  msgs,
+		tailTokens: func(idx int) int { return tailTokens(msgs, idx) },
 		keepSteps:  inTurnKeepRecentSteps,
 		budget:     1 << 30,
 	}
@@ -289,7 +288,7 @@ func TestChooseInTurnSplit(t *testing.T) {
 		}
 	})
 
-	t.Run("the tail is measured on the projection the fold summarises", func(t *testing.T) {
+	t.Run("the tail is measured on the projection the model receives", func(t *testing.T) {
 		// Same shape, but every old result is a placeholder after eviction: the
 		// kept steps cost almost nothing, so a budget the raw messages would
 		// fail at keeps the cap.
@@ -304,7 +303,10 @@ func TestChooseInTurnSplit(t *testing.T) {
 		if tailTokens(turn, at(4)) <= budget {
 			t.Fatal("fixture: the raw tail should be larger than the projected one")
 		}
-		got, err := chooseInTurnSplit(splitRequest(turn, func(r *inTurnSplitRequest) { r.projected = projected; r.budget = budget }))
+		got, err := chooseInTurnSplit(splitRequest(turn, func(r *inTurnSplitRequest) {
+			r.tailTokens = func(idx int) int { return tailTokens(projected, idx) }
+			r.budget = budget
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,8 +324,7 @@ func TestChooseInTurnSplit(t *testing.T) {
 		msgs := concatMsgs(old, []llm.Message{row}, rest)
 		visibleStart := len(old)
 		got, err := chooseInTurnSplit(splitRequest(msgs, func(r *inTurnSplitRequest) {
-			r.viewOffset = visibleStart
-			r.projected = msgs[visibleStart:]
+			r.tailTokens = func(idx int) int { return tailTokens(msgs[visibleStart:], idx-visibleStart) }
 			r.keepSteps = 2
 		}))
 		if err != nil {

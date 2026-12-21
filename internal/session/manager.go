@@ -1295,6 +1295,12 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 		}
 		return
 	}
+	// A detached title request can outlive the turn. Retire this writer
+	// before draining saves and removing the bundle. Merely closing a
+	// session without deleting it still permits the title to arrive.
+	if m.isDeleting(sessionID) {
+		st.supersede()
+	}
 	done := make(chan struct{})
 	if m.closingSessions == nil {
 		m.closingSessions = make(map[string]chan struct{})

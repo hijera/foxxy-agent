@@ -950,19 +950,12 @@ func (a *Agent) runReActLoop(
 	// standing is the ordered list of local-only recovery messages that stand at
 	// the end of the working history and must be restored after a rebuild.
 	var standing []string
-	// Screenshots are live input, never transcript rows. Until the model
-	// answers, a rebuild must put them back after their tool results and
-	// before any follow-ups or recovery instructions.
-	var pendingShots []llm.Message
+	// Only the latest tool batch can still be awaiting a complete answer.
+	// Keep its already budgeted frames in the live history across retries.
+	pendingShots := 0
 	rebuild := func() []llm.Message {
 		history := a.buildMessages(sys.Content)
-		if len(pendingShots) > 0 {
-			i := len(history)
-			for i > 0 && history[i-1].FollowUp {
-				i--
-			}
-			history = slices.Insert(history, i, pendingShots...)
-		}
+		history = restoreBrowserScreenshots(history, messages, pendingShots)
 		return restoreRecoveries(history, standing)
 	}
 	// Times the current step's request was refused as larger than the model's
@@ -1055,15 +1048,16 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
+	var outputInterrupted bool
 	finishInterrupted := func() {
 		if st := sessionStatePtr(a.state); st != nil {
 			a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
 		}
 	}
 	defer func() {
-		// Even a successful end_turn can leave the fragment unanswered if
-		// every continuation after a stream failure came back empty.
-		if stallContinues > 0 {
+		// A continuation may end on an error, a cancelled pause, or even
+		// an empty end_turn. Close the last fragment on every such exit.
+		if stallContinues > 0 || outputInterrupted {
 			finishInterrupted()
 		}
 	}()
@@ -1523,7 +1517,7 @@ func (a *Agent) runReActLoop(
 		// A provisional tool call on a textless continuation can disappear
 		// on retry. Only publish its row and metadata if the call survives.
 		holdTools := false
-		if st := sessionStatePtr(a.state); stallContinues > 0 && st != nil {
+		if st := sessionStatePtr(a.state); (stallContinues > 0 || outputInterrupted) && st != nil {
 			holdTools = st.HasInterruptedAnswer()
 		}
 		response, streamErr = transport.provider.Stream(streamCtx, sendMessages, callDefs, func(chunk llm.StreamChunk) {
@@ -1742,7 +1736,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
 			loopNudges++
-			pendingShots = nil
+			pendingShots = 0
 			messages = a.buildMessages(sys.Content)
 			nudge := streamLoopNudge
 			if loopAbort == loopAbortReasoning {
@@ -1843,7 +1837,7 @@ func (a *Agent) runReActLoop(
 					return string(acp.StopReasonRefused), fmt.Errorf("%w (the pause before carrying on the answer was interrupted: %w)", stallAbortError(stallIdle, stallContinues-1, attemptRestarts), err)
 				}
 				if strings.TrimSpace(partialContent) != "" {
-					pendingShots, standing = nil, nil
+					standing = nil
 				}
 				standing = append(standing, nudge)
 				messages = rebuild()
@@ -1983,7 +1977,7 @@ func (a *Agent) runReActLoop(
 					nudge = stallNoTextNudge
 				}
 				if kept {
-					pendingShots, standing = nil, nil
+					standing = nil
 					messages = append(messages, keptAnswerOf(a.state.GetMessages()))
 				}
 				standing = append(standing, nudge)
@@ -2090,8 +2084,9 @@ func (a *Agent) runReActLoop(
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 						messages = rebuild()
 						replaying = true
+						// Compaction has its own bound. No model step has
+						// succeeded to renew the request's retry allowance.
 						nextCallReason = "context_overflow_recovery"
-						retryAllowance = nil
 						continue
 					}
 					if ctx.Err() != nil {
@@ -2131,7 +2126,6 @@ func (a *Agent) runReActLoop(
 			return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w%s", streamErr, stallGaveUpSuffix(&stalls))
 		}
 
-		pendingShots = nil
 		overflowRecoveries, overflowCompacted = 0, false
 
 		// What the provider served from its prompt cache. A long conversation
@@ -2245,6 +2239,12 @@ func (a *Agent) runReActLoop(
 			Segments:            segmentsFromLedger(&segments, reasonStore, response.Content),
 			Model:               transport.model,
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
+		}
+		if assistantMsg.Truncated {
+			outputInterrupted = true
+		}
+		if len(response.ToolCalls) > 0 || (response.StopReason != "max_tokens" && strings.TrimSpace(response.Content) != "") {
+			pendingShots = 0
 		}
 		messages = append(messages, assistantMsg)
 		a.addAssistantMessage(assistantMsg)
@@ -2624,8 +2624,9 @@ func (a *Agent) runReActLoop(
 		// UI renders the screenshot from the tool-call result's saved path, and keeping
 		// it out of history avoids a spurious user bubble in the transcript and re-sending
 		// every screenshot on later turns.
-		pendingShots = addBrowserScreenshots(nil, a.takeToolImages())
-		messages = append(messages, pendingShots...)
+		shots := a.takeToolImages()
+		pendingShots = len(shots)
+		messages = addBrowserScreenshots(messages, shots)
 
 		// A step the output limit cut off inside its last tool call. The calls
 		// before that one have run and their results are in the history; the cut
@@ -3469,7 +3470,7 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		available = filtered
 	}
 	defs := FilterToolDefinitions(available, toolSet)
-	if a.cfg.Tools.Canvas.ResolvedEnabled() && !toolcanvas.Available(a.state.GetPersistedSessionDir(), a.state.GetCWD(), a.subagentDepth()) {
+	if _, registered := a.registry.Get(toolcanvas.ToolShow); registered && !toolcanvas.Available(a.state.GetPersistedSessionDir(), a.state.GetCWD(), a.subagentDepth()) {
 		defs = slices.DeleteFunc(defs, func(d llm.ToolDefinition) bool {
 			return d.Name == toolcanvas.ToolShow || d.Name == toolcanvas.ToolInspect
 		})

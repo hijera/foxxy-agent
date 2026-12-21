@@ -1369,6 +1369,11 @@ func (f *FileStore) Save(state *State) error {
 	msgMu := f.pathMutex(msgPath)
 	msgMu.Lock()
 	defer msgMu.Unlock()
+	// ForgetPersistedMessages drains this mutex before deletion. A save
+	// queued behind it must not open the lock file during removal.
+	if state.superseded.Load() {
+		return nil
+	}
 	unlock, err := f.lockSessionBundle(dir)
 	if err != nil {
 		return err
