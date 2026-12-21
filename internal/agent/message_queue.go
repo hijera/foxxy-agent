@@ -62,6 +62,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 			ImageParts: images,
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 			Queued:     true,
+			FollowUp:   true,
 		}
 		*messages = append(*messages, msg)
 		// The frame goes out before the message is persisted, like every other
@@ -69,6 +70,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 		// the message in the transcript and is not replayed the frame on top of it.
 		_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 			SessionUpdate: acp.UpdateTypeUserMessageChunk,
+			FollowUp:      msg.FollowUp,
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: content},
 		})
 		a.state.AddMessage(msg)

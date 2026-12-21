@@ -651,8 +651,8 @@ func (a *Agent) wireFileEditHook(env *tools.Env) {
 
 // maxEmptyAssistantContinuations bounds how many times the ReAct loop re-prompts a model
 // that ended a turn with no visible answer and no tool call (only reasoning, or nothing).
-// It guards against dead-ending the conversation on a thinking-only bubble — seen with
-// gpt-oss / harmony endpoints that leak a tool call into the reasoning channel — while
+// It guards against dead-ending the conversation on a thinking-only bubble вЂ” seen with
+// gpt-oss / harmony endpoints that leak a tool call into the reasoning channel вЂ” while
 // preventing an unbounded empty-turn loop.
 const maxEmptyAssistantContinuations = 2
 
@@ -942,6 +942,16 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
+	// Even a successful end_turn can leave the fragment unanswered if all
+	// continuation attempts were empty.
+	finishInterrupted := func() {
+		if stallContinues > 0 {
+			if st := sessionStatePtr(a.state); st != nil {
+				a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
+			}
+		}
+	}
+	defer finishInterrupted()
 	// A notice belongs to the turn that set it.
 	a.state.SetTurnStopNotice("")
 	// Set when the client has been told the turn is parked behind a partial answer,
@@ -1331,6 +1341,12 @@ func (a *Agent) runReActLoop(
 		// tool_call, so a call announced by name is not announced again when it
 		// completes: everything after the first is a tool_call_update.
 		announced := make(map[string]bool)
+		// A provisional tool call on a textless continuation can disappear
+		// on retry. Only publish its row and metadata if the call survives.
+		holdTools := false
+		if st := sessionStatePtr(a.state); stallContinues > 0 && st != nil {
+			holdTools = st.HasInterruptedAnswer()
+		}
 		response, streamErr = transport.provider.Stream(streamCtx, sendMessages, callDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
 				return
@@ -1369,6 +1385,9 @@ func (a *Agent) runReActLoop(
 			} else if chunk.TextDelta != "" {
 				emitText(chunk.TextDelta, now, false)
 			}
+			if holdTools && len(announced) == 0 && len(inputProgress) == 0 && strings.TrimSpace(chunk.TextDelta) != "" {
+				holdTools = false
+			}
 			// A call the model has only named yet announces the same pending row:
 			// the arguments can take seconds to stream, and without the row the
 			// transcript stands still with nothing but a Stop button. The row is
@@ -1383,7 +1402,7 @@ func (a *Agent) runReActLoop(
 				}
 				p.add(tc.InputJSON)
 				a.progress.streamed(tc.InputJSON)
-				if u := p.update(tc.ID, now, false); u != nil {
+				if u := p.update(tc.ID, now, false); u != nil && !holdTools {
 					_ = a.server.SendSessionUpdate(sessionID, *u)
 				}
 			}
@@ -1399,7 +1418,7 @@ func (a *Agent) runReActLoop(
 						a.progress.streamedRunes(missing)
 					}
 					a.progress.streamed(tc.Name)
-					if u := p.update(tc.ID, now, true); u != nil {
+					if u := p.update(tc.ID, now, true); u != nil && !holdTools {
 						_ = a.server.SendSessionUpdate(sessionID, *u)
 					}
 				}
@@ -1409,7 +1428,7 @@ func (a *Agent) runReActLoop(
 				announce = chunk.ToolCallNamed
 			}
 			if announce != nil && announce.Name != "" {
-				if chunk.ToolCall == nil {
+				if chunk.ToolCall == nil && !holdTools {
 					namedMu.Lock()
 					namedOnly[announce.ID] = announce.Name
 					namedMu.Unlock()
@@ -1421,23 +1440,9 @@ func (a *Agent) runReActLoop(
 					return
 				}
 				announced[id] = true
-				if st := sessionStatePtr(a.state); st != nil {
-					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
-						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
-							ToolCallID: strings.TrimSpace(announce.ID),
-							Name:       announce.Name,
-							Kind:       toolKind(announce.Name),
-							Status:     "pending",
-						})
-					}
+				if !holdTools {
+					a.announcePendingCall(sessionID, announce)
 				}
-				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
-					SessionUpdate: acp.UpdateTypeToolCall,
-					ToolCallID:    announce.ID,
-					Title:         announce.Name, // plain name, no "Calling: " prefix
-					Kind:          toolKind(announce.Name),
-					Status:        "pending",
-				})
 				noteProgress(now)
 			}
 		})
@@ -1453,6 +1458,33 @@ func (a *Agent) runReActLoop(
 			!errors.Is(streamErr, context.Canceled) && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
 			keptCutCalls = llm.WholeToolCalls(response.ToolCalls)
 			cutRunsWholeCalls = len(keptCutCalls) > 0
+		}
+		if holdTools {
+			// Use the final calls, not the names or partial JSON of abandoned
+			// attempts. Keep just the last progress snapshot for each call.
+			calls := keptCutCalls
+			if response != nil {
+				switch {
+				case streamErr == nil:
+					calls = response.ToolCalls
+				case errors.Is(streamErr, context.Canceled):
+					calls = stoppedToolCalls(response.ToolCalls)
+				}
+			}
+			if response != nil && len(calls) > 0 && strings.TrimSpace(answerBuf.String()) == "" && strings.TrimSpace(response.Content) == "" {
+				finishInterrupted()
+			}
+			for i := range calls {
+				tc := &calls[i]
+				a.announcePendingCall(sessionID, tc)
+				if p := inputProgress[tc.ID]; p != nil {
+					if u := p.update(tc.ID, time.Now(), true); u != nil {
+						_ = a.server.SendSessionUpdate(sessionID, *u)
+					}
+				}
+			}
+			// There are no visible rows for discarded calls to close.
+			inputProgress = nil
 		}
 		if streamErr != nil {
 			status := "failed"
@@ -1552,11 +1584,12 @@ func (a *Agent) runReActLoop(
 		// nothing to continue from, so it is handled as a silent call below and the
 		// identical request is replayed.
 		if stalled && loopAbort == loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd) {
+			continueMax := a.continuationBudget()
+			canContinue := a.cfg.Agent.LLMContinueEnabled() && stallContinues < continueMax
+			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd, canContinue) {
 				// fork(continue-path): the partial answer is kept either way; with
 				// agent.llm_continue off, or its budget at 0, the turn ends here and
 				// says why, which is what upstream 1.1.47 always does.
-				continueMax := a.continuationBudget()
 				if !a.cfg.Agent.LLMContinueEnabled() || continueMax == 0 {
 					return string(acp.StopReasonRefused), continueOffError(stallIdle)
 				}
@@ -1712,8 +1745,9 @@ func (a *Agent) runReActLoop(
 			// and the limit wait's.
 			if hasAnyOutput && !stalled && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
 				a.cfg.Agent.LLMContinueEnabled() && llm.IsTransientProviderError(streamErr) {
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd)
-				if stallContinues >= a.continuationBudget() {
+				canContinue := stallContinues < a.continuationBudget()
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd, canContinue)
+				if !canContinue {
 					return string(acp.StopReasonRefused), providerGaveUpError(streamErr, stallContinues)
 				}
 				seen, repeated := attemptRepeats.Observe(attemptFingerprint(reasoningBuf.String(), answerBuf.String(), nil))
@@ -1780,12 +1814,7 @@ func (a *Agent) runReActLoop(
 				// llm.WholeToolCalls above: a builder with no arguments yet is
 				// recorded and closed here, never executed, and its id still
 				// owes a result.
-				var completeCalls []llm.ToolCall
-				for _, call := range response.ToolCalls {
-					if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
-						completeCalls = append(completeCalls, call)
-					}
-				}
+				completeCalls := stoppedToolCalls(response.ToolCalls)
 				if hasText || reasonTrim != "" || len(completeCalls) > 0 {
 					var reasoningMs int64
 					if reasonTrim != "" && !reasonClockStart.IsZero() {
@@ -1956,12 +1985,7 @@ func (a *Agent) runReActLoop(
 		messages = append(messages, assistantMsg)
 		a.addAssistantMessage(assistantMsg)
 		if stored := a.state.GetMessages(); len(stored) > 0 {
-			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
-				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
-				})
-			}
+			a.sendArtifactMarkers(sessionID, session.ArtifactMarkers(stored[len(stored)-1].Artifacts))
 		}
 		a.refreshConversationContextUsage(true)
 
@@ -1976,10 +2000,10 @@ func (a *Agent) runReActLoop(
 			a.startTitleGeneration(transport.provider)
 		}
 
-		// If no tool calls, we're done — unless the model produced no visible answer at
+		// If no tool calls, we're done вЂ” unless the model produced no visible answer at
 		// all (empty content). Some models (notably gpt-oss / harmony endpoints) sometimes
-		// end a turn with only internal reasoning — occasionally leaking a tool call into
-		// the reasoning channel — emitting neither final content nor a tool_calls array.
+		// end a turn with only internal reasoning вЂ” occasionally leaking a tool call into
+		// the reasoning channel вЂ” emitting neither final content nor a tool_calls array.
 		// Returning here would dead-end the conversation on a lone "thinking" bubble, so
 		// re-prompt the model a bounded number of times before giving up.
 		if len(response.ToolCalls) == 0 {
@@ -2004,6 +2028,9 @@ func (a *Agent) runReActLoop(
 				}
 			}
 			if response.StopReason == "max_tokens" {
+				// The notice itself appends an assistant row. Close an unanswered
+				// fragment before that row hides it from FinishInterruptedAnswer.
+				finishInterrupted()
 				a.noteStopNotice(maxTokensNotice(a.effectiveMaxTokens(), response.OutputTokens))
 				return string(acp.StopReasonMaxTokens), nil
 			}
@@ -2041,7 +2068,7 @@ func (a *Agent) runReActLoop(
 			// content) and the model never recovered after the continuation nudges.
 			// Surface a clear notice (rendered as a system message with a Retry
 			// control in the UI) instead of dead-ending silently on a thinking-only
-			// turn — otherwise the user sees no assistant reply. Seen with gpt-oss /
+			// turn вЂ” otherwise the user sees no assistant reply. Seen with gpt-oss /
 			// harmony endpoints that route the tool call through the reasoning channel.
 			if strings.TrimSpace(response.Content) == "" && !turnHadVisibleText {
 				return string(acp.StopReasonRefused), fmt.Errorf("model produced no reply: only internal reasoning, with no answer text or tool call")
@@ -2066,6 +2093,7 @@ func (a *Agent) runReActLoop(
 				follow := llm.Message{
 					Role:      llm.RoleUser,
 					Content:   stopHookPrefix + followUp,
+					FollowUp:  true,
 					CreatedAt: time.Now().UTC().Format(time.RFC3339),
 				}
 				messages = append(messages, follow)
@@ -2282,7 +2310,7 @@ func (a *Agent) runReActLoop(
 
 		// The model made progress (executed tool calls), so reset the empty-turn counter. The
 		// give-up notice is for CONSECUTIVE stalls (no answer and no tool call), not for a slow
-		// multi-step task that keeps acting between reasoning-only thoughts — otherwise a model
+		// multi-step task that keeps acting between reasoning-only thoughts вЂ” otherwise a model
 		// that alternates thinking and tool calls (gpt-oss / harmony) is abandoned mid-task.
 		// The replay budgets follow the same rule: a lane that answered once earns a
 		// fresh one.
@@ -2418,6 +2446,38 @@ func (a *Agent) sendSkippedToolCallUpdates(calls []llm.ToolCall, reason string) 
 	a.refreshConversationContextUsage(true)
 }
 
+// stoppedToolCalls retains named calls with complete arguments, including
+// empty builders that need a cancellation result but must never execute.
+func stoppedToolCalls(calls []llm.ToolCall) []llm.ToolCall {
+	var completeCalls []llm.ToolCall
+	for _, call := range calls {
+		if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
+			completeCalls = append(completeCalls, call)
+		}
+	}
+	return completeCalls
+}
+
+func (a *Agent) announcePendingCall(sessionID string, announce *llm.ToolCall) {
+	if st := sessionStatePtr(a.state); st != nil {
+		if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
+			_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
+				ToolCallID: strings.TrimSpace(announce.ID),
+				Name:       announce.Name,
+				Kind:       toolKind(announce.Name),
+				Status:     "pending",
+			})
+		}
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
+		SessionUpdate: acp.UpdateTypeToolCall,
+		ToolCallID:    announce.ID,
+		Title:         announce.Name, // plain name, no "Calling: " prefix
+		Kind:          toolKind(announce.Name),
+		Status:        "pending",
+	})
+}
+
 // retractUnarrivedToolCalls closes the pending rows of calls that were announced
 // by name while their arguments streamed and then never arrived: the stream was
 // cut, or the provider replayed it and the model named the call under another
@@ -2549,7 +2609,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if st := sessionStatePtr(a.state); st != nil {
 		if r := st.GetTurnRestriction(); r != nil {
 			if err := checkRestrictedCall(r, tc, env.CWD, a.cfg); err != nil {
-				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled", nil)
 				return err.Error(), nil
 			}
 		}
@@ -2562,7 +2622,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// as every other outcome, so the child's transcript records it as failed.
 	if a.subagent != nil && !a.subagentAllows(tc.Name) {
 		reason := fmt.Sprintf("tool %s is not available to this subagent", tc.Name)
-		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed")
+		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed", nil)
 		return "", fmt.Errorf("%s", reason)
 	}
 
@@ -2570,7 +2630,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// call replayed from history can still name a hidden tool; refuse it here so
 	// the mode boundary holds at execution time too.
 	if refusal, refused := toolCallRefusedByMode(mode, tc.Name, a.cfg.Tools.PlanNoSelfRunEnabled()); refused {
-		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled", nil)
 		return refusal, nil
 	}
 
@@ -2587,21 +2647,21 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		hookRes, ran = a.runPreToolUseHooks(ctx, &tc, mode)
 		if ran && hookRes.blocked {
 			result := "blocked by hook: " + hookRes.reason
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// The turn was cancelled while a hook was running: the hooks answered
 		// nothing, and the call must not run on the strength of that silence.
 		if ran && ctx.Err() != nil {
 			result := "cancelled before the tool ran"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && skipPermission && !sameToolArgs(tc.InputJSON, original) {
 			// The user approved the arguments the prompt showed; a hook that
 			// changes them again on the resume is not covered by that answer.
 			result := "cancelled: a hook changed the approved arguments after the approval; run the call again"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && !sameToolArgs(tc.InputJSON, original) {
@@ -2662,7 +2722,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				requiresPerm = env.PermissionMode != config.PermModeBypass && permission.RunCommandCWDOutside(env.CWD, tc.InputJSON)
 			case env.PermissionMode == config.PermModeBypass:
 				rejection := verdict.refusal()
-				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled", nil)
 				return rejection, nil
 			default:
 				requiresPerm = true
@@ -2695,7 +2755,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 		if argsPersistErr != nil {
 			result := "cancelled: the arguments could not be persisted before the permission prompt: " + argsPersistErr.Error()
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// Notification hooks learn that a prompt is about to wait for the
@@ -2749,7 +2809,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 
 		if err != nil || !permission.Approved(permResult) {
 			result := permissionDeniedResult(permResult)
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if st := sessionStatePtr(a.state); st != nil {
@@ -2770,14 +2830,14 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 	if cancelled {
 		result := "cancelled before the tool ran"
-		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	}
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName, toolName := tc.Name[:idx], tc.Name[idx+2:]
 		if allowed := a.state.GetMCPToolFilter(); !allowed(serverName, toolName) {
 			execErr = fmt.Errorf("MCP tool %s is disabled", tc.Name)
-			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn, nil)
 		}
 	}
 
@@ -2791,11 +2851,11 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		case external.Stop:
 			a.hookStopReason = stopReasonOr(external.StopReason)
 			result := "the turn was stopped by a hook: " + a.hookStopReason
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Blocked():
 			result := "blocked by hook: " + reasonOr(external.Reason, "blocked by a hook")
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Handled:
 			if msg := strings.TrimSpace(external.ToolError); msg != "" {
@@ -2804,16 +2864,17 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
 				notifyExternalToolSuccess(env, tc, preview)
 			}
-			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn, nil)
 		case ctx.Err() != nil:
 			result := "cancelled before the tool ran"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 	}
 
 	// A connected IDE client gets the call after the generic external-execution
 	// hooks and before local dispatch. A declined call still runs locally.
+	var snapshot []acp.PlanEntry
 	var handled bool
 	if previewErr == nil {
 		handled, result, execErr = a.tryDelegateToolCall(ctx, tc, env, sessionID, preview)
@@ -2826,7 +2887,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 	} else if ctx.Err() != nil {
 		result := "cancelled before the tool ran"
-		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
@@ -2844,15 +2905,32 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		if tc.Name == "question" {
 			a.runQuestionHooks(ctx, mode, tc)
 		}
+		// Removal and archiving discard the very rows the card needs.
+		if tc.Name == todo.ToolNameItemRemove || tc.Name == todo.ToolNamePlanArchive {
+			snapshot = a.state.GetPlan()
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
+		if execErr != nil {
+			snapshot = nil
+		} else {
+			switch tc.Name {
+			case todo.ToolNamePlanArchive:
+				// Archive finalizes every entry before clearing the active plan.
+				for i := range snapshot {
+					snapshot[i].Status = "completed"
+				}
+			case todo.ToolNameItemAdd, todo.ToolNameItemUpdate, todo.ToolNameItemMove, todo.ToolNamePlanReplace, todo.ToolNamePlanRead:
+				snapshot = a.state.GetPlan()
+			}
+		}
 	}
-	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn)
+	return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, time.Since(started), turn, snapshot)
 }
 
 // completeToolCall closes one tool call: PostToolUse feedback and the
 // PreToolUse context travel with the result, then the outcome is persisted and
 // announced. Shared by a local run and a ToolExecute handler's external run.
-func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int) (string, error) {
+func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int, snapshot []acp.PlanEntry) (string, error) {
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
@@ -2882,7 +2960,7 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 		"status":       status,
 		"ok":           execErr == nil,
 	})
-	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status)
+	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status, snapshot)
 	return result, execErr
 }
 
@@ -2911,12 +2989,7 @@ func toolResultMessage(tc llm.ToolCall, result string, execErr error, callRules 
 // The plan snapshot is written before the call is marked finished: a transcript
 // reload that reads meta.json in between then sees an in_progress call that
 // already carries its plan rows, never a completed call without them.
-func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string) {
-	var todoPlanSnapshot []acp.PlanEntry
-	if status == "completed" {
-		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
-	}
-
+func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, todoPlanSnapshot []acp.PlanEntry) {
 	if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
 		finalText := result
 		if execErr != nil {
@@ -2985,22 +3058,6 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 		Content:       content,
 		Meta:          previewMeta,
 	})
-}
-
-func todoPlanSnapshotAfterToolCall(toolName string, state SessionState, execErr error) []acp.PlanEntry {
-	if execErr != nil || state == nil {
-		return nil
-	}
-	switch toolName {
-	case todo.ToolNameItemUpdate, todo.ToolNamePlanReplace:
-		entries := state.GetPlan()
-		if len(entries) == 0 {
-			return nil
-		}
-		return append([]acp.PlanEntry(nil), entries...)
-	default:
-		return nil
-	}
 }
 
 // currentToolDefinitions builds the definition list for mode, reflecting the
@@ -3102,7 +3159,7 @@ func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON 
 // buildMessages constructs the message slice to send to the LLM.
 // The most recent user message is augmented with bodies of any explicitly invoked (/name) skills
 // so the LLM sees the full skill instructions immediately before the user's request.
-// The stored history content is never modified — only the slice sent to the LLM differs.
+// The stored history content is never modified вЂ” only the slice sent to the LLM differs.
 func (a *Agent) buildMessages(systemPrompt string) []llm.Message {
 	history := a.llmVisibleMessages()
 	// UI-only rows (a bare plan document between a call and its result) must be
@@ -3654,7 +3711,7 @@ func hasURIScheme(s string) bool {
 }
 
 // fileURIPath turns a file:// URI into a filesystem path. On Windows the
-// authority-less form is file:///C:/proj/x.go, whose leading slash must go —
+// authority-less form is file:///C:/proj/x.go, whose leading slash must go вЂ”
 // "/C:/proj/x.go" matches no rule scope and no glob. A POSIX path that merely
 // contains a colon (/a:b) keeps its slash: the drive form requires a separator
 // after the colon, or nothing at all.
@@ -3673,20 +3730,7 @@ func isASCIILetter(c byte) bool {
 
 // toolKind maps a tool name to an ACP tool call kind.
 func toolKind(name string) string {
-	if policy, ok := svn.ToolPolicy(name); ok {
-		return policy.Kind
-	}
-	switch name {
-	case "read", "keep_result", "glob", "grep", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
-		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv",
-		"config_commit", "config_rollback":
-		return "write"
-	case "run_command":
-		return "run_command"
-	default:
-		return "other"
-	}
+	return session.ToolKind(name)
 }
 
 func filesystemWriteTool(name string) bool {
@@ -3804,4 +3848,14 @@ func filePathsNote(parts []llm.ImagePart) string {
 	}
 	b.WriteString("</foxxycode_session_assets>")
 	return b.String()
+}
+
+func (a *Agent) sendArtifactMarkers(sessionID, markers string) {
+	if markers == "" {
+		return
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
+	})
 }

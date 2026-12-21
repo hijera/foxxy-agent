@@ -65,7 +65,12 @@ type Manager struct {
 	// (supervisor.go); nil judge means the model-based default.
 	goalJudge    GoalJudge
 	goalVerifier GoalVerifier
-	log          *slog.Logger
+	// goalChainStart runs the first turn of a session a goal chain opened,
+	// nil where nothing can (goal_chain.go); goalChainRetry is the schedule
+	// of its retries while that session's turn lock is held.
+	goalChainStart GoalChainStarter
+	goalChainRetry goalChainRetry
+	log            *slog.Logger
 	// defaultCWD is used when session/new passes an empty cwd (from CLI default or os.Getwd).
 	defaultCWD string
 	store      *FileStore
@@ -286,6 +291,59 @@ func (m *Manager) ReplaceConfig(next *config.Config) {
 	ctx, cancel := context.WithTimeout(context.Background(), mcpReloadTimeout)
 	defer cancel()
 	m.reloadConfiguredMCPServers(ctx)
+}
+
+// toolsetsMoved reports whether a new configuration changes what a session's
+// settings snapshot says of its toolset: the presets by name, or the one a
+// model names.
+func toolsetsMoved(previous, next *config.Config) bool {
+	if previous.Agent.Model != next.Agent.Model || len(previous.Toolsets) != len(next.Toolsets) {
+		return true
+	}
+	// The selector lists even empty presets, but a model inheriting an
+	// empty preset shows default until the preset restricts tools again.
+	for i := range previous.Toolsets {
+		before, after := &previous.Toolsets[i], &next.Toolsets[i]
+		if before.Name != after.Name || before.Restricts() != after.Restricts() {
+			return true
+		}
+	}
+	// Order matters: normalizeModelID falls back to the first model
+	// when the session's saved choice is no longer configured.
+	if len(previous.Models) != len(next.Models) {
+		return true
+	}
+	for i, before := range previous.Models {
+		after := next.Models[i]
+		if before.Model != after.Model || before.Toolset != after.Toolset {
+			return true
+		}
+	}
+	return false
+}
+
+// republishSessionSettings publishes the settings snapshot of every live
+// session that is not a subagent's run again, with the ACP config options an
+// editor shows, so a surface showing one - a browser tab, a console, an
+// editor - offers the toolsets a configuration reload brought, or stops
+// offering the ones it took away, without waiting for the next change of the
+// session.
+func (m *Manager) republishSessionSettings() {
+	m.mu.RLock()
+	ids := make([]string, 0, len(m.sessions))
+	states := make([]*State, 0, len(m.sessions))
+	for id, st := range m.sessions {
+		if st == nil || st.IsSubagentRun() {
+			continue
+		}
+		ids = append(ids, id)
+		states = append(states, st)
+	}
+	m.mu.RUnlock()
+	for i, st := range states {
+		m.PublishSessionSettings(ids[i], st, "", "config")
+		m.sendConfigOptionUpdate(ids[i], st)
+	}
 }
 
 // mcpTrustChanged reports whether a new configuration changes which
@@ -535,6 +593,16 @@ func (m *Manager) SetMCPTrust(ctx context.Context, cwd, name, fingerprint string
 // policy the live sessions were reconciled under, so callers can decide
 // whether active MCP clients need reconnecting.
 func (m *Manager) storeConfig(next *config.Config) (*config.Config, string) {
+	previous, previousTrust := m.swapConfig(next)
+	// Both a process-wide replacement and a reload from one session
+	// change the choices in every session. Notify outside cfgReplaceMu.
+	if previous != nil && toolsetsMoved(previous, next) {
+		m.republishSessionSettings()
+	}
+	return previous, previousTrust
+}
+
+func (m *Manager) swapConfig(next *config.Config) (*config.Config, string) {
 	m.cfgReplaceMu.Lock()
 	defer m.cfgReplaceMu.Unlock()
 	previous := m.activeCfg()
@@ -1070,7 +1138,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	if !IsValidMode(string(mode)) {
 		mode = ModeAgent
 	}
-	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
+	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedToolset, snap.Meta.AgentMemory)
 	if snap.Meta.Goal != nil {
 		st.RestoreGoalWithoutPersist(*snap.Meta.Goal)
 	}
@@ -1431,7 +1499,10 @@ type PromptRunOpts struct {
 	// turn, started by the subagent runtime. Every other prompt against a child
 	// is refused with ErrSubagentReadOnly (see RunSubagentTurn).
 	subagentTurn bool
-
+	// goalKickoff marks the first turn of a session a goal chain opened
+	// (goal_chain.go). The supervisor takes it once (takeGoalKickoff), since
+	// the same options run the messages queued during that turn.
+	goalKickoff *chainKickoff
 	// SkipTurnLock when true means the caller already holds the composer turn lock (e.g. foxxycode http SSE).
 	SkipTurnLock bool
 	// DetachFromRequest when true runs the turn on a context.WithoutCancel copy of ctx, so a
@@ -1439,6 +1510,23 @@ type PromptRunOpts struct {
 	// POST sets this because its readers may come and go; a non-streaming caller keeps
 	// request-scoped cancellation, since hanging up is the only way it can stop a turn.
 	DetachFromRequest bool
+}
+
+// chainKickoff is the first turn of a chained session: the marker its first
+// message is stored with, and the goal it was built for.
+type chainKickoff struct {
+	marker *llm.GoalTurn
+	goalID string
+}
+
+// takeGoalKickoff returns the chain's kickoff, once.
+func (o *PromptRunOpts) takeGoalKickoff() *chainKickoff {
+	if o == nil {
+		return nil
+	}
+	k := o.goalKickoff
+	o.goalKickoff = nil
+	return k
 }
 
 // awaitMCPReady holds the turn until the session's configured MCP servers have connected,
@@ -1829,10 +1917,13 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	turnStart := time.Now()
 	var lockWait, mcpWait time.Duration
 
-	// A turn an operator started: not a child's task, not a wake's report.
-	// Only such a turn reads settings commands and consumes the settings
-	// armed for the next turns (settings.go).
-	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil)
+	// The first turn of a session a goal chain opened (goal_chain.go): its
+	// prompt is the supervisor's kickoff, which nobody typed.
+	chainKickoff := opts != nil && opts.goalKickoff != nil
+	// A turn an operator started: not a child's task, not a wake's report,
+	// not a chain's kickoff. Only such a turn reads settings commands and
+	// consumes the settings armed for the next turns (settings.go).
+	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil && !chainKickoff)
 	var turnSettings []SettingsChange
 	if operatorTurn {
 		if opts != nil && opts.SettingsTaken {
@@ -1956,10 +2047,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// hydration read the (empty) child bundle and would refuse or fail the
 	// child's only legitimate turn, so the prompt goes to the runner verbatim.
 	subagentTurn := opts != nil && opts.subagentTurn
-	// Ask mode is read-only: the run-plan metadata shortcut is refused, and a
-	// plan mention below stays material to read (HydrateSessionPlanMentions
-	// inlines the document) instead of turning into a run request.
-	askMode := state.GetMode() == string(ModeAsk)
+	// Ask mode is read-only: a plan mention below stays material to read
+	// (HydrateSessionPlanMentions inlines the document) instead of turning
+	// into a run request, in an ask session and in an ask turn alike.
+	askMode := state.EffectiveMode() == string(ModeAsk)
+	planMentionRuns := !askMode && state.GetMode() != string(ModeAsk)
 	var goalCmd GoalCommand
 	if operatorTurn {
 		goalCmd = goalCommandOf(params.Prompt)
@@ -1970,8 +2062,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// admins' to change. Its text goes to the model as an ordinary prompt.
 	restricted := opts != nil && opts.Restriction != nil
 	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted {
-		if askMode {
-			return nil, fmt.Errorf("plan %q cannot be run in ask mode: switch to agent mode first", slug)
+		if err := refuseAskModePlanRun(state, slug); err != nil {
+			return nil, err
 		}
 		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
 	}
@@ -1995,15 +2087,16 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
-	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !askMode && !restricted && goalCmd.Kind == GoalCommandNone {
+	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted && goalCmd.Kind == GoalCommandNone {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
 			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into
 	// attachments of this message (mentions.go). A woken turn's prompt is
-	// FoxxyCode's own report of finished tasks, not text anybody typed.
-	if opts == nil || opts.BackgroundWake == nil {
+	// FoxxyCode's own report of finished tasks, and a chain's kickoff the
+	// supervisor's text: neither is text anybody typed.
+	if opts == nil || (opts.BackgroundWake == nil && !chainKickoff) {
 		hydrated = m.ResolvePromptMentions(turnCtx, state, hydrated, m.mentionScope(state, subagentTurn, askMode))
 	}
 
@@ -2310,6 +2403,8 @@ func (m *Manager) SetConfigOptionFrom(ctx context.Context, params acp.SessionSet
 		ch.Model = &value
 	case "reasoning":
 		ch.Reasoning = &value
+	case "toolset":
+		ch.Toolset = &value
 	case "permission_mode":
 		ch.PermissionMode = &value
 	default:
@@ -2322,12 +2417,46 @@ func (m *Manager) SetConfigOptionFrom(ctx context.Context, params acp.SessionSet
 	return &acp.SessionSetConfigOptionResult{ConfigOptions: BuildACPConfigOptions(m.activeCfg(), state)}, nil
 }
 
+// ACP config options have no version. Only one caller per session may
+// build and send them at a time. Changes during a send request a fresh
+// snapshot, even if the sender itself triggered the change.
 func (m *Manager) sendConfigOptionUpdate(sessionID string, state *State) {
+	q := &state.optionUpdates
+	q.mu.Lock()
+	if q.sending {
+		q.pending = true
+		q.mu.Unlock()
+		return
+	}
+	q.sending = true
+	for {
+		q.mu.Unlock()
+		m.sendCurrentConfigOptions(sessionID, state)
+		q.mu.Lock()
+		if !q.pending {
+			q.sending = false
+			q.mu.Unlock()
+			return
+		}
+		q.pending = false
+	}
+}
+
+func (m *Manager) ownsSettingsState(sessionID string, state *State) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sessions[sessionID] == state
+}
+
+func (m *Manager) sendCurrentConfigOptions(sessionID string, state *State) {
 	sender := m.currentSender()
 	if sender == nil {
 		return
 	}
 	opts := BuildACPConfigOptions(m.activeCfg(), state)
+	if !m.ownsSettingsState(sessionID, state) {
+		return
+	}
 	if err := sender.SendSessionUpdate(sessionID, acp.ConfigOptionUpdate{
 		SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
 		ConfigOptions: opts,

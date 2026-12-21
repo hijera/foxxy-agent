@@ -283,7 +283,7 @@ const hookNotificationPermissionPrompt = "permission_prompt"
 
 // stopHookPrefix marks the follow-up a Stop hook submits as the next user
 // message, so the transcript says where it came from.
-const stopHookPrefix = "[Stop hook] "
+const stopHookPrefix = session.StopHookPrefix
 
 func (a *Agent) firstModelBoundPrompt() bool {
 	for _, msg := range a.state.GetMessages() {
