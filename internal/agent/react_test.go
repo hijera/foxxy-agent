@@ -160,6 +160,9 @@ func TestToolKind(t *testing.T) {
 		name, want string
 	}{
 		{"read", "read"},
+		{"print_tree", "read"},
+		{"svn_add", "write"},
+		{"svn_status", "other"},
 		{"glob", "read"},
 		{"grep", "read"},
 		{"foxxycode_docs_search", "read"},
@@ -3642,5 +3645,51 @@ func TestRestrictedTurnIsConfinedAndIgnoresGrants(t *testing.T) {
 	}
 	if len(snd.asked) != 1 {
 		t.Fatalf("the surface was asked %d times, want once for run_command", len(snd.asked))
+	}
+}
+
+func TestTodoCardSnapshotsSurvivePlanChanges(t *testing.T) {
+	dir := t.TempDir()
+	st := &session.State{ID: "sess_todo_cards", CWD: dir, Mode: session.ModeAgent, SessionDir: dir}
+	sender := &todoSnapshotSender{}
+	ag := NewAgent(&config.Config{}, st, sender, nil)
+	mode := string(session.ModeAgent)
+	for _, step := range []struct {
+		name, input, first, status string
+		count                      int
+	}{
+		{todo.ToolNamePlanReplace, `{"markdown":"- A"}`, "A", "pending", 1},
+		{todo.ToolNameItemAdd, `{"content":"B"}`, "A", "pending", 2},
+		{todo.ToolNameItemMove, `{"from_index":1,"to_index":0}`, "B", "pending", 2},
+		{todo.ToolNameItemRemove, `{"index":0}`, "B", "pending", 2},
+		{todo.ToolNamePlanRead, `{}`, "A", "pending", 1},
+		{todo.ToolNamePlanArchive, `{}`, "A", "completed", 1},
+	} {
+		sender.updates = nil
+		_, err := ag.executeToolCall(context.Background(), llm.ToolCall{ID: step.name, Name: step.name, InputJSON: step.input}, ag.buildToolEnv(mode, dir), mode, st.ID, false, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		meta, err := session.ReadToolCallMeta(dir, step.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := meta.PlanSnapshot
+		if len(rows) != step.count || rows[0].Content != step.first || rows[0].Status != step.status {
+			t.Fatalf("%s snapshot = %+v", step.name, rows)
+		}
+		var sent []acp.PlanEntry
+		for _, update := range sender.updates {
+			if event, ok := update.(acp.ToolCallStatusUpdate); ok && event.Status == "completed" {
+				data, _ := event.Meta["foxxycode"].(map[string]interface{})
+				sent, _ = data["todoPlan"].([]acp.PlanEntry)
+			}
+		}
+		if !reflect.DeepEqual(sent, rows) {
+			t.Fatalf("%s SSE = %+v, persisted = %+v", step.name, sent, rows)
+		}
+	}
+	if len(st.GetPlan()) != 0 {
+		t.Fatal("archive left an active plan")
 	}
 }

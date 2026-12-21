@@ -267,7 +267,7 @@ func restorePersistedNonMessageFields(st *State, snap *LoadedSnapshot) {
 	if !IsValidMode(string(mode)) {
 		mode = ModeAgent
 	}
-	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.AgentMemory)
+	st.RestoreMetaWithoutPersist(mode, snap.Meta.SelectedModelID, snap.Meta.SelectedReasoning, snap.Meta.SelectedToolset, snap.Meta.AgentMemory)
 	if !snap.Meta.IsSubagentRun() && !snap.Meta.SchedulerRun && config.IsPermissionMode(snap.Meta.SessionPermissionMode) {
 		st.RestorePermissionModeWithoutPersist(snap.Meta.SessionPermissionMode)
 	}

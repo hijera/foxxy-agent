@@ -20,6 +20,8 @@ type SettingsChange struct {
 	Reasoning      *string
 	Mode           *string
 	PermissionMode *string
+	// Toolset is a toolsets[] preset by name, or "default" for none.
+	Toolset *string
 	// Turns > 0 changes the named settings for that many operator turns
 	// instead of for the session (--once is 1, --count=N is N).
 	Turns int
@@ -44,7 +46,7 @@ const (
 
 // Empty reports whether the change names no setting at all.
 func (c SettingsChange) Empty() bool {
-	return c.Model == nil && c.Reasoning == nil && c.Mode == nil && c.PermissionMode == nil
+	return c.Model == nil && c.Reasoning == nil && c.Toolset == nil && c.Mode == nil && c.PermissionMode == nil
 }
 
 // ByAgent reports whether the agent made the change itself rather than the
@@ -103,12 +105,17 @@ func (m *Manager) SessionSettings(sessionID string) (acp.SessionSettings, error)
 	if st == nil {
 		return acp.SessionSettings{}, fmt.Errorf("session not found: %s", sessionID)
 	}
-	return m.settingsSnapshot(sessionID, st), nil
+	return m.settingsSnapshot(sessionID, st, false), nil
 }
 
-// settingsSnapshot reads the session's settings in one pass. The version is
-// taken last, so a snapshot never carries a version newer than its values.
-func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSettings {
+// settingsSnapshot serializes reads for this session so a config reload
+// cannot read the old mode and get a newer version than a concurrent mode
+// change (or vice versa for toolsets). Release the lock before notifying
+// observers, which may themselves read settings.
+func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) acp.SessionSettings {
+	st.snapshotMu.Lock()
+	defer st.snapshotMu.Unlock()
+
 	cfg := m.activeCfg()
 	out := acp.SessionSettings{
 		SessionID:                sessionID,
@@ -126,11 +133,28 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSetti
 	if cfg != nil {
 		out.Reasoning = st.SessionReasoning(cfg)
 		out.ReasoningChoices = cfg.ReasoningChoicesFor(cfg.FindModelEntry(out.Model))
+		// No presets, no choice: a surface then shows no toolset selector.
+		if names := cfg.ToolsetNames(); len(names) > 0 {
+			out.Toolset = st.SessionToolset(cfg)
+			out.ToolsetChoices = append(names, config.ToolsetDefault)
+		}
 	}
 	if out.PermissionMode == "" {
 		out.PermissionMode = out.ConfiguredPermissionMode
 	}
+	if publish {
+		// The session can be replaced while a reload is computing a
+		// snapshot. Reserve its version only while it owns this ID.
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		if m.sessions[sessionID] != st {
+			return acp.SessionSettings{}
+		}
+	}
 	out.Version = settingsVersionSeq.Add(1)
+	if publish {
+		st.publishedSettings.Store(out.Version)
+	}
 	return out
 }
 
@@ -139,14 +163,16 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSetti
 // turns), and every observer. notice says what the agent changed; empty for a
 // resend and for a change the operator made.
 func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, source string) acp.SessionSettings {
-	snap := m.settingsSnapshot(sessionID, st)
+	snap := m.settingsSnapshot(sessionID, st, true)
+	if snap.Version == 0 {
+		return acp.SessionSettings{}
+	}
 	update := acp.SessionSettingsUpdate{
 		SessionUpdate: acp.UpdateTypeSessionSettings,
 		Settings:      snap,
 		Notice:        notice,
 		Source:        source,
 	}
-	st.publishedSettings.Store(snap.Version)
 	m.readSettingsWindows(st, snap)
 	sender := st.TurnSender()
 	if sender == nil {
@@ -163,6 +189,9 @@ func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, so
 	}
 	o.mu.Unlock()
 	for _, fn := range fns {
+		if !m.ownsSettingsState(sessionID, st) {
+			break
+		}
 		fn(update)
 	}
 	return snap
@@ -213,7 +242,7 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 		return acp.SessionSettings{}, "", err
 	}
 	if ch.Empty() {
-		return m.settingsSnapshot(sessionID, st), "", nil
+		return m.settingsSnapshot(sessionID, st, false), "", nil
 	}
 	values, err := m.validateSettingsChange(st, ch)
 	if err != nil {
@@ -289,12 +318,29 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 			v = thinkingOnLevel(cfg, ent, choices)
 		}
 		if v == config.ReasoningOff && !containsLevel(choices, v) {
+			if cfg.ReasoningAlwaysOn(ent) {
+				return nil, fmt.Errorf("thinking cannot be turned off for model %q: the model always thinks, a lower level makes it think less (levels: %s)", model, strings.Join(choices, ", "))
+			}
 			return nil, fmt.Errorf("thinking cannot be turned off for model %q: set allow_reasoning_off for this model after verifying its deployment supports the request (levels: %s)", model, strings.Join(choices, ", "))
 		}
 		if v != config.ReasoningDefault && !containsLevel(choices, v) {
 			return nil, fmt.Errorf("reasoning %q is not offered by model %q (offered: %s, default)", v, model, strings.Join(choices, ", "))
 		}
 		out[SettingReasoning] = v
+	}
+	if ch.Toolset != nil {
+		v := strings.TrimSpace(*ch.Toolset)
+		if v == "" {
+			v = config.ToolsetDefault
+		}
+		if !cfg.ValidToolsetChoice(v) {
+			configured := "none"
+			if names := cfg.ToolsetNames(); len(names) > 0 {
+				configured = strings.Join(names, ", ")
+			}
+			return nil, fmt.Errorf("unknown toolset %q (configured: %s; default offers every tool)", v, configured)
+		}
+		out[SettingToolset] = v
 	}
 	if ch.Mode != nil {
 		v := strings.ToLower(strings.TrimSpace(*ch.Mode))
@@ -345,6 +391,8 @@ func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, 
 				v = ""
 			}
 			st.SetSelectedReasoning(v)
+		case SettingToolset:
+			st.SetSelectedToolset(v)
 		case SettingMode:
 			modeChanged = st.GetMode() != v
 			st.SetMode(v)
@@ -390,6 +438,8 @@ func settingsNotice(values map[string]string, names []string, scope string) stri
 			label = "Model"
 		case SettingReasoning:
 			label = "Reasoning"
+		case SettingToolset:
+			label = "Toolset"
 		case SettingMode:
 			label = "Mode"
 		case SettingPermissionMode:
@@ -459,6 +509,21 @@ func (s *State) SessionReasoning(cfg *config.Config) string {
 		return sel
 	}
 	return cfg.DefaultReasoningLevelFor(ent)
+}
+
+// SessionToolset is the toolset the session's own settings put it on, ignoring
+// what the running turn holds: what a toolset selector shows. A pick of a
+// preset this configuration no longer has follows the model again, as
+// config.ResolveToolset does; "default" stands for no preset.
+func (s *State) SessionToolset(cfg *config.Config) string {
+	sel := strings.TrimSpace(s.GetSelectedToolset())
+	if sel == config.ToolsetDefault || (sel != "" && cfg.FindToolset(sel) != nil) {
+		return sel
+	}
+	if ts := cfg.ResolveToolset(s.SessionModelID(cfg), ""); ts != nil {
+		return ts.Name
+	}
+	return config.ToolsetDefault
 }
 
 // TakenSettings is what TakeSettingsCommands did with the start of a prompt.
@@ -624,7 +689,7 @@ func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch Sett
 		return acp.SessionSettings{}, fmt.Errorf("session not found: %s", sessionID)
 	}
 	if ch.Empty() {
-		return m.settingsSnapshot(sessionID, st), nil
+		return m.settingsSnapshot(sessionID, st, false), nil
 	}
 	check := ch
 	check.Turns = 1

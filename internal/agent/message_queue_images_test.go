@@ -80,3 +80,21 @@ func TestReadQueuedMessagesKeepsImagesForAMultimodalModel(t *testing.T) {
 		t.Fatalf("the message names a drop that did not happen: %q", msg.Content)
 	}
 }
+
+func TestReadQueuedSteerKeepsPendingFilesInTheTurn(t *testing.T) {
+	a, st := readQueuedHarness(t, false)
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "original"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call"}}})
+	st.AddMessage(llm.Message{Role: llm.RoleTool, ToolCallID: "call", Artifacts: []llm.Artifact{{ID: "file"}}})
+	if _, e := st.EnqueueMessageWithMode("and explain", session.QueueModeSteer, nil); e != nil {
+		t.Fatal(e)
+	}
+	msgs := st.GetMessages()
+	if !a.readQueuedMessages(&msgs) {
+		t.Fatal("empty queue")
+	}
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "done"})
+	if i, _ := session.OpeningPromptIndex(msgs); i != 0 || len(st.GetMessages()[4].Artifacts) != 1 {
+		t.Fatalf("opening index=%d, Queued=%v FollowUp=%v, artifacts=%d", i, msgs[3].Queued, msgs[3].FollowUp, len(st.GetMessages()[4].Artifacts))
+	}
+}

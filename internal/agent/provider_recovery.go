@@ -55,7 +55,7 @@ func providerGaveUpError(err error, continued int) error {
 // The text is cut back to its last line end (trimToResumeBoundary), the rule
 // the stall path applies: a model carrying on a cut line writes that line
 // again from its start, so an unfinished one would reach the answer twice.
-func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *segmentLedger, clockStart, clockEnd time.Time) bool {
+func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *segmentLedger, clockStart, clockEnd time.Time, canContinue bool) bool {
 	text = trimToResumeBoundary(text)
 	reasonTrim := strings.TrimSpace(reasoning)
 	if strings.TrimSpace(text) == "" && reasonTrim == "" {
@@ -70,8 +70,10 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *s
 		reasoningMs = max(end.Sub(clockStart), 0).Milliseconds()
 	}
 	a.addAssistantMessage(llm.Message{
-		Role:                llm.RoleAssistant,
-		Content:             text,
+		Role:    llm.RoleAssistant,
+		Content: text,
+		// The next attempt may resume within a word or on a new line.
+		Truncated:           canContinue && strings.TrimSpace(text) != "",
 		Reasoning:           reasonTrim,
 		ReasoningDurationMs: reasoningMs,
 		Segments:            segmentsFromLedger(segments, reasonTrim, text),

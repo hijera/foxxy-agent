@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 
+import { artifactMarkersForAssistant } from "./inlineArtifacts";
 import { markdownFencePrefixes } from "../markdown/fenceContinuation";
 import {
   applyToolCallRows,
@@ -577,4 +578,57 @@ test("without segments the thinking row keeps its place and carries no mark", ()
   const thinking = items[1]!;
   if (thinking.type !== "thinking") throw new Error("unexpected rows");
   expect(thinking.afterAssistantId).toBeUndefined();
+});
+
+test("an answer keeps both file versions across a queued follow-up and a page boundary", () => {
+  const first = {
+    id: "original",
+    name: "report.md",
+    size: 51,
+    sha256: "a".repeat(64),
+  };
+  const revised = {
+    ...first,
+    id: "revised",
+    size: 108,
+    sha256: "b".repeat(64),
+  };
+  const messages: RawSessionMessage[] = [
+    { role: "user", content: "write a report" },
+    { role: "tool", tool_call_id: "one", artifacts: [first] },
+    { role: "user", queued: true, followUp: true, content: "add a summary" },
+    { role: "tool", tool_call_id: "two", artifacts: [revised] },
+    {
+      role: "assistant",
+      content:
+        '<foxxycode_file id="original"/>\n<foxxycode_file id="revised"/>',
+      artifacts: [first, revised],
+    },
+    { role: "user", queued: true, content: "next task" },
+    { role: "assistant", content: '<foxxycode_file id="original"/>' },
+  ];
+  // Reattach before the answer. Only the snapshot carries the earlier steer.
+  for (const followUp of [true, false]) {
+    const snapshot = mapPage(
+      [messages[0], messages[1], { ...messages[2], followUp }],
+      0,
+      3,
+    );
+    snapshot.push({
+      id: "live",
+      type: "assistant_message",
+      content: messages[4].content,
+      streaming: true,
+    });
+    expect(
+      artifactMarkersForAssistant(snapshot, snapshot.length - 1).has(first.id),
+    ).toBe(followUp);
+  }
+  for (const offset of [0, 2, 4]) {
+    const rows = mapPage(messages, offset, messages.length);
+    expect([
+      ...artifactMarkersForAssistant(rows, rows.length - 3).values(),
+    ]).toEqual([first, revised]);
+    expect(artifactMarkersForAssistant(rows, rows.length - 1).size).toBe(0);
+  }
 });

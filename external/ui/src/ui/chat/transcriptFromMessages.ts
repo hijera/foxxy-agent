@@ -8,7 +8,7 @@ import { pickRicherQuestionToolArgs } from "./questionPromptSessionStore";
 import { sessionMessageFiles } from "./sessionMessageFiles";
 import { normalizeTodoPlanSnapshot } from "./todoToolPreview";
 import { pickRicherToolArgs } from "./toolCallArgs";
-import { parseToolArtifacts } from "./toolArtifacts";
+import { parseToolArtifacts, type ToolArtifact } from "./toolArtifacts";
 import {
   partialTurnAssistantItemId,
   partialTurnThinkingItemId,
@@ -146,6 +146,7 @@ export function transcriptItemsFromMessages(p: {
       ? partialTurnAssistantItemId(userTurnIdx, abs)
       : stableAssistantItemId(userTurnIdx, assistantInTurn++);
   let pendingAssistant = emptyDeferredAssistant();
+  let pendingArtifacts: ToolArtifact[] = [];
   let pendingAbsoluteIndex = p.window.offset;
   // Indices of hoisted reasoning rows that arrived after the pending answer's
   // text began; they take `afterAssistantId` when the bubble is pushed.
@@ -160,6 +161,7 @@ export function transcriptItemsFromMessages(p: {
       id,
       type: "assistant_message",
       ...pendingAssistant,
+      ...(pendingArtifacts.length ? { artifacts: pendingArtifacts } : {}),
     });
     for (const idx of pendingAfterMarks) {
       const row = next[idx];
@@ -169,6 +171,7 @@ export function transcriptItemsFromMessages(p: {
     }
     pendingAfterMarks = [];
     pendingAssistant = emptyDeferredAssistant();
+    pendingArtifacts = [];
   };
   p.messages.forEach((m: RawSessionMessage, i: number) => {
     const abs = p.window.offset + i;
@@ -234,6 +237,7 @@ export function transcriptItemsFromMessages(p: {
         type: "user_message",
         content: rawContent,
         ...(m.queued === true ? { queued: true } : {}),
+        ...(m.followUp === true ? { followUp: true } : {}),
         ...(cat ? { createdAtUtc: cat } : {}),
         ...(parsedAssets.length > 0 ? { files: parsedAssets } : {}),
       });
@@ -315,6 +319,9 @@ export function transcriptItemsFromMessages(p: {
             run.text,
             acat,
           );
+          if (!contentStarted) {
+            pendingArtifacts.push(...parseToolArtifacts(m.artifacts));
+          }
           contentStarted = true;
           continue;
         }

@@ -13,6 +13,19 @@
 **FoxxyCode remembers when you skip provider setup.**
 The provider picker stays closed after you choose “Skip for now” or if any model already has a configured provider. You can reopen it from Settings → Appearance → Restart onboarding.
 
+## 0.3.75 — 2026-12-21
+
+**Reopened chats.** Reloading settings no longer replaces the mode of a reopened chat with its old value. Quoted attachment examples in summaries stay as text.
+
+**Plan cards.**
+Plan changes now show the affected item in a card. You can still see removed and archived items in chat history.
+
+**Resuming an interrupted answer.**
+When a connection drops, the chat rejoins words split across attempts and keeps line breaks between list items. Files from an interrupted answer stay with that turn. If you send a clarification while the answer is being written, it still includes files prepared earlier in the turn. If the agent shares an updated file, both versions appear as separate cards. Reopening a chat preserves spaces between parts of an answer and shows filenames alongside pasted images.
+
+**Shared sessions.**
+When you change the toolset in another window, the next message in this window keeps your choice.
+
 ## 0.3.74 — 2026-12-20
 
 **One installer for the Windows x64 desktop app and CLI.**
