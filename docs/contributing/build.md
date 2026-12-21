@@ -313,6 +313,43 @@ $env:FOXXYCODE_HOME = $smokeHome
 # The onboarding modal stays closed. Remove only $smokeHome afterwards.
 ```
 
+### Desktop MSI
+
+On Windows, **`make msi`** builds the WebView2 desktop app and the full CLI, then creates
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. The per-user package installs
+**`foxxycode.exe`** and **`foxxycode-desktop.exe`** under **`%LOCALAPPDATA%\Programs\foxxycode`**, adds that directory
+to the user's **`Path`**, and creates a Start menu shortcut for the desktop binary. No administrator rights are
+required, and uninstall leaves **`~/.foxxycode`** intact.
+Run GNU Make from Git Bash or MSYS2 with **`env`** and Windows PowerShell on **`PATH`**.
+
+```bash
+make msi
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+**`packaging/windows/product.wxs`** defines the package. Concurrent **`make msi`** commands in one checkout
+take turns building the UI and embedding it into both executables. Each build passes its own private
+copies to WiX v3. If another build is already writing the same MSI, **`scripts/build-msi.ps1`** stops
+with an error. A leftover lock file alone does not block a rebuild. Choose a different **`DIST_DIR`**
+to keep both packages.
+
+WiX writes the MSI to a temporary directory inside **`DIST_DIR`**. The script publishes it only after
+WiX validation and SHA-256 calculation succeed. If either step fails, the previous MSI stays in place.
+
+After creating the MSI, the script updates the standalone executables in **`BUILD_DIR`**. If one is
+in use, the script warns you and keeps the previous pair. The new MSI is ready to use.
+
+Set **`WIX`** to the installation root or the directory containing
+**`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
+If it cannot find them there, the script downloads portable WiX 3.14.1, verifies the archive's pinned
+SHA-256 and caches the tools in **`build/tools/wix-3.14.1`**. Concurrent builds share one download.
+If an executable or a required runtime file is missing or empty, the script prepares a verified replacement and
+saves the old directory as **`build/tools/wix-3.14.1.incomplete-<id>`**.
+
+The MSI version is the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build).
+The artifact name keeps the full version string. Windows Installer accepts replacements with the same three numbers.
+For example, installing **`1.2.3-rc1`** over **`1.2.3`** replaces the release with the preview.
+
 ## Distribution packages
 
 **`make deb`** and **`make rpm`** build the Linux packages a release publishes; **`make brew`**
@@ -373,22 +410,20 @@ make brew VERSION=0.2.63
 ```
 
 **`scripts/build-homebrew-cask.sh`** fills **`packaging/homebrew/foxxycode.rb.tmpl`** with the version
-and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It takes those archives from
-**`DIST_DIR`** when they are there (which is the case in the release job, right after the
-cross-compile) and downloads them from the GitHub release otherwise - a cask pins checksums, so it
-can only be rendered for a version whose archives exist.
+and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It hashes local archives in **`DIST_DIR`** or reads
+**`SHA256SUMS`** from the release.
 
-Install the rendered file to try it:
+On macOS, test the installation through a temporary tap. The check removes the cask and tap afterwards.
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check
 ```
 
 The cask links **`foxxycode`**, **`foxxycode.1`** and both completion scripts, which is why the release
 **`darwin`** and **`linux`** archives carry those files beside the binary. It recommends **`tmux`**
 in its **`caveats`** rather than declaring it: a cask's **`depends_on`** has no optional form, and
 FoxxyCode runs without tmux, so the cask names it and installs nothing. Each release publishes
-**`foxxycode.rb`** as an asset, and **`brew install --cask <url>`** installs from it.
+**`foxxycode.rb`** as an asset. See [Homebrew](../getting-started/homebrew.md) for tap publication settings.
 
 ### Homebrew formula
 
@@ -430,13 +465,18 @@ detected shell, so it does not require Unix `touch` on Windows. The MCP reload
 test allows five seconds for each subprocess response while still checking that
 the connection survives cancellation of the reload context.
 
-For a fresh Go run without reusing test results, use:
+From a clean checkout, `make test-go` runs Go tests with the release tags by default.
+It installs the UI dependencies and builds the embedded SPA before Go loads the packages
+whenever the selected tags include `ui`. Use `TEST_ARGS` to select tests and packages.
 
 ```bash
-go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm" ./...
+make test-go TEST_ARGS="-count=1 ./..."
+make test-go TAGS="http ui" TEST_ARGS="-run TestEmbeddedUI -count=1 ./external/httpserver"
+make test-go TAGS=cli TEST_ARGS="./external/cli/..."
 ```
 
-Build the embedded SPA first (`make ui-build`); `make test` also runs the UI suite.
+For a direct `go test` with `ui`, run `make ui-build` first. Go resolves `//go:embed`
+before any test code can run. `make test` also runs the SPA suite.
 
 ## Preparing an upstream port
 
@@ -736,6 +776,11 @@ and do not decide code identity. The report suggests `ported` only for this case
 `adapted` otherwise. It never writes the ledger, retires a divergence or replaces the
 required behavioral tests.
 
+For a directly imported package, `equivalence` always recommends `adapt_upstream`.
+A file marked `already_absent` in the fork may still exist in the module pinned in
+`go.mod`. Check that revision manually, preview any change with `pin-imports` and
+run `make test-imports` before recording the result.
+
 ### Apply clean merges
 
 ```bash
@@ -842,11 +887,19 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run
 ```
 
 - `guards` runs registry integrity and the contacted behavioral guards.
-- `affected` adds the touched Go packages with shipped build tags, SPA tests and rebuild,
-  documentation, schema, Windows, editor and upstream-helper checks as applicable.
+- `affected` builds the SPA before testing touched Go packages with the release tags,
+  even for Go-only changes. UI changes also run the SPA suite. Documentation, schema,
+  Windows, editor and upstream-helper checks run as applicable.
+  If the wave touches a directly imported Go package, it runs `make test-imports` once
+  for all packages at the pinned revision. This command sets `GOWORK=off` for its Go
+  tests so a local `go.work` cannot override the pin. Local subpackages keep their own Go tests.
 - `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
   the named guards and adds the applicable profile checks. Only a passed `full` report
   can close a wave.
+
+For `make test` and the affected Go package suite, packages marked `[no test files]`
+can appear alongside a passing or cached Go test result. If every package lacks tests,
+the check reports `no_tests`. Named guards still require their tests to run.
 
 The default guard commands are inferred from registry test names. The versioned
 `upstream-guards.yaml` can replace an individual inferred command when its real runner,
@@ -1022,9 +1075,11 @@ Prompt-cache regressions run separately with `make test-cache`; context and timi
 
 ## Release binaries (CI)
 
-On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives to the matching **GitHub Release**:
+On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives and packages to the matching **GitHub Release**.
 
-| Archive | Platform |
+The Windows runner extracts both executables from the release ZIPs and packages them in the MSI. Rebuilding an older tag without MSI sources still produces both ZIPs.
+
+| Asset | Platform |
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
@@ -1035,7 +1090,8 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
 | **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
-| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.msi`** | Per-user installer for the CLI and desktop app on Windows x64 |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives, MSI and Linux packages. The cask pins the macOS checksums separately |
 
 Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 
@@ -1054,10 +1110,12 @@ pull requests. **`make sec-report`** scans without failing on findings. Reports
 land in **`dist/security/`**. Runner, gate knobs and triage:
 [AppSec scanning](security-scanning.md).
 
-## **`go install` from upstream**
+## **`go install` from a checkout**
+
+Run this command from the root of a clone. Versioned installation with `@latest` is incompatible with the `replace` directive in `go.mod`.
 
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), clone the repo and use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).

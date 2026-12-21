@@ -35,6 +35,26 @@ class PlanTests(GitRepoCase):
                 results = run_plan(plan["commands"], self.root, runner=lambda cmd, o=outcome: o)
                 self.assertTrue(all(item["status"] == expected for item in results))
 
+    def test_run_plan_handles_packages_without_tests_in_a_suite(self):
+        empty = "?   \texample.org/docs\t[no test files]\n"
+        passed = "ok  \texample.org/agent\t0.027s\n"
+        cached = "ok  \texample.org/agent\t(cached)\n"
+        for command in (["make", "test"], ["go", "test", "./docs", "./agent"]):
+            for code, output, expected in (
+                (0, empty + passed, "passed"),
+                (0, cached + empty, "passed"),
+                (0, empty, "no_tests"),
+                (0, empty + passed.rstrip() + " [no tests to run]\n", "no_tests"),
+                (1, empty + passed, "failed"),
+            ):
+                with self.subTest(command=command, output=output, code=code):
+                    result = run_plan([{"command": command}], self.root, runner=lambda _: (code, output, ""))
+                    self.assertEqual(result[0]["status"], expected)
+
+        guard = {"command": ["go", "test", "./docs", "./agent", "-run", "TestGuard"], "tests": ["TestGuard"]}
+        result = run_plan([guard], self.root, runner=lambda _: (0, passed + empty, ""))
+        self.assertEqual(result[0]["status"], "no_tests")
+
     def test_run_plan_reports_an_unavailable_tool(self):
         results = run_plan([{"command": ["definitely-not-a-tool", "test"], "packages": [], "tests": [],
                              "reason": "Probe."}], self.root)

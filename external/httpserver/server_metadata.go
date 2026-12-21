@@ -221,6 +221,21 @@ func applySessionYAMLModel(cfg *config.Config, st *session.State, modelID string
 	return nil
 }
 
+func ideSnapshotIDFromHTTP(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return ""
+	}
+	var id string
+	if v, ok := m["ideSnapshotId"]; ok {
+		_ = json.Unmarshal(v, &id)
+	}
+	return strings.TrimSpace(id)
+}
+
 // sessionPromptMetaFromHTTP maps HTTP metadata extensions to ACP session/prompt _meta.
 // runPlanRefusedInAskMode reports whether the request pairs the read-only ask
 // profile with a runPlanSlug. The session manager refuses that combination

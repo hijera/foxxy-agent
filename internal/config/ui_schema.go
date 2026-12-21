@@ -18,7 +18,26 @@ const (
 // UISchemaJSON returns a JSON Schema (draft 2020-12) document for ConfigJSON (UI editor).
 // HTTPServer is omitted; listen bind is controlled via CLI, not this form.
 func UISchemaJSON() ([]byte, error) {
+	return UISchemaJSONHiding()
+}
+
+// UISchemaJSONHiding is UISchemaJSON without the named sections: the form of a
+// binary that cannot run them. A hidden section is still part of the settings
+// document (GET and PUT /foxxycode/config), which the form writes back whole, so a
+// save keeps it in the file.
+func UISchemaJSONHiding(hide ...string) ([]byte, error) {
 	doc := UISchemaMap()
+	props := doc["properties"].(map[string]interface{})
+	for _, key := range hide {
+		delete(props, key)
+	}
+	var order []interface{}
+	for _, key := range doc["x-foxxycode-property-order"].([]interface{}) {
+		if _, shown := props[key.(string)]; shown {
+			order = append(order, key)
+		}
+	}
+	doc["x-foxxycode-property-order"] = order
 	return json.Marshal(doc)
 }
 
@@ -309,6 +328,23 @@ func UISchemaMap() map[string]interface{} {
 		"stream": boolPropDefault("Stream responses",
 			"Leave on to receive the answer token by token over SSE. Turn off to send one blocking request and wait for the whole answer, for servers or proxies that handle event streams badly; the transcript then fills in at once instead of typing out. Not available for codex models, whose backend is streaming-only.",
 			true),
+		"toolset": strProp("Toolset",
+			"The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls."),
+	}
+	toolsetProps := map[string]interface{}{
+		"name": strProp("Name", "What models and the /toolset command call it: letters, digits, '.', '_' and '-'. default is reserved: it means every tool the mode offers."),
+		"tools": map[string]interface{}{
+			"type":        "array",
+			"title":       "Allowed tools",
+			"description": "Tools offered with this toolset: tool names, * or a prefix* (context7__* is every tool of that MCP server). Empty offers every tool the mode would. It only narrows, and a call to an unlisted tool is refused.",
+			"items":       map[string]interface{}{"type": "string"},
+		},
+		"disallowed_tools": map[string]interface{}{
+			"type":        "array",
+			"title":       "Disallowed tools",
+			"description": "Tools removed from this toolset, applied after the allowed tools, with the same names and patterns. A call to a removed tool is refused.",
+			"items":       map[string]interface{}{"type": "string"},
+		},
 	}
 	isolationEnum := []string{string(IsolationIndividual), string(IsolationShared), string(IsolationAdmin)}
 	telegramUserGroupProps := map[string]interface{}{
@@ -443,8 +479,16 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "Logical models",
 			"description": "Named model entries the agent and UI can select; ids reference provider prefixes.",
 			"items": objectSchema("", "", modelProps,
-				[]string{"model", "max_tokens", "temperature", "max_context_tokens", "multimodal", "max_screenshots", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off"},
+				[]string{"model", "max_tokens", "temperature", "max_context_tokens", "multimodal", "max_screenshots", "stream", "reasoning_levels", "reasoning_default", "allow_reasoning_off", "toolset"},
 				[]string{"model"}),
+		},
+		"toolsets": map[string]interface{}{
+			"type":        "array",
+			"title":       "Toolsets",
+			"description": "Named presets of the tools a session is offered. A model names one as its own; a session picks one with /toolset.",
+			"items": objectSchema("", "", toolsetProps,
+				[]string{"name", "tools", "disallowed_tools"},
+				[]string{"name"}),
 		},
 		"supervisor": objectSchema("Session supervisor", "Checks goals with a second model and watches for stalled or looping turns.",
 			map[string]interface{}{
@@ -456,8 +500,10 @@ func UISchemaMap() map[string]interface{} {
 				"max_continuations": intProp("Max continuations", "Automatic follow-up turns one goal may use before it stops as limited."),
 				"loop_repeat":       intProp("Loop repeat", "How many times a repeating cycle of identical tool operations may come round. 0 disables loop detection."),
 				"token_budget":      intProp("Token budget", "Uncached input plus output tokens one goal may spend. 0 means no cap."),
+				"max_chain_sessions": intProp("Max chain sessions",
+					"Maximum number of sessions in a goal chain. Set to 0 to disable goal chains."),
 			},
-			[]string{"enable", "model", "verify", "max_continuations", "token_budget", "stall_seconds", "max_nudges", "loop_repeat"}, nil),
+			[]string{"enable", "model", "verify", "max_continuations", "token_budget", "max_chain_sessions", "stall_seconds", "max_nudges", "loop_repeat"}, nil),
 		"agent": objectSchema("ReAct loop", "Defaults for the main agent loop (model id and safety caps).",
 			map[string]interface{}{
 				"queue_mode": map[string]interface{}{"type": "string", "title": "Queue mode", "description": "Preferred action for Enter while a turn runs. Choose steer for the next ReAct step or after_turn for a new turn after the answer.", "enum": []interface{}{"steer", "after_turn"}},
@@ -465,7 +511,7 @@ func UISchemaMap() map[string]interface{} {
 				"max_turns": intProp("Max turns",
 					"Cap on ReAct iterations (LLM calls plus tool rounds) for one user request. Defaults to 165; explicit 0 disables the cap."),
 				"llm_retry_max": intProp("LLM retry max",
-					"Extra attempts shared by transport retries, empty-answer recovery and first-token re-issues until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits."),
+					"Extra attempts shared by transport retries, empty-answer recovery and first-token re-issues until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits. Interrupted-answer continuations keep their separate llm_continue_max budget and do not consume max_turns."),
 				"llm_retry_base_ms": intProp("LLM retry base ms",
 					"Initial backoff between LLM retries in milliseconds; a server-provided pause (Retry-After) overrides it."),
 				"llm_min_interval_ms": intProp("LLM min interval ms",
@@ -639,6 +685,22 @@ func UISchemaMap() map[string]interface{} {
 					},
 					[]string{"enable", "host", "public_host"},
 					nil),
+				"canvas": objectSchema("Canvas",
+					"The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.",
+					map[string]interface{}{
+						"enable": boolPropDefault("Enabled",
+							"Offer the canvas_show and canvas_inspect tools and show the canvas (default true).", true),
+						"allow_cdn": boolPropDefault("Allow common CDNs",
+							"Let a frame load libraries, styles and fonts from jsDelivr, unpkg, cdnjs, the Tailwind CDN and Google Fonts (default true).", true),
+						"allowed_sources": map[string]interface{}{
+							"type":        "array",
+							"title":       "Allowed sources",
+							"description": "Further hosts a frame may load from and connect to: https://host or https://*.host. A page on the canvas can send what it reads to any of them.",
+							"items":       map[string]interface{}{"type": "string"},
+						},
+					},
+					[]string{"enable", "allow_cdn", "allowed_sources"},
+					nil),
 				"websearch": objectSchema("Web search",
 					"Which search engines the websearch tool asks, in what order their results merge, and what it may spend asking them. Each engine reports its own outcome next to the results, so a backend that was turned away is named rather than counted as \"nothing found\".",
 					map[string]interface{}{
@@ -685,7 +747,7 @@ func UISchemaMap() map[string]interface{} {
 					[]string{"allowlist", "default_headers"},
 					nil),
 			},
-			[]string{"command_allowlist", "permission_timeout_seconds", "plan_no_self_run", "output_limits", "background", "preview_server", "websearch", "http_request"},
+			[]string{"command_allowlist", "permission_timeout_seconds", "plan_no_self_run", "output_limits", "background", "preview_server", "canvas", "websearch", "http_request"},
 			nil),
 		"subagents": objectSchema("Subagents",
 			"User-defined child agents the model can delegate to with spawn_agent. Definitions are markdown files with YAML frontmatter; each run is a background task of the parent session with its own child session and transcript.",
@@ -786,31 +848,31 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"enable", "model", "fallback_models", "dir", "wait_seconds", "timeout_seconds", "keep_runs", "recall_max_turns", "persist_max_turns", "copilot_max_tokens", "max_search_hits", "max_note_chars", "additional_prompt", "additional_prompt_max_chars"},
 			nil),
-		"compaction": objectSchema("Automatic context compaction", "Summarize older turns when the conversation approaches the model context window.",
+		"compaction": objectSchema("Context compaction", "Summarize older conversation history so long sessions keep fitting the model context window.",
 			map[string]interface{}{
-				"enable":      boolProp("Enabled", "Master switch for manual and automatic compaction. Defaults to true."),
-				"auto_enable": boolProp("Automatic compaction", "Enable the threshold trigger while keeping manual compaction available when off. Defaults to true."),
-				"model":       strProp("Compaction model", "Model override for the summary pass; empty uses agent model."),
+				"enable":            boolProp("Enabled", "Master switch for compaction (manual command and automatic trigger). Defaults to true."),
+				"auto_enable":       boolPropDefault("Automatic compaction", "Compact on its own: fold older turns at the threshold, or the earlier steps of a long turn when there is no earlier turn, and compact and ask again once when the provider refuses a request as larger than its context window. Off keeps manual compaction available. Defaults to true.", true),
+				"threshold_percent": intProp("Threshold (%)", "Compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000."),
+				"keep_recent_turns": intProp("Keep recent turns", "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt."),
+				"model":             strProp("Summarizer model", "Optional models[].model for the summarization call; empty uses the session model."),
 				"fallback_models": map[string]interface{}{
 					"type":        "array",
 					"items":       map[string]interface{}{"type": "string"},
 					"title":       "Fallback summarizer models",
 					"description": "Summarizer models tried in order when the one before them fails. The session's own model is the last resort whether or not it is listed here.",
 				},
-				"threshold_percent": intProp("Threshold percent", "Trigger at this percent of the model context window: its max_context_tokens, else the window its provider reports, else 128000. Default 80."),
-				"keep_recent_turns": intProp("Keep recent turns", "Most recent user turns preserved verbatim (default 2). With no more turns than that, automatic compaction keeps only the prompt being answered and the manual command keeps none."),
-				"result_eviction": objectSchema("Read/grep result eviction",
-					"Collapse superseded read/grep results to placeholders when building the LLM request; the persisted transcript remains untouched.",
+				"result_eviction": objectSchema("Tool result eviction",
+					"Collapse superseded tool results (read pages, grep dumps, and the listings of glob, print_tree, websearch and webfetch) to placeholders when building the LLM request; the persisted transcript is untouched. Read and grep results survive when marked (keep_result / keep:true) or among the most recent; listings survive within the latest three steps.",
 					map[string]interface{}{
-						"enable":           boolProp("Enabled", "Master switch for result eviction. Defaults to true."),
-						"keep_recent":      intProp("Keep recent results", "Most recent evictable results kept as a working window (default 2)."),
+						"enable":           boolProp("Enabled", "Master switch for tool result eviction. Defaults to true."),
+						"keep_recent":      intProp("Keep recent results", "How many most recent read and grep results stay intact as a working window (default 2 - enough to hold a read and a grep at once; 0 keeps none)."),
 						"min_result_bytes": intProp("Min result bytes", "Results at or below this size are never evicted (default 2000; 0 makes every result a candidate)."),
-						"start_percent":    intProp("Start at (%)", "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds."),
+						"start_percent":    intProp("Start at (%)", "Evict only once the estimated context reaches this percent of the model's context window (default 50; 0 evicts from the first result). Below it the history is sent untouched so the provider's prompt cache holds. Read and grep results of a model without max_context_tokens are evicted from the first result."),
 					},
 					[]string{"enable", "keep_recent", "min_result_bytes", "start_percent"},
 					nil),
 			},
-			[]string{"enable", "auto_enable", "model", "fallback_models", "threshold_percent", "keep_recent_turns", "result_eviction"},
+			[]string{"enable", "auto_enable", "threshold_percent", "keep_recent_turns", "model", "result_eviction"},
 			nil),
 		"title": objectSchema("Automatic session title", "Generate a short LLM thread title after the first exchange in a fresh, non-pinned session.",
 			map[string]interface{}{
@@ -876,13 +938,32 @@ func UISchemaMap() map[string]interface{} {
 			},
 			[]string{"files"},
 			nil),
-		"logger": objectSchema("Logger", "Process log level, outputs, and rotation.",
+		"logger": objectSchema("Logger", "Process log level, per-component overrides, outputs, and rotation.",
 			map[string]interface{}{
 				"level": map[string]interface{}{
 					"type":        "string",
 					"title":       "Level",
 					"description": "Minimum severity written to configured outputs.",
 					"enum":        []string{"debug", "info", "warn", "error", "warning"},
+				},
+				"levels": map[string]interface{}{
+					"type":  "array",
+					"title": "Component levels",
+					"description": "Raise or lower one subsystem on its own. A parent name covers what is " +
+						"nested under it (gateway reaches gateway.telegram), and the longest match wins.",
+					"items": objectSchema("", "",
+						map[string]interface{}{
+							"component": strProp("Component", "Dotted name, for example gateway.telegram."),
+							"level": map[string]interface{}{
+								"type":        "string",
+								"title":       "Level",
+								"description": "Select a severity for this component. Remove the row to inherit the parent level.",
+								"default":     LogLevelInfo,
+								"enum":        []string{"debug", "info", "warn", "error", "warning"},
+							},
+						},
+						[]string{"component", "level"},
+						[]string{"component", "level"}),
 				},
 				"outputs": map[string]interface{}{
 					"type":        "array",
@@ -908,7 +989,17 @@ func UISchemaMap() map[string]interface{} {
 					[]string{"max_size_mb", "max_files"},
 					nil),
 			},
-			[]string{"level", "outputs", "file", "format", "rotation"},
+			[]string{"level", "levels", "outputs", "file", "format", "rotation"},
+			nil),
+		"metrics": objectSchema("Metrics", "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
+			map[string]interface{}{
+				"enable": boolProp("Enabled", "Serve /metrics from this process."),
+				"host":   strProp("Listen host", "Address to bind. Empty falls back to 127.0.0.1, which only this machine can reach."),
+				"port":   intProp("Listen port", "Port to bind. 0 falls back to 12347."),
+				"token": secretProp("Token", "Bearer credential a scrape must present. Write-only: leave it empty to keep the one set. With none set the exporter asks for no credential.",
+					"token_configured"),
+			},
+			[]string{"enable", "host", "port", "token"},
 			nil),
 		"debug": objectSchema("Debug", "Master switch for verbose diagnostics: debug-level logs, raw LLM capture, and per-session debug trace. --debug forces this on at startup.",
 			map[string]interface{}{
@@ -977,14 +1068,15 @@ func UISchemaMap() map[string]interface{} {
 	// model), then what the agent can do (tools, MCP servers, skills,
 	// subagents, hooks), then what runs it without a person at the composer
 	// (the scheduler, the messenger gateways), and last the operation of the
-	// process (the logger, then prompts and instructions, which the web UI
-	// folds into one System tab). The sessions key belongs to the Sessions tab.
+	// process (the logger and the metrics exporter, then prompts and
+	// instructions, which the web UI folds into one System tab). The sessions
+	// key belongs to the Sessions tab.
 	rootOrder := []string{
-		"providers", "models",
+		"providers", "models", "toolsets",
 		"agent", "supervisor", "compaction", "memory", "decisions", "autocomplete", "title",
 		"tools", "skills", "subagents", "hooks", "browser", "vcs",
 		"scheduler", "gateways",
-		"logger", "sessions", "prompts", "instructions", "ui", "debug",
+		"logger", "metrics", "sessions", "prompts", "instructions", "ui", "debug",
 	}
 
 	doc := map[string]interface{}{

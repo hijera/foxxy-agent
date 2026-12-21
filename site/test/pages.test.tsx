@@ -30,7 +30,13 @@ describe.each(["en", "ru"] as const)("pages in %s", (lang) => {
 
   it("renders the landing page with a download link per package", () => {
     renderPage(lang, "landing");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(m.hero.title);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("FoxxyCode");
+    expect(document.querySelector(".site-header .brand-name")?.textContent).toBe("FoxxyCode");
+    expect(screen.getByRole("img", { name: m.hero.office }).getAttribute("src")).toContain("foxxy-office");
+    expect(screen.getByRole("link", { name: m.hero.primary }).getAttribute("href")).toBe("#install");
+    expect(screen.getByRole("link", { name: m.hero.secondary }).getAttribute("href")).toBe("#demos");
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe(m.demos.tabs.desktop);
+    expect(document.querySelectorAll("#install details")).toHaveLength(4);
     expect(document.querySelector(".site-header .brand-mark--dark")?.getAttribute("src")).toContain(
       "foxxy-agent-logo-dark",
     );
@@ -54,6 +60,7 @@ describe.each(["en", "ru"] as const)("pages in %s", (lang) => {
 
   it("renders one row per harness in every comparison table", () => {
     renderPage(lang, "compare");
+    expect(document.querySelector(".compare-head .lead")?.textContent).toContain(String(compare.harnesses.length));
     const tables = document.querySelectorAll("table.compare-table");
     expect(tables.length).toBe(compare.tables.length);
     tables.forEach((table) => {
@@ -67,11 +74,15 @@ describe("header controls", () => {
     renderPage("en", "landing");
     fireEvent.click(screen.getByRole("button", { name: "RU" }));
     expect(document.documentElement.lang).toBe("ru");
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain(ru.hero.title);
+    expect(screen.getByText(ru.hero.subtitle)).toBeTruthy();
     expect(localStorage.getItem("foxxy-site-lang")).toBe("ru");
 
     fireEvent.click(screen.getByRole("button", { name: ru.nav.toLight }));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("foxxy-site-theme")).toBe("light");
+    const office = screen.getByRole("img", { name: ru.hero.office });
+    expect(office.getAttribute("src")).toContain("foxxy-office-light");
+    fireEvent.click(screen.getByRole("button", { name: ru.nav.toDark }));
+    expect(office.getAttribute("src")).toContain("foxxy-office.webp");
   });
 });

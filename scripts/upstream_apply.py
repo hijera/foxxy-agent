@@ -170,4 +170,7 @@ def apply_markdown(report: dict) -> str:
         lines.append(f"- {json.dumps(item['path'], ensure_ascii=False)}: {item['reason']}{detail}")
     if not report["skipped"]:
         lines.append("None.")
+    if report.get("outside_scope"):
+        lines.extend(["", "## Outside source synchronization", ""])
+        lines.extend("- " + json.dumps(path, ensure_ascii=False) for path in report["outside_scope"])
     return "\n".join(lines) + "\n"

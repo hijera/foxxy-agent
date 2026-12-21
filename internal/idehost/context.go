@@ -31,7 +31,7 @@ const ideEnvMaxSelectionBytes = 2 * 1024
 // The tag is stripped from the user-visible bubble by the SPA's
 // stripFoxxyCodeAttachmentsForUserDisplay function.
 func EditorNote(cwd string, snap ideenv.Snapshot) string {
-	if snap.ActiveFile == "" && len(snap.OpenFiles) == 0 && snap.Selection == nil {
+	if snap.ActiveFile == "" && len(snap.OpenFiles) == 0 && snap.Selection == nil && len(snap.Buffers) == 0 {
 		return ""
 	}
 	rel := func(p string) string {
@@ -74,8 +74,27 @@ func EditorNote(cwd string, snap ideenv.Snapshot) string {
 		fmt.Fprintf(&b, "%s:%d-%d\n", rel(sel.File), sel.StartLine, sel.EndLine)
 		b.WriteString(text)
 	}
-	b.WriteString("\n</foxxycode_ide_context>")
-	return b.String()
+	// The open-buffer snapshot an IDE plugin pushes before a send: the
+	// document text of what the user has open, unsaved edits included.
+	if len(snap.Buffers) > 0 {
+		b.WriteString("\n\n# Open Buffers\n")
+		for i, buf := range snap.Buffers {
+			if i > 0 {
+				b.WriteString("\n\n")
+			}
+			if buf.Dirty {
+				fmt.Fprintf(&b, "## %s (unsaved)\n", rel(buf.Path))
+			} else {
+				fmt.Fprintf(&b, "## %s\n", rel(buf.Path))
+			}
+			b.WriteString(buf.Text)
+			if buf.OriginalBytes > len(buf.Text) {
+				fmt.Fprintf(&b, "\n[truncated: showing %d of %d bytes]", len(buf.Text), buf.OriginalBytes)
+			}
+		}
+	}
+	b.WriteString("\n")
+	return strings.ReplaceAll(b.String(), "</foxxycode_ide_context>", "<\\/foxxycode_ide_context>") + "</foxxycode_ide_context>"
 }
 
 // terminalEnvMaxTerminals caps how many terminals are summarized in the
@@ -215,6 +234,11 @@ func pickTerminal(ts []ideterm.Terminal, name string) *ideterm.Terminal {
 
 // ContextNotes snapshots the current host once and renders the three prompt annotations.
 func ContextNotes(cwd, userText string) []string {
-	editor, terminals := ideenv.Get(), ideterm.Get()
+	return ContextNotesForSnapshot(cwd, userText, ideenv.Get())
+}
+
+// ContextNotesForSnapshot renders one previously scoped editor snapshot.
+func ContextNotesForSnapshot(cwd, userText string, editor ideenv.Snapshot) []string {
+	terminals := ideterm.Get()
 	return []string{EditorNote(cwd, editor), TerminalNote(terminals), TerminalMentionNote(userText, terminals)}
 }

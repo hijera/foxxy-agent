@@ -79,7 +79,7 @@ What the pull request has to carry depends on what moved:
 
 | The change touches | Then the same pull request carries |
 |---|---|
-| `external/ui/**` | screenshots of every changed surface, taken from the running build: before and after for a surface that existed, narrow (390 px) and wide (1280 px) when the layout differs, light and dark when colours changed; the regenerated embedded assets (`make build TAGS="http ui"`); and an explicit note when a surface cannot be captured |
+| `external/ui/**` | Rebuild locally with `make build TAGS="http ui"`. Keep generated assets and chunks out of Git. Capture the running build before and after each visible change, narrow (390 px) and wide (1280 px) when the layout differs, light and dark when colours change. Note any surface you could not capture. |
 | routes, bodies, headers or status codes in `external/httpserver/server.go` | `external/httpserver/openapi.go` in step, and [docs/reference/http-api.md](docs/reference/http-api.md) when the description changed |
 | a yaml-tagged field in `internal/config` | `internal/config/config.schema.json` (embedded, what `foxxycode -t` validates against), `make docs` for the generated tables of [docs/reference/config.md](docs/reference/config.md), `config.example.yaml`, `UISchemaMap()` in `internal/config/ui_schema.go` and `internal/skills/bundled/configure-foxxycode/SKILL.md`; then `make site-schema`, which republishes the schema to `docs/config.schema.json` for GitHub Pages, held back until the release when a key was renamed or removed (`make site-schema-check` reports drift) |
 | a subcommand, a `serve` verb or a flag that `printUsage` lists | `packaging/man/foxxycode.1`, `packaging/completions/foxxycode.bash`, `packaging/completions/foxxycode.zsh` and `topLevelCommands` in `cmd/foxxycode/usage_test.go`; nothing generates them |
@@ -92,7 +92,8 @@ Two rules from the code review section of [AGENTS.md](AGENTS.md) come up often e
 
 ## Code style
 
-- `gofmt` before committing; `make lint` is the gate (`golangci-lint` over the untagged tree, then one pass per tag set in `LINT_TAG_SETS`), with `make lint-ui` for the `ui` surface and `make lint-windows` for the Windows build. A Windows checkout is CRLF, where `gofmt -l` flags every file: check formatting on an LF copy, as CI does.
+- Run `gofmt -s` before committing. `make lint` runs `make fmt-check` on all tracked Go files, then checks the untagged, non-UI and full builds. Use `make lint-ui` for the UI pass and `make lint-windows` for the Windows build.
+- **Existing Windows clones.** The new `.gitattributes` checks out Go files with LF. Unchanged files may still have CRLF even when `git status` is clean. Check with `git ls-files --eol -- '*.go'` and look for `i/lf w/crlf`. Save any local edits first. In a clean checkout, run `git ls-files -z -- '*.go' | xargs -0 -n 100 gofmt -s -w --` once from Git Bash at the repository root. Rerun `make fmt-check` and inspect `git diff` before committing.
 - Comments in code, and every technical Markdown file in this repository, are in English.
 - Follow the neighbouring files: import grouping, naming, error handling, table-driven tests where they clarify the cases, no real network in a test unless it is documented as integration-style.
 - The SPA is formatted with Prettier (`npm run fmt` in `external/ui`); [DESIGN.md](DESIGN.md) is its contract for tokens, layout and component behaviour, and the localization rules (every dictionary changed in the same commit) are in [AGENTS.md](AGENTS.md).

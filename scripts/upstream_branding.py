@@ -2,6 +2,8 @@
 
 import re
 
+from upstream_imports import restore_imports
+
 BRAND_REPLACEMENTS = {"coddy": "foxxycode", "Coddy": "FoxxyCode", "CODDY": "FOXXYCODE"}
 MODULE_REPLACEMENTS = {
     "github.com/EvilFreelancer/coddy-agent": "github.com/hijera/foxxycode-agent",
@@ -40,4 +42,5 @@ def normalize(data: bytes, upstream: bool, paths: tuple[str, ...] = ()) -> bytes
     if upstream:
         for source, replacement in content_replacements(*paths).items():
             text = text.replace(source, replacement)
+        text = restore_imports(text, paths)
     return text.encode("utf-8")

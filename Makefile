@@ -1,4 +1,4 @@
-.PHONY: build build-acp build-desktop brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
+.PHONY: build build-acp build-desktop msi brand icon site-schema site-schema-check test test-matrix test-race test-cache test-perf print-test-tag-sets print-full-tags print-lint-tags-no-ui test-agent-rules test-opencode-rules ui-test ui-typecheck fmt-check check-windows lint lint-ui lint-windows clean install print-version hooks deb rpm brew brew-cask-check brew-publish brew-formula brew-check check-image intellij-build intellij-test intellij-run vscode-build vscode-build-target vscode-package vscode-package-target e2e-autocomplete docs docs-check docs-stamp docs-fast site site-check skills-vendor skills-vendor-check android check-android bench-cli-startup bench-cli-startup-real security sec-trivy sec-semgrep sec-govulncheck sec-report
 
 # ---- Build options (extend when you add optional Go build tags) ----
 #   TAGS   optional extra `go build -tags` values (space-separated).
@@ -22,7 +22,7 @@
 #             make build TAGS="gateway.telegram"
 #             make build TAGS="http ui scheduler memory gateway"
 #             make build TAGS="http ui scheduler memory cli browser gateway swarm"
-#   Omit memory (or other tags) for a slimmer binary; runtime memory.enabled only applies when built with memory.
+#   Omit memory (or other tags) for a slimmer binary; runtime memory.enable only applies when built with memory.
 #   VERSION / LDFLAGS   embedded version string (see print-version).
 
 # Prefer a tag that points at HEAD (semantically latest if several), else nearest tag from history,
@@ -84,16 +84,17 @@ icon: brand
 	go run github.com/akavel/rsrc -arch amd64 -ico build/foxxycode.ico -o cmd/foxxycode/rsrc_windows_amd64.syso
 
 build-desktop: ui-build
-	@mkdir -p $(BUILD_DIR)
+	@mkdir -p "$(BUILD_DIR)"
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 	go build -tags "$(DESKTOP_TAGS)" -trimpath \
 	  -ldflags "$(DESKTOP_LDFLAGS)" \
-	  -o $(BUILD_DIR)/foxxycode-desktop.exe ./cmd/foxxycode/
+	  -o "$(BUILD_DIR)/foxxycode-desktop.exe" ./cmd/foxxycode/
 
 # `npm --prefix DIR` installs INTO DIR but still reads package.json from the
 # current directory on Windows npm, so it fails at the repo root with a confusing
 # "Could not read package.json" pointing at a file that was never meant to exist.
 # Changing directory works the same way on every platform.
+.PHONY: ui-deps ui-build
 ui-deps:
 	cd external/ui && npm install --no-fund --no-audit
 
@@ -181,6 +182,10 @@ install:
 # macOS archives of a release. It needs those archives, so pass the version of a
 # published release: make brew VERSION=X.Y.Z
 #
+# `brew-cask-check` installs that rendered cask with a real Homebrew out of a
+# throwaway local tap (macOS only). BREW_TAP=owner/name checks a published tap.
+# For manual publication pass BREW_TAP_REPO with the destination Git URL.
+#
 # `brew-formula` renders the Homebrew formula (packaging/homebrew/foxxycode-formula.rb.tmpl)
 # for the source archive of a release - that is the artefact homebrew/core takes,
 # because Homebrew wants open-source command-line software built from source.
@@ -201,8 +206,25 @@ deb:
 rpm:
 	TAGS="$(PKG_TAGS)" scripts/build-packages.sh --version "$(VERSION)" --arch "$(PKG_ARCHS)" --out "$(DIST_DIR)" --formats rpm
 
+# Windows-only desktop MSI. The script uses installed WiX v3 or a pinned portable
+# copy under build/tools; installation itself is per-user and updates user Path.
+msi: export MSI_MAKE := $(MAKE)
+msi:
+	# The packager runs ui-build under the same lock as both go:embed reads.
+	env -u PSModulePath GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+	  MSI_CLI_TAGS="$(FULL_TAGS)" MSI_CLI_LDFLAGS="$(LDFLAGS)" \
+	  MSI_DESKTOP_TAGS="$(DESKTOP_TAGS)" MSI_DESKTOP_LDFLAGS="$(DESKTOP_LDFLAGS)" \
+	  powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-msi.ps1 \
+	  -Version "$(VERSION)" -BuildDir "$(BUILD_DIR)" -OutputDir "$(DIST_DIR)"
+
 brew:
 	scripts/build-homebrew-cask.sh --version "$(VERSION)" --out "$(DIST_DIR)"
+
+brew-cask-check:
+	scripts/check-homebrew-cask.sh $(if $(BREW_TAP),--tap "$(BREW_TAP)",--cask "$(DIST_DIR)/foxxycode.rb")
+
+brew-publish:
+	scripts/publish-homebrew-tap.sh --tap-repo "$(BREW_TAP_REPO)" --version "$(VERSION)" --cask "$(DIST_DIR)/foxxycode.rb"
 
 brew-formula:
 	scripts/build-homebrew-formula.sh --version "$(VERSION)" --out "$(DIST_DIR)/formula"
@@ -283,10 +305,17 @@ skills-vendor:
 skills-vendor-check:
 	scripts/vendor-bundled-skills.sh --check
 
+# Prefer the native Python launcher on Windows, where python3 can be a Store alias.
+ifeq ($(OS),Windows_NT)
+PYTHON ?= python
+else
+PYTHON ?= $(shell command -v python3 >/dev/null 2>&1 && echo python3 || echo python)
+endif
+
 # Test every repository adapter that attaches Cursor rules to another host.
 test-agent-rules:
-	python -m unittest -v scripts/test_agent_rule_adapters.py
-	python -m unittest discover -s .kimi-code/tests -v
+	$(PYTHON) -m unittest -v scripts/test_agent_rule_adapters.py
+	$(PYTHON) -m unittest discover -s .kimi-code/tests -v
 	$(MAKE) test-opencode-rules
 
 # Test the project plugin that attaches Cursor rules to OpenCode sessions.
@@ -364,16 +393,31 @@ TEST_TAG_SETS := \
 	http,scheduler,ui,memory,cli,swarm \
 	$(FULL_TAGS_CSV)
 
+.PHONY: test-imports
+test-imports:
+	$(PYTHON) scripts/upstream_imports.py
+
+# Run selected Go tests from a clean checkout, with the shipped tags by default.
+# Both -tags spellings (http,ui and "http ui") need assets before Go loads packages.
+.PHONY: test-go
+TEST_ARGS ?= ./...
+TEST_TAGS := $(if $(strip $(TAGS)),$(strip $(TAGS)),$(FULL_TAGS))
+ifneq ($(filter ui,$(subst $(comma), ,$(TEST_TAGS))),)
+test-go: ui-build
+endif
+test-go:
+	go test -tags="$(TEST_TAGS)" $(TEST_ARGS)
+
 # Express run: the whole tree once, with every optional module compiled in.
 # ui-test is the SPA suite (vitest); it rides along because the express run is
 # the one gate a change is expected to pass before it leaves this machine.
-test: test-agent-rules ui-build ui-test
+test: test-agent-rules ui-build ui-test test-imports
 	go test -tags=$(FULL_TAGS_CSV) ./...
 
 # Full matrix: every combination in TEST_TAG_SETS, in sequence. CI's job; run
 # it locally only when a build-tag boundary moved and one combination is not
 # enough.
-test-matrix: test-agent-rules ui-build ui-test
+test-matrix: test-agent-rules ui-build ui-test test-imports
 	go test ./...
 	@set -e; for tags in $(TEST_TAG_SETS); do \
 		echo "go test -tags=$$tags ./..."; \
@@ -488,6 +532,7 @@ check-windows:
 	GOOS=windows go vet -tags=gateway ./...
 	GOOS=windows go vet -tags=swarm ./...
 	GOOS=windows go vet -tags=http,swarm ./...
+	GOOS=windows go vet -tags=http,scheduler,memory,cli,gateway ./...
 	GOOS=windows go vet -tags=desktop,http,scheduler,memory ./...
 
 # Type-check the Android build without a device, test files included.
@@ -517,13 +562,26 @@ print-full-tags:
 print-lint-tags-no-ui:
 	@printf '%s\n' "$(LINT_TAGS_NO_UI_CSV)"
 
-# Fail on every finding rather than golangci-lint's default caps
-# (max-issues-per-linter=50, max-same-issues=3), which silently hid most of a
-# backlog of identical errcheck hits behind the first three of each kind.
+# gofmt -s over every tracked Go file, whatever its build constraints.
+fmt-check:
+	@if ! git ls-files -- '*.go' | grep -q .; then \
+		echo "fmt-check: git ls-files lists no Go file" >&2; \
+		exit 1; \
+	fi; \
+	out=$$(git ls-files -z -- '*.go' | xargs -0 -n 200 sh -c \
+		'for f do shift; [ ! -f "$$f" ] || set -- "$$@" "$$f"; done; [ $$# -eq 0 ] || exec gofmt -s -l -- "$$@"' sh) || exit 1; \
+	if [ -n "$$out" ]; then \
+		echo "gofmt -s would reformat these files (fix: gofmt -s -w <file>):" >&2; \
+		echo "$$out" >&2; \
+		echo "For an existing Windows checkout with CRLF files, see CONTRIBUTING.md (Code style)." >&2; \
+		exit 1; \
+	fi
+
+# Fail on every finding rather than golangci-lint's default caps.
 LINT_FLAGS := --max-issues-per-linter 0 --max-same-issues 0
 
 # Run the linter over all Go surfaces and type-check the SPA.
-lint: ui-build
+lint: fmt-check ui-build
 	golangci-lint run $(LINT_FLAGS) ./...
 	golangci-lint run $(LINT_FLAGS) --build-tags $(LINT_TAGS_NO_UI_CSV) ./...
 	golangci-lint run $(LINT_FLAGS) --build-tags $(FULL_TAGS_CSV) ./...

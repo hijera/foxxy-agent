@@ -1,6 +1,6 @@
 # Upstream sync tracker
 
-Operational index for manual ports from `https://github.com/coddy-project/coddy-agent`
+Operational index for reviewed ports from `https://github.com/coddy-project/coddy-agent`
 (remote `upstream`) into FoxxyCode. A direct `git merge upstream/main` is not used.
 
 - **Per-commit decisions:** `ports.yaml` is the authoritative ledger.
@@ -8,19 +8,93 @@ Operational index for manual ports from `https://github.com/coddy-project/coddy-
 - **Detailed wave reports, validation logs and old follow-ups:**
   `docs/plans/upstream-sync-history.md`; read them on demand, not for every sync.
 
+## Package imports and source synchronization
+
+[Package audit](UPSTREAM_PACKAGES.md) covers the Go directories across build tags
+and the npm manifests. The module still declares `github.com/EvilFreelancer/coddy-agent`.
+A versioned `replace` resolves that name from `github.com/coddy-project/coddy-agent`.
+Preserve the exact imports, module identity and checksums during rebranding.
+Use `go install ./cmd/foxxycode` from a checkout. Installation with `@latest`
+does not support this replacement.
+
+The packages in `scripts/upstream_imports.py` share one revision. Run their tests
+with `make test-imports`. Go downloads the whole module into its cache.
+Prefer a direct import for each new independent package that works unchanged.
+The fork keeps its branded X11 window and the Xvfb helper using local platform code.
+Go's internal visibility and distinct types at the session and configuration
+boundaries keep the other integrations local.
+
+The UI imports npm dependencies from `external/ui/package.json`. Build with
+`make ui-build` before using the Go UI tag. Keep the emitted entry points, workers,
+styles and lazy chunks out of Git. The production binary embeds these files.
+
+Use a clean checkout with committed fork changes. Install the helper requirements
+from `scripts/requirements-upstream.txt`. Fetch both upstream revisions first.
+`BASE` is the actual source revision already ported on this branch. `NEXT` is
+the chosen newer commit on the same line of history. Use the full hashes when
+tag names overlap with fork releases.
+
+```bash
+git fetch upstream main
+python scripts/upstream.py packages --upstream "$BASE" --export build/overlay-before
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT"
+python scripts/upstream.py pin-imports --to "$NEXT"
+```
+
+The export directory must be new. It contains a file inventory, `extensions.zip`
+with fork-only Go and UI sources, and `shared.diff` against a path- and
+brand-normalized base. The committed fork sources remain authoritative.
+Changes outside Go and `external/ui/src` (including assets, test data, manifests
+and build scripts) need their own review. The export is a review aid and covers
+only the source set listed in the inventory.
+
+Both update commands preview by default. A pin update moves all direct packages
+at once. For a selective port review the full dependency change before updating
+the pin and record any deferred changes. Source sync uses a three-way merge
+between the normalized upstream base, fork HEAD and upstream target. Check the
+outside-scope list and each skipped path. Policy protects local extensions,
+direct imports, generated files and registered divergences. Keep new HTTP
+registrations in `external/httpserver/foxxy_extensions.go`. Place new independent
+features in their own packages or files and register dedicated paths in
+`upstream-policy.yaml`. The pin command asks Go for the exact revision and sums,
+and stops for a changed module name, missing package or new in-module coupling.
+
+```bash
+python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT" --write
+python scripts/upstream.py pin-imports --to "$NEXT" --write
+go mod tidy -diff
+go mod verify
+git diff --check
+make test
+make lint
+make docs-check
+```
+
+Merge dictionary and schema changes by key. Keep local formatting, comments and
+key order unless the change requires a different order. Check parsed values and
+ordered arrays. Reuse the UI schema fixture for settings and translation tests.
+Keep the published and embedded configuration schemas byte-identical with
+`make site-schema-check`. Review `git diff --stat <pr-base>...HEAD` after committing.
+
+Resolve skipped items by hand, format changed Go sources and review the diff.
+After committing the source changes, refresh the audit from HEAD with
+`python scripts/upstream.py packages --upstream "$NEXT"` and compare the new
+inventory with the original export. Follow the wave verification and ledger
+steps below. Source synchronization never updates the checkpoint or ledger.
+
 ## Current synchronization campaign
 
 The machine-readable `upstream-state.yaml` pins the last full checkpoint and the requested
 target; `ports.yaml` remains the per-commit decision ledger. Selective ports never advance
 the full checkpoint. The pinned checkpoint is upstream `1.3.2`
-(`c63f30db86be9fbd929469fb01711ab08d9f1694`), which is also the completed target of
-this wave, not the moving `upstream/main`. Its fork branch is based on PR #183 and must
-merge only after #183.
+(`c63f30db86be9fbd929469fb01711ab08d9f1694`). The wave under review targets `1.3.22`
+(`d20b67354531568777a1b759c83edf3a8195fa8b`). The checkpoint advances when the reviewed
+implementation is committed and the wave is closed with its verification evidence.
 
 ```bash
 python scripts/upstream.py state
 python scripts/upstream.py status
-python scripts/upstream.py wave --from <checkpoint> --to c63f30db86be9fbd929469fb01711ab08d9f1694 \
+python scripts/upstream.py wave --from <checkpoint> --to d20b67354531568777a1b759c83edf3a8195fa8b \
   --fork-base HEAD --max-files 150 --max-changed-lines 12000
 ```
 
@@ -63,7 +137,9 @@ Sources: upstream `2dda4dbf12e215cebfcab23511e536250ecc78ce` (`fix(ui): keep mod
 ## Next sync
 
 Fetch upstream and pin the target SHA. Copy the SHA from the **Upstream checkpoint**
-row in the current-state table into `base` before running the commands below.
+row in the current-state table into `base` for ledger planning. For source merges
+use the actual source base described in [Package imports and source synchronization](#package-imports-and-source-synchronization).
+Verify both revisions when a pending wave has already changed the fork.
 
 ```bash
 python scripts/upstream.py fetch

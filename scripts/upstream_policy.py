@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from upstream_ledger import load_yaml
+from upstream_imports import PACKAGES
 
 DEFAULT_POLICY = "upstream-policy.yaml"
 ACTIONS = {"clean", "manual", "generated", "skip"}
@@ -79,6 +80,8 @@ def match_rule(policy: dict, path: str) -> dict | None:
 
 
 def disposition(policy: dict, path: str) -> dict:
+    if path.rpartition("/")[0] in PACKAGES:
+        return {"action": "skip", "reason": "Direct Go import. Update the pinned module.", "cost": False}
     rule = match_rule(policy, path)
     if rule is None:
         return {"action": "clean", "reason": "No path policy override.", "cost": True}

@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,12 +87,40 @@ func (s *Server) runDirectYAMLCompletion(ctx context.Context, st *session.State,
 // and, when the model called the caller's tools, those calls, so the tool result
 // the caller sends next has its call to answer.
 func directAssistantMessage(resp *llm.Response, yamlSel string) llm.Message {
-	return llm.Message{
+	msg := llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   strings.TrimSpace(resp.Content),
 		ToolCalls: resp.ToolCalls,
 		Model:     yamlSel,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	if len(resp.ToolCalls) != 0 && resp.ReasoningSignature != "" {
+		// A streaming client echoes the exact content deltas, whitespace included.
+		msg.Content = resp.Content
+		msg.Reasoning = resp.Reasoning
+		msg.ReasoningSignature = resp.ReasoningSignature
+	}
+	return msg
+}
+
+// The OpenAI client echoes the assistant's calls but has no field for the
+// provider's signed thinking. Only reuse it along the common prefix of the
+// same session. A call ID alone is not enough after a history edit or fork.
+func restoreDirectThinking(prefix, saved []llm.Message, model string) {
+	for i := range min(len(prefix), len(saved)) {
+		m, prior := &prefix[i], &saved[i]
+		if m.Role != prior.Role || m.Content != prior.Content || m.ToolCallID != prior.ToolCallID ||
+			!slices.Equal(m.ToolCalls, prior.ToolCalls) ||
+			!slices.EqualFunc(m.ImageParts, prior.ImageParts, func(a, b llm.ImagePart) bool {
+				return a.DataURL == b.DataURL
+			}) {
+			return
+		}
+		if m.Role == llm.RoleAssistant && len(m.ToolCalls) != 0 && prior.Model == model && prior.ReasoningSignature != "" {
+			m.Model = model
+			m.Reasoning = prior.Reasoning
+			m.ReasoningSignature = prior.ReasoningSignature
+		}
 	}
 }
 
@@ -111,8 +140,10 @@ func directRequestOptions(cfg *config.Config, model string, req chatCompletionRe
 	}
 	var ent *config.ModelEntry
 	providerType := ""
+	apiModel := ""
 	if cfg != nil {
 		if ent = cfg.FindModelEntry(model); ent != nil {
+			apiModel = ent.APIModel()
 			if prov := cfg.FindProvider(ent.ProviderName()); prov != nil {
 				providerType = prov.Type
 			}
@@ -139,7 +170,7 @@ func directRequestOptions(cfg *config.Config, model string, req chatCompletionRe
 		}
 		return llm.RequestOptions{}, fmt.Errorf("reasoning_effort %q is not offered by model %q (offered: %s)", level, model, strings.Join(levels, ", "))
 	}
-	return opts, opts.Validate(providerType)
+	return opts, opts.Validate(providerType, apiModel)
 }
 
 // resolveDirectYAMLMaxTokens returns the max_tokens value to send to the LLM

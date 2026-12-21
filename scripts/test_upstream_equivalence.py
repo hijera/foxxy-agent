@@ -6,6 +6,34 @@ from test_upstream import GitRepoCase
 
 
 class EquivalenceTests(GitRepoCase):
+    def test_absence_only_proves_deletion_for_local_packages(self):
+        for path, local in (("external/cli/tui/keys.go", False),
+                            ("external/cli/markup/xwindow/view.go", True)):
+            with self.subTest(path=path):
+                self.write(path, "package example\n")
+                self.commit("upstream file")
+                self.git("rm", path)
+                self.commit("upstream deletion")
+                report = json.loads(self.run_script(
+                    "equivalence", "--commit", "HEAD", "--fork-base", self.base, "--format", "json").stdout)
+                self.assertEqual(report["implementation_files"][0]["status"], "already_absent")
+                self.assertEqual(report["identical"], local)
+                self.assertEqual(report["recommendation"], "identical_upstream" if local else "adapt_upstream")
+                self.assertEqual(report["suggested_status"], "ported" if local else "adapted")
+                if not local:
+                    self.assertIn("pin-imports", report["rationale"])
+
+    def test_import_moved_to_docs_still_requires_pin_review(self):
+        self.write("external/cli/tui/keys.go", "package tui\n")
+        self.commit("upstream file")
+        self.write("docs/example.md", "package tui\n")
+        self.git("rm", "external/cli/tui/keys.go")
+        self.commit("move imported code into docs")
+        report = json.loads(self.run_script(
+            "equivalence", "--commit", "HEAD", "--fork-base", self.base, "--format", "json").stdout)
+        self.assertFalse(report["identical"])
+        self.assertIn("pin-imports", report["rationale"])
+
     def test_equivalence_requires_the_rename_in_the_fork(self):
         body = "package example\n"
         self.write("old.go", body)

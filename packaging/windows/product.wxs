@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="FoxxyCode Agent"
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Manufacturer="FoxxyCode"
+           UpgradeCode="A8B5D91C-B023-4DAB-B404-4AF0CBFE888D">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             InstallPrivileges="limited"
+             Platform="x64"
+             Description="FoxxyCode Agent desktop application"
+             Comments="Installs FoxxyCode Agent and adds foxxycode to the user PATH" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of FoxxyCode Agent is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- AppSearch runs before removal of an older product. Keep ownership
+         across upgrades, but never claim an entry the user already had. -->
+    <Property Id="PATHMANAGED">
+      <RegistrySearch Id="FindPathMarker" Root="HKCU" Key="Software\FoxxyCode" Name="PathManaged" Type="raw" />
+    </Property>
+    <Property Id="USERPATH">
+      <RegistrySearch Id="FindUserPath" Root="HKCU" Key="Environment" Name="Path" Type="raw" />
+    </Property>
+    <!-- Pin the documented per-user location before the component condition
+         is evaluated. Use the same property for the files and the comparison. -->
+    <SetProperty Id="INSTALLFOLDER" Value="[LocalAppDataFolder]Programs\foxxycode" After="CostInitialize" />
+    <SetProperty Id="LocalPath" Value="%LOCALAPPDATA%\Programs\foxxycode" After="CostInitialize" />
+    <SetProperty Id="PathEntries" Value=";[USERPATH];" After="FileCost" />
+    <!-- Match whole entries with optional quotes and trailing slash. The
+         first entry of a raw REG_EXPAND_SZ has a #% prefix from RegLocator. -->
+    <?foreach base in INSTALLFOLDER;LocalPath?>
+      <SetProperty Id="Plain$(var.base)" Value=";[$(var.base)];" After="FileCost" />
+      <SetProperty Id="Slash$(var.base)" Value=";[$(var.base)]\;" After="FileCost" />
+      <SetProperty Id="Quoted$(var.base)" Value=";&quot;[$(var.base)]&quot;;" After="FileCost" />
+      <SetProperty Id="QuotedSlash$(var.base)" Value=";&quot;[$(var.base)]\&quot;;" After="FileCost" />
+      <SetProperty Id="First$(var.base)" Value=";#%[$(var.base)];" After="FileCost" />
+      <SetProperty Id="FirstSlash$(var.base)" Value=";#%[$(var.base)]\;" After="FileCost" />
+      <SetProperty Id="FirstQuoted$(var.base)" Value=";#%&quot;[$(var.base)]&quot;;" After="FileCost" />
+      <SetProperty Id="FirstQuotedSlash$(var.base)" Value=";#%&quot;[$(var.base)]\&quot;;" After="FileCost" />
+      <SetProperty Id="Has$(var.base)" Value="1" Before="CostFinalize"><![CDATA[
+        PathEntries ~>< Plain$(var.base) OR PathEntries ~>< Slash$(var.base) OR
+        PathEntries ~>< Quoted$(var.base) OR PathEntries ~>< QuotedSlash$(var.base)]]></SetProperty>
+      <SetProperty Id="HasFirst$(var.base)" Value="1" Before="CostFinalize"><![CDATA[
+        PathEntries ~>< First$(var.base) OR PathEntries ~>< FirstSlash$(var.base) OR
+        PathEntries ~>< FirstQuoted$(var.base) OR PathEntries ~>< FirstQuotedSlash$(var.base)]]></SetProperty>
+    <?endforeach?>
+
+    <Feature Id="Complete" Title="FoxxyCode Agent" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="UserPath" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="foxxycode" />
+        </Directory>
+      </Directory>
+      <Directory Id="PersonalFolder">
+        <Directory Id="ProjectsFolder" Name="FoxxyCode" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="FoxxyCode" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="Application" Guid="19C91FA7-A5D3-4435-80AD-4859AEC73EEB">
+        <File Id="FoxxyCodeExecutable"
+              Source="$(var.SourceDir)\foxxycode.exe" />
+        <File Id="FoxxyCodeDesktopExecutable"
+              Source="$(var.SourceDir)\foxxycode-desktop.exe" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\FoxxyCode"
+                       Name="Installed"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveLocalProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+      </Component>
+      <Component Id="UserPath" Guid="A260088F-1EAB-4569-AC0A-C42B905F5554">
+        <Condition>PATHMANAGED OR NOT (HasINSTALLFOLDER OR HasFirstINSTALLFOLDER OR HasLocalPath OR HasFirstLocalPath)</Condition>
+        <RegistryValue Root="HKCU" Key="Software\FoxxyCode" Name="PathManaged"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <Environment Id="FoxxyCodePath"
+                     Action="set"
+                     Name="Path"
+                     Part="first"
+                     Permanent="no"
+                     System="no"
+                     Value="[INSTALLFOLDER]" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="05A20898-F006-4436-B983-48760C347E95">
+        <CreateFolder Directory="ProjectsFolder" />
+        <Shortcut Id="FoxxyCodeStartMenuShortcut"
+                  Name="FoxxyCode"
+                  Description="FoxxyCode Agent"
+                  Target="[#FoxxyCodeDesktopExecutable]"
+                  WorkingDirectory="ProjectsFolder" />
+        <RemoveFolder Id="RemoveEmptyProjectsFolder" Directory="ProjectsFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\FoxxyCode"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Product>
+</Wix>

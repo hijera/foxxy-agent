@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -691,11 +692,33 @@ func (b *Browser) closeTab(id target.ID) error {
 	}
 	ctx, cancel := context.WithTimeout(b.rootCtx, b.timeout)
 	defer cancel()
-	err := target.CloseTarget(id).Do(cdp.WithExecutor(ctx, c.Browser))
+	err := closePageTarget(cdp.WithExecutor(ctx, c.Browser), id)
 	if t != nil && !t.root {
 		t.cancel()
 	}
 	return err
+}
+
+func closePageTarget(ctx context.Context, id target.ID) error {
+	if err := target.CloseTarget(id).Do(ctx); err != nil {
+		return err
+	}
+	// Chrome can acknowledge the close before the target disappears.
+	// Wait for the same view that numbers tabs for list, select and close.
+	for {
+		infos, err := target.GetTargets().Do(ctx)
+		if err != nil {
+			return fmt.Errorf("check closed tab: %w", err)
+		}
+		if !slices.ContainsFunc(infos, func(info *target.Info) bool { return info.TargetID == id }) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for tab to close: %w", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // selectTab makes the given target the current tab, attaching to it if needed.

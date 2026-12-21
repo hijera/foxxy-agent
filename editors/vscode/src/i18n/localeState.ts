@@ -58,9 +58,9 @@ export function localeFromConfigJson(text: string): Locale | null {
  * swallowed (state keeps its previous value) — locale must never block or
  * break the start flow.
  */
-export async function fetchBackendLocale(baseUrl: string): Promise<void> {
+export async function fetchBackendLocale(baseUrl: string, apiPrefix = "foxxycode"): Promise<void> {
   try {
-    const res = await httpGet(baseUrl + "foxxycode/config", 3000);
+    const res = await httpGet(baseUrl + apiPrefix + "/config", 3000);
     if (res.status < 200 || res.status > 299) {
       return;
     }
