@@ -26,7 +26,8 @@ from upstream_policy import DEFAULT_POLICY, disposition, load_policy
 from upstream_preview import build_preview, bundle_path, preview_markdown, read_blobs, tree, write_bundle
 from upstream_rebrand import build_report as build_rebrand, rebrand_markdown
 from upstream_verify import build_plan, run_plan, verify_markdown
-from upstream_wave import build_waves, commit_log, numstat_paths, wave_markdown
+from upstream_tags import UPSTREAM_TAG_PREFIX
+from upstream_wave import build_waves, commit_log, numstat_rows, wave_markdown
 from upstream_wave_verify import build_wave_verification, wave_verification_markdown
 
 
@@ -42,11 +43,15 @@ def git(repo: Path, *args: str, env: dict | None = None) -> str:
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def resolve(repo: Path, ref: str) -> str:
-    if not ref.startswith("refs/"):
+def resolve(repo: Path, ref: str, *, upstream: bool = False) -> str:
+    # Only an upstream release argument may prefer the mirrored tag. Never
+    # reinterpret a fork revision, an explicit ref, HEAD or a pinned commit.
+    if upstream and ref == "upstream/main":
+        ref = "refs/remotes/upstream/main"
+    elif upstream and ref != "HEAD" and not ref.startswith("refs/") and not SHA.fullmatch(ref):
         try:
             return git(repo, "rev-parse", "--verify", "--end-of-options",
-                       f"refs/tags/upstream/{ref}^{{commit}}").strip()
+                       f"{UPSTREAM_TAG_PREFIX}{ref}^{{commit}}").strip()
         except PortError:
             pass
     try:
@@ -65,7 +70,9 @@ def resolve_pinned_upstream(repo: Path, state: dict, ref: str, what: str) -> str
         raise PortError(
             f"Cannot resolve state {what} {ref[:12]}: the pinned upstream commit is not"
             f" in this repository. Run python scripts/upstream.py fetch to retrieve"
-            f" {state['upstream']} with its tags in the upstream namespace"
+            f" {state['upstream']} with its tags in the upstream namespace."
+            f" If the commit is still missing, run git fetch --no-tags upstream {ref}"
+            " or fetch the branch containing it."
         ) from exc
 
 
@@ -133,16 +140,11 @@ def make_wave_cost(repo: Path, fork_ref: str, policy: dict, measure_conflicts: b
         files = paths_in(delta)
         review_files = {path for path in files if review_path(path)}
         changed_lines = 0
-        for line in git(repo, "diff", "--numstat", "-M", "--no-ext-diff", "--no-textconv",
-                        base, target, "--").splitlines():
-            fields = line.split("\t", 2)
-            if not (len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit()):
-                continue
-            # A rename row names both sides in one field; a path excluded from
-            # cost on either side must not count toward the line budget. The
-            # name-status paths settle a field whose own name contains " => ".
-            if all(review_path(path) for path in numstat_paths(fields[2], files)):
-                changed_lines += int(fields[0]) + int(fields[1])
+        stats = git(repo, "diff", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv",
+                    base, target, "--")
+        for lines, paths in numstat_rows(stats):
+            if all(path in review_files for path in paths):
+                changed_lines += lines
         matched, _ = risks(repo, sorted(files | {fork_path(path) for path in files}), base, target, fork_ref)
         conflicts = None
         if measure_conflicts:
@@ -302,10 +304,10 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
     if args.command == "ledger-check":
         return {"command": args.command, "ledger": ledger, "entries": len(ledger["ports"])}
     recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
-    base = resolve(repo, args.from_ref if args.command == "scan" else args.base)
+    base = resolve(repo, args.from_ref, upstream=True) if args.command == "scan" else resolve(repo, args.base)
     commits = []
     if args.command == "scan":
-        target = resolve(repo, args.to)
+        target = resolve(repo, args.to, upstream=True)
         try:
             git(repo, "merge-base", "--is-ancestor", base, target)
         except PortError as exc:
@@ -362,7 +364,11 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
 
 def canonical_repository(url: str) -> str:
     value = url.strip().rstrip("/")
-    return value[:-4] if value.endswith(".git") else value
+    value = value.removesuffix(".git")
+    github = re.fullmatch(r"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+)", value, re.I)
+    if github:
+        return f"https://github.com/{github[1]}/{github[2]}".lower()
+    return value
 
 
 def fetch_upstream(repo: Path, args) -> dict:
@@ -376,14 +382,27 @@ def fetch_upstream(repo: Path, args) -> dict:
     if canonical_repository(remote) != canonical_repository(configured):
         raise PortError(f"Remote upstream {remote!r} does not match state upstream {configured!r};"
                         " refusing to replace it")
-    git(repo, "fetch", "--prune", "--no-tags", "upstream",
+    git(repo, "fetch", "--prune", "--no-tags", "--no-prune-tags", "--refmap=", "upstream",
         "+refs/heads/main:refs/remotes/upstream/main",
-        "+refs/tags/*:refs/tags/upstream/*")
-    main = resolve(repo, "upstream/main")
-    tags = git(repo, "for-each-ref", "refs/tags/upstream", "--format=%(refname)").splitlines()
+        f"+refs/tags/*:{UPSTREAM_TAG_PREFIX}*")
+    main = resolve(repo, "refs/remotes/upstream/main")
+    tags = git(repo, "for-each-ref", UPSTREAM_TAG_PREFIX, "--format=%(refname)").splitlines()
+    warnings = [f"Upstream tags are stored under {UPSTREAM_TAG_PREFIX}*. Fork tags are left unchanged."]
+    # A selective port can live only on a side branch. Fetch missing pins
+    # individually, without mirroring every branch or overwriting FETCH_HEAD.
+    for entry in state.get("selective_ports", []):
+        sha = entry["upstream_sha"]
+        try:
+            resolve(repo, sha)
+        except PortError:
+            try:
+                git(repo, "fetch", "--no-tags", "--no-prune", "--no-write-fetch-head", "--refmap=",
+                    "upstream", f"{sha}:refs/upstream/pins/{sha}")
+            except PortError:
+                warnings.append(f"Could not fetch selective port {sha}. Fetch its containing branch explicitly.")
     return {"schema_version": 1, "command": "fetch", "upstream": configured,
             "upstream_main": main, "tags": len(tags), "tests_executed": False,
-            "warnings": ["Upstream tags are stored under refs/tags/upstream/*; fork tags are left unchanged."]}
+            "warnings": warnings}
 
 
 def state_report(repo: Path, args) -> dict:
@@ -642,10 +661,10 @@ def main() -> int:
         if args.command == "fetch":
             report = fetch_upstream(repo, args)
         elif args.command == "pin-imports":
-            report = pin_imports(repo, resolve(repo, args.to), git, args.write)
+            report = pin_imports(repo, resolve(repo, args.to, upstream=True), git, args.write)
         elif args.command == "packages":
             destination = bundle_path(repo, args.export, git, "Source export") if args.export else None
-            report = audit(repo, resolve(repo, args.upstream), resolve(repo, args.fork_base), destination)
+            report = audit(repo, resolve(repo, args.upstream, upstream=True), resolve(repo, args.fork_base), destination)
         elif args.command == "state":
             report = state_report(repo, args)
         elif args.command == "status":
@@ -659,7 +678,8 @@ def main() -> int:
                 raise PortError("close-wave needs --decisions and --verification, or --draft")
             report = close_wave(repo, args, git, resolve)
         elif args.command in {"preview", "apply", "overlap", "sync-sources"}:
-            base, target, fork = (resolve(repo, ref) for ref in (args.from_ref, args.to, args.fork_base))
+            base, target = (resolve(repo, ref, upstream=True) for ref in (args.from_ref, args.to))
+            fork = resolve(repo, args.fork_base)
             try:
                 git(repo, "merge-base", "--is-ancestor", base, target)
             except PortError as exc:
@@ -696,10 +716,10 @@ def main() -> int:
                     for row in report["files"]:
                         row.pop("artifacts")
         elif args.command == "equivalence":
-            commit, fork = resolve(repo, args.commit), resolve(repo, args.fork_base)
+            commit, fork = resolve(repo, args.commit, upstream=True), resolve(repo, args.fork_base)
             report = build_equivalence(repo, commit, fork, git, changes, fork_path)
         elif args.command == "wave":
-            base, target = (resolve(repo, ref) for ref in (args.from_ref, args.to))
+            base, target = (resolve(repo, ref, upstream=True) for ref in (args.from_ref, args.to))
             try:
                 git(repo, "merge-base", "--is-ancestor", base, target)
             except PortError as exc:

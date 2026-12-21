@@ -2,6 +2,11 @@
 
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+
+import yaml
+
+from test_upstream import GitRepoCase
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,10 +21,23 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("ready_for_review", text)
         self.assertIn("cancel-in-progress: true", text)
         self.assertIn("github.event.pull_request.draft", text)
-        self.assertIn("needs.plan.outputs.packages", text)
+        self.assertNotIn("needs.plan.outputs.packages", text)
+        job = yaml.safe_load(text)["jobs"]["test"]
+        runner = next(step for step in job["steps"] if step["name"] == "Run tests")
+        self.assertEqual(runner["run"], "python3 scripts/ci_go_tests.py")
+        self.assertIn("matrix.tags", runner["env"]["GO_TAGS"])
+
+    def test_plugin_release_builds_cannot_cancel_each_other(self):
+        groups = set()
+        for plugin in ("intellij", "vscode"):
+            config = yaml.safe_load(self.workflow(plugin + "-plugin.yaml"))["concurrency"]
+            self.assertIn("github.event_name == 'pull_request'", config["cancel-in-progress"])
+            self.assertIn("github.run_id", config["group"])
+            groups.add(config["group"])
+        self.assertEqual(len(groups), 2)
 
     def test_other_pr_workflows_cancel_stale_runs(self):
-        for name in ("upstream-helper.yaml", "security.yaml", "intellij-plugin.yaml", "vscode-plugin.yaml"):
+        for name in ("upstream-helper.yaml", "security.yaml"):
             with self.subTest(workflow=name):
                 self.assertIn("cancel-in-progress: true", self.workflow(name))
 
@@ -29,6 +47,57 @@ class WorkflowTests(unittest.TestCase):
                 text = self.workflow(name)
                 self.assertIn("ready_for_review", text)
                 self.assertIn("github.event.pull_request.draft", text)
+
+
+class DraftTests(GitRepoCase):
+    def test_run_passes_each_package_as_one_argument(self):
+        from ci_go_tests import main
+
+        paths = ["./with spaces", "./second"]
+        with patch("ci_go_tests.os.environ", {"GO_TAGS": "http,ui", "IS_DRAFT": "true", "BASE_SHA": self.base}), \
+                patch("ci_go_tests.selected_packages", return_value=paths) as select, \
+                patch("ci_go_tests.subprocess.run") as run:
+            main()
+            select.assert_called_once_with(Path.cwd(), "http,ui", self.base)
+            run.assert_called_once_with(["go", "test", "-tags=http,ui", *paths], check=True)
+
+    def test_deleted_embed_input_still_selects_its_package(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("asset/data.go", 'package asset\nimport "embed"\n//go:embed data\nvar files embed.FS\n')
+        self.write("asset/data/one", "one")
+        self.write("asset/data/two", "two")
+        self.commit("assets")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("rm", "-q", "asset/data/two")
+        self.commit("remove embedded input")
+        self.assertEqual(selected_packages(self.root, "", base), ["./asset"])
+
+    def test_selection_for_each_build_and_dependency_changes(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("gone/gone.go", "package gone\n")
+        self.write("asset/data.go", 'package asset\nimport _ "embed"\n//go:embed data.txt\nvar data string\n')
+        self.write("asset/data.txt", "before")
+        self.write("cmd/main.go", 'package main\nimport _ "example.org/sample/asset"\nfunc main() {}\n')
+        self.commit("baseline packages")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("rm", "-q", "gone/gone.go")
+        self.write("cli/cli.go", "//go:build cli\n\npackage cli\n")
+        self.write("asset/data.txt", "after")
+        self.write("notes/space & punctuation.txt", "ignored")
+        self.commit("draft")
+        self.assertEqual(selected_packages(self.root, "http", base), ["./asset", "./cmd"])
+        self.assertEqual(selected_packages(self.root, "cli", base), ["./asset", "./cli", "./cmd"])
+        self.assertEqual(selected_packages(self.root, "cli", None), ["./..."])
+        previous = self.git("rev-parse", "HEAD").strip()
+        self.write("go.mod", "module example.org/sample\n\ngo 1.23\n")
+        self.commit("dependencies")
+        self.assertEqual(selected_packages(self.root, "", previous), ["./..."])
 
 
 if __name__ == "__main__":

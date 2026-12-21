@@ -35,7 +35,7 @@ the chosen newer commit on the same line of history. Use the full hashes when
 tag names overlap with fork releases.
 
 ```bash
-git fetch upstream main
+python scripts/upstream.py fetch
 python scripts/upstream.py packages --upstream "$BASE" --export build/overlay-before
 python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT"
 python scripts/upstream.py pin-imports --to "$NEXT"
@@ -144,7 +144,7 @@ Verify both revisions when a pending wave has already changed the fork.
 ```bash
 python scripts/upstream.py fetch
 base='<SHA from the Upstream checkpoint row>'
-target=$(git rev-parse upstream/main)
+target=$(git rev-parse refs/remotes/upstream/main)
 python scripts/upstream.py scan --from "$base" --to "$target"
 python scripts/upstream.py wave --from "$base" --to "$target" --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py overlap --from "$base" --to "$target" --fork-base HEAD

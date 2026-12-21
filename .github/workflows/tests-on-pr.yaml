@@ -29,13 +29,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sets: ${{ steps.sets.outputs.sets }}
-      packages: ${{ steps.packages.outputs.packages }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -50,29 +47,6 @@ jobs:
       - name: Read the tag combinations
         id: sets
         run: echo "sets=$(make -s print-test-tag-sets)" >> "$GITHUB_OUTPUT"
-
-      - name: Select affected Go packages for a draft
-        id: packages
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          IS_DRAFT: ${{ github.event.pull_request.draft }}
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          import subprocess
-
-          if os.environ.get("IS_DRAFT") != "true":
-              packages = ["./..."]
-          else:
-              files = subprocess.check_output(
-                  ["git", "diff", "--name-only", os.environ["BASE_SHA"] + "...HEAD", "--", "*.go"],
-                  text=True,
-              ).splitlines()
-              packages = sorted({"./" + str(Path(path).parent).replace("\\", "/") for path in files})
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("packages=" + " ".join(packages) + "\n")
-          PY
 
   # The SPA has its own suite and its own type-check, and no `go test` reaches
   # either. It runs once, beside the matrix rather than ahead of it: a type error
@@ -132,6 +106,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -197,13 +173,11 @@ jobs:
           python3 scripts/upstream_imports.py
 
       - name: Run tests
-        if: needs.plan.outputs.packages != ''
-        run: |
-          if [[ "${{ github.event.pull_request.draft }}" == "true" ]]; then
-            go test -tags=${{ matrix.tags }} ${{ needs.plan.outputs.packages }}
-          else
-            go test -tags=${{ matrix.tags }} ./...
-          fi
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          GO_TAGS: ${{ matrix.tags }}
+        run: python3 scripts/ci_go_tests.py
 
       # The console suite drives the app over a fake terminal. In the one
       # combination that is the console alone, this opens the real binary on a

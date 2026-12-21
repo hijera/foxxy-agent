@@ -2,11 +2,11 @@
 
 from upstream_ledger import PortError
 
-UPSTREAM_TAG_PREFIX = "upstream/"
+UPSTREAM_TAG_PREFIX = "refs/upstream/tags/"
 
 
 def tag_commit(repo, tag: str, git) -> str | None:
-    for ref in (f"refs/tags/{UPSTREAM_TAG_PREFIX}{tag}", f"refs/tags/{tag}"):
+    for ref in (f"{UPSTREAM_TAG_PREFIX}{tag}", f"refs/tags/{tag}"):
         try:
             return git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
         except PortError:
@@ -15,16 +15,16 @@ def tag_commit(repo, tag: str, git) -> str | None:
 
 
 def tag_targets(repo, git) -> dict[str, str]:
-    output = git(repo, "for-each-ref", "refs/tags",
-                 "--format=%(refname:short)\t%(objecttype)\t%(objectname)\t%(*objectname)")
+    output = git(repo, "for-each-ref", "refs/tags/", UPSTREAM_TAG_PREFIX,
+                 "--format=%(refname)\t%(objectname)\t%(*objectname)")
     local, upstream = {}, {}
     for line in output.splitlines():
-        name, kind, oid, peeled = line.split("\t")
+        name, oid, peeled = line.split("\t")
         commit = peeled or oid
         if name.startswith(UPSTREAM_TAG_PREFIX):
             upstream[name[len(UPSTREAM_TAG_PREFIX):]] = commit
         else:
-            local[name] = commit
+            local[name.removeprefix("refs/tags/")] = commit
     return {**local, **upstream}
 
 

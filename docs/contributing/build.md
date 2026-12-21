@@ -263,11 +263,15 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
-A draft pull request runs the affected Go packages in each tag combination plus the SPA,
-website, formatting, documentation, VS Code extension unit and upstream-helper checks. Its expensive
-integration, platform, race, packaging, Docker, lint and plugin-build jobs wait until the
-pull request leaves draft; the `ready_for_review` event starts that full gate automatically.
-Every PR workflow cancels its older run for the same pull request when a new commit arrives.
+A draft pull request runs Go tests for each tag combination. After building any embedded
+UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources or
+`go:embed` inputs and follows their importers, including test imports. A change to
+`go.mod`, `go.sum`, `go.work` or `go.work.sum` runs the whole Go suite.
+Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
+and upstream-helper checks where applicable. The `ready_for_review` event starts the
+full suite, including integration, platform, race, packaging, Docker, lint and plugin
+builds. New pushes cancel stale PR test and plugin runs. Release builds of the two
+plugins run independently.
 
 The **Docker image** job builds the `linux/amd64` and `linux/arm64` release variants.
 It checks each variant's binary with **`make check-image`**. See
@@ -505,10 +509,18 @@ python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.js
 python scripts/upstream.py ledger-check
 ```
 
-Run `fetch` explicitly before scanning a remote ref. It adds a missing `upstream`
-from the state URL, refuses to replace a different remote, fetches `main`, and stores
-upstream tags under `refs/tags/upstream/*`. The namespaced tag wins when a fork tag has
-the same name; unnamespaced tags remain supported for existing checkouts. `state`,
+Run `fetch` before scanning a remote ref. It reads the state URL, adds a missing
+`upstream` and accepts SSH and HTTPS URLs for the same GitHub repository. It refuses to
+replace a different remote. Without state, use `git fetch --no-tags upstream <ref>`
+and record the full SHA from `FETCH_HEAD`.
+
+`fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.
+Pruning this mirror leaves all local tags intact. Short upstream release names prefer
+the mirror and fall back to local tags. Fork arguments such as `--fork-base` use Git's
+normal lookup. The helper also requests missing `selective_ports` commits by SHA.
+If the server refuses a request, fetch the branch containing that commit explicitly.
+
+`state`,
 `status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`,
 `resume` and `ledger-check` are read-only apart from an optional output report. `preview`
 can also write an explicitly requested artifact bundle, `apply` writes the working tree,
@@ -729,12 +741,12 @@ standing recommendation is 150 files and 12,000 changed lines. Use `--max-diverg
 only for a deliberately small guard-review budget: shared files can contact many registered
 behaviors in one small release, so it is not a useful default. Conflict blocks are measured
 by the same normalized three-way merge as `preview`, so requesting that budget is more
-expensive and requires a committed fork base. Other costs are measured only at release-tag
-candidates, and committed diffs and blobs are cached within a run. A single oversized PR is
-not split artificially: it receives `over_budget: true` and a warning. The two readings of
-a budget differ on purpose: a cut is taken once a wave *reaches* the budget (so a wave cut
-that way sits at the budget and stays closable), while `over_budget` flags only a wave that
-actually *exceeds* it, which can only be one that has no other safe checkpoint to split at.
+expensive and requires a committed fork base. The planner measures costs at candidate
+release tags and wave endpoints, caching committed diffs and blobs within a run.
+A wave closes when it reaches a budget exactly. If the next release or the final
+untagged range would exceed a budget, the wave ends at the previous safe release tag
+and the planner recalculates the remaining cost from there. A range that still exceeds
+the budget without an intermediate safe tag receives `over_budget: true` and a warning.
 Without these options the planner retains its commit/tag behavior and does not run merge
 previews. The plan is a scheduling aid only; it does not fetch, apply, record or verify anything.
 

@@ -21,7 +21,8 @@ explicit range and known port history; do not invent a synchronization checkpoin
 Inspect `git status --short` and `git remote -v`. For an authorized sync, run
 `python scripts/upstream.py fetch`. It adds a missing `upstream` from the state URL,
 refuses to replace a different remote, and stores upstream tags under
-`refs/tags/upstream/*` so same-named fork tags survive. Resolve the requested
+`refs/upstream/tags/*` so same-named fork tags survive. Without state, fetch the
+requested revision explicitly with `git fetch --no-tags upstream <ref>`. Resolve the requested
 release/ref to a full SHA so the wave does not change while work is in progress.
 
 ```bash

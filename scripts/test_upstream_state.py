@@ -76,6 +76,7 @@ selective_ports: []
         result = self.run_script("state", expected=2)
         self.assertIn("Cannot resolve state selective port", result.stderr)
         self.assertIn("python scripts/upstream.py fetch", result.stderr)
+        self.assertIn("git fetch --no-tags upstream " + "1" * 40, result.stderr)
 
     def test_scan_reads_default_ledger_and_registry_from_fork_base(self):
         self.write("next.txt", "next\n")
@@ -162,7 +163,7 @@ unknown: true
         target = self.git("rev-parse", "HEAD").strip()
         self.write_state(target)
         self.git("tag", "1.1.0", self.base)
-        self.git("tag", "upstream/1.1.0", target)
+        self.git("update-ref", "refs/upstream/tags/1.1.0", target)
         report = json.loads(self.run_script("state", "--format", "json").stdout)
         self.assertEqual(report["target"], target)
         self.assertFalse(any("target.tag" in item and "not a tag in this checkout" in item

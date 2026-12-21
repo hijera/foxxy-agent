@@ -9,38 +9,16 @@ PULL_REQUEST = re.compile(r"Merge pull request #(\d+)")
 SQUASH_PULL_REQUEST = re.compile(r"\(#(\d+)\)\s*$")
 
 
-def numstat_paths(field: str, known: set[str] | None = None) -> list[str]:
-    """Paths one `git diff --numstat -M` row touches.
-
-    A detected rename encodes both sides in the path field, so a bare glob match
-    against it would treat `old => new` as a filename and silently drop the
-    policy's `cost: false` exclusions.
-
-    A committed file name may itself contain " => ", which the row cannot tell
-    apart from a rename on its own. `known` carries the paths of the same delta
-    read from the unambiguous `--name-status -z` listing: the rename reading is
-    trusted only when every side it yields exists in the delta, and a field
-    equal to a whole committed path is then never split.
-    """
-    if " => " not in field:
-        return [field]
-    left, right = field.split(" => ", 1)
-    if "{" in left and "}" in right:
-        # `docs/{ => assets}/file` elides the side that is empty, so the parts
-        # are joined instead of concatenated or the elided one would add a
-        # stray slash.
-        prefix, previous = left.split("{", 1)
-        current, suffix = right.split("}", 1)
-        split = ["/".join(part.strip("/") for part in parts if part)
-                 for parts in ((prefix, previous, suffix), (prefix, current, suffix))]
-    else:
-        split = [left, right]
-    if known is not None:
-        # Both listings pass `-M` to the same delta, so a true rename always
-        # has both of its sides in `known`. When they are absent the field
-        # cannot be a rename, and the row is a committed name whole.
-        return split if set(split) <= known else [field]
-    return split
+def numstat_rows(output: str):
+    """Read git diff --numstat -z. A rename has an empty name and two extra fields."""
+    fields = iter(output.split("\0"))
+    for row in fields:
+        if not row:
+            break
+        added, deleted, name = row.split("\t", 2)
+        paths = (name,) if name else (next(fields), next(fields))
+        if added != "-" and deleted != "-":
+            yield int(added) + int(deleted), paths
 
 
 def commit_log(repo, base: str, target: str, git) -> list[dict]:
@@ -72,38 +50,45 @@ def plan_cost_cuts(ordered: list[dict], tags: dict[str, list[str]], checkpoints:
                    base: str, max_commits: int, max_tags: int, max_files: int | None,
                    max_conflict_blocks: int | None, max_divergences: int | None,
                    max_changed_lines: int | None, cost_for):
-    cuts, costs, start, boundary_count, orphan_cut = [], {}, 0, 0, False
-    wave_from = base
-    budget_hit = False
-    for index, item in enumerate(ordered):
-        sha = item["sha"]
-        if sha in checkpoints and sha in tags:
-            boundary_count += 1
+    limits = (max_files, max_conflict_blocks, max_divergences, max_changed_lines)
+    cuts, costs, orphan_cut = [], {}, False
+    start = index = boundary_count = 0
+    wave_from, previous_tag = base, None
+    while index < len(ordered):
+        sha = ordered[index]["sha"]
+        tagged = sha in checkpoints and sha in tags
         span = index - start + 1
-        cut = sha in checkpoints and sha in tags and (span >= max_commits or boundary_count >= max_tags)
-        if not cut and sha in checkpoints and span > max_commits * 2:
-            cut, orphan_cut = True, True
-        if sha in checkpoints and sha in tags:
-            cost = cost_for(wave_from, sha)
-            costs[(wave_from, sha)] = cost
-            # Reaching a budget (`>=` here) holds the cut for the next
-            # release-tag checkpoint, so the wave target stays closable; the
-            # orphan cut above bounds the reach when no tag follows and says
-            # so in the warnings. `over_budget` below asks the other question
-            # (`>`): was a limit actually exceeded. A wave closed exactly on a
-            # limit is within budget and stays unflagged.
-            budget_hit = budget_hit or (
-                max_files is not None and cost["review_files"] >= max_files or
-                max_conflict_blocks is not None and cost["conflict_blocks"] >= max_conflict_blocks or
-                max_divergences is not None and len(cost["divergences"]) >= max_divergences or
-                max_changed_lines is not None and cost["changed_lines"] >= max_changed_lines)
-            if budget_hit and sha in checkpoints and sha in tags:
-                cut = True
-        if cut or index == len(ordered) - 1:
-            cuts.append(index)
-            start, boundary_count, budget_hit = index + 1, 0, False
-            wave_from = sha
+        forced = sha in checkpoints and not tagged and span > max_commits * 2
+        if not (tagged or forced or index == len(ordered) - 1):
+            index += 1
+            continue
+        boundary_count += int(tagged)
+        cost = cost_for(wave_from, sha)
+        costs[(wave_from, sha)] = cost
+        margin = budget_margin(cost, limits)
+        if margin > 0 and previous_tag is not None:
+            # Close at the last admissible tag. Re-evaluate the suffix from
+            # that base because net diffs and conflicts are not additive.
+            index = previous_tag
+        elif (tagged and margin < 0 and span < max_commits and boundary_count < max_tags
+              and index != len(ordered) - 1):
+            previous_tag = index
+            index += 1
+            continue
+        elif forced:
+            orphan_cut = True
+        cuts.append(index)
+        wave_from = ordered[index]["sha"]
+        previous_tag = None
+        boundary_count = 0
+        start = index = index + 1
     return cuts, costs, orphan_cut
+
+
+def budget_margin(cost, limits):
+    """Zero means at least one budget is reached and none is exceeded."""
+    values = (cost["review_files"], cost["conflict_blocks"], len(cost["divergences"]), cost["changed_lines"])
+    return max(value - limit for value, limit in zip(values, limits) if limit is not None)
 
 
 def checkpoint_order(commits: list[dict], base: str, target: str) -> tuple[list[dict], set[str]]:
@@ -163,7 +148,7 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
         "Squash commits ending in (#N) are grouped as one PR each by subject line; verify the grouping manually.",
     ]
     if cost_based:
-        warnings.append("Cost budgets close at the next safe checkpoint; a single oversized PR remains intact and is flagged.")
+        warnings.append("Waves close at the last safe release tag before exceeding a budget. Oversized releases stay intact.")
     if orphan_cut:
         warnings.append("Some wave was cut without a release tag boundary; name its checkpoint manually.")
     waves, start = [], 0
@@ -193,17 +178,7 @@ def build_waves(repo, base: str, target: str, max_commits: int, max_tags: int, g
                 pull_requests.append({"number": int(number.group(1)), "merge": item["sha"],
                                       "commits": [item["sha"]], "squash": True})
         cost = costs.get((wave_from, wave_to))
-        if cost_based and cost is None:
-            cost = cost_for(wave_from, wave_to)
-            costs[(wave_from, wave_to)] = cost
-        # Reaching a budget (`>=`, in plan_cost_cuts) holds the cut for the next
-        # release tag, so a wave closed that way sits at or past it; only a wave
-        # that actually exceeds its budget is flagged here.
-        over_budget = bool(cost and (
-            max_files is not None and cost["review_files"] > max_files or
-            max_conflict_blocks is not None and cost["conflict_blocks"] > max_conflict_blocks or
-            max_divergences is not None and len(cost["divergences"]) > max_divergences or
-            max_changed_lines is not None and cost["changed_lines"] > max_changed_lines))
+        over_budget = cost is not None and budget_margin(cost, budgets) > 0
         waves.append({
             "index": len(waves) + 1, "from": wave_from, "to": wave_to,
             "tags": sorted({name for item in window for name in tags.get(item["sha"], [])}),
