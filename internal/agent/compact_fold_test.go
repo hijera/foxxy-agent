@@ -576,29 +576,31 @@ func TestFoldLogsTheEstimatedAndTheRefusedSize(t *testing.T) {
 // once.
 func TestFoldShrinksOnceOnARefusalItCannotRecognise(t *testing.T) {
 	for _, status := range []int{400, 413} {
-		t.Run(fmt.Sprintf("status %d", status), func(t *testing.T) {
-			st := seededCompactState(t, 2)
-			keep := 1
-			provider := &compactSizeRefusingProvider{
-				limit: 4500, summary: "SUMMARY",
-				refusal: func(int) error { return apiRefusal(t, status, "") },
-			}
-			ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
+		for _, earlier := range []string{"", "old summary"} {
+			t.Run(fmt.Sprintf("status %d/%q", status, earlier), func(t *testing.T) {
+				st := seededCompactState(t, 2)
+				keep := 1
+				provider := &compactSizeRefusingProvider{
+					limit: 4500, summary: "SUMMARY",
+					refusal: func(int) error { return apiRefusal(t, status, "") },
+				}
+				ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
 
-			rest := longHead(2, 3000)
-			chunk := nextCompactionChunk(rest, 100000)
-			chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-			out, _, covered, err := ag.foldOnePass(context.Background(), chain, "", "", rest, chunk, "")
-			if err != nil {
-				t.Fatalf("a single-model chain did not recover after one cut: %v", err)
-			}
-			if out != "SUMMARY" || covered != 1 {
-				t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered)
-			}
-			if provider.refused != 1 {
-				t.Fatalf("the provider refused %d times, want once", provider.refused)
-			}
-		})
+				rest := longHead(2, 3000)
+				chunk := nextCompactionChunk(rest, 100000)
+				chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
+				out, _, covered, err := ag.foldOnePass(context.Background(), chain, earlier, "", rest, chunk, "")
+				if err != nil {
+					t.Fatalf("a single-model chain did not recover after one cut: %v", err)
+				}
+				if out != "SUMMARY" || covered != 1 {
+					t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered)
+				}
+				if provider.refused != 1 {
+					t.Fatalf("the provider refused %d times, want once", provider.refused)
+				}
+			})
+		}
 	}
 }
 

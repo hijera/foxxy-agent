@@ -87,6 +87,8 @@ func (a *Agent) SetDetachedPermissionBroker(b DetachedPermissionBroker) {
 // user, cannot rewrite the agent's own configuration, and cannot leave plan
 // mode on the operator's behalf.
 var subagentMandatoryExclusions = []string{
+	// Only the parent can attach a file to its answer.
+	tools.ShareFileToolName,
 	"question",
 	"config_set", "config_changes", "config_commit", "config_revert", "config_rollback",
 	"plan_exit",

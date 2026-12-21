@@ -108,6 +108,7 @@ func StartHTTP(deps CommandDeps, params StartParams) (*StartedHTTP, error) {
 	llm.SetDebugLogger(log)
 	llm.ApplyDebugConfig(cfg.Debug)
 	netx.LogSystemProxy(log)
+	cfg.LogUnknownToolsetTools(log)
 
 	log.Info("starting HTTP server", "version", version.Get(), "config", paths.ConfigPath, "workspace", paths.CWD)
 	llm.LogCodexAuthNotices(log, cfg)

@@ -1,6 +1,6 @@
 # Operating modes
 
-A session runs in one of five modes: `agent`, `plan`, `docs`, `ask` or `debug`. The mode decides which tools the model is offered on a turn and, for `ask` (and `plan` under `tools.plan_no_self_run`), which calls may run at all. This page lists what each mode allows, how plan mode hands its document over to implementation, how ask mode is enforced when a call executes, and how to switch on every surface. The mode is separate from the permission mode (`ask`, `accept_edits`, `bypass`), which decides when the agent prompts before a command or a file write; the two combine.
+A session runs in one of five modes, `agent`, `plan`, `docs`, `ask` or `debug`. The mode determines which tools the agent offers the model on a turn. In `ask`, `plan` and `docs` the agent also checks each call before execution. This page covers what each mode allows, how plan mode hands its document over to implementation and how to switch modes on every surface. The separate permission mode (`ask`, `accept_edits`, `bypass`) decides when the agent prompts before a command or a file write. Both settings apply together.
 
 ## The five modes
 
@@ -56,7 +56,7 @@ The portable route, for a client without that hook, is to switch to agent mode a
 
 ## Ask mode at execution time
 
-Plan mode restricts what the model is offered; ask mode also restricts what may run. Every tool call is checked against the ask allowlist again when it is about to execute, because a model can replay a call from earlier history recorded in another mode, or name a tool it was never shown. A call outside the set is not executed:
+In `ask`, `plan` and `docs` the agent checks each tool call against the current mode's allowed tools again before execution. A model can replay a call from history recorded in another mode or name a tool it was never shown. Plan mode enforces its list even when `tools.plan_no_self_run` is off. That setting controls whether `plan_exit` is available. In ask mode the following rules apply to a call outside the allowed set.
 
 - the tool result is `error: tool "write" is not available in Ask mode because it is not read-only`, and the model is re-prompted with that refusal;
 - over HTTP the stream carries the call as cancelled with the same text;

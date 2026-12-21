@@ -3,6 +3,7 @@ package canvas
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,6 +162,18 @@ func TestInspectSaysNoBrowserHasTheFrame(t *testing.T) {
 	}
 	if !strings.Contains(out, "No browser has reported") {
 		t.Fatalf("inspect %q", out)
+	}
+}
+
+func TestInspectPropagatesCancelledWait(t *testing.T) {
+	env, _ := testEnv(t, "site/index.html")
+	if _, err := call(t, ShowTool(), env, map[string]any{"path": "site/index.html"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if out, err := InspectTool().Execute(ctx, `{"wait_seconds":5}`, env); !errors.Is(err, context.Canceled) || out != "" {
+		t.Fatalf("inspect returned %q, %v on cancellation", out, err)
 	}
 }
 

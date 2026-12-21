@@ -329,7 +329,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// The chain grows by a row per compaction; one that outgrew its share of the
 	// window has its earliest rows retold as one. A merge that fails leaves the
 	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, opts.LimitTokens, row.step)
+	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, opts.LimitTokens, func(step, total int) {
+		row.step(steps+step, steps+total)
+	})
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
 	}
@@ -647,7 +649,11 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	}
 	res, err := a.CompactSession(ctx, CompactOptions{})
 	scale := a.providerScale()
-	if errors.Is(err, ErrNothingToCompact) && !a.inTurnFoldSpent {
+	if errors.Is(err, ErrNothingToCompact) {
+		if a.inTurnFoldSpent {
+			// The previous fold already reported why it will not be retried.
+			return false
+		}
 		// No earlier turn to fold: the window holds the turn being answered and
 		// nothing else, so the turn's own earlier steps are what there is.
 		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
@@ -723,7 +729,7 @@ type compactionCandidate struct {
 // of room has left, and one bad entry must not be the end of it (issue #247).
 // The error is returned only when nothing in the chain resolves.
 func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandidate, error) {
-	sessionModel := a.state.EffectiveModelID(a.cfg)
+	sessionModel := a.requestModelID()
 	configured := strings.TrimSpace(a.cfg.Compaction.Model)
 	if configured == "" {
 		configured = sessionModel
@@ -814,6 +820,7 @@ func renderCompactionMessage(m llm.Message) string {
 // earlierSummariesCutMarker stands in for the oldest summary rows the
 // summarizer's request has no room for; its one verb is how many were left out.
 const earlierSummariesCutMarker = "[%d earlier summaries left out of this request for room]"
+const earlierSummaryCutMarker = "\n[... %d characters omitted from this earlier summary to fit the request ...]\n"
 
 // renderEarlierSummaries is the text of the summary rows of the chain, oldest
 // first, as the summarizer reads them ahead of the transcript it folds, within
@@ -837,7 +844,7 @@ func renderEarlierSummaries(rows []llm.Message, maxTokens int) string {
 			parts = append(parts, s)
 			used += n
 		case len(parts) == 0:
-			parts = append(parts, elideToTokens(s, maxTokens))
+			parts = append(parts, elideToTokensMarked(s, maxTokens, earlierSummaryCutMarker))
 			used = maxTokens
 		default:
 			left++

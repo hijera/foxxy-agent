@@ -199,3 +199,25 @@ func TestPendingPromptsCountWhatWaitsForAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestToolCallObserverMeasuresExecution(t *testing.T) {
+	const delay = 20 * time.Millisecond
+	dir := t.TempDir()
+	ag, st, client := newChildAgentForTest(t, dir, []string{"read"})
+	ag.registry.Register(&tools.Tool{
+		Definition: llm.ToolDefinition{Name: "read"},
+		Execute: func(context.Context, string, *tools.Env) (string, error) {
+			time.Sleep(delay)
+			return "ok", nil
+		},
+	})
+	events := observeToolCalls(t)
+	env := &tools.Env{CWD: dir, PermissionMode: config.PermModeBypass, SessionID: st.ID, Sender: client}
+	call := llm.ToolCall{ID: "delayed", Name: "read", InputJSON: `{"path":"file.txt"}`}
+	if _, err := ag.executeToolCall(context.Background(), call, env, "agent", st.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(); len(got) != 1 || got[0].Outcome != ToolOutcomeOK || got[0].Duration < delay {
+		t.Fatalf("expected one successful execution lasting at least %v, got %+v", delay, got)
+	}
+}

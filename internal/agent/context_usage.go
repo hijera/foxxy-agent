@@ -30,7 +30,7 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 	cp := *b
 	cp.Sum()
 	if previous := rs.GetLastContextBreakdown(); previous != nil && cp.ProviderInputTokens == 0 &&
-		previous.ProviderModel == a.state.EffectiveModelID(a.cfg) {
+		previous.ProviderModel == a.requestModelID() {
 		cp.ProviderInputTokens = previous.ProviderInputTokens
 		cp.ProviderEstimateTokens = previous.ProviderEstimateTokens
 		cp.ProviderModel = previous.ProviderModel
@@ -59,11 +59,8 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 	})
 }
 
-// contextWindowState is implemented by session.State: the window of the
-// session's model as its manager resolved it (session.State.ContextWindow),
-// and the window of any other configured model on the same cache.
+// contextWindowState resolves a model's window using the manager's cache.
 type contextWindowState interface {
-	ContextWindow(cfg *config.Config) (tokens int, source string)
 	ContextWindowFor(cfg *config.Config, modelRef string) (tokens int, source string)
 }
 
@@ -91,31 +88,27 @@ func (a *Agent) awaitContextWindow(ctx context.Context, model string) {
 	}
 }
 
-// contextWindow is the window the compaction trigger and usage_update measure
-// against: the one GET /v1/models reports to the web UI for the session's
-// model. A state without a manager behind it falls back to the model's
-// max_context_tokens, then the default.
-func (a *Agent) contextWindow() (tokens int, source string) {
-	if cw, ok := a.state.(contextWindowState); ok {
-		return cw.ContextWindow(a.cfg)
+// requestModelID follows the transport that will serve the request. A
+// mid-turn switch can fail after the session has selected the new model.
+func (a *Agent) requestModelID() string {
+	a.offerMu.RLock()
+	offer := a.offer
+	a.offerMu.RUnlock()
+	if offer != nil {
+		return offer.model
 	}
-	ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg))
-	switch {
-	case ent == nil:
-		return 0, ""
-	case ent.MaxContextTokens > 0:
-		return ent.MaxContextTokens, session.ContextWindowFromConfig
-	default:
-		return config.DefaultContextWindowTokens, session.ContextWindowDefault
-	}
+	return a.state.EffectiveModelID(a.cfg)
 }
 
-// contextWindowFor is the window of an arbitrary configured model, resolved the
-// same way: what the compaction summarizer must fit its request into, which is
-// not the session's window when compaction.model names another model.
+// contextWindow is the window used for compaction and usage updates.
+func (a *Agent) contextWindow() (tokens int, source string) {
+	return a.contextWindowFor(a.requestModelID())
+}
+
+// A compaction summarizer may have a different window from the turn's model.
 func (a *Agent) contextWindowFor(modelRef string) (tokens int, source string) {
-	if strings.TrimSpace(modelRef) == "" || modelRef == a.state.EffectiveModelID(a.cfg) {
-		return a.contextWindow()
+	if strings.TrimSpace(modelRef) == "" {
+		modelRef = a.requestModelID()
 	}
 	if cw, ok := a.state.(contextWindowState); ok {
 		return cw.ContextWindowFor(a.cfg, modelRef)
@@ -171,7 +164,7 @@ func (a *Agent) recordProviderInputTokens(tokens, estimateAtSend int) {
 	}
 	b.ProviderInputTokens = tokens
 	b.ProviderEstimateTokens = estimateAtSend
-	b.ProviderModel = a.state.EffectiveModelID(a.cfg)
+	b.ProviderModel = a.requestModelID()
 	rs.SetLastContextBreakdown(b)
 }
 

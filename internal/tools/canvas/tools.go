@@ -56,7 +56,7 @@ func ShowTool() *tooling.Tool {
 					},
 					"file": map[string]interface{}{
 						"type":        "string",
-						"description": "The .canvas file to put the page on; made when missing. Default: the chat's canvas.",
+						"description": "The .canvas file to put an HTML page on, created if missing. Defaults to the chat's canvas. Omit when path opens a .canvas file.",
 					},
 					"title": map[string]interface{}{
 						"type":        "string",
@@ -295,6 +295,9 @@ func executeInspect(ctx context.Context, argsJSON string, env *tooling.Env) (str
 				had = fresh || !rep.At.IsZero()
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		describeReport(&out, f, rep, had, fresh, time.Now())
 	}
 	return strings.TrimRight(out.String(), "\n"), nil
@@ -357,6 +360,13 @@ var pageTagRe = regexp.MustCompile(`(?i)</?page_console`)
 func oneLine(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	return pageTagRe.ReplaceAllString(s, "page-console")
+}
+
+// Available reports whether this session can address the chat's board.
+// Check again on execution in case the workspace has changed.
+func Available(sessionDir, cwd string, depth int) bool {
+	_, err := refOf(&tooling.Env{SessionDir: sessionDir, CWD: cwd, SubagentDepth: depth}, "")
+	return err == nil
 }
 
 // refOf names the board a tool call acts on: the chat's bookkeeping (the top

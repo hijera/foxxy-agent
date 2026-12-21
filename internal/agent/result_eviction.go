@@ -158,7 +158,7 @@ func (a *Agent) prunedForSummary(msgs []llm.Message) []llm.Message {
 // the window the session works with (contextWindow: the model entry's
 // max_context_tokens, else the window its provider reports, else the default)
 // rather than the model entry alone. A model entry without max_context_tokens
-// evicts read and grep from the first result, as it always did; listings
+// evicts read and grep from the first result. Listings
 // collapsing from the first request too would rewrite the middle of the history
 // at nearly every step, which is the churn start_percent exists to prevent.
 func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
@@ -245,7 +245,7 @@ func dropUnansweredToolCalls(msgs []llm.Message) []llm.Message {
 // within a session: pruning cannot push the estimate back under the mark and
 // start the projection flapping between two shapes.
 func (a *Agent) evictionDue(msgs []llm.Message) bool {
-	ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg))
+	ent := a.cfg.FindModelEntry(a.requestModelID())
 	if ent == nil {
 		return a.evictionDueForWindow(msgs, 0)
 	}

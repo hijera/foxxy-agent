@@ -140,14 +140,23 @@ func TestOutputLimitPausePropagatesDeadline(t *testing.T) {
 }
 
 func TestOutputLimitDeliversScreenshotsFromCompletedCalls(t *testing.T) {
-	for _, cut := range []bool{false, true} {
+	for _, tc := range []struct{ cut, fold bool }{{}, {cut: true}, {fold: true}, {cut: true, fold: true}} {
+		adjust, arm := armedCompaction()
 		step := cutWriteStep("", llm.ToolCall{ID: "call_r", Name: "fake_browser_shot", InputJSON: "{}"}, cutWrite("call_w"))
-		if !cut {
+		if !tc.cut {
 			step.calls = step.calls[:1]
 			step.stop = "tool_use"
 		}
+		if tc.fold {
+			step.during = arm
+		}
 		p := &outputLimitProvider{steps: []outputLimitStep{step, answered}}
-		ag, _, _ := cutCallAgent(t, p, func(c *config.Config) { c.Models[0].Multimodal = true })
+		ag, st, _ := cutCallAgent(t, p, func(c *config.Config) {
+			adjust(c)
+			c.Models[0].MaxContextTokens = 128000
+			c.Models[0].Multimodal = true
+		})
+		addEarlierTurn(st)
 		ag.registry.Register(&tools.Tool{
 			Definition: llm.ToolDefinition{Name: "fake_browser_shot", InputSchema: map[string]interface{}{"type": "object"}},
 			Execute: func(_ context.Context, _ string, env *tools.Env) (string, error) {
@@ -159,14 +168,22 @@ func TestOutputLimitDeliversScreenshotsFromCompletedCalls(t *testing.T) {
 		if err != nil || p.calls != 2 {
 			t.Fatalf("%v %v", stop, err)
 		}
-		found := false
+		shots := 0
 		for _, m := range p.seen[1] {
 			if m.BrowserScreenshot {
-				found = true
+				shots += len(m.ImageParts)
+			}
+			if m.Content == cutOffToolCallNudge("write") && shots != 1 {
+				t.Fatal("retry instruction preceded its screenshot")
 			}
 		}
-		if !found || len(ag.pendingToolImages) != 0 {
-			t.Errorf("cut=%v screenshot sent=%v, stale buffer=%d", cut, found, len(ag.pendingToolImages))
+		if compacted(p.seen[1]) != tc.fold || shots != 1 || len(ag.pendingToolImages) != 0 {
+			t.Errorf("%+v compacted=%v shots=%d stale buffer=%d", tc, compacted(p.seen[1]), shots, len(ag.pendingToolImages))
+		}
+		for _, m := range st.GetMessages() {
+			if m.BrowserScreenshot {
+				t.Fatal("browser screenshot persisted as a user message")
+			}
 		}
 	}
 }
@@ -189,6 +206,101 @@ func TestLoadSkillHintRequiresOfferedTool(t *testing.T) {
 		prompt := ag.buildSystemPrompt(mode, nil, defs)
 		if strings.Contains(prompt, loadSkillHint) {
 			t.Errorf("mode=%s tools=%v, advertised load_skill", mode, sortedNames(defs))
+		}
+	}
+}
+
+func TestOutputLimitQuotaWaitPreservesRecoveryAcrossCompaction(t *testing.T) {
+	adjust, arm := armedCompaction()
+	q := quotaReset(0)
+	fault := outputLimitStep{err: q, during: func() {
+		arm()
+		q.ResetAt = time.Now().Add(100 * time.Millisecond)
+	}}
+	p := &outputLimitProvider{steps: []outputLimitStep{cutWriteStep("", cutWrite("call_w")), fault, answered}}
+	ag, st := outputLimitAgent(t, p, func(c *config.Config) {
+		adjust(c)
+		c.Models[0].MaxContextTokens = 128000
+		c.Agent.WaitForLimitReset = true
+	})
+	addEarlierTurn(st)
+	if stop, err := runOutputLimitTurn(ag); err != nil || stop != "end_turn" || p.calls != 3 || !compacted(p.seen[2]) {
+		t.Fatalf("expected a successful replay after compaction, got %s after %d calls, err=%v", stop, p.calls, err)
+	}
+	for i := 1; i < 3; i++ {
+		if got := countNudges(p.seen[i], cutOffToolCallNudge("write")); got != 1 {
+			t.Errorf("request %d carried %d retry instructions, want 1", i+1, got)
+		}
+	}
+}
+
+func TestOutputLimitQuotaWaitDoesNotRenewBudget(t *testing.T) {
+	q := quotaReset(0)
+	fault := outputLimitStep{err: q, during: func() { q.ResetAt = time.Now().Add(100 * time.Millisecond) }}
+	p := &outputLimitProvider{steps: []outputLimitStep{cutOff, cutOff, fault, cutOff, answered}}
+	ag, _ := outputLimitAgent(t, p, func(c *config.Config) { c.Agent.WaitForLimitReset = true })
+	if stop, err := runOutputLimitTurn(ag); err != nil || stop != "max_tokens" || p.calls != 4 {
+		t.Fatalf("expected max_tokens after four calls, got %s after %d calls, err=%v", stop, p.calls, err)
+	}
+}
+
+func TestOutputLimitAfterPermissionResumeSetsStopNotice(t *testing.T) {
+	p := &outputLimitProvider{steps: []outputLimitStep{partialStep}}
+	ag, st := outputLimitAgent(t, p, llmRetryMax(0))
+	st.AddMessage(userText("continue"))
+	stop, err := ag.continueReAct(context.Background(), "agent", &tools.Env{})
+	if got := st.TakeTurnStopNotice(); err != nil || stop != "max_tokens" || got != plainOutputLimitNotice {
+		t.Fatalf("resumed turn ended with %s, err=%v, notice=%q", stop, err, got)
+	}
+}
+
+func TestOutputLimitClosesSharedAnswerBeforeNotice(t *testing.T) {
+	p := &outputLimitProvider{steps: []outputLimitStep{{calls: []llm.ToolCall{shareNotes}, stop: "tool_use"}, partialStep, answered}}
+	ag, st, sender := cutCallAgent(t, p, llmRetryMax(0))
+	if stop, err := runOutputLimitTurn(ag); err != nil || stop != "max_tokens" {
+		t.Fatalf("stop %s err %v", stop, err)
+	}
+	msgs := st.GetMessages()
+	answer, notice := msgs[len(msgs)-2], msgs[len(msgs)-1]
+	if answer.Truncated || len(answer.Artifacts) != 1 || len(notice.Artifacts) != 0 {
+		t.Fatal("the shared file must close the interrupted answer before its notice")
+	}
+	chunks := strings.Join(agentChunks(sender), "")
+	if strings.Count(chunks, "<foxxycode_file") != 1 || strings.Index(chunks, "<foxxycode_file") >= strings.Index(chunks, strings.TrimSpace(notice.Content)) {
+		t.Fatalf("expected one marker before the notice in %q", chunks)
+	}
+	if _, err := runOutputLimitTurn(ag); err != nil {
+		t.Fatal(err)
+	}
+	texts := assistantTexts(p.seen[2])
+	if len(texts) != 1 || texts[0] != partialText+"\n\n"+notice.Content {
+		t.Fatalf("expected a paragraph break before the notice, got %q", texts)
+	}
+}
+
+func TestPromptCacheSignedToolCallPreservesWhitespace(t *testing.T) {
+	for _, txt := range []string{"  inspect\n", " \n"} {
+		step := outputLimitStep{reasoning: "think", signature: "sig", text: txt, calls: []llm.ToolCall{shareNotes}, stop: "tool_use"}
+		p := &outputLimitProvider{steps: []outputLimitStep{step, answered, answered}}
+		ag, st, _ := cutCallAgent(t, p, nil)
+		for range 2 {
+			if _, err := runOutputLimitTurn(ag); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, history := range [][]llm.Message{p.seen[1], st.GetMessages(), p.seen[2]} {
+			found := false
+			for _, m := range history {
+				if m.ReasoningSignature == "sig" && len(m.ToolCalls) == 1 {
+					found = true
+					if m.Content != txt {
+						t.Errorf("signed tool call text = %q, want %q", m.Content, txt)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("missing signed tool call")
+			}
 		}
 	}
 }

@@ -41,7 +41,8 @@ func ToolCallOutcomes() []string {
 type ToolCallEvent struct {
 	Tool    string
 	Outcome string
-	// Duration is how long the tool ran, hooks excluded; zero for a call
+	// Duration includes dispatch and ToolExecute, excludes permission and
+	// pre- and post-execution hooks, and is zero for a call
 	// that never ran.
 	Duration time.Duration
 }

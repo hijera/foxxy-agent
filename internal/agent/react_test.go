@@ -3044,7 +3044,7 @@ type settingsHarness struct {
 	providers map[string]*scriptedProvider
 	// onBuild, when set, runs whenever the agent builds a provider for an
 	// API model id, before the provider is handed back.
-	onBuild func(apiModel string)
+	onBuild func(apiModel string) error
 }
 
 func newSettingsHarness(t *testing.T, models ...string) *settingsHarness {
@@ -3085,7 +3085,9 @@ func newSettingsHarnessWith(t *testing.T, tune func(*config.Config), models ...s
 			onBuild := h.onBuild
 			h.mu.Unlock()
 			if onBuild != nil {
-				onBuild(in.Model)
+				if err := onBuild(in.Model); err != nil {
+					return nil, err
+				}
 			}
 			return h.provider(in.Model), nil
 		})
@@ -3239,9 +3241,9 @@ func TestSwitchBeforeTheFirstRequestReachesIt(t *testing.T) {
 func TestSwitchDuringTheRebuildReachesTheRequest(t *testing.T) {
 	h := newSettingsHarness(t, "fake/a", "fake/b", "fake/c")
 	var once sync.Once
-	h.onBuild = func(apiModel string) {
+	h.onBuild = func(apiModel string) error {
 		if apiModel != "b" {
-			return
+			return nil
 		}
 		once.Do(func() {
 			c := "fake/c"
@@ -3249,12 +3251,35 @@ func TestSwitchDuringTheRebuildReachesTheRequest(t *testing.T) {
 				t.Errorf("switch the model: %v", err)
 			}
 		})
+		return nil
 	}
 	h.provider("a").steps = []scriptStep{switchModelDuring(t, h, "fake/b", "written by a")}
 	h.provider("c").steps = []scriptStep{answerStep("written by c")}
 	h.prompt(t, "go")
 	if a, b, c := h.provider("a").calls, h.provider("b").calls, h.provider("c").calls; a != 1 || b != 0 || c != 1 {
 		t.Fatalf("requests served: a=%d b=%d c=%d, want the step after the switches on c", a, b, c)
+	}
+}
+
+func TestFailedSwitchKeepsTheServingModelsWindow(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1_000_000
+		cfg.Models[1].MaxContextTokens = 50
+		cfg.Compaction.Model = "fake/a"
+	}, "fake/a", "fake/b")
+	h.seedExchanges(4, "fake/a")
+	var attempts atomic.Int32
+	h.onBuild = func(model string) error {
+		if model == "b" {
+			attempts.Add(1)
+			return fmt.Errorf("model b unavailable")
+		}
+		return nil
+	}
+	h.provider("a").steps = []scriptStep{switchModelDuring(t, h, "fake/b", "first"), answerStep("done")}
+	h.prompt(t, "go")
+	if attempts.Load() == 0 || h.provider("a").calls != 2 || h.compacted() {
+		t.Fatalf("switch attempts=%d calls on a=%d compacted=%v, want both requests on a without compaction", attempts.Load(), h.provider("a").calls, h.compacted())
 	}
 }
 

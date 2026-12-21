@@ -7,6 +7,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -428,10 +429,10 @@ func TestModelToolListsRefuseASpawnThatLeavesNoTools(t *testing.T) {
 	rig := newSubagentRig(t, func(cfg *config.Config) {
 		cfg.Models, cfg.Toolsets = toolRows(
 			toolRow{Model: "fake/model", MaxTokens: 100},
-			toolRow{Model: "fake/small", MaxTokens: 100, Tools: []string{"read", "grep"}},
+			toolRow{Model: "fake/small", MaxTokens: 100, Tools: []string{"read", "grep", "share_file"}},
 		)
 	})
-	rig.approvedDefinition("writer", "model: fake/small\ntools: write, edit\n")
+	rig.approvedDefinition("writer", "model: fake/small\ntools: write, edit, share_file\n")
 	before := subagentLimiter.InFlight()
 	_, err := rig.parentAgent().spawnSubagent(context.Background(), spawnReq("writer"))
 	if err == nil || !strings.Contains(err.Error(), "would have no tools at all on model fake/small") {
@@ -779,10 +780,10 @@ func scheduledRun(t *testing.T, rig *subagentRig, spy *spyRuntime, def *subagent
 // is decided, and the refusal names the model.
 func TestModelToolListsRefuseAScheduledRunTheModelLeavesNoTools(t *testing.T) {
 	rig := newSubagentRig(t, func(cfg *config.Config) {
-		cfg.Models, cfg.Toolsets = toolRows(toolRow{Model: "fake/model", MaxTokens: 100, Tools: []string{"read"}})
+		cfg.Models, cfg.Toolsets = toolRows(toolRow{Model: "fake/model", MaxTokens: 100, Tools: []string{"read", "share_file"}})
 	})
 	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
-	def, err := subagents.Parse("nightly.md", []byte("---\ndescription: nightly check\ntools: write, edit\n---\nCheck the build.\n"))
+	def, err := subagents.Parse("nightly.md", []byte("---\ndescription: nightly check\ntools: write, edit, share_file\n---\nCheck the build.\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -848,5 +849,30 @@ func TestToolsetPickedMidTurnTakesEffectFromTheNextRequest(t *testing.T) {
 	}
 	if got := joined(promptToolNames(provider.requests[1][0].Content)); got != "grep,read" {
 		t.Fatalf("the system message after the pick lists %s", got)
+	}
+}
+
+func TestCanvasToolsRequireASavedChatInTheSameWorkspace(t *testing.T) {
+	names := []string{"canvas_inspect", "canvas_show"}
+	ag, st, _ := modelToolsAgentMeta(t, session.ModeAgent, "", &session.SubagentMeta{Depth: 1, Tools: names}, toolRow{Model: "fake/model"})
+	st.SessionDir = ""
+	if got := offeredNames(ag, "agent"); len(got) != 0 {
+		t.Fatalf("unsaved session offered %v", got)
+	}
+	bundle := t.TempDir()
+	st.SessionDir = filepath.Join(bundle, "subagents", st.ID)
+	meta, err := json.Marshal(map[string]string{"cwd": st.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "session.json"), meta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := offeredNames(ag, "agent"); len(got) != len(names) {
+		t.Fatalf("saved chat offered %v, want %v", got, names)
+	}
+	st.CWD = t.TempDir()
+	if got := offeredNames(ag, "agent"); len(got) != 0 {
+		t.Fatalf("child in another worktree offered %v", got)
 	}
 }

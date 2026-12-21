@@ -5,9 +5,10 @@ Feature: Context overflow protection for read, grep and listing results
   the ones it marks as useful. The listings of glob, print_tree, websearch and
   webfetch go by whole steps: the latest steps keep theirs, older steps are
   collapsed. Tool output is also capped by a per-tool line limit. The persisted
-  transcript always keeps every result in full. Results the model has not read
-  yet are never collapsed: evicting one would ask it to re-read content it never
-  saw, which is how a re-read loop starts.
+  transcript always keeps every result in full. The model gets to read new
+  results before they are collapsed, unless a successful write has already
+  made them stale. Even in the same batch, writing a file invalidates an
+  earlier read of that file and an earlier glob listing of its folder.
 
   It holds off until the conversation actually needs the room: a placeholder that
   appears mid-history invalidates every token the provider cached behind it, so a

@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/svn"
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 	"github.com/hijera/foxxycode-agent/internal/tools"
+	toolcanvas "github.com/hijera/foxxycode-agent/internal/tools/canvas"
 	fstools "github.com/hijera/foxxycode-agent/internal/tools/fs"
 	"github.com/hijera/foxxycode-agent/internal/tools/todo"
 	toolweb "github.com/hijera/foxxycode-agent/internal/tools/web"
@@ -616,38 +618,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 
 	a.applySubagentEnv(toolEnv, mode)
 
-	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, true)
-	a.noteStopReason(stop, err, maxTurns)
-	return stop, err
-}
-
-// noteStopReason records why a turn that ended without error stopped before
-// its answer, for the session manager to hand to its caller.
-func (a *Agent) noteStopReason(stop string, err error, maxTurns int) {
-	if err != nil {
-		return
-	}
-	switch stop {
-	case string(acp.StopReasonMaxTurns):
-		if a.subagent != nil {
-			key := "agent.max_turns"
-			switch {
-			case a.subagent.MaxTurns > 0:
-				key = "the max_turns of the subagent definition"
-			case a.cfg.Subagents.MaxTurns > 0:
-				key = "subagents.max_turns"
-			}
-			a.state.SetTurnStopNotice(fmt.Sprintf(
-				"The subagent stopped after %d steps, the step limit set by %s. Its report may be incomplete: raise the limit or run it again.",
-				maxTurns, key))
-			return
-		}
-		a.state.SetTurnStopNotice(fmt.Sprintf(
-			"Stopped after %d steps, the step limit set by agent.max_turns. The task may be unfinished: send a message to let the agent continue, or raise the limit.",
-			maxTurns))
-	case string(acp.StopReasonMaxTokens):
-		a.state.SetTurnStopNotice(a.outputLimitNotice())
-	}
+	return a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, true)
 }
 
 // outputLimitNotice words the stop notice of a turn the model's output limit
@@ -979,6 +950,21 @@ func (a *Agent) runReActLoop(
 	// standing is the ordered list of local-only recovery messages that stand at
 	// the end of the working history and must be restored after a rebuild.
 	var standing []string
+	// Screenshots are live input, never transcript rows. Until the model
+	// answers, a rebuild must put them back after their tool results and
+	// before any follow-ups or recovery instructions.
+	var pendingShots []llm.Message
+	rebuild := func() []llm.Message {
+		history := a.buildMessages(sys.Content)
+		if len(pendingShots) > 0 {
+			i := len(history)
+			for i > 0 && history[i-1].FollowUp {
+				i--
+			}
+			history = slices.Insert(history, i, pendingShots...)
+		}
+		return restoreRecoveries(history, standing)
+	}
 	// Times the current step's request was refused as larger than the model's
 	// window and the turn was compacted and asked again.
 	var overflowRecoveries int
@@ -1069,16 +1055,18 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
-	// Even a successful end_turn can leave the fragment unanswered if all
-	// continuation attempts were empty.
 	finishInterrupted := func() {
-		if stallContinues > 0 {
-			if st := sessionStatePtr(a.state); st != nil {
-				a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
-			}
+		if st := sessionStatePtr(a.state); st != nil {
+			a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
 		}
 	}
-	defer finishInterrupted()
+	defer func() {
+		// Even a successful end_turn can leave the fragment unanswered if
+		// every continuation after a stream failure came back empty.
+		if stallContinues > 0 {
+			finishInterrupted()
+		}
+	}()
 
 	pauseAfterOutputLimit := func() error {
 		pause := errorContinueDelay(&a.cfg.Agent, outputLimitRecoveries-1, nil)
@@ -1101,11 +1089,12 @@ func (a *Agent) runReActLoop(
 		// fork(stop-notice-transcript): the parent keeps the detailed cap notice.
 		// A child uses its metadata notice so subagentReport can remove the
 		// transcript copy before joining the answer fragments.
-		notice := a.outputLimitNotice()
+		metadata := a.outputLimitNotice()
+		notice := metadata
 		if a.subagent == nil {
 			notice = maxTokensNotice(a.effectiveMaxTokens(), lastOutputTokens)
 		}
-		a.persistTruncationNotice(notice)
+		a.noteStopNotice(notice, metadata)
 		return string(acp.StopReasonMaxTokens), nil
 	}
 	// A notice belongs to the turn that set it.
@@ -1257,8 +1246,7 @@ func (a *Agent) runReActLoop(
 		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
 		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
-			messages = restoreRecoveries(messages, standing)
+			messages = rebuild()
 			turnCtx = a.buildTurnContext(sys)
 			// Count the rebuilt block that the next request will send.
 			a.refreshContextBreakdown(sys, turnCtx)
@@ -1754,6 +1742,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
 			loopNudges++
+			pendingShots = nil
 			messages = a.buildMessages(sys.Content)
 			nudge := streamLoopNudge
 			if loopAbort == loopAbortReasoning {
@@ -1854,10 +1843,10 @@ func (a *Agent) runReActLoop(
 					return string(acp.StopReasonRefused), fmt.Errorf("%w (the pause before carrying on the answer was interrupted: %w)", stallAbortError(stallIdle, stallContinues-1, attemptRestarts), err)
 				}
 				if strings.TrimSpace(partialContent) != "" {
-					standing = nil
+					pendingShots, standing = nil, nil
 				}
 				standing = append(standing, nudge)
-				messages = restoreRecoveries(a.buildMessages(sys.Content), standing)
+				messages = rebuild()
 				replaying = true
 				continue
 			}
@@ -1932,7 +1921,9 @@ func (a *Agent) runReActLoop(
 					// the limit it was waiting on and says what cut the wait.
 					return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w (the wait for the reset was interrupted: %w)", reset, err)
 				}
-				resetRetries("quota_reset_wait")
+				// The same unanswered request still owns its instructions
+				// and remaining retries, even after the quota resets.
+				nextCallReason = "quota_reset_wait"
 				turn--
 				replaying = true
 				continue
@@ -1992,7 +1983,7 @@ func (a *Agent) runReActLoop(
 					nudge = stallNoTextNudge
 				}
 				if kept {
-					standing = nil
+					pendingShots, standing = nil, nil
 					messages = append(messages, keptAnswerOf(a.state.GetMessages()))
 				}
 				standing = append(standing, nudge)
@@ -2097,7 +2088,7 @@ func (a *Agent) runReActLoop(
 					if a.recoverFromContextOverflow(ctx, streamErr, estimateAtSend) {
 						overflowCompacted = true
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-						messages = restoreRecoveries(a.buildMessages(sys.Content), standing)
+						messages = rebuild()
 						replaying = true
 						nextCallReason = "context_overflow_recovery"
 						retryAllowance = nil
@@ -2140,6 +2131,7 @@ func (a *Agent) runReActLoop(
 			return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w%s", streamErr, stallGaveUpSuffix(&stalls))
 		}
 
+		pendingShots = nil
 		overflowRecoveries, overflowCompacted = 0, false
 
 		// What the provider served from its prompt cache. A long conversation
@@ -2632,9 +2624,8 @@ func (a *Agent) runReActLoop(
 		// UI renders the screenshot from the tool-call result's saved path, and keeping
 		// it out of history avoids a spurious user bubble in the transcript and re-sending
 		// every screenshot on later turns.
-		if screenshots := a.takeToolImages(); len(screenshots) > 0 {
-			messages = addBrowserScreenshots(messages, screenshots)
-		}
+		pendingShots = addBrowserScreenshots(nil, a.takeToolImages())
+		messages = append(messages, pendingShots...)
 
 		// A step the output limit cut off inside its last tool call. The calls
 		// before that one have run and their results are in the history; the cut
@@ -2678,7 +2669,8 @@ func (a *Agent) runReActLoop(
 
 	// The step limit ends the turn like a finished answer would, so say it
 	// (upstream 1.2.9, issue #255).
-	a.noteStopNotice(a.maxTurnsNotice(maxTurns))
+	notice := a.maxTurnsNotice(maxTurns)
+	a.noteStopNotice(notice, notice)
 	return string(acp.StopReasonMaxTurns), nil
 }
 
@@ -3375,7 +3367,6 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 			finalText = fmt.Sprintf("error: %v", execErr)
 		}
 		_ = session.WriteToolCallResult(sessionDir, tc.ID, finalText)
-		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), status)
 		if len(todoPlanSnapshot) > 0 {
 			_ = session.WriteToolCallPlanSnapshot(sessionDir, tc.ID, todoPlanSnapshot)
 		}
@@ -3478,6 +3469,11 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		available = filtered
 	}
 	defs := FilterToolDefinitions(available, toolSet)
+	if a.cfg.Tools.Canvas.ResolvedEnabled() && !toolcanvas.Available(a.state.GetPersistedSessionDir(), a.state.GetCWD(), a.subagentDepth()) {
+		defs = slices.DeleteFunc(defs, func(d llm.ToolDefinition) bool {
+			return d.Name == toolcanvas.ToolShow || d.Name == toolcanvas.ToolInspect
+		})
+	}
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3556,7 +3552,12 @@ func (a *Agent) buildMessages(systemPrompt string) []llm.Message {
 	for _, m := range history {
 		if isLLMHistoryMessage(m) {
 			if m.Role == llm.RoleAssistant {
-				m.Content = session.StripAssistantContent(m.Content, afterTruncated, m.Truncated)
+				if len(m.ToolCalls) != 0 && m.ReasoningSignature != "" {
+					// Keep the signed step byte-for-byte identical to its live prefix.
+					m.Content = session.WithoutArtifactMarkers(m.Content)
+				} else {
+					m.Content = session.StripAssistantContent(m.Content, afterTruncated, m.Truncated)
+				}
 				// A step that came back empty stays in the transcript, where the
 				// user watched it think, but says nothing the model could read
 				// back; replayed, it makes two assistant turns in a row, which chat

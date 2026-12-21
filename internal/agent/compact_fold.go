@@ -294,12 +294,14 @@ func (a *Agent) foldOnePass(
 			// and what the provider says it counted, so a refusal at a size the
 			// estimate called safe shows how far off the estimate was.
 			detail := llm.OverflowDetailOf(callErr)
-			// Earlier blocks are optional reference material. Drop them before
-			// cutting new history, preserving the running summary of this pass.
-			if earlier != "" {
+			// A known overflow has room for a retry without the optional
+			// references alone. An ambiguous refusal gets just one retry, so
+			// shrink the new history on that same attempt. Always keep carry.
+			droppedEarlier := earlier != ""
+			earlier = ""
+			if droppedEarlier && overflow {
 				a.log.Warn(why+"; retrying without earlier summaries", "model", cand.modelID,
 					"estimatedTokens", estimateMessagesTokens(req), "providerLimit", detail.Limit)
-				earlier = ""
 				continue
 			}
 			// Cut what was actually sent, not the room it was allowed: the
@@ -322,6 +324,10 @@ func (a *Agent) foldOnePass(
 			// never be compacted again.
 			body := elideToTokens(chunk.body, target)
 			if len([]rune(body)) >= len([]rune(chunk.body)) {
+				if droppedEarlier {
+					a.log.Warn(why+"; retrying without earlier summaries", "model", cand.modelID)
+					continue
+				}
 				break
 			}
 			a.log.Warn(why+"; retrying with a shortened message", refused...)
