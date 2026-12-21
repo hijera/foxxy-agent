@@ -327,6 +327,7 @@ selective_ports: []
         self.commit("upstream change")
         mid = self.git("rev-parse", "HEAD").strip()
         self.git("update-ref", "refs/upstream/tags/v-mid", "HEAD")
+        self.git("tag", "aaa-fork", mid)
         self.write("more.txt", "more\n")
         self.commit("more")
         target = self.git("rev-parse", "HEAD").strip()

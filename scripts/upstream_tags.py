@@ -15,7 +15,8 @@ def tag_commit(repo, tag: str, git) -> str | None:
 
 
 def tag_targets(repo, git) -> dict[str, str]:
-    output = git(repo, "for-each-ref", "refs/tags/", UPSTREAM_TAG_PREFIX,
+    """Enumerate mirrored names first, then unshadowed local names, each in ref order."""
+    output = git(repo, "for-each-ref", "--sort=refname", "refs/tags/", UPSTREAM_TAG_PREFIX,
                  "--format=%(refname)\t%(objectname)\t%(*objectname)")
     local, upstream = {}, {}
     for line in output.splitlines():
@@ -25,7 +26,9 @@ def tag_targets(repo, git) -> dict[str, str]:
             upstream[name[len(UPSTREAM_TAG_PREFIX):]] = commit
         else:
             local[name.removeprefix("refs/tags/")] = commit
-    return {**local, **upstream}
+    for name, commit in local.items():
+        upstream.setdefault(name, commit)
+    return upstream
 
 
 def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
@@ -37,4 +40,4 @@ def tags_in(repo, git, shas: set[str]) -> dict[str, list[str]]:
 
 
 def exact_tag(repo, sha: str, git) -> str | None:
-    return next((name for name, commit in sorted(tag_targets(repo, git).items()) if commit == sha), None)
+    return next((name for name, commit in tag_targets(repo, git).items() if commit == sha), None)

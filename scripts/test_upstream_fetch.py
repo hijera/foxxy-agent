@@ -1,18 +1,82 @@
 """Explicit upstream fetches keep fork and upstream tags apart."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from test_upstream import GitRepoCase
+import upstream
 
 
 class FetchTests(GitRepoCase):
+    def write_state(self, url, target=None):
+        self.write("upstream-state.yaml", f"""version: 1
+upstream: {url}
+checkpoint: {{upstream_sha: {self.base}, tag: trunk, fork_commit: {self.base}}}
+target: {{upstream_sha: {target or self.base}, tag: trunk}}
+""")
+
     def test_github_remote_identity(self):
         from upstream import canonical_repository
         url = canonical_repository("https://github.com/Owner/Project.git")
-        for remote in ("git@github.com:owner/project.git", "ssh://git@github.com/owner/project"):
+        for remote in ("git@github.com:owner/project.git", "ssh://git@github.com/owner/project",
+                       "ssh://git@github.com:22/owner/project.git", "https://user@github.com/owner/project"):
             self.assertEqual(canonical_repository(remote), url)
-        for remote in ("git@github.com:other/project", "ssh://git@github.com.evil/owner/project"):
+        for remote in ("git@github.com:other/project", "ssh://git@github.com.evil/owner/project",
+                       "ssh://git@github.com:2222/owner/project", "https://github.com@other.org/owner/project"):
             self.assertNotEqual(canonical_repository(remote), url)
+        for remote in ("source.git", "source/", "file:///repo.git", "https://example.org/repo.git"):
+            self.assertEqual(canonical_repository(remote), remote)
+
+    def test_fetch_distinguishes_independent_local_repositories(self):
+        source = self.root / "source"
+        other = self.root / "source.git"
+        for path in (source, other):
+            self.git("init", "--bare", "-q", str(path))
+        self.git("push", "-q", str(other), "HEAD:refs/heads/main")
+        self.git("remote", "add", "upstream", str(other))
+        self.write_state(source)
+        result = self.run_script("fetch", expected=2)
+        self.assertIn("does not match", result.stderr)
+        self.assertEqual(self.git("for-each-ref", "refs/remotes/upstream"), "")
+
+    def test_remote_credentials_stay_out_of_errors_and_reports(self):
+        url = "https://reader:dummy-pass@example.invalid/project.git?token=dummy-query#dummy-fragment"
+        self.write_state(url)
+        self.write("ports.yaml", f"version: 1\nupstream: {url}\nports: []\n")
+        self.git("remote", "add", "upstream", "https://dummy-other@example.invalid/wrong")
+        mismatch = self.run_script("fetch", expected=2)
+        self.assertIn("does not match", mismatch.stderr)
+        self.assertNotIn("dummy-", mismatch.stderr)
+        for command, key in (("state", "state"), ("status", "state"), ("ledger-check", "ledger")):
+            result = self.run_script(command, "--format", "json")
+            self.assertEqual(json.loads(result.stdout)[key]["upstream"], "https://example.invalid/project.git")
+        self.write_state(url, "a" * 40)
+        self.assertNotIn("dummy-", self.run_script("state", expected=2).stderr)
+        self.assertIn(url, (self.root / "upstream-state.yaml").read_text())
+
+    def test_fetch_redacts_git_diagnostics_and_successful_output(self):
+        url = "https://reader:dummy-pass@example.invalid/project?token=dummy-query"
+        self.write_state(url)
+        args = SimpleNamespace(state=None)
+        with patch("upstream.git", side_effect=[url, "", self.base, ""]) as git:
+            result = upstream.fetch_upstream(self.root, args)
+            self.assertEqual(git.call_args_list[1].args[1], "fetch")
+            self.assertEqual(result["upstream"], "https://example.invalid/project")
+            self.assertNotIn("dummy-", upstream.markdown(result))
+        with patch("upstream.git", side_effect=[url, upstream.PortError("fatal: " + url)]):
+            with self.assertRaises(upstream.PortError) as error:
+                upstream.fetch_upstream(self.root, args)
+            self.assertNotIn("dummy-", str(error.exception))
+
+    def test_revision_expressions_keep_git_semantics(self):
+        for number in range(2):
+            self.write("file", str(number))
+            self.commit("revision")
+        self.git("update-ref", "refs/upstream/tags/HEAD", "HEAD~1")
+        for revision in ("HEAD~1", "HEAD^0", "HEAD^{commit}"):
+            self.assertEqual(upstream.resolve(self.root, revision, upstream=True),
+                             self.git("rev-parse", revision).strip())
 
     def test_scan_keeps_fork_base_and_head_distinct_from_upstream_tags(self):
         self.write("change", "upstream")
@@ -68,6 +132,10 @@ selective_ports: []
         self.assertEqual(wave["target"], target)
         scan = json.loads(self.run_script("scan", "--from", self.base, "--format", "json").stdout)
         self.assertEqual(scan["target"], target)
+        self.git("-C", str(remote), "update-ref", "-d", "refs/tags/1.1.0")
+        self.run_script("fetch")
+        self.assertEqual(self.git("for-each-ref", "refs/upstream/tags/1.1.0"), "")
+        self.assertEqual(self.git("rev-parse", "refs/tags/1.1.0").strip(), self.base)
 
     def test_fetch_refuses_to_replace_a_different_upstream_remote(self):
         self.write("upstream-state.yaml", f"""version: 1

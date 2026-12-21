@@ -18,6 +18,7 @@ on:
       - "external/gateway/replyquote/*.go"
       - "scripts/ci_go_tests.py"
       - ".github/workflows/intellij-plugin.yaml"
+      - ".github/workflows/security.yaml"
       - ".github/workflows/vscode-plugin.yaml"
       - "scripts/upstream*.py"
       - "scripts/upstreamimports/**"

@@ -41,6 +41,12 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertIn("cancel-in-progress: true", self.workflow(name))
 
+    def test_helper_watches_every_workflow_covered_by_contract_tests(self):
+        triggers = yaml.load(self.workflow("upstream-helper.yaml"), Loader=yaml.BaseLoader)["on"]
+        paths = triggers["pull_request"]["paths"]
+        for name in ("tests-on-pr", "upstream-helper", "intellij-plugin", "vscode-plugin", "security"):
+            self.assertIn(f".github/workflows/{name}.yaml", paths)
+
     def test_expensive_plugin_builds_wait_for_a_ready_draft(self):
         for name in ("intellij-plugin.yaml", "vscode-plugin.yaml", "security.yaml"):
             with self.subTest(workflow=name):
@@ -50,6 +56,22 @@ class WorkflowTests(unittest.TestCase):
 
 
 class DraftTests(GitRepoCase):
+    def test_untracked_by_go_list_inputs_trigger_full_suite(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("pkg/pkg.go", "package pkg\n")
+        self.commit("Go module")
+        for path in ("internal/mention/testdata/grammar_cases.json", "features/config_migration_safety.feature",
+                     "pkg/native.c", "pkg/arch.S", "pkg/include/common.h"):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD").strip()
+                self.write(path, "fixture\n")
+                self.commit("input")
+                with patch("ci_go_tests.build_packages", return_value=[]):
+                    self.assertEqual(selected_packages(self.root, "http", base), ["./..."])
+
     def test_run_passes_each_package_as_one_argument(self):
         from ci_go_tests import main
 

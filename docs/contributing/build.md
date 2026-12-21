@@ -266,7 +266,8 @@ against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see 
 A draft pull request runs Go tests for each tag combination. After building any embedded
 UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources or
 `go:embed` inputs and follows their importers, including test imports. A change to
-`go.mod`, `go.sum`, `go.work` or `go.work.sum` runs the whole Go suite.
+`go.mod`, `go.sum`, `go.work`, `go.work.sum`, a file under `testdata/`, a `.feature`
+scenario or a native source or header runs all Go packages for that tag combination.
 Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
 and upstream-helper checks where applicable. The `ready_for_review` event starts the
 full suite, including integration, platform, race, packaging, Docker, lint and plugin
@@ -510,18 +511,21 @@ python scripts/upstream.py ledger-check
 ```
 
 Run `fetch` before scanning a remote ref. It reads the state URL, adds a missing
-`upstream` and accepts SSH and HTTPS URLs for the same GitHub repository. It refuses to
-replace a different remote. Without state, use `git fetch --no-tags upstream <ref>`
+`upstream` and accepts SSH and HTTPS URLs for the same GitHub repository. Other
+addresses and local paths must match exactly. It refuses to replace a different
+remote. Reports and fetch errors omit URL credentials, queries and fragments.
+Without state, use `git fetch --no-tags upstream <ref>`
 and record the full SHA from `FETCH_HEAD`.
 
 `fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.
-Pruning this mirror leaves all local tags intact. Short upstream release names prefer
-the mirror and fall back to local tags. Fork arguments such as `--fork-base` use Git's
-normal lookup. The helper also requests missing `selective_ports` commits by SHA.
+Pruning this mirror leaves all local tags intact. For a short upstream release name,
+the helper looks for an exact match in the mirror first. When several tags point at
+the same commit, `close-wave` prefers a mirrored tag for the checkpoint. Git resolves
+expressions such as `HEAD~1` and fork arguments such as `--fork-base` as usual.
+The helper also requests missing `selective_ports` commits by SHA.
 If the server refuses a request, fetch the branch containing that commit explicitly.
 
-`state`,
-`status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`,
+`state`, `status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`,
 `resume` and `ledger-check` are read-only apart from an optional output report. `preview`
 can also write an explicitly requested artifact bundle, `apply` writes the working tree,
 `verify --run` and `verify-wave --run` execute their plans, and `close-wave` writes its

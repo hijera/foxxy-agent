@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 from upstream_ledger import OPEN_STATUSES, PortError, SHA, ledger_from_text, load_ledger
 from upstream_ledger import STATUSES
@@ -48,10 +49,11 @@ def resolve(repo: Path, ref: str, *, upstream: bool = False) -> str:
     # reinterpret a fork revision, an explicit ref, HEAD or a pinned commit.
     if upstream and ref == "upstream/main":
         ref = "refs/remotes/upstream/main"
-    elif upstream and ref != "HEAD" and not ref.startswith("refs/") and not SHA.fullmatch(ref):
+    elif upstream and ref not in {"HEAD", "@"} and not ref.startswith("refs/") and not SHA.fullmatch(ref):
+        # An exact ref lookup cannot reinterpret HEAD~1 or tag^{commit}
+        # relative to a different object in the mirror. Peel annotated tags below.
         try:
-            return git(repo, "rev-parse", "--verify", "--end-of-options",
-                       f"{UPSTREAM_TAG_PREFIX}{ref}^{{commit}}").strip()
+            ref = git(repo, "show-ref", "--hash", "--verify", "--", UPSTREAM_TAG_PREFIX + ref).strip()
         except PortError:
             pass
     try:
@@ -70,7 +72,7 @@ def resolve_pinned_upstream(repo: Path, state: dict, ref: str, what: str) -> str
         raise PortError(
             f"Cannot resolve state {what} {ref[:12]}: the pinned upstream commit is not"
             f" in this repository. Run python scripts/upstream.py fetch to retrieve"
-            f" {state['upstream']} with its tags in the upstream namespace."
+            f" {display_repository(state['upstream'])} with its tags in the upstream namespace."
             f" If the commit is still missing, run git fetch --no-tags upstream {ref}"
             " or fetch the branch containing it."
         ) from exc
@@ -301,6 +303,8 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
     if fork_ref is None and getattr(args, "fork_base", None):
         fork_ref = resolve(repo, args.fork_base)
     ledger = ledger_for(repo, args, fork_ref)
+    if "upstream" in ledger:
+        ledger = {**ledger, "upstream": display_repository(ledger["upstream"])}
     if args.command == "ledger-check":
         return {"command": args.command, "ledger": ledger, "entries": len(ledger["ports"])}
     recorded = {entry["upstream_sha"]: entry for entry in ledger["ports"]}
@@ -363,28 +367,51 @@ def build_report(repo: Path, args: argparse.Namespace) -> dict:
 
 
 def canonical_repository(url: str) -> str:
-    value = url.strip().rstrip("/")
-    value = value.removesuffix(".git")
-    github = re.fullmatch(r"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+)", value, re.I)
-    if github:
-        return f"https://github.com/{github[1]}/{github[2]}".lower()
-    return value
+    # Only GitHub has the alias rules below. Local paths and other servers
+    # can have distinct repositories named project and project.git.
+    github = re.fullmatch(
+        r"(?:https://(?:[^/@?#\s]+@)?github\.com(?::443)?/|ssh://git@github\.com(?::22)?/|git@github\.com:)"
+        r"([\w.-]+)/([\w.-]+)/?", url, re.I | re.ASCII)
+    if not github:
+        return url
+    return f"https://github.com/{github[1]}/{github[2].removesuffix('.git')}".lower()
+
+
+def display_repository(url: str) -> str:
+    """Keep credentials and signed query strings out of reports, never rewrite saved state."""
+    if "://" not in url:
+        # Git also accepts scp-style [user@]host:path addresses.
+        return re.sub(r"^[^/@\s]+@(?=[^/:\s]+:)", "", url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "[invalid remote URL]"
+    if not parts.scheme:
+        return "[invalid remote URL]"
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
 
 
 def fetch_upstream(repo: Path, args) -> dict:
     state = state_for(repo, args, required=True)
     configured = state["upstream"]
     try:
-        remote = git(repo, "remote", "get-url", "upstream").strip()
+        remote = git(repo, "remote", "get-url", "upstream").rstrip("\r\n")
     except PortError:
-        git(repo, "remote", "add", "upstream", configured)
+        try:
+            git(repo, "remote", "add", "upstream", configured)
+        except PortError:
+            raise PortError("Cannot add upstream. Check the state URL and Git configuration.") from None
         remote = configured
     if canonical_repository(remote) != canonical_repository(configured):
-        raise PortError(f"Remote upstream {remote!r} does not match state upstream {configured!r};"
-                        " refusing to replace it")
-    git(repo, "fetch", "--prune", "--no-tags", "--no-prune-tags", "--refmap=", "upstream",
-        "+refs/heads/main:refs/remotes/upstream/main",
-        f"+refs/tags/*:{UPSTREAM_TAG_PREFIX}*")
+        raise PortError("Remote upstream does not match the repository in the state file. "
+                        "Check both addresses before fetching.")
+    try:
+        git(repo, "fetch", "--prune", "--no-tags", "--no-prune-tags", "--refmap=", "upstream",
+            "+refs/heads/main:refs/remotes/upstream/main",
+            f"+refs/tags/*:{UPSTREAM_TAG_PREFIX}*")
+    except PortError:
+        # Git and its transport helpers can echo the original URL in stderr.
+        raise PortError("Cannot fetch upstream. Check access to the remote and its main branch.") from None
     main = resolve(repo, "refs/remotes/upstream/main")
     tags = git(repo, "for-each-ref", UPSTREAM_TAG_PREFIX, "--format=%(refname)").splitlines()
     warnings = [f"Upstream tags are stored under {UPSTREAM_TAG_PREFIX}*. Fork tags are left unchanged."]
@@ -400,7 +427,7 @@ def fetch_upstream(repo: Path, args) -> dict:
                     "upstream", f"{sha}:refs/upstream/pins/{sha}")
             except PortError:
                 warnings.append(f"Could not fetch selective port {sha}. Fetch its containing branch explicitly.")
-    return {"schema_version": 1, "command": "fetch", "upstream": configured,
+    return {"schema_version": 1, "command": "fetch", "upstream": display_repository(configured),
             "upstream_main": main, "tags": len(tags), "tests_executed": False,
             "warnings": warnings}
 
@@ -437,7 +464,9 @@ def state_report(repo: Path, args) -> dict:
     # broken pin, while a tag this checkout never fetched is only reported.
     warnings = state_tag_warnings(repo, state, git)
     warnings.insert(0, "State is a pinned plan, not proof that a port is complete.")
-    return {"schema_version": 1, "command": "state", "state": public_state(state),
+    snapshot = public_state(state)
+    snapshot["upstream"] = display_repository(state["upstream"])
+    return {"schema_version": 1, "command": "state", "state": snapshot,
             "state_path": state["path"], "fork_head": fork_head,
             "base": base, "target": target, "complete": base == target,
             "remaining_commits": len(git(repo, "rev-list", f"{base}..{target}").splitlines()),

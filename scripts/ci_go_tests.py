@@ -7,6 +7,18 @@ from pathlib import Path
 import subprocess
 
 
+# Test harnesses can read fixtures across packages, and native includes need
+# not belong to the importing Go package. go list cannot trace those edges.
+NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp", ".hxx",
+                   ".inc", ".s", ".sx", ".asm", ".f", ".for", ".f90", ".swig", ".swigcxx", ".syso"}
+
+
+def requires_full_suite(path: Path) -> bool:
+    return (path.name in {"go.mod", "go.sum", "go.work", "go.work.sum"}
+            or "testdata" in path.parts or path.suffix == ".feature"
+            or path.suffix.lower() in NATIVE_SUFFIXES)
+
+
 def build_packages(root: Path, tags: str):
     # go list emits consecutive objects, including only buildable packages for
     # this matrix job. Run it after the UI build so embedded files exist.
@@ -31,7 +43,7 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
     diff = subprocess.check_output(
         ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"], cwd=root)
     paths = {Path(os.fsdecode(path)) for path in diff.split(b"\0") if path}
-    if any(path.name in {"go.mod", "go.sum", "go.work", "go.work.sum"} for path in paths):
+    if any(requires_full_suite(path) for path in paths):
         return ["./..."]
 
     touched = {path.parent for path in paths if path.suffix == ".go"}
