@@ -304,7 +304,8 @@ func lastAssistantPlainText(msgs []llm.Message) string {
 			continue
 		}
 		if s := strings.TrimSpace(msgs[i].Content); s != "" {
-			return session.StripArtifactMarkers(session.ContinuedAnswer(msgs, i))
+			// Trim only after joining so spaces at fragment boundaries survive.
+			return strings.TrimSpace(session.WithoutArtifactMarkers(session.ContinuedAnswer(msgs, i)))
 		}
 	}
 	return ""
