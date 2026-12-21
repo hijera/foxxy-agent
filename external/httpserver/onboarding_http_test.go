@@ -14,6 +14,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -169,6 +170,37 @@ models:
 	}
 }
 
+func TestOnboardingStatusKeylessEndpoints(t *testing.T) {
+	t.Setenv("DEMO_API_KEY", "")
+	for _, tc := range []struct {
+		kind, base string
+		want       bool
+	}{
+		{"openai", "bogus", false},
+		{"openai", "https:///v1", false},
+		{"openai", "ftp://server/v1", false},
+		{"openai", "http://:11434/v1", false},
+		{"openai", "http://localhost:65536/v1", false},
+		{"openai", "https://api.openai.com/v1", false},
+		{"openai", "https://API.OPENAI.COM.:443/other", false},
+		{"anthropic", "https://api.anthropic.com/v1/", false},
+		{"openai", "http://localhost:11434/v1", true},
+		{"openai", "http://192.168.1.100:8080/v1", true},
+		{"anthropic", "https://proxy.example/v1", true},
+	} {
+		t.Run(tc.base, func(t *testing.T) {
+			var status onboardingStatusDTO
+			status.inspectProviders(&config.Config{
+				Providers: []config.ProviderConfig{{Name: "demo", Type: tc.kind, APIBase: tc.base}},
+				Models:    []config.ModelEntry{{Model: "demo/model"}},
+			})
+			if status.HasConfiguredModel != tc.want {
+				t.Fatalf("has_configured_model = %v, want %v", status.HasConfiguredModel, tc.want)
+			}
+		})
+	}
+}
+
 func TestOnboardingStatusAgentModelNamesUnknownProvider(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 	body := onboardingStatusFor(t, `
@@ -220,11 +252,39 @@ func TestProviderHasCredentialsStoredNeuralDeepLogin(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"api_key":"nd-hub-key","hub":"https://hub.example"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !providerHasCredentials(home, config.ProviderConfig{Name: "neuraldeep", Type: "neuraldeep"}, true) {
-		t.Fatal("a stored hub login must count as a credential")
+	t.Setenv(llm.EnvNeuralDeepHubURL, "")
+	const mirror = "https://api.neuraldeep.tech/v1"
+	for _, tc := range []struct {
+		name, base, hub, key string
+		want                 bool
+	}{
+		{"default hub", "", "https://hub.neuraldeep.ru", "", true},
+		{"mirror hub", mirror, "HTTPS://HUB.NEURALDEEP.TECH/", "", true},
+		{"wrong hub for mirror", mirror, "https://hub.neuraldeep.ru", "", false},
+		{"wrong hub for default", "", "https://hub.neuraldeep.tech", "", false},
+		{"legacy login", mirror, "", "", true},
+		{"explicit key", mirror, "https://hub.neuraldeep.ru", "nd-key", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal(map[string]string{"api_key": "nd-hub-key", "hub": tc.hub})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{
+				Paths:     config.Paths{Home: home},
+				Providers: []config.ProviderConfig{{Name: "neuraldeep", Type: "neuraldeep", APIBase: tc.base, APIKey: tc.key}},
+				Models:    []config.ModelEntry{{Model: "neuraldeep/model"}},
+			}
+			cfg.Agent.Model = "neuraldeep/model"
+			var status onboardingStatusDTO
+			status.inspectProviders(cfg)
+			if status.HasConfiguredModel != tc.want || status.HasAgentCredentials != tc.want {
+				t.Fatalf("want configured and authenticated = %v, got %+v", tc.want, status)
+			}
+		})
 	}
 }
 

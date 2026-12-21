@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -11,6 +12,10 @@ import { ConfirmProvider } from "../components/useConfirm";
 
 let dismissed = false;
 let configured = false;
+const saveDismissal = vi.fn(async () => {
+  dismissed = true;
+  return new Response(null, { status: 204 });
+});
 
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === "/foxxycode/onboarding/status")
@@ -20,8 +25,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       has_configured_model: configured,
     });
   if (url === "/foxxycode/onboarding/dismissed" && init?.method === "PUT") {
-    dismissed = true;
-    return new Response(null, { status: 204 });
+    return saveDismissal();
   }
   if (url === "/foxxycode/events")
     return new Response(new ReadableStream(), {
@@ -37,6 +41,7 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
 beforeEach(() => {
   dismissed = false;
   configured = false;
+  saveDismissal.mockClear();
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -65,7 +70,9 @@ it.each(["web", "desktop", "editor"])(
     if (shell === "desktop") history.replaceState(null, "", "/?desktop=1");
     if (shell === "editor") history.replaceState(null, "", "/?embed=intellij");
     await launch();
-    fireEvent.click(screen.getByTestId("provider-skip"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("provider-skip"));
+    });
     expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
     expect(
       fetchMock.mock.calls.some(
@@ -87,6 +94,70 @@ it.each(["web", "desktop", "editor"])(
     expect(screen.getByTestId("provider-picker-dialog")).toBeTruthy();
   },
 );
+
+it("waits for the server and blocks repeated dismissals", async () => {
+  let finish!: (response: Response) => void;
+  saveDismissal.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await launch();
+  const skip = screen.getByTestId("provider-skip");
+  fireEvent.click(skip);
+  expect(screen.getByTestId("provider-picker-dialog")).toBeTruthy();
+  expect(skip.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(skip);
+  fireEvent.click(
+    screen.getByTestId("provider-picker-dialog").querySelector(".backdrop")!,
+  );
+  expect(saveDismissal).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish(new Response(null, { status: 204 }));
+  });
+  expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
+});
+
+it.each(["skip", "save"])(
+  "retries only the dismissal after a failed %s acknowledgement",
+  async (action) => {
+    saveDismissal.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await launch();
+    if (action === "save")
+      fireEvent.click(screen.getByTestId("provider-card-ollama"));
+    fireEvent.click(screen.getByTestId("provider-" + action));
+    const dialog = await screen.findByTestId("app-confirm-dialog");
+    expect(screen.getByTestId("provider-picker-dialog")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Retry" }));
+    });
+    expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
+    expect(saveDismissal).toHaveBeenCalledTimes(2);
+    expect(dismissed).toBe(true);
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) => url === "/foxxycode/config" && init?.method === "PUT",
+      ),
+    ).toHaveLength(action === "save" ? 1 : 0);
+  },
+);
+
+it("allows closing for this launch after a network error", async () => {
+  saveDismissal.mockRejectedValueOnce(new TypeError("offline"));
+  await launch();
+  fireEvent.click(screen.getByTestId("provider-skip"));
+  const dialog = await screen.findByTestId("app-confirm-dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close for now" }),
+    );
+  });
+  expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
+  expect(dismissed).toBe(false);
+  cleanup();
+  await launch();
+  expect(screen.getByTestId("provider-picker-dialog")).toBeTruthy();
+});
 
 it("keeps a saved keyless provider closed on the next launch", async () => {
   await launch();
@@ -111,7 +182,9 @@ it("keeps a configured alternative closed with clean browser storage", async () 
 it("does not apply another home's dismissal in the same webview", async () => {
   history.replaceState(null, "", "/?embed=intellij");
   await launch();
-  fireEvent.click(screen.getByTestId("provider-skip"));
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("provider-skip"));
+  });
   cleanup();
 
   // A new server can reuse the same address with a different FOXXYCODE_HOME.
@@ -127,7 +200,9 @@ it("remembers a skip across ports in an editor iframe that blocks cookies", asyn
   const cookies = vi.spyOn(document, "cookie", "get").mockReturnValue("");
   try {
     await launch();
-    fireEvent.click(screen.getByTestId("provider-skip"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("provider-skip"));
+    });
     cleanup();
     localStorage.clear();
     await launch();

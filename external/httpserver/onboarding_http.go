@@ -5,8 +5,10 @@ package httpserver
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -130,7 +132,7 @@ func (s *onboardingStatusDTO) inspectProviders(c *config.Config) {
 		if p.Name == agentProvider {
 			s.HasAgentCredentials = hasCredentials
 		}
-		configured[p.Name] = hasCredentials || (p.APIBase != "" && (p.Type == "openai" || p.Type == "anthropic"))
+		configured[p.Name] = hasCredentials || hasCustomModelEndpoint(p)
 	}
 	for _, m := range c.Models {
 		name, _, err := config.SplitModelRef(m.Model)
@@ -139,6 +141,34 @@ func (s *onboardingStatusDTO) inspectProviders(c *config.Config) {
 			return
 		}
 	}
+}
+
+// A custom OpenAI or Anthropic server can be keyless. Only inspect the
+// address here: startup must never dial it or run a credential command.
+func hasCustomModelEndpoint(p config.ProviderConfig) bool {
+	if (p.Type != "openai" && p.Type != "anthropic") || p.APIBase == "" {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(p.APIBase))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return false
+		}
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "" {
+		return false
+	}
+	for _, kind := range []string{"openai", "anthropic"} {
+		standard, err := url.Parse(llm.ProviderEndpoint(kind, ""))
+		if err == nil && strings.EqualFold(host, standard.Hostname()) {
+			return false
+		}
+	}
+	return true
 }
 
 // providerHasCredentials mirrors the resolution order of
@@ -161,7 +191,7 @@ func providerHasCredentials(home string, p config.ProviderConfig, cliLogin bool)
 	switch strings.TrimSpace(p.Type) {
 	case "neuraldeep":
 		st, err := llm.InspectNeuralDeepAuth(config.NeuralDeepAuthPath(home, p.Name))
-		return err == nil && st.Connected
+		return err == nil && st.Connected && st.MatchesHub(p.APIBase)
 	case "codex":
 		st, err := llm.InspectCodexAuth(config.CodexAuthPath(home, p.Name), cliLogin)
 		return err == nil && st.Connected

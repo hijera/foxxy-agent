@@ -296,7 +296,9 @@ describe("ProviderPickerDialog", () => {
   it("skip closes without save", async () => {
     const onSkip = vi.fn();
     renderPicker({ onSkip });
-    fireEvent.click(screen.getByTestId("provider-skip"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("provider-skip"));
+    });
     expect(onSkip).toHaveBeenCalled();
   });
 

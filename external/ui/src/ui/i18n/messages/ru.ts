@@ -636,6 +636,11 @@ export const messagesRu: Record<string, string> = {
   "onboarding.modelMultimodalOff":
     "Каталог провайдера не указывает ввод изображений для этой модели, поэтому она сохраняется с выключенной мультимодальностью. Включите в настройках, если модель всё же принимает изображения.",
   "onboarding.skip": "Пропустить пока",
+  "onboarding.dismissFailed": "Не удалось запомнить выбор",
+  "onboarding.dismissFailedHint":
+    "При следующем запуске FoxxyCode окно настройки провайдера может появиться снова.",
+  "onboarding.retry": "Повторить",
+  "onboarding.closeForNow": "Просто закрыть",
   "onboarding.test": "Проверить подключение",
   "onboarding.save": "Сохранить и продолжить",
   "onboarding.testOk": "Подключение работает — модели доступны.",

@@ -1,16 +1,19 @@
 // The server owns this preference so that it follows FOXXYCODE_HOME even
 // when an editor chooses another port or blocks cookies on the next launch.
-export async function dismissOnboarding(): Promise<void> {
+export async function dismissOnboarding(): Promise<boolean> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10000);
   try {
     const res = await fetch("/foxxycode/onboarding/dismissed", {
       method: "PUT",
       keepalive: true,
+      signal: controller.signal,
     });
-    if (!res.ok)
-      console.warn("Could not save onboarding dismissal", res.status);
+    return res.status === 204;
   } catch {
-    // An unavailable server must not prevent closing the picker.
-    console.warn("Could not save onboarding dismissal");
+    return false;
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 

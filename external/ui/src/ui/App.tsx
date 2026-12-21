@@ -8892,15 +8892,25 @@ export function App() {
 
   // After the onboarding form is dismissed (saved or skipped), play the guided
   // tour once — desktop shell only, and only if it has not been seen before.
-  const closeProviderPicker = useCallback(() => {
+  const closeProviderPicker = useCallback(async () => {
     // Ignore a pending startup response if the user already closed manual setup.
     providerPickerClosed.current = true;
-    void dismissOnboarding();
+    // Retrying only records the preference. A completed config save is final.
+    while (!(await dismissOnboarding())) {
+      const retry = await confirm({
+        title: t("onboarding.dismissFailed"),
+        message: t("onboarding.dismissFailedHint"),
+        confirmLabel: t("onboarding.retry"),
+        cancelLabel: t("onboarding.closeForNow"),
+        initialFocus: "confirm",
+      });
+      if (!retry) break;
+    }
     setShowProviderPicker(false);
     if (isDesktopShell() && !isTourSeen()) {
       setShowTour(true);
     }
-  }, []);
+  }, [confirm]);
 
   // "Restart onboarding" in Settings: close settings, clear the tour-seen flag
   // so it can replay, and reopen the provider form.
@@ -10080,7 +10090,7 @@ export function App() {
           open={showProviderPicker}
           onSaved={() => {
             setConfigEpoch((e) => e + 1);
-            closeProviderPicker();
+            return closeProviderPicker();
           }}
           onSkip={closeProviderPicker}
         />

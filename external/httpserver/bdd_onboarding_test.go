@@ -254,8 +254,8 @@ func (s *onboardingBDDState) dismissAndRestart() error {
 	if err != nil {
 		return err
 	}
-	if st["dismissed"] != false {
-		return fmt.Errorf("expected dismissed=false for a fresh profile: %v", st)
+	if st["dismissed"] != false || st["has_configured_model"] != false {
+		return fmt.Errorf("expected setup to open for a fresh profile: %v", st)
 	}
 	// Repeated dismissals from different windows must be harmless.
 	for range 2 {
@@ -316,7 +316,10 @@ func (s *onboardingBDDState) statusKeepsPickerClosed() error {
 }
 
 func (s *onboardingBDDState) statusReportsMissingAgentCredentials() error {
-	st := s.lastStatus
+	st, err := s.fetchStatus()
+	if err != nil {
+		return err
+	}
 	if st["has_agent_credentials"] != false {
 		return fmt.Errorf("has_agent_credentials = %v, want false: %+v", st["has_agent_credentials"], st)
 	}
