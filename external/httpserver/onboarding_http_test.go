@@ -245,6 +245,50 @@ func TestProviderHasCredentialsDoesNotRunKeyCommand(t *testing.T) {
 	}
 }
 
+func TestOnboardingStatusCodexRequiresChatGPTLogin(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	for _, tc := range []struct {
+		name, key, command, env string
+		login                   bool
+	}{
+		{"literal key", "unused", "", "", false},
+		{"key command", "", "exit 1", "", false},
+		{"environment", "", "", "unused", false},
+		{"stored login", "", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DEMO_API_KEY", tc.env)
+			home := t.TempDir()
+			if tc.login {
+				path := config.CodexAuthPath(home, "demo")
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(`{"auth_mode":"chatgpt","tokens":{"access_token":"test"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := &config.Config{
+				Paths: config.Paths{Home: home},
+				Providers: []config.ProviderConfig{
+					{Name: "openai", Type: "openai"},
+					{Name: "demo", Type: "codex", APIKey: tc.key, APIKeyCommand: tc.command},
+				},
+				Models: []config.ModelEntry{{Model: "openai/gpt-4o"}, {Model: "demo/model"}},
+			}
+			for _, model := range []string{"openai/gpt-4o", "demo/model"} {
+				cfg.Agent.Model = model
+				var status onboardingStatusDTO
+				status.inspectProviders(cfg)
+				if status.HasConfiguredModel != tc.login || status.HasAgentCredentials != (tc.login && model == "demo/model") {
+					t.Errorf("agent.model = %s: has_configured_model = %v, has_agent_credentials = %v", model, status.HasConfiguredModel, status.HasAgentCredentials)
+				}
+			}
+		})
+	}
+}
+
 func TestProviderHasCredentialsStoredNeuralDeepLogin(t *testing.T) {
 	t.Setenv("NEURALDEEP_API_KEY", "")
 	home := t.TempDir()

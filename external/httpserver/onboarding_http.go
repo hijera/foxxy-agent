@@ -171,22 +171,16 @@ func hasCustomModelEndpoint(p config.ProviderConfig) bool {
 	return true
 }
 
-// providerHasCredentials mirrors the resolution order of
-// config.ProviderConfig.EffectiveAPIKey plus the managed OAuth logins, but
-// without executing anything: a non-empty api_key (a literal, "~", or a
-// "${VAR}" reference that failed to expand all count - the user did configure
-// one), an api_key_command (never run here - the status is read on every UI
-// start and must not spawn a shell), the conventional NAME_API_KEY variable, or
-// a stored login for neuraldeep, codex or devin.
+// Count configured key sources without executing commands or resolving
+// placeholders. Codex ignores all API key sources and uses ChatGPT login.
 func providerHasCredentials(home string, p config.ProviderConfig, cliLogin bool) bool {
-	if strings.TrimSpace(p.APIKey) != "" {
-		return true
-	}
-	if strings.TrimSpace(p.APIKeyCommand) != "" {
-		return true
-	}
-	if env := config.ProviderAPIKeyEnvVarName(p.Name); env != "" && strings.TrimSpace(os.Getenv(env)) != "" {
-		return true
+	if p.TakesAPIKey() {
+		if strings.TrimSpace(p.APIKey) != "" || strings.TrimSpace(p.APIKeyCommand) != "" {
+			return true
+		}
+		if env := config.ProviderAPIKeyEnvVarName(p.Name); env != "" && strings.TrimSpace(os.Getenv(env)) != "" {
+			return true
+		}
 	}
 	switch strings.TrimSpace(p.Type) {
 	case "neuraldeep":
