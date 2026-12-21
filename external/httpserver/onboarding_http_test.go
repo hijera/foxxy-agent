@@ -26,7 +26,7 @@ func onboardingStatusFor(t *testing.T, yml string) map[string]interface{} {
 	if err := os.WriteFile(cfgPath, []byte(yml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(cfgPath)
+	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: home, Config: cfgPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +125,32 @@ agent:
 	}
 	if body["has_configured_model"] != false {
 		t.Fatalf("a keyless OpenAI placeholder is not configured: %v", body)
+	}
+}
+
+func TestOnboardingDismissalIsScopedToHome(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	if err := saveOnboardingDismissal(first); err != nil {
+		t.Fatal(err)
+	}
+	if !onboardingDismissed(first) || onboardingDismissed(second) {
+		t.Fatal("only the first profile should have dismissed setup")
+	}
+}
+
+func TestOnboardingStatusProviderSpaceBeforeSlash(t *testing.T) {
+	body := onboardingStatusFor(t, `
+providers:
+  - name: demo
+    type: openai
+    api_key: demo-key
+models:
+  - model: "demo /gpt-4o"
+agent:
+  model: "demo /gpt-4o"
+`)
+	if body["has_configured_model"] != true || body["has_agent_credentials"] != true {
+		t.Fatalf("provider resolution must match FindProvider: %v", body)
 	}
 }
 

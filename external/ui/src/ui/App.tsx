@@ -205,7 +205,6 @@ import { NavRail } from "./nav/NavRail";
 import {
   dismissOnboarding,
   fetchOnboardingStatus,
-  isOnboardingDismissed,
   shouldShowOnboarding,
 } from "./onboarding/onboardingStatus";
 import { ProviderPickerDialog } from "./onboarding/ProviderPickerDialog";
@@ -1454,6 +1453,7 @@ export function App() {
     configEpochRef.current = configEpoch;
   }, [configEpoch]);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
+  const providerPickerClosed = useRef(false);
   const [showTour, setShowTour] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(
     () =>
@@ -3757,11 +3757,10 @@ export function App() {
 
   // Only automatic startup honours dismissal. Settings can always reopen it.
   useEffect(() => {
-    if (isOnboardingDismissed()) return;
     let active = true;
     void (async () => {
       const status = await fetchOnboardingStatus();
-      if (active && shouldShowOnboarding(status) && !isOnboardingDismissed()) {
+      if (active && !providerPickerClosed.current && shouldShowOnboarding(status)) {
         setShowProviderPicker(true);
       }
     })();
@@ -8894,7 +8893,9 @@ export function App() {
   // After the onboarding form is dismissed (saved or skipped), play the guided
   // tour once — desktop shell only, and only if it has not been seen before.
   const closeProviderPicker = useCallback(() => {
-    dismissOnboarding();
+    // Ignore a pending startup response if the user already closed manual setup.
+    providerPickerClosed.current = true;
+    void dismissOnboarding();
     setShowProviderPicker(false);
     if (isDesktopShell() && !isTourSeen()) {
       setShowTour(true);

@@ -10,7 +10,7 @@
 ## Unreleased — 2026-12-21
 
 **FoxxyCode remembers when you skip provider setup.**
-The provider picker stays closed after you choose “Skip for now” or if any model already has a configured provider. You can reopen it from Settings → Appearance → Restart onboarding.
+The provider picker stays closed after you choose “Skip for now” or if any model already has a configured provider. Each FoxxyCode profile remembers this choice even when the server port changes. You can reopen it from Settings → Appearance → Restart onboarding.
 
 ## 0.3.75 — 2026-12-21
 

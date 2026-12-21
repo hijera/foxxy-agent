@@ -3,6 +3,12 @@ Feature: One configured model keeps onboarding closed
   The status still reports missing credentials for the agent's default model.
 
   @http
+  Scenario: Skipping setup survives a server restart in the same profile
+    Given a foxxycode HTTP server with a fresh profile
+    When I dismiss onboarding and restart the server
+    Then the onboarding status reports a dismissal without creating a config file
+
+  @http
   Scenario: Retyping a keyless openai provider to neuraldeep saves without reopening onboarding
     Given a foxxycode HTTP server whose config has a keyed neuraldeep agent provider and a keyless openai provider
     When I retype the openai provider to neuraldeep through the settings REST flow

@@ -9,9 +9,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ConfirmProvider } from "../components/useConfirm";
 
+let dismissed = false;
+let configured = false;
+
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === "/foxxycode/onboarding/status")
-    return Response.json({ first_run: true });
+    return Response.json({
+      first_run: true,
+      dismissed,
+      has_configured_model: configured,
+    });
+  if (url === "/foxxycode/onboarding/dismissed" && init?.method === "PUT") {
+    dismissed = true;
+    return new Response(null, { status: 204 });
+  }
   if (url === "/foxxycode/events")
     return new Response(new ReadableStream(), {
       headers: { "Content-Type": "text/event-stream" },
@@ -24,6 +35,8 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
 });
 
 beforeEach(() => {
+  dismissed = false;
+  configured = false;
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -55,8 +68,11 @@ it.each(["web", "desktop", "editor"])(
     fireEvent.click(screen.getByTestId("provider-skip"));
     expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
     expect(
-      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+      fetchMock.mock.calls.some(
+        ([url, init]) => url === "/foxxycode/config" && init?.method === "PUT",
+      ),
     ).toBe(false);
+    expect(dismissed).toBe(true);
     cleanup();
 
     // The desktop server picks a fresh port, so its previous origin's
@@ -79,18 +95,41 @@ it("keeps a saved keyless provider closed on the next launch", async () => {
     fireEvent.click(screen.getByTestId("provider-save"));
   });
   expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
+  expect(dismissed).toBe(true);
   cleanup();
   await launch();
   expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
 });
 
-it("remembers a skip in an editor iframe that blocks cookies", async () => {
+it("keeps a configured alternative closed with clean browser storage", async () => {
+  configured = true;
+  await launch();
+  expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
+  expect(dismissed).toBe(false);
+});
+
+it("does not apply another home's dismissal in the same webview", async () => {
+  history.replaceState(null, "", "/?embed=intellij");
+  await launch();
+  fireEvent.click(screen.getByTestId("provider-skip"));
+  cleanup();
+
+  // A new server can reuse the same address with a different FOXXYCODE_HOME.
+  dismissed = false;
+  document.cookie = "foxxycode_onboarding_dismissed=1; Path=/";
+  localStorage.setItem("foxxycode_onboarding_dismissed:local", "1");
+  await launch();
+  expect(screen.getByTestId("provider-picker-dialog")).toBeTruthy();
+});
+
+it("remembers a skip across ports in an editor iframe that blocks cookies", async () => {
   history.replaceState(null, "", "/?embed=vscode");
   const cookies = vi.spyOn(document, "cookie", "get").mockReturnValue("");
   try {
     await launch();
     fireEvent.click(screen.getByTestId("provider-skip"));
     cleanup();
+    localStorage.clear();
     await launch();
     expect(screen.queryByTestId("provider-picker-dialog")).toBeNull();
   } finally {

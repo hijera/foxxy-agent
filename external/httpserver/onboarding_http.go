@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -14,10 +15,52 @@ import (
 
 func (s *Server) registerOnboardingRoutes() {
 	s.mux.HandleFunc("GET /foxxycode/onboarding/status", s.foxxycodeOnboardingStatusGet)
+	s.mux.HandleFunc("PUT /foxxycode/onboarding/dismissed", s.foxxycodeOnboardingDismiss)
+}
+
+// Keep the marker in the agent home. Editor webviews can change origin on
+// every launch, and different homes can share the same loopback address.
+const onboardingMarker = "onboarding.dismissed"
+
+func onboardingDismissed(home string) bool {
+	if home == "" {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(home, onboardingMarker))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (s *Server) foxxycodeOnboardingDismiss(w http.ResponseWriter, _ *http.Request) {
+	c := s.activeCfg()
+	if c == nil || c.Paths.Home == "" {
+		writeFoxxyCodeConfigErr(w, http.StatusInternalServerError, "profile unavailable")
+		return
+	}
+	if err := saveOnboardingDismissal(c.Paths.Home); err != nil {
+		s.log.Error("save onboarding dismissal", "error", err)
+		writeFoxxyCodeConfigErr(w, http.StatusInternalServerError, "could not save onboarding dismissal")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func saveOnboardingDismissal(home string) error {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(home, onboardingMarker), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if os.IsExist(err) && onboardingDismissed(home) {
+			return nil
+		}
+		return err
+	}
+	return f.Close()
 }
 
 type onboardingStatusDTO struct {
 	FirstRun      bool `json:"first_run"`
+	Dismissed     bool `json:"dismissed"`
 	HasConfig     bool `json:"has_config"`
 	HasProviders  bool `json:"has_providers"`
 	HasModels     bool `json:"has_models"`
@@ -52,6 +95,7 @@ func (s *Server) foxxycodeOnboardingStatusGet(w http.ResponseWriter, r *http.Req
 
 	dto := onboardingStatusDTO{
 		FirstRun:      firstRun,
+		Dismissed:     onboardingDismissed(c.Paths.Home),
 		HasConfig:     hasConfig,
 		HasProviders:  hasProviders,
 		HasModels:     hasModels,
@@ -76,6 +120,7 @@ func (s *Server) foxxycodeOnboardingStatusGet(w http.ResponseWriter, r *http.Req
 // OpenAI placeholder with no key or endpoint still needs setup.
 func (s *onboardingStatusDTO) inspectProviders(c *config.Config) {
 	agentProvider, _, _ := config.SplitModelRef(c.Agent.Model)
+	agentProvider = strings.TrimSpace(agentProvider)
 	configured := make(map[string]bool, len(c.Providers))
 	for _, p := range c.Providers {
 		hasCredentials := providerHasCredentials(c.Paths.Home, p, c.ProviderMayUseCLILogin(p.Name, p.Type))
@@ -89,7 +134,7 @@ func (s *onboardingStatusDTO) inspectProviders(c *config.Config) {
 	}
 	for _, m := range c.Models {
 		name, _, err := config.SplitModelRef(m.Model)
-		if err == nil && configured[name] {
+		if err == nil && configured[strings.TrimSpace(name)] {
 			s.HasConfiguredModel = true
 			return
 		}

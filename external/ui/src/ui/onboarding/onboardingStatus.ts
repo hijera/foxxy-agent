@@ -1,53 +1,22 @@
-import { isDesktopShell } from "../desktopShell";
-import { isEditorEmbed } from "../embedShell";
-import { envStorageSuffix } from "../env/remoteEnv";
-
-const DISMISSED = "foxxycode_onboarding_dismissed";
-
-// Desktop and editor launchers can pick a new loopback port on each launch.
-// Only their local server needs a cookie shared across ports. Keep ordinary
-// web servers and remote environments independent.
-function needsHostCookie(): boolean {
-  return (
-    envStorageSuffix() === "local" && (isDesktopShell() || isEditorEmbed())
-  );
-}
-
-export function isOnboardingDismissed(): boolean {
+// The server owns this preference so that it follows FOXXYCODE_HOME even
+// when an editor chooses another port or blocks cookies on the next launch.
+export async function dismissOnboarding(): Promise<void> {
   try {
-    if (localStorage.getItem(`${DISMISSED}:${envStorageSuffix()}`) === "1")
-      return true;
+    const res = await fetch("/foxxycode/onboarding/dismissed", {
+      method: "PUT",
+      keepalive: true,
+    });
+    if (!res.ok)
+      console.warn("Could not save onboarding dismissal", res.status);
   } catch {
-    // The host cookie may still be available.
-  }
-  try {
-    return (
-      needsHostCookie() &&
-      document.cookie.split(";").some((c) => c.trim() === `${DISMISSED}=1`)
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function dismissOnboarding(): void {
-  // An editor iframe may silently reject cookies. Keep a per-origin copy too.
-  try {
-    localStorage.setItem(`${DISMISSED}:${envStorageSuffix()}`, "1");
-  } catch {
-    // The host cookie may still be available.
-  }
-  try {
-    if (needsHostCookie()) {
-      document.cookie = `${DISMISSED}=1; Path=/; Max-Age=31536000; SameSite=Lax`;
-    }
-  } catch {
-    // Blocked storage must not prevent closing the picker.
+    // An unavailable server must not prevent closing the picker.
+    console.warn("Could not save onboarding dismissal");
   }
 }
 
 export type OnboardingStatus = {
   first_run: boolean;
+  dismissed?: boolean;
   has_config: boolean;
   has_providers: boolean;
   has_models: boolean;
@@ -78,7 +47,7 @@ export async function fetchOnboardingStatus(): Promise<OnboardingStatus | null> 
 }
 
 export function shouldShowOnboarding(status: OnboardingStatus | null): boolean {
-  if (!status) return false;
+  if (!status || status.dismissed) return false;
   if (status.has_configured_model !== undefined)
     return !status.has_configured_model;
   // Older servers only report credentials for the agent's default provider.

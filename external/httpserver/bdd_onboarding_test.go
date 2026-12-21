@@ -105,6 +105,10 @@ agent:
 	if err := os.WriteFile(cfgPath, []byte(yml), 0o600); err != nil {
 		return err
 	}
+	return s.serveProfile()
+}
+
+func (s *onboardingBDDState) serveProfile() error {
 	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: s.home, CWD: s.home})
 	if err != nil {
 		return err
@@ -245,6 +249,44 @@ func (s *onboardingBDDState) savedConfigHoldsOpenAIAsNeuralDeep() error {
 	return nil
 }
 
+func (s *onboardingBDDState) dismissAndRestart() error {
+	st, err := s.fetchStatus()
+	if err != nil {
+		return err
+	}
+	if st["dismissed"] != false {
+		return fmt.Errorf("expected dismissed=false for a fresh profile: %v", st)
+	}
+	// Repeated dismissals from different windows must be harmless.
+	for range 2 {
+		req, err := http.NewRequest(http.MethodPut, s.ts.URL+"/foxxycode/onboarding/dismissed", nil)
+		if err != nil {
+			return err
+		}
+		res, err := s.ts.Client().Do(req)
+		if err != nil {
+			return err
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("dismiss returned %d", res.StatusCode)
+		}
+	}
+	s.ts.Close()
+	return s.serveProfile()
+}
+
+func (s *onboardingBDDState) checkDismissed() error {
+	st, err := s.fetchStatus()
+	if err != nil {
+		return err
+	}
+	if st["dismissed"] != true || st["has_config"] != false {
+		return fmt.Errorf("expected a dismissal without config.yaml: %v", st)
+	}
+	return nil
+}
+
 func (s *onboardingBDDState) fetchStatus() (map[string]any, error) {
 	res, err := http.Get(s.ts.URL + "/foxxycode/onboarding/status")
 	if err != nil {
@@ -332,6 +374,9 @@ func initializeOnboardingScenario(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 
+	sc.Step(`^a foxxycode HTTP server with a fresh profile$`, s.serveProfile)
+	sc.Step(`^I dismiss onboarding and restart the server$`, s.dismissAndRestart)
+	sc.Step(`^the onboarding status reports a dismissal without creating a config file$`, s.checkDismissed)
 	sc.Step(`^OPENAI_API_KEY is set in the environment$`, s.openAIKeyInEnv)
 	sc.Step(`^the agent model is going to point at the openai provider$`, s.agentWillPointAtOpenAI)
 	sc.Step(`^a foxxycode HTTP server whose config has a keyed neuraldeep agent provider and a keyless openai provider$`, s.startServer)

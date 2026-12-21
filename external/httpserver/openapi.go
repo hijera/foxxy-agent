@@ -791,6 +791,16 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/foxxycode/onboarding/dismissed": map[string]interface{}{
+				"put": map[string]interface{}{
+					"summary":     "Remember dismissal of provider setup for this FoxxyCode home",
+					"operationId": "foxxycodeOnboardingDismiss",
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "Dismissal recorded or already present. Configuration is unchanged."},
+						"500": errorResponseRef(),
+					},
+				},
+			},
 			"/foxxycode/onboarding/status": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "First-run onboarding status",
@@ -4674,6 +4684,7 @@ func openAPISpec() map[string]interface{} {
 						"has_providers":         map[string]string{"type": "boolean"},
 						"has_models":            map[string]string{"type": "boolean"},
 						"has_agent_model":       map[string]string{"type": "boolean"},
+						"dismissed":             map[string]string{"type": "boolean", "description": "Setup was previously skipped or saved in this FoxxyCode home."},
 						"has_configured_model":  map[string]string{"type": "boolean", "description": "At least one model names a provider with a credential source or an explicit OpenAI-compatible or Anthropic-compatible api_base. No connection is attempted."},
 						"has_agent_credentials": map[string]string{"type": "boolean", "description": "The provider named by agent.model has a credential source (api_key, api_key_command, NAME_API_KEY, or a stored NeuralDeep, ChatGPT or Devin login)."},
 						"missing_api_keys":      map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Providers with no credential source at all. Informational; the picker is not gated on it."},
