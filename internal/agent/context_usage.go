@@ -61,6 +61,7 @@ func (a *Agent) setContextBreakdown(b *session.ContextBreakdown, persist bool) {
 
 // contextWindowState resolves a model's window using the manager's cache.
 type contextWindowState interface {
+	ContextWindow(cfg *config.Config) (tokens int, source string)
 	ContextWindowFor(cfg *config.Config, modelRef string) (tokens int, source string)
 }
 
@@ -111,6 +112,9 @@ func (a *Agent) contextWindowFor(modelRef string) (tokens int, source string) {
 		modelRef = a.requestModelID()
 	}
 	if cw, ok := a.state.(contextWindowState); ok {
+		if modelRef == a.state.EffectiveModelID(a.cfg) {
+			return cw.ContextWindow(a.cfg)
+		}
 		return cw.ContextWindowFor(a.cfg, modelRef)
 	}
 	ent := a.cfg.FindModelEntry(modelRef)

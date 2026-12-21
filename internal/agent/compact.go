@@ -649,11 +649,7 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	}
 	res, err := a.CompactSession(ctx, CompactOptions{})
 	scale := a.providerScale()
-	if errors.Is(err, ErrNothingToCompact) {
-		if a.inTurnFoldSpent {
-			// The previous fold already reported why it will not be retried.
-			return false
-		}
+	if errors.Is(err, ErrNothingToCompact) && !a.inTurnFoldSpent {
 		// No earlier turn to fold: the window holds the turn being answered and
 		// nothing else, so the turn's own earlier steps are what there is.
 		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
@@ -661,12 +657,14 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrNothingToCompact):
-			// Over the threshold with only the prompt being answered and its
-			// latest step in the window: said once per turn, not before every
-			// step of it.
+			// Explain the skip once per turn, even if every step is over the threshold.
 			if !a.autoCompactSkipLogged {
 				a.autoCompactSkipLogged = true
-				a.log.Info("auto-compaction skipped: no earlier turn and no earlier step of this turn to fold, the prompt being answered and its latest step stay verbatim",
+				reason := "no earlier turn and no earlier step of this turn to fold, the prompt being answered and its latest step stay verbatim"
+				if a.inTurnFoldSpent {
+					reason = "the previous in-turn fold left the request over the threshold"
+				}
+				a.log.Info("auto-compaction skipped: "+reason,
 					"contextTokens", used,
 					"contextWindow", window,
 					"contextWindowSource", source,

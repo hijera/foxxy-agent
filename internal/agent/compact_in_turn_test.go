@@ -1318,6 +1318,9 @@ func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T
 	if len(provider.requests) != 1 {
 		t.Fatalf("the summarizer was asked %d times, want only the first fold", len(provider.requests))
 	}
+	if !strings.Contains(logs.String(), "auto-compaction skipped: the previous in-turn fold left the request over the threshold") {
+		t.Fatalf("the skip must explain the spent fold:\n%s", logs)
+	}
 	if got := strings.Count(logs.String(), "auto-compaction skipped"); got != 1 {
 		t.Fatalf("the skip was logged %d times, want once:\n%s", got, logs)
 	}
