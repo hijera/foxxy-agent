@@ -203,6 +203,7 @@ import type { WorkspaceContext } from "./chat/workspaceContext";
 import { setHostShell } from "./chat/hostShell";
 import { NavRail } from "./nav/NavRail";
 import {
+  dismissOnboarding,
   fetchOnboardingStatus,
   shouldShowOnboarding,
 } from "./onboarding/onboardingStatus";
@@ -1452,6 +1453,7 @@ export function App() {
     configEpochRef.current = configEpoch;
   }, [configEpoch]);
   const [showProviderPicker, setShowProviderPicker] = useState(false);
+  const providerPickerClosed = useRef(false);
   const [showTour, setShowTour] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(
     () =>
@@ -3753,15 +3755,18 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [configEpoch]);
 
-  // Onboarding is decided once per page load. It used to re-run on configEpoch,
-  // so every Settings save re-fetched the status and reopened a picker the user
-  // had already dismissed. Re-entry is the "Restart onboarding" button
-  // (restartOnboarding below), not a save.
+  // Only automatic startup honours dismissal. Settings can always reopen it.
   useEffect(() => {
+    let active = true;
     void (async () => {
       const status = await fetchOnboardingStatus();
-      setShowProviderPicker(shouldShowOnboarding(status));
+      if (active && !providerPickerClosed.current && shouldShowOnboarding(status)) {
+        setShowProviderPicker(true);
+      }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Apply the opened session's saved mode/model/reasoning once the backends
@@ -8887,11 +8892,25 @@ export function App() {
 
   // After the onboarding form is dismissed (saved or skipped), play the guided
   // tour once — desktop shell only, and only if it has not been seen before.
-  const maybeStartTour = useCallback(() => {
+  const closeProviderPicker = useCallback(async () => {
+    // Ignore a pending startup response if the user already closed manual setup.
+    providerPickerClosed.current = true;
+    // Retrying only records the preference. A completed config save is final.
+    while (!(await dismissOnboarding())) {
+      const retry = await confirm({
+        title: t("onboarding.dismissFailed"),
+        message: t("onboarding.dismissFailedHint"),
+        confirmLabel: t("onboarding.retry"),
+        cancelLabel: t("onboarding.closeForNow"),
+        initialFocus: "confirm",
+      });
+      if (!retry) break;
+    }
+    setShowProviderPicker(false);
     if (isDesktopShell() && !isTourSeen()) {
       setShowTour(true);
     }
-  }, []);
+  }, [confirm]);
 
   // "Restart onboarding" in Settings: close settings, clear the tour-seen flag
   // so it can replay, and reopen the provider form.
@@ -10070,14 +10089,10 @@ export function App() {
         <ProviderPickerDialog
           open={showProviderPicker}
           onSaved={() => {
-            setShowProviderPicker(false);
             setConfigEpoch((e) => e + 1);
-            maybeStartTour();
+            return closeProviderPicker();
           }}
-          onSkip={() => {
-            setShowProviderPicker(false);
-            maybeStartTour();
-          }}
+          onSkip={closeProviderPicker}
         />
         <GuidedTour
           open={showTour}
