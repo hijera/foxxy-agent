@@ -1,6 +1,9 @@
 """Waves cut an interleaved range into reviewable release-sized pieces."""
 
 import json
+import shutil
+import subprocess
+import unittest
 
 from test_upstream import GitRepoCase
 from upstream_wave import numstat_rows, plan_cost_cuts
@@ -20,6 +23,27 @@ class WaveTests(GitRepoCase):
     def wave(self, *args, expected=0):
         return self.run_script("wave", "--from", self.base, "--to", "HEAD",
                                "--format", "json", *args, expected=expected)
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "SSH signing requires ssh-keygen")
+    def test_signed_commit_with_signature_display_enabled(self):
+        # Keep the temporary signing key out of the worktree and the user's keyring.
+        key = self.root / ".git" / "test-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        signers = key.parent / "allowed_signers"
+        signers.write_text("test@example.invalid " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                           encoding="utf-8", newline="\n")
+        self.git("config", "gpg.format", "ssh")
+        self.git("config", "user.signingkey", key.as_posix())
+        self.git("config", "gpg.ssh.allowedSignersFile", signers.as_posix())
+        self.git("commit", "-q", "--allow-empty", "-S", "-m", "signed release")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("config", "log.showSignature", "true")
+        self.assertNotEqual(self.git("log", "-1", "--format=%H").strip(), target)
+        scan = json.loads(self.run_script("scan", "--from", self.base, "--to", "HEAD",
+                                          "--format", "json").stdout)
+        self.assertEqual([item["sha"] for item in scan["commits"]], [target])
+        wave = json.loads(self.wave().stdout)
+        self.assertEqual(wave["waves"][0]["shas"], [target])
 
     def test_wave_cuts_at_release_tag_boundaries(self):
         shas = self.tagged(3)

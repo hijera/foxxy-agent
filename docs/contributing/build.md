@@ -269,9 +269,16 @@ UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources 
 tests importers when a dependency disappears after a deletion or build tag change.
 CI tests all Go packages for that tag combination when a change touches `go.mod`,
 `go.sum`, `go.work`, `go.work.sum`, `testdata/`, a `.feature` scenario or native
-sources and headers. The same applies to files that tests read directly, including
+sources and headers. The same applies to shared build inputs, including
 `Dockerfile`, `Makefile`, files under `packaging/` or `.github/workflows/`, shell and
 PowerShell scripts under `scripts/` and non-Go files under `editors/`.
+
+For files read directly by specific Go tests, `TEST_INPUTS` in `scripts/ci_go_tests.py`
+maps paths to the packages that read them. For example, changing `.dockerignore`
+selects `internal/update`, and changing `docs/config.schema.json` selects
+`internal/config`. These test inputs alone do not trigger tests of the packages'
+importers. Add a mapping when a test starts reading another repository file directly.
+
 Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
 and upstream-helper checks where applicable. The `ready_for_review` event starts the
 full suite, including integration, platform, race, packaging, Docker, lint and plugin
@@ -602,6 +609,8 @@ Completed/skipped records have `remaining: []`. Update a record when its status
 changes; duplicate upstream SHAs, duplicate YAML keys and unknown fields are
 errors. Optional top-level `notes` holds text about ledger coverage.
 
+`scan` and `wave` read the same commit IDs regardless of the Git setting
+`log.showSignature`. The reports do not verify signatures.
 `scan` retains all commits for review and adds their `port` status. JSON also
 exposes `pending_commits` (unreviewed/partial/deferred SHAs in the range) and
 `backlog` (all partial/deferred entries outside it, whose relevance to the target

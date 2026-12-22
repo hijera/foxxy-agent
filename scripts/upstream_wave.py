@@ -22,8 +22,9 @@ def numstat_rows(output: str):
 
 
 def commit_log(repo, base: str, target: str, git) -> list[dict]:
+    # log.showSignature would prepend human-readable diagnostics to each signed SHA.
     packed = [field.lstrip("\n") for field in git(
-        repo, "log", "--reverse", "--topo-order", "--format=%H%x00%s%x00%P%x00",
+        repo, "log", "--no-show-signature", "--reverse", "--topo-order", "--format=%H%x00%s%x00%P%x00",
         f"{base}..{target}").split("\0")]
     return [{"sha": packed[i], "subject": packed[i + 1], "parents": packed[i + 2].split()}
             for i in range(0, len(packed) - 2, 3) if packed[i]]

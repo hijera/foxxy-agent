@@ -60,6 +60,40 @@ class WorkflowTests(unittest.TestCase):
 
 
 class DraftTests(GitRepoCase):
+    def test_direct_test_inputs_select_only_their_buildable_readers(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        for package in ("update", "forkguard", "rules", "config", "platform", "docsgen", "unrelated"):
+            self.write(f"internal/{package}/pkg.go", f"package {package}\n")
+        self.write("app/app.go", 'package app\nimport _ "example.org/sample/internal/config"\n')
+        self.write("external/scheduler/tools/pkg.go", "//go:build scheduler\n\npackage tools\n")
+        self.commit("packages")
+        for path, readers in (
+            (".dockerignore", ["internal/update"]),
+            ("docker-compose.yml", ["internal/update"]),
+            ("UPSTREAM_SYNC.md", ["internal/forkguard"]),
+            (".cursor/rules/upstream-divergences.mdc", ["internal/forkguard", "internal/rules"]),
+            (".claude/rules/upstream-divergences.md", ["internal/forkguard", "internal/rules"]),
+            ("docs/config.schema.json", ["internal/config"]),
+            ("external/ui/src/ui/i18n/__fixtures__/ui-schema.json", ["internal/config"]),
+            ("docs/assets/foxxycode-logo-wordmark.svg", ["internal/update"]),
+            ("docs/ru/README.md", ["internal/docsgen"]),
+            ("internal/unrelated/new.go", ["internal/forkguard", "internal/platform", "internal/unrelated"]),
+        ):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD").strip()
+                self.write(path, "package unrelated\n" if path.endswith(".go") else "changed\n")
+                self.commit("direct input")
+                self.assertEqual(selected_packages(self.root, "", base), ["./" + p for p in readers])
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("external/ui/src/ui/i18n/messages/en.ts", "export default {}\n")
+        self.commit("localization")
+        self.assertEqual(selected_packages(self.root, "", base), ["./internal/update"])
+        self.assertEqual(selected_packages(self.root, "scheduler", base),
+                         ["./external/scheduler/tools", "./internal/update"])
+
     def test_untracked_by_go_list_inputs_trigger_full_suite(self):
         from ci_go_tests import selected_packages
 

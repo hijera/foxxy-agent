@@ -1,6 +1,7 @@
 """Run the full Go suite or select packages in a draft PR's actual build."""
 
 from collections import defaultdict
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,21 @@ import subprocess
 # not belong to the importing Go package. go list cannot trace those edges.
 NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp", ".hxx",
                    ".inc", ".s", ".sx", ".asm", ".f", ".for", ".f90", ".swig", ".swigcxx", ".syso"}
+
+# These tests read repository files outside their package without go:embed.
+# Patterns match the full repository-relative path, including directory separators.
+TEST_INPUTS = {
+    "internal/config": ("docs/config.schema.json", "external/ui/src/ui/i18n/__fixtures__/ui-schema.json"),
+    "internal/docsgen": ("docs/ru/README.md", "docs/nav.yaml", "docs/ru/nav.yaml"),
+    "internal/forkguard": ("UPSTREAM_SYNC.md", ".cursor/rules/upstream-divergences.mdc",
+                           ".claude/rules/upstream-divergences.md", "*.go"),
+    "internal/platform": ("cmd/*.go", "internal/*.go", "external/*.go"),
+    "internal/rules": (".cursor/rules/*.mdc", ".claude/rules/*.md", "CLAUDE.md", ".codex/rules.md"),
+    "internal/update": (".dockerignore", "docker-compose.yml", "docs/assets/*",
+                        "external/ui/src/*.ts", "external/ui/src/*.tsx", "external/ui/src/*.js",
+                        "external/ui/src/*.jsx", "external/ui/src/*.mjs", "external/ui/src/*.css"),
+    "external/scheduler/tools": ("external/ui/src/ui/i18n/messages/en.ts", "external/ui/src/ui/i18n/messages/ru.ts"),
+}
 
 
 def requires_full_suite(path: Path) -> bool:
@@ -88,6 +104,13 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
         for importer in importers[pending.pop()] - selected:
             selected.add(importer)
             pending.append(importer)
+    # Only the reader's tests depend on these inputs. Do not pull in all
+    # importers of a widely used package such as internal/config.
+    changed = {path.as_posix() for path in paths}
+    for name, directory in directories.items():
+        patterns = TEST_INPUTS.get(directory.as_posix(), ())
+        if any(fnmatchcase(path, pattern) for pattern in patterns for path in changed):
+            selected.add(name)
     return sorted("." if directories[name] == Path(".") else "./" + directories[name].as_posix()
                   for name in selected)
 
