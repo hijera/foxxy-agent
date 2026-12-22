@@ -446,6 +446,58 @@ func TestMergeRetriesWholeBlocksBelowMinimumChunkSize(t *testing.T) {
 	}
 }
 
+func TestMergeChainPreservesRequirementsFromShortenedPrompt(t *testing.T) {
+	const constraint = "Leave every file in /migrations unchanged."
+	prompt := strings.Repeat("a", 6000) + constraint + strings.Repeat("b", 6000)
+	prefix := carriedPrompt([]llm.Message{userText(prompt)}, inTurnPromptPrefix(prompt, 30000))
+	if !prefix.Shortened || strings.Contains(prefix.Text, constraint) {
+		t.Fatal("the requirement must be visible only in the summary")
+	}
+	summary := strings.Repeat("work ", 580) + constraint + strings.Repeat("done ", 680) + "end"
+	for _, tc := range []struct {
+		name          string
+		window, limit int
+		wantRefusal   bool
+	}{
+		{"smaller window", 4096, 100000, false},
+		{"provider refusal", 30000, 5000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := stateOf(t, []llm.Message{
+				userText(prompt), prefix.SummaryMessage(summary, "m"),
+				chainBlock("B", 1200), chainBlock("C", 1200),
+			})
+			p := &compactSizeRefusingProvider{
+				limit: tc.limit, summary: constraint,
+				refusal: func(int) error { return fmt.Errorf("400 Bad Request: this model's maximum context length is exceeded") },
+			}
+			ag := inTurnAgent(t, st, config.Compaction{}, p)
+			ag.cfg.Models[0].MaxContextTokens = tc.window
+			n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+			if err != nil || n != 2 || (p.refused > 0) != tc.wantRefusal {
+				t.Fatalf("merged=%d err=%v refusals=%d", n, err, p.refused)
+			}
+			// A refused request and the summary carried between passes do
+			// not count as the provider having seen the original text.
+			var accepted strings.Builder
+			for _, req := range p.requests {
+				text := req[len(req)-1].Content
+				if len(text) <= p.limit {
+					_, body, _ := strings.Cut(text, "<transcript>\n")
+					body, _, _ = strings.Cut(body, "</transcript>")
+					accepted.WriteString(body)
+				}
+			}
+			if !strings.Contains(accepted.String(), summary) {
+				t.Fatal("the accepted passes did not cover the original summary in full")
+			}
+			if got, _, ok := session.SplitInTurnSummary(windowOf(st)[0]); !ok || got != prefix.Text {
+				t.Fatal("merge changed the opening prefix")
+			}
+		})
+	}
+}
+
 func TestInTurnMergeKeepsImageWhenPromptQuotesSummary(t *testing.T) {
 	prompt := session.NewCompactionSummaryMessage("the bug", "m").Content + "\n\nFix the issue in the screenshot."
 	u := userText(prompt)

@@ -143,36 +143,5 @@ func stopsPartway(response *llm.Response, cutCall *llm.ToolCall) bool {
 // provider that signs replays it as it is, and so does a step with a tool call
 // before what follows it.
 func foldSplitAnswers(msgs []llm.Message) []llm.Message {
-	out := make([]llm.Message, 0, len(msgs))
-	for _, m := range msgs {
-		if n := len(out); n > 0 && foldsInto(out[n-1], m) {
-			out[n-1] = joinAnswers(out[n-1], m)
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-func foldsInto(prev, next llm.Message) bool {
-	return prev.Role == llm.RoleAssistant && next.Role == llm.RoleAssistant &&
-		len(prev.ToolCalls) == 0 &&
-		prev.ReasoningSignature == "" && next.ReasoningSignature == "" &&
-		prev.PlanDocument == nil && next.PlanDocument == nil &&
-		len(prev.ImageParts) == 0 && len(next.ImageParts) == 0
-}
-
-func joinAnswers(prev, next llm.Message) llm.Message {
-	joined := next
-	switch {
-	case prev.Truncated:
-		joined.Content = prev.Content + next.Content
-	case strings.TrimSpace(next.Content) == "":
-		joined.Content = prev.Content
-	case strings.TrimSpace(prev.Content) == "":
-		joined.Content = next.Content
-	default:
-		joined.Content = prev.Content + "\n\n" + next.Content
-	}
-	return joined
+	return llm.FoldSplitAnswers(msgs)
 }

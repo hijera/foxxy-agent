@@ -151,13 +151,19 @@ func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, ins
 		prompt = ""
 	}
 	prefix := carriedPrompt(msgs, prompt)
+	// A shortened prefix leaves its middle only in this summary. Split
+	// that row across passes too, even if the provider refuses a retry.
+	opening := -1
+	if prefix.Shortened {
+		opening = at
+	}
 	instructions = withChainMergeInstructions(instructions)
 	if prompt != "" {
 		instructions = withInTurnSummaryInstructions(instructions, prefix.Shortened)
 	}
 	sumWindow, _ := a.contextWindowFor(chain[0].modelID)
 	budget := compactionInputBudget(sumWindow, session.EstimateContextTokens(instructions))
-	summary, modelID, _, err := a.foldCompactionHead(ctx, chain, "", rows, -1, instructions, budget, progress)
+	summary, modelID, _, err := a.foldCompactionHead(ctx, chain, "", rows, opening, instructions, budget, progress)
 	if err != nil {
 		return 0, err
 	}

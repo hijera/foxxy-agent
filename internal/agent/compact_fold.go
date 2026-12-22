@@ -98,8 +98,8 @@ type compactionChunk struct {
 	// counts as one row until its last fragment has been accepted.
 	count int
 	body  string
-	// opening marks a chunk starting with the active request. A retry
-	// may shorten its first row only by deferring the rest to another pass.
+	// A chunk starting with the active request or its summary can
+	// shorten that row only by deferring the rest to another pass.
 	opening bool
 }
 
@@ -221,7 +221,7 @@ func (a *Agent) foldCompactionHead(
 	chain []compactionCandidate,
 	earlier string,
 	head []llm.Message,
-	opening int, // index of a shortened active prompt, or -1
+	opening int, // shortened active prompt or its summary, or -1
 	instructions string,
 	budget int,
 	progress compactionProgress,

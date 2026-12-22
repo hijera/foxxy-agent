@@ -142,6 +142,47 @@ type Message struct {
 	FollowUp bool `json:"follow_up,omitempty"`
 }
 
+// FoldSplitAnswers rejoins assistant fragments for replay. Signed steps
+// must stay intact until the destination provider is known.
+func FoldSplitAnswers(msgs []Message) []Message {
+	return foldSplitAnswers(msgs, true)
+}
+
+func foldSplitAnswers(msgs []Message, keepSigned bool) []Message {
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		if n := len(out); n > 0 && foldsInto(out[n-1], m, keepSigned) {
+			out[n-1] = joinAnswers(out[n-1], m)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func foldsInto(prev, next Message, keepSigned bool) bool {
+	return prev.Role == RoleAssistant && next.Role == RoleAssistant &&
+		len(prev.ToolCalls) == 0 &&
+		(!keepSigned || (prev.ReasoningSignature == "" && next.ReasoningSignature == "")) &&
+		prev.PlanDocument == nil && next.PlanDocument == nil &&
+		len(prev.ImageParts) == 0 && len(next.ImageParts) == 0
+}
+
+func joinAnswers(prev, next Message) Message {
+	joined := next
+	switch {
+	case prev.Truncated:
+		joined.Content = prev.Content + next.Content
+	case strings.TrimSpace(next.Content) == "":
+		joined.Content = prev.Content
+	case strings.TrimSpace(prev.Content) == "":
+		joined.Content = next.Content
+	default:
+		joined.Content = prev.Content + "\n\n" + next.Content
+	}
+	return joined
+}
+
 type Artifact struct {
 	ID                 string `json:"id"`
 	Name               string `json:"name"`
