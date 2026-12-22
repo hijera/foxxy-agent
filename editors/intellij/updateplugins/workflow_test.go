@@ -35,6 +35,9 @@ func TestOpenIDEReleaseUpload(t *testing.T) {
 		t.Fatal("the release workflow must pass the OpenIDE secret to the IntelliJ workflow")
 	}
 	plugin := readPagesWorkflow(t, "intellij-plugin.yaml")
+	if input := plugin.On.WorkflowCall.Inputs["publish_openide"]; input.Type != "boolean" || input.Default != false {
+		t.Fatal("publish_openide must be a boolean input defaulting to false")
+	}
 	if secret, ok := plugin.On.WorkflowCall.Secrets[tokenName]; !ok || secret.Required {
 		t.Fatal("the IntelliJ workflow must declare the OpenIDE secret as optional")
 	}
@@ -53,14 +56,28 @@ func TestOpenIDEReleaseUpload(t *testing.T) {
 		}
 	}
 	previous := -1
-	for _, name := range []string{"Attach plugin to GitHub Release", "Attach updatePlugins.xml to GitHub Release", publishStep, uploadStep} {
+	for _, name := range []string{
+		"Checkout repository", "Verify release commit", "Resolve version",
+		"Run plugin unit tests", "Build plugin (all platforms)",
+		"Attach plugin to GitHub Release", "Attach updatePlugins.xml to GitHub Release", publishStep, uploadStep,
+	} {
 		i, found := positions[name]
 		if !found || i <= previous {
 			t.Fatalf("missing or out-of-order release step %q", name)
 		}
 		previous = i
 	}
+	if steps[positions["Resolve version"]].ID != "ver" {
+		t.Fatal("Resolve version must supply steps.ver.outputs")
+	}
+	guard := steps[positions["Verify release commit"]]
+	if guard.If != "inputs.publish_openide || github.ref_type == 'tag'" {
+		t.Fatalf("unexpected release commit check condition: %q", guard.If)
+	}
 	upload := steps[positions[uploadStep]]
+	if upload.WorkingDirectory != "editors/intellij" {
+		t.Fatalf("unexpected OpenIDE working directory: %q", upload.WorkingDirectory)
+	}
 	// Only direct tag pushes need created. The caller publishes from a push to main.
 	const wantIf = "steps.ver.outputs.release == 'true' && " +
 		"(inputs.publish_openide || " +
@@ -93,6 +110,37 @@ echo "$@"
 		if token != "" && strings.TrimSpace(string(out)) != want {
 			t.Errorf("unexpected upload command: %s", out)
 		}
+	}
+}
+
+func TestReleaseCommitRejectsTagMovedBeforeCheckout(t *testing.T) {
+	f := newGitFixture(t)
+	dir := t.TempDir()
+	f.git(dir, "init", "--quiet", "--initial-branch=main")
+	f.git(dir, "commit", "--allow-empty", "-m", "release")
+	f.git(dir, "tag", "-a", "1.2.3", "-m", "release")
+	eventSHA := strings.TrimSpace(f.git(dir, "rev-parse", "HEAD"))
+	tagSHA := strings.TrimSpace(f.git(dir, "rev-parse", "refs/tags/1.2.3"))
+	script := workflowStepScript(t, releaseWorkflow, "Verify release commit")
+	check := func(sha string) (string, error) {
+		cmd := exec.Command(f.bash, "-ec", script)
+		cmd.Dir = dir
+		cmd.Env = append(f.env, "GITHUB_SHA="+sha)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, sha := range []string{eventSHA, tagSHA} {
+		if out, err := check(sha); err != nil {
+			t.Fatalf("matching release rejected: %v\n%s", err, out)
+		}
+	}
+
+	// The original event still names the first commit when checkout resolves the tag again.
+	f.git(dir, "commit", "--allow-empty", "-m", "later change")
+	f.git(dir, "tag", "-f", "1.2.3")
+	f.git(dir, "checkout", "--detach", "refs/tags/1.2.3")
+	if out, err := check(eventSHA); err == nil || !strings.Contains(out, "release commit mismatch") {
+		t.Fatalf("expected a release commit mismatch, got %v\n%s", err, out)
 	}
 }
 
@@ -161,18 +209,9 @@ type publishFixture struct {
 	runnerTemp string
 }
 
-// newPublishFixture lays out what the runner has when the step starts: a bare remote whose main
-// optionally already advertises seededVersion, the built zip under the workspace, main checked
-// out into main-checkout, and the generator built into RUNNER_TEMP.
-func newPublishFixture(t *testing.T, seededVersion string) *publishFixture {
+func newGitFixture(t *testing.T) *publishFixture {
 	t.Helper()
 	f := &publishFixture{t: t, bash: requireGitBash(t)}
-
-	script := workflowStepScript(t, releaseWorkflow, publishStep)
-	f.script = strings.ReplaceAll(script, "${{ github.repository }}", "hijera/foxxy-agent")
-	if strings.Contains(f.script, "${{") {
-		t.Fatalf("the step uses a workflow expression this test does not provide:\n%s", f.script)
-	}
 
 	// A clean git, like a fresh runner: no user config (signing, hooks, autocrlf) leaks in.
 	emptyConfig := filepath.Join(t.TempDir(), "gitconfig")
@@ -185,6 +224,20 @@ func newPublishFixture(t *testing.T, seededVersion string) *publishFixture {
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
 	)
+	return f
+}
+
+// newPublishFixture lays out what the runner has when the step starts: a bare remote whose main
+// optionally already advertises seededVersion, the built zip under the workspace, main checked
+// out into main-checkout, and the generator built into RUNNER_TEMP.
+func newPublishFixture(t *testing.T, seededVersion string) *publishFixture {
+	t.Helper()
+	f := newGitFixture(t)
+	script := workflowStepScript(t, releaseWorkflow, publishStep)
+	f.script = strings.ReplaceAll(script, "${{ github.repository }}", "hijera/foxxy-agent")
+	if strings.Contains(f.script, "${{") {
+		t.Fatalf("the step uses a workflow expression this test does not provide:\n%s", f.script)
+	}
 
 	f.origin = filepath.Join(t.TempDir(), "origin.git")
 	f.git("", "init", "--quiet", "--bare", "--initial-branch=main", f.origin)

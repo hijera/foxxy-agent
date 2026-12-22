@@ -62,6 +62,19 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
+      # Checkout resolves the tag by name, even on a rerun of an older event.
+      # An explicit release_tag rebuild from main intentionally targets another commit.
+      - name: Verify release commit
+        if: inputs.publish_openide || github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          expected="$(git rev-parse --verify "${GITHUB_SHA}^{commit}")"
+          actual="$(git rev-parse --verify HEAD)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::IntelliJ release commit mismatch. Expected $expected, checked out $actual. Check whether the tag moved."
+            exit 1
+          fi
+
       - name: Resolve version
         id: ver
         run: |
