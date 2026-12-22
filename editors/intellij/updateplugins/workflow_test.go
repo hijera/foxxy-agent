@@ -61,8 +61,10 @@ func TestOpenIDEReleaseUpload(t *testing.T) {
 		previous = i
 	}
 	upload := steps[positions[uploadStep]]
+	// Only direct tag pushes need created. The caller publishes from a push to main.
 	const wantIf = "steps.ver.outputs.release == 'true' && " +
-		"(inputs.publish_openide || (github.event_name == 'push' && github.ref_type == 'tag'))"
+		"(inputs.publish_openide || " +
+		"(github.event_name == 'push' && github.ref_type == 'tag' && github.event.created))"
 	if strings.Join(strings.Fields(upload.If), " ") != wantIf {
 		t.Fatalf("unexpected OpenIDE publication condition: %q", upload.If)
 	}

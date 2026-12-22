@@ -52,7 +52,7 @@ The release description is written by a **separate job** (`.github/workflows/rel
 
    For each new `X.Y.Z` tag, **IntelliJ plugin** sends the same cross-platform ZIP attached to GitHub Releases to OpenIDE. The workflow sets the token in the environment of the final **Publish plugin to OpenIDE** step only. Gradle can read it while configuring the project and uploads the existing ZIP without rebuilding it.
 
-   Without the secret, the step logs a notice and exits successfully. A failed upload leaves the GitHub assets and the update manifest in place. Rebuilding an existing `release_tag` skips OpenIDE. Before retrying a failed job, check whether OpenIDE already received the version.
+   Without the secret, the step logs a notice and exits successfully. A failed upload leaves the GitHub assets and the update manifest in place. Moving an existing tag to another commit or rebuilding it through `release_tag` skips OpenIDE. Before retrying a failed job, check whether OpenIDE already received the version.
 
 ## 3. Three ways to publish a release
 
