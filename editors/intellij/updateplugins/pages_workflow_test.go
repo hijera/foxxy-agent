@@ -25,6 +25,13 @@ const (
 )
 
 type pagesWorkflow struct {
+	On struct {
+		WorkflowCall struct {
+			Secrets map[string]struct {
+				Required bool `yaml:"required"`
+			} `yaml:"secrets"`
+		} `yaml:"workflow_call"`
+	} `yaml:"on"`
 	Jobs map[string]pagesJob `yaml:"jobs"`
 }
 
@@ -33,6 +40,7 @@ type pagesJob struct {
 	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
 	With        map[string]any    `yaml:"with"`
+	Secrets     any               `yaml:"secrets"` // A mapping or the scalar "inherit".
 	Permissions map[string]string `yaml:"permissions"`
 	Environment any               `yaml:"environment"`
 	Steps       []pagesStep       `yaml:"steps"`

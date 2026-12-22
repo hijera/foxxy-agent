@@ -24,25 +24,50 @@ const (
 )
 
 func TestOpenIDEReleaseUpload(t *testing.T) {
+	const tokenName = "OPENIDE_PUBLISH_TOKEN"
+	const tokenRef = "${{ secrets.OPENIDE_PUBLISH_TOKEN }}"
 	caller := readPagesWorkflow(t, tagOnMergeWorkflow).Jobs["intellij-plugin"]
 	if caller.With["publish_openide"] != "${{ github.event.inputs.release_tag == '' }}" {
 		t.Fatal("only new releases should request OpenIDE publication")
 	}
-	steps := readPagesWorkflow(t, "intellij-plugin.yaml").Jobs["build"].Steps
-	var upload pagesStep
-	for _, step := range steps {
-		if step.Env["OPENIDE_PUBLISH_TOKEN"] == "${{ secrets.OPENIDE_PUBLISH_TOKEN }}" {
-			if upload.Name != "" {
-				t.Fatal("only the OpenIDE upload step should receive the token")
-			}
-			upload = step
+	secrets, ok := caller.Secrets.(map[string]any)
+	if !ok || secrets[tokenName] != tokenRef {
+		t.Fatal("the release workflow must pass the OpenIDE secret to the IntelliJ workflow")
+	}
+	plugin := readPagesWorkflow(t, "intellij-plugin.yaml")
+	if secret, ok := plugin.On.WorkflowCall.Secrets[tokenName]; !ok || secret.Required {
+		t.Fatal("the IntelliJ workflow must declare the OpenIDE secret as optional")
+	}
+
+	// A failed upload must leave both GitHub assets and the Pages manifest in place.
+	const uploadStep = "Publish plugin to OpenIDE"
+	steps := plugin.Jobs["build"].Steps
+	positions := make(map[string]int)
+	for i, step := range steps {
+		if _, seen := positions[step.Name]; seen && step.Name == uploadStep {
+			t.Fatal("duplicate OpenIDE publication step")
+		}
+		positions[step.Name] = i
+		if step.Name != uploadStep && step.Env[tokenName] != "" {
+			t.Fatalf("unexpected OpenIDE token in step %q", step.Name)
 		}
 	}
-	if !strings.Contains(upload.If, "steps.ver.outputs.release == 'true'") ||
-		!strings.Contains(upload.If, "inputs.publish_openide") ||
-		!strings.Contains(upload.If, "github.ref_type == 'tag'") ||
-		upload.Env["VERSION"] != "${{ steps.ver.outputs.version }}" {
-		t.Fatal("OpenIDE needs a new-release-only step with the release version and token")
+	previous := -1
+	for _, name := range []string{"Attach plugin to GitHub Release", "Attach updatePlugins.xml to GitHub Release", publishStep, uploadStep} {
+		i, found := positions[name]
+		if !found || i <= previous {
+			t.Fatalf("missing or out-of-order release step %q", name)
+		}
+		previous = i
+	}
+	upload := steps[positions[uploadStep]]
+	const wantIf = "steps.ver.outputs.release == 'true' && " +
+		"(inputs.publish_openide || (github.event_name == 'push' && github.ref_type == 'tag'))"
+	if strings.Join(strings.Fields(upload.If), " ") != wantIf {
+		t.Fatalf("unexpected OpenIDE publication condition: %q", upload.If)
+	}
+	if upload.Env[tokenName] != tokenRef || upload.Env["VERSION"] != "${{ steps.ver.outputs.version }}" {
+		t.Fatal("OpenIDE needs the release version and publishing token")
 	}
 
 	// Run the actual shell guard, with a stub wrapper so nothing can leave the machine.

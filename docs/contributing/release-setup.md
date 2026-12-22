@@ -50,7 +50,9 @@ The release description is written by a **separate job** (`.github/workflows/rel
 
 4. **OpenIDE (optional).** Generate a publishing token for `dev.foxxycode.intellij` in [OpenIDE](https://plugins.openide.ru). In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret** and save the token as `OPENIDE_PUBLISH_TOKEN`.
 
-   For each new `X.Y.Z` tag, **IntelliJ plugin** sends the same cross-platform ZIP attached to GitHub Releases to OpenIDE. Only the final **Publish plugin to OpenIDE** step receives the token. Without the secret, the step logs a notice and exits successfully. A failed upload leaves the GitHub assets and the update manifest in place. Rebuilding an existing `release_tag` skips OpenIDE. Before retrying a failed job, check whether OpenIDE already received the version.
+   For each new `X.Y.Z` tag, **IntelliJ plugin** sends the same cross-platform ZIP attached to GitHub Releases to OpenIDE. The workflow sets the token in the environment of the final **Publish plugin to OpenIDE** step only. Gradle can read it while configuring the project and uploads the existing ZIP without rebuilding it.
+
+   Without the secret, the step logs a notice and exits successfully. A failed upload leaves the GitHub assets and the update manifest in place. Rebuilding an existing `release_tag` skips OpenIDE. Before retrying a failed job, check whether OpenIDE already received the version.
 
 ## 3. Three ways to publish a release
 
