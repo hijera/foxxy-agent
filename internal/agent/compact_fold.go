@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -93,10 +94,38 @@ func compactionInputBudget(window, instructionTokens int) int {
 // compactionChunk is one pass's run of transcript: the messages it covers and
 // their rendered text.
 type compactionChunk struct {
-	// count is how many messages of the remaining head this pass consumes;
-	// always at least one, so the fold cannot stall.
+	// count is the number of rows represented in body. A split opening
+	// counts as one row until its last fragment has been accepted.
 	count int
 	body  string
+	// opening marks a chunk starting with the active request. A retry
+	// may shorten its first row only by deferring the rest to another pass.
+	opening bool
+}
+
+// openingPart takes a UTF-8 prefix within the same estimate as
+// session.EstimateContextTokens. Prefer a nearby word boundary so a
+// requirement is less likely to straddle two requests.
+func openingPart(text string, tokens int) string {
+	units := max(tokens, 1) * compactionCharsPerToken
+	boundary := 0
+	for i, r := range text {
+		if r < utf8.RuneSelf {
+			units--
+		} else {
+			units -= compactionCharsPerToken
+		}
+		if units < 0 {
+			if boundary > i/2 {
+				return text[:boundary]
+			}
+			return text[:i]
+		}
+		if r == ' ' || r == '\n' {
+			boundary = i + 1
+		}
+	}
+	return text
 }
 
 // nextCompactionChunk takes the longest run of msgs whose rendered text fits
@@ -144,23 +173,23 @@ func elideMiddle(s string, maxChars int) string {
 // "does not fit one summarization request" is a false account of anything that
 // is not a summarization request.
 func elideMiddleMarked(s string, maxChars int, marker string) string {
-	r := []rune(s)
+	return elideRunes([]rune(s), maxChars, marker)
+}
+
+func elideRunes(r []rune, maxChars int, marker string) string {
 	if maxChars <= 0 || len(r) <= maxChars {
-		return s
+		return string(r)
 	}
 	head := maxChars / 2
 	tail := maxChars - head
 	dropped := len(r) - head - tail
-	if dropped <= 0 {
-		return s
-	}
 	return string(r[:head]) + fmt.Sprintf(marker, dropped) + string(r[len(r)-tail:])
 }
 
 // elideToTokens cuts the middle out of s until it is about tokens long by
 // session.EstimateContextTokens. The cut is made in characters, and how many
-// characters a token is depends on the text, so the length is corrected a few
-// times until the estimate agrees.
+// characters a token is depends on the text, so measure both ends and the
+// marker together. Even a tiny retry budget must retain the cut marker.
 func elideToTokens(s string, tokens int) string {
 	return elideToTokensMarked(s, tokens, entryCutMarker)
 }
@@ -168,21 +197,20 @@ func elideToTokens(s string, tokens int) string {
 // elideToTokensMarked is elideToTokens with the cut's marker chosen by the
 // caller (see elideMiddleMarked).
 func elideToTokensMarked(s string, tokens int, marker string) string {
-	if tokens < 1 {
-		tokens = 1
+	if session.EstimateContextTokens(s) <= tokens {
+		return s
 	}
-	chars := tokens * compactionCharsPerToken
-	out := elideMiddleMarked(s, chars, marker)
-	for i := 0; i < 4; i++ {
-		got := session.EstimateContextTokens(out)
-		if got <= tokens || chars <= 1 {
-			break
+	r := []rune(s)
+	lo, hi := 1, min(len(r)-1, tokens*compactionCharsPerToken)
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if session.EstimateContextTokens(elideRunes(r, mid, marker)) <= tokens {
+			lo = mid
+		} else {
+			hi = mid - 1
 		}
-		// At least one character: elideMiddleMarked takes none for "keep all".
-		chars = max(chars*tokens/got, 1)
-		out = elideMiddleMarked(s, chars, marker)
 	}
-	return out
+	return elideRunes(r, lo, marker)
 }
 
 // foldCompactionHead summarizes head into one summary, in as many passes as
@@ -193,6 +221,7 @@ func (a *Agent) foldCompactionHead(
 	chain []compactionCandidate,
 	earlier string,
 	head []llm.Message,
+	opening int, // index of a shortened active prompt, or -1
 	instructions string,
 	budget int,
 	progress compactionProgress,
@@ -201,6 +230,9 @@ func (a *Agent) foldCompactionHead(
 		return "", "", 0, fmt.Errorf("compaction model: no model configured")
 	}
 	rest := head
+	// pending is the unconsumed portion of the rendered opening row.
+	var pending string
+	openingLimit := budget
 	carry := ""
 	// The model that answered the last pass: what the summary row records.
 	used := chain[0].modelID
@@ -215,7 +247,21 @@ func (a *Agent) foldCompactionHead(
 		if room < compactionMinChunkTokens {
 			room = compactionMinChunkTokens
 		}
-		chunk := nextCompactionChunk(rest, room)
+		var chunk compactionChunk
+		if len(head)-len(rest) == opening {
+			continuing := pending != ""
+			if !continuing {
+				pending = renderCompactionMessage(rest[0])
+			}
+			part := openingPart(pending, min(room, openingLimit))
+			if continuing || len(part) < len(pending) {
+				chunk = compactionChunk{count: 1, body: part}
+			}
+		}
+		if chunk.count == 0 {
+			chunk = nextCompactionChunk(rest, room)
+		}
+		chunk.opening = pending != ""
 		steps++
 		if steps > total {
 			total = steps
@@ -229,7 +275,18 @@ func (a *Agent) foldCompactionHead(
 		}
 		carry = out
 		used = answered
-		rest = rest[done:]
+		if done.opening && done.count == 1 {
+			pending = pending[len(done.body):]
+			if pending != "" {
+				// Reuse a smaller size the provider already accepted.
+				if len(done.body) < len(chunk.body) {
+					openingLimit = session.EstimateContextTokens(done.body)
+				}
+				continue
+			}
+		}
+		pending = ""
+		rest = rest[done.count:]
 	}
 	if strings.TrimSpace(carry) == "" {
 		return "", "", steps, errEmptyCompactionSummary
@@ -237,8 +294,8 @@ func (a *Agent) foldCompactionHead(
 	return carry, used, steps, nil
 }
 
-// foldOnePass makes one summarization call and reports how many messages it
-// covered. A pass the provider refuses because the request does not fit its
+// foldOnePass returns the exact chunk accepted after any retries.
+// A pass the provider refuses because the request does not fit its
 // window (llm.IsContextOverflow) is cut down and sent again, up to
 // compactionShrinkAttempts times, because the estimate the pass was sized with
 // can fall short of the provider's tokenizer and the window a provider reports
@@ -254,7 +311,7 @@ func (a *Agent) foldOnePass(
 	rest []llm.Message,
 	chunk compactionChunk,
 	instructions string,
-) (summary string, modelID string, covered int, err error) {
+) (summary string, modelID string, covered compactionChunk, err error) {
 	var lastErr error
 	for i, cand := range chain {
 		for cutsMade := 0; ; {
@@ -269,7 +326,7 @@ func (a *Agent) foldOnePass(
 				}
 				out := strings.TrimSpace(resp.Content)
 				if out != "" {
-					return out, cand.modelID, chunk.count, nil
+					return out, cand.modelID, chunk, nil
 				}
 				// An empty answer is this candidate producing nothing, not a
 				// chunk the request refused: skip the shrink ladder and give
@@ -279,7 +336,7 @@ func (a *Agent) foldOnePass(
 			}
 			lastErr = callErr
 			if ctx.Err() != nil {
-				return "", "", 0, fmt.Errorf("compaction LLM call: %w", callErr)
+				return "", "", compactionChunk{}, fmt.Errorf("compaction LLM call: %w", callErr)
 			}
 			overflow := llm.IsContextOverflow(callErr)
 			cuts := 0
@@ -332,10 +389,20 @@ func (a *Agent) foldOnePass(
 				}
 				a.log.Warn(why+"; retrying with fewer messages",
 					append(refused, "messages", chunk.count, "retryMessages", smaller.count)...)
+				smaller.opening = chunk.opening
 				chunk = smaller
 				continue
 			}
-			// One message the provider refuses even on its own: cut it further
+			if chunk.opening {
+				part := openingPart(chunk.body, target)
+				if len(part) == len(chunk.body) {
+					break
+				}
+				a.log.Warn(why+"; splitting the opening request across passes", refused...)
+				chunk.body = part
+				continue
+			}
+			// One ordinary row the provider refuses even on its own: cut it further
 			// rather than stop, because the alternative is a session that can
 			// never be compacted again.
 			body := elideToTokens(chunk.body, target)
@@ -355,9 +422,9 @@ func (a *Agent) foldOnePass(
 		}
 	}
 	if errors.Is(lastErr, errEmptyCompactionSummary) {
-		return "", "", 0, lastErr
+		return "", "", compactionChunk{}, lastErr
 	}
-	return "", "", 0, fmt.Errorf("compaction LLM call: %w", lastErr)
+	return "", "", compactionChunk{}, fmt.Errorf("compaction LLM call: %w", lastErr)
 }
 
 // estimateMessagesTokens is session.EstimateContextTokens over a whole request.
@@ -399,12 +466,12 @@ const compactionDedupMinLineLen = 32
 // while paying for it in full. The first copy of every line stays, in place;
 // each entry says how many repeats went, so the model is told the history was
 // thinned rather than left to wonder (issue #273).
-func dedupeCompactionHead(head []llm.Message) (out []llm.Message, dropped int) {
+func dedupeCompactionHead(head []llm.Message, opening int) (out []llm.Message, dropped int) {
 	seen := make(map[string]struct{}, 1024)
 	out = make([]llm.Message, len(head))
 	for i, m := range head {
 		out[i] = m
-		if strings.TrimSpace(m.Content) == "" {
+		if i == opening || strings.TrimSpace(m.Content) == "" {
 			continue
 		}
 		kept, gone := dedupeLines(m.Content, seen)

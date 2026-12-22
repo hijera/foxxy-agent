@@ -267,13 +267,22 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		return nil, fmt.Errorf("compaction model: %w", err)
 	}
 
+	// The middle omitted from the carried prompt must reach the summarizer
+	// in full, even if it repeats earlier lines or spans multiple passes.
+	opening := -1
+	if plan != nil && plan.prompt.Shortened && plan.prompt.Text != "" {
+		if i, ok := session.OpeningPromptIndex(msgs); ok && i >= tailStart && i < splitIdx {
+			opening = i - tailStart
+		}
+	}
+
 	// Lines the history already carried go before anything is measured: a
 	// session fills its window by repeating itself, and the repeats are what
 	// push a fold past the summarizer's window (compact_fold.go).
-	if deduped, dropped := dedupeCompactionHead(head); dropped > 0 {
+	head, dropped := dedupeCompactionHead(head, opening)
+	if dropped > 0 {
 		a.log.Info("compaction dropped repeated lines from the history it is folding",
 			"lines", dropped, "messages", len(head))
-		head = deduped
 	}
 
 	// The fold is sized against the summarizer's own window, not the session's:
@@ -292,7 +301,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	budget := compactionInputBudget(window, instructionTokens+session.EstimateContextTokens(earlier))
 
 	row := a.newCompactionRow()
-	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, earlier, head, instructions, budget, row.step)
+	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, earlier, head, opening, instructions, budget, row.step)
 	if err != nil {
 		row.failed(err)
 		return nil, err

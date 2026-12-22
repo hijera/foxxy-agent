@@ -1125,6 +1125,22 @@ func (a *Agent) runReActLoop(
 		}
 		reactTurn := turn - recoveryTurns
 
+		// Only a tool in this turn can change its mode. A concurrent client
+		// setting still applies to the next turn. Keep the whole batch that
+		// requested plan_exit under its original permissions.
+		if next := toolEnv.NextMode; next != "" {
+			toolEnv.NextMode = ""
+			if next != mode {
+				mode = next
+				a.applySubagentEnv(toolEnv, mode)
+				toolDefs = a.currentToolDefinitions(mode)
+				sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
+				if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
+					messages[0].Content = sys.Content
+				}
+			}
+		}
+
 		// Tool definitions for this one request. They are normally the turn's set,
 		// but a model with nothing left but quarantined calls gets one tools-free
 		// request so it has to answer from what it gathered. The system prompt is

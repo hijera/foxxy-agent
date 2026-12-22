@@ -102,6 +102,34 @@ func toolDefs(names ...string) []llm.ToolDefinition {
 	return out
 }
 
+func TestPlanExitChangesOnlyTheNextRequest(t *testing.T) {
+	ag, st, _ := modelToolsAgent(t, session.ModePlan, "", toolRow{
+		Model: "fake/model", Tools: []string{"plan_exit", "write"},
+	})
+	p := scripted(
+		toolStep(llm.ToolCall{ID: "exit", Name: "plan_exit", InputJSON: "{}"},
+			llm.ToolCall{ID: "early", Name: "write", InputJSON: `{"path":"early.txt","content":"too soon"}`}),
+		toolStep(llm.ToolCall{ID: "later", Name: "write", InputJSON: `{"path":"later.txt","content":"done"}`}),
+		answerStep("done"),
+	)
+	ag.providerFactory = func(llm.ProviderInput) (llm.Provider, error) { return p, nil }
+	if _, err := ag.Run(t.Context(), []acp.ContentBlock{{Type: "text", Text: "exit plan and implement"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.offered) != 3 || contains(p.offered[0], "write") || !contains(p.offered[1], "write") || contains(p.offered[1], "edit") {
+		t.Fatalf("unexpected offers across plan_exit: %v", p.offered)
+	}
+	if !contains(promptToolNames(p.requests[1][0].Content), "write") {
+		t.Fatal("the system prompt still omits write after plan_exit")
+	}
+	if _, err := os.Stat(filepath.Join(st.CWD, "early.txt")); !os.IsNotExist(err) {
+		t.Fatalf("same-batch write should have been refused, stat: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(st.CWD, "later.txt")); err != nil || string(data) != "done" {
+		t.Fatalf("next request's write: %q, %v", data, err)
+	}
+}
+
 func TestModelToolListsApplyAllowThenDeny(t *testing.T) {
 	defs := toolDefs("read", "write", "grep", "run_command", "ctx__search", "ctx__fetch", "other__x")
 	cases := []struct {

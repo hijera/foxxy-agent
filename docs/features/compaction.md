@@ -73,7 +73,7 @@ That left the session stuck: too large to send, and the only thing that could sh
 
 A summariser that refuses is not the end of it either. `compaction.fallback_models` lists the models tried, in order, when the one before them fails, and the session's own model is the last resort whether or not it is listed - so a `compaction.model` pointing at a deployment that is down, overloaded or gone no longer leaves a full session with no way out (issue #247).
 
-Such a history is now folded in passes. Each pass carries the summary of everything folded so far plus the next run of transcript, both sized against the summariser's own context window (`compaction.model`'s, when it names another model), and answers with one summary covering both. The last pass's answer is what goes into the transcript, so a compaction that took seven calls leaves the session looking exactly like one that took a single call. A pass the provider still refuses is retried with fewer messages, and a single entry too large even on its own is sent with its middle elided, head and tail kept - the fold makes progress rather than stopping on the one message it exists to fold away. `POST /foxxycode/sessions/{id}/compact` reports the passes as `steps`.
+Such a history is now folded in passes. Each pass carries the summary of everything folded so far plus the next run of transcript, both sized against the summariser's own context window (`compaction.model`'s, when it names another model), and answers with one summary covering both. The last pass's answer is what goes into the transcript, so a compaction that took seven calls leaves the session looking exactly like one that took a single call. If the provider refuses a pass for size, FoxxyCode retries with fewer messages. For a single oversized entry it normally sends the beginning and end. When the opening request of the current turn has already been shortened in front of the summary, FoxxyCode sends the full request to the summariser in successive parts, even on retries. `POST /foxxycode/sessions/{id}/compact` reports the passes as `steps`.
 
 ## What the session shows while it runs
 
@@ -135,7 +135,9 @@ Paging a large file or running a wide search would otherwise pin every result in
 [evicted: internal/agent/react.go was modified after this read; re-read for current contents]
 ```
 
-A result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. A successful write to a file (`write`, `edit`, `apply_patch`, `mv`, `rm`, `touch`, `mkdir`, `rmdir`; not a denied or failed call) makes every earlier read of that file and every grep whose search root or hits touched it stale, pinned or not: they collapse with the "was modified" placeholder so the model re-reads current contents. Results at or below `min_result_bytes` (2000) are never candidates. The tool descriptions tell the model all of this, and `keep_result` is offered in every mode, ask mode included.
+A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. A successful write to a file (`write`, `edit`, `apply_patch`, `mv`, `rm`, `touch`, `mkdir`, `rmdir`; not a denied or failed call) makes every earlier read of that file and every grep whose search root or hits touched it stale, pinned or not: they collapse with the "was modified" placeholder so the model re-reads current contents. Results at or below `min_result_bytes` (2000) are never candidates. The tool descriptions tell the model all of this, and `keep_result` is offered in every mode, ask mode included.
+
+Listings from `glob`, `print_tree`, `websearch` and `webfetch` share a separate window. FoxxyCode keeps all listings from the last three steps with a listing larger than `min_result_bytes`. Parallel calls in one assistant message count as one step. Smaller results stay intact and do not use a slot. A successful write affecting a listed directory makes earlier `glob` and `print_tree` results stale even within those three steps. Listings cannot be pinned, and `keep_recent` has no effect on them.
 
 Eviction is the second projection over the same history: the persisted transcript keeps every result in full, and `GET /foxxycode/sessions/{id}/tool-calls/{toolCallId}` serves it. It complements `tools.output_limits`, the per-tool line caps that bound a result when it is produced ([config.yaml reference](../reference/config.md#toolsoutput_limits)).
 
@@ -162,8 +164,8 @@ compaction:
 | `threshold_percent` | `80` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
-| `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results |
-| `result_eviction.keep_recent` | `2` | most recent candidates kept as the working window |
+| `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results and listings |
+| `result_eviction.keep_recent` | `2` | number of recent `read` and `grep` results kept together |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
 | `result_eviction.start_percent` | `50` | how full the context must be before eviction starts; `0` evicts from the first result |
 

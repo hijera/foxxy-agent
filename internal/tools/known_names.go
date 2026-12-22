@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/svn"
 )
 
 // KnownToolNames lists every built-in tool name this build can offer, the
@@ -17,7 +18,12 @@ import (
 func KnownToolNames() []string {
 	r := NewRegistry()
 	registerSchedulerTools(r, &config.Config{Scheduler: config.SchedulerConfig{Enabled: true}})
+	registerBrowserTools(r, &config.Config{Browser: config.BrowserConfig{Enabled: true}})
 	seen := map[string]bool{ToolSwitchModel: true}
+	// The catalog must not depend on whether svn is installed on this host.
+	for _, name := range svn.ToolNames() {
+		seen[name] = true
+	}
 	for _, def := range r.AllToolDefinitions() {
 		seen[def.Name] = true
 	}

@@ -61,7 +61,7 @@ func TestCompactionDropsOptionalEarlierSummariesOnOverflow(t *testing.T) {
 		p.limit = tc.limit
 		for _, earlier := range []string{"", strings.Repeat("SummaryE ", 670)} {
 			p.requests = nil
-			_, _, _, err := ag.foldCompactionHead(context.Background(), chain, earlier, longHead(1, tc.size), "", 10000, nil)
+			_, _, _, err := ag.foldCompactionHead(context.Background(), chain, earlier, longHead(1, tc.size), -1, "", 10000, nil)
 			want := 1 + tc.cuts
 			if earlier != "" {
 				want++

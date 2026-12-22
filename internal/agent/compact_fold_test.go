@@ -137,7 +137,7 @@ func TestFoldRetriesASmallerPassWhenTheProviderRefuses(t *testing.T) {
 	// A budget that says both messages fit; the provider says otherwise, so the
 	// pass has to come down on its own.
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	summary, _, steps, err := ag.foldCompactionHead(context.Background(), chain, "", head, "", 100000, nil)
+	summary, _, steps, err := ag.foldCompactionHead(context.Background(), chain, "", head, -1, "", 100000, nil)
 	if err != nil {
 		t.Fatalf("fold: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestFoldGivesUpOnAnErrorThatShrinkingCannotFix(t *testing.T) {
 
 	head := []llm.Message{{Role: llm.RoleUser, Content: "short"}}
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	_, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", head, "", 100000, nil)
+	_, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", head, -1, "", 100000, nil)
 	if err == nil {
 		t.Fatal("expected the failure to surface")
 	}
@@ -253,7 +253,7 @@ func TestDedupeCompactionHeadDropsRepeatedLongLines(t *testing.T) {
 		{Role: llm.RoleUser, Content: "here is the build log:\n" + build},
 		{Role: llm.RoleAssistant, Content: "and again:\n" + build},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped < 90 {
 		t.Fatalf("dropped %d repeated lines, want nearly all 99 copies", dropped)
 	}
@@ -279,7 +279,7 @@ func TestDedupeCompactionHeadKeepsShortStructuralLines(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: code},
 		{Role: llm.RoleAssistant, Content: code},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped != 0 {
 		t.Fatalf("dropped %d short lines; braces and returns are structure, not repetition", dropped)
 	}
@@ -293,7 +293,7 @@ func TestDedupeCompactionHeadLeavesAHeadWithoutRepeatsAlone(t *testing.T) {
 		{Role: llm.RoleUser, Content: "a question long enough to be considered for deduplication"},
 		{Role: llm.RoleAssistant, Content: "an answer long enough to be considered for deduplication"},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped != 0 {
 		t.Fatalf("dropped %d lines from a head with no repeats", dropped)
 	}
@@ -469,7 +469,7 @@ func TestFoldFailsOverAtOnceOnARefusalThatIsNotAboutSize(t *testing.T) {
 		{provider: broken, modelID: "fake/broken"},
 		{provider: working, modelID: "fake/model"},
 	}
-	summary, used, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 2000), "", 100000, nil)
+	summary, used, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 2000), -1, "", 100000, nil)
 	if err != nil {
 		t.Fatalf("fold: %v", err)
 	}
@@ -535,8 +535,8 @@ func TestFoldShrinksAPassTheProviderFoundTooLarge(t *testing.T) {
 			if provider.refused != tc.wantRefusals {
 				t.Errorf("the provider refused %d times, want %d", provider.refused, tc.wantRefusals)
 			}
-			if covered != tc.wantCovered {
-				t.Errorf("the pass covered %d messages, want %d", covered, tc.wantCovered)
+			if covered.count != tc.wantCovered {
+				t.Errorf("the pass covered %d messages, want %d", covered.count, tc.wantCovered)
 			}
 		})
 	}
@@ -557,7 +557,7 @@ func TestFoldLogsTheEstimatedAndTheRefusedSize(t *testing.T) {
 	ag.log = slog.New(slog.NewTextHandler(&logs, nil))
 
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	if _, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 3000), "", 100000, nil); err != nil {
+	if _, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 3000), -1, "", 100000, nil); err != nil {
 		t.Fatalf("fold: %v", err)
 	}
 	if provider.refused == 0 {
@@ -593,8 +593,8 @@ func TestFoldShrinksOnceOnARefusalItCannotRecognise(t *testing.T) {
 				if err != nil {
 					t.Fatalf("a single-model chain did not recover after one cut: %v", err)
 				}
-				if out != "SUMMARY" || covered != 1 {
-					t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered)
+				if out != "SUMMARY" || covered.count != 1 {
+					t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered.count)
 				}
 				if provider.refused != 1 {
 					t.Fatalf("the provider refused %d times, want once", provider.refused)

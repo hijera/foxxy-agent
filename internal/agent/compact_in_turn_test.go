@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/hooks"
@@ -649,6 +650,47 @@ func TestChainedInTurnFoldsKeepOnePromptCopy(t *testing.T) {
 		if text := transcriptText(req); !strings.Contains(text, "middle of the agent's work") {
 			t.Fatalf("fold %d was not told the work is still going on:\n%s", i+1, text)
 		}
+	}
+}
+
+func TestInTurnPromptCapIncludesMarkerAndMixedScripts(t *testing.T) {
+	edge := strings.Repeat("ж", 1574)
+	got := inTurnPromptPrefix(edge+strings.Repeat("x", 40000)+edge, 30000)
+	if n := session.EstimateContextTokens(got); n > 3000 || !strings.Contains(got, "omitted") {
+		t.Fatalf("marked prefix is %d tokens, want at most 3000", n)
+	}
+}
+
+func TestInTurnFoldSendsTheEntireOpeningAcrossPassesAndRetries(t *testing.T) {
+	line := strings.Repeat("файл data ", 400) + "\n"
+	prompt := strings.Repeat(line, 5) + "Leave every file in /migrations unchanged." + strings.Repeat("界", 11000)
+	st := inTurnSession(t, prompt, 6)
+	p := &compactSizeRefusingProvider{
+		limit: 16000, summary: "work in progress",
+		refusal: func(int) error { return errors.New("400 Bad Request: this model's maximum context length is exceeded") },
+	}
+	ag, _ := windowAgent(t, st, config.Compaction{}, p, 30000, 4500, conversationTokens(windowOf(st), false))
+	if !ag.maybeAutoCompact(t.Context()) || p.refused == 0 {
+		t.Fatalf("expected automatic compaction with retries, refused %d of %d", p.refused, len(p.requests))
+	}
+	var accepted strings.Builder
+	for _, req := range p.requests {
+		text := req[len(req)-1].Content
+		if len(text) > p.limit {
+			continue
+		}
+		_, body, ok := strings.Cut(text, "<transcript>\n")
+		body, _, closed := strings.Cut(body, "</transcript>")
+		if !ok || !closed || !utf8.ValidString(body) {
+			t.Fatal("invalid transcript fragment")
+		}
+		accepted.WriteString(body)
+	}
+	if !strings.HasPrefix(accepted.String(), renderCompactionMessage(userText(prompt))) {
+		t.Fatal("accepted passes did not preserve the full opening request in order")
+	}
+	if st.GetMessages()[0].Content != prompt {
+		t.Fatal("the stored opening request changed")
 	}
 }
 

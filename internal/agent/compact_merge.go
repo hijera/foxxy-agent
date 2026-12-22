@@ -157,7 +157,7 @@ func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, ins
 	}
 	sumWindow, _ := a.contextWindowFor(chain[0].modelID)
 	budget := compactionInputBudget(sumWindow, session.EstimateContextTokens(instructions))
-	summary, modelID, _, err := a.foldCompactionHead(ctx, chain, "", rows, instructions, budget, progress)
+	summary, modelID, _, err := a.foldCompactionHead(ctx, chain, "", rows, -1, instructions, budget, progress)
 	if err != nil {
 		return 0, err
 	}
