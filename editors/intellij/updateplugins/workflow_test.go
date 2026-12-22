@@ -23,6 +23,52 @@ const (
 	publishStep     = "Publish updatePlugins.xml to GitHub Pages"
 )
 
+func TestOpenIDEReleaseUpload(t *testing.T) {
+	caller := readPagesWorkflow(t, tagOnMergeWorkflow).Jobs["intellij-plugin"]
+	if caller.With["publish_openide"] != "${{ github.event.inputs.release_tag == '' }}" {
+		t.Fatal("only new releases should request OpenIDE publication")
+	}
+	steps := readPagesWorkflow(t, "intellij-plugin.yaml").Jobs["build"].Steps
+	var upload pagesStep
+	for _, step := range steps {
+		if step.Env["OPENIDE_PUBLISH_TOKEN"] == "${{ secrets.OPENIDE_PUBLISH_TOKEN }}" {
+			if upload.Name != "" {
+				t.Fatal("only the OpenIDE upload step should receive the token")
+			}
+			upload = step
+		}
+	}
+	if !strings.Contains(upload.If, "steps.ver.outputs.release == 'true'") ||
+		!strings.Contains(upload.If, "inputs.publish_openide") ||
+		!strings.Contains(upload.If, "github.ref_type == 'tag'") ||
+		upload.Env["VERSION"] != "${{ steps.ver.outputs.version }}" {
+		t.Fatal("OpenIDE needs a new-release-only step with the release version and token")
+	}
+
+	// Run the actual shell guard, with a stub wrapper so nothing can leave the machine.
+	dir := t.TempDir()
+	wrapper := `#!/bin/bash
+[[ "$OPENIDE_PUBLISH_TOKEN" == test-token ]] || exit 1
+echo "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "gradlew"), []byte(wrapper), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"", "test-token"} {
+		cmd := exec.Command(requireGitBash(t), "-ec", upload.Run)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "VERSION=1.2.3", "OPENIDE_PUBLISH_TOKEN="+token)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("upload step failed: %v\n%s", err, out)
+		}
+		const want = "--no-daemon publishPlugin -Pproduction=true -PpluginVersion=1.2.3 -x buildPlugin -x signPlugin -x verifyPlugin"
+		if token != "" && strings.TrimSpace(string(out)) != want {
+			t.Errorf("unexpected upload command: %s", out)
+		}
+	}
+}
+
 func TestReleasePublishStepAdvertisesTheNewRelease(t *testing.T) {
 	fixture := newPublishFixture(t, "1.2.2")
 

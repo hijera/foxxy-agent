@@ -368,6 +368,11 @@ val changeNotesHtml: String by lazy {
 }
 
 tasks {
+    publishPlugin {
+        host.set("https://plugins.openide.ru")
+        token.set(providers.environmentVariable("OPENIDE_PUBLISH_TOKEN"))
+    }
+
     patchPluginXml {
         sinceBuild.set("222")
         // Empty upper bound: keep the plugin compatible with newer IDE builds.

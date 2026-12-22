@@ -33,6 +33,13 @@ on:
         description: SemVer git tag to build and attach (X.Y.Z)
         required: true
         type: string
+      publish_openide:
+        description: Submit the plugin to OpenIDE for a new release
+        type: boolean
+        default: false
+    secrets:
+      OPENIDE_PUBLISH_TOKEN:
+        required: false
   push:
     tags:
       - "[0-9]+.[0-9]+.[0-9]+"
@@ -205,3 +212,22 @@ jobs:
           done
           echo "Could not publish updatePlugins.xml to main after 3 attempts." >&2
           exit 1
+
+      # Only new tags (push or Tag release on merge). Rebuilding an existing
+      # release_tag must not submit the same version for moderation again.
+      - name: Publish plugin to OpenIDE
+        if: >-
+          steps.ver.outputs.release == 'true' &&
+          (inputs.publish_openide || (github.event_name == 'push' && github.ref_type == 'tag'))
+        working-directory: editors/intellij
+        env:
+          OPENIDE_PUBLISH_TOKEN: ${{ secrets.OPENIDE_PUBLISH_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [[ -z "$OPENIDE_PUBLISH_TOKEN" ]]; then
+            echo "::notice::Skipping OpenIDE publication because OPENIDE_PUBLISH_TOKEN is unset."
+            exit 0
+          fi
+          # Upload the attached ZIP without running build tools with the token.
+          ./gradlew --no-daemon publishPlugin -Pproduction=true -PpluginVersion="$VERSION" \
+            -x buildPlugin -x signPlugin -x verifyPlugin

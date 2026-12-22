@@ -32,18 +32,20 @@ type pagesJob struct {
 	Needs       pagesNeeds        `yaml:"needs"`
 	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
+	With        map[string]any    `yaml:"with"`
 	Permissions map[string]string `yaml:"permissions"`
 	Environment any               `yaml:"environment"`
 	Steps       []pagesStep       `yaml:"steps"`
 }
 
 type pagesStep struct {
-	Name string         `yaml:"name"`
-	ID   string         `yaml:"id"`
-	If   string         `yaml:"if"`
-	Uses string         `yaml:"uses"`
-	Run  string         `yaml:"run"`
-	With map[string]any `yaml:"with"`
+	Name string            `yaml:"name"`
+	ID   string            `yaml:"id"`
+	If   string            `yaml:"if"`
+	Env  map[string]string `yaml:"env"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	With map[string]any    `yaml:"with"`
 }
 
 // pagesNeeds is a job's needs:, a single id or a list.

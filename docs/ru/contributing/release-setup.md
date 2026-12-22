@@ -18,6 +18,7 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
       ├─ Release binaries   → CLI-бинарники + desktop ZIP + MSI + SHA256SUMS → GitHub Release
       ├─ Docker build&push  → образ в ghcr.io/hijera/foxxy-agent
       ├─ IntelliJ plugin    → zip плагина → GitHub Release
+      │                      + тот же ZIP → OpenIDE, если задан OPENIDE_PUBLISH_TOKEN
       │                      + updatePlugins.xml → docs/ в main и ассет релиза (раздел 5)
       ├─ VS Code extension  → universal .vsix → GitHub Release
       ├─ Release notes      → "What's Changed" в описание релиза  -  после Release binaries,
@@ -69,6 +70,10 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
    как `0.4.0`. Тег руками для этого пушить не надо: на этом пути описание релиза
    и публикация Pages остаются отдельными ручными запусками.
    Нумерация форка не связана с нумерацией upstream.
+
+4. **OpenIDE (по желанию).** В [OpenIDE](https://plugins.openide.ru) выпустите токен публикации для плагина `dev.foxxycode.intellij`. В репозитории на GitHub откройте **Settings → Secrets and variables → Actions → New repository secret** и сохраните токен под именем `OPENIDE_PUBLISH_TOKEN`.
+
+   Для каждого нового тега `X.Y.Z` задание **IntelliJ plugin** отправляет в OpenIDE тот же ZIP для всех платформ, который приложен к релизу на GitHub. Токен получает только последний шаг **Publish plugin to OpenIDE**. Без секрета шаг выводит уведомление и завершается успешно. При ошибке загрузки файлы релиза и манифест обновлений остаются на GitHub. При пересборке существующего тега через `release_tag` публикация в OpenIDE пропускается. Перед повторным запуском после ошибки проверьте, успел ли OpenIDE принять версию.
 
 ## 3. Как выпустить релиз  -  три способа
 
@@ -224,4 +229,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=331e33a60916a1b0 -->
+<!-- docsgen:source sha256=f5e01655901fe4f6 -->

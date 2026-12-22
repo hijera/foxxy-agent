@@ -18,6 +18,7 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
       |- Release binaries   -> CLI binaries + desktop ZIP + MSI + SHA256SUMS -> GitHub Release
       |- Docker build&push  -> image in ghcr.io/hijera/foxxy-agent
       |- IntelliJ plugin    -> plugin zip -> GitHub Release
+      |                      + same zip -> OpenIDE when OPENIDE_PUBLISH_TOKEN is set
       |                      + updatePlugins.xml -> docs/ on main and a release asset (section 5)
       |- VS Code extension  -> universal .vsix -> GitHub Release
       |- Release notes      -> "What's Changed" in the release description - after Release binaries,
@@ -46,6 +47,10 @@ The release description is written by a **separate job** (`.github/workflows/rel
    **Rollback**: restore **Source -> Deploy from a branch -> `main` / `/docs`**. The `docs/` directory on `main` has not changed, so the rollback is immediate and lossless.
 
 3. **Version line.** Auto-bump increments only the patch number, so `0.2.95` does not become `0.3.0` by itself. The line is set by `MIN_VERSION` in the "Get latest SemVer tag and bump patch" step of `tag-on-merge.yaml`: while "latest tag + 1" is below the floor, the release gets the floor itself (`0.2.95` -> `0.3.0`), followed by `0.3.1`, `0.3.2`, and so on. To start the next line from the [roadmap](../../ROADMAP.md), raise `MIN_VERSION` (and `releaseLineFloor` in `internal/update/tag_on_merge_workflow_test.go`) in an ordinary PR; merging it releases `0.4.0`. Do not push a tag manually for this: release notes and the Pages publication remain separate dispatches on that path. Fork numbering is independent of upstream's numbering.
+
+4. **OpenIDE (optional).** Generate a publishing token for `dev.foxxycode.intellij` in [OpenIDE](https://plugins.openide.ru). In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret** and save the token as `OPENIDE_PUBLISH_TOKEN`.
+
+   For each new `X.Y.Z` tag, **IntelliJ plugin** sends the same cross-platform ZIP attached to GitHub Releases to OpenIDE. Only the final **Publish plugin to OpenIDE** step receives the token. Without the secret, the step logs a notice and exits successfully. A failed upload leaves the GitHub assets and the update manifest in place. Rebuilding an existing `release_tag` skips OpenIDE. Before retrying a failed job, check whether OpenIDE already received the version.
 
 ## 3. Three ways to publish a release
 
