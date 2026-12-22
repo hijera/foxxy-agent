@@ -105,6 +105,10 @@ agent:
 	if err := os.WriteFile(cfgPath, []byte(yml), 0o600); err != nil {
 		return err
 	}
+	return s.serveProfile()
+}
+
+func (s *onboardingBDDState) serveProfile() error {
 	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: s.home, CWD: s.home})
 	if err != nil {
 		return err
@@ -245,6 +249,44 @@ func (s *onboardingBDDState) savedConfigHoldsOpenAIAsNeuralDeep() error {
 	return nil
 }
 
+func (s *onboardingBDDState) dismissAndRestart() error {
+	st, err := s.fetchStatus()
+	if err != nil {
+		return err
+	}
+	if st["dismissed"] != false || st["has_configured_model"] != false {
+		return fmt.Errorf("expected setup to open for a fresh profile: %v", st)
+	}
+	// Repeated dismissals from different windows must be harmless.
+	for range 2 {
+		req, err := http.NewRequest(http.MethodPut, s.ts.URL+"/foxxycode/onboarding/dismissed", nil)
+		if err != nil {
+			return err
+		}
+		res, err := s.ts.Client().Do(req)
+		if err != nil {
+			return err
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("dismiss returned %d", res.StatusCode)
+		}
+	}
+	s.ts.Close()
+	return s.serveProfile()
+}
+
+func (s *onboardingBDDState) checkDismissed() error {
+	st, err := s.fetchStatus()
+	if err != nil {
+		return err
+	}
+	if st["dismissed"] != true || st["has_config"] != false {
+		return fmt.Errorf("expected a dismissal without config.yaml: %v", st)
+	}
+	return nil
+}
+
 func (s *onboardingBDDState) fetchStatus() (map[string]any, error) {
 	res, err := http.Get(s.ts.URL + "/foxxycode/onboarding/status")
 	if err != nil {
@@ -262,41 +304,24 @@ func (s *onboardingBDDState) fetchStatus() (map[string]any, error) {
 	return body, nil
 }
 
-// pickerWouldOpen mirrors shouldShowOnboarding in the SPA
-// (external/ui/src/ui/onboarding/onboardingStatus.ts).
-func pickerWouldOpen(st map[string]any) bool {
-	if st["first_run"] == true {
-		return true
-	}
-	for _, k := range []string{"has_providers", "has_models", "has_agent_model", "has_agent_credentials"} {
-		if st[k] != true {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *onboardingBDDState) statusKeepsPickerClosed() error {
 	st, err := s.fetchStatus()
 	if err != nil {
 		return err
 	}
-	if pickerWouldOpen(st) {
+	if st["has_configured_model"] != true {
 		return fmt.Errorf("onboarding status would open the picker: %+v", st)
 	}
 	return nil
 }
 
-func (s *onboardingBDDState) statusAsksForPicker() error {
+func (s *onboardingBDDState) statusReportsMissingAgentCredentials() error {
 	st, err := s.fetchStatus()
 	if err != nil {
 		return err
 	}
 	if st["has_agent_credentials"] != false {
 		return fmt.Errorf("has_agent_credentials = %v, want false: %+v", st["has_agent_credentials"], st)
-	}
-	if !pickerWouldOpen(st) {
-		return fmt.Errorf("onboarding status would keep the picker closed: %+v", st)
 	}
 	return nil
 }
@@ -352,13 +377,16 @@ func initializeOnboardingScenario(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 
+	sc.Step(`^a foxxycode HTTP server with a fresh profile$`, s.serveProfile)
+	sc.Step(`^I dismiss onboarding and restart the server$`, s.dismissAndRestart)
+	sc.Step(`^the onboarding status reports a dismissal without creating a config file$`, s.checkDismissed)
 	sc.Step(`^OPENAI_API_KEY is set in the environment$`, s.openAIKeyInEnv)
 	sc.Step(`^the agent model is going to point at the openai provider$`, s.agentWillPointAtOpenAI)
 	sc.Step(`^a foxxycode HTTP server whose config has a keyed neuraldeep agent provider and a keyless openai provider$`, s.startServer)
 	sc.Step(`^I retype the openai provider to neuraldeep through the settings REST flow$`, s.retypeOpenAIToNeuralDeep)
 	sc.Step(`^the save succeeds and the saved config holds the openai provider as neuraldeep$`, s.savedConfigHoldsOpenAIAsNeuralDeep)
 	sc.Step(`^the onboarding status keeps the provider picker closed$`, s.statusKeepsPickerClosed)
-	sc.Step(`^the onboarding status asks for the provider picker$`, s.statusAsksForPicker)
+	sc.Step(`^the onboarding status reports missing agent credentials$`, s.statusReportsMissingAgentCredentials)
 	sc.Step(`^the onboarding status lists "([^"]+)" among the providers without a key$`, s.statusListsProviderWithoutKey)
 	sc.Step(`^the onboarding status lists no providers without a key$`, s.statusListsNoProviderWithoutKey)
 	sc.Step(`^I ask the NeuralDeep sign-in status for the openai provider before saving$`, s.askSignInStatusBeforeSave)

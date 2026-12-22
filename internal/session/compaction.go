@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -11,39 +12,142 @@ import (
 // transcript reader) knows earlier history was replaced by this message.
 const compactionSummaryPreamble = "The earlier conversation was compacted. Summary of the compacted part:\n\n"
 
-// llmWindowStart returns the index where the LLM-visible window begins: the
-// last compaction summary message (inclusive), or 0 when none exists.
-func llmWindowStart(msgs []llm.Message) int {
+// LLMWindow returns what of the transcript the LLM reads: the absolute
+// indexes of the summary rows of the chain, oldest first, and the index where
+// the verbatim tail after the last of them begins. Without a summary row the
+// whole transcript is the tail (blocks is nil, tailStart 0).
+//
+// A compaction inserts a block (llm.Message.CompactionBlock) at its boundary
+// and never rewrites what is before it, so each block covers the messages
+// between the previous summary row and itself. The chain is the last summary
+// row that starts one (a row without the block mark: a merge of earlier
+// blocks, or any row written before blocks existed) followed by every block
+// after it. A transcript with several unmarked rows reads only the last: each
+// already retold the one before it.
+func LLMWindow(msgs []llm.Message) (blocks []int, tailStart int) {
+	last := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].CompactionSummary {
-			return i
+			last = i
+			break
 		}
 	}
-	return 0
+	if last < 0 {
+		return nil, 0
+	}
+	for i := last; i >= 0; i-- {
+		if !msgs[i].CompactionSummary {
+			continue
+		}
+		blocks = append(blocks, i)
+		if !msgs[i].CompactionBlock {
+			break
+		}
+	}
+	slices.Reverse(blocks)
+	return blocks, last + 1
 }
 
-// MessagesForLLM returns the slice of history visible to the LLM: everything
-// from the last compaction summary (inclusive) to the end. Messages before the
-// summary stay in the persisted transcript for UI replay only. Older OpenCode
-// transcripts also have this summary boundary and can be read directly.
+// MessagesForLLM returns the history visible to the LLM: the summary rows of
+// the chain, oldest first, then everything after the last of them (LLMWindow).
+// The messages the summaries cover stay in the persisted transcript for UI
+// replay only. A window with at most one summary row is a slice of msgs; a
+// longer chain is a fresh slice.
 func MessagesForLLM(msgs []llm.Message) []llm.Message {
-	return msgs[llmWindowStart(msgs):]
+	blocks, tailStart := LLMWindow(msgs)
+	switch len(blocks) {
+	case 0:
+		return msgs
+	case 1:
+		return msgs[blocks[0]:]
+	}
+	out := make([]llm.Message, 0, len(blocks)+len(msgs)-tailStart)
+	for _, i := range blocks {
+		out = append(out, msgs[i])
+	}
+	return append(out, msgs[tailStart:]...)
+}
+
+// compactionBlockPreamble prefixes a summary row that continues the chain: the
+// model reads it after the summaries before it, so it says what part it covers.
+// It ends in the same words as compactionSummaryPreamble, which is where the
+// web UI cuts a summary row.
+const compactionBlockPreamble = "The conversation after the summary above was compacted as well. Summary of the compacted part:\n\n"
+
+// inTurnSummaryPreamble follows the opening message of the turn at the start of
+// the summary row an in-turn fold writes. It says what the text above it is: the
+// row opens what the model reads of the turn, and without this line the
+// request would read as a message of its own that the summary below it has
+// nothing to do with. The wording names no author: a goal turn's instruction and
+// a background wake's notice say who wrote them in their own first words. The
+// line ends in the words the web UI cuts a summary row at, and it is the string
+// the row is split on (SplitInTurnSummary), so every reader of a row finds the
+// same boundary.
+const inTurnSummaryPreamble = "The text above is the message this turn started with, verbatim. FoxxyCode compacted the conversation before this point, including the earlier steps of the work on it. Summary of the compacted part:\n\n"
+
+// StopHookPrefix marks the follow-up a Stop hook submits as the next user
+// message, so the transcript says where it came from. The text after it is hook
+// output, not something the user typed.
+const StopHookPrefix = "[Stop hook] "
+
+// isRealUser reports a user-role message that is not a compaction summary row.
+func isRealUser(m llm.Message) bool {
+	return m.Role == llm.RoleUser && !m.CompactionSummary
+}
+
+// OpeningPromptIndex returns the absolute index in msgs of the message the turn
+// in progress opened with: the last real user message that is not a follow-up
+// (FollowUp). A woken turn's or a goal turn's first message counts, it is that
+// turn's request. ok is false when there is no such message.
+//
+// A Stop hook and a steer both set FollowUp. A person may type the same
+// prefix, so unmarked messages always start a turn.
+// The user messages after the opening prompt are follow-ups: they belong to the
+// turn and never start a turn of their own. A transcript written before the
+// marker existed has none, and its last user message counts as the opening one.
+func OpeningPromptIndex(msgs []llm.Message) (int, bool) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // CompactionSplitIndex returns the absolute index in msgs where the kept tail
 // begins when compacting with keepRecentTurns: the boundary sits at the
-// keepRecentTurns-th from last real user message inside the LLM-visible
-// window (keepRecentTurns 0 keeps nothing verbatim). The head to summarize is
-// msgs[llmWindowStart:idx], which includes the previous summary on chained
-// compaction. ok is false when the window has no full user turn to fold away.
+// keepRecentTurns-th from last opening prompt of the verbatim tail after
+// the last summary row (LLMWindow; keepRecentTurns 0 keeps nothing verbatim).
+// The head to summarize is msgs[tailStart:idx]: the summaries of the chain are
+// never folded again. ok is false when the tail has no full user turn to fold
+// away.
+//
+// A tail that opens with an assistant message straight after the last summary
+// row is the remainder of a turn whose prompt an in-turn fold took away. That
+// row counts as the start of a turn, so the remainder can be folded the way any
+// older turn is once a new prompt arrives; a summary followed by a user message
+// is a regular compaction and stays out of the count.
 func CompactionSplitIndex(msgs []llm.Message, keepRecentTurns int) (idx int, ok bool) {
+	return CompactionSplitIndexUpTo(msgs, keepRecentTurns, len(msgs)-1)
+}
+
+// CompactionSplitIndexUpTo is CompactionSplitIndex for a turn in progress: only
+// the user messages up to and including the one at index lastTurnStart (the
+// turn's opening prompt, OpeningPromptIndex) are turn boundaries. The user
+// messages after it are follow-ups to the same turn, and a split at one of them
+// would fold the opening prompt into a plain summary, which is what the automatic
+// compaction exists never to do.
+func CompactionSplitIndexUpTo(msgs []llm.Message, keepRecentTurns, lastTurnStart int) (idx int, ok bool) {
 	if keepRecentTurns < 0 {
 		keepRecentTurns = 0
 	}
-	start := llmWindowStart(msgs)
+	blocks, start := LLMWindow(msgs)
 	var userIdx []int
-	for i := start; i < len(msgs); i++ {
-		if msgs[i].Role == llm.RoleUser && !msgs[i].CompactionSummary {
+	if len(blocks) > 0 && start < len(msgs) && msgs[start].Role == llm.RoleAssistant {
+		userIdx = append(userIdx, start-1)
+	}
+	for i := start; i < len(msgs) && i <= lastTurnStart; i++ {
+		if isRealUser(msgs[i]) && !msgs[i].FollowUp {
 			userIdx = append(userIdx, i)
 		}
 	}
@@ -54,6 +158,132 @@ func CompactionSplitIndex(msgs []llm.Message, keepRecentTurns int) (idx int, ok 
 		return len(msgs), true
 	}
 	return userIdx[len(userIdx)-keepRecentTurns], true
+}
+
+// TurnStepSplitIndex returns the absolute index in msgs where the last
+// keepSteps steps of the turn being answered begin, for a fold that stays
+// inside the turn. A step is an assistant message with the tool results that
+// follow it, so the boundary is always an assistant message: a batch of
+// parallel calls is never cut between its call and its results, and the head
+// ends on a complete batch.
+//
+// The turn starts after its opening prompt (OpeningPromptIndex): the follow-ups
+// the user sent during the turn belong to it, so the steps before a follow-up
+// are steps of this turn as well. When a fold hid the opening prompt behind a
+// summary row, that row at the start of the window is where the turn starts
+// (an earlier in-turn fold took the prompt away and left the rest of the turn
+// behind it). Steps of earlier turns are not counted. keepSteps below zero
+// counts as zero, and zero keeps nothing: the result is len(msgs). ok is false
+// when the turn has no more steps than keepSteps, or when there is no turn.
+func TurnStepSplitIndex(msgs []llm.Message, keepSteps int) (idx int, ok bool) {
+	if keepSteps < 0 {
+		keepSteps = 0
+	}
+	steps := turnSteps(msgs)
+	if len(steps) <= keepSteps {
+		return 0, false
+	}
+	if keepSteps == 0 {
+		return len(msgs), true
+	}
+	return steps[len(steps)-keepSteps], true
+}
+
+// TurnStepCount is how many steps the turn being answered has: the length of
+// the run TurnStepSplitIndex counts back from. 0 when there is no turn.
+func TurnStepCount(msgs []llm.Message) int {
+	return len(turnSteps(msgs))
+}
+
+// turnSteps returns the absolute indexes of the assistant messages that open
+// the steps of the turn being answered, in order (see TurnStepSplitIndex for
+// what the turn is).
+func turnSteps(msgs []llm.Message) []int {
+	blocks, start := LLMWindow(msgs)
+	from := -1
+	if p, ok := OpeningPromptIndex(msgs); ok && p >= start {
+		from = p
+	}
+	if from < 0 && len(blocks) > 0 {
+		from = start - 1
+	}
+	if from < 0 {
+		return nil
+	}
+	var steps []int
+	continuing := false
+	for i := from + 1; i < len(msgs); i++ {
+		m := msgs[i]
+		if m.Role != llm.RoleAssistant {
+			continuing = false
+			continue
+		}
+		if isUIOnlyRow(m) {
+			continue
+		}
+		// Keep every fragment of ContinuedAnswer together, including
+		// empty attempts between the cutoff and the continuation.
+		if !continuing {
+			steps = append(steps, i)
+		}
+		if len(m.ToolCalls) != 0 || strings.TrimSpace(m.Content) != "" {
+			continuing = m.Truncated && len(m.ToolCalls) == 0
+		}
+	}
+	return steps
+}
+
+// isUIOnlyRow reports a transcript row that only the UI shows: a plan document
+// snapshot, an assistant-role row with no text, no reasoning and no tool calls.
+// It can sit between an assistant message and the results of its calls, so it is
+// no step of its own and no place to split at.
+func isUIOnlyRow(m llm.Message) bool {
+	return m.PlanDocument != nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Reasoning) == ""
+}
+
+// NewInTurnCompactionSummaryMessage builds the summary row of a fold that
+// stayed inside the turn being answered. The row becomes the start of the
+// replay window and the prompt it replaced must not vanish with the steps, so
+// the row begins with the prompt itself, verbatim (prompt is already capped by
+// the caller), then says what the text above it is, then carries the summary.
+// The prompt's pictures are not copied onto the row.
+func NewInTurnCompactionSummaryMessage(prompt, summary, model string) llm.Message {
+	m := NewCompactionSummaryMessage(summary, model)
+	m.Content = prompt + "\n\n" + inTurnSummaryPreamble + strings.TrimSpace(summary)
+	return m
+}
+
+// SplitInTurnSummary splits the content of an in-turn summary row, as
+// NewInTurnCompactionSummaryMessage wrote it, into the opening message of the
+// turn in front of the summary, verbatim, and the summary the worker's model
+// wrote. ok is false for any other content, a plain summary row included.
+//
+// The split is at the first occurrence of the preamble, so every reader of a row
+// (the supervisor's digest, the replay for ACP clients, the rule bookkeeping)
+// finds the same boundary. A request that itself quotes the preamble is the one
+// input it can misread: the part of the request after the quote is taken for
+// the summary. A plain row is recognised by its own leading preamble and is never
+// split, whatever its summary quotes.
+func SplitInTurnSummary(content string) (prompt, summary string, ok bool) {
+	if strings.HasPrefix(content, compactionSummaryPreamble) || strings.HasPrefix(content, compactionBlockPreamble) {
+		return "", "", false
+	}
+	before, after, found := strings.Cut(content, "\n\n"+inTurnSummaryPreamble)
+	if !found {
+		return "", "", false
+	}
+	return before, after, true
+}
+
+// SummaryReplayText is the text of a summary row as a client that replays the
+// transcript is shown it. A plain row is shown as stored. An in-turn row starts
+// with the opening message, which the replay has already shown at its own place,
+// so it is shown from its preamble on.
+func SummaryReplayText(content string) string {
+	if _, summary, ok := SplitInTurnSummary(content); ok {
+		return inTurnSummaryPreamble + summary
+	}
+	return content
 }
 
 // NewCompactionSummaryMessage builds the transcript row holding a generated
@@ -67,6 +297,19 @@ func NewCompactionSummaryMessage(summary, model string) llm.Message {
 		Model:             model,
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+// NewCompactionBlockMessage builds the summary row a compaction inserts at its
+// boundary: a block of the chain (llm.Message.CompactionBlock), which leaves the
+// summary rows before it as they are. continues says the chain already has a
+// row, so this one is read after it and its preamble says so.
+func NewCompactionBlockMessage(summary, model string, continues bool) llm.Message {
+	m := NewCompactionSummaryMessage(summary, model)
+	m.CompactionBlock = true
+	if continues {
+		m.Content = compactionBlockPreamble + strings.TrimSpace(summary)
+	}
+	return m
 }
 
 // InsertCompactionSummary inserts msg at index idx (append when out of range)

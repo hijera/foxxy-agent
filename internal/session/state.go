@@ -65,6 +65,10 @@ type State struct {
 	// when non-empty. Empty means use config defaults for the current mode.
 	SelectedModelID string
 
+	// SelectedToolset is the toolset the operator picked for this session
+	// (/toolset): a toolsets[] preset by name, or "default" for none. Empty
+	// follows the toolset the session's model names.
+	SelectedToolset string
 	// SelectedReasoning overrides the reasoning level for LLM calls when non-empty.
 	// Resolved against the effective model's levels by EffectiveReasoning.
 	SelectedReasoning string
@@ -315,8 +319,14 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// snapshotMu orders settings reads and version assignment across publishers and readers.
+	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.
 	publishedSettings atomic.Uint64
+	optionUpdates     struct {
+		mu               sync.Mutex
+		sending, pending bool
+	}
 
 	// childRun marks the state a run of the subagent runtime works on, from
 	// CreateSubagentSession to RetireSubagentSession, as opposed to a finished
@@ -1104,6 +1114,33 @@ func (s *State) SetSelectedReasoning(level string) {
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
+}
+
+// GetSelectedToolset returns the toolset the session picked, or empty.
+func (s *State) GetSelectedToolset() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.SelectedToolset
+}
+
+// SetSelectedToolset stores the session's pick of a toolset: a preset by
+// name, "default" for none, "" to follow the session's model again.
+func (s *State) SetSelectedToolset(name string) {
+	s.mu.Lock()
+	s.SelectedToolset = name
+	s.mu.Unlock()
+	s.bumpSettingsRevision()
+	s.touchPersist()
+}
+
+// EffectiveToolset is the toolset choice the session's next request is built
+// with: the running turn's own (--once, --count=N), else the session's pick;
+// "" when neither picked one, which follows the model (config.ResolveToolset).
+func (s *State) EffectiveToolset() string {
+	if turn := s.TurnSetting(SettingToolset); turn != "" {
+		return turn
+	}
+	return s.GetSelectedToolset()
 }
 
 // EffectiveReasoning returns the reasoning level for LLM calls for this session.
@@ -2022,13 +2059,14 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 	s.mu.Unlock()
 }
 
-// RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
+// RestoreMetaWithoutPersist restores mode, model, reasoning, toolset and memory from disk.
 // The permission mode is restored separately by RestorePermissionModeWithoutPersist.
-func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
+func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, selectedToolset, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode
 	s.SelectedModelID = selectedModelID
 	s.SelectedReasoning = selectedReasoning
+	s.SelectedToolset = selectedToolset
 	s.AgentMemory = agentMemory
 	s.mu.Unlock()
 }

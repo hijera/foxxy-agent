@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/svn"
 )
 
 const toolCallMetaVersion = 1
@@ -146,7 +147,7 @@ func WriteToolCallMeta(sessionDir, toolCallID string, meta ToolCallMeta) error {
 	return writeJSONAtomic(filepath.Join(dir, "meta.json"), meta)
 }
 
-// WriteToolCallPlanSnapshot stores the final todo state that a mutating tool call produced.
+// WriteToolCallPlanSnapshot stores the rows shown for this call, including removed or archived rows.
 // It lets historical tool cards render their original rows after later plan mutations.
 // A call whose meta.json does not exist yet gets a fresh one, so the snapshot may be
 // written before the call is marked started or finished.
@@ -301,6 +302,31 @@ func writeTextAtomic(path, text string) error {
 		}
 	}
 	return writeBytesAtomic(path, data)
+}
+
+// ToolKind maps a tool name to the ACP tool call kind a client draws the call
+// with: "read" for the tools that only look, "write" for the ones that change
+// the workspace or the configuration, "run_command" for the shell and "other"
+// for everything else, MCP tools included.
+//
+// It is the one mapping of the live turn (internal/agent announces each call
+// with it) and of the replay of a loaded session (replayConversation), so a
+// call shows the same in both. A tool that only looks belongs in the "read"
+// case: a name left out is announced as "other" live and on replay alike.
+func ToolKind(name string) string {
+	if policy, ok := svn.ToolPolicy(name); ok {
+		return policy.Kind
+	}
+	switch name {
+	case "read", "keep_result", "glob", "grep", "print_tree", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
+		return "read"
+	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv", "config_commit", "config_rollback":
+		return "write"
+	case "run_command":
+		return "run_command"
+	default:
+		return "other"
+	}
 }
 
 // CopyToolCallStore copies the per-call files (meta.json, args.json, result.md) of

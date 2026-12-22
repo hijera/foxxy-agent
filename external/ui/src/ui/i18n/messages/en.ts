@@ -608,6 +608,11 @@ export const messagesEn: Record<string, string> = {
   "onboarding.modelMultimodalOff":
     "The provider catalog lists no image input for this model, so it is saved with multimodal off. Turn it on in Settings if the model does accept images.",
   "onboarding.skip": "Skip for now",
+  "onboarding.dismissFailed": "Couldn’t remember your choice",
+  "onboarding.dismissFailedHint":
+    "Provider setup may open again the next time you start FoxxyCode.",
+  "onboarding.retry": "Retry",
+  "onboarding.closeForNow": "Close for now",
   "onboarding.test": "Test connection",
   "onboarding.save": "Save and continue",
   "onboarding.testOk": "Connection OK — models reachable.",
@@ -1420,6 +1425,11 @@ export const messagesEn: Record<string, string> = {
   "prompts.permissionQuestion.rmRecursive": "Remove this directory tree?",
   "prompts.permissionQuestion.rmdir": "Remove this empty directory?",
   "prompts.permissionQuestion.fallback": "Allow this action?",
+  "todoPreview.header.add": "Added item",
+  "todoPreview.header.remove": "Removed item",
+  "todoPreview.header.unchanged": "Position unchanged",
+  "todoPreview.header.move": "Moved item",
+  "todoPreview.header.archive": "Archived plan",
   "todoPreview.header.item": "Updated item",
   "todoPreview.header.plan": "Todo plan",
   "todoPreview.meta.position": "{position} of {total}",

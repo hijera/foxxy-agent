@@ -218,8 +218,8 @@ function buildConfigBody(
 
 export function ProviderPickerDialog(props: {
   open: boolean;
-  onSaved: () => void;
-  onSkip: () => void;
+  onSaved: () => void | Promise<void>;
+  onSkip: () => void | Promise<void>;
 }) {
   const { t } = useT();
   const [selected, setSelected] = useState<ProviderPresetId>("openai");
@@ -468,7 +468,7 @@ export function ProviderPickerDialog(props: {
         setError(pj.error || t("onboarding.saveFailed", { status: p.status }));
         return;
       }
-      props.onSaved();
+      await props.onSaved();
     } catch (e) {
       setError(
         e instanceof Error ? e.message : t("onboarding.saveFailedGeneric"),
@@ -482,6 +482,15 @@ export function ProviderPickerDialog(props: {
     return null;
   }
 
+  const skip = async () => {
+    setBusy(true);
+    try {
+      await props.onSkip();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const showApiBase = selected === "compatible" || selected === "ollama";
 
   return (
@@ -490,7 +499,8 @@ export function ProviderPickerDialog(props: {
         type="button"
         className="backdrop is-open"
         aria-label={t("onboarding.close")}
-        onClick={props.onSkip}
+        onClick={() => void skip()}
+        disabled={busy}
       />
       <div
         className="provider-picker-panel"
@@ -706,7 +716,7 @@ export function ProviderPickerDialog(props: {
           <button
             type="button"
             className="provider-picker-secondary"
-            onClick={props.onSkip}
+            onClick={() => void skip()}
             disabled={busy}
             data-testid="provider-skip"
           >

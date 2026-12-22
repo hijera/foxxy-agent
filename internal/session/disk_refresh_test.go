@@ -344,3 +344,29 @@ func TestReopenPrefersPersistedPermissionModeOverKeptProcessState(t *testing.T) 
 		t.Fatalf("permission mode after reopening = %q, want %q", got, ask)
 	}
 }
+
+func TestDiskRefreshPreservesToolsetAcrossProcesses(t *testing.T) {
+	p := newTwoProcesses(t)
+	p.a.ReplaceConfig(toolsetTestConfig())
+	p.b.ReplaceConfig(toolsetTestConfig())
+	id := p.startShared(t)
+	preset := "no-net"
+	if _, err := p.a.ApplySessionSettings(context.Background(), id, session.SettingsChange{Toolset: &preset}); err != nil {
+		t.Fatal(err)
+	}
+	store := &session.FileStore{Root: p.root}
+	check := func() string {
+		snap, e := store.ReadSnapshot(id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return snap.Meta.SelectedToolset
+	}
+	if got := check(); got != preset {
+		t.Fatalf("setup got %q", got)
+	}
+	p.prompt(t, p.b, id, "two")
+	if got := p.b.SessionByID(id).GetSelectedToolset(); got != preset || check() != preset {
+		t.Fatalf("after refresh B=%q disk=%q want %q", got, check(), preset)
+	}
+}

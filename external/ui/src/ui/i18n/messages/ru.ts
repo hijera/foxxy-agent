@@ -636,6 +636,11 @@ export const messagesRu: Record<string, string> = {
   "onboarding.modelMultimodalOff":
     "Каталог провайдера не указывает ввод изображений для этой модели, поэтому она сохраняется с выключенной мультимодальностью. Включите в настройках, если модель всё же принимает изображения.",
   "onboarding.skip": "Пропустить пока",
+  "onboarding.dismissFailed": "Не удалось запомнить выбор",
+  "onboarding.dismissFailedHint":
+    "При следующем запуске FoxxyCode окно настройки провайдера может появиться снова.",
+  "onboarding.retry": "Повторить",
+  "onboarding.closeForNow": "Просто закрыть",
   "onboarding.test": "Проверить подключение",
   "onboarding.save": "Сохранить и продолжить",
   "onboarding.testOk": "Подключение работает — модели доступны.",
@@ -1458,6 +1463,11 @@ export const messagesRu: Record<string, string> = {
   "prompts.permissionQuestion.rmRecursive": "Удалить этот каталог целиком?",
   "prompts.permissionQuestion.rmdir": "Удалить этот пустой каталог?",
   "prompts.permissionQuestion.fallback": "Разрешить это действие?",
+  "todoPreview.header.add": "Добавлен пункт",
+  "todoPreview.header.remove": "Удалён пункт",
+  "todoPreview.header.unchanged": "Позиция не изменилась",
+  "todoPreview.header.move": "Перемещён пункт",
+  "todoPreview.header.archive": "План в архиве",
   "todoPreview.header.item": "Обновлён пункт",
   "todoPreview.header.plan": "План задач",
   "todoPreview.meta.position": "{position} из {total}",

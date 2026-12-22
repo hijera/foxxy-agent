@@ -151,9 +151,15 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if keep < minKeep {
 		keep = minKeep
 	}
-	splitIdx, ok := session.CompactionSplitIndex(msgs, keep)
+	lastTurnStart := len(msgs) - 1
+	if !force {
+		if opening, found := session.OpeningPromptIndex(msgs); found {
+			lastTurnStart = opening
+		}
+	}
+	splitIdx, ok := session.CompactionSplitIndexUpTo(msgs, keep, lastTurnStart)
 	for k := keep - 1; !ok && k >= minKeep; k-- {
-		splitIdx, ok = session.CompactionSplitIndex(msgs, k)
+		splitIdx, ok = session.CompactionSplitIndexUpTo(msgs, k, lastTurnStart)
 	}
 	if !ok {
 		return nil, ErrNothingToCompact

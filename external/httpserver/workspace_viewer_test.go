@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/internal/canvas"
 	"github.com/hijera/foxxycode-agent/internal/config"
 )
 
@@ -66,6 +67,15 @@ func TestWorkspaceViewerETagChangesWithWorkspace(t *testing.T) {
 	w = workspaceRequest(e, "GET", "raw?path_rel=a.txt", nil, map[string]string{"If-None-Match": etag})
 	if w.Code != 200 || w.Body.String() != "new" || w.Header().Get("ETag") == etag {
 		t.Fatalf("old workspace cache survived: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+}
+
+func TestWorkspaceMediaAndCanvasUseSeparateKeys(t *testing.T) {
+	e := newChangesEnv(t)
+	e.srv.SetExtraAuthTokens([]string{"test-secret"})
+	secret := e.srv.authPolicyNow().tokens[0]
+	if bytes.Equal(e.srv.workspaceSigningKey(), canvas.DeriveKey([]byte(secret))) {
+		t.Fatal("media and canvas share a signing key")
 	}
 }
 

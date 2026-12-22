@@ -16,15 +16,12 @@ import (
 // DeliveredRuleBodies returns the rule attachments the LLM-visible window of the
 // history carries, keyed by the path each attachment names with the body it
 // holds: the ones a user message mentioned, the ones a tool result brought in.
-// The summary that opens the window counts for nothing - a summarizer retelling
-// a rule has not delivered it - so what a compaction folded away comes with the
-// next call that matches it again.
+// Summary rows carry no rules except the user-prompt prefix of an in-turn
+// summary, so what a compaction folded away comes with the next matching call.
 //
-// The walk is kept between calls and extended over the messages appended since
-// the last one. It starts over when the history is edited rather than appended
-// (a rewind, a rewrite), when it would read past the end of what it has, and
-// when a compaction summary appears among the new messages and moves the
-// window's start out from under the part already folded in.
+// The walk is kept between calls and extended over appended messages. It starts
+// over when the history is edited rather than appended and rebuilds the visible
+// chain when a new compaction summary arrives.
 //
 // The map is a copy: a caller records in it what it is about to attach as it
 // goes, and that is its own bookkeeping rather than something the history says.
@@ -36,30 +33,23 @@ func (s *State) DeliveredRuleBodies() map[string]string {
 	if !s.deliveredValid || s.deliveredEditRev != s.msgEditRev || s.deliveredCount > len(s.Messages) {
 		s.deliveredValid = true
 		s.deliveredBodies = nil
-		s.deliveredCount = llmWindowStart(s.Messages)
+		s.deliveredCount = 0
 		s.deliveredEditRev = s.msgEditRev
 	}
-	for i := s.deliveredCount; i < len(s.Messages); i++ {
-		m := s.Messages[i]
-		s.deliveredCount = i + 1
-		if m.CompactionSummary {
-			// The window opens here now: everything folded in before this
-			// summary is out of the provider's view and must be deliverable
-			// again, so the fold carries on from a clean slate.
-			s.deliveredBodies = nil
-			continue
-		}
+	collect := func(m llm.Message) {
 		var text string
-		switch m.Role {
-		case llm.RoleUser:
+		switch {
+		case m.CompactionSummary:
+			text, _, _ = SplitInTurnSummary(m.Content)
+		case m.Role == llm.RoleUser:
 			text = m.Content
-		case llm.RoleTool:
+		case m.Role == llm.RoleTool:
 			text = m.Rules
 		default:
-			continue
+			return
 		}
 		if !strings.Contains(text, `kind="rule"`) {
-			continue
+			return
 		}
 		if s.deliveredBodies == nil {
 			s.deliveredBodies = make(map[string]string, 4)
@@ -69,6 +59,18 @@ func (s *State) DeliveredRuleBodies() map[string]string {
 				s.deliveredBodies[blk.Path] = blk.Body(text)
 			}
 		}
+	}
+	for i := s.deliveredCount; i < len(s.Messages); i++ {
+		m := s.Messages[i]
+		s.deliveredCount = i + 1
+		if m.CompactionSummary {
+			s.deliveredBodies = nil
+			for _, visible := range MessagesForLLM(s.Messages[:i+1]) {
+				collect(visible)
+			}
+			continue
+		}
+		collect(m)
 	}
 	out := make(map[string]string, len(s.deliveredBodies))
 	for path, body := range s.deliveredBodies {

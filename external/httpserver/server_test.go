@@ -3139,7 +3139,7 @@ func TestFoxxyCodeCommandsEndpoint(t *testing.T) {
 	if items[0]["hint"] != "<model id> [--once|--count=N]" {
 		t.Fatalf("model hint = %v", items[0]["hint"])
 	}
-	if items[10]["name"] != "goal" || items[10]["hint"] != "[-m|--model <id>] [-r|--reasoning <level>] [<objective>|pause|resume|clear]" {
+	if items[10]["name"] != "goal" || items[10]["hint"] != "[-m|--model <id>] [-r|--reasoning <level>] [--then-file <path>] [<objective>|pause|resume|clear]" {
 		t.Fatalf("goal command = %v", items[10])
 	}
 	for _, it := range items {
@@ -6645,6 +6645,7 @@ func TestFoxxyCodeSkillsDeleteAnyAndReadonly(t *testing.T) {
 }
 
 func TestListingCWDQueryEdges(t *testing.T) {
+	offlineSystemSources(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	defaultCWD := filepath.Join(root, "launch")
