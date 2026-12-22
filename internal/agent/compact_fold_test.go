@@ -604,6 +604,31 @@ func TestFoldShrinksOnceOnARefusalItCannotRecognise(t *testing.T) {
 	}
 }
 
+func TestFoldOmitsRefusedReferencesOnLaterPasses(t *testing.T) {
+	for _, status := range []int{400, 413} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			// Two rows fit together only without the optional earlier summaries.
+			p := &compactSizeRefusingProvider{
+				limit: 6900, summary: "running summary",
+				refusal: func(int) error { return apiRefusal(t, status, "") },
+			}
+			ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{}, p)
+			chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+			earlier := strings.Repeat("old ", 500)
+			_, _, steps, err := ag.foldCompactionHead(t.Context(), chain, earlier, longHead(7, 3000), -1, "", 2500, nil)
+			if err != nil || p.refused != 1 || steps != 4 {
+				t.Fatalf("refusals=%d steps=%d err=%v, want one retry and four passes", p.refused, steps, err)
+			}
+			for i, req := range p.requests[2:] {
+				body := transcriptText(req)
+				if strings.Contains(body, earlier) || !strings.Contains(body, p.summary) {
+					t.Fatalf("pass %d should carry only the running summary alongside new history", i+2)
+				}
+			}
+		})
+	}
+}
+
 func TestFoldFailsOverAfterOneCutWhenAnUnrecognisedBadRequestPersists(t *testing.T) {
 	st := seededCompactState(t, 2)
 	keep := 1

@@ -11,6 +11,15 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
+// Exercise a merge in isolation, without first adding a new block.
+func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, instructions string, limit int, progress compactionProgress) (int, error) {
+	merge, err := a.planChainMerge(ctx, a.state.GetMessages(), chain, instructions, limit, progress)
+	if merge.count > 0 {
+		a.state.InsertCompactionSummary(merge.index, merge.row)
+	}
+	return merge.count, err
+}
+
 // chainBlock is a block of the chain whose summary is about tokens estimate
 // tokens long and names itself.
 func chainBlock(name string, tokens int) llm.Message {
@@ -419,6 +428,33 @@ func TestMergeChainRejectsTruncatedSummary(t *testing.T) {
 	row := windowOf(st)[0]
 	if err != nil || n != 2 || row.Model != "fake/backup" || !strings.Contains(row.Content, fallback.summary) {
 		t.Fatalf("fallback merge: merged=%d model=%s err=%v", n, row.Model, err)
+	}
+}
+
+func TestMergeChainRejectsGrowth(t *testing.T) {
+	st := stateOf(t, []llm.Message{chainBlock("A", 500), chainBlock("B", 500), chainBlock("C", 500)})
+	p := &compactCannedProvider{t: t, summary: strings.Repeat("x", 11000)}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+	before := transcriptText(windowOf(st))
+	n, err := ag.mergeChain(t.Context(), chain, "", 4096, nil)
+	if len(p.requests) != 1 || err == nil || n != 0 || len(st.GetMessages()) != 3 || transcriptText(windowOf(st)) != before {
+		t.Fatalf("oversized merge: calls=%d merged=%d stored=%d err=%v", len(p.requests), n, len(st.GetMessages()), err)
+	}
+}
+
+func TestAutoCompactKeepsShortExchangeWhenChainWouldGrow(t *testing.T) {
+	st := stateOf(t, []llm.Message{
+		chainBlock("A", 700), chainBlock("B", 700),
+		userText("old"), {Role: llm.RoleAssistant, Content: "old reply"},
+		userText(strings.Repeat("long task ", 600)),
+	})
+	keep := 1
+	p := &failSecondProvider{compactCannedProvider{t: t, summary: "short summary"}}
+	ag, logs := windowAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, p, 4096, 0, 3500)
+	before := ag.inTurnRequestTokens(1)
+	if ag.maybeAutoCompact(t.Context()) || len(p.requests) != 2 || len(st.GetMessages()) != 5 || ag.inTurnRequestTokens(1) != before {
+		t.Fatalf("unsuccessful merge should leave the shorter exchange in place: %s", logs)
 	}
 }
 

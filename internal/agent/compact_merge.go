@@ -27,6 +27,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
@@ -123,23 +124,29 @@ func withChainMergeInstructions(instructions string) string {
 	return instructions + "\n\n" + note
 }
 
-// mergeChain merges the earliest rows of the chain when it has outgrown its
-// share of the session's window (chainMergeCount), and reports how many rows
-// the merge retold; 0 with a nil error when no merge was due.
-func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, instructions string, limit int, progress compactionProgress) (int, error) {
-	msgs := a.state.GetMessages()
+type chainMerge struct {
+	index int
+	row   llm.Message
+	count int
+}
+
+// planChainMerge prepares a replacement for the earliest rows. The caller
+// can measure the whole request before persisting either summary.
+func (a *Agent) planChainMerge(ctx context.Context, msgs []llm.Message, chain []compactionCandidate, instructions string, limit int, progress compactionProgress) (chainMerge, error) {
 	window, _ := a.contextWindow()
 	if limit > 0 && (window <= 0 || limit < window) {
 		window = limit
 	}
 	k, ok := chainMergeCount(msgs, window)
 	if !ok {
-		return 0, nil
+		return chainMerge{}, nil
 	}
 	blocks, _ := session.LLMWindow(msgs)
 	rows := make([]llm.Message, k)
+	replacedTokens := 0
 	for i := range rows {
 		rows[i] = msgs[blocks[i]]
+		replacedTokens += session.EstimateContextTokens(rows[i].Content)
 	}
 	// The row of the turn in progress that carries its prompt: the prompt goes
 	// in front of the merged row as it stands, and only the summary after it is
@@ -165,12 +172,16 @@ func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, ins
 	budget := compactionInputBudget(sumWindow, session.EstimateContextTokens(instructions))
 	summary, modelID, _, err := a.foldCompactionHead(ctx, chain, "", rows, opening, instructions, budget, progress)
 	if err != nil {
-		return 0, err
+		return chainMerge{}, err
 	}
 	row := session.NewCompactionSummaryMessage(summary, modelID)
 	if prompt != "" {
 		row = prefix.SummaryMessage(summary, modelID)
 	}
-	a.state.InsertCompactionSummary(blocks[k-1]+1, row)
-	return k, nil
+	// A complete answer can still exceed the requested length. Compare both
+	// sides with the opening prompt in place before changing the chain.
+	if mergedTokens := session.EstimateContextTokens(row.Content); mergedTokens > replacedTokens {
+		return chainMerge{}, fmt.Errorf("merging summaries would increase their estimated size from %d to %d tokens", replacedTokens, mergedTokens)
+	}
+	return chainMerge{index: blocks[k-1] + 1, row: row, count: k}, nil
 }

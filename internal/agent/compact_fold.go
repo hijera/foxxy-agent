@@ -101,6 +101,9 @@ type compactionChunk struct {
 	// A chunk starting with the active request or its summary can
 	// shorten that row only by deferring the rest to another pass.
 	opening bool
+	// Once a retry dispenses with the optional earlier summaries, later
+	// passes of the same fold should leave them out too.
+	omitEarlier bool
 }
 
 // openingPart takes a UTF-8 prefix within the same estimate as
@@ -273,6 +276,9 @@ func (a *Agent) foldCompactionHead(
 		if callErr != nil {
 			return "", "", steps, callErr
 		}
+		if done.omitEarlier {
+			earlier = ""
+		}
 		carry = out
 		used = answered
 		if done.opening && done.count == 1 {
@@ -326,6 +332,7 @@ func (a *Agent) foldOnePass(
 				}
 				out := strings.TrimSpace(resp.Content)
 				if out != "" {
+					chunk.omitEarlier = earlier == ""
 					return out, cand.modelID, chunk, nil
 				}
 				// An empty answer is this candidate producing nothing, not a

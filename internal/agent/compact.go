@@ -315,15 +315,34 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		summaryRow = plan.prompt.SummaryMessage(summary, modelID)
 		summaryRow.CompactionBlock = true
 	}
-	a.state.InsertCompactionSummary(splitIdx, summaryRow)
-	// The chain grows by a row per compaction; one that outgrew its share of the
-	// window has its earliest rows retold as one. A merge that fails leaves the
-	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, opts.LimitTokens, func(step, total int) {
+	// Plan both rows on the transcript snapshot. The newest block stays
+	// separate even when the earlier summaries merge.
+	pending := slices.Insert(slices.Clip(msgs), splitIdx, summaryRow)
+	merge, mergeErr := a.planChainMerge(ctx, pending, chain, mergeInstructions, opts.LimitTokens, func(step, total int) {
 		row.step(steps+step, steps+total)
 	})
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
+	}
+	// A continuation block and its preamble may cost more than a short
+	// exchange. At the automatic threshold, keep that exchange if the
+	// entire operation would leave the request larger.
+	if !force && !opts.InTurn && len(blocks) > 0 {
+		if merge.count > 0 {
+			pending = slices.Insert(pending, merge.index, merge.row)
+		}
+		after := a.projectedRequestTokens(a.prunedForLLM(session.MessagesForLLM(pending)))
+		limit, _ := a.contextWindow()
+		overThreshold := limit > 0 && after*100 >= a.cfg.Compaction.EffectiveThresholdPercent()*limit
+		if overThreshold && after > a.projectedRequestTokens(a.prunedForLLM(visible)) {
+			err := fmt.Errorf("compaction would increase the request to %d estimated tokens", after)
+			row.failed(err)
+			return nil, err
+		}
+	}
+	a.state.InsertCompactionSummary(splitIdx, summaryRow)
+	if merge.count > 0 {
+		a.state.InsertCompactionSummary(merge.index, merge.row)
 	}
 	// The history the provider had cached changes from the new block on, which
 	// makes this the moment to read the standing rules again: an AGENTS.md or
@@ -345,7 +364,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if plan != nil && !plan.regular {
 		res.InTurn, res.KeptSteps = true, plan.keptSteps
 	}
-	res.MergedSummaries = merged
+	res.MergedSummaries = merge.count
 	if mergeErr != nil {
 		res.MergeError = mergeErr.Error()
 	}
