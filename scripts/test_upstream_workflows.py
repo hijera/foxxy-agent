@@ -65,7 +65,7 @@ class DraftTests(GitRepoCase):
 
         self.git("rm", "-q", "internal/agent/old name.go")
         self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
-        for package in ("update", "forkguard", "rules", "config", "platform", "docsgen", "unrelated"):
+        for package in ("brand", "update", "forkguard", "rules", "config", "platform", "docsgen", "unrelated"):
             self.write(f"internal/{package}/pkg.go", f"package {package}\n")
         self.write("app/app.go", 'package app\nimport _ "example.org/sample/internal/config"\n')
         self.write("external/scheduler/tools/pkg.go", "//go:build scheduler\n\npackage tools\n")
@@ -78,7 +78,9 @@ class DraftTests(GitRepoCase):
             (".claude/rules/upstream-divergences.md", ["internal/forkguard", "internal/rules"]),
             ("docs/config.schema.json", ["internal/config"]),
             ("external/ui/src/ui/i18n/__fixtures__/ui-schema.json", ["internal/config"]),
-            ("docs/assets/foxxycode-logo-wordmark.svg", ["internal/update"]),
+            ("docs/assets/brand.lock.json", ["internal/brand", "internal/update"]),
+            ("docs/assets/foxxycode-logo-wordmark.svg", ["internal/brand", "internal/update"]),
+            ("external/ui/public/favicon-32.png", ["internal/brand"]),
             ("docs/ru/README.md", ["internal/docsgen"]),
             ("internal/unrelated/new.go", ["internal/forkguard", "internal/platform", "internal/unrelated"]),
         ):
@@ -93,6 +95,27 @@ class DraftTests(GitRepoCase):
         self.assertEqual(selected_packages(self.root, "", base), ["./internal/update"])
         self.assertEqual(selected_packages(self.root, "scheduler", base),
                          ["./external/scheduler/tools", "./internal/update"])
+
+    def test_provider_proxy_guard_reads_login_sources_even_without_http_tag(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("internal/llm/pkg.go", "package llm\n")
+        self.write("app/app.go", 'package app\nimport _ "example.org/sample/internal/llm"\n')
+        self.commit("packages")
+        for path in ("cmd/foxxycode/codex.go", "cmd/foxxycode/devin.go", "cmd/foxxycode/providers.go",
+                     "external/httpserver/codex_auth_http.go", "external/httpserver/providers_models_http.go"):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD").strip()
+                if path.startswith("cmd/"):
+                    self.write(path, "package main\n")
+                    expected = ["./cmd/foxxycode", "./internal/llm"]
+                else:
+                    self.write(path, "//go:build http\n\npackage httpserver\n")
+                    expected = ["./internal/llm"]
+                self.commit("login source")
+                self.assertEqual(selected_packages(self.root, "", base), expected)
 
     def test_untracked_by_go_list_inputs_trigger_full_suite(self):
         from ci_go_tests import selected_packages

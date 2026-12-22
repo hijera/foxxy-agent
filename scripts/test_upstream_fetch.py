@@ -76,6 +76,16 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         self.assertNotIn("dummy-", self.run_script("state", expected=2).stderr)
         self.assertIn(url, (self.root / "upstream-state.yaml").read_text())
 
+    def test_fetch_yaml_errors_report_location_without_echoing_credentials(self):
+        url = "https://reader:dummy-pass@example.invalid/project?token=dummy-query"
+        for value in (f'"{url}" trailing', f'!!int "{url}"', f'!!timestamp "{url}"', f'{{"{url}": 1, "{url}": 2}}'):
+            with self.subTest(value=value):
+                self.write_state(value)
+                result = self.run_script("fetch", expected=2)
+                self.assertNotIn("dummy-", result.stderr + result.stdout)
+                self.assertRegex(result.stderr, r"upstream-state\.yaml:2:[1-9]\d*")
+                self.assertEqual(self.git("remote"), "")
+
     def test_fetch_redacts_git_diagnostics_and_successful_output(self):
         url = "https://reader:dummy-pass@example.invalid/project?token=dummy-query"
         self.write_state(url)

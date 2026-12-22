@@ -276,7 +276,10 @@ PowerShell scripts under `scripts/` and non-Go files under `editors/`.
 For files read directly by specific Go tests, `TEST_INPUTS` in `scripts/ci_go_tests.py`
 maps paths to the packages that read them. For example, changing `.dockerignore`
 selects `internal/update`, and changing `docs/config.schema.json` selects
-`internal/config`. These test inputs alone do not trigger tests of the packages'
+`internal/config`. Changes to login handlers select the proxy check in `internal/llm`
+even without the `http` build tag. Changes under `docs/assets/` or
+`external/ui/public/` select the asset check in `internal/brand`.
+These test inputs alone do not trigger tests of the packages'
 importers. Add a mapping when a test starts reading another repository file directly.
 
 Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
@@ -527,6 +530,8 @@ It adds a missing `upstream` and checks the effective URL after Git applies
 `url.*.insteadOf`. It accepts SSH and HTTPS URLs for the same GitHub repository. Other
 addresses and local paths must match exactly. It refuses to replace a different
 remote. Reports and fetch errors omit URL credentials, queries and fragments.
+If the state file contains invalid YAML, the error gives the file path and,
+when available, the line and column. It omits the source text.
 
 Without a state file, add a missing remote with `git remote add upstream <agreed-url>`.
 Check that `git remote get-url upstream` points to the agreed repository. Stop on a

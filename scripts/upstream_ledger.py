@@ -19,8 +19,18 @@ def load_yaml(text: str, source: str):
     except ImportError as exc:
         raise ValueError("Reading upstream YAML requires: python -m pip install -r scripts/requirements-upstream.txt") from exc
 
+    def location(mark):
+        return f"{source}:{mark.line + 1}:{mark.column + 1}" if mark is not None else source
+
     class UniqueLoader(yaml.SafeLoader):
-        pass
+        def construct_object(self, node, deep=False):
+            try:
+                return super().construct_object(node, deep=deep)
+            except (ValueError, KeyError, OverflowError, AttributeError):
+                # Explicit scalar tags can raise conversion errors containing the input.
+                if not isinstance(node, yaml.ScalarNode):
+                    raise
+                raise ValueError(f"Invalid YAML scalar at {location(node.start_mark)}") from None
 
     def unique_mapping(loader, node):
         result = {}
@@ -29,7 +39,7 @@ def load_yaml(text: str, source: str):
             if not isinstance(key, str):
                 raise ValueError("YAML mapping keys must be strings")
             if key in result:
-                raise ValueError(f"Duplicate YAML key: {key}")
+                raise ValueError(f"Duplicate YAML key at {location(key_node.start_mark)}")
             result[key] = loader.construct_object(value_node, deep=True)
         return result
 
@@ -37,7 +47,9 @@ def load_yaml(text: str, source: str):
     try:
         return yaml.load(text, Loader=UniqueLoader)
     except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML in {source}: {exc}") from exc
+        # PyYAML's formatted error includes source lines, possibly a remote URL with credentials.
+        mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+        raise ValueError(f"Invalid YAML in {location(mark)}") from None
 
 
 def ledger_from_text(text: str, source: str) -> dict:

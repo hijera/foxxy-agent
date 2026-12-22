@@ -16,10 +16,13 @@ NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hh", ".hpp"
 # These tests read repository files outside their package without go:embed.
 # Patterns match the full repository-relative path, including directory separators.
 TEST_INPUTS = {
+    "internal/brand": ("docs/assets/*", "external/ui/public/*"),
     "internal/config": ("docs/config.schema.json", "external/ui/src/ui/i18n/__fixtures__/ui-schema.json"),
     "internal/docsgen": ("docs/ru/README.md", "docs/nav.yaml", "docs/ru/nav.yaml"),
     "internal/forkguard": ("UPSTREAM_SYNC.md", ".cursor/rules/upstream-divergences.mdc",
                            ".claude/rules/upstream-divergences.md", "*.go"),
+    "internal/llm": ("cmd/foxxycode/codex.go", "cmd/foxxycode/devin.go", "cmd/foxxycode/providers.go",
+                     "external/httpserver/*_auth_http.go", "external/httpserver/providers_models_http.go"),
     "internal/platform": ("cmd/*.go", "internal/*.go", "external/*.go"),
     "internal/rules": (".cursor/rules/*.mdc", ".claude/rules/*.md", "CLAUDE.md", ".codex/rules.md"),
     "internal/update": (".dockerignore", "docker-compose.yml", "docs/assets/*",
