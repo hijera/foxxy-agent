@@ -102,7 +102,7 @@ func turnPromptRow(msgs []llm.Message, blocks []int) (at int, prompt, summary st
 		if idx <= open {
 			continue
 		}
-		if p, s, ok := session.SplitInTurnSummary(msgs[idx].Content); ok {
+		if p, s, ok := session.SplitInTurnSummary(msgs[idx]); ok {
 			return i, p, s
 		}
 	}

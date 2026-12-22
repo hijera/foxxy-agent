@@ -739,10 +739,10 @@ func (m *Manager) currentSender() acp.UpdateSender {
 
 func (m *Manager) makePersist(st *State) func() {
 	if st != nil {
-		st.bundleDeleted = m.store.bundleDeletion(st.SessionDir)
+		st.setSessionDir(m.store, st.SessionDir)
 	}
 	return func() {
-		if m.store == nil || st == nil || strings.TrimSpace(st.SessionDir) == "" {
+		if m.store == nil || st == nil || strings.TrimSpace(st.GetPersistedSessionDir()) == "" {
 			return
 		}
 		if st.writerRetired() {
@@ -1788,13 +1788,13 @@ func (m *Manager) writeDeferredBundle(ctx context.Context, state *State) error {
 	if err != nil {
 		return fmt.Errorf("session layout: %w", err)
 	}
-	state.setSessionDir(dir)
+	state.setSessionDir(m.store, dir)
 	if err := m.store.Save(state); err != nil {
-		state.setSessionDir("")
+		state.setSessionDir(m.store, "")
 		return fmt.Errorf("session save: %w", err)
 	}
 	if err := m.store.clearSessionInitializing(id); err != nil {
-		state.setSessionDir("")
+		state.setSessionDir(m.store, "")
 		return fmt.Errorf("session clear initialization marker: %w", err)
 	}
 	completed = true

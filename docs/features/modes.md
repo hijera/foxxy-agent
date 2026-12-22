@@ -30,7 +30,7 @@ Made for writing and maintaining documentation. The model is offered `read`, `ke
 
 ### `ask`
 
-Made for questions about the codebase, review, diagnosis and web research. The model is offered `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read`, `session_describe` and `switch_model`, and nothing else: no shell, no plan, todo or config tools, no `spawn_agent`, no MCP tools. Filing writes only the session's title and tags. The same list is enforced again when a call runs, which separates ask from plan (see [Ask mode at execution time](#ask-mode-at-execution-time)).
+Made for questions about the codebase, review, diagnosis and web research. The model is offered `read`, `keep_result`, `glob`, `grep`, `print_tree`, `websearch`, `webfetch`, `question`, `load_skill`, `foxxycode_docs_search`, `foxxycode_docs_read`, `session_describe` and `switch_model`, and nothing else: no shell, no plan, todo or config tools, no `spawn_agent`, no MCP tools. Filing writes only the session's title and tags. Before each tool runs, the agent checks the call against the list for the current mode. This check applies in Ask, Plan and Docs (see [Ask mode at execution time](#ask-mode-at-execution-time)).
 
 ### `debug`
 

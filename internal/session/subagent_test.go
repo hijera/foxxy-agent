@@ -600,35 +600,53 @@ func TestDeleteSessionTreeRetiresDetachedTitleWriter(t *testing.T) {
 }
 
 func TestDeleteSessionTreeRetiresUnloadedWriterOnIDReuse(t *testing.T) {
-	m, store, root := newSubagentTestManager(t)
-	old := newParent(t, m, root)
-	old.AddMessage(llm.Message{Role: llm.RoleUser, Content: "old question"})
-	m.ForgetLiveSession(old.ID)
-	// An unload alone still allows title generation to finish.
-	old.SetTitleAuto("first title")
-	snap, err := store.ReadSnapshot(old.ID)
-	if err != nil || snap.Meta.TitleAuto != "first title" {
-		t.Fatalf("unload prevented the title from being saved: %v", err)
-	}
-	if err := m.DeleteSessionTree(old.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	current, err := m.EnsureHTTPSessionAs(t.Context(), old.ID, root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	current.AddMessage(llm.Message{Role: llm.RoleUser, Content: "new question"})
-	current.SetTitleAuto("new title")
-	old.SetTitleAuto("stale title")
-	if err := store.Save(old); err != nil {
-		t.Fatal(err)
-	}
-	snap, err = store.ReadSnapshot(old.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snap.Meta.TitleAuto != "new title" || len(snap.Messages) != 1 || snap.Messages[0].Content != "new question" {
-		t.Fatalf("stale writer changed replacement: title=%q messages=%+v", snap.Meta.TitleAuto, snap.Messages)
+	for _, tc := range []struct {
+		name     string
+		deferred bool
+	}{{"immediate", false}, {"deferred", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, root := newSubagentTestManager(t)
+			m.SetDeferNewSessionBundle(tc.deferred)
+			prompt := func(st *session.State, text string) {
+				t.Helper()
+				_, err := m.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: st.ID, Prompt: []acp.ContentBlock{{Type: "text", Text: text}}}, nil, nil)
+				if err != nil || st.BundleDeferred() || !store.HasPersistedSnapshot(st.ID) {
+					t.Fatalf("first prompt did not create the bundle: %v", err)
+				}
+			}
+			old := newParent(t, m, root)
+			if old.BundleDeferred() != tc.deferred {
+				t.Fatal("unexpected initial bundle state")
+			}
+			prompt(old, "old question")
+			m.ForgetLiveSession(old.ID)
+			// An unload alone still allows title generation to finish.
+			old.SetTitleAuto("first title")
+			snap, err := store.ReadSnapshot(old.ID)
+			if err != nil || snap.Meta.TitleAuto != "first title" {
+				t.Fatalf("unload prevented the title from being saved: %v", err)
+			}
+			if err := m.DeleteSessionTree(old.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			current, err := m.EnsureHTTPSessionAs(t.Context(), old.ID, root, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt(current, "new question")
+			current.SetTitleAuto("new title")
+			old.SetTitleAuto("stale title")
+			if err := store.Save(old); err != nil {
+				t.Fatal(err)
+			}
+			snap, err = store.ReadSnapshot(old.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.Meta.TitleAuto != "new title" || len(snap.Messages) != 1 || snap.Messages[0].Content != "new question" {
+				t.Fatalf("stale writer changed replacement: title=%q messages=%+v", snap.Meta.TitleAuto, snap.Messages)
+			}
+		})
 	}
 }
 

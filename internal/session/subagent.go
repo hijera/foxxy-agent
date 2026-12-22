@@ -386,7 +386,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 			return nil, fmt.Errorf("subagent session layout: %w", err)
 		}
 	}
-	state.setSessionDir(sessionDir)
+	state.setSessionDir(m.store, sessionDir)
 	if prior != nil {
 		restoreContextBreakdown(state)
 	}

@@ -421,3 +421,55 @@ func TestMergeChainRejectsTruncatedSummary(t *testing.T) {
 		t.Fatalf("fallback merge: merged=%d model=%s err=%v", n, row.Model, err)
 	}
 }
+
+func TestMergeRetriesWholeBlocksBelowMinimumChunkSize(t *testing.T) {
+	a, b := chainBlock("A", 120), chainBlock("B", 120)
+	a.Content += " KEEP_PRICES_IN_CENTS"
+	b.Content = "REPORT_TOTAL " + b.Content
+	st := stateOf(t, []llm.Message{a, b, chainBlock("C", 1150)})
+	p := &compactSizeRefusingProvider{
+		limit: 1500, summary: "merged",
+		refusal: func(int) error { return fmt.Errorf("400 Bad Request: this model's maximum context length is exceeded") },
+	}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+	if err != nil || n != 2 || p.refused != 1 || len(p.requests) != 3 {
+		t.Fatalf("merged=%d err=%v refusals=%d requests=%d", n, err, p.refused, len(p.requests))
+	}
+	// The failed batch is already smaller than the minimum chunk budget.
+	// Retry each complete row, carrying the first summary into the next pass.
+	for i, block := range []llm.Message{a, b} {
+		input := transcriptText(p.requests[i+1])
+		if !strings.Contains(input, block.Content) || (i == 1 && !strings.Contains(input, p.summary)) {
+			t.Errorf("pass %d did not receive its whole block and prior summary: %s", i+1, input)
+		}
+	}
+}
+
+func TestInTurnMergeKeepsImageWhenPromptQuotesSummary(t *testing.T) {
+	prompt := session.NewCompactionSummaryMessage("the bug", "m").Content + "\n\nFix the issue in the screenshot."
+	u := userText(prompt)
+	u.ImageParts = []llm.ImagePart{{Name: "shot.png", DataURL: "data:image/png;base64,AAAA"}}
+	st := stateOf(t, []llm.Message{u}, steps("a", 5))
+	p := &compactCannedProvider{t: t, summary: "earlier steps"}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	if _, err := ag.CompactSession(t.Context(), CompactOptions{InTurn: true}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		row := windowOf(st)[0]
+		got, _, ok := session.SplitInTurnSummary(row)
+		if !ok || got != prompt || len(row.ImageParts) != 1 || row.ImageParts[0].Name != "shot.png" {
+			t.Fatalf("prompt=%q ok=%v images=%d", got, ok, len(row.ImageParts))
+		}
+	}
+	check()
+	st.AddMessage(chainBlock("B", 1500))
+	st.AddMessage(chainBlock("C", 1500))
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("merged=%d err=%v", n, err)
+	}
+	check()
+}

@@ -117,6 +117,9 @@ type Message struct {
 	// session.LLMWindow). A summary row without it starts the chain, which is
 	// what every row written before the chain existed does.
 	CompactionBlock bool `json:"compaction_block,omitempty"`
+	// CompactionPromptBytes locates the end of the opening request in an
+	// in-turn summary, even when that request quotes another summary.
+	CompactionPromptBytes int `json:"compaction_prompt_bytes,omitempty"`
 	// Queued marks a user message the operator wrote while a turn was running, which that
 	// turn read later (the message queue). It is sent to the model like any user message; a
 	// client re-attaching to the turn uses it to tell the prompt the turn started from apart

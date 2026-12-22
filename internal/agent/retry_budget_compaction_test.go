@@ -67,11 +67,11 @@ func TestReActRetryBudgetRecoverySurvivesCompaction(t *testing.T) {
 			if len(rows) != p.summaries || len(rows) < 1 || len(rows) > 2 {
 				t.Fatalf("summaries=%d rows=%d: want the earlier turn folded once and at most one fold of the turn itself", p.summaries, len(rows))
 			}
-			if _, _, inTurn := session.SplitInTurnSummary(rows[0].Content); inTurn {
+			if _, _, inTurn := session.SplitInTurnSummary(rows[0]); inTurn {
 				t.Fatalf("the first compaction must fold the earlier turn, not the turn in progress: %q", rows[0].Content)
 			}
 			if len(rows) == 2 {
-				if _, _, inTurn := session.SplitInTurnSummary(rows[1].Content); !inTurn {
+				if _, _, inTurn := session.SplitInTurnSummary(rows[1]); !inTurn {
 					t.Fatalf("a second compaction must be the fold of the turn in progress: %q", rows[1].Content)
 				}
 			}

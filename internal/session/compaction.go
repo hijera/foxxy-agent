@@ -63,7 +63,7 @@ func MessagesForLLM(msgs []llm.Message) []llm.Message {
 	if ok && open < tailStart && len(msgs[open].ImageParts) > 0 {
 		for _, idx := range blocks {
 			if idx > open {
-				if _, _, inTurn := SplitInTurnSummary(msgs[idx].Content); inTurn {
+				if _, _, inTurn := SplitInTurnSummary(msgs[idx]); inTurn {
 					imageRow = idx
 				}
 				break
@@ -279,6 +279,7 @@ func (p InTurnPrompt) SummaryMessage(summary, model string) llm.Message {
 		preamble = shortenedPromptPreamble
 	}
 	m := NewCompactionSummaryMessage(summary, model)
+	m.CompactionPromptBytes = len(p.Text)
 	m.Content = p.Text + "\n\n" + preamble + strings.TrimSpace(summary)
 	return m
 }
@@ -288,18 +289,24 @@ func NewInTurnCompactionSummaryMessage(prompt, summary, model string) llm.Messag
 	return InTurnPrompt{Text: prompt}.SummaryMessage(summary, model)
 }
 
-// SplitInTurnSummary splits the content of an in-turn summary row, as
-// NewInTurnCompactionSummaryMessage wrote it, into the opening message of the
-// turn (possibly shortened) and the summary the worker's model
-// wrote. ok is false for any other content, a plain summary row included.
-//
-// The split is at the first occurrence of the preamble, so every reader of a row
-// (the supervisor's digest, the replay for ACP clients, the rule bookkeeping)
-// finds the same boundary. A request that itself quotes the preamble is the one
-// input it can misread: the part of the request after the quote is taken for
-// the summary. A plain row is recognised by its own leading preamble and is never
-// split, whatever its summary quotes.
-func SplitInTurnSummary(content string) (prompt, summary string, ok bool) {
+// SplitInTurnSummary returns the opening request and generated summary.
+// New rows record the boundary in bytes. Check the separator there before
+// slicing, since a persisted row may be incomplete or edited.
+func SplitInTurnSummary(row llm.Message) (prompt, summary string, ok bool) {
+	content := row.Content
+	if n := row.CompactionPromptBytes; n != 0 {
+		if n < 0 || n > len(content) {
+			return "", "", false
+		}
+		for _, preamble := range []string{inTurnSummaryPreamble, shortenedPromptPreamble} {
+			if tail, found := strings.CutPrefix(content[n:], "\n\n"+preamble); found {
+				return content[:n], tail, true
+			}
+		}
+		return "", "", false
+	}
+	// Older rows have only their text. A plain summary can itself quote an
+	// in-turn row, so exclude the plain headers before locating a separator.
 	if strings.HasPrefix(content, compactionSummaryPreamble) || strings.HasPrefix(content, compactionBlockPreamble) {
 		return "", "", false
 	}
@@ -318,11 +325,11 @@ func SplitInTurnSummary(content string) (prompt, summary string, ok bool) {
 // transcript is shown it. A plain row is shown as stored. An in-turn row starts
 // with the opening message, which the replay has already shown at its own place,
 // so it is shown from its preamble on.
-func SummaryReplayText(content string) string {
-	if prompt, _, ok := SplitInTurnSummary(content); ok {
-		return content[len(prompt)+2:]
+func SummaryReplayText(row llm.Message) string {
+	if prompt, _, ok := SplitInTurnSummary(row); ok {
+		return row.Content[len(prompt)+2:]
 	}
-	return content
+	return row.Content
 }
 
 // NewCompactionSummaryMessage builds the transcript row holding a generated

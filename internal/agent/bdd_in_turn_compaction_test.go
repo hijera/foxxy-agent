@@ -431,7 +431,7 @@ func (s *inTurnFeatureState) firstSummaryRowStartsWithThePromptNotTheFollowUp() 
 // the prompt in front.
 func firstRowCarriesThePromptOnly(rows []llm.Message) error {
 	for i, m := range rows {
-		prompt, _, ok := session.SplitInTurnSummary(m.Content)
+		prompt, _, ok := session.SplitInTurnSummary(m)
 		if i == 0 && (!ok || prompt != inTurnPrompt) {
 			return fmt.Errorf("summary row 1 does not begin with the prompt: %q", firstChars(m.Content, 120))
 		}
@@ -532,7 +532,7 @@ func (s *inTurnFeatureState) everySummaryRowStartsWithTheSupervisorsInstruction(
 		return err
 	}
 	for i, m := range rows {
-		prompt, _, _ := session.SplitInTurnSummary(m.Content)
+		prompt, _, _ := session.SplitInTurnSummary(m)
 		if strings.Contains(m.Content, "the user's request") {
 			return fmt.Errorf("summary row %d calls the supervisor's instruction the user's request: %q", i+1, firstChars(m.Content[len(prompt):], 200))
 		}

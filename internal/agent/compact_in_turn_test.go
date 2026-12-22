@@ -1433,9 +1433,9 @@ func TestInTurnShortenedPromptPreservesInstructionsThroughMerge(t *testing.T) {
 		if strings.Contains(input, "stays verbatim") || !strings.Contains(input, "constraints and exact values from the omitted middle") {
 			t.Fatal("summarizer was not asked to preserve the omitted constraints")
 		}
-		row := windowOf(st)[0].Content
+		row := windowOf(st)[0]
 		prefix, summary, ok := session.SplitInTurnSummary(row)
-		if !ok || strings.Contains(prefix, constraint) || summary != constraint || strings.Contains(row, "verbatim") ||
+		if !ok || strings.Contains(prefix, constraint) || summary != constraint || strings.Contains(row.Content, "verbatim") ||
 			!strings.Contains(session.SummaryReplayText(row), "middle was omitted") {
 			t.Fatal("shortened prompt or summary lost its boundary or label")
 		}

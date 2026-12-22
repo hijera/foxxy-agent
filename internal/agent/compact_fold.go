@@ -322,7 +322,14 @@ func (a *Agent) foldOnePass(
 				"providerTokens", detail.Prompt, "providerLimit", detail.Limit,
 				"retryTokens", target, "error", callErr,
 			}
-			if smaller := nextCompactionChunk(rest, target); smaller.count < chunk.count {
+			if chunk.count > 1 {
+				// The minimum chunk budget can still fit the entire refused
+				// batch. Always leave at least one row for the next pass.
+				smaller := nextCompactionChunk(rest[:chunk.count-1], target)
+				if smaller.count == 1 {
+					// The provider refused the batch, not this row on its own.
+					smaller.body = renderCompactionMessage(rest[0])
+				}
 				a.log.Warn(why+"; retrying with fewer messages",
 					append(refused, "messages", chunk.count, "retryMessages", smaller.count)...)
 				chunk = smaller

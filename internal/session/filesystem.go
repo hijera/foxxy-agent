@@ -1390,7 +1390,7 @@ func (f *FileStore) Save(state *State) error {
 	if f == nil || f.Root == "" || state == nil {
 		return nil
 	}
-	dir := state.SessionDir
+	dir := state.GetPersistedSessionDir()
 	if dir == "" {
 		return fmt.Errorf("session has no SessionDir")
 	}
@@ -1717,7 +1717,7 @@ func (f *FileStore) PatchSessionMetaActivitySync(st *State) error {
 	if f == nil || st == nil || st.writerRetired() {
 		return nil
 	}
-	dir := strings.TrimSpace(st.SessionDir)
+	dir := strings.TrimSpace(st.GetPersistedSessionDir())
 	if dir == "" {
 		return fmt.Errorf("session has no SessionDir")
 	}
