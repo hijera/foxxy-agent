@@ -378,11 +378,20 @@ def display_repository(url: str) -> str:
     """Keep credentials and signed query strings out of reports, never rewrite saved state."""
     # Git's <transport>::<address> payload belongs to the helper. It may
     # contain an entire second URL or arbitrary authentication arguments.
-    if re.match(r"^[^/:\s]+::", url.lstrip()):
+    if re.match(r"^[^/:\s\[]+::", url.lstrip()):
         return "[remote helper URL]"
     if "://" not in url:
-        # Git also accepts scp-style [user@]host:path addresses.
-        return re.sub(r"^[^/@\s]+@(?=[^/:\s]+:)", "", url)
+        # A mistyped network URL can put credentials in the apparent path.
+        if re.match(r"^(?:https?|ftps?|git|ssh|git\+ssh|ssh\+git|rsync)(?::|//)", url.lstrip(), re.I):
+            return "[invalid remote URL]"
+        # Preserve local paths, including Windows drive letters. Strip the
+        # user and any query or fragment from Git's [user@]host:path form.
+        if not re.match(r"^[A-Za-z]:", url):
+            scp = re.match(r"^(?:[^/@\s]+@)?(\[[^\]]+\]|[^/@:\s]+):", url)
+            if scp:
+                path = re.split(r"[?#]", url[scp.end():], maxsplit=1)[0]
+                return f"{scp[1]}:{path}"
+        return url
     try:
         parts = urlsplit(url)
         if not parts.scheme or (parts.scheme != "file" and not parts.hostname):
@@ -394,21 +403,27 @@ def display_repository(url: str) -> str:
     return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
 
 
-def fetch_upstream(repo: Path, args) -> dict:
-    state = state_for(repo, args, required=True)
-    configured = state["upstream"]
+def check_remote(repo: Path, configured: str, *, add_missing: bool = False) -> None:
+    """Compare Git's effective remote without exposing either address or Git diagnostics."""
     try:
         remote = git(repo, "remote", "get-url", "upstream").rstrip("\r\n")
     except PortError:
+        if not add_missing:
+            raise PortError("Cannot read upstream. Check the remote configuration.") from None
         try:
             git(repo, "remote", "add", "upstream", configured)
             # Git applies url.*.insteadOf even to a newly configured remote.
             remote = git(repo, "remote", "get-url", "upstream").rstrip("\r\n")
         except PortError:
             raise PortError("Cannot configure upstream. Check the state URL and Git configuration.") from None
-    if canonical_repository(remote) != canonical_repository(configured):
-        raise PortError("Remote upstream does not match the repository in the state file. "
-                        "Check both addresses before fetching.")
+    if not remote or canonical_repository(remote) != canonical_repository(configured):
+        raise PortError("Remote upstream does not match the expected repository. Check both addresses before fetching.")
+
+
+def fetch_upstream(repo: Path, args) -> dict:
+    state = state_for(repo, args, required=True)
+    configured = state["upstream"]
+    check_remote(repo, configured, add_missing=True)
     try:
         git(repo, "fetch", "--prune", "--no-tags", "--no-prune-tags", "--refmap=", "upstream",
             "+refs/heads/main:refs/remotes/upstream/main",
@@ -492,6 +507,8 @@ def state_markdown(report: dict) -> str:
 
 
 def markdown(report: dict) -> str:
+    if report["command"] == "check-remote":
+        return "Remote upstream matches the expected repository.\n"
     if report["command"] == "fetch":
         lines = ["# Upstream fetch", "", f"Upstream: {report['upstream']}",
                  f"Main: `{report['upstream_main']}`", f"Namespaced tags: `{report['tags']}`", ""]
@@ -568,6 +585,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
+    remote = commands.add_parser("check-remote", help="Check the effective upstream URL without printing it or fetching")
+    remote.add_argument("expected", help="Expected repository address without credentials")
     fetch = commands.add_parser("fetch", help="Fetch upstream main and tags into the collision-free upstream namespace")
     fetch.add_argument("--state", type=Path, help="State path (default: upstream-state.yaml)")
     packages = commands.add_parser("packages", help="Audit Go package boundaries and isolate the fork's source patches")
@@ -656,8 +675,8 @@ def main() -> int:
     check = commands.add_parser("check", help="Plan review and checks for changes since a fork base; does not run tests")
     check.add_argument("--base", required=True)
     ledger_check = commands.add_parser("ledger-check", help="Validate ledger structure without fetching or verifying commits")
-    for command in (fetch, scan, check, ledger_check, preview, apply_command, packages, pin, sync, overlap, equivalence, wave, rebrand, verify,
-                    verify_wave, state_command, status_command, resume, close):
+    for command in (remote, fetch, scan, check, ledger_check, preview, apply_command, packages, pin, sync,
+                    overlap, equivalence, wave, rebrand, verify, verify_wave, state_command, status_command, resume, close):
         command.add_argument("--format", choices=("markdown", "json"), default="markdown")
         command.add_argument("--output", type=Path, help="Create a UTF-8 report; refuse to overwrite an existing file")
     for command in (scan, check, ledger_check, wave, status_command):
@@ -691,7 +710,10 @@ def main() -> int:
         if getattr(args, "output", None):
             output = args.output if args.command == "verify-wave" else args.output.absolute()
             args.output = bundle_path(repo, output, git, "Report")
-        if args.command == "fetch":
+        if args.command == "check-remote":
+            check_remote(repo, args.expected)
+            report = {"schema_version": 1, "command": "check-remote", "matches": True}
+        elif args.command == "fetch":
             report = fetch_upstream(repo, args)
         elif args.command == "pin-imports":
             report = pin_imports(repo, resolve(repo, args.to, upstream=True), git, args.write)

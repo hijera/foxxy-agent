@@ -29,6 +29,25 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         for remote in ("source.git", "source/", "file:///repo.git", "https://example.org/repo.git"):
             self.assertEqual(canonical_repository(remote), remote)
 
+    def test_check_remote_compares_effective_url_without_printing_it(self):
+        agreed = "https://github.com/owner/project.git"
+        missing = self.run_script("check-remote", agreed, expected=2)
+        self.assertIn("Cannot read upstream", missing.stderr)
+        self.assertEqual(self.git("remote"), "")
+        self.git("remote", "add", "upstream", agreed)
+        rewritten = "https://reader:dummy-pass@github.com/owner/project.git"
+        self.git("config", f"url.{rewritten}.insteadOf", agreed)
+        self.assertEqual(self.git("remote", "get-url", "upstream").strip(), rewritten)
+        match = self.run_script("check-remote", "git@github.com:Owner/Project")
+        self.assertIn("matches", match.stdout)
+        self.assertNotIn("dummy-", match.stdout + match.stderr)
+        self.git("config", f"url.{rewritten}.insteadOf", "unused")
+        self.git("config", "url.https://reader:dummy-other@example.invalid/wrong.insteadOf", agreed)
+        mismatch = self.run_script("check-remote", agreed, expected=2)
+        self.assertIn("does not match", mismatch.stderr)
+        self.assertNotIn("dummy-", mismatch.stdout + mismatch.stderr)
+        self.assertEqual(self.git("for-each-ref", "refs/remotes/upstream", "refs/upstream"), "")
+
     def test_fetch_distinguishes_independent_local_repositories(self):
         source = self.root / "source"
         other = self.root / "source.git"
@@ -89,13 +108,39 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         for url in ("file:///tmp/project", "local/project", "https://[::1]:8443/project"):
             self.assertEqual(upstream.display_repository(url), url)
 
+    def test_reports_hide_malformed_network_urls_and_scp_secrets(self):
+        for prefix in ("https:/", "HTTP:", "https//", "ssh:/", "git+ssh:/", "git:/", "ftp:/"):
+            with self.subTest(prefix=prefix):
+                url = prefix + "reader:dummy-pass@example.invalid/project?token=dummy-query"
+                self.write_state(url)
+                result = self.run_script("state", "--format", "json")
+                self.assertNotIn("dummy-", result.stdout + result.stderr)
+                self.assertEqual(json.loads(result.stdout)["state"]["upstream"], "[invalid remote URL]")
+        for prefix in ("git@example.invalid", "example.invalid"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(upstream.display_repository(f"{prefix}:path?token=dummy-query#part"),
+                                 "example.invalid:path")
+        self.assertEqual(upstream.display_repository("git@[::1]:repo#secret"), "[::1]:repo")
+        for path in ("local/project#ref", "./dir:repo?name", "C:/src/repo#v1", r"C:\src\repo#v1"):
+            self.assertEqual(upstream.display_repository(path), path)
+
+    def test_unknown_yaml_fields_do_not_print_credentials(self):
+        for command, path in (("fetch", "upstream-state.yaml"), ("ledger-check", "ports.yaml")):
+            with self.subTest(command=command):
+                self.write(path, "version: 1\nhttps://reader:dummy-pass@example.invalid/project: upstream\n")
+                result = self.run_script(command, expected=2)
+                self.assertNotIn("dummy-pass", result.stderr + result.stdout)
+                self.assertIn(f"{path}:2:1", result.stderr)
+
     def test_fetch_yaml_errors_report_location_without_echoing_credentials(self):
         url = "https://reader:dummy-pass@example.invalid/project?token=dummy-query"
-        for value in (f'"{url}" trailing', f'!!int "{url}"', f'!!timestamp "{url}"', f'{{"{url}": 1, "{url}": 2}}'):
+        for value in (f'"{url}" trailing', f'!!int "{url}"', f'!!timestamp "{url}"', f'{{"{url}": 1, "{url}": 2}}',
+                      "!!int ''", "!!float ''"):
             with self.subTest(value=value):
                 self.write_state(value)
                 result = self.run_script("fetch", expected=2)
                 self.assertNotIn("dummy-", result.stderr + result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
                 self.assertRegex(result.stderr, r"upstream-state\.yaml:2:[1-9]\d*")
                 self.assertEqual(self.git("remote"), "")
 
@@ -202,8 +247,10 @@ selective_ports: []
         for path in ("docs/contributing/build.md", "docs/ru/contributing/build.md",
                      ".claude/skills/upstream-port/SKILL.md"):
             with self.subTest(path=path):
-                self.assertIn("git fetch " + " ".join(options) + " upstream <ref>",
-                              (root / path).read_text(encoding="utf-8"))
+                instructions = (root / path).read_text(encoding="utf-8")
+                self.assertIn("git fetch " + " ".join(options) + " upstream <ref>", instructions)
+                self.assertIn("python scripts/upstream.py check-remote <agreed-url>", instructions)
+                self.assertNotIn("git remote get-url upstream", instructions)
 
     def test_unicode_line_separator_in_mirrored_tag_is_not_a_record_boundary(self):
         tag = "release\u2028one"

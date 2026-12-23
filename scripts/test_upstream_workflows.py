@@ -14,39 +14,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class WorkflowTests(unittest.TestCase):
     def workflow(self, name):
-        return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        # BaseLoader keeps the Actions key "on" and all conditions as strings.
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        return yaml.load(text, Loader=yaml.BaseLoader)
 
-    def test_tests_on_pr_cancels_stale_runs_and_rechecks_a_ready_draft(self):
-        text = self.workflow("tests-on-pr.yaml")
-        self.assertIn("ready_for_review", text)
-        self.assertIn("cancel-in-progress: true", text)
-        self.assertIn("github.event.pull_request.draft", text)
-        self.assertNotIn("needs.plan.outputs.packages", text)
-        job = yaml.safe_load(text)["jobs"]["test"]
+    def test_draft_runs_the_selector_for_each_tag_set(self):
+        job = self.workflow("tests-on-pr.yaml")["jobs"]["test"]
+        self.assertNotIn("if", job)
+        self.assertEqual(job["strategy"]["matrix"]["tags"], "${{ fromJSON(needs.plan.outputs.sets) }}")
         runner = next(step for step in job["steps"] if step["name"] == "Run tests")
+        self.assertNotIn("if", runner)
         self.assertEqual(runner["run"], "python3 scripts/ci_go_tests.py")
-        self.assertIn("matrix.tags", runner["env"]["GO_TAGS"])
+        self.assertEqual(runner["env"]["GO_TAGS"], "${{ matrix.tags }}")
+        self.assertEqual(runner["env"]["IS_DRAFT"], "${{ github.event.pull_request.draft }}")
+        self.assertEqual(runner["env"]["BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
 
-    def test_plugin_release_builds_cannot_cancel_each_other(self):
-        groups = set()
-        for plugin in ("intellij", "vscode"):
-            config = yaml.safe_load(self.workflow(plugin + "-plugin.yaml"))["concurrency"]
-            self.assertIn("github.event_name == 'pull_request'", config["cancel-in-progress"])
-            self.assertIn("github.run_id", config["group"])
-            groups.add(config["group"])
-        self.assertEqual(len(groups), 2)
+    def test_release_builds_and_non_pr_scans_cannot_cancel_each_other(self):
+        for name in ("intellij-plugin", "vscode-plugin", "security"):
+            with self.subTest(workflow=name):
+                config = self.workflow(name + ".yaml")["concurrency"]
+                self.assertEqual(config["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+                self.assertEqual(config["group"], name + "-${{ github.event_name == 'pull_request' && "
+                                 "format('pr-{0}', github.event.pull_request.number) || github.run_id }}")
 
-    def test_helper_cancels_stale_pr_runs(self):
-        self.assertIn("cancel-in-progress: true", self.workflow("upstream-helper.yaml"))
-
-    def test_only_pr_security_scans_can_cancel_each_other(self):
-        config = yaml.safe_load(self.workflow("security.yaml"))["concurrency"]
-        self.assertEqual(config["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
-        self.assertIn("github.event.pull_request.number", config["group"])
-        self.assertIn("|| github.run_id", config["group"])
+    def test_test_workflows_cancel_stale_runs_per_pr(self):
+        for name in ("tests-on-pr.yaml", "upstream-helper.yaml"):
+            with self.subTest(workflow=name):
+                config = self.workflow(name)["concurrency"]
+                self.assertEqual(config["cancel-in-progress"], "true")
+                self.assertEqual(config["group"], "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}")
 
     def test_helper_watches_workflows_and_manual_fetch_instructions(self):
-        triggers = yaml.load(self.workflow("upstream-helper.yaml"), Loader=yaml.BaseLoader)["on"]
+        triggers = self.workflow("upstream-helper.yaml")["on"]
         paths = triggers["pull_request"]["paths"]
         for name in ("tests-on-pr", "upstream-helper", "intellij-plugin", "vscode-plugin", "security"):
             self.assertIn(f".github/workflows/{name}.yaml", paths)
@@ -54,12 +53,26 @@ class WorkflowTests(unittest.TestCase):
                      ".claude/skills/upstream-port/SKILL.md"):
             self.assertIn(path, paths)
 
-    def test_expensive_plugin_builds_wait_for_a_ready_draft(self):
-        for name in ("intellij-plugin.yaml", "vscode-plugin.yaml", "security.yaml"):
+    def test_expensive_jobs_wait_for_a_ready_draft(self):
+        ready = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+        gated = {
+            "tests-on-pr.yaml": ("telegram-stand", "cross-build-windows", "cross-build-android", "test-windows",
+                                 "race", "test-macos", "packages", "image", "lint"),
+            "intellij-plugin.yaml": ("build",),
+            "vscode-plugin.yaml": ("universal",),
+            "security.yaml": ("security-scan",),
+        }
+        for name, jobs in gated.items():
+            workflow = self.workflow(name)
             with self.subTest(workflow=name):
-                text = self.workflow(name)
-                self.assertIn("ready_for_review", text)
-                self.assertIn("github.event.pull_request.draft", text)
+                self.assertCountEqual(workflow["on"]["pull_request"]["types"],
+                                      ["opened", "synchronize", "reopened", "ready_for_review"])
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    self.assertEqual(workflow["jobs"][job].get("if"), ready)
+        platform = self.workflow("vscode-plugin.yaml")["jobs"]["platform-specific"]
+        self.assertEqual(platform.get("if"), "(needs.resolve-version.outputs.mode == 'platform-specific' || "
+                         f"needs.resolve-version.outputs.mode == 'both') && ({ready})")
 
 
 class DraftTests(GitRepoCase):

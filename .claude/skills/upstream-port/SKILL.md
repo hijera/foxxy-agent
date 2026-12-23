@@ -20,9 +20,11 @@ explicit range and known port history; do not invent a synchronization checkpoin
 
 Inspect `git status --short` and `git remote` before an authorized sync.
 
-Without state, add a missing remote with `git remote add upstream <agreed-url>`.
-Check that `git remote get-url upstream` points to the agreed repository. Stop on
-a mismatch. Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and pin the full SHA from
+Without state, use an agreed URL without passwords or tokens. Add a missing
+remote with `git remote add upstream <agreed-url>`. Run
+`python scripts/upstream.py check-remote <agreed-url>` to verify the effective
+address without printing it. Stop if the check fails.
+Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and pin the full SHA from
 `git rev-parse --verify "FETCH_HEAD^{commit}"`. Use explicit SHAs for the range.
 
 With state, the following commands use the pinned repository. The helper adds a

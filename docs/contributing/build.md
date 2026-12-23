@@ -533,13 +533,18 @@ It adds a missing `upstream` and checks the effective URL after Git applies
 addresses and local paths must match exactly. It refuses to replace a different
 remote. Reports and fetch errors omit URL credentials, queries and fragments.
 They hide the entire address for Git transport helpers (`<transport>::<address>`)
-and network URLs with a missing host or invalid port.
-If the state file contains invalid YAML, the error gives the file path and,
-when available, the line and column. It omits the source text.
+and network URLs with a malformed scheme separator, missing host or invalid port.
+For SCP-style addresses, they omit the user and any query or fragment.
+For invalid YAML or unknown top-level fields in the state file or ledger, the
+error gives the file path and, when available, the line and column. It omits
+the source text and field names.
 
-Without a state file, add a missing remote with `git remote add upstream <agreed-url>`.
-Check that `git remote get-url upstream` points to the agreed repository. Stop on a
-mismatch. Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and record the full SHA from
+Without a state file, use an agreed URL without passwords or tokens. Add a
+missing remote with `git remote add upstream <agreed-url>`. Run
+`python scripts/upstream.py check-remote <agreed-url>` to check the effective
+address after Git rewrites it. This command uses the same comparison as
+`fetch`, prints only the result and leaves the repository unchanged. Stop if
+the check fails. Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and record the full SHA from
 `git rev-parse --verify "FETCH_HEAD^{commit}"`.
 
 `fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.
