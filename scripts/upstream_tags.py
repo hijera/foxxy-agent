@@ -29,7 +29,10 @@ def tag_targets(repo, git) -> dict[str, str]:
     output = git(repo, "for-each-ref", "--sort=refname", "refs/tags/", UPSTREAM_TAG_PREFIX,
                  "--format=%(refname)\t%(objectname)\t%(*objectname)")
     local, upstream = {}, {}
-    for line in output.splitlines():
+    # Only LF ends a Git record. Unicode line separators are legal in ref names.
+    for line in output.split("\n"):
+        if not line:
+            continue
         name, oid, peeled = line.split("\t")
         commit = peeled or oid
         if name.startswith(UPSTREAM_TAG_PREFIX):

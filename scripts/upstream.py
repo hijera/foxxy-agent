@@ -70,7 +70,7 @@ def resolve_pinned_upstream(repo: Path, state: dict, ref: str, what: str) -> str
             f"Cannot resolve state {what} {ref[:12]}: the pinned upstream commit is not"
             f" in this repository. Run python scripts/upstream.py fetch to retrieve"
             f" {display_repository(state['upstream'])} with its tags in the upstream namespace."
-            f" If the commit is still missing, run git fetch --no-tags upstream {ref}"
+            f" If the commit is still missing, run git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream {ref}"
             " or fetch the branch containing it."
         ) from exc
 
@@ -376,14 +376,20 @@ def canonical_repository(url: str) -> str:
 
 def display_repository(url: str) -> str:
     """Keep credentials and signed query strings out of reports, never rewrite saved state."""
+    # Git's <transport>::<address> payload belongs to the helper. It may
+    # contain an entire second URL or arbitrary authentication arguments.
+    if re.match(r"^[^/:\s]+::", url.lstrip()):
+        return "[remote helper URL]"
     if "://" not in url:
         # Git also accepts scp-style [user@]host:path addresses.
         return re.sub(r"^[^/@\s]+@(?=[^/:\s]+:)", "", url)
     try:
         parts = urlsplit(url)
+        if not parts.scheme or (parts.scheme != "file" and not parts.hostname):
+            return "[invalid remote URL]"
+        # urlsplit defers validation of a non-numeric or out-of-range port.
+        _ = parts.port
     except ValueError:
-        return "[invalid remote URL]"
-    if not parts.scheme:
         return "[invalid remote URL]"
     return parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
 
@@ -411,7 +417,7 @@ def fetch_upstream(repo: Path, args) -> dict:
         # Git and its transport helpers can echo the original URL in stderr.
         raise PortError("Cannot fetch upstream. Check access to the remote and its main branch.") from None
     main = resolve(repo, "refs/remotes/upstream/main")
-    tags = git(repo, "for-each-ref", UPSTREAM_TAG_PREFIX, "--format=%(refname)").splitlines()
+    tag_count = git(repo, "for-each-ref", UPSTREAM_TAG_PREFIX, "--format=%(refname)").count("\n")
     warnings = [f"Upstream tags are stored under {UPSTREAM_TAG_PREFIX}*. Fork tags are left unchanged."]
     # A selective port can live only on a side branch. Fetch missing pins
     # individually, without mirroring every branch or overwriting FETCH_HEAD.
@@ -426,7 +432,7 @@ def fetch_upstream(repo: Path, args) -> dict:
             except PortError:
                 warnings.append(f"Could not fetch selective port {sha}. Fetch its containing branch explicitly.")
     return {"schema_version": 1, "command": "fetch", "upstream": display_repository(configured),
-            "upstream_main": main, "tags": len(tags), "tests_executed": False,
+            "upstream_main": main, "tags": tag_count, "tests_executed": False,
             "warnings": warnings}
 
 

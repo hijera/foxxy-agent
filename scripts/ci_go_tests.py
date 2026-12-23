@@ -48,7 +48,7 @@ def build_packages(root: Path, tags: str):
     # go list emits consecutive objects, including only buildable packages for
     # this matrix job. Run it after the UI build so embedded files exist.
     fields = ("Dir,Module,ImportPath,Imports,TestImports,XTestImports,"
-              "EmbedFiles,TestEmbedFiles,XTestEmbedFiles")
+              "EmbedFiles,TestEmbedPatterns,XTestEmbedPatterns")
     data = subprocess.check_output(
         ["go", "list", f"-tags={tags}", f"-json={fields}", "./..."], cwd=root, encoding="utf-8")
     decoder = json.JSONDecoder()
@@ -72,6 +72,7 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
         return ["./..."]
 
     touched = {path.parent for path in paths if path.suffix == ".go"}
+    changed_parents = {parent for path in paths for parent in path.parents}
     # go list only sees surviving inputs. For deleted files, also check
     # packages embedding files beneath any ancestor of the old path.
     deleted_parents = {parent for path in paths if not (root / path).exists() for parent in path.parents}
@@ -81,6 +82,7 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
     module_path = None
     importers = defaultdict(set)
     selected = set()
+    test_readers = set()
     for package in build_packages(root, tags):
         directory = Path(package["Dir"]).relative_to(root)
         name = package["ImportPath"]
@@ -91,8 +93,12 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
         for field in ("Imports", "TestImports", "XTestImports"):
             for dependency in package.get(field, []):
                 importers[dependency].add(name)
-        embedded = [path for field in ("EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles")
-                    for path in package.get(field, [])]
+        # Plain go list exposes test patterns but only resolves production
+        # embeds. Check the owning tests for any change below their directory,
+        # including a deletion that leaves a pattern with no matches.
+        if directory in changed_parents and (package.get("TestEmbedPatterns") or package.get("XTestEmbedPatterns")):
+            test_readers.add(name)
+        embedded = package.get("EmbedFiles", [])
         if (directory in touched or (embedded and directory in deleted_parents)
                 or any(directory / path in paths for path in embedded)):
             selected.add(name)
@@ -109,6 +115,7 @@ def selected_packages(root: Path, tags: str, base: str | None) -> list[str]:
             pending.append(importer)
     # Only the reader's tests depend on these inputs. Do not pull in all
     # importers of a widely used package such as internal/config.
+    selected.update(test_readers)
     changed = {path.as_posix() for path in paths}
     for name, directory in directories.items():
         patterns = TEST_INPUTS.get(directory.as_posix(), ())

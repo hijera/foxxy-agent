@@ -267,6 +267,8 @@ A draft pull request runs Go tests for each tag combination. After building any 
 UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources or
 `go:embed` inputs and follows their importers, including test imports. It also
 tests importers when a dependency disappears after a deletion or build tag change.
+If a test uses `go:embed`, any change under its package directory selects that
+package's tests. This also covers external tests and deleted resources.
 CI tests all Go packages for that tag combination when a change touches `go.mod`,
 `go.sum`, `go.work`, `go.work.sum`, `testdata/`, a `.feature` scenario or native
 sources and headers. The same applies to shared build inputs, including
@@ -530,12 +532,14 @@ It adds a missing `upstream` and checks the effective URL after Git applies
 `url.*.insteadOf`. It accepts SSH and HTTPS URLs for the same GitHub repository. Other
 addresses and local paths must match exactly. It refuses to replace a different
 remote. Reports and fetch errors omit URL credentials, queries and fragments.
+They hide the entire address for Git transport helpers (`<transport>::<address>`)
+and network URLs with a missing host or invalid port.
 If the state file contains invalid YAML, the error gives the file path and,
 when available, the line and column. It omits the source text.
 
 Without a state file, add a missing remote with `git remote add upstream <agreed-url>`.
 Check that `git remote get-url upstream` points to the agreed repository. Stop on a
-mismatch. Run `git fetch --no-tags upstream <ref>` and record the full SHA from
+mismatch. Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and record the full SHA from
 `git rev-parse --verify "FETCH_HEAD^{commit}"`.
 
 `fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.

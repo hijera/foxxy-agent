@@ -45,11 +45,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.number", config["group"])
         self.assertIn("|| github.run_id", config["group"])
 
-    def test_helper_watches_every_workflow_covered_by_contract_tests(self):
+    def test_helper_watches_workflows_and_manual_fetch_instructions(self):
         triggers = yaml.load(self.workflow("upstream-helper.yaml"), Loader=yaml.BaseLoader)["on"]
         paths = triggers["pull_request"]["paths"]
         for name in ("tests-on-pr", "upstream-helper", "intellij-plugin", "vscode-plugin", "security"):
             self.assertIn(f".github/workflows/{name}.yaml", paths)
+        for path in ("docs/contributing/build.md", "docs/ru/contributing/build.md",
+                     ".claude/skills/upstream-port/SKILL.md"):
+            self.assertIn(path, paths)
 
     def test_expensive_plugin_builds_wait_for_a_ready_draft(self):
         for name in ("intellij-plugin.yaml", "vscode-plugin.yaml", "security.yaml"):
@@ -164,6 +167,30 @@ class DraftTests(GitRepoCase):
             main()
             select.assert_called_once_with(Path.cwd(), "http,ui", self.base)
             run.assert_called_once_with(["go", "test", "-tags=http,ui", *paths], check=True)
+
+    def test_test_embed_inputs_select_their_package(self):
+        from ci_go_tests import selected_packages
+
+        self.git("rm", "-q", "internal/agent/old name.go")
+        self.write("go.mod", "module example.org/sample\n\ngo 1.22\n")
+        self.write("asset/data.go", "package asset\n")
+        self.write("app/app.go", 'package app\nimport _ "example.org/sample/asset"\n')
+        self.write("asset/data_test.go", 'package asset\nimport _ "embed"\n//go:embed data/*.txt\nvar text string\n')
+        self.write("other/data.go", "package other\n")
+        self.write("other/public_test.go", 'package other_test\nimport "embed"\n//go:embed all:public\nvar fs embed.FS\n')
+        self.write("asset/data/a.txt", "before")
+        self.write("other/public/nested/_file", "before")
+        self.commit("test embeds")
+        for path, package in (("asset/data/a.txt", "./asset"), ("other/public/nested/_file", "./other")):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD").strip()
+                self.write(path, "after")
+                self.commit("change test resource")
+                self.assertEqual(selected_packages(self.root, "", base), [package])
+        base = self.git("rev-parse", "HEAD").strip()
+        self.git("rm", "-q", "asset/data/a.txt")
+        self.commit("remove last match")
+        self.assertEqual(selected_packages(self.root, "", base), ["./asset"])
 
     def test_deleted_embed_input_still_selects_its_package(self):
         from ci_go_tests import selected_packages

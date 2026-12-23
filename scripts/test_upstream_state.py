@@ -76,7 +76,7 @@ selective_ports: []
         result = self.run_script("state", expected=2)
         self.assertIn("Cannot resolve state selective port", result.stderr)
         self.assertIn("python scripts/upstream.py fetch", result.stderr)
-        self.assertIn("git fetch --no-tags upstream " + "1" * 40, result.stderr)
+        self.assertIn("git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream " + "1" * 40, result.stderr)
 
     def test_scan_reads_default_ledger_and_registry_from_fork_base(self):
         self.write("next.txt", "next\n")

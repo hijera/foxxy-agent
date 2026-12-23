@@ -1,6 +1,7 @@
 """Explicit upstream fetches keep fork and upstream tags apart."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -75,6 +76,18 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         self.write_state(url, "a" * 40)
         self.assertNotIn("dummy-", self.run_script("state", expected=2).stderr)
         self.assertIn(url, (self.root / "upstream-state.yaml").read_text())
+
+    def test_state_hides_remote_helper_payloads_and_invalid_network_urls(self):
+        secret = "reader:dummy-pass@example.invalid/project"
+        for url in (f"https::https://{secret}", f"https:///{secret}", f"https://:443/{secret}",
+                    f"custom::{secret}", f"https://example.invalid:bad/{secret}"):
+            with self.subTest(url=url):
+                self.write_state(url)
+                result = self.run_script("state", "--format", "json")
+                self.assertNotIn("dummy-pass", result.stdout + result.stderr)
+                self.assertIn(url, (self.root / "upstream-state.yaml").read_text())
+        for url in ("file:///tmp/project", "local/project", "https://[::1]:8443/project"):
+            self.assertEqual(upstream.display_repository(url), url)
 
     def test_fetch_yaml_errors_report_location_without_echoing_credentials(self):
         url = "https://reader:dummy-pass@example.invalid/project?token=dummy-query"
@@ -167,6 +180,43 @@ selective_ports: []
         self.run_script("fetch")
         self.assertEqual(self.git("for-each-ref", "refs/upstream/tags/1.1.0"), "")
         self.assertEqual(self.git("rev-parse", "refs/tags/1.1.0").strip(), self.base)
+
+    def test_manual_fetch_ignores_configured_tag_mappings(self):
+        remote = self.root / "upstream.git"
+        self.git("init", "--bare", "-q", str(remote))
+        self.git("tag", "local", self.base)
+        self.git("tag", "fork-only", self.base)
+        self.git("commit", "-qm", "later", "--allow-empty")
+        self.git("push", "-q", str(remote), "HEAD:refs/tags/local")
+        self.git("remote", "add", "upstream", str(remote))
+        self.git("config", "remote.upstream.fetch", "+refs/tags/*:refs/tags/*")
+        self.git("config", "fetch.prune", "true")
+        self.git("config", "fetch.pruneTags", "true")
+        self.assertEqual(self.git("rev-parse", "refs/tags/local").strip(), self.base)
+        options = ["--no-tags", "--no-prune", "--no-prune-tags", "--refmap="]
+        self.git("fetch", *options, "upstream", "refs/tags/local")
+        self.assertEqual(self.git("rev-parse", "FETCH_HEAD"), self.git("rev-parse", "HEAD"))
+        for tag in ("local", "fork-only"):
+            self.assertEqual(self.git("rev-parse", "refs/tags/" + tag).strip(), self.base)
+        root = Path(__file__).resolve().parents[1]
+        for path in ("docs/contributing/build.md", "docs/ru/contributing/build.md",
+                     ".claude/skills/upstream-port/SKILL.md"):
+            with self.subTest(path=path):
+                self.assertIn("git fetch " + " ".join(options) + " upstream <ref>",
+                              (root / path).read_text(encoding="utf-8"))
+
+    def test_unicode_line_separator_in_mirrored_tag_is_not_a_record_boundary(self):
+        tag = "release\u2028one"
+        remote = self.root / "upstream.git"
+        self.git("init", "--bare", "-q", str(remote))
+        self.git("commit", "-qm", "next", "--allow-empty")
+        self.git("push", "-q", str(remote), "HEAD:refs/heads/main", f"HEAD:refs/tags/{tag}")
+        self.write_state(remote)
+        report = json.loads(self.run_script("fetch", "--format", "json").stdout)
+        with self.subTest(command="fetch"):
+            self.assertEqual(report["tags"], 1)
+        wave = json.loads(self.run_script("wave", "--from", self.base, "--to", "HEAD", "--format", "json").stdout)
+        self.assertEqual(wave["waves"][0]["tags"], [tag])
 
     def test_fetch_refuses_to_replace_a_different_upstream_remote(self):
         self.write("upstream-state.yaml", f"""version: 1
