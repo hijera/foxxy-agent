@@ -791,10 +791,20 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/foxxycode/onboarding/dismissed": map[string]interface{}{
+				"put": map[string]interface{}{
+					"summary":     "Remember dismissal of provider setup for this FoxxyCode home",
+					"operationId": "foxxycodeOnboardingDismiss",
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "Dismissal recorded or already present. Configuration is unchanged."},
+						"500": errorResponseRef(),
+					},
+				},
+			},
 			"/foxxycode/onboarding/status": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "First-run onboarding status",
-					"description": "Reports whether the SPA should show the provider picker modal (missing config, providers, or agent model).",
+					"description": "Reports whether any model has a configured provider. The SPA opens the picker automatically only when none does and the user has not already dismissed setup.",
 					"operationId": "foxxycodeOnboardingStatusGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -4674,7 +4684,9 @@ func openAPISpec() map[string]interface{} {
 						"has_providers":         map[string]string{"type": "boolean"},
 						"has_models":            map[string]string{"type": "boolean"},
 						"has_agent_model":       map[string]string{"type": "boolean"},
-						"has_agent_credentials": map[string]string{"type": "boolean", "description": "The provider named by agent.model has a credential source (api_key, api_key_command, NAME_API_KEY, or a stored hub/ChatGPT login). The SPA opens the provider picker when this is false."},
+						"dismissed":             map[string]string{"type": "boolean", "description": "Setup was previously skipped or saved in this FoxxyCode home."},
+						"has_configured_model":  map[string]string{"type": "boolean", "description": "At least one model names a provider with a credential source or a custom HTTP(S) api_base for an OpenAI or Anthropic compatible server. The official API hosts require credentials. Stored NeuralDeep logins must match the selected hub when recorded. No connection is attempted."},
+						"has_agent_credentials": map[string]string{"type": "boolean", "description": "The provider named by agent.model has a credential source (api_key, api_key_command, NAME_API_KEY, or a stored NeuralDeep, ChatGPT or Devin login). Codex requires a ChatGPT login and ignores API keys."},
 						"missing_api_keys":      map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Providers with no credential source at all. Informational; the picker is not gated on it."},
 						"suggested_defaults":    map[string]interface{}{"type": "object"},
 					},

@@ -62,8 +62,8 @@ selective_ports: []
         self.write_state("'" + "0" * 40 + "'")
         result = self.run_script("state", expected=2)
         self.assertIn("Cannot resolve state target", result.stderr)
-        self.assertIn("Fetch example with its tags first", result.stderr)
-        self.assertIn("git remote add upstream example", result.stderr)
+        self.assertIn("python scripts/upstream.py fetch", result.stderr)
+        self.assertIn("upstream namespace", result.stderr)
 
     def test_state_names_the_upstream_for_a_missing_selective_port_commit(self):
         self.write_state(self.base)
@@ -75,7 +75,8 @@ selective_ports: []
 """))
         result = self.run_script("state", expected=2)
         self.assertIn("Cannot resolve state selective port", result.stderr)
-        self.assertIn("git remote add upstream example", result.stderr)
+        self.assertIn("python scripts/upstream.py fetch", result.stderr)
+        self.assertIn("git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream " + "1" * 40, result.stderr)
 
     def test_scan_reads_default_ledger_and_registry_from_fork_base(self):
         self.write("next.txt", "next\n")
@@ -155,6 +156,18 @@ unknown: true
         result = self.run_script("state", expected=2)
         self.assertIn("not the pinned commit", result.stderr)
         self.assertIn(target[:12], result.stderr)
+
+    def test_state_prefers_a_namespaced_upstream_tag_over_a_fork_tag(self):
+        self.write("next.txt", "next\n")
+        self.commit("next")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.write_state(target)
+        self.git("tag", "1.1.0", self.base)
+        self.git("update-ref", "refs/upstream/tags/1.1.0", target)
+        report = json.loads(self.run_script("state", "--format", "json").stdout)
+        self.assertEqual(report["target"], target)
+        self.assertFalse(any("target.tag" in item and "not a tag in this checkout" in item
+                             for item in report["warnings"]))
 
     def test_state_reports_a_tag_the_checkout_never_fetched(self):
         self.write("next.txt", "next\n")

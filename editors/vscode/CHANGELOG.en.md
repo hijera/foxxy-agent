@@ -8,7 +8,17 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-21
+## Unreleased — 2026-12-23
+
+**Safer upstream checks for forks.**
+If you maintain a FoxxyCode fork, `check-remote` verifies the upstream address without printing it. Reports hide passwords and tokens even when the URL separator is mistyped. Fetching upstream tags preserves fork tags with the same names.
+
+## 0.3.76 — 2026-12-21
+
+**FoxxyCode remembers when you skip provider setup.**
+The provider picker stays closed after you choose “Skip for now” or if any model already has a configured provider. Each FoxxyCode profile remembers this choice even when the server port changes. If saving the choice fails, you can retry or close the picker for this launch. Setup checks the selected NeuralDeep domain and requires credentials for the official OpenAI and Anthropic API hosts. You can reopen it from Settings → Appearance → Restart onboarding.
+
+## 0.3.75 — 2026-12-21
 
 **Reopened chats.** Reloading settings no longer replaces the mode of a reopened chat with its old value. Quoted attachment examples in summaries stay as text.
 
