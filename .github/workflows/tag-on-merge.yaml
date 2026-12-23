@@ -205,7 +205,9 @@ jobs:
     uses: ./.github/workflows/intellij-plugin.yaml
     with:
       tag: ${{ needs.release.outputs.tag }}
-    secrets: inherit
+      publish_openide: ${{ github.event.inputs.release_tag == '' }}
+    secrets:
+      OPENIDE_PUBLISH_TOKEN: ${{ secrets.OPENIDE_PUBLISH_TOKEN }}
 
   vscode-extension:
     name: VS Code extension
