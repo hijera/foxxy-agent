@@ -9,6 +9,11 @@
 
 ## Unreleased — 2026-12-23
 
+**Safer upstream checks for forks.**
+If you maintain a FoxxyCode fork, `check-remote` verifies the upstream address without printing it. Reports hide passwords and tokens even when the URL separator is mistyped. Fetching upstream tags preserves fork tags with the same names.
+
+## 0.3.77 — 2026-12-23
+
 **FoxxyCode updates in OpenIDE.**
 Each new FoxxyCode release automatically submits the same cross-platform ZIP to the OpenIDE marketplace that you can download from GitHub Releases. Once published, you can install the update in OpenIDE under Settings → Plugins.
 

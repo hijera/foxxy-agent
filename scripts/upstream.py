@@ -376,21 +376,27 @@ def canonical_repository(url: str) -> str:
 
 def display_repository(url: str) -> str:
     """Keep credentials and signed query strings out of reports, never rewrite saved state."""
+    # Explicit filesystem paths can contain literal URL punctuation. A leading
+    # double slash is ambiguous with a network address without a scheme.
+    if url.startswith(("./", "../", "~/", ".\\", "..\\", "~\\", "\\\\")) or re.match(r"^/(?!/)", url):
+        return url
     # Git's <transport>::<address> payload belongs to the helper. It may
     # contain an entire second URL or arbitrary authentication arguments.
     if re.match(r"^[^/:\s\[]+::", url.lstrip()):
         return "[remote helper URL]"
-    if "://" not in url:
-        # A mistyped network URL can put credentials in the apparent path.
-        if re.match(r"^(?:https?|ftps?|git|ssh|git\+ssh|ssh\+git|rsync)(?::|//)", url.lstrip(), re.I):
+    if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", url):
+        if re.match(r"^[A-Za-z]:[\\/]", url):
+            return url
+        # Git's [user@]host:path syntax has no scheme. Only return the host
+        # and path when the path itself doesn't resemble embedded credentials.
+        scp = re.match(r"^(?:[^/@:?#\s]+@)?(\[[^\]]+\]|[^/@:?#\s]+):", url)
+        if scp and "@" not in url[scp.end():]:
+            path = re.split(r"[?#]", url[scp.end():], maxsplit=1)[0]
+            return f"{scp[1]}:{path}"
+        # Don't try to enumerate misspelled schemes. An ambiguous relative
+        # path may actually carry userinfo or a signed query.
+        if "@" in url or re.search(r"[?#][^?#]*=", url):
             return "[invalid remote URL]"
-        # Preserve local paths, including Windows drive letters. Strip the
-        # user and any query or fragment from Git's [user@]host:path form.
-        if not re.match(r"^[A-Za-z]:", url):
-            scp = re.match(r"^(?:[^/@\s]+@)?(\[[^\]]+\]|[^/@:\s]+):", url)
-            if scp:
-                path = re.split(r"[?#]", url[scp.end():], maxsplit=1)[0]
-                return f"{scp[1]}:{path}"
         return url
     try:
         parts = urlsplit(url)

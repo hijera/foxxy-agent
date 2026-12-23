@@ -124,6 +124,31 @@ target: {{upstream_sha: {target or self.base}, tag: trunk}}
         for path in ("local/project#ref", "./dir:repo?name", "C:/src/repo#v1", r"C:\src\repo#v1"):
             self.assertEqual(upstream.display_repository(path), path)
 
+    def test_ambiguous_remote_secrets_stay_out_of_reports_and_errors(self):
+        for prefix in ("git+https//", "https/"):
+            url = prefix + "reader:dummy-pass@example.invalid/project?token=dummy-query"
+            self.write_state(url)
+            self.write("ports.yaml", f"version: 1\nupstream: {url}\nports: []\n")
+            for command, key in (("state", "state"), ("status", "state"), ("ledger-check", "ledger")):
+                with self.subTest(prefix=prefix, command=command):
+                    result = self.run_script(command, "--format", "json")
+                    self.assertNotIn("dummy-", result.stdout + result.stderr)
+                    self.assertEqual(json.loads(result.stdout)[key]["upstream"], "[invalid remote URL]")
+            with self.subTest(prefix=prefix, command="missing target"):
+                self.write_state(url, "a" * 40)
+                self.assertNotIn("dummy-", self.run_script("state", expected=2).stderr)
+                self.assertIn(url, (self.root / "upstream-state.yaml").read_text())
+
+        for value in ("custom/reader:dummy-pass@host/repo", "custom/host/repo?sig=dummy-query",
+                      "custom//dummy-token@host/repo", "custom/host/repo#token=dummy-fragment",
+                      "x://reader:dummy-pass@host/repo", "https:/reader:dummy-pass?key@host/repo"):
+            with self.subTest(value=value):
+                self.assertNotIn("dummy-", upstream.display_repository(value))
+        for path in ("local/project#ref", "local/file?name", "../local/file?key=value",
+                     "/tmp/dir:repo@host", r"C:\src\project#v1", r"\\server\share\repo#v1", "file:///tmp/project"):
+            with self.subTest(path=path):
+                self.assertEqual(upstream.display_repository(path), path)
+
     def test_unknown_yaml_fields_do_not_print_credentials(self):
         for command, path in (("fetch", "upstream-state.yaml"), ("ledger-check", "ports.yaml")):
             with self.subTest(command=command):
