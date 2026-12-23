@@ -837,3 +837,21 @@ func TestOverflowRecoveryRetainsUnreadQueuedImage(t *testing.T) {
 		t.Fatal("missing or duplicate queued instruction on replay")
 	}
 }
+
+func TestOverflowRecoveryRejectsGrowth(t *testing.T) {
+	for _, regular := range []bool{false, true} {
+		history := fixtureTurn("continue", 1, 1, 100)
+		if regular {
+			history = []llm.Message{userText("old"), {Role: llm.RoleAssistant, Content: "ok"}, userText("continue")}
+		}
+		st := stateOf(t, history)
+		p := &compactCannedProvider{t: t, summary: strings.Repeat("detail ", 400)}
+		ag, logs := windowAgent(t, st, config.Compaction{}, p, 4096, 2500, 100)
+		ag.evictionForced = true
+		before := ag.inTurnRequestTokens(1)
+		retry := ag.recoverFromContextOverflow(t.Context(), errRecoveryRefusal, before)
+		if retry || len(p.requests) != 1 || len(st.GetMessages()) != len(history) || ag.inTurnRequestTokens(1) != before {
+			t.Errorf("regular=%v: larger summary must not be stored or retried: %s", regular, logs)
+		}
+	}
+}

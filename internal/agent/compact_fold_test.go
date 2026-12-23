@@ -691,3 +691,18 @@ func TestElideToTokensCutsEvenWhenTheCorrectionRoundsToNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldFallbackGetsOriginalRow(t *testing.T) {
+	broken := &compactCannedProvider{t: t, err: apiRefusal(t, 400, `{"message":"Invalid schema for response_format"}`)}
+	working := &compactCannedProvider{t: t, summary: "summary"}
+	ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{}, working)
+	chain := []compactionCandidate{{provider: broken, modelID: "fake/broken"}, {provider: working, modelID: "fake/model"}}
+	text := strings.Repeat("X", 1000) + "MUST_KEEP_EUR" + strings.Repeat("Y", 1000)
+	_, _, n, err := ag.foldCompactionHead(t.Context(), chain, "", []llm.Message{userText(text)}, -1, "", 100000, nil)
+	if err != nil || len(working.requests) != 1 {
+		t.Fatalf("passes=%d err=%v", n, err)
+	}
+	if !strings.Contains(transcriptText(working.requests[0]), text) {
+		t.Fatal("fallback did not receive the original complete row")
+	}
+}

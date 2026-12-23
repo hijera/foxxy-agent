@@ -25,6 +25,8 @@ import (
 // fold away before the keep-recent boundary.
 var ErrNothingToCompact = errors.New("nothing to compact")
 
+var errCompactionNoProgress = errors.New("compaction would not reduce the request")
+
 // ErrCompactionBlocked wraps the reason a PreCompact hook vetoed a compaction.
 var ErrCompactionBlocked = errors.New("compaction blocked by hook")
 
@@ -209,6 +211,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		if !ok {
 			return nil, ErrNothingToCompact
 		}
+		if !force && idx > tailStart && idx == a.autoCompactStalledAt {
+			return nil, errCompactionNoProgress
+		}
 		splitIdx = idx
 	}
 	if opts.FromTool {
@@ -324,18 +329,21 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
 	}
-	// A continuation block and its preamble may cost more than a short
-	// exchange. At the automatic threshold, keep that exchange if the
-	// entire operation would leave the request larger.
-	if !force && !opts.InTurn && len(blocks) > 0 {
+	// Measure the proposed history with the same eviction policy as the
+	// next send. A recovery must shrink even below the automatic threshold.
+	if !force && (opts.InTurn || len(blocks) > 0) {
 		if merge.count > 0 {
 			pending = slices.Insert(pending, merge.index, merge.row)
 		}
 		after := a.projectedRequestTokens(a.prunedForLLM(session.MessagesForLLM(pending)))
 		limit, _ := a.contextWindow()
 		overThreshold := limit > 0 && after*100 >= a.cfg.Compaction.EffectiveThresholdPercent()*limit
-		if overThreshold && after > a.projectedRequestTokens(a.prunedForLLM(visible)) {
-			err := fmt.Errorf("compaction would increase the request to %d estimated tokens", after)
+		before := a.projectedRequestTokens(a.prunedForLLM(visible))
+		if (opts.Recovery || overThreshold) && after >= before {
+			if !opts.InTurn {
+				a.autoCompactStalledAt = splitIdx
+			}
+			err := fmt.Errorf("%w: estimated %d tokens before, %d after", errCompactionNoProgress, before, after)
 			row.failed(err)
 			return nil, err
 		}
@@ -658,14 +666,17 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	}
 	res, err := a.CompactSession(ctx, CompactOptions{})
 	scale := a.providerScale()
-	if errors.Is(err, ErrNothingToCompact) && !a.inTurnFoldSpent {
-		// No earlier turn to fold: the window holds the turn being answered and
-		// nothing else, so the turn's own earlier steps are what there is.
+	if !a.inTurnFoldSpent && (errors.Is(err, ErrNothingToCompact) || errors.Is(err, errCompactionNoProgress)) {
+		// Even when the earlier turns are too short to save space, folding
+		// them together with the current turn's first steps can help.
 		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
+		if errors.Is(err, errCompactionNoProgress) {
+			a.inTurnFoldSpent = true
+		}
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrNothingToCompact):
+		case errors.Is(err, ErrNothingToCompact), errors.Is(err, errCompactionNoProgress):
 			// Explain the skip once per turn, even if every step is over the threshold.
 			if !a.autoCompactSkipLogged {
 				a.autoCompactSkipLogged = true

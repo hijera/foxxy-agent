@@ -30,8 +30,10 @@ func (p *retryCompactionProvider) Stream(_ context.Context, msgs []llm.Message, 
 		*p.compactEnabled = true
 	}
 	if p.calls <= 2 {
-		emit(llm.StreamChunk{ReasoningDelta: "signed reasoning"})
-		return &llm.Response{Reasoning: "signed reasoning", ReasoningSignature: "signature", StopReason: "end_turn"}, nil
+		// The first step must be large enough for an in-turn fold to save space.
+		reasoning := variedProse(100)
+		emit(llm.StreamChunk{ReasoningDelta: reasoning})
+		return &llm.Response{Reasoning: reasoning, ReasoningSignature: "signature", StopReason: "end_turn"}, nil
 	}
 	emit(llm.StreamChunk{TextDelta: "An answer."})
 	return &llm.Response{Content: "An answer.", StopReason: "end_turn"}, nil

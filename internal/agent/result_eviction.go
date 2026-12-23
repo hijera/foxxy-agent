@@ -489,12 +489,12 @@ func resultBytes(m llm.Message) int {
 func writeResultSucceeded(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	switch trimmed {
-	case "", permissionDeniedByUser, toolLoopNudge, toolLoopSkippedResult, toolCycleNudge, toolCycleSkippedResult:
+	case "", permissionDeniedByUser, toolLoopNudge, toolCycleNudge:
 		return false
 	}
-	// A gate refused for any other reason - a detached subagent's prompt that
-	// reached nobody - is still a write that never happened.
-	if strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
+	// A skipped call has a synthetic result to pair with the request,
+	// but it never reached the filesystem.
+	if strings.HasPrefix(trimmed, "not executed:") || strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
 		return false
 	}
 	return !strings.HasPrefix(trimmed, "error:")

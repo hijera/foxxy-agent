@@ -940,6 +940,10 @@ func TestPruneListingFailedWriteDoesNotMakeItStale(t *testing.T) {
 		"error: write: permission denied",
 		"permission denied by user",
 		toolLoopNudge,
+		toolCallInterruptedResult,
+		permissionBatchSkippedResult,
+		toolQuarantinedResult,
+		"not executed: a hook stopped the turn",
 		toolLoopSkippedResult,
 	} {
 		in := historyOf(

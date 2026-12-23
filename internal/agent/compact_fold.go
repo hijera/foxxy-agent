@@ -94,22 +94,22 @@ func compactionInputBudget(window, instructionTokens int) int {
 // compactionChunk is one pass's run of transcript: the messages it covers and
 // their rendered text.
 type compactionChunk struct {
-	// count is the number of rows represented in body. A split opening
+	// count is the number of rows represented in body. A split row
 	// counts as one row until its last fragment has been accepted.
 	count int
 	body  string
-	// A chunk starting with the active request or its summary can
-	// shorten that row only by deferring the rest to another pass.
-	opening bool
+	// Preserve every part of a summary or a shortened opening request.
+	// A retry may defer the rest of the row to another pass.
+	splitRow bool
 	// Once a retry dispenses with the optional earlier summaries, later
 	// passes of the same fold should leave them out too.
 	omitEarlier bool
 }
 
-// openingPart takes a UTF-8 prefix within the same estimate as
+// compactionRowPart takes a UTF-8 prefix within the same estimate as
 // session.EstimateContextTokens. Prefer a nearby word boundary so a
 // requirement is less likely to straddle two requests.
-func openingPart(text string, tokens int) string {
+func compactionRowPart(text string, tokens int) string {
 	units := max(tokens, 1) * compactionCharsPerToken
 	boundary := 0
 	for i, r := range text {
@@ -233,9 +233,9 @@ func (a *Agent) foldCompactionHead(
 		return "", "", 0, fmt.Errorf("compaction model: no model configured")
 	}
 	rest := head
-	// pending is the unconsumed portion of the rendered opening row.
+	// pending is the unconsumed portion of a row that must be sent in full.
 	var pending string
-	openingLimit := budget
+	var partLimit int
 	carry := ""
 	// The model that answered the last pass: what the summary row records.
 	used := chain[0].modelID
@@ -251,12 +251,13 @@ func (a *Agent) foldCompactionHead(
 			room = compactionMinChunkTokens
 		}
 		var chunk compactionChunk
-		if len(head)-len(rest) == opening {
+		if len(head)-len(rest) == opening || rest[0].CompactionSummary {
 			continuing := pending != ""
 			if !continuing {
+				partLimit = budget
 				pending = renderCompactionMessage(rest[0])
 			}
-			part := openingPart(pending, min(room, openingLimit))
+			part := compactionRowPart(pending, min(room, partLimit))
 			if continuing || len(part) < len(pending) {
 				chunk = compactionChunk{count: 1, body: part}
 			}
@@ -264,7 +265,7 @@ func (a *Agent) foldCompactionHead(
 		if chunk.count == 0 {
 			chunk = nextCompactionChunk(rest, room)
 		}
-		chunk.opening = pending != ""
+		chunk.splitRow = pending != ""
 		steps++
 		if steps > total {
 			total = steps
@@ -281,12 +282,12 @@ func (a *Agent) foldCompactionHead(
 		}
 		carry = out
 		used = answered
-		if done.opening && done.count == 1 {
+		if done.splitRow && done.count == 1 {
 			pending = pending[len(done.body):]
 			if pending != "" {
 				// Reuse a smaller size the provider already accepted.
 				if len(done.body) < len(chunk.body) {
-					openingLimit = session.EstimateContextTokens(done.body)
+					partLimit = session.EstimateContextTokens(done.body)
 				}
 				continue
 			}
@@ -315,11 +316,14 @@ func (a *Agent) foldOnePass(
 	earlier string,
 	carry string,
 	rest []llm.Message,
-	chunk compactionChunk,
+	original compactionChunk,
 	instructions string,
 ) (summary string, modelID string, covered compactionChunk, err error) {
 	var lastErr error
 	for i, cand := range chain {
+		// A refusal only sizes retries on that model. A fallback may
+		// accept the original transcript, including a single row's middle.
+		chunk := original
 		for cutsMade := 0; ; {
 			req := compactionRequest(earlier, carry, chunk.body, instructions)
 			resp, callErr := cand.provider.Complete(ctx, req, nil)
@@ -396,16 +400,16 @@ func (a *Agent) foldOnePass(
 				}
 				a.log.Warn(why+"; retrying with fewer messages",
 					append(refused, "messages", chunk.count, "retryMessages", smaller.count)...)
-				smaller.opening = chunk.opening
+				smaller.splitRow = chunk.splitRow
 				chunk = smaller
 				continue
 			}
-			if chunk.opening {
-				part := openingPart(chunk.body, target)
+			if chunk.splitRow {
+				part := compactionRowPart(chunk.body, target)
 				if len(part) == len(chunk.body) {
 					break
 				}
-				a.log.Warn(why+"; splitting the opening request across passes", refused...)
+				a.log.Warn(why+"; splitting the row across passes", refused...)
 				chunk.body = part
 				continue
 			}

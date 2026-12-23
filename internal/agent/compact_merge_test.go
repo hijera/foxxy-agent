@@ -561,3 +561,51 @@ func TestInTurnMergeKeepsImageWhenPromptQuotesSummary(t *testing.T) {
 	}
 	check()
 }
+
+func TestMergePreservesCompleteRowsAcrossRefusals(t *testing.T) {
+	broken := &compactCannedProvider{t: t, err: apiRefusal(t, 400, `{"message":"Invalid schema for response_format"}`)}
+	working := &compactCannedProvider{t: t, summary: "summary"}
+	chain := []compactionCandidate{{provider: broken, modelID: "fake/broken"}, {provider: working, modelID: "fake/model"}}
+	const marker = "KEEP_PRICES_IN_CENTS"
+	b := chainBlock("B", 350)
+	b.Content += " " + marker + " " + strings.Repeat("Y", 1050)
+	st := stateOf(t, []llm.Message{chainBlock("A", 600), b, chainBlock("C", 450)})
+	ag := inTurnAgent(t, st, config.Compaction{}, working)
+	if !strings.Contains(transcriptText(windowOf(st)), marker) {
+		t.Fatal("missing initial marker")
+	}
+	n, err := ag.mergeChain(t.Context(), chain, "", 4096, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	var sent strings.Builder
+	for _, req := range working.requests {
+		sent.WriteString(transcriptText(req))
+	}
+	if !strings.Contains(sent.String(), marker) {
+		t.Fatal("the fallback never saw the requirement in the middle of the second summary")
+	}
+}
+
+func TestAutoCompactSkipsUnproductiveBoundary(t *testing.T) {
+	st := stateOf(t, []llm.Message{
+		chainBlock("A", 100), userText("ok"), {Role: llm.RoleAssistant, Content: "yes"},
+		userText(strings.Repeat("continue ", 300)),
+	})
+	keep := 1
+	p := &compactCannedProvider{t: t, summary: "short summary"}
+	ag, logs := windowAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, p, 4096, 2300, 1040)
+	for i := 0; i < 2; i++ {
+		if ag.maybeAutoCompact(t.Context()) || len(p.requests) != 1 {
+			t.Fatalf("repeated the same unproductive fold at step %d: calls=%d", i, len(p.requests))
+		}
+		for _, m := range fixtureStep(fmt.Sprint(i), 1, 1200) {
+			st.AddMessage(m)
+		}
+		ag.refreshConversationContextUsage(false)
+	}
+	before := ag.inTurnRequestTokens(1)
+	if !ag.maybeAutoCompact(t.Context()) || ag.inTurnRequestTokens(1) >= before || len(p.requests) != 2 {
+		t.Fatalf("expected a smaller in-turn fold as soon as two steps were available: calls=%d, %s", len(p.requests), logs)
+	}
+}

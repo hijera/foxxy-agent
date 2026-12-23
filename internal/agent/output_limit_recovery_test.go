@@ -449,6 +449,9 @@ func withWindow(tokens int) func(*config.Config) {
 // at the end of the history. A second refusal ends the turn on the overflow
 // message, and the notice of an output-limit stop is never written over it.
 func TestOutputLimitRecoveryRefusedForItsSize(t *testing.T) {
+	// The refused request needs a step larger than its replacement summary.
+	longCutOff := cutOff
+	longCutOff.reasoning = variedProse(100)
 	refusals := []struct {
 		name string
 		err  func(t *testing.T) error
@@ -468,7 +471,7 @@ func TestOutputLimitRecoveryRefusedForItsSize(t *testing.T) {
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name+": compacted and asked again", func(t *testing.T) {
-			p := &outputLimitProvider{steps: []outputLimitStep{cutOff, {err: tc.err(t)}, answered}}
+			p := &outputLimitProvider{steps: []outputLimitStep{longCutOff, {err: tc.err(t)}, answered}}
 			ag, st := outputLimitAgent(t, p, withWindow(49152))
 
 			stop, err := runOutputLimitTurn(ag)
@@ -502,7 +505,7 @@ func TestOutputLimitRecoveryRefusedForItsSize(t *testing.T) {
 		})
 
 		t.Run(tc.name+": refused again, ends on the overflow message", func(t *testing.T) {
-			p := &outputLimitProvider{steps: []outputLimitStep{cutOff, {err: tc.err(t)}, {err: tc.err(t)}, answered}}
+			p := &outputLimitProvider{steps: []outputLimitStep{longCutOff, {err: tc.err(t)}, {err: tc.err(t)}, answered}}
 			ag, st := outputLimitAgent(t, p, withWindow(49152))
 
 			stop, err := runOutputLimitTurn(ag)
@@ -563,7 +566,8 @@ func variedProse(n int) string {
 // there is nothing to fold, and the refusal ends the turn on the overflow
 // message instead of a request that asks the model to go on from a summary.
 func TestOverflowRecoveryKeepsTheAnswerTheModelGoesOn(t *testing.T) {
-	readStep := outputLimitStep{calls: []llm.ToolCall{notesRead("call_r", 2)}, stop: "tool_use"}
+	// Give the fold enough work to remove, even with the summary preamble.
+	readStep := outputLimitStep{reasoning: variedProse(100), calls: []llm.ToolCall{notesRead("call_r", 2)}, stop: "tool_use"}
 	// bigPart does not fit the share of the window a fold aims the request at,
 	// so the fold keeps the fewest steps it may.
 	bigPart := outputLimitStep{text: variedProse(9000), stop: "max_tokens"}

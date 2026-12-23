@@ -145,7 +145,7 @@ func armedCompaction() (adjust func(*config.Config), arm func()) {
 // compaction folds into "Earlier turn summary.".
 func addEarlierTurn(st *session.State) {
 	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "Earlier question."})
-	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "Earlier answer."})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: variedProse(100)})
 }
 
 // compacted says whether a request carries the summary of a compaction, which

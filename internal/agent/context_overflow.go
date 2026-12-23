@@ -163,6 +163,13 @@ func (a *Agent) recoverFromContextOverflow(ctx context.Context, streamErr error,
 		}
 		return false
 	}
+	// Check the final projection against the request actually refused.
+	// Forced eviction can change the baseline used to plan a fold.
+	if after := a.inTurnRequestTokens(1); estimateAtSend > 0 && after >= estimateAtSend {
+		a.log.Warn("compaction did not reduce the refused request; skipping retry",
+			"estimatedTokens", estimateAtSend, "requestTokensAfter", after, "limitTokens", limit)
+		return false
+	}
 	a.log.Warn("provider refused the request as larger than the context window; compacted the turn and asking again",
 		"estimatedTokens", estimateAtSend, "providerTokens", detail.Prompt, "providerLimit", detail.Limit,
 		"limitTokens", limit, "inTurn", res.InTurn, "keptSteps", res.KeptSteps,

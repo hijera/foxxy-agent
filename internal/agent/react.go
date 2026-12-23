@@ -183,6 +183,9 @@ type Agent struct {
 	// autoCompactSkipLogged records that this turn already logged an
 	// automatic compaction with nothing to fold (compact.go).
 	autoCompactSkipLogged bool
+	// An automatic summary that failed to shrink this prefix should
+	// not be requested again as new steps arrive in the same turn.
+	autoCompactStalledAt int
 	// inTurnFoldSpent records that an automatic fold of this turn's steps left
 	// the request over the threshold, so the turn makes no more of them
 	// (maybeAutoCompact): each would be a summarizer call per step.
