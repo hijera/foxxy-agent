@@ -133,7 +133,7 @@ def prepare(repo: Path, args, git, resolve, build_report, markdown, replacements
 
 
 def build_entry(repo: Path, upstream_commit, status, fork_commits, reason, remaining, git, resolve) -> dict:
-    entry = {"upstream_sha": resolve(repo, upstream_commit), "status": status,
+    entry = {"upstream_sha": resolve(repo, upstream_commit, upstream=True), "status": status,
              "fork_commits": list(dict.fromkeys(resolve(repo, ref) for ref in fork_commits)),
              "reason": reason, "remaining": list(remaining)}
     head = resolve(repo, "HEAD")

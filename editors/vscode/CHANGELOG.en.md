@@ -8,6 +8,11 @@
 
 # FoxxyCode for VS Code changes
 
+## Unreleased — 2026-12-23
+
+**Safer upstream checks for forks.**
+If you maintain a FoxxyCode fork, `check-remote` verifies the upstream address without printing it. Reports hide passwords and tokens even when the URL separator is mistyped. Fetching upstream tags preserves fork tags with the same names.
+
 ## 0.3.76 — 2026-12-21
 
 **FoxxyCode remembers when you skip provider setup.**
