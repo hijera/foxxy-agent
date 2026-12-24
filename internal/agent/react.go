@@ -1185,6 +1185,7 @@ func (a *Agent) runReActLoop(
 		// takes effect from this request, never inside a stream. The first
 		// step compares too: a change can land between the build and it.
 		switched := false
+		modelChanged := false
 		if rev := a.state.SettingsRevision(); rev != transport.rev {
 			hadToolset := a.activeToolset() != nil
 			if key := a.transportKey(); key == transport.key {
@@ -1203,7 +1204,9 @@ func (a *Agent) runReActLoop(
 					a.log.Warn("settings changed mid-turn but the new model is unavailable; keeping the current one", "error", err)
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
+					previousModel := transport.model
 					transport, switched = next, true
+					modelChanged = next.model != previousModel
 				}
 			}
 			// The requests from here on are offered their tools by the toolset
@@ -1251,8 +1254,9 @@ func (a *Agent) runReActLoop(
 		}
 		turnCtx := a.buildTurnContext(sys)
 
-		if switched {
+		if modelChanged {
 			a.inTurnFoldSpent = false
+			a.autoCompactStalledAt = 0
 		}
 
 		// Recheck context usage between rounds as tool results grow. The first

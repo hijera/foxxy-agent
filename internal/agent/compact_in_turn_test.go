@@ -1411,6 +1411,82 @@ func TestModelSwitchStartsAutomaticInTurnFoldsAfresh(t *testing.T) {
 	}
 }
 
+func TestReasoningSwitchKeepsAutomaticInTurnFoldsSpent(t *testing.T) {
+	levels := []string{config.ReasoningLow, config.ReasoningHigh}
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[0].ReasoningLevels = &levels
+		cfg.Models[0].ReasoningDefault = config.ReasoningLow
+	}, "fake/a")
+	if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.provider("a").steps = []scriptStep{
+		toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`}),
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		answerStep("summary"),
+		toolStep(llm.ToolCall{ID: "reasoning", Name: "switch_model", InputJSON: `{"reasoning":"high","scope":"turn"}`}),
+	}
+
+	h.prompt(t, "read both files, then change reasoning")
+
+	if calls := h.provider("a").calls; calls != 5 {
+		t.Fatalf("model served %d calls, want two reads, one summary, the reasoning switch and the answer", calls)
+	}
+	summaries := 0
+	for _, offered := range h.provider("a").offered {
+		if len(offered) == 0 {
+			summaries++
+		}
+	}
+	if summaries != 1 {
+		t.Fatalf("reasoning-only switch caused %d summarization requests, want only the first one", summaries)
+	}
+}
+
+func TestModelSwitchRetriesRegularFoldAfterStall(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[1].MaxContextTokens = 2000
+	}, "fake/a", "fake/b")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := h.mgr.SessionByID(h.sessionID)
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "earlier request"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "earlier answer"})
+	opening := len(st.GetMessages())
+	h.provider("a").steps = []scriptStep{
+		func(messages []llm.Message, defs []llm.ToolDefinition, onChunk func(llm.StreamChunk)) *llm.Response {
+			h.loop.autoCompactStalledAt = opening
+			h.loop.inTurnFoldSpent = true
+			return toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`})(messages, defs, onChunk)
+		},
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		toolStep(llm.ToolCall{ID: "switch", Name: "switch_model", InputJSON: `{"model":"fake/b","scope":"turn"}`}),
+	}
+	h.provider("b").steps = []scriptStep{answerStep("regular summary"), answerStep("done on b")}
+
+	h.prompt(t, "read both files, then switch models")
+
+	if calls := h.provider("b").calls; calls != 2 {
+		t.Fatalf("model b served %d calls, want a regular summary before its answer", calls)
+	}
+	if got := summaryRowsOf(st); got != 1 {
+		t.Fatalf("summary rows = %d, want the regular fold after the model switch", got)
+	}
+	for _, m := range windowOf(st) {
+		if _, _, inTurn := session.SplitInTurnSummary(m); m.CompactionSummary && inTurn {
+			t.Fatal("the regular fold stayed stalled and the in-turn fallback ran instead")
+		}
+	}
+}
+
 // --- the rules a row's prompt carries ------------------------------------------
 
 const ruleBlockPath = "/work/.cursor/rules/go.mdc"
