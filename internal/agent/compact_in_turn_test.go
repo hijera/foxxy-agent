@@ -1380,6 +1380,37 @@ func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T
 	}
 }
 
+func TestModelSwitchStartsAutomaticInTurnFoldsAfresh(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[1].MaxContextTokens = 2000
+	}, "fake/a", "fake/b")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.provider("a").steps = []scriptStep{
+		toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`}),
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		answerStep("summary from a"),
+		toolStep(llm.ToolCall{ID: "switch", Name: "switch_model", InputJSON: `{"model":"fake/b","scope":"turn"}`}),
+	}
+	h.provider("b").steps = []scriptStep{answerStep("summary from b"), answerStep("done on b")}
+
+	h.prompt(t, "read both files, then switch models")
+
+	if calls := h.provider("a").calls; calls != 4 {
+		t.Fatalf("model a served %d calls, want two steps, its summary and the switch", calls)
+	}
+	if calls := h.provider("b").calls; calls != 2 {
+		t.Fatalf("model b served %d calls, want a fresh automatic summary before its answer", calls)
+	}
+	if offered := h.provider("b").offered; len(offered) == 0 || len(offered[0]) != 0 {
+		t.Fatalf("model b's first call was not a summarization request: %v", offered)
+	}
+}
+
 // --- the rules a row's prompt carries ------------------------------------------
 
 const ruleBlockPath = "/work/.cursor/rules/go.mdc"

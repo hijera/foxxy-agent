@@ -1251,6 +1251,10 @@ func (a *Agent) runReActLoop(
 		}
 		turnCtx := a.buildTurnContext(sys)
 
+		if switched {
+			a.inTurnFoldSpent = false
+		}
+
 		// Recheck context usage between rounds as tool results grow. The first
 		// check ran before the loop, but a model switch also needs a check
 		// against the new model's window before its first request.
