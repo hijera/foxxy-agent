@@ -3040,6 +3040,7 @@ func TestSessionBypassFromTheDialogCoversTheRestOfTheBatch(t *testing.T) {
 type settingsHarness struct {
 	mgr       *session.Manager
 	sessionID string
+	loop      *Agent
 	mu        sync.Mutex
 	providers map[string]*scriptedProvider
 	// onBuild, when set, runs whenever the agent builds a provider for an
@@ -3079,6 +3080,9 @@ func newSettingsHarnessWith(t *testing.T, tune func(*config.Config), models ...s
 	h := &settingsHarness{providers: map[string]*scriptedProvider{}}
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
 		loop := NewAgent(cfg, st, snd, slog.Default())
+		h.mu.Lock()
+		h.loop = loop
+		h.mu.Unlock()
 		loop.SetSubagentRuntime(h.mgr)
 		loop.SetProviderFactory(func(in llm.ProviderInput) (llm.Provider, error) {
 			h.mu.Lock()

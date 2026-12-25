@@ -43,7 +43,7 @@ Set `max_context_tokens` when the provider reports no window, or a larger one th
 
 FoxxyCode first summarises completed turns. It keeps the last `keep_recent_turns` turns intact when possible, reducing that number down to the current turn when there are few older turns.
 
-FoxxyCode can summarise earlier steps of the current turn when only that turn remains or when summarising older turns fails to save space. It skips further automatic attempts to summarise the same older turns during this turn. A step includes a model response and the results of its tool calls. Automatic compaction keeps the last one to four steps intact, so it needs at least two steps. If the request still reaches the threshold, FoxxyCode stops automatically folding steps for the rest of that turn.
+FoxxyCode can summarise earlier steps of the current turn when only that turn remains or when summarising older turns fails to save space. It skips further automatic attempts to summarise the same older turns during this turn. A step includes a model response and the results of its tool calls. Automatic compaction keeps the last one to four steps intact, so it needs at least two steps. If the request still reaches the threshold, FoxxyCode stops automatically folding steps for the rest of that turn. A successful model switch starts this decision afresh against the new model's window.
 
 The opening request goes ahead of the summary. Its text gets 10% of the window, with a minimum allowance of 300 tokens. For a longer request, FoxxyCode keeps both ends, marks the omission and asks the summariser to preserve requirements, constraints and exact values from the middle. The transcript retains the full text.
 
