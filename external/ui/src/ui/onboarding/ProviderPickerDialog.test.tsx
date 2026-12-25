@@ -652,6 +652,28 @@ describe("ProviderPickerDialog", () => {
     expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
   });
 
+  it("keeps the selected model capabilities if a refresh fails", async () => {
+    renderPicker({});
+    openCompatible();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        models: [{ id: "text-chat", vision: false }],
+      }),
+    );
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-test-ok");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "text-chat" }));
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
+    expect((await saveConfig()).models[0]).toMatchObject({
+      model: "custom/text-chat",
+      multimodal: false,
+    });
+  });
+
   it("accepts a qualified reference when no upstream ID matches it", async () => {
     renderPicker({});
     openCompatible();
@@ -660,6 +682,17 @@ describe("ProviderPickerDialog", () => {
     expect((await saveConfig()).models[0]).toMatchObject({
       model: "custom/chat",
       multimodal: false,
+    });
+  });
+
+  it("names the preset provider so a blank key can resolve from the server environment", async () => {
+    renderPicker({});
+    await testCatalog("gpt-4o");
+    const request = catalogRequests().at(-1);
+    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+      type: "openai",
+      provider_name: "openai",
+      api_key: "",
     });
   });
 

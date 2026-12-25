@@ -131,6 +131,9 @@ type ManualModel = {
   // Undefined until a catalog can distinguish an upstream ID such as
   // "custom/chat" from the qualified reference for "chat".
   upstreamId: string | undefined;
+  // Last capabilities reported for that upstream ID. A failed refresh must not
+  // replace a known text-only model with the provider preset's default.
+  listed: FetchedModel | undefined;
 };
 
 function upstreamId(value: string, prefix: string, catalog: FetchedModel[]) {
@@ -153,7 +156,7 @@ function resolveModel(
     return {
       value: manual.value,
       ref: id ? prefix + id : "",
-      listed: catalog.find((m) => m.id === id),
+      listed: catalog.length ? catalog.find((m) => m.id === id) : manual.listed,
     };
   }
 
@@ -290,7 +293,9 @@ export function ProviderPickerDialog(props: {
   const probeInput = useMemo(
     () => ({
       type: preset.providerType,
-      ...(preset.providerType === "codex" || probeUsesStoredLogin
+      ...(preset.providerType === "codex" ||
+      probeUsesStoredLogin ||
+      !apiKey.trim()
         ? { provider_name: preset.providerName }
         : {}),
       api_base: effectiveApiBase,
@@ -357,18 +362,17 @@ export function ProviderPickerDialog(props: {
     if (!fetchedModels.length) return;
     // A user may have typed the value before the first result arrived.
     // Once resolved, later catalogs may update metadata but not rewrite the ID.
-    setManualModel((current) =>
-      current && current.upstreamId === undefined
-        ? {
-            ...current,
-            upstreamId: upstreamId(
-              current.value,
-              preset.providerName + "/",
-              fetchedModels,
-            ),
-          }
-        : current,
-    );
+    setManualModel((current) => {
+      if (!current) return current;
+      const id =
+        current.upstreamId ??
+        upstreamId(current.value, preset.providerName + "/", fetchedModels);
+      const listed = fetchedModels.find((m) => m.id === id) ?? current.listed;
+      if (current.upstreamId === id && current.listed === listed) {
+        return current;
+      }
+      return { ...current, upstreamId: id, listed };
+    });
   }, [modelsFetched, fetchedModels, preset.providerName]);
 
   // Auto-fetch the provider's model list once credentials are in place, so the
@@ -675,18 +679,22 @@ export function ProviderPickerDialog(props: {
             <div className="provider-picker-key-row">
               <Combobox
                 value={modelId}
-                onChange={(value) =>
+                onChange={(value) => {
+                  const id = fetchedModels.length
+                    ? upstreamId(
+                        value,
+                        preset.providerName + "/",
+                        fetchedModels,
+                      )
+                    : undefined;
                   setManualModel({
                     value,
-                    upstreamId: fetchedModels.length
-                      ? upstreamId(
-                          value,
-                          preset.providerName + "/",
-                          fetchedModels,
-                        )
+                    upstreamId: id,
+                    listed: id
+                      ? fetchedModels.find((m) => m.id === id)
                       : undefined,
-                  })
-                }
+                  });
+                }}
                 options={fetchedModels.map((m) => {
                   const label = m.name || m.id;
                   return {

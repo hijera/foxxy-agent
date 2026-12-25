@@ -162,10 +162,11 @@ func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context,
 }
 
 // foxxycodeProviderModelsProbe fetches the model list for a provider that is not
-// saved in the config yet (onboarding): API credentials arrive in the request
-// body instead of being resolved by provider name. Codex is the exception:
-// provider_name resolves its server-side OAuth file, so the browser never handles
-// the token. Response shape matches the GET variant:
+// saved in the config yet (onboarding): explicit API credentials arrive in the
+// request body. An empty key with provider_name resolves the conventional
+// <NAME>_API_KEY environment variable server-side; Codex and NeuralDeep can then
+// fall back to their managed login files. The browser never handles those tokens.
+// Response shape matches the GET variant:
 // {"ok":true,"models":[...]} or {"ok":false,"error":...,"models":[]} with HTTP
 // 200 on upstream failure so the UI can fall back to manual entry.
 func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +196,14 @@ func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Req
 		APIKey:   in.APIKey,
 		BaseURL:  in.APIBase,
 		ProxyURL: in.Proxy,
+	}
+	// An empty key on a named preset resolves exactly as it will after Save:
+	// the conventional <NAME>_API_KEY environment variable supplies the
+	// credential without exposing it to the browser. Managed logins below stay
+	// the fallback when the environment has no key either.
+	if strings.TrimSpace(in.APIKey) == "" && strings.TrimSpace(in.ProviderName) != "" {
+		probe := config.ProviderConfig{Name: strings.TrimSpace(in.ProviderName), Type: in.Type}
+		providerInput.APIKey = probe.EffectiveAPIKeyContext(r.Context())
 	}
 	// Both managed-credential types are probed before the provider exists in
 	// config.yaml: onboarding signs in first and lists models second, so the

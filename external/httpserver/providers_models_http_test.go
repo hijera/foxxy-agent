@@ -125,6 +125,39 @@ func TestProviderModelsProbeHappyPath(t *testing.T) {
 	}
 }
 
+func TestProviderModelsProbeUsesEnvironmentCredential(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-from-env" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o"}]}`))
+	}))
+	defer upstream.Close()
+	t.Setenv("OPENAI_API_KEY", "sk-from-env")
+	ts := newProviderModelsServer(t, &config.Config{})
+
+	res, err := http.Post(
+		ts.URL+"/foxxycode/providers/models-probe",
+		"application/json",
+		strings.NewReader(`{"type":"openai","provider_name":"openai","api_base":"`+upstream.URL+`","api_key":""}`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var body struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !body.OK {
+		t.Fatal("the probe rejected a connection whose saved OpenAI preset would use OPENAI_API_KEY")
+	}
+}
+
 func TestProviderModelsProbeUpstreamErrorReturnsOKFalse(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
