@@ -257,8 +257,12 @@ Clear the field to use the session model for summarization.
 *The first-run provider picker, NeuralDeep preset with a stored hub sign-in (Dark, 1280 px).*
 
 - The picker offers OpenAI, Anthropic, Ollama, OpenAI-compatible, NeuralDeep and Codex. It stays closed if any model has a configured provider, even when the default model has no credentials. For a custom OpenAI-compatible or Anthropic-compatible server such as Ollama, an HTTP or HTTPS address with a host is enough. The official OpenAI and Anthropic API hosts require credentials.
+- **Test connection** requests the provider’s model list using the API address, credentials and proxy in the form. A successful check means the provider returned at least one model. The check sends no chat message. If the provider does not publish a catalog, enter a model ID manually. Choose **Save and continue** to write the settings.
 - **Skip for now** closes the picker without changing your configuration. FoxxyCode remembers both skipping and saving in the server profile (**`FOXXYCODE_HOME`**). The choice follows that profile across port changes and applies to all its clients, even when the editor blocks cookies. If FoxxyCode cannot record the choice, **Retry** repeats only that step. **Close for now** lets you continue, but setup may appear again on the next launch. To open it again, choose **Settings → Appearance → Restart onboarding**.
 - In the **NeuralDeep** card, **Domain** is the first field, before the API key and hub sign-in. Choose **`api.neuraldeep.ru`** (Russia, the default) or **`api.neuraldeep.tech`** (international). The selection controls the hub link and device sign-in, the model catalog probe, and the saved **`providers[].api_base`**. Changing it clears the previous catalog; a stored login issued by the other hub is flagged and is not treated as the credential for the selected domain, so it can be replaced with a sign-in for it.
+
+![Connection test with an unreachable proxy](../assets/web-ui/onboarding-connection-error-dark-1280.png)
+
 ![NeuralDeep onboarding with the international domain selected](../assets/web-ui/onboarding-neuraldeep-domain-tech-dark-1280.png)
 
 *The domain selector comes before credentials; the international deployment is selected (Dark, 1280 px).*

@@ -11,11 +11,14 @@ import (
 
 func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 	suite := godog.TestSuite{
-		Name: "onboarding_neuraldeep_domain",
+		Name: "onboarding_provider_picker",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			for _, name := range []string{
 				"offers the NeuralDeep domain before credentials and uses it for models and save",
 				"uses the selected NeuralDeep domain for hub sign in",
+				"checks the provider through the selected proxy without saving",
+				"reports an unreachable proxy without saving",
+				"ignores a late connection test after the proxy changes",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)
@@ -23,11 +26,15 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 			}
 		},
 		Options: &godog.Options{
-			Format: "pretty", Paths: []string{"../../features/onboarding_neuraldeep_domain.feature"},
+			Format: "pretty",
+			Paths: []string{
+				"../../features/onboarding_neuraldeep_domain.feature",
+				"../../features/onboarding_provider_proxy.feature",
+			},
 			TestingT: t, Strict: true,
 		},
 	}
 	if suite.Run() != 0 {
-		t.Fatal("NeuralDeep onboarding domain feature failed")
+		t.Fatal("Provider onboarding feature failed")
 	}
 }

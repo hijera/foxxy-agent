@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { Combobox } from "../settings/Combobox";
 import { CodexAuthField } from "../settings/CodexAuthField";
@@ -233,7 +233,8 @@ export function ProviderPickerDialog(props: {
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [testOk, setTestOk] = useState(false);
+  const [connectionTest, setConnectionTest] = useState(false);
+  const autoProbe = useRef<number | undefined>(undefined);
   const [baseDoc, setBaseDoc] = useState<Record<string, unknown>>({});
   // True while the NeuralDeep hub login is the credential the saved row will
   // authenticate with: the device-flow widget set it, and no key was typed.
@@ -304,7 +305,6 @@ export function ProviderPickerDialog(props: {
   useEffect(() => {
     if (!props.open) return;
     setError(null);
-    setTestOk(false);
     void fetch("/foxxycode/config")
       .then((r) => (r.ok ? r.json() : {}))
       .then((doc) => setBaseDoc((doc as Record<string, unknown>) || {}))
@@ -312,7 +312,6 @@ export function ProviderPickerDialog(props: {
   }, [props.open]);
 
   useEffect(() => {
-    setTestOk(false);
     setError(null);
     setHubLogin(false);
     // Pre-select fixed recommendations so they show in the combobox instead of
@@ -323,36 +322,38 @@ export function ProviderPickerDialog(props: {
         ? next.defaultModel
         : "",
     );
-    resetModels();
     if (selected === "ollama") {
       setApiBase((b) => b || "http://127.0.0.1:11434/v1");
       setApiKey((k) => k || "~");
     }
-  }, [selected, resetModels]);
+  }, [selected]);
 
   // Auto-fetch the provider's model list once credentials are in place, so the
   // model can be picked from a select instead of typed by hand. Debounced to
   // avoid probing on every keystroke; the manual refresh button re-probes.
   useEffect(() => {
-    if (!props.open) {
-      return;
-    }
-    if (preset.providerType === "codex") {
+    // Invalidate outstanding requests immediately, even during the debounce
+    // window or when clearing a key prevents another automatic probe.
+    resetModels();
+    setConnectionTest(false);
+    if (!props.open || preset.providerType === "codex") {
       return;
     }
     if (!probeInput.api_key && !probeUsesStoredLogin) {
       return;
     }
-    const handle = window.setTimeout(() => {
+    autoProbe.current = window.setTimeout(() => {
       void probeModels(probeInput);
     }, 600);
-    return () => window.clearTimeout(handle);
+    return () => window.clearTimeout(autoProbe.current);
   }, [
     props.open,
     probeInput,
     probeUsesStoredLogin,
     preset.providerType,
     probeModels,
+    resetModels,
+    selected,
   ]);
 
   // The hub login is the credential only while no key is typed: a typed key
@@ -390,60 +391,31 @@ export function ProviderPickerDialog(props: {
     [preset, modelId, fetchedModels],
   );
 
-  const testConnection = useCallback(async () => {
-    setBusy(true);
+  // The local /v1/models lists configured models even when the provider
+  // is unreachable. Both buttons must query the unsaved provider directly.
+  const fetchCatalog = async (test: boolean) => {
+    window.clearTimeout(autoProbe.current);
+    setConnectionTest(test);
     setError(null);
-    setTestOk(false);
-    try {
-      const body = JSON.stringify(configBody);
-      const v = await fetch("/foxxycode/config/validate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      const vj = (await v.json()) as { ok?: boolean; error?: string };
-      if (!vj.ok) {
-        setError(vj.error || t("onboarding.validationFailed"));
-        return;
-      }
-      const p = await fetch("/foxxycode/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-      const pj = (await p.json()) as { ok?: boolean; error?: string };
-      if (!p.ok || !pj.ok) {
-        setError(pj.error || t("onboarding.saveFailed", { status: p.status }));
-        return;
-      }
-      const models = await fetch("/v1/models");
-      if (!models.ok) {
-        setError(t("onboarding.modelsProbeFailed", { status: models.status }));
-        return;
-      }
-      const mj = (await models.json()) as {
-        data?: { id: string; owned_by?: string }[];
-      };
-      // GET /v1/models lists the synthetic agent/plan/docs/ask pseudo-models
-      // (owned_by "foxxycode") before the real configured provider models, so
-      // never auto-select one of those — pick the first real provider model.
-      if (!modelId.trim() && mj.data && mj.data.length > 0) {
-        const real = mj.data.find((m) => m.owned_by !== "foxxycode");
-        if (real) {
-          setModelId(real.id);
-        }
-      }
-      setTestOk(true);
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : t("onboarding.connectionFailed"),
+    const models = await probeModels(probeInput);
+    const first = models?.[0]?.id;
+    if (test && first) {
+      setModelId((current) =>
+        current.trim() ? current : `${preset.providerName}/${first}`,
       );
-    } finally {
-      setBusy(false);
     }
-  }, [configBody, modelId, t]);
+  };
+
+  const tested = connectionTest && modelsFetched && !modelsLoading;
+  const testError =
+    tested && modelsError
+      ? t("onboarding.connectionFailed")
+      : tested && !fetchedModels.length
+        ? t("onboarding.emptyCatalog")
+        : null;
 
   const save = useCallback(async () => {
+    setConnectionTest(false);
     setBusy(true);
     setError(null);
     try {
@@ -547,9 +519,7 @@ export function ProviderPickerDialog(props: {
                 onChange={(ev) => {
                   setNeuralDeepApiBase(ev.target.value);
                   setHubLogin(false);
-                  setTestOk(false);
                   setError(null);
-                  resetModels();
                 }}
                 aria-label={t("onboarding.neuralDeepDomain")}
                 data-testid="provider-neuraldeep-domain"
@@ -664,7 +634,7 @@ export function ProviderPickerDialog(props: {
               <button
                 type="button"
                 className="provider-picker-ghost-btn"
-                onClick={() => void probeModels(probeInput)}
+                onClick={() => void fetchCatalog(false)}
                 disabled={
                   modelsLoading ||
                   (preset.providerType !== "codex" &&
@@ -680,7 +650,7 @@ export function ProviderPickerDialog(props: {
                     : t("onboarding.fetchModels")}
               </button>
             </div>
-            {modelsFetched && modelsError ? (
+            {!connectionTest && modelsFetched && modelsError ? (
               <span
                 className="provider-picker-hint"
                 data-testid="provider-models-error"
@@ -700,12 +670,16 @@ export function ProviderPickerDialog(props: {
             ) : null}
           </label>
 
-          {error ? (
-            <div className="provider-picker-error" data-testid="provider-error">
-              {error}
+          {error || testError ? (
+            <div
+              className="provider-picker-error"
+              role="alert"
+              data-testid="provider-error"
+            >
+              {error || testError}
             </div>
           ) : null}
-          {testOk ? (
+          {tested && !testError ? (
             <div className="provider-picker-ok" data-testid="provider-test-ok">
               {t("onboarding.testOk")}
             </div>
@@ -725,8 +699,8 @@ export function ProviderPickerDialog(props: {
           <button
             type="button"
             className="provider-picker-secondary"
-            onClick={() => void testConnection()}
-            disabled={busy}
+            onClick={() => void fetchCatalog(true)}
+            disabled={busy || (connectionTest && modelsLoading)}
             data-testid="provider-test"
           >
             {t("onboarding.test")}
@@ -735,7 +709,7 @@ export function ProviderPickerDialog(props: {
             type="button"
             className="provider-picker-primary"
             onClick={() => void save()}
-            disabled={busy}
+            disabled={busy || (connectionTest && modelsLoading)}
             data-testid="provider-save"
           >
             {t("onboarding.save")}

@@ -648,8 +648,10 @@ export const messagesRu: Record<string, string> = {
   "onboarding.validationFailed": "Проверка конфигурации не прошла",
   "onboarding.saveFailed": "Не удалось сохранить ({status})",
   "onboarding.saveFailedGeneric": "Не удалось сохранить",
-  "onboarding.modelsProbeFailed": "Модели недоступны ({status})",
-  "onboarding.connectionFailed": "Не удалось проверить подключение",
+  "onboarding.emptyCatalog":
+    "Провайдер вернул пустой список моделей. Можно ввести ID модели вручную.",
+  "onboarding.connectionFailed":
+    "Не удалось получить модели. Проверьте адрес API, данные для входа и настройки прокси.",
   "onboarding.provider.openai.description": "GPT-4o и совместимые модели",
   "onboarding.provider.anthropic.description": "Модели Claude",
   "onboarding.provider.ollama.description":

@@ -143,21 +143,6 @@ describe("ProviderPickerDialog", () => {
       if (url === "/foxxycode/config" && init?.method === "PUT") {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
-      if (url === "/v1/models") {
-        // Real shape: synthetic agent/plan/docs/ask pseudo-models (owned_by
-        // "foxxycode") come first, then the configured provider models.
-        return new Response(
-          JSON.stringify({
-            data: [
-              { id: "agent", owned_by: "foxxycode" },
-              { id: "plan", owned_by: "foxxycode" },
-              { id: "docs", owned_by: "foxxycode" },
-              { id: "openai/gpt-4o", owned_by: "openai" },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
       if (url === "/foxxycode/providers/models-probe") {
         const body = JSON.parse(String(init?.body || "{}"));
         if (body.type === "codex") {
@@ -302,35 +287,95 @@ describe("ProviderPickerDialog", () => {
     expect(onSkip).toHaveBeenCalled();
   });
 
-  it("test connection probes models", async () => {
+  it("checks the provider through the selected proxy without saving", async () => {
     renderPicker({});
+    fireEvent.click(screen.getByTestId("provider-card-compatible"));
+    fireEvent.change(screen.getByTestId("provider-api-base"), {
+      target: { value: "https://provider.test/v1" },
+    });
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "sk-test" },
     });
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "socks5h://localhost:1080" },
+    });
     fireEvent.click(screen.getByTestId("provider-test"));
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-test-ok")).toBeTruthy(),
+    await screen.findByTestId("provider-test-ok");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/foxxycode/providers/models-probe",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "openai",
+          api_base: "https://provider.test/v1",
+          api_key: "sk-test",
+          proxy: "socks5h://localhost:1080",
+        }),
+      }),
     );
-    expect(fetchMock).toHaveBeenCalledWith("/v1/models");
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalledWith("/v1/models");
+    expect(
+      (screen.getByTestId("provider-model-id") as HTMLInputElement).value,
+    ).toBe("custom/neuraldeep-chat");
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
   });
 
-  it("test connection does not auto-select the synthetic agent pseudo-model", async () => {
-    // Uses the default (openai) preset, whose model field starts empty, so the
-    // test-connection auto-select fires and must skip the synthetic pseudo-models.
+  it.each([
+    [
+      "an unreachable proxy",
+      { ok: false, models: [], error: "proxyconnect tcp: connection refused" },
+      "Check the API URL",
+    ],
+    ["an empty catalog", { ok: true, models: [] }, "returned no models"],
+  ] as const)("reports %s without saving", async (_, result, message) => {
     renderPicker({});
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "sk-test" },
     });
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    fetchMock.mockResolvedValueOnce(Response.json(result));
     fireEvent.click(screen.getByTestId("provider-test"));
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-test-ok")).toBeTruthy(),
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      message,
     );
-    const modelInput = screen.getByTestId(
-      "provider-model-id",
-    ) as HTMLInputElement;
-    // Must skip agent/plan/docs/ask (owned_by "foxxycode") and pick the real model.
-    expect(modelInput.value).not.toBe("agent");
-    expect(modelInput.value).toBe("openai/gpt-4o");
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(screen.queryByTestId("provider-models-error")).toBeNull();
+  });
+
+  it("ignores a late connection test after the proxy changes", async () => {
+    renderPicker({});
+    fireEvent.change(screen.getByTestId("provider-api-key"), {
+      target: { value: "sk-test" },
+    });
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId("provider-test"));
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    await act(async () => {
+      finish(Response.json({ ok: true, models: [{ id: "old-model" }] }));
+    });
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(
+      (screen.getByTestId("provider-model-id") as HTMLInputElement).value,
+    ).toBe("");
   });
 
   it("pre-selects the neuraldeep default model in the combobox", async () => {

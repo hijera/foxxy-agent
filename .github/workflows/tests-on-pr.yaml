@@ -291,6 +291,10 @@ jobs:
         if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-unsaved
 
+      - name: Create the first provider through setup and after skipping it
+        if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
+        run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:first-provider
+
   # The integration layer against tgfake (github.com/EvilFreelancer/tgfake),
   # the fake Telegram Bot API and scripted model this repository tests its
   # bot with. The gateway suite above runs tgfake in-process at the version

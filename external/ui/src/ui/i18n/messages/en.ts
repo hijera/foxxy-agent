@@ -620,8 +620,10 @@ export const messagesEn: Record<string, string> = {
   "onboarding.validationFailed": "Validation failed",
   "onboarding.saveFailed": "Save failed ({status})",
   "onboarding.saveFailedGeneric": "Save failed",
-  "onboarding.modelsProbeFailed": "Models probe failed ({status})",
-  "onboarding.connectionFailed": "Connection test failed",
+  "onboarding.emptyCatalog":
+    "The provider returned no models. You can enter a model ID manually.",
+  "onboarding.connectionFailed":
+    "Could not load models. Check the API URL, credentials and proxy settings.",
   "onboarding.provider.openai.description": "GPT-4o and compatible models",
   "onboarding.provider.anthropic.description": "Claude models",
   "onboarding.provider.ollama.description":

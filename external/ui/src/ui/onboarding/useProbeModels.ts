@@ -45,11 +45,12 @@ export function useProbeModels() {
       if (mySeq !== seq.current) {
         return;
       }
-      if (!res.ok || !data.ok) {
+      if (!res.ok || !data?.ok || !Array.isArray(data.models)) {
         setModels([]);
         setError(data?.error || `HTTP ${res.status}`);
       } else {
-        setModels(data.models ?? []);
+        setModels(data.models);
+        return data.models;
       }
     } catch (e) {
       if (mySeq !== seq.current) {

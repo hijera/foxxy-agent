@@ -7,7 +7,15 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-23
+## Unreleased — 2026-12-25
+
+**Test the provider connection before saving.**
+During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**.
+
+**The first provider form stays open.**
+In **Settings → LLM providers**, adding or importing the first provider now opens the form without a React #185 error.
+
+## 0.3.78 — 2026-12-23
 
 **Safer upstream checks for forks.**
 If you maintain a FoxxyCode fork, `check-remote` verifies the upstream address without printing it. Reports hide passwords and tokens even when the URL separator is mistyped. Fetching upstream tags preserves fork tags with the same names.
