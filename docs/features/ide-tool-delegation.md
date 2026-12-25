@@ -40,7 +40,9 @@ Registering an executor with `handles` requires a configured Bearer token or the
 
 On Windows, the plugin leaves calls such as `rm` with `\notes.txt` or `mv` with a drive-relative destination like `C:notes.txt` to the agent. This keeps path resolution consistent with the permission check. After a failed save, IntelliJ restores the previous text only if both the document version and the text still match the tool's edit.
 
-The plugin delegates `write` / `edit` / `apply_patch`, `read` from editor buffers (including unsaved text), `plan_write`, `mkdir` / `rm` / `mv` / `touch`. FoxxyCode keeps `run_command` in its native runner so it can hand timed-out commands to the background pool or terminate the process group if adoption fails. IDE terminal interception is available only through Coddy hooks.
+For `read`, the plugin supplies the editor text when a UTF-8 document has unsaved changes. Otherwise the agent reads directly from disk so it sees changes made outside the IDE even before the editor refreshes.
+
+The plugin also handles `write` / `edit` / `apply_patch`, `plan_write`, `mkdir` / `rm` / `mv` / `touch`. FoxxyCode keeps `run_command` in its native runner so it can hand timed-out commands to the background pool or terminate the process group if adoption fails. IDE terminal interception is available only through Coddy hooks.
 
 The pre-send `window.foxxycodeBeforeSend(snapshotId)` hook pushes open-buffer text before a composer POST. The snapshot is bound to the canonical project and to `metadata.ideSnapshotId` on that exact submission, which atomically consumes it once. A background or concurrent turn cannot read it, and ordinary selection updates do not replace it. The snapshot is capped at 8 KiB per buffer / 8 buffers / 32 KiB total. Unsaved or diverged buffers are not overwritten, and non-UTF-8 files stay with native tools.
 

@@ -7,7 +7,18 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-23
+## Unreleased — 2026-12-25
+
+**Sending two messages in quick succession.**
+A follow-up sent immediately after the first message now waits for the turn to start and joins the queue. You no longer need to press Enter again.
+
+**Checking files outside the open tabs.**
+The agent now gets a reminder that other files can exist in the project and should check the requested path before reporting a missing file.
+
+**Reading files changed outside the IDE.**
+The agent reads the current file from disk after an external edit. Unsaved changes in the editor still take priority.
+
+## 0.3.78 — 2026-12-23
 
 **Safer upstream checks for forks.**
 If you maintain a FoxxyCode fork, `check-remote` verifies the upstream address without printing it. Reports hide passwords and tokens even when the URL separator is mistyped. Fetching upstream tags preserves fork tags with the same names.

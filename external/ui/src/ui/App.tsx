@@ -892,7 +892,11 @@ export function App() {
   const readerAtTailRef = useRef(true);
   const postAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
   const relayAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
-  const pendingPostBySidRef = useRef(new Map<string, AbortController>());
+  // Stop appears before the IDE snapshot, upload and server admission. A
+  // follow-up in that gap belongs to this POST alone, even if it is refused.
+  const pendingPostBySidRef = useRef(
+    new Map<string, Promise<AbortController | null>>(),
+  );
   const streamGenerationBySidRef = useRef(new Map<string, number>());
 
   const activatedMCPSelectionsRef = useRef(new Set<string>());
@@ -6803,6 +6807,10 @@ export function App() {
       giveBack();
       return;
     }
+    let settleAdmission!: (owner: AbortController | null) => void;
+    const admission = new Promise<AbortController | null>((resolve) => {
+      settleAdmission = resolve;
+    });
     const ownsPost = () =>
       postAbortBySidRef.current.get(postSessionKey) === abortCtl;
 
@@ -6862,7 +6870,7 @@ export function App() {
       attention.noteSent(postSessionKey);
       restoreKey = postSessionKey;
       postAbortBySidRef.current.set(postSessionKey, abortCtl);
-      pendingPostBySidRef.current.set(postSessionKey, abortCtl);
+      pendingPostBySidRef.current.set(postSessionKey, admission);
       streamGenerationBySidRef.current.set(
         postSessionKey,
         (streamGenerationBySidRef.current.get(postSessionKey) ?? 0) + 1,
@@ -7388,6 +7396,7 @@ export function App() {
         return;
       }
 
+      settleAdmission(postSessionKey === sid.trim() ? abortCtl : null);
       // Admission is now settled. Reconcile events ignored while the POST was
       // pending, including a real end whose response reader never finishes.
       void turnActivity.refresh(streamKey);
@@ -7654,7 +7663,10 @@ export function App() {
       }
     } finally {
       releaseSessionId?.(sidEffective);
-      if (pendingPostBySidRef.current.get(postSessionKey) === abortCtl) {
+      // Release waiting drafts on every early return, including a failed
+      // upload or a refusal. An admitted stream has already settled this.
+      settleAdmission(null);
+      if (pendingPostBySidRef.current.get(postSessionKey) === admission) {
         pendingPostBySidRef.current.delete(postSessionKey);
       }
       for (const [k, c] of streamCursorBySidRef.current)
@@ -9231,6 +9243,7 @@ export function App() {
       const queueEpoch = queueOrderRef.current.capture(sid).epoch;
       const body = text.trim();
       if (!sid || (!body && files.length === 0)) return;
+      const pending = pendingPostBySidRef.current.get(sid);
       setDraft("");
       void (async () => {
         type QueueAnswer = {
@@ -9260,6 +9273,23 @@ export function App() {
                 ),
             ),
           );
+          if (pending) {
+            const owner = await pending;
+            if (
+              !owner ||
+              owner.signal.aborted ||
+              postAbortBySidRef.current.get(sid) !== owner ||
+              queueOrderRef.current.capture(sid).epoch !== queueEpoch
+            ) {
+              if (viewedSessionIdRef.current.trim() === sid) {
+                setDraft((current) =>
+                  current && body ? `${current}\n\n${body}` : current || body,
+                );
+                setComposerFiles((current) => [...current, ...files]);
+              }
+              return;
+            }
+          }
           const res = await fetch(
             `/foxxycode/sessions/${encodeURIComponent(sid)}/queue`,
             {
