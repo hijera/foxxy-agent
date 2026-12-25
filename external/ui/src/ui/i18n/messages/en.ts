@@ -592,6 +592,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.apiKey": "API key",
   "onboarding.showKey": "Show",
   "onboarding.hideKey": "Hide",
+  "onboarding.defaultOpenAIEndpoint":
+    "With no API URL, this provider uses api.openai.com. Click Refresh to send the key to OpenAI and load the model list.",
   "onboarding.apiBase": "API base URL",
   "onboarding.proxy": "Proxy (optional)",
   "onboarding.proxyHint":

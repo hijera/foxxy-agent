@@ -620,6 +620,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.apiKey": "API-ключ",
   "onboarding.showKey": "Показать",
   "onboarding.hideKey": "Скрыть",
+  "onboarding.defaultOpenAIEndpoint":
+    "Без адреса API провайдер использует api.openai.com. Нажмите «Обновить», чтобы отправить ключ в OpenAI и загрузить список моделей.",
   "onboarding.apiBase": "Базовый URL API",
   "onboarding.proxy": "Прокси (необязательно)",
   "onboarding.proxyHint":

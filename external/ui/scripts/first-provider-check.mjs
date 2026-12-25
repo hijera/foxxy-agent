@@ -46,7 +46,7 @@ async function startAgent(t, retries = 2) {
     if (/^(FOXXYCODE_|OPENAI_)|_API_KEY$/i.test(k)) delete env[k];
   }
   // Keep the entire check local, including any early probe of a preset.
-  env.HTTPS_PROXY = "http://127.0.0.1:1";
+  env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
   env.NO_PROXY = "127.0.0.1,localhost";
   const proc = spawn(
     bin,
@@ -115,33 +115,87 @@ async function save(page, button) {
   assert.equal((await response.json()).ok, true);
 }
 
-async function startProvider(t, models) {
+// A proxy gets an absolute request target. Never forward a test request.
+const proxyBase = "http://provider.invalid/v1";
+const reply = "First provider replied";
+
+async function startProvider(t, models, proxied) {
   let requests = 0;
-  const api = createServer((req, res) => {
-    if (
-      req.method !== "GET" ||
-      req.url !== "/v1/models" ||
-      req.headers.authorization !== "Bearer " + key
-    ) {
+  const chatModels = [];
+  const target = proxied ? proxyBase : "/v1";
+  const api = createServer(async (req, res) => {
+    if (req.headers.authorization !== "Bearer " + key) {
       res.writeHead(401).end();
       return;
     }
-    requests++;
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        object: "list",
-        data: models.map((id) => ({ id, object: "model" })),
-      }),
-    );
+    if (req.method === "GET" && req.url === target + "/models") {
+      requests++;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          object: "list",
+          data: models.map((id) => ({ id, object: "model" })),
+        }),
+      );
+      return;
+    }
+    if (req.method !== "POST" || req.url !== target + "/chat/completions") {
+      res.writeHead(404).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const input = JSON.parse(body);
+    const meta = {
+      id: "chatcmpl-test",
+      model: input.model,
+      created: Math.floor(Date.now() / 1000),
+    };
+    // Auxiliary calls (e.g. title generation) cannot satisfy the chat assertion.
+    if (!input.stream) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ...meta,
+          object: "chat.completion",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: "Test title" },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    chatModels.push(input.model);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    for (const [delta, finish_reason] of [
+      [{ role: "assistant", content: reply }, null],
+      [{}, "stop"],
+    ]) {
+      const event = {
+        ...meta,
+        object: "chat.completion.chunk",
+        choices: [{ index: 0, delta, finish_reason }],
+      };
+      res.write("data: " + JSON.stringify(event) + "\n\n");
+    }
+    res.end("data: [DONE]\n\n");
   });
-  const base = "http://127.0.0.1:" + (await listen(api)) + "/v1";
+  const endpoint = "http://127.0.0.1:" + (await listen(api));
   t.after(() => api.close());
-
-  return { base, requests: () => requests };
+  return {
+    base: proxied ? proxyBase : endpoint + "/v1",
+    proxy: proxied ? endpoint : "",
+    requests: () => requests,
+    chatModels,
+  };
 }
 
-async function checkFirstProvider(t, { embed, skip }) {
+async function checkFirstProvider(t, { embed, path }) {
+  const skip = path !== "setup";
   const page = await browser.newPage({
     locale: "en-US",
     viewport: embed
@@ -163,11 +217,12 @@ async function checkFirstProvider(t, { embed, skip }) {
   const api = await startProvider(
     t,
     mixed ? ["alice-embedding", model] : [model],
+    !skip,
   );
   const { base } = api;
   const id = (k) => page.getByTestId(k);
   const picker = id("provider-picker-dialog");
-  const provider = skip ? "manual" : "custom";
+  const provider = skip ? path : "custom";
   const field = (label) => page.getByLabel(label, { exact: true });
   const toggle = id("provider-model-toggle-" + model);
   const openProviders = async () => {
@@ -176,7 +231,7 @@ async function checkFirstProvider(t, { embed, skip }) {
       .or(id("settings-tile-providers"))
       .click();
   };
-  const url = origin + "/?lang=en" + (embed ? "&embed=intellij" : "");
+  const url = origin + "/?lang=en" + (embed ? "&embed=" + embed : "");
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await picker.waitFor();
   if (skip) {
@@ -185,17 +240,45 @@ async function checkFirstProvider(t, { embed, skip }) {
     await openProviders();
     await id("settings-master-add").waitFor();
     assert.equal(await id("settings-master-item-0").count(), 0);
-    await id("settings-master-add").click();
-    await field("API base URL").fill(base);
-    await field("Provider id").fill(provider);
+    if (path === "import") {
+      await id("provider-import-toggle").click();
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        id("provider-import-file").click(),
+      ]);
+      await chooser.setFiles({
+        name: "provider.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({ name: provider, type: "openai", api_base: base }),
+        ),
+      });
+      await field("Provider id").waitFor();
+      assert.equal(await field("Provider id").inputValue(), provider);
+      assert.equal(await field("API base URL").inputValue(), base);
+    } else {
+      await id("settings-master-add").click();
+      await field("API base URL").fill(base);
+    }
     await field("API key").fill(key);
+    // Name a new row last so the initial fetch always has the key. An
+    // imported row already has a name, so key edits need an explicit refresh.
+    if (path === "import") await id("provider-models-refresh").click();
+    else await field("Provider id").fill(provider);
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-pressed"), "true");
     await save(page, "settings-save");
   } else {
     await id("provider-card-compatible").click();
-    await id("provider-api-base").fill(base);
     await id("provider-api-key").fill(key);
+    assert.equal(await id("provider-test").isDisabled(), true);
+    assert.equal(await id("provider-fetch-models").innerText(), "Refresh");
+    await id("provider-proxy").fill("http://127.0.0.1:1");
+    await id("provider-api-base").fill(base);
+    await id("provider-test").click();
+    await id("provider-error").waitFor();
+    assert.equal(api.requests(), 0);
+    await id("provider-proxy").fill(api.proxy);
     const beforeTest = api.requests();
     const [probe] = await Promise.all([
       page.waitForResponse(origin + "/foxxycode/providers/models-probe"),
@@ -226,7 +309,10 @@ async function checkFirstProvider(t, { embed, skip }) {
     cfg.models.map((m) => m.model),
     [ref],
   );
-  if (!skip) assert.equal(cfg.agent.model, ref);
+  if (!skip) {
+    assert.equal(cfg.agent.model, ref);
+    assert.equal(cfg.providers[0].proxy, api.proxy);
+  }
   // Reopen from the root so a routed draft cannot stand in for the saved row.
   await page.goto("about:blank");
   const beforeReopen = api.requests();
@@ -237,6 +323,12 @@ async function checkFirstProvider(t, { embed, skip }) {
   const startup = await status.json();
   assert.equal(startup.has_configured_model, true);
   if (skip) assert.equal(startup.dismissed, true);
+  assert.equal(await picker.isVisible(), false);
+  const composer = page.locator("#composer");
+  await composer.fill("Check the first provider");
+  await composer.press("Enter");
+  await page.getByText(reply, { exact: true }).first().waitFor();
+  assert.deepEqual(api.chatModels, [model]);
   await openProviders();
   await id("settings-master-item-0").click();
   assert.equal(await field("Provider id").inputValue(), provider);
@@ -251,12 +343,11 @@ async function checkFirstProvider(t, { embed, skip }) {
   assert.deepEqual(errors, []);
 }
 
-for (const embed of [false, true]) {
-  const shell = embed ? "IntelliJ embed" : "web";
-  test(shell + " / first provider after skipping setup", (t) =>
-    checkFirstProvider(t, { embed, skip: true }),
-  );
-  test(shell + " / first provider through setup", (t) =>
-    checkFirstProvider(t, { embed, skip: false }),
-  );
+for (const embed of ["", "intellij", "vscode"]) {
+  const shell = embed ? embed + " embed" : "web";
+  for (const path of ["setup", "manual", "import"]) {
+    test(shell + " / first provider / " + path, (t) =>
+      checkFirstProvider(t, { embed, path }),
+    );
+  }
 }

@@ -324,9 +324,134 @@ describe("ProviderPickerDialog", () => {
     return JSON.parse(String(call![1].body));
   };
 
+  const openCompatible = (base = "https://provider.test/v1") => {
+    fireEvent.click(control("card-compatible"));
+    change("api-base", base);
+  };
+  const catalogRequests = () =>
+    fetchMock.mock.calls.filter(
+      ([url]) => url === "/foxxycode/providers/models-probe",
+    );
+
+  it("loads the default OpenAI endpoint only on Refresh for a blank compatible URL", async () => {
+    renderPicker({});
+    openCompatible("   ");
+    change("api-key", "test-key");
+    change("proxy", "http://localhost:9000");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("test").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("test"));
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("fetch-models").textContent).toBe("Refresh");
+    expect(control("default-endpoint").textContent).toContain("api.openai.com");
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    expect(catalogRequests()).toHaveLength(1);
+    expect(JSON.parse(String(catalogRequests()[0]![1].body))).toMatchObject({
+      type: "openai",
+      api_base: "",
+      api_key: "test-key",
+      proxy: "http://localhost:9000",
+    });
+    change("model-id", "gpt-4o");
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBeUndefined();
+    expect(doc.agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("cancels the scheduled probe when the compatible URL is cleared", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "test-key");
+    change("api-base", "");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    change("api-base", "https://other.test/v1");
+    await waitFor(() => expect(catalogRequests()).toHaveLength(1), {
+      timeout: 2000,
+    });
+    expect(JSON.parse(String(catalogRequests()[0]![1].body)).api_base).toBe(
+      "https://other.test/v1",
+    );
+  });
+
+  it("keeps the first resolved upstream ID after a failed refresh", async () => {
+    renderPicker({});
+    openCompatible();
+    change("model-id", "custom/chat");
+    await testCatalog("custom/chat", "other");
+    expect(control("multimodal-note")).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
+    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
+  it("keeps a qualified reference across incompatible catalogs", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat", "other");
+    change("model-id", "custom/chat");
+    change("api-base", "https://two.test/v1");
+    await testCatalog("custom/chat", "other");
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
+  });
+
+  it("starts a different provider with its own recommended model", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat", "other");
+    fireEvent.click(control("card-openai"));
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("still requires a choice while a proxy edit resets the catalog", async () => {
+    renderPicker({});
+    change("api-key", "test-key");
+    await testCatalog("embedding", "chat");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    change("proxy", "http://localhost:9000");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    await testCatalog("gpt-4o");
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it.each(["codex", "neuraldeep"])(
+    "uses the current proxy for %s device sign in",
+    async (type) => {
+      vi.spyOn(window, "open").mockImplementation(() => null);
+      renderPicker({});
+      await act(async () => {
+        fireEvent.click(control("card-" + type));
+      });
+      change("proxy", "  http://localhost:9000  ");
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(type + "-auth-sign-in"));
+      });
+      const req = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith("/device") && init?.method === "POST",
+      );
+      expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+        proxy: "http://localhost:9000",
+      });
+    },
+  );
+
   it("requires a choice even for a single unrecognized model", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
+    openCompatible();
     await testCatalog("text-embedding-3-small");
     expect(input("model-id").value).toBe("");
     expect(control("save").hasAttribute("disabled")).toBe(true);
@@ -342,7 +467,7 @@ describe("ProviderPickerDialog", () => {
     "keeps the model required after a refresh with ok=%s and no models",
     async (ok) => {
       renderPicker({});
-      fireEvent.click(control("card-compatible"));
+      openCompatible();
       expect(control("save").hasAttribute("disabled")).toBe(true);
       await testCatalog("embedding", "chat");
       fetchMock.mockResolvedValueOnce(Response.json({ ok, models: [] }));
@@ -358,7 +483,7 @@ describe("ProviderPickerDialog", () => {
 
   it("saves a manual model while a catalog request is pending", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
+    openCompatible();
     change("api-key", "sk-test");
     const finish = deferNextRequest();
     fireEvent.click(control("fetch-models"));
@@ -372,8 +497,7 @@ describe("ProviderPickerDialog", () => {
 
   it("replaces an automatic choice when the API changes", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
-    change("api-base", "https://one.test/v1");
+    openCompatible("https://one.test/v1");
     await testCatalog("gpt-4o");
     expect(input("model-id").value).toBe("custom/gpt-4o");
     change("api-base", "https://two.test/v1");
@@ -394,7 +518,7 @@ describe("ProviderPickerDialog", () => {
 
   it("asks for a model when the catalog has no clear default", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
+    openCompatible();
     await testCatalog("alice-embedding", "vendor/chat");
     expect(input("model-id").value).toBe("");
     expect(control("save").hasAttribute("disabled")).toBe(true);
@@ -424,8 +548,7 @@ describe("ProviderPickerDialog", () => {
 
   it("isolates credentials and API addresses across provider cards", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
-    change("api-base", "https://previous.test/v1");
+    openCompatible("https://previous.test/v1");
     change("api-key", "previous-key");
     fireEvent.click(control("card-openai"));
     expect(input("api-key").value).toBe("");
@@ -499,7 +622,7 @@ describe("ProviderPickerDialog", () => {
     "keeps the upstream namespace for a %s model matching the provider name",
     async (source) => {
       renderPicker({});
-      fireEvent.click(control("card-compatible"));
+      openCompatible();
       await testCatalog("custom/chat", "chat");
       if (source === "typed") change("model-id", "custom/chat");
       else {
@@ -519,7 +642,7 @@ describe("ProviderPickerDialog", () => {
 
   it("keeps the selected upstream ID if a refresh fails", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
+    openCompatible();
     await testCatalog("custom/chat", "other");
     fireEvent.focus(input("model-id"));
     fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
@@ -531,7 +654,7 @@ describe("ProviderPickerDialog", () => {
 
   it("accepts a qualified reference when no upstream ID matches it", async () => {
     renderPicker({});
-    fireEvent.click(control("card-compatible"));
+    openCompatible();
     await testCatalog("chat", "other");
     change("model-id", "custom/chat");
     expect((await saveConfig()).models[0]).toMatchObject({

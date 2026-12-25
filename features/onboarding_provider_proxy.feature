@@ -31,3 +31,12 @@ Feature: Test a provider connection before saving it
 
   Scenario: A failed attempt to disconnect Codex
     Then onboarding keeps a successful check when Codex sign out fails
+
+  Scenario: Use the OpenAI URL by leaving the compatible endpoint blank
+    Then onboarding loads the default OpenAI endpoint only on Refresh for a blank compatible URL
+
+  Scenario: Edit the proxy after a catalog without the recommended model
+    Then onboarding still requires a choice while a proxy edit resets the catalog
+
+  Scenario: Keep an explicit model when the second server uses a matching namespace
+    Then onboarding keeps a qualified reference across incompatible catalogs

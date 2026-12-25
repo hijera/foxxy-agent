@@ -26,6 +26,9 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"requires a choice even for a single unrecognized model",
 				"saves a manual model while a catalog request is pending",
 				"keeps a successful check when Codex sign out fails",
+				"loads the default OpenAI endpoint only on Refresh for a blank compatible URL",
+				"still requires a choice while a proxy edit resets the catalog",
+				"keeps a qualified reference across incompatible catalogs",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)

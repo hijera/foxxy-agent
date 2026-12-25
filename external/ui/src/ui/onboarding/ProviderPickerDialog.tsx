@@ -128,37 +128,39 @@ const PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
 
 type ManualModel = {
   value: string;
-  // Keep the meaning of an ambiguous ID even if the next refresh fails.
-  fromCatalog: boolean;
+  // Undefined until a catalog can distinguish an upstream ID such as
+  // "custom/chat" from the qualified reference for "chat".
+  upstreamId: string | undefined;
 };
+
+function upstreamId(value: string, prefix: string, catalog: FetchedModel[]) {
+  const raw = value.trim();
+  if (raw.startsWith(prefix) && !catalog.some((m) => m.id === raw)) {
+    return raw.slice(prefix.length);
+  }
+  return raw;
+}
 
 function resolveModel(
   preset: ProviderPreset,
   manual: ManualModel | null,
   catalog: FetchedModel[],
-  fetched: boolean,
+  allowPresetDefault: boolean,
 ) {
   const prefix = preset.providerName + "/";
   if (manual !== null) {
-    // An upstream ID can itself start with the local provider name. Match
-    // it verbatim before interpreting an input as a qualified reference.
-    const raw = manual.value.trim();
-    const exact = catalog.find((m) => m.id === raw);
-    const id =
-      !manual.fromCatalog && !exact && raw.startsWith(prefix)
-        ? raw.slice(prefix.length)
-        : raw;
+    const id = manual.upstreamId ?? upstreamId(manual.value, prefix, catalog);
     return {
       value: manual.value,
       ref: id ? prefix + id : "",
-      listed: exact ?? catalog.find((m) => m.id === id),
+      listed: catalog.find((m) => m.id === id),
     };
   }
 
   // A single result may be an embedding model. Only suggest a known chat
   // model. Before discovery, built-in providers also work with their presets.
   const listed = catalog.find((m) => prefix + m.id === preset.defaultModel);
-  const initial = !fetched && preset.id !== "compatible";
+  const initial = allowPresetDefault && preset.id !== "compatible";
   const showDefault = preset.id === "neuraldeep" || preset.id === "codex";
   return {
     value: listed || (initial && showDefault) ? preset.defaultModel : "",
@@ -241,6 +243,7 @@ export function ProviderPickerDialog(props: {
   const [proxy, setProxy] = useState("");
   // Only edits belong in state. A suggestion follows the current catalog
   // and disappears with it when the connection changes.
+  const [allowPresetDefault, setAllowPresetDefault] = useState(true);
   const [manualModel, setManualModel] = useState<ManualModel | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -273,6 +276,7 @@ export function ProviderPickerDialog(props: {
       : showApiBase
         ? apiBase.trim() || preset.apiBase || ""
         : "";
+  const refreshOnly = selected === "compatible" && !effectiveApiBase;
   const hubUrl =
     selected === "neuraldeep"
       ? neuralDeepHubFor(neuralDeepApiBase)
@@ -326,22 +330,46 @@ export function ProviderPickerDialog(props: {
       .catch(() => setBaseDoc({}));
   }, [props.open]);
 
+  const resetConnection = useCallback(() => {
+    resetModels();
+    setConnectionTest(false);
+  }, [resetModels]);
+
   const selectPreset = (next: ProviderPreset) => {
     if (next.id === selected) return;
     // Switch the endpoint and its credentials together, before any probe.
+    resetConnection();
     setSelected(next.id);
     setApiBase(next.apiBase ?? "");
     setApiKey(next.id === "ollama" ? "~" : "");
     setShowKey(false);
     setHubLogin(false);
     setManualModel(null);
+    setAllowPresetDefault(true);
     setError(null);
   };
 
-  const resetConnection = useCallback(() => {
-    resetModels();
-    setConnectionTest(false);
-  }, [resetModels]);
+  // Forget only the suggestion when a connection changes. Once a probe
+  // completed, the debounce window must never restore an unverified default.
+  useEffect(() => {
+    if (!modelsFetched) return;
+    setAllowPresetDefault(false);
+    if (!fetchedModels.length) return;
+    // A user may have typed the value before the first result arrived.
+    // Once resolved, later catalogs may update metadata but not rewrite the ID.
+    setManualModel((current) =>
+      current && current.upstreamId === undefined
+        ? {
+            ...current,
+            upstreamId: upstreamId(
+              current.value,
+              preset.providerName + "/",
+              fetchedModels,
+            ),
+          }
+        : current,
+    );
+  }, [modelsFetched, fetchedModels, preset.providerName]);
 
   // Auto-fetch the provider's model list once credentials are in place, so the
   // model can be picked from a select instead of typed by hand. Debounced to
@@ -350,7 +378,7 @@ export function ProviderPickerDialog(props: {
     // Invalidate outstanding requests immediately, even during the debounce
     // window or when clearing a key prevents another automatic probe.
     resetConnection();
-    if (!props.open || preset.providerType === "codex") {
+    if (!props.open || refreshOnly || preset.providerType === "codex") {
       return;
     }
     if (!probeInput.api_key && !probeUsesStoredLogin) {
@@ -362,6 +390,7 @@ export function ProviderPickerDialog(props: {
     return () => window.clearTimeout(autoProbe.current);
   }, [
     props.open,
+    refreshOnly,
     probeInput,
     probeUsesStoredLogin,
     preset.providerType,
@@ -379,7 +408,12 @@ export function ProviderPickerDialog(props: {
     value: modelId,
     ref: modelRef,
     listed: pickedModel,
-  } = resolveModel(preset, manualModel, fetchedModels, modelsFetched);
+  } = resolveModel(
+    preset,
+    manualModel,
+    fetchedModels,
+    allowPresetDefault && !modelsFetched,
+  );
   const needsModel = !modelRef;
   const waitingForModel =
     modelsLoading && (connectionTest || !manualModel?.value.trim());
@@ -411,6 +445,7 @@ export function ProviderPickerDialog(props: {
   // The local /v1/models lists configured models even when the provider
   // is unreachable. Both buttons must query the unsaved provider directly.
   const fetchCatalog = async (test: boolean) => {
+    if (test && refreshOnly) return;
     window.clearTimeout(autoProbe.current);
     setConnectionTest(test);
     setError(null);
@@ -545,6 +580,7 @@ export function ProviderPickerDialog(props: {
           {selected === "codex" ? (
             <CodexAuthField
               providerName={preset.providerName}
+              proxy={proxy.trim()}
               onCredentialsChange={resetConnection}
               onSigningOutChange={setSigningOut}
             />
@@ -575,6 +611,7 @@ export function ProviderPickerDialog(props: {
           {selected === "neuraldeep" ? (
             <NeuralDeepAuthField
               providerName={preset.providerName}
+              proxy={proxy.trim()}
               hasExplicitKey={apiKey.trim() !== ""}
               apiBase={neuralDeepApiBase}
               descriptionKey="onboarding.neuralDeepAuth.description"
@@ -593,6 +630,14 @@ export function ProviderPickerDialog(props: {
                 placeholder="https://api.example.com/v1"
                 data-testid="provider-api-base"
               />
+              {refreshOnly ? (
+                <span
+                  className="provider-picker-hint"
+                  data-testid="provider-default-endpoint"
+                >
+                  {t("onboarding.defaultOpenAIEndpoint")}
+                </span>
+              ) : null}
             </label>
           ) : null}
 
@@ -633,9 +678,13 @@ export function ProviderPickerDialog(props: {
                 onChange={(value) =>
                   setManualModel({
                     value,
-                    fromCatalog: fetchedModels.some(
-                      (m) => m.id === value.trim(),
-                    ),
+                    upstreamId: fetchedModels.length
+                      ? upstreamId(
+                          value,
+                          preset.providerName + "/",
+                          fetchedModels,
+                        )
+                      : undefined,
                   })
                 }
                 options={fetchedModels.map((m) => {
@@ -667,7 +716,7 @@ export function ProviderPickerDialog(props: {
               >
                 {modelsLoading
                   ? t("onboarding.fetchingModels")
-                  : fetchedModels.length > 0
+                  : refreshOnly || fetchedModels.length > 0
                     ? t("onboarding.refreshModels")
                     : t("onboarding.fetchModels")}
               </button>
@@ -732,7 +781,12 @@ export function ProviderPickerDialog(props: {
             type="button"
             className="provider-picker-secondary"
             onClick={() => void fetchCatalog(true)}
-            disabled={busy || signingOut || (connectionTest && modelsLoading)}
+            disabled={
+              busy ||
+              signingOut ||
+              refreshOnly ||
+              (connectionTest && modelsLoading)
+            }
             data-testid="provider-test"
           >
             {t("onboarding.test")}

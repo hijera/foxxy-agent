@@ -291,7 +291,7 @@ jobs:
         if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:settings-unsaved
 
-      - name: Create the first provider through setup and after skipping it
+      - name: Set up, add or import the first provider and chat in web and editor modes
         if: contains(matrix.tags, 'ui') && contains(matrix.tags, 'swarm') && !github.event.pull_request.draft
         run: FOXXYCODE_BIN="$PWD/build/foxxycode" npm --prefix external/ui run check:first-provider
 
