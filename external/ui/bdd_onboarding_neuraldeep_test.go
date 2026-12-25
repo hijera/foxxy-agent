@@ -19,6 +19,10 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"checks the provider through the selected proxy without saving",
 				"reports an unreachable proxy without saving",
 				"ignores a late connection test after the proxy changes",
+				"replaces an automatic choice when the API changes",
+				"prefers the preset chat model over the first catalog entry",
+				"asks for a model when the catalog has no clear default",
+				"isolates credentials and API addresses across provider cards",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)

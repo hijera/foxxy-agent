@@ -10,3 +10,15 @@ Feature: Test a provider connection before saving it
 
   Scenario: Edit the proxy while a connection test is pending
     Then onboarding ignores a late connection test after the proxy changes
+
+  Scenario: Changing the server after a successful test
+    Then onboarding replaces an automatic choice when the API changes
+
+  Scenario: A catalog with several kinds of model
+    Then onboarding prefers the preset chat model over the first catalog entry
+
+  Scenario: The preset is missing from a mixed catalog
+    Then onboarding asks for a model when the catalog has no clear default
+
+  Scenario: Switching from a custom endpoint to OpenAI
+    Then onboarding isolates credentials and API addresses across provider cards

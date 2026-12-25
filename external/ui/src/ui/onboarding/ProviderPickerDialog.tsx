@@ -126,23 +126,33 @@ const PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
   },
 ];
 
-/**
- * catalogEntry finds the probed model behind a model id. The combobox writes a
- * bare id, the fixed-endpoint presets pre-fill a prefixed one, so both forms
- * have to match.
- */
+// A provider may return chat, image and embedding models together, in ID
+// order. Only the preset recommendation or a single result is unambiguous.
+function suggestedModel(
+  preset: ProviderPreset,
+  catalog: FetchedModel[],
+): string {
+  if (!catalog.length) {
+    return preset.id === "neuraldeep" || preset.id === "codex"
+      ? preset.defaultModel
+      : "";
+  }
+  const prefix = preset.providerName + "/";
+  if (catalog.some((m) => prefix + m.id === preset.defaultModel)) {
+    return preset.defaultModel;
+  }
+  return catalog.length === 1 ? prefix + catalog[0]!.id : "";
+}
+
 function catalogEntry(
   preset: ProviderPreset,
   modelId: string,
   catalog: FetchedModel[],
 ): FetchedModel | undefined {
   const raw = modelId.trim();
-  if (!raw) {
-    return undefined;
-  }
-  return catalog.find(
-    (m) => m.id === raw || `${preset.providerName}/${m.id}` === raw,
-  );
+  const prefix = preset.providerName + "/";
+  const id = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+  return catalog.find((m) => m.id === id);
 }
 
 function buildConfigBody(
@@ -180,11 +190,10 @@ function buildConfigBody(
   let model: string;
   if (!rawModel) {
     model = preset.defaultModel;
-  } else if (rawModel.includes("/")) {
+  } else if (rawModel.startsWith(preset.providerName + "/")) {
     model = rawModel;
   } else {
-    // Bare id picked from the fetched-models select: prefix the provider name
-    // to satisfy the required provider/model_id config format.
+    // The upstream model ID itself may contain slashes (vendor/model).
     model = `${preset.providerName}/${rawModel}`;
   }
   // A hub serves vision and text-only models side by side, so the per-provider
@@ -229,7 +238,9 @@ export function ProviderPickerDialog(props: {
     NEURALDEEP_DEFAULT_API_BASE,
   );
   const [proxy, setProxy] = useState("");
-  const [modelId, setModelId] = useState("");
+  // Only edits belong in state. A suggestion follows the current catalog
+  // and disappears with it when the connection changes.
+  const [manualModel, setManualModel] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -253,11 +264,13 @@ export function ProviderPickerDialog(props: {
     [selected],
   );
 
+  const showApiBase = selected === "compatible" || selected === "ollama";
   const effectiveApiBase =
     selected === "neuraldeep"
       ? neuralDeepApiBase
-      : apiBase.trim() || preset.apiBase || "";
-  const probeApiBase = preset.providerType === "codex" ? "" : effectiveApiBase;
+      : showApiBase
+        ? apiBase.trim() || preset.apiBase || ""
+        : "";
   const hubUrl =
     selected === "neuraldeep"
       ? neuralDeepHubFor(neuralDeepApiBase)
@@ -274,7 +287,7 @@ export function ProviderPickerDialog(props: {
       ...(preset.providerType === "codex" || probeUsesStoredLogin
         ? { provider_name: preset.providerName }
         : {}),
-      api_base: probeApiBase,
+      api_base: effectiveApiBase,
       api_key:
         preset.providerType === "codex" || probeUsesStoredLogin
           ? ""
@@ -285,7 +298,7 @@ export function ProviderPickerDialog(props: {
       apiKey,
       preset.providerName,
       preset.providerType,
-      probeApiBase,
+      effectiveApiBase,
       probeUsesStoredLogin,
       proxy,
     ],
@@ -311,22 +324,22 @@ export function ProviderPickerDialog(props: {
       .catch(() => setBaseDoc({}));
   }, [props.open]);
 
-  useEffect(() => {
-    setError(null);
+  const selectPreset = (next: ProviderPreset) => {
+    if (next.id === selected) return;
+    // Switch the endpoint and its credentials together, before any probe.
+    setSelected(next.id);
+    setApiBase(next.apiBase ?? "");
+    setApiKey(next.id === "ollama" ? "~" : "");
+    setShowKey(false);
     setHubLogin(false);
-    // Pre-select fixed recommendations so they show in the combobox instead of
-    // only as placeholder text; generic API providers start empty.
-    const next = PRESETS.find((p) => p.id === selected) ?? PRESETS[0];
-    setModelId(
-      selected === "neuraldeep" || selected === "codex"
-        ? next.defaultModel
-        : "",
-    );
-    if (selected === "ollama") {
-      setApiBase((b) => b || "http://127.0.0.1:11434/v1");
-      setApiKey((k) => k || "~");
-    }
-  }, [selected]);
+    setManualModel(null);
+    setError(null);
+  };
+
+  const resetConnection = useCallback(() => {
+    resetModels();
+    setConnectionTest(false);
+  }, [resetModels]);
 
   // Auto-fetch the provider's model list once credentials are in place, so the
   // model can be picked from a select instead of typed by hand. Debounced to
@@ -334,8 +347,7 @@ export function ProviderPickerDialog(props: {
   useEffect(() => {
     // Invalidate outstanding requests immediately, even during the debounce
     // window or when clearing a key prevents another automatic probe.
-    resetModels();
-    setConnectionTest(false);
+    resetConnection();
     if (!props.open || preset.providerType === "codex") {
       return;
     }
@@ -352,7 +364,7 @@ export function ProviderPickerDialog(props: {
     probeUsesStoredLogin,
     preset.providerType,
     probeModels,
-    resetModels,
+    resetConnection,
     selected,
   ]);
 
@@ -360,6 +372,9 @@ export function ProviderPickerDialog(props: {
   // shadows the stored login (the settings widget says so too), so the saved
   // row must then carry the key, not stay keyless.
   const hubCredential = hubLogin && !apiKey.trim();
+
+  const modelId = manualModel ?? suggestedModel(preset, fetchedModels);
+  const needsModel = fetchedModels.length > 0 && !modelId.trim();
 
   const configBody = useMemo(
     () =>
@@ -397,13 +412,8 @@ export function ProviderPickerDialog(props: {
     window.clearTimeout(autoProbe.current);
     setConnectionTest(test);
     setError(null);
-    const models = await probeModels(probeInput);
-    const first = models?.[0]?.id;
-    if (test && first) {
-      setModelId((current) =>
-        current.trim() ? current : `${preset.providerName}/${first}`,
-      );
-    }
+    if (!manualModel?.trim()) setManualModel(null);
+    await probeModels(probeInput);
   };
 
   const tested = connectionTest && modelsFetched && !modelsLoading;
@@ -463,8 +473,6 @@ export function ProviderPickerDialog(props: {
     }
   };
 
-  const showApiBase = selected === "compatible" || selected === "ollama";
-
   return (
     <div className="provider-picker-host" data-testid="provider-picker-dialog">
       <button
@@ -497,7 +505,7 @@ export function ProviderPickerDialog(props: {
                 .filter(Boolean)
                 .join(" ")}
               data-testid={`provider-card-${p.id}`}
-              onClick={() => setSelected(p.id)}
+              onClick={() => selectPreset(p)}
             >
               <span className="provider-picker-card-title">
                 {presetLabel(p)}
@@ -533,7 +541,10 @@ export function ProviderPickerDialog(props: {
             </label>
           ) : null}
           {selected === "codex" ? (
-            <CodexAuthField providerName={preset.providerName} />
+            <CodexAuthField
+              providerName={preset.providerName}
+              onCredentialsChange={resetConnection}
+            />
           ) : (
             <label className="provider-picker-field">
               <span>{t("onboarding.apiKey")}</span>
@@ -616,17 +627,19 @@ export function ProviderPickerDialog(props: {
             <div className="provider-picker-key-row">
               <Combobox
                 value={modelId}
-                onChange={setModelId}
+                onChange={setManualModel}
                 options={fetchedModels.map((m) => {
                   const label = m.name || m.id;
                   return {
-                    value: m.id,
+                    value: m.id.startsWith(preset.providerName + "/")
+                      ? preset.providerName + "/" + m.id
+                      : m.id,
                     label: m.vision
                       ? t("settings.modelVisionOption", { model: label })
                       : label,
                   };
                 })}
-                placeholder={preset.defaultModel}
+                placeholder={needsModel ? "" : preset.defaultModel}
                 ariaLabel={t("onboarding.defaultModel")}
                 testid="provider-model-id"
                 openUp
@@ -656,6 +669,14 @@ export function ProviderPickerDialog(props: {
                 data-testid="provider-models-error"
               >
                 {t("onboarding.modelsFetchFailed")}
+              </span>
+            ) : null}
+            {needsModel ? (
+              <span
+                className="provider-picker-hint"
+                data-testid="provider-choose-model"
+              >
+                {t("onboarding.chooseChatModel")}
               </span>
             ) : null}
             {pickedModel ? (
@@ -709,7 +730,7 @@ export function ProviderPickerDialog(props: {
             type="button"
             className="provider-picker-primary"
             onClick={() => void save()}
-            disabled={busy || (connectionTest && modelsLoading)}
+            disabled={busy || needsModel || modelsLoading}
             data-testid="provider-save"
           >
             {t("onboarding.save")}

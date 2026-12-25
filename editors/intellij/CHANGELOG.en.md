@@ -10,7 +10,7 @@
 ## Unreleased — 2026-12-25
 
 **Test the provider connection before saving.**
-During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**.
+During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. The wizard now asks you to choose a chat model when several models are available and the recommended one is missing. Switching providers clears the previous API key and custom address.
 
 **The first provider form stays open.**
 In **Settings → LLM providers**, adding or importing the first provider now opens the form without a React #185 error.

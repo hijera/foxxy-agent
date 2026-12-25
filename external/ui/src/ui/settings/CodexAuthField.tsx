@@ -34,11 +34,16 @@ async function responseError(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-export function CodexAuthField(props: { providerName: string; proxy?: string }) {
+export function CodexAuthField(props: {
+  providerName: string;
+  proxy?: string;
+  onCredentialsChange?: () => void;
+}) {
   const { t } = useT();
   const providerName = props.providerName.trim();
   const endpoint = `/foxxycode/providers/${encodeURIComponent(providerName)}/codex-auth`;
   const [status, setStatus] = useState<AuthStatus>({ connected: false });
+  const { onCredentialsChange } = props;
   const [login, setLogin] = useState<DeviceLogin | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -91,6 +96,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
         setLogin((current) => ({ ...current, ...next }));
         if (next.status === "completed") {
           setStatus({ connected: true, source: "foxxycode" });
+          onCredentialsChange?.();
           setLoading(false);
           return;
         }
@@ -112,7 +118,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [endpoint, login?.login_id, login?.status, t]);
+  }, [endpoint, login?.login_id, login?.status, onCredentialsChange, t]);
 
   const signIn = async () => {
     if (!providerName) return;
@@ -145,6 +151,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
   };
 
   const signOut = async () => {
+    onCredentialsChange?.();
     setLoading(true);
     setError("");
     try {

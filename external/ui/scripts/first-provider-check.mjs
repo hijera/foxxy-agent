@@ -35,7 +35,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function startAgent(t) {
+async function startAgent(t, retries = 2) {
   const home = await mkdtemp(join(tmpdir(), "foxxy-first-provider-"));
   const probe = createServer();
   const port = await listen(probe);
@@ -45,6 +45,9 @@ async function startAgent(t) {
   for (const k of Object.keys(env)) {
     if (/^(FOXXYCODE_|OPENAI_)|_API_KEY$/i.test(k)) delete env[k];
   }
+  // Keep the entire check local, including any early probe of a preset.
+  env.HTTPS_PROXY = "http://127.0.0.1:1";
+  env.NO_PROXY = "127.0.0.1,localhost";
   const proc = spawn(
     bin,
     [
@@ -90,6 +93,13 @@ async function startAgent(t) {
     }
     await delay(100);
   }
+  // Another process can take the port between closing the probe and bind.
+  if (
+    retries &&
+    /address already in use|only one usage|EADDRINUSE/i.test(log)
+  ) {
+    return startAgent(t, retries - 1);
+  }
   assert.fail("FoxxyCode did not start: " + log);
 }
 
@@ -105,7 +115,7 @@ async function save(page, button) {
   assert.equal((await response.json()).ok, true);
 }
 
-async function startProvider(t) {
+async function startProvider(t, models) {
   let requests = 0;
   const api = createServer((req, res) => {
     if (
@@ -121,7 +131,7 @@ async function startProvider(t) {
     res.end(
       JSON.stringify({
         object: "list",
-        data: [{ id: model, object: "model" }],
+        data: models.map((id) => ({ id, object: "model" })),
       }),
     );
   });
@@ -148,7 +158,12 @@ async function checkFirstProvider(t, { embed, skip }) {
 
   const origin = await startAgent(t);
 
-  const api = await startProvider(t);
+  // Exercise both the single model shortcut and explicit chat selection.
+  const mixed = embed && !skip;
+  const api = await startProvider(
+    t,
+    mixed ? ["alice-embedding", model] : [model],
+  );
   const { base } = api;
   const id = (k) => page.getByTestId(k);
   const picker = id("provider-picker-dialog");
@@ -187,6 +202,12 @@ async function checkFirstProvider(t, { embed, skip }) {
       api.requests() > 0,
       "connection test must reach the provider before saving",
     );
+    if (mixed) {
+      await id("provider-choose-model").waitFor();
+      assert.equal(await id("provider-save").isDisabled(), true);
+      await id("provider-model-id").click();
+      await page.getByRole("option", { name: model, exact: true }).click();
+    }
     await save(page, "provider-save");
     await picker.waitFor({ state: "hidden" });
   }

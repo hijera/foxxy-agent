@@ -157,7 +157,11 @@ describe("ProviderPickerDialog", () => {
         return new Response(
           JSON.stringify({
             ok: true,
-            models: [{ id: "neuraldeep-chat" }, { id: "qwen-3", vision: true }],
+            models: [
+              { id: "neuraldeep-chat" },
+              { id: "qwen-3", vision: true },
+              { id: "qwen3.6-35b-a3b" },
+            ],
           }),
           { status: 200 },
         );
@@ -287,6 +291,131 @@ describe("ProviderPickerDialog", () => {
     expect(onSkip).toHaveBeenCalled();
   });
 
+  const control = (field: string) => screen.getByTestId("provider-" + field);
+  const input = (field: string) => control(field) as HTMLInputElement;
+  const change = (field: string, value: string) =>
+    fireEvent.change(input(field), { target: { value } });
+  const testCatalog = async (...ids: string[]) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: ids.map((id) => ({ id })) }),
+    );
+    await act(async () => {
+      fireEvent.click(control("test"));
+    });
+    expect(screen.getByTestId("provider-test-ok")).toBeTruthy();
+  };
+  const saveConfig = async () => {
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    const call = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === "PUT",
+    );
+    expect(call).toBeDefined();
+    return JSON.parse(String(call![1].body));
+  };
+
+  it("replaces an automatic choice when the API changes", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    change("api-base", "https://one.test/v1");
+    await testCatalog("alice");
+    expect(input("model-id").value).toBe("custom/alice");
+    change("api-base", "https://two.test/v1");
+    expect(input("model-id").value).toBe("");
+    await testCatalog("bob");
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBe("https://two.test/v1");
+    expect(doc.agent.model).toBe("custom/bob");
+  });
+
+  it("prefers the preset chat model over the first catalog entry", async () => {
+    renderPicker({});
+    await testCatalog("alice-embedding", "gpt-4o");
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("asks for a model when the catalog has no clear default", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    await testCatalog("alice-embedding", "vendor/chat");
+    expect(input("model-id").value).toBe("");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("provider-choose-model")).toBeTruthy();
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "vendor/chat" }));
+    expect(control("save").hasAttribute("disabled")).toBe(false);
+    expect(input("model-id").value).toBe("vendor/chat");
+    change("proxy", "http://localhost:9000");
+    await testCatalog("another");
+    const doc = await saveConfig();
+    expect(doc.agent.model).toBe("custom/vendor/chat");
+    expect(doc.models[0].model).toBe(doc.agent.model);
+  });
+
+  it("keeps a model typed while the connection test is running", async () => {
+    renderPicker({});
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(control("test"));
+    change("model-id", "vendor/custom");
+    await act(async () => {
+      finish(Response.json({ ok: true, models: [{ id: "other" }] }));
+    });
+    expect(input("model-id").value).toBe("vendor/custom");
+    expect((await saveConfig()).agent.model).toBe("openai/vendor/custom");
+  });
+
+  it("isolates credentials and API addresses across provider cards", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    change("api-base", "https://previous.test/v1");
+    change("api-key", "previous-key");
+    fireEvent.click(control("card-openai"));
+    expect(input("api-key").value).toBe("");
+    change("api-key", "new-key");
+    await testCatalog("gpt-4o");
+    const probe = fetchMock.mock.calls.find(
+      ([url]) => url === "/foxxycode/providers/models-probe",
+    );
+    expect(JSON.parse(String(probe?.[1].body))).toMatchObject({
+      api_base: "",
+      api_key: "new-key",
+    });
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBeUndefined();
+    expect(doc.providers[0].api_key).toBe("new-key");
+  });
+
+  it("clears the connection result on Codex sign out", async () => {
+    renderPicker({});
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ connected: true, source: "foxxycode" }),
+    );
+    fireEvent.click(control("card-codex"));
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    await testCatalog("gpt-5.6-sol");
+    fetchMock.mockResolvedValueOnce(Response.json({ connected: false }));
+    fireEvent.click(signOut);
+    await screen.findByTestId("codex-auth-sign-in");
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+  });
+
+  it("keeps the upstream namespace when it matches the provider name", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    await testCatalog("custom/chat", "other");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
+    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
   it("checks the provider through the selected proxy without saving", async () => {
     renderPicker({});
     fireEvent.click(screen.getByTestId("provider-card-compatible"));
@@ -299,8 +428,7 @@ describe("ProviderPickerDialog", () => {
     fireEvent.change(screen.getByTestId("provider-proxy"), {
       target: { value: "socks5h://localhost:1080" },
     });
-    fireEvent.click(screen.getByTestId("provider-test"));
-    await screen.findByTestId("provider-test-ok");
+    await testCatalog("neuraldeep-chat");
     expect(fetchMock).toHaveBeenCalledWith(
       "/foxxycode/providers/models-probe",
       expect.objectContaining({
@@ -332,6 +460,7 @@ describe("ProviderPickerDialog", () => {
       { ok: false, models: [], error: "proxyconnect tcp: connection refused" },
       "Check the API URL",
     ],
+    ["a malformed catalog", { ok: true, models: [{}] }, "Check the API URL"],
     ["an empty catalog", { ok: true, models: [] }, "returned no models"],
   ] as const)("reports %s without saving", async (_, result, message) => {
     renderPicker({});

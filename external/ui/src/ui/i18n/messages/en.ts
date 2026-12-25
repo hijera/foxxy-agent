@@ -615,6 +615,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.closeForNow": "Close for now",
   "onboarding.test": "Test connection",
   "onboarding.save": "Save and continue",
+  "onboarding.chooseChatModel":
+    "Choose a chat model from the list or enter its ID.",
   "onboarding.testOk": "Connection OK — models reachable.",
   "onboarding.close": "Close onboarding",
   "onboarding.validationFailed": "Validation failed",
