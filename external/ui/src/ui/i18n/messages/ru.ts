@@ -643,6 +643,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.closeForNow": "Просто закрыть",
   "onboarding.test": "Проверить подключение",
   "onboarding.save": "Сохранить и продолжить",
+  "onboarding.enterChatModel":
+    "Введите ID модели для чата или загрузите список моделей.",
   "onboarding.chooseChatModel":
     "Выберите модель для чата из списка или введите её ID.",
   "onboarding.testOk": "Подключение работает — модели доступны.",

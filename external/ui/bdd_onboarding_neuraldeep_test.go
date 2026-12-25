@@ -23,6 +23,9 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"prefers the preset chat model over the first catalog entry",
 				"asks for a model when the catalog has no clear default",
 				"isolates credentials and API addresses across provider cards",
+				"requires a choice even for a single unrecognized model",
+				"saves a manual model while a catalog request is pending",
+				"keeps a successful check when Codex sign out fails",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)

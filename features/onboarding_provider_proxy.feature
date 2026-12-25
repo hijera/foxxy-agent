@@ -22,3 +22,12 @@ Feature: Test a provider connection before saving it
 
   Scenario: Switching from a custom endpoint to OpenAI
     Then onboarding isolates credentials and API addresses across provider cards
+
+  Scenario: A catalog with just one embedding model
+    Then onboarding requires a choice even for a single unrecognized model
+
+  Scenario: A slow model list and a known chat model ID
+    Then onboarding saves a manual model while a catalog request is pending
+
+  Scenario: A failed attempt to disconnect Codex
+    Then onboarding keeps a successful check when Codex sign out fails

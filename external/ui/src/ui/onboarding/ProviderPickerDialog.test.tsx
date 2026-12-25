@@ -295,6 +295,15 @@ describe("ProviderPickerDialog", () => {
   const input = (field: string) => control(field) as HTMLInputElement;
   const change = (field: string, value: string) =>
     fireEvent.change(input(field), { target: { value } });
+  const deferNextRequest = () => {
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    return finish;
+  };
   const testCatalog = async (...ids: string[]) => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ ok: true, models: ids.map((id) => ({ id })) }),
@@ -315,15 +324,63 @@ describe("ProviderPickerDialog", () => {
     return JSON.parse(String(call![1].body));
   };
 
+  it("requires a choice even for a single unrecognized model", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    await testCatalog("text-embedding-3-small");
+    expect(input("model-id").value).toBe("");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    change("model-id", "chat");
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
+  });
+
+  it.each([false, true])(
+    "keeps the model required after a refresh with ok=%s and no models",
+    async (ok) => {
+      renderPicker({});
+      fireEvent.click(control("card-compatible"));
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      await testCatalog("embedding", "chat");
+      fetchMock.mockResolvedValueOnce(Response.json({ ok, models: [] }));
+      fireEvent.click(control("test"));
+      await screen.findByTestId("provider-error");
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      change("proxy", "http://localhost:9000");
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      change("model-id", "vendor/chat");
+      expect((await saveConfig()).agent.model).toBe("custom/vendor/chat");
+    },
+  );
+
+  it("saves a manual model while a catalog request is pending", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    change("api-key", "sk-test");
+    const finish = deferNextRequest();
+    fireEvent.click(control("fetch-models"));
+    change("model-id", "vendor/chat");
+    expect(control("fetch-models").hasAttribute("disabled")).toBe(true);
+    expect((await saveConfig()).agent.model).toBe("custom/vendor/chat");
+    await act(async () => {
+      finish(Response.json({ ok: false }));
+    });
+  });
+
   it("replaces an automatic choice when the API changes", async () => {
     renderPicker({});
     fireEvent.click(control("card-compatible"));
     change("api-base", "https://one.test/v1");
-    await testCatalog("alice");
-    expect(input("model-id").value).toBe("custom/alice");
+    await testCatalog("gpt-4o");
+    expect(input("model-id").value).toBe("custom/gpt-4o");
     change("api-base", "https://two.test/v1");
     expect(input("model-id").value).toBe("");
     await testCatalog("bob");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    change("model-id", "bob");
     const doc = await saveConfig();
     expect(doc.providers[0].api_base).toBe("https://two.test/v1");
     expect(doc.agent.model).toBe("custom/bob");
@@ -355,13 +412,7 @@ describe("ProviderPickerDialog", () => {
 
   it("keeps a model typed while the connection test is running", async () => {
     renderPicker({});
-    let finish!: (response: Response) => void;
-    fetchMock.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          finish = resolve;
-        }),
-    );
+    const finish = deferNextRequest();
     fireEvent.click(control("test"));
     change("model-id", "vendor/custom");
     await act(async () => {
@@ -392,7 +443,7 @@ describe("ProviderPickerDialog", () => {
     expect(doc.providers[0].api_key).toBe("new-key");
   });
 
-  it("clears the connection result on Codex sign out", async () => {
+  const connectedCodex = async () => {
     renderPicker({});
     fetchMock.mockResolvedValueOnce(
       Response.json({ connected: true, source: "foxxycode" }),
@@ -400,20 +451,93 @@ describe("ProviderPickerDialog", () => {
     fireEvent.click(control("card-codex"));
     const signOut = await screen.findByRole("button", { name: "Sign out" });
     await testCatalog("gpt-5.6-sol");
-    fetchMock.mockResolvedValueOnce(Response.json({ connected: false }));
+    return signOut;
+  };
+
+  it("keeps a successful check when Codex sign out fails", async () => {
+    const signOut = await connectedCodex();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: "failed" }, { status: 500 }),
+    );
+    await act(async () => {
+      fireEvent.click(signOut);
+    });
+    expect(control("test-ok")).toBeTruthy();
+    expect(control("multimodal-note")).toBeTruthy();
+    expect(control("test").hasAttribute("disabled")).toBe(false);
+    expect((await saveConfig()).agent.model).toBe("codex/gpt-5.6-sol");
+  });
+
+  it("ignores a late Codex sign out after switching providers", async () => {
+    const signOut = await connectedCodex();
+    const finish = deferNextRequest();
     fireEvent.click(signOut);
+    fireEvent.click(control("card-openai"));
+    await testCatalog("gpt-4o");
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+    expect(control("test-ok")).toBeTruthy();
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("clears the connection result on Codex sign out", async () => {
+    const signOut = await connectedCodex();
+    const finish = deferNextRequest();
+    fireEvent.click(signOut);
+    for (const field of ["test", "fetch-models", "save"])
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
     await screen.findByTestId("codex-auth-sign-in");
     expect(screen.queryByTestId("provider-test-ok")).toBeNull();
     expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
   });
 
-  it("keeps the upstream namespace when it matches the provider name", async () => {
+  it.each(["typed", "selected"])(
+    "keeps the upstream namespace for a %s model matching the provider name",
+    async (source) => {
+      renderPicker({});
+      fireEvent.click(control("card-compatible"));
+      await testCatalog("custom/chat", "chat");
+      if (source === "typed") change("model-id", "custom/chat");
+      else {
+        fireEvent.focus(input("model-id"));
+        fireEvent.mouseDown(
+          screen.getByRole("option", { name: "custom/chat" }),
+        );
+      }
+      const doc = await saveConfig();
+      expect(doc.agent.model).toBe("custom/custom/chat");
+      expect(doc.models[0]).toMatchObject({
+        model: doc.agent.model,
+        multimodal: false,
+      });
+    },
+  );
+
+  it("keeps the selected upstream ID if a refresh fails", async () => {
     renderPicker({});
     fireEvent.click(control("card-compatible"));
     await testCatalog("custom/chat", "other");
     fireEvent.focus(input("model-id"));
     fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
     expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
+  it("accepts a qualified reference when no upstream ID matches it", async () => {
+    renderPicker({});
+    fireEvent.click(control("card-compatible"));
+    await testCatalog("chat", "other");
+    change("model-id", "custom/chat");
+    expect((await saveConfig()).models[0]).toMatchObject({
+      model: "custom/chat",
+      multimodal: false,
+    });
   });
 
   it("checks the provider through the selected proxy without saving", async () => {
@@ -428,7 +552,7 @@ describe("ProviderPickerDialog", () => {
     fireEvent.change(screen.getByTestId("provider-proxy"), {
       target: { value: "socks5h://localhost:1080" },
     });
-    await testCatalog("neuraldeep-chat");
+    await testCatalog("gpt-4o");
     expect(fetchMock).toHaveBeenCalledWith(
       "/foxxycode/providers/models-probe",
       expect.objectContaining({
@@ -447,7 +571,7 @@ describe("ProviderPickerDialog", () => {
     expect(fetchMock).not.toHaveBeenCalledWith("/v1/models");
     expect(
       (screen.getByTestId("provider-model-id") as HTMLInputElement).value,
-    ).toBe("custom/neuraldeep-chat");
+    ).toBe("custom/gpt-4o");
     fireEvent.change(screen.getByTestId("provider-proxy"), {
       target: { value: "http://localhost:1234" },
     });
@@ -476,6 +600,7 @@ describe("ProviderPickerDialog", () => {
       message,
     );
     expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(control("save").hasAttribute("disabled")).toBe(true);
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
     ).toBe(false);
@@ -487,13 +612,7 @@ describe("ProviderPickerDialog", () => {
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "sk-test" },
     });
-    let finish!: (response: Response) => void;
-    fetchMock.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          finish = resolve;
-        }),
-    );
+    const finish = deferNextRequest();
     fireEvent.click(screen.getByTestId("provider-test"));
     fireEvent.change(screen.getByTestId("provider-proxy"), {
       target: { value: "http://localhost:1234" },

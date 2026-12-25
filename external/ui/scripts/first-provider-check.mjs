@@ -158,7 +158,7 @@ async function checkFirstProvider(t, { embed, skip }) {
 
   const origin = await startAgent(t);
 
-  // Exercise both the single model shortcut and explicit chat selection.
+  // Require explicit chat selection in both single and mixed catalogs.
   const mixed = embed && !skip;
   const api = await startProvider(
     t,
@@ -196,18 +196,21 @@ async function checkFirstProvider(t, { embed, skip }) {
     await id("provider-card-compatible").click();
     await id("provider-api-base").fill(base);
     await id("provider-api-key").fill(key);
-    await id("provider-test").click();
+    const beforeTest = api.requests();
+    const [probe] = await Promise.all([
+      page.waitForResponse(origin + "/foxxycode/providers/models-probe"),
+      id("provider-test").click(),
+    ]);
+    assert.equal((await probe.json()).ok, true);
     await id("provider-test-ok").waitFor();
     assert.ok(
-      api.requests() > 0,
+      api.requests() > beforeTest,
       "connection test must reach the provider before saving",
     );
-    if (mixed) {
-      await id("provider-choose-model").waitFor();
-      assert.equal(await id("provider-save").isDisabled(), true);
-      await id("provider-model-id").click();
-      await page.getByRole("option", { name: model, exact: true }).click();
-    }
+    await id("provider-choose-model").waitFor();
+    assert.equal(await id("provider-save").isDisabled(), true);
+    await id("provider-model-id").click();
+    await page.getByRole("option", { name: model, exact: true }).click();
     await save(page, "provider-save");
     await picker.waitFor({ state: "hidden" });
   }
@@ -227,7 +230,13 @@ async function checkFirstProvider(t, { embed, skip }) {
   // Reopen from the root so a routed draft cannot stand in for the saved row.
   await page.goto("about:blank");
   const beforeReopen = api.requests();
-  await page.goto(url, { waitUntil: "domcontentloaded" });
+  const [status] = await Promise.all([
+    page.waitForResponse(origin + "/foxxycode/onboarding/status"),
+    page.goto(url, { waitUntil: "domcontentloaded" }),
+  ]);
+  const startup = await status.json();
+  assert.equal(startup.has_configured_model, true);
+  if (skip) assert.equal(startup.dismissed, true);
   await openProviders();
   await id("settings-master-item-0").click();
   assert.equal(await field("Provider id").inputValue(), provider);
