@@ -320,6 +320,8 @@ func Current(bundle, workspace string) (string, error) {
 
 // ShowRequest asks for a page on a board.
 type ShowRequest struct {
+	// CreateFile allows Show to create a named board after validating the page.
+	CreateFile bool
 	// Path is the page, relative to the workspace or absolute inside it.
 	Path string
 	// Root is the folder the page may load files from; default its own folder.
@@ -359,6 +361,15 @@ func Show(ref Ref, req ShowRequest) (ShowResult, error) {
 	var pick func(State) (string, bool, error)
 	if ref.File == "" {
 		pick = func(st State) (string, bool, error) { return currentOrNew(ref.Workspace, st, page.path) }
+	} else if req.CreateFile {
+		pick = func(State) (string, bool, error) {
+			rel, err := resolveCanvasFile(ref.Workspace, ref.File, false)
+			if errors.Is(err, errCanvasExists) {
+				rel, err = resolveCanvasFile(ref.Workspace, ref.File, true)
+				return rel, false, err
+			}
+			return rel, true, err
+		}
 	}
 	title := strings.TrimSpace(req.Title)
 	err = mutate(ref, pick, func(b *Board) (string, error) {

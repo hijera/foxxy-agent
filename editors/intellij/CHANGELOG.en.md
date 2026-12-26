@@ -7,7 +7,18 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-26
+## Unreleased — 2026-12-27
+
+**Sending two messages in quick succession.**
+A follow-up sent immediately after the first message now waits for the turn to start and joins the queue. You no longer need to press Enter again.
+
+**Checking files outside the open tabs.**
+The agent now gets a reminder that other files can exist in the project and should check the requested path before reporting a missing file.
+
+**Reading files changed outside the IDE.**
+The agent reads the current file from disk after an external edit. Unsaved changes in the editor still take priority.
+
+## 0.3.79 — 2026-12-26
 
 **Test the provider connection before saving.**
 During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. If the recommended model is missing, choose a chat model even when the list has only one entry. You can also type a model ID and save it while the list loads in the background. Switching providers clears the previous API key and custom address. With a blank OpenAI-compatible address, you can use **Refresh** even if the key field is empty. The wizard checks the NeuralDeep domain before loading models or saving settings. Restarting setup keeps your other providers and models. Loading the catalog no longer changes a model ID you typed.

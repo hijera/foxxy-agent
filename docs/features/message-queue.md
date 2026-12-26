@@ -5,6 +5,8 @@ The moment an operator knows most about what the agent should do next is while i
 - **Steer** enters the running turn at its next ReAct step, between the tool calls the model just made and the request that follows them. The correction lands while the work is still happening.
 - **After turn** waits for the answer and then starts a prompt of its own. Several deferred messages run one at a time, in the order they were queued.
 
+In the web app and IDE panels, you can send a follow-up as soon as Stop appears. The composer waits for the server to accept the first message before submitting the follow-up to the queue. If the server refuses the first message, both messages return to the draft.
+
 The first time you send during a turn, the browser or the console asks which mode the primary queue action should use, and saves the answer as `agent.queue_mode` in `config.yaml`; you can change it later in **Settings → ReAct loop**. In the console **Enter** uses that saved mode and **Tab** the other one. In the browser the key configured by `ui.send_mode` uses the saved mode and **Tab** the other one, while the send button always uses `agent.queue_mode`, including when `ui.send_mode: off` leaves no keyboard send binding. Until the agent reads a message it is still yours: its mode can be switched, and taking it back returns the text and its images to the draft.
 
 ![First-use queue mode chooser in the browser](../assets/message-queue/message-queue-choice-dark-1280.png)

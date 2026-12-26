@@ -27,6 +27,7 @@ import (
 type stallSender struct {
 	resumePermissionSender
 	mu      sync.Mutex
+	waiting chan struct{}
 	retries []acp.LLMRetryUpdate
 	events  []string
 }
@@ -37,6 +38,10 @@ func (s *stallSender) SendSessionUpdate(_ string, update interface{}) error {
 	switch u := update.(type) {
 	case acp.LLMRetryUpdate:
 		s.retries = append(s.retries, u)
+		if u.Phase == acp.LLMRetryPhaseWaiting && s.waiting != nil {
+			close(s.waiting)
+			s.waiting = nil
+		}
 	case acp.ToolCallUpdate:
 		s.events = append(s.events, "call:"+u.ToolCallID)
 	case acp.MessageChunkUpdate:
@@ -567,7 +572,10 @@ func TestSilentRetryStopsImmediatelyOnCancel(t *testing.T) {
 		c.LLMStallRetryMaxWaitMS = &zero // unbounded, so only the cancel can end it
 	})
 
+	waiting := make(chan struct{})
+	h.sender.waiting = waiting
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	var stop string
 	var err error
@@ -576,9 +584,16 @@ func TestSilentRetryStopsImmediatelyOnCancel(t *testing.T) {
 		stop, err = h.ag.Run(ctx, []acp.ContentBlock{{Type: "text", Text: "do the thing"}})
 	}()
 
-	// Let the watchdog trip and the pause begin, then stop the turn.
-	time.Sleep(300 * time.Millisecond)
-	cancel()
+	// The first-token watchdog reissues once before entering the pause.
+	// Cancelling during that request would test a different stop path.
+	select {
+	case <-waiting:
+		cancel()
+	case <-done:
+		t.Fatalf("turn ended before the retry pause: stop=%q err=%v", stop, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider never entered the retry pause")
+	}
 
 	select {
 	case <-done:

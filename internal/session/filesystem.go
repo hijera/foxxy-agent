@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -58,6 +59,9 @@ type FileStore struct {
 
 	msgCacheMu sync.Mutex
 	msgCache   map[string]*persistedMessages
+	// Each directory has one deletion flag shared by all its writers,
+	// including unloaded states still waiting for a background title.
+	bundleDeletions map[string]*atomic.Bool
 
 	// childMu guards the index of nested bundles: the id of every session
 	// found inside another one, mapped to the directory it lives in.
@@ -113,6 +117,37 @@ func (f *FileStore) rememberMessages(path string, p *persistedMessages) {
 		f.msgCache = make(map[string]*persistedMessages)
 	}
 	f.msgCache[path] = p
+}
+
+// bundleDeletion binds a new state to this lifetime of the directory.
+func (f *FileStore) bundleDeletion(dir string) *atomic.Bool {
+	if f == nil || dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, messagesFile)
+	f.msgCacheMu.Lock()
+	defer f.msgCacheMu.Unlock()
+	if f.bundleDeletions == nil {
+		f.bundleDeletions = make(map[string]*atomic.Bool)
+	}
+	if f.bundleDeletions[path] == nil {
+		f.bundleDeletions[path] = new(atomic.Bool)
+	}
+	return f.bundleDeletions[path]
+}
+
+// retireBundle revokes even unloaded writers before draining in-flight
+// saves. Reusing the directory gets a fresh flag. A plain unload only
+// drops cached bytes and allows a pending title to finish.
+func (f *FileStore) retireBundle(dir string) {
+	path := filepath.Join(dir, messagesFile)
+	f.msgCacheMu.Lock()
+	if deleted := f.bundleDeletions[path]; deleted != nil {
+		deleted.Store(true)
+		delete(f.bundleDeletions, path)
+	}
+	f.msgCacheMu.Unlock()
+	f.ForgetPersistedMessages(dir)
 }
 
 // ForgetPersistedMessages drops what this store remembers about the history it
@@ -1355,7 +1390,7 @@ func (f *FileStore) Save(state *State) error {
 	if f == nil || f.Root == "" || state == nil {
 		return nil
 	}
-	dir := state.SessionDir
+	dir := state.GetPersistedSessionDir()
 	if dir == "" {
 		return fmt.Errorf("session has no SessionDir")
 	}
@@ -1369,9 +1404,9 @@ func (f *FileStore) Save(state *State) error {
 	msgMu := f.pathMutex(msgPath)
 	msgMu.Lock()
 	defer msgMu.Unlock()
-	// Deletion waits on msgMu before removing the bundle. A queued save
-	// must not even open its lock file once that writer has been retired.
-	if state.superseded.Load() {
+	// ForgetPersistedMessages drains this mutex before deletion. A save
+	// queued behind it must not open the lock file during removal.
+	if state.writerRetired() {
 		return nil
 	}
 	unlock, err := f.lockSessionBundle(dir)
@@ -1384,7 +1419,7 @@ func (f *FileStore) Save(state *State) error {
 	// surface loaded) owns nothing on disk any more. Checked under the lock
 	// every save of the bundle takes, so a save that got here after the new
 	// owner's save cannot write the older history back over it.
-	if state.superseded.Load() {
+	if state.writerRetired() {
 		return nil
 	}
 
@@ -1679,10 +1714,10 @@ func (f *FileStore) Save(state *State) error {
 // PatchSessionMetaActivitySync writes only activity counters into session.json,
 // preserving updatedAt and all other meta fields. It does not write messages.json.
 func (f *FileStore) PatchSessionMetaActivitySync(st *State) error {
-	if f == nil || st == nil || st.superseded.Load() {
+	if f == nil || st == nil || st.writerRetired() {
 		return nil
 	}
-	dir := strings.TrimSpace(st.SessionDir)
+	dir := strings.TrimSpace(st.GetPersistedSessionDir())
 	if dir == "" {
 		return fmt.Errorf("session has no SessionDir")
 	}
@@ -1697,7 +1732,7 @@ func (f *FileStore) PatchSessionMetaActivitySync(st *State) error {
 	defer unlock()
 	// Again under the lock: a state superseded while it waited here must not
 	// put its older activity counters over the new owner's.
-	if st.superseded.Load() {
+	if st.writerRetired() {
 		return nil
 	}
 

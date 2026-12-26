@@ -120,6 +120,15 @@ func (p *openAIProvider) Complete(ctx context.Context, messages []Message, tools
 // stream-only fields: stream_options is rejected outright by OpenAI on a
 // blocking request, so it is set for the streaming path only.
 func (p *openAIProvider) buildParams(messages []Message, tools []ToolDefinition, streaming bool) openai.ChatCompletionNewParams {
+	// Chat Completions does not replay provider signatures. After a
+	// provider switch, join even signed fragments for templates that
+	// require alternating roles, without changing the saved messages.
+	for i := range messages {
+		if messages[i].ReasoningSignature != "" {
+			messages = foldSplitAnswers(messages, false)
+			break
+		}
+	}
 	oaiMessages := make([]openai.ChatCompletionMessageParamUnion, 0, len(messages))
 	for _, m := range messages {
 		switch m.Role {

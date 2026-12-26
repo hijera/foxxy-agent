@@ -1677,6 +1677,50 @@ test("a lower snapshot crossed by a newer pushed queue waits for a fresh read", 
   );
 });
 
+test.each([true, false])(
+  "an immediate follow-up waits for the local prompt (accepted=%s)",
+  async (accepted) => {
+    await mount();
+    const admission = deferred<Response>();
+    backend.override = (r) => {
+      if (r.path !== "/v1/responses") return undefined;
+      backend.posts.push({
+        sid: A,
+        stream: new ControlledStream(r.init.signal),
+      });
+      return admission.promise;
+    };
+    await send("First message");
+    await act(async () => {
+      fireEvent.change(composer(), { target: { value: "Second message" } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Queue this message" }),
+      );
+    });
+    const queued = () =>
+      backend.count(`/foxxycode/sessions/${A}/queue`, "POST");
+    expect(queued()).toBe(0);
+    await act(async () => {
+      backend.activity.set(A, accepted);
+      admission.resolve(
+        accepted
+          ? backend.posts[0]!.stream.response
+          : json({ error: { message: "Refused" } }, 409),
+      );
+    });
+    if (accepted) {
+      expect(await screen.findByTestId("composer-queue")).toHaveTextContent(
+        "Second message",
+      );
+      expect(queued()).toBe(1);
+    } else {
+      expect(queued()).toBe(0);
+      expect(composer()).toHaveValue("First message\n\nSecond message");
+    }
+    expect(backend.posts).toHaveLength(1);
+  },
+);
+
 test("an old turn end cannot unlock a pending own POST, but its real end releases a wedged reader", async () => {
   await mount();
   const admitted = deferred<Response>();

@@ -150,7 +150,8 @@ func computeContextBreakdown(
 	return b
 }
 
-// conversationText measures the visible, uncompacted conversation, including tool rules.
+// conversationText is the conversation as the provider reads it, the rules a
+// tool call brought in joined to its result, for the token estimates.
 func conversationText(msgs []llm.Message) string {
 	var b strings.Builder
 	for _, m := range msgs {

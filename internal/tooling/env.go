@@ -89,6 +89,9 @@ type Env struct {
 
 	// SetSessionMode switches the session operating mode (e.g. plan to agent). Optional.
 	SetSessionMode func(mode string) error
+	// NextMode records a successful tool-driven switch for the next request.
+	// Calls in the current batch still use the mode they were offered.
+	NextMode string
 
 	// PersistPlanDocument appends a plan_document transcript row after plan_write. Optional.
 	PersistPlanDocument func(doc plans.Document)

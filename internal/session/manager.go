@@ -738,12 +738,14 @@ func (m *Manager) currentSender() acp.UpdateSender {
 }
 
 func (m *Manager) makePersist(st *State) func() {
+	if st != nil {
+		st.setSessionDir(m.store, st.SessionDir)
+	}
 	return func() {
-		if m.store == nil || st == nil || strings.TrimSpace(st.SessionDir) == "" {
+		if m.store == nil || st == nil || strings.TrimSpace(st.GetPersistedSessionDir()) == "" {
 			return
 		}
-		if st.superseded.Load() {
-			// A resumed child took over the bundle or deletion retired it.
+		if st.writerRetired() {
 			return
 		}
 		if err := m.store.Save(st); err != nil {
@@ -1293,9 +1295,9 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 		}
 		return
 	}
-	// Detached work such as title generation may outlive the last turn.
-	// Retire its writer before ForgetPersistedMessages drains in-flight saves
-	// and the tree delete starts removing files.
+	// A detached title request can outlive the turn. Retire this writer
+	// before draining saves and removing the bundle. Merely closing a
+	// session without deleting it still permits the title to arrive.
 	if m.isDeleting(sessionID) {
 		st.supersede()
 	}
@@ -1786,13 +1788,13 @@ func (m *Manager) writeDeferredBundle(ctx context.Context, state *State) error {
 	if err != nil {
 		return fmt.Errorf("session layout: %w", err)
 	}
-	state.setSessionDir(dir)
+	state.setSessionDir(m.store, dir)
 	if err := m.store.Save(state); err != nil {
-		state.setSessionDir("")
+		state.setSessionDir(m.store, "")
 		return fmt.Errorf("session save: %w", err)
 	}
 	if err := m.store.clearSessionInitializing(id); err != nil {
-		state.setSessionDir("")
+		state.setSessionDir(m.store, "")
 		return fmt.Errorf("session clear initialization marker: %w", err)
 	}
 	completed = true

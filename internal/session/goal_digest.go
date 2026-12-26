@@ -68,7 +68,7 @@ func buildGoalDigest(msgs []llm.Message, goal GoalState, implicit bool) string {
 				// not the worker's. Only what follows it is the worker's account.
 				// Each part is clipped on its own: a long request must not leave
 				// the summary out, nor the summary the request.
-				if prompt, summary, ok := SplitInTurnSummary(m.Content); ok {
+				if prompt, summary, ok := SplitInTurnSummary(m); ok {
 					if text := strings.TrimSpace(UserMessageDisplayText(prompt)); text != "" {
 						steps = append(steps, "[the message this turn started with] "+clipRunes(text, goalDigestText))
 					}

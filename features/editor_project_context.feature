@@ -15,3 +15,10 @@ Feature: Editor project metadata is attached to the session context
     And a foxxycode agent session in that VS Code project
     When the user asks about the project setup
     Then the first model request contains the VS Code workspace settings and tasks
+
+  Scenario: A file outside the open tabs can still be read
+    Given a project with IntelliJ module and plugin metadata
+    And a foxxycode agent session in that IntelliJ project
+    And the IDE shows only README.md while sample.txt exists on disk
+    When the user asks to read sample.txt
+    Then the editor snapshot tells the model to check the requested path before reporting it missing

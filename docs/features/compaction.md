@@ -41,7 +41,13 @@ Set `max_context_tokens` when the provider reports no window, or a larger one th
 
 ### Few long turns
 
-Automatic compaction keeps `keep_recent_turns` user turns verbatim when the window holds more than that. When it does not - a session of a few long agent turns, where the context outgrows the window without many prompts - it keeps fewer, down to the prompt being answered, which it never folds. With only that prompt in the window there is nothing to compact: the turn logs it once and continues.
+FoxxyCode first summarises completed turns. It keeps the last `keep_recent_turns` turns intact when possible, reducing that number down to the current turn when there are few older turns.
+
+FoxxyCode can summarise earlier steps of the current turn when only that turn remains or when summarising older turns fails to save space. It skips further automatic attempts to summarise the same older turns during this turn. A step includes a model response and the results of its tool calls. Automatic compaction keeps the last one to four steps intact, so it needs at least two steps. If the request still reaches the threshold, FoxxyCode stops automatically folding steps for the rest of that turn. A successful model switch starts this decision afresh against the new model's window.
+
+The opening request goes ahead of the summary. Its text gets 10% of the window, with a minimum allowance of 300 tokens. For a longer request, FoxxyCode keeps both ends, marks the omission and asks the summariser to preserve requirements, constraints and exact values from the middle. The transcript retains the full text.
+
+If the provider refuses an oversized request before streaming a response, FoxxyCode can compact and retry the step once when automatic compaction is enabled and another iteration is available. It accounts for the provider's limit and the size of the new summary. It retries only if the estimated request size decreases. Recovery can fold even the last step unless an interrupted answer needs continuation. Queued follow-ups after the last step stay intact with their attachments. If there is nothing to fold, compaction fails or the provider refuses again, FoxxyCode reports the overflow.
 
 ## The model can ask for it
 
@@ -67,7 +73,7 @@ That left the session stuck: too large to send, and the only thing that could sh
 
 A summariser that refuses is not the end of it either. `compaction.fallback_models` lists the models tried, in order, when the one before them fails, and the session's own model is the last resort whether or not it is listed - so a `compaction.model` pointing at a deployment that is down, overloaded or gone no longer leaves a full session with no way out (issue #247).
 
-Such a history is now folded in passes. Each pass carries the summary of everything folded so far plus the next run of transcript, both sized against the summariser's own context window (`compaction.model`'s, when it names another model), and answers with one summary covering both. The last pass's answer is what goes into the transcript, so a compaction that took seven calls leaves the session looking exactly like one that took a single call. A pass the provider still refuses is retried with fewer messages, and a single entry too large even on its own is sent with its middle elided, head and tail kept - the fold makes progress rather than stopping on the one message it exists to fold away. `POST /foxxycode/sessions/{id}/compact` reports the passes as `steps`.
+Such a history is now folded in passes. Each pass carries the summary of everything folded so far plus the next run of transcript, both sized against the summariser's own context window (`compaction.model`'s, when it names another model), and answers with one summary covering both. The last pass's answer is what goes into the transcript, so a compaction that took seven calls leaves the session looking exactly like one that took a single call. If the provider refuses a pass for size, FoxxyCode can retry with fewer messages. Once it drops older reference summaries to make room, it leaves them out for the rest of this compaction. Each pass still includes the running summary from the previous pass. A fallback model starts with the original batch for that pass. For a single oversized entry FoxxyCode normally sends the beginning and end. When the opening request of the current turn has already been shortened in front of the summary, FoxxyCode sends the full request to the summariser in successive parts, even on retries. `POST /foxxycode/sessions/{id}/compact` reports the passes as `steps`.
 
 ## What the session shows while it runs
 
@@ -80,7 +86,9 @@ The row a compaction draws for itself is live: it reaches whoever is watching th
 
 ## What is kept and what is summarised
 
-The boundary is the `keep_recent_turns`-th most recent user message (2 by default). Everything from that message on - the user turns, the replies and the tool activity after each - stays verbatim. Everything before it is sent to the summariser as a flattened transcript, tool calls rendered as labelled lines, and is replaced in the model's view by one summary row inserted at the boundary. A previous summary is part of the older history, so a second compaction folds it into the new one and the model always sees exactly one. With `keep_recent_turns: 0`, `/compact` summarises the whole window. Automatic compaction still keeps the prompt being answered.
+For a turn boundary, `keep_recent_turns` sets how many recent user turns to retain (2 by default). Messages, replies and tool results from that boundary onward stay intact. The summariser reads earlier messages as a flattened transcript with labelled tool calls. With `keep_recent_turns: 0`, `/compact` summarises all messages after the last summary.
+
+Each compaction adds a summary block. The model reads the chain of blocks from oldest to newest, followed by the remaining messages. When the chain exceeds 33% of the window and has at least three blocks, FoxxyCode tries to merge two or more of the oldest blocks. The newest stays separate. FoxxyCode sends the full text of each summary being merged, splitting it across passes when needed, including on retries. This preserves access to requirements from the middle of a shortened opening request. If the summariser stops at `max_tokens`, FoxxyCode tries the next available summariser. If none produces a complete summary or the merged block would cost more tokens than the blocks it replaces, the existing blocks stay in context. When automatically extending the chain, FoxxyCode discards a summary if the request would stay at or above the threshold without getting smaller.
 
 The summary is requested from `compaction.model` when set, otherwise from the session's model, with a fixed system prompt that asks, in order, for the user's goals and constraints, the decisions taken and the approaches rejected, the state of the work, the exact paths, names, commands and values that matter, and the open questions and next steps. The result-eviction projection below is applied to the history first, so a page the model had already moved past is not summarised in full.
 
@@ -88,9 +96,11 @@ The project rules a tool result or a message carried are not summarised: a rule 
 
 ## The summary row and the context estimate
 
-The summary row is a user-role message flagged `compaction_summary` that starts with `The earlier conversation was compacted. Summary of the compacted part:`; the model's window begins at the latest such row, and the rows before it stay in `messages.json` for the transcript only. `PreCompact` hooks run before either trigger and may veto it, `PostCompact` hooks receive the summary ([Hooks](hooks.md#events)).
+A summary row has the `user` role and the `compaction_summary` flag. The `compaction_block` flag marks a continuation of the chain. After a merge the model sees the merged summary and all newer blocks. The original messages and earlier summaries remain in `messages.json`. `PreCompact` hooks can veto compaction and `PostCompact` hooks receive the summary ([Hooks](hooks.md#events)).
 
-After a compaction the context estimate is recomputed and published as a `usage_update` with `used` and `size`, which is what the composer's context ring and the console footer's context percentage show; `GET /foxxycode/sessions/{id}/stats` returns the same breakdown by category. Every client of a shared session reads the smaller number: the tab that sent the turn from its own stream, another tab watching the turn from `GET /foxxycode/sessions/{id}/composer-stream` (the same frames), and a tab that only views the session from the stats it reloads when `turn_ended` arrives. A compaction folds the turns before the kept tail, so the numbers fall when the bulk of the context sits in older turns; a large last message stays verbatim until newer turns push it past `keep_recent_turns`.
+After compaction, FoxxyCode publishes the new context estimate as a `usage_update` with `used` and `size`. The composer's context ring and the console footer show this estimate. `GET /foxxycode/sessions/{id}/stats` returns the breakdown by category. The tab that sent the turn receives the update on its own stream. Another tab watching the turn receives it on `GET /foxxycode/sessions/{id}/composer-stream`. A tab that only views the session reloads the stats when `turn_ended` arrives.
+
+When FoxxyCode folds earlier turns, it keeps the messages in the recent turns selected by `keep_recent_turns` verbatim. When it folds steps within the current turn, a long opening request may appear before the summary with only its beginning and end. The transcript always retains the full request.
 
 The Context popover places a manual compaction action beside its title. With automation enabled it shows the configured threshold, such as **Compact at 80%** (the default `threshold_percent`); with `auto_enable: false` it shows **Compact now**. Clicking starts the same `POST /foxxycode/sessions/{id}/compact` action as `/compact`, shows progress and refreshes the transcript and context indicator when it finishes.
 
@@ -111,9 +121,9 @@ In the web UI the summary is a foldout row labelled **context compacted**, style
 
 ## Upgrading from OpenCode
 
-FoxxyCode uses the Coddy 1.2.72 compaction engine. It can summarize short histories on demand, preserves the tool call that requested compaction, and replays from the latest summary without changing archived messages. [Coddy 1.2.72 source](https://github.com/coddy-project/coddy-agent/blob/1.2.72/internal/agent/compact.go)
+FoxxyCode uses the Coddy 1.2.72 compaction engine. It can summarize short histories on demand, preserves the tool call that requested compaction, and replays the summary chain without changing archived messages. [Coddy 1.2.72 source](https://github.com/coddy-project/coddy-agent/blob/1.2.72/internal/agent/compact.go)
 
-A config with `compaction.engine: opencode` switches to Coddy when loaded. FoxxyCode logs the change at startup or reload, and `--test-config` reports it with the setting's line number. The original YAML stays as written. Existing sessions resume from their latest OpenCode summary, which Coddy includes the next time it folds the history.
+A config with `compaction.engine: opencode` switches to Coddy when loaded. FoxxyCode logs the change at startup or reload, and `--test-config` reports it with the setting's line number. The original YAML stays as written. In existing sessions the latest OpenCode summary starts the chain.
 
 Remove `compaction.engine` or change it to `coddy` to clear the notice. The legacy spelling `foxxycode` still resolves to Coddy. OpenCode configurations keep their effective automatic threshold during migration. To keep the old default after removing or changing the engine setting, set `threshold_percent: 85` explicitly. The old `compaction.max_tokens` can be removed because Coddy ignores it.
 
@@ -127,7 +137,9 @@ Paging a large file or running a wide search would otherwise pin every result in
 [evicted: internal/agent/react.go was modified after this read; re-read for current contents]
 ```
 
-A result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. A successful write to a file (`write`, `edit`, `apply_patch`, `mv`, `rm`, `touch`, `mkdir`, `rmdir`; not a denied or failed call) makes every earlier read of that file and every grep whose search root or hits touched it stale, pinned or not: they collapse with the "was modified" placeholder so the model re-reads current contents. Results at or below `min_result_bytes` (2000) are never candidates. The tool descriptions tell the model all of this, and `keep_result` is offered in every mode, ask mode included.
+A `read` or `grep` result survives when it is inside the working window - the `keep_recent` most recent candidates (2 by default, so a read and a grep can be compared) - or when the model marked it useful: `keep: true` on the `read` or `grep` call itself, or a later `keep_result` call naming the page (`path`, optionally `offset` and `limit`) or the search (`pattern`, optionally `path`). `keep_result` reads nothing; the call recorded in the history is the pin. A successful write to a file (`write`, `edit`, `apply_patch`, `mv`, `rm`, `touch`, `mkdir`, `rmdir`; not a denied or failed call) makes every earlier read of that file and every grep whose search root or hits touched it stale, pinned or not: they collapse with the "was modified" placeholder so the model re-reads current contents. Results at or below `min_result_bytes` (2000) are never candidates. The tool descriptions tell the model all of this, and `keep_result` is offered in every mode, ask mode included.
+
+Listings from `glob`, `print_tree`, `websearch` and `webfetch` share a separate window. FoxxyCode keeps all listings from the last three steps with a listing larger than `min_result_bytes`. Parallel calls in one assistant message count as one step. Smaller results stay intact and do not use a slot. A successful write affecting a listed directory makes earlier `glob` and `print_tree` results stale even within those three steps. Skipped writes leave the listing valid. Listings cannot be pinned, and `keep_recent` has no effect on them.
 
 Eviction is the second projection over the same history: the persisted transcript keeps every result in full, and `GET /foxxycode/sessions/{id}/tool-calls/{toolCallId}` serves it. It complements `tools.output_limits`, the per-tool line caps that bound a result when it is produced ([config.yaml reference](../reference/config.md#toolsoutput_limits)).
 
@@ -154,8 +166,8 @@ compaction:
 | `threshold_percent` | `80` | the automatic trigger, as a percent of the model's [context window](#the-context-window) |
 | `keep_recent_turns` | `2` | user turns (with the activity after each) that stay verbatim |
 | `model` | `""` | a `models[].model` for the summariser when the session's model should not summarise its own history |
-| `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results |
-| `result_eviction.keep_recent` | `2` | most recent candidates kept as the working window |
+| `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results and listings |
+| `result_eviction.keep_recent` | `2` | number of recent `read` and `grep` results kept together |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
 | `result_eviction.start_percent` | `50` | how full the context must be before eviction starts; `0` evicts from the first result |
 
@@ -166,19 +178,24 @@ throws away the cached copy of every message behind it. With a sliding working
 window that happens on nearly every step, and a long conversation is then
 reprocessed at full price to save a few thousand tokens the window was not short
 of yet. Below the mark the history therefore goes out exactly as the provider
-already has it; above it, the room matters more than the cache. Agent requests
-measure the threshold against the resolved context window. A compaction
-summarizer lifts the gate: eviction applies whenever it is enabled, even below
-`start_percent`, so a read made stale by a later write is not summarized as
-current. When eviction applies, it inspects the whole visible window for writes
+already has it; above it, the room matters more than the cache.
+
+When eviction is enabled, `read` and `grep` use the model entry's
+`max_context_tokens` for this threshold. If it is unset, their results are
+eligible immediately. Listing tools use the [resolved context window](#the-context-window),
+including the provider's window or the default. The summarizer ignores
+`start_percent` for `read` and `grep` so it can discard stale results before
+summarizing a later write. Listings still use the threshold. After a context
+overflow, the agent lifts both thresholds for the rest of the turn. When eviction applies, it inspects the whole visible window for writes
 and pins before sending the older turns to the summarizer. See *The turn context block* in
 [react-agent.md](../contributing/react-agent.md) for the other half of the same
 story - what FoxxyCode stopped putting in the system prompt for the same reason.
 
-The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`). The window the threshold is a percent of belongs to the model entry: its `max_context_tokens`, else what its provider reports, else 128000 ([The context window](#the-context-window)).
+The field table with types and validation is in the [config.yaml reference](../reference/config.md#compaction); the keys are ordinary settings, editable in the web UI's Settings on the **Context compaction** tab, which follows **ReAct loop** because it is the same loop deciding what to send the model (`#/settings/compaction`). The window for automatic compaction belongs to the model entry: its `max_context_tokens`, else what its provider reports, else 128000 ([The context window](#the-context-window)).
 
 ## Testing
 
+- `features/context_in_turn_compaction.feature`, `internal/agent/compact_in_turn_test.go` and `internal/agent/context_overflow_test.go` cover compaction within a turn and recovery after a refusal. `internal/agent/compact_merge_test.go` covers merges and fallback to another summariser.
 - Executable specs in `features/`: `context_compaction.feature` (the kept turns, the summary in the next request, the smaller context over ACP, a history folded in passes with the row the client watches, and the model folding its own history through `compact_context`; harness `internal/agent/bdd_compaction_test.go`), `context_compaction_command.feature` (`/compact` over the prompt surface and the REST endpoint; `external/httpserver/bdd_compaction_http_test.go`), `context_compaction_auto.feature` (a prompt over the threshold compacts before the reply, and a model without `max_context_tokens` compacts at the window its provider reports, the one `GET /v1/models` shows; `external/httpserver/bdd_compaction_auto_test.go`), `context_result_eviction.feature` (marked pages and searches survive, unmarked ones collapse, the output limit; `internal/agent/bdd_result_eviction_test.go`).
 - Unit tests: `internal/session/compaction_test.go` (the split index and the visible window), `internal/session/context_window_test.go` (the resolution order, which providers are asked, the listing cache and its bounded wait), `internal/llm/model_list_test.go` (the window fields of a listing), `internal/agent/react_test.go` (the threshold, the fewer kept turns, the resumed turn), `internal/agent/compact_fold_test.go` (the pass budget and its floor, where a pass is cut, an entry elided because it does not fit alone, the retry on a refused pass, and the prompt being answered surviving `keep_recent_turns: 0`), `internal/agent/result_eviction_test.go` (pins, staleness, placeholders), `internal/config/compaction_test.go` (defaults and validation).
 - Live, against a real provider:

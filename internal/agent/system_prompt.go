@@ -26,10 +26,17 @@ func joinNonEmptyPromptBlocks(parts ...string) string {
 	return strings.Join(b, "\n\n")
 }
 
+// loadSkillToolName is the tool the hint below sends the model to.
+const loadSkillToolName = "load_skill"
+
+// loadSkillHint tells the model it may pull a catalogued skill's full instructions
+// into the turn on its own via the load_skill tool (model-driven auto-discovery).
+const loadSkillHint = "When the user's request matches one of the slash commands above, call the `load_skill` tool with that command's name to load its full instructions before acting."
+
 // buildSkillsPromptMarkdown merges the slash catalog and bodies of context-matched non-command skills.
 // Slash-command bodies (invoked via /name) are NOT included here — they are injected directly into
 // the user message by buildMessages so the LLM sees them close to the user's request.
-func buildSkillsPromptMarkdown(allLoaded []*skills.Skill, active []*skills.Skill) string {
+func buildSkillsPromptMarkdown(allLoaded []*skills.Skill, active []*skills.Skill, autoDiscovery ...bool) string {
 	activeDedup := skills.DedupeSkillsByCanonicalName(active)
 	skillSums := skills.ListSkills(allLoaded)
 	catalogNameSet := make(map[string]struct{}, len(skillSums))
@@ -52,6 +59,9 @@ func buildSkillsPromptMarkdown(allLoaded []*skills.Skill, active []*skills.Skill
 	}
 
 	catalog := skills.BuildSlashCatalogMarkdown(skillSums)
+	if len(autoDiscovery) > 0 && autoDiscovery[0] && len(skillSums) > 0 {
+		catalog = joinNonEmptyPromptBlocks(catalog, loadSkillHint)
+	}
 	section := skills.BuildSystemPromptSection(activeForSection)
 	return joinNonEmptyPromptBlocks(catalog, section)
 }
@@ -116,7 +126,7 @@ func (a *Agent) buildSystemPrompt(mode string, activeSkills []*skills.Skill, too
 // the whole conversation each time. The rules and instructions blocks do not
 // move between turns either (standingParts).
 func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill, toolDefs []llm.ToolDefinition) *systemPromptBuild {
-	promptsDir := a.cfg.Prompts.ResolvedDir(a.state.GetCWD())
+	tpl := a.promptTemplates()
 	clock := a.now().UTC()
 	if a.subagent != nil && strings.TrimSpace(a.subagent.PromptTemplate) != "" {
 		return a.buildTemplatedChildPrompt(mode, toolDefs, clock)
@@ -137,19 +147,16 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 	if mode == "plan" {
 		discardedPlans = discardedPlansPromptBlock(a.state.DiscardedPlanSlugs())
 	}
-	skillsMD := buildSkillsPromptMarkdown(a.state.GetSkills(), activeSkills)
+	// The hint to call load_skill is printed only when the toolset offers the
+	// tool.
+	skillsMD := buildSkillsPromptMarkdown(a.state.GetSkills(), activeSkills,
+		a.cfg.Skills.AutoDiscoveryEnabled() && offersTool(toolDefs, loadSkillToolName))
 	toolsMD := tools.FormatDefinitionsForPrompt(toolDefs)
-	// The per-provider template variants are settled first: whether the chosen
-	// template renders {{.Rules}} decides what the instructions block leaves out.
-	var promptVariants []string
-	if a.cfg.Prompts.PerProviderEnabled() {
-		promptVariants = a.promptVariants()
-	}
 	intellijContextMD := session.LoadIntelliJProjectContext(a.state.GetCWD())
 	vscodeContextMD := session.LoadVSCodeProjectContext(a.state.GetCWD())
 	standing := a.standingParts()
 	rulesMD := joinNonEmptyPromptBlocks(standing.Docs, standing.Rules)
-	full := a.renderWithDocuments(mode, promptsDir, standing, prompts.TemplateData{
+	full := a.renderWithDocuments(mode, tpl, standing, prompts.TemplateData{
 		CWD:            a.state.GetCWD(),
 		Skills:         skillsMD,
 		Rules:          rulesMD,
@@ -200,9 +207,7 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 		RulesMD:  joinNonEmptyPromptBlocks(rulesMD, standing.User),
 		ToolDefs: toolDefs,
 		Clock:    clock,
-		// The variant list is the one this render resolved, so the verdict
-		// follows the footer the provider family actually got.
-		Volatile: prompts.RendersVolatile(mode, promptVariants, promptsDir, a.cfg.Prompts.AgentFile(), a.cfg.Prompts.PlanFile(), a.cfg.Prompts.DocsFile(), a.cfg.Prompts.AskFile()),
+		Volatile: prompts.RendersVolatile(mode, tpl),
 	}
 	// Counted with the block its requests will carry, as the loop counts every
 	// step: this is the estimate usage_update reports before the first model call
@@ -210,6 +215,26 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 	a.setDocumentKeys(standing.Keys)
 	a.refreshContextBreakdown(build, a.buildTurnContext(build))
 	return build
+}
+
+// promptTemplates says where the session's mode templates are read from:
+// prompts.dir resolved against the session's workspace (empty for the
+// built-in templates) and the files prompts.agent_prompt, plan_prompt and
+// ask_prompt name in it.
+func (a *Agent) promptTemplates() prompts.Templates {
+	p := &a.cfg.Prompts
+	var variants []string
+	if p.PerProviderEnabled() {
+		variants = a.promptVariants()
+	}
+	return prompts.Templates{
+		Dir:      p.ResolvedDir(a.state.GetCWD()),
+		Agent:    p.AgentFile(),
+		Plan:     p.PlanFile(),
+		Docs:     p.DocsFile(),
+		Ask:      p.AskFile(),
+		Variants: variants,
+	}
 }
 
 // renderWithDocuments renders the template of mode and makes sure the
@@ -225,13 +250,9 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 // and the documents, the always-on rules and the user's files all follow it.
 // Every decision depends on the template and the generation's files only, so
 // the system message is the same on every turn of a generation.
-func (a *Agent) renderWithDocuments(mode, promptsDir string, standing *session.RulesPrompt, data prompts.TemplateData) string {
+func (a *Agent) renderWithDocuments(mode string, tpl prompts.Templates, standing *session.RulesPrompt, data prompts.TemplateData) string {
 	render := func(d prompts.TemplateData) (string, bool) {
-		var variants []string
-		if a.cfg.Prompts.PerProviderEnabled() {
-			variants = a.promptVariants()
-		}
-		return prompts.RenderCheckedForVariants(mode, variants, promptsDir, a.cfg.Prompts.AgentFile(), a.cfg.Prompts.PlanFile(), a.cfg.Prompts.DocsFile(), a.cfg.Prompts.AskFile(), d)
+		return prompts.RenderChecked(mode, tpl, d)
 	}
 	full, ok := render(data)
 	if !ok {

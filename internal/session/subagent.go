@@ -386,7 +386,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 			return nil, fmt.Errorf("subagent session layout: %w", err)
 		}
 	}
-	state.setSessionDir(sessionDir)
+	state.setSessionDir(m.store, sessionDir)
 	if prior != nil {
 		restoreContextBreakdown(state)
 	}
@@ -1007,7 +1007,7 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 				pool.StopSession(rootID)
 			}
 			m.ForgetLiveSession(rootID)
-			m.store.ForgetPersistedMessages(dir)
+			m.store.retireBundle(dir)
 			m.store.ForgetChildDir(rootID)
 			return nil
 		}
@@ -1088,7 +1088,7 @@ func (m *Manager) deleteSessionTree(rootID string, pool *bgtask.Pool, onlyEmpty 
 		// A node that was not live any more may still have its history
 		// remembered by the store from an earlier save.
 		dir := m.store.SessionPath(n.ID)
-		m.store.ForgetPersistedMessages(dir)
+		m.store.retireBundle(dir)
 		if emptyUnlock != nil {
 			unlock := emptyUnlock
 			emptyUnlock = nil

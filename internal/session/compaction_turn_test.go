@@ -567,7 +567,7 @@ func TestNewInTurnCompactionSummaryMessage(t *testing.T) {
 func TestSplitInTurnSummary(t *testing.T) {
 	t.Run("an in-turn row splits into the opening message and the summary", func(t *testing.T) {
 		row := NewInTurnCompactionSummaryMessage("fix the build\n\nthen explain why", "  steps one to four  ", "m")
-		prompt, summary, ok := SplitInTurnSummary(row.Content)
+		prompt, summary, ok := SplitInTurnSummary(row)
 		if !ok || prompt != "fix the build\n\nthen explain why" || summary != "steps one to four" {
 			t.Fatalf("got %q / %q ok = %v", prompt, summary, ok)
 		}
@@ -577,7 +577,7 @@ func TestSplitInTurnSummary(t *testing.T) {
 		quoting := NewCompactionSummaryMessage("the row said:\n\n"+inTurnSummaryPreamble+"and more", "m")
 		quotingRow := NewCompactionSummaryMessage("the row said:\n\n"+NewInTurnCompactionSummaryMessage("p", "s", "m").Content, "m")
 		for _, content := range []string{NewCompactionSummaryMessage("a summary", "m").Content, quoting.Content, quotingRow.Content} {
-			if prompt, summary, ok := SplitInTurnSummary(content); ok {
+			if prompt, summary, ok := SplitInTurnSummary(llm.Message{Content: content}); ok {
 				t.Fatalf("split a plain row into %q / %q", prompt, summary)
 			}
 		}
@@ -589,42 +589,75 @@ func TestSplitInTurnSummary(t *testing.T) {
 			"fix the build",
 			"fix the build\n\nThe text above is the message this turn started with",
 			// What a replay shows: the preamble with no opening message in front.
-			SummaryReplayText(NewInTurnCompactionSummaryMessage("p", "s", "m").Content),
+			SummaryReplayText(NewInTurnCompactionSummaryMessage("p", "s", "m")),
 		} {
-			if _, _, ok := SplitInTurnSummary(content); ok {
+			if _, _, ok := SplitInTurnSummary(llm.Message{Content: content}); ok {
 				t.Fatalf("%q was taken for an in-turn row", content)
 			}
 		}
 	})
 
-	t.Run("the first occurrence of the preamble is the boundary", func(t *testing.T) {
+	t.Run("quoted preambles on either side of the stored boundary", func(t *testing.T) {
 		// A summary that quotes the preamble keeps the quote.
 		row := NewInTurnCompactionSummaryMessage("the request", "it said:\n\n"+inTurnSummaryPreamble+"tail", "m")
-		prompt, summary, ok := SplitInTurnSummary(row.Content)
+		prompt, summary, ok := SplitInTurnSummary(row)
 		if !ok || prompt != "the request" || !strings.Contains(summary, "it said:") || !strings.HasSuffix(summary, "tail") {
 			t.Fatalf("got %q / %q ok = %v", prompt, summary, ok)
 		}
-		// A request that quotes it is the one input that is misread: what follows
-		// the quote is taken for the summary.
-		quoting := NewInTurnCompactionSummaryMessage("see:\n\n"+inTurnSummaryPreamble+"and then fix it", "s", "m")
-		prompt, _, ok = SplitInTurnSummary(quoting.Content)
-		if !ok || prompt != "see:" {
-			t.Fatalf("got %q ok = %v: the documented misreading changed", prompt, ok)
+		request := "see:\n\n" + inTurnSummaryPreamble + "and then fix it"
+		quoting := NewInTurnCompactionSummaryMessage(request, "s", "m")
+		prompt, summary, ok = SplitInTurnSummary(quoting)
+		if !ok || prompt != request || summary != "s" {
+			t.Fatalf("got %q / %q ok=%v", prompt, summary, ok)
 		}
 	})
 }
 
+func TestInTurnSummaryBoundarySurvivesPersistence(t *testing.T) {
+	request := NewCompactionBlockMessage("quoted", "m", true).Content + "\n\nCheck café"
+	for _, short := range []bool{false, true} {
+		row := InTurnPrompt{Text: request, Shortened: short}.SummaryMessage("done", "m")
+		data, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var loaded llm.Message
+		if err := json.Unmarshal(data, &loaded); err != nil {
+			t.Fatal(err)
+		}
+		got, summary, ok := SplitInTurnSummary(loaded)
+		if !ok || got != request || summary != "done" || strings.Contains(SummaryReplayText(loaded), "quoted") {
+			t.Fatalf("after reload: prompt=%q summary=%q ok=%v", got, summary, ok)
+		}
+		loaded.CompactionPromptBytes = 0
+		if _, _, ok := SplitInTurnSummary(loaded); ok {
+			t.Fatal("legacy plain summary mistaken for an opening request")
+		}
+		legacy := InTurnPrompt{Text: "original", Shortened: short}.SummaryMessage("done", "m")
+		legacy.CompactionPromptBytes = 0
+		if got, summary, ok := SplitInTurnSummary(legacy); !ok || got != "original" || summary != "done" {
+			t.Fatal("could not read a legacy in-turn row")
+		}
+		for _, n := range []int{-1, 1, len(row.Content) + 1} {
+			loaded.CompactionPromptBytes = n
+			if _, _, ok := SplitInTurnSummary(loaded); ok {
+				t.Fatalf("invalid boundary %d accepted", n)
+			}
+		}
+	}
+}
+
 func TestSummaryReplayText(t *testing.T) {
-	plain := NewCompactionSummaryMessage("a summary", "m").Content
-	if got := SummaryReplayText(plain); got != plain {
+	plain := NewCompactionSummaryMessage("a summary", "m")
+	if got := SummaryReplayText(plain); got != plain.Content {
 		t.Fatalf("a plain row must be replayed as stored, got %q", got)
 	}
 	row := NewInTurnCompactionSummaryMessage("fix the build", "steps one to four", "m")
-	got := SummaryReplayText(row.Content)
+	got := SummaryReplayText(row)
 	if got != inTurnSummaryPreamble+"steps one to four" || strings.Contains(got, "fix the build") {
 		t.Fatalf("an in-turn row must be replayed from its preamble on, got %q", got)
 	}
-	if again := SummaryReplayText(got); again != got {
+	if again := SummaryReplayText(llm.Message{Content: got}); again != got {
 		t.Fatalf("the replay text read again changed: %q", again)
 	}
 }
@@ -826,5 +859,19 @@ func TestTurnStepSplitKeepsAContinuedAnswerTogether(t *testing.T) {
 	}
 	if got := ContinuedAnswer(msgs[idx:], len(msgs)-idx-2); got != "button" {
 		t.Fatalf("continued answer = %q", got)
+	}
+}
+
+func TestZeroKeptStepsPreservePendingFollowUps(t *testing.T) {
+	turn := concatMessages([]llm.Message{userMsg("fix")}, stepOf("c1"))
+	end := len(turn)
+	turn = append(turn, followUpMsg("read the screenshot"), followUpMsg("and check the footer"))
+	if idx, ok := TurnStepSplitIndex(turn, 0); !ok || idx != end {
+		t.Fatalf("zero-step split=%d ok=%v want %d", idx, ok, end)
+	}
+	row := NewInTurnCompactionSummaryMessage("fix", "read the file", "m")
+	msgs := concatMessages(turn[:end], []llm.Message{row}, turn[end:], []llm.Message{assistantMsg("done"), userMsg("next")})
+	if idx, ok := CompactionSplitIndex(msgs, 1); !ok || idx != len(msgs)-1 {
+		t.Fatalf("next turn cannot fold the answered follow-ups: idx=%d ok=%v", idx, ok)
 	}
 }
