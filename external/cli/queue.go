@@ -257,6 +257,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
+	images = append(images, a.imagePartsFor(body)...)
 	a.runQueueRequest(sessionID, func() queueResult {
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
