@@ -1369,6 +1369,11 @@ func (f *FileStore) Save(state *State) error {
 	msgMu := f.pathMutex(msgPath)
 	msgMu.Lock()
 	defer msgMu.Unlock()
+	// Deletion waits on msgMu before removing the bundle. A queued save
+	// must not even open its lock file once that writer has been retired.
+	if state.superseded.Load() {
+		return nil
+	}
 	unlock, err := f.lockSessionBundle(dir)
 	if err != nil {
 		return err

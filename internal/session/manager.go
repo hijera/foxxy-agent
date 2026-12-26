@@ -743,9 +743,7 @@ func (m *Manager) makePersist(st *State) func() {
 			return
 		}
 		if st.superseded.Load() {
-			// Another state owns the bundle now (a resumed child took over
-			// the copy a surface had loaded): two writers would put the older
-			// history back over the run's.
+			// A resumed child took over the bundle or deletion retired it.
 			return
 		}
 		if err := m.store.Save(st); err != nil {
@@ -1294,6 +1292,12 @@ func (m *Manager) ForgetLiveSession(sessionID string) {
 			<-done
 		}
 		return
+	}
+	// Detached work such as title generation may outlive the last turn.
+	// Retire its writer before ForgetPersistedMessages drains in-flight saves
+	// and the tree delete starts removing files.
+	if m.isDeleting(sessionID) {
+		st.supersede()
 	}
 	done := make(chan struct{})
 	if m.closingSessions == nil {
