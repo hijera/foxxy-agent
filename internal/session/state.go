@@ -333,9 +333,8 @@ type State struct {
 	// child's transcript a surface loaded to show it. Set before the state is
 	// published and never changed, so it is read without the lock.
 	childRun bool
-	// superseded is raised on a loaded copy of a child's transcript when a
-	// resumed run takes its live entry over: from then on the copy's persist
-	// hook writes nothing, since the run's state owns the bundle.
+	// superseded stops a former writer when a resumed child takes over
+	// the bundle or the manager retires the state for deletion.
 	superseded atomic.Bool
 	// Bound with the directory under mu. Shared across unloads until deletion.
 	bundleDeleted *atomic.Bool
@@ -697,8 +696,7 @@ func (s *State) Subagent() *SubagentMeta {
 	return &out
 }
 
-// supersede retires a writer when its bundle is deleted or taken over by
-// another state of the same session.
+// supersede permanently withdraws this state's right to write the bundle.
 func (s *State) supersede() { s.superseded.Store(true) }
 
 func (s *State) writerRetired() bool {

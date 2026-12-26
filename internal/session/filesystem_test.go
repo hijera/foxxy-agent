@@ -1413,6 +1413,29 @@ func TestForgettingASessionDropsItsRememberedHistory(t *testing.T) {
 	}
 }
 
+// A detached title completion can arrive after the manager has dropped
+// the session, while DeleteSessionTree is still removing its files.
+func TestDeletingSessionRejectsLateTitleSave(t *testing.T) {
+	fs, st := savedState(t, "sess_ephemeral", 2)
+	m := NewManager(reloadTestConfig(t), nil, nil, slog.Default(), "", fs)
+	st.SetPersistHook(m.makePersist(st))
+	m.sessions[st.ID] = st
+	m.markDeleting([]string{st.ID}, true)
+	defer m.markDeleting([]string{st.ID}, false)
+	m.ForgetLiveSession(st.ID)
+
+	// Model the interval after the metadata is unlinked but before the
+	// bundle directory and its lock file are gone.
+	meta := filepath.Join(st.SessionDir, sessionMetaFile)
+	if err := os.Remove(meta); err != nil {
+		t.Fatal(err)
+	}
+	st.SetTitleAuto("late title")
+	if _, err := os.Stat(meta); !os.IsNotExist(err) {
+		t.Fatalf("late title write recreated deleted metadata: %v", err)
+	}
+}
+
 // A session deleted while nobody had it open is not in the live map, but the
 // store may still remember the history it wrote for it.
 func TestDeletingASessionTreeDropsItsRememberedHistory(t *testing.T) {

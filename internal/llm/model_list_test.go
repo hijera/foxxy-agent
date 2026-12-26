@@ -14,6 +14,15 @@ import (
 	"time"
 )
 
+func TestListModelsRejectsInvalidBaseBeforeDial(t *testing.T) {
+	for _, base := range []string{"///", " / ", "http:///", "ftp://localhost", "localhost:8080"} {
+		_, err := ListModels(context.Background(), ProviderInput{Type: "openai", BaseURL: base, ProxyURL: "http://127.0.0.1:1"})
+		if err == nil || !strings.Contains(err.Error(), "invalid provider API base") {
+			t.Errorf("base %q: expected address validation before transport, got %v", base, err)
+		}
+	}
+}
+
 func TestListModelsOpenAI(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/models" {

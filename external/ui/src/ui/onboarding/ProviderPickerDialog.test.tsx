@@ -143,21 +143,6 @@ describe("ProviderPickerDialog", () => {
       if (url === "/foxxycode/config" && init?.method === "PUT") {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
-      if (url === "/v1/models") {
-        // Real shape: synthetic agent/plan/docs/ask pseudo-models (owned_by
-        // "foxxycode") come first, then the configured provider models.
-        return new Response(
-          JSON.stringify({
-            data: [
-              { id: "agent", owned_by: "foxxycode" },
-              { id: "plan", owned_by: "foxxycode" },
-              { id: "docs", owned_by: "foxxycode" },
-              { id: "openai/gpt-4o", owned_by: "openai" },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
       if (url === "/foxxycode/providers/models-probe") {
         const body = JSON.parse(String(init?.body || "{}"));
         if (body.type === "codex") {
@@ -172,7 +157,11 @@ describe("ProviderPickerDialog", () => {
         return new Response(
           JSON.stringify({
             ok: true,
-            models: [{ id: "neuraldeep-chat" }, { id: "qwen-3", vision: true }],
+            models: [
+              { id: "neuraldeep-chat" },
+              { id: "qwen-3", vision: true },
+              { id: "qwen3.6-35b-a3b" },
+            ],
           }),
           { status: 200 },
         );
@@ -302,35 +291,968 @@ describe("ProviderPickerDialog", () => {
     expect(onSkip).toHaveBeenCalled();
   });
 
-  it("test connection probes models", async () => {
-    renderPicker({});
-    fireEvent.change(screen.getByTestId("provider-api-key"), {
-      target: { value: "sk-test" },
-    });
-    fireEvent.click(screen.getByTestId("provider-test"));
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-test-ok")).toBeTruthy(),
+  const control = (field: string) => screen.getByTestId("provider-" + field);
+  const input = (field: string) => control(field) as HTMLInputElement;
+  const change = (field: string, value: string) =>
+    fireEvent.change(input(field), { target: { value } });
+  const deferNextRequest = () => {
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
     );
-    expect(fetchMock).toHaveBeenCalledWith("/v1/models");
+    return finish;
+  };
+  const testCatalog = async (...ids: string[]) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: ids.map((id) => ({ id })) }),
+    );
+    await act(async () => {
+      fireEvent.click(control("test"));
+    });
+    expect(screen.getByTestId("provider-test-ok")).toBeTruthy();
+  };
+  const saveConfig = async () => {
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    const call = fetchMock.mock.calls.find(
+      ([, init]) => init?.method === "PUT",
+    );
+    expect(call).toBeDefined();
+    return JSON.parse(String(call![1].body));
+  };
+
+  const openCompatible = (base = "https://provider.test/v1") => {
+    fireEvent.click(control("card-compatible"));
+    change("api-base", base);
+  };
+  const catalogRequests = () =>
+    fetchMock.mock.calls.filter(
+      ([url]) => url === "/foxxycode/providers/models-probe",
+    );
+
+  it("locks connection fields and cancels pending discovery while saving", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "test");
+    change("model-id", "chat");
+    const release = deferNextRequest();
+    fireEvent.click(control("save"));
+    for (const field of ["api-base", "api-key", "proxy", "proxy-edit"])
+      expect(input(field).disabled).toBe(true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    await act(async () => release(Response.json({})));
+    expect(input("api-key").disabled).toBe(false);
   });
 
-  it("test connection does not auto-select the synthetic agent pseudo-model", async () => {
-    // Uses the default (openai) preset, whose model field starts empty, so the
-    // test-connection auto-select fires and must skip the synthetic pseudo-models.
+  it("keeps the selected model capabilities when a key is padded", async () => {
+    renderPicker({});
+    openCompatible("");
+    change("api-key", "fake");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: [{ id: "text-chat", vision: false }] }),
+    );
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "text-chat" }));
+    change("api-key", " fake ");
+    expect(control("multimodal-note")).toBeTruthy();
+    const body = await saveConfig();
+    expect(body.providers[0].api_key).toBe("fake");
+    expect(body.models[0].multimodal).toBe(false);
+  });
+
+  it("keeps other providers and models when setup runs again", async () => {
+    const others = [
+      {
+        name: "existing",
+        type: "openai",
+        api_base: "https://existing.test/v1",
+      },
+      { name: "local", type: "openai" },
+    ];
+    const models = [
+      { model: "existing/chat", temperature: 0.5 },
+      { model: "local/a", stream: false },
+    ];
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        revision: "rev",
+        providers: others,
+        models,
+        agent: { model: "existing/chat", max_turns: 17 },
+      }),
+    );
+    renderPicker({});
+    change("api-key", "typed");
+    const body = await saveConfig();
+    expect(body.providers).toEqual([
+      ...others,
+      { name: "openai", type: "openai", api_key: "typed" },
+    ]);
+    expect(body.models).toEqual([
+      ...models,
+      expect.objectContaining({ model: "openai/gpt-4o" }),
+    ]);
+    expect(body.agent).toMatchObject({ model: "openai/gpt-4o", max_turns: 17 });
+    expect(body.revision).toBe("rev");
+  });
+
+  it("updates matching rows once and preserves advanced settings", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        providers: [
+          {
+            name: "openai",
+            type: "openai",
+            api_key_command: "helper",
+            api_base: "https://old.test",
+            proxy: "http://old.test",
+            timeout_ms: 12345,
+          },
+        ],
+        models: [
+          {
+            model: "openai/gpt-4o",
+            max_tokens: 333,
+            temperature: 0,
+            stream: false,
+            multimodal: false,
+          },
+        ],
+      }),
+    );
+    renderPicker({});
+    change("api-key", "new");
+    const body = await saveConfig();
+    expect(body.providers).toEqual([
+      { name: "openai", type: "openai", api_key: "new", timeout_ms: 12345 },
+    ]);
+    expect(body.models).toEqual([
+      {
+        model: "openai/gpt-4o",
+        max_tokens: 333,
+        temperature: 0,
+        stream: false,
+        multimodal: false,
+      },
+    ]);
+  });
+
+  it("does not overwrite settings when the config read fails", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 503 }));
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(control("error")).toBeTruthy();
+  });
+
+  it.each(["before", "after"])(
+    "keeps a typed reference when saving %s discovery finishes",
+    async (when) => {
+      renderPicker({});
+      openCompatible("");
+      const done = deferNextRequest();
+      fireEvent.click(control("fetch-models"));
+      change("model-id", "custom/chat");
+      const complete = () =>
+        act(async () =>
+          done(
+            Response.json({
+              ok: true,
+              models: [{ id: "custom/chat", vision: false }],
+            }),
+          ),
+        );
+      if (when === "after") await complete();
+      const result = await saveConfig();
+      if (when === "before") await complete();
+      expect(result.agent.model).toBe("custom/chat");
+    },
+  );
+
+  it("waits for the selected hub status before saving a keyless provider", async () => {
+    renderPicker({});
+    const done = deferNextRequest();
+    fireEvent.click(control("card-neuraldeep"));
+    expect(input("save").disabled).toBe(true);
+    await act(async () =>
+      done(Response.json({ connected: true, source: "oauth" })),
+    );
+    expect(input("save").disabled).toBe(false);
+  });
+
+  it("rejects a slash-only API address before probing or saving", async () => {
+    renderPicker({});
+    openCompatible(" /// ");
+    change("api-key", "sk-test");
+    change("model-id", "chat");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    for (const bad of [
+      "///",
+      "https:///",
+      "ftp://invalid.test",
+      "api.example.com",
+    ]) {
+      change("api-base", bad);
+      expect(control("api-base").getAttribute("aria-invalid")).toBe("true");
+      for (const field of ["test", "fetch-models", "save"])
+        expect(control(field).hasAttribute("disabled")).toBe(true);
+    }
+    change("api-base", "http://localhost:9001/v1");
+    await testCatalog("chat");
+  });
+
+  it("names the provider when checking a key from the environment", async () => {
+    renderPicker({});
+    await testCatalog("gpt-4o");
+    openCompatible();
+    await testCatalog("chat");
+    expect(
+      catalogRequests().map(
+        ([, init]) => JSON.parse(String(init.body)).provider_name,
+      ),
+    ).toEqual(["openai", "custom"]);
+  });
+
+  it("explains how to test a new endpoint without a typed key", async () => {
+    renderPicker({});
+    openCompatible();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "unauthorized" }),
+    );
+    fireEvent.click(control("test"));
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      "Environment",
+    );
+  });
+
+  it("highlights the actual recommended upstream model", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("gpt-4o", "custom/gpt-4o");
+    fireEvent.focus(input("model-id"));
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe(
+      "gpt-4o",
+    );
+    expect((await saveConfig()).agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("highlights a qualified choice when the refreshed catalog also lists its full name", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat");
+    change("model-id", "custom/chat");
+    await testCatalog("chat", "custom/chat");
+    fireEvent.focus(input("model-id"));
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe(
+      "chat",
+    );
+    fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
+    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
+  it("keeps image support for the selected model across a proxy edit", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "sk-test");
+    await testCatalog("chat", "other");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "chat" }));
+    change("proxy", "http://localhost:9000");
+    const saved = await saveConfig();
+    expect(saved.models[0]).toMatchObject({
+      model: "custom/chat",
+      multimodal: false,
+    });
+  });
+
+  it("clears the revealed key and proxy on reopening", async () => {
+    const picker = (open: boolean) => (
+      <I18nProvider>
+        <ProviderPickerDialog
+          open={open}
+          onSaved={() => {}}
+          onSkip={() => {}}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(picker(true));
+    change("api-key", "sk-test");
+    change("proxy", "http://localhost:9000");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    await act(async () => {
+      fireEvent.click(control("skip"));
+    });
+    rerender(picker(false));
+    rerender(picker(true));
+    expect(input("api-key").value).toBe("");
+    expect(input("api-key").type).toBe("password");
+    expect(input("proxy").value).toBe("");
+  });
+
+  it("finishes NeuralDeep sign in after a slow status read", async () => {
+    ndArmStatusHold = true;
+    vi.spyOn(window, "open").mockImplementation(() => null);
+    renderPicker({});
+    fireEvent.click(control("card-neuraldeep"));
+    fireEvent.click(screen.getByTestId("neuraldeep-auth-sign-in"));
+    await waitFor(() => expect(ndReleaseStatus).not.toBeNull());
+    await act(async () => {
+      ndReleaseStatus?.();
+    });
+    expect(screen.getByTestId("neuraldeep-auth-field").textContent).toContain(
+      "sk-7Hv",
+    );
+    expect((await saveConfig()).providers[0].api_key).toBeUndefined();
+  });
+
+  it("cancels the scheduled catalog request during NeuralDeep sign out", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    const finish = deferNextRequest();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+  });
+
+  it("forgets manual model capabilities when a Codex account signs out", async () => {
+    const signOut = await connectedCodex();
+    change("model-id", "gpt-5.6-sol");
+    await testCatalog("gpt-5.6-sol");
+    expect(control("multimodal-note")).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(Response.json({ connected: false }));
+    await act(async () => {
+      fireEvent.click(signOut);
+    });
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+  });
+
+  it("clears a stale validation error when the proxy is corrected", async () => {
+    renderPicker({});
+    change("api-key", "sk-test");
+    fetchMock.mockResolvedValueOnce(Response.json({}));
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "bad proxy" }),
+    );
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(control("error").textContent).toBe("bad proxy");
+    change("proxy", "http://localhost:9000");
+    expect(screen.queryByTestId("provider-error")).toBeNull();
+  });
+
+  it("blocks saving and probing during NeuralDeep sign out", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    await testCatalog("qwen3.6-35b-a3b");
+    const finish = deferNextRequest();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    for (const field of ["save", "test", "fetch-models"])
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+    expect(control("test").hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+  });
+
+  it("loads a saved compatible provider with a blank key only on Refresh", async () => {
+    renderPicker({});
+    openCompatible("");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("test").hasAttribute("disabled")).toBe(true);
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: [{ id: "gpt-4o" }] }),
+    );
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    expect(catalogRequests()).toHaveLength(1);
+    expect(JSON.parse(String(catalogRequests()[0]![1].body))).toMatchObject({
+      type: "openai",
+      provider_name: "custom",
+      api_key: "",
+      api_base: "",
+    });
+    expect((await saveConfig()).agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("blocks catalog requests for a login from another NeuralDeep hub", async () => {
+    ndStatusOverride = {
+      connected: true,
+      masked: "demo",
+      source: "oauth",
+      hub: "https://hub.neuraldeep.ru",
+      endpoint_hub: "https://hub.neuraldeep.tech",
+    };
+    renderPicker({});
+    fireEvent.click(control("card-neuraldeep"));
+    change("neuraldeep-domain", "https://api.neuraldeep.tech/v1");
+    await screen.findByTestId("neuraldeep-auth-hub-mismatch");
+    for (const field of ["test", "fetch-models"]) {
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+      fireEvent.click(control(field));
+    }
+    expect(catalogRequests()).toHaveLength(0);
+    change("api-key", "typed");
+    await testCatalog("example");
+    expect(JSON.parse(String(catalogRequests()[0]![1].body)).api_key).toBe(
+      "typed",
+    );
+  });
+
+  it("explains an environment key blocked by a changed NeuralDeep route", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    change("proxy", "http://localhost:9000");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ok: false,
+        error: "environment key unavailable",
+        error_code: "credential_route_mismatch",
+        models: [],
+      }),
+    );
+    fireEvent.click(control("test"));
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      "environment key",
+    );
+  });
+
+  it("clears the validation error when the model ID changes", async () => {
+    renderPicker({});
+    change("model-id", "invalid");
+    fetchMock.mockResolvedValueOnce(Response.json({}));
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "bad model" }),
+    );
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(control("error").textContent).toBe("bad model");
+    change("model-id", "gpt-4o");
+    expect(screen.queryByTestId("provider-error")).toBeNull();
+  });
+
+  it.each(["codex", "neuraldeep"])(
+    "blocks %s sign out throughout validation and save",
+    async (kind) => {
+      let signOut: HTMLElement;
+      if (kind === "codex") signOut = await connectedCodex();
+      else {
+        ndConnected = true;
+        renderPicker({});
+        await act(async () => {
+          fireEvent.click(control("card-neuraldeep"));
+        });
+        await testCatalog("qwen3.6-35b-a3b");
+        signOut = screen.getByRole("button", { name: "Sign Out" });
+      }
+      fetchMock.mockResolvedValueOnce(Response.json({}));
+      const validate = deferNextRequest();
+      const put = deferNextRequest();
+      fireEvent.click(control("save"));
+      expect(signOut.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(signOut);
+      await act(async () => {
+        validate(Response.json({ ok: true }));
+      });
+      expect(signOut.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(signOut);
+      await act(async () => {
+        put(Response.json({ ok: true }));
+      });
+      expect(signOut.hasAttribute("disabled")).toBe(false);
+      expect(
+        fetchMock.mock.calls
+          .filter(([, init]) => ["DELETE", "PUT"].includes(init?.method ?? ""))
+          .map(([, init]) => init.method),
+      ).toEqual(["PUT"]);
+    },
+  );
+
+  it("loads the default OpenAI endpoint only on Refresh for a blank compatible URL", async () => {
+    renderPicker({});
+    openCompatible("   ");
+    change("api-key", "test-key");
+    change("proxy", "http://localhost:9000");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("test").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("test"));
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("fetch-models").textContent).toBe("Refresh");
+    expect(control("default-endpoint").textContent).toContain("api.openai.com");
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    expect(catalogRequests()).toHaveLength(1);
+    expect(JSON.parse(String(catalogRequests()[0]![1].body))).toMatchObject({
+      type: "openai",
+      api_base: "",
+      api_key: "test-key",
+      proxy: "http://localhost:9000",
+    });
+    change("model-id", "gpt-4o");
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBeUndefined();
+    expect(doc.agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("cancels the scheduled probe when the compatible URL is cleared", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "test-key");
+    change("api-base", "");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    change("api-base", "https://other.test/v1");
+    await waitFor(() => expect(catalogRequests()).toHaveLength(1), {
+      timeout: 2000,
+    });
+    expect(JSON.parse(String(catalogRequests()[0]![1].body)).api_base).toBe(
+      "https://other.test/v1",
+    );
+  });
+
+  it("keeps a typed reference after a conflicting catalog and a failed refresh", async () => {
+    renderPicker({});
+    openCompatible();
+    change("model-id", "custom/chat");
+    await testCatalog("custom/chat", "other");
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
+  });
+
+  it("keeps a qualified reference across incompatible catalogs", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat", "other");
+    change("model-id", "custom/chat");
+    change("api-base", "https://two.test/v1");
+    await testCatalog("custom/chat", "other");
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
+  });
+
+  it("starts a different provider with its own recommended model", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat", "other");
+    fireEvent.click(control("card-openai"));
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("still requires a choice while a proxy edit resets the catalog", async () => {
+    renderPicker({});
+    change("api-key", "test-key");
+    await testCatalog("embedding", "chat");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    change("proxy", "http://localhost:9000");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    await testCatalog("gpt-4o");
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it.each(["codex", "neuraldeep"])(
+    "uses the current proxy for %s device sign in",
+    async (type) => {
+      vi.spyOn(window, "open").mockImplementation(() => null);
+      renderPicker({});
+      await act(async () => {
+        fireEvent.click(control("card-" + type));
+      });
+      change("proxy", "  http://localhost:9000  ");
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(type + "-auth-sign-in"));
+      });
+      const req = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).endsWith("/device") && init?.method === "POST",
+      );
+      expect(JSON.parse(String(req?.[1].body))).toMatchObject({
+        proxy: "http://localhost:9000",
+      });
+    },
+  );
+
+  it("requires a choice even for a single unrecognized model", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("text-embedding-3-small");
+    expect(input("model-id").value).toBe("");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    change("model-id", "chat");
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
+  });
+
+  it.each([false, true])(
+    "keeps the model required after a refresh with ok=%s and no models",
+    async (ok) => {
+      renderPicker({});
+      openCompatible();
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      await testCatalog("embedding", "chat");
+      fetchMock.mockResolvedValueOnce(Response.json({ ok, models: [] }));
+      fireEvent.click(control("test"));
+      await screen.findByTestId("provider-error");
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      change("proxy", "http://localhost:9000");
+      expect(control("save").hasAttribute("disabled")).toBe(true);
+      change("model-id", "vendor/chat");
+      expect((await saveConfig()).agent.model).toBe("custom/vendor/chat");
+    },
+  );
+
+  it("saves a manual model while a catalog request is pending", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "sk-test");
+    const finish = deferNextRequest();
+    fireEvent.click(control("fetch-models"));
+    change("model-id", "vendor/chat");
+    expect(control("fetch-models").hasAttribute("disabled")).toBe(true);
+    expect((await saveConfig()).agent.model).toBe("custom/vendor/chat");
+    await act(async () => {
+      finish(Response.json({ ok: false }));
+    });
+  });
+
+  it("replaces an automatic choice when the API changes", async () => {
+    renderPicker({});
+    openCompatible("https://one.test/v1");
+    await testCatalog("gpt-4o");
+    expect(input("model-id").value).toBe("custom/gpt-4o");
+    change("api-base", "https://two.test/v1");
+    expect(input("model-id").value).toBe("");
+    await testCatalog("bob");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    change("model-id", "bob");
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBe("https://two.test/v1");
+    expect(doc.agent.model).toBe("custom/bob");
+  });
+
+  it("prefers the preset chat model over the first catalog entry", async () => {
+    renderPicker({});
+    await testCatalog("alice-embedding", "gpt-4o");
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("asks for a model when the catalog has no clear default", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("alice-embedding", "vendor/chat");
+    expect(input("model-id").value).toBe("");
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("provider-choose-model")).toBeTruthy();
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "vendor/chat" }));
+    expect(control("save").hasAttribute("disabled")).toBe(false);
+    expect(input("model-id").value).toBe("vendor/chat");
+    change("proxy", "http://localhost:9000");
+    await testCatalog("another");
+    const doc = await saveConfig();
+    expect(doc.agent.model).toBe("custom/vendor/chat");
+    expect(doc.models[0].model).toBe(doc.agent.model);
+  });
+
+  it("keeps a model typed while the connection test is running", async () => {
+    renderPicker({});
+    const finish = deferNextRequest();
+    fireEvent.click(control("test"));
+    change("model-id", "vendor/custom");
+    await act(async () => {
+      finish(Response.json({ ok: true, models: [{ id: "other" }] }));
+    });
+    expect(input("model-id").value).toBe("vendor/custom");
+    expect((await saveConfig()).agent.model).toBe("openai/vendor/custom");
+  });
+
+  it("isolates credentials and API addresses across provider cards", async () => {
+    renderPicker({});
+    openCompatible("https://previous.test/v1");
+    change("api-key", "previous-key");
+    fireEvent.click(control("card-openai"));
+    expect(input("api-key").value).toBe("");
+    change("api-key", "new-key");
+    await testCatalog("gpt-4o");
+    const probe = fetchMock.mock.calls.find(
+      ([url]) => url === "/foxxycode/providers/models-probe",
+    );
+    expect(JSON.parse(String(probe?.[1].body))).toMatchObject({
+      api_base: "",
+      api_key: "new-key",
+    });
+    const doc = await saveConfig();
+    expect(doc.providers[0].api_base).toBeUndefined();
+    expect(doc.providers[0].api_key).toBe("new-key");
+  });
+
+  const connectedCodex = async () => {
+    renderPicker({});
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ connected: true, source: "foxxycode" }),
+    );
+    fireEvent.click(control("card-codex"));
+    const signOut = await screen.findByRole("button", { name: "Sign out" });
+    await testCatalog("gpt-5.6-sol");
+    return signOut;
+  };
+
+  it("keeps a successful check when Codex sign out fails", async () => {
+    const signOut = await connectedCodex();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: "failed" }, { status: 500 }),
+    );
+    await act(async () => {
+      fireEvent.click(signOut);
+    });
+    expect(control("test-ok")).toBeTruthy();
+    expect(control("multimodal-note")).toBeTruthy();
+    expect(control("test").hasAttribute("disabled")).toBe(false);
+    expect((await saveConfig()).agent.model).toBe("codex/gpt-5.6-sol");
+  });
+
+  it("ignores a late Codex sign out after switching providers", async () => {
+    const signOut = await connectedCodex();
+    const finish = deferNextRequest();
+    fireEvent.click(signOut);
+    fireEvent.click(control("card-openai"));
+    await testCatalog("gpt-4o");
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+    expect(control("test-ok")).toBeTruthy();
+    expect((await saveConfig()).agent.model).toBe("openai/gpt-4o");
+  });
+
+  it("clears the connection result on Codex sign out", async () => {
+    const signOut = await connectedCodex();
+    const finish = deferNextRequest();
+    fireEvent.click(signOut);
+    for (const field of ["test", "fetch-models", "save"])
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+    await screen.findByTestId("codex-auth-sign-in");
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+  });
+
+  it.each(["typed", "selected"])(
+    "distinguishes a %s ID matching the provider name",
+    async (source) => {
+      renderPicker({});
+      openCompatible();
+      await testCatalog("custom/chat", "chat");
+      if (source === "typed") change("model-id", "custom/chat");
+      else {
+        fireEvent.focus(input("model-id"));
+        fireEvent.mouseDown(
+          screen.getByRole("option", { name: "custom/chat" }),
+        );
+      }
+      const doc = await saveConfig();
+      expect(doc.agent.model).toBe(
+        source === "typed" ? "custom/chat" : "custom/custom/chat",
+      );
+      expect(doc.models[0]).toMatchObject({
+        model: doc.agent.model,
+        multimodal: false,
+      });
+    },
+  );
+
+  it("keeps the selected upstream ID if a refresh fails", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("custom/chat", "other");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
+    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
+  it("keeps the selected model capabilities if a refresh fails", async () => {
+    renderPicker({});
+    openCompatible();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        models: [{ id: "text-chat", vision: false }],
+      }),
+    );
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-test-ok");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "text-chat" }));
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
+    fireEvent.click(control("test"));
+    await screen.findByTestId("provider-error");
+    expect((await saveConfig()).models[0]).toMatchObject({
+      model: "custom/text-chat",
+      multimodal: false,
+    });
+  });
+
+  it("accepts a qualified reference when no upstream ID matches it", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat", "other");
+    change("model-id", "custom/chat");
+    expect((await saveConfig()).models[0]).toMatchObject({
+      model: "custom/chat",
+      multimodal: false,
+    });
+  });
+
+  it("names the preset provider so a blank key can resolve from the server environment", async () => {
+    renderPicker({});
+    await testCatalog("gpt-4o");
+    const request = catalogRequests().at(-1);
+    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+      type: "openai",
+      provider_name: "openai",
+      api_key: "",
+    });
+  });
+
+  it("checks the provider through the selected proxy without saving", async () => {
+    renderPicker({});
+    fireEvent.click(screen.getByTestId("provider-card-compatible"));
+    fireEvent.change(screen.getByTestId("provider-api-base"), {
+      target: { value: "https://provider.test/v1" },
+    });
+    fireEvent.change(screen.getByTestId("provider-api-key"), {
+      target: { value: "sk-test" },
+    });
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "socks5h://localhost:1080" },
+    });
+    await testCatalog("gpt-4o");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/foxxycode/providers/models-probe",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "openai",
+          api_base: "https://provider.test/v1",
+          api_key: "sk-test",
+          proxy: "socks5h://localhost:1080",
+        }),
+      }),
+    );
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalledWith("/v1/models");
+    expect(
+      (screen.getByTestId("provider-model-id") as HTMLInputElement).value,
+    ).toBe("custom/gpt-4o");
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+  });
+
+  it.each([
+    [
+      "an unreachable proxy",
+      { ok: false, models: [], error: "proxyconnect tcp: connection refused" },
+      "Check the API URL",
+    ],
+    ["a malformed catalog", { ok: true, models: [{}] }, "Check the API URL"],
+    ["an empty catalog", { ok: true, models: [] }, "returned no models"],
+  ] as const)("reports %s without saving", async (_, result, message) => {
     renderPicker({});
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "sk-test" },
     });
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    fetchMock.mockResolvedValueOnce(Response.json(result));
     fireEvent.click(screen.getByTestId("provider-test"));
-    await waitFor(() =>
-      expect(screen.getByTestId("provider-test-ok")).toBeTruthy(),
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      message,
     );
-    const modelInput = screen.getByTestId(
-      "provider-model-id",
-    ) as HTMLInputElement;
-    // Must skip agent/plan/docs/ask (owned_by "foxxycode") and pick the real model.
-    expect(modelInput.value).not.toBe("agent");
-    expect(modelInput.value).toBe("openai/gpt-4o");
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(control("save").hasAttribute("disabled")).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(screen.queryByTestId("provider-models-error")).toBeNull();
+  });
+
+  it("ignores a late connection test after the proxy changes", async () => {
+    renderPicker({});
+    fireEvent.change(screen.getByTestId("provider-api-key"), {
+      target: { value: "sk-test" },
+    });
+    const finish = deferNextRequest();
+    fireEvent.click(screen.getByTestId("provider-test"));
+    fireEvent.change(screen.getByTestId("provider-proxy"), {
+      target: { value: "http://localhost:1234" },
+    });
+    await act(async () => {
+      finish(Response.json({ ok: true, models: [{ id: "old-model" }] }));
+    });
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+    expect(
+      (screen.getByTestId("provider-model-id") as HTMLInputElement).value,
+    ).toBe("");
   });
 
   it("pre-selects the neuraldeep default model in the combobox", async () => {
@@ -970,16 +1892,17 @@ describe("ProviderPickerDialog", () => {
     await waitFor(() =>
       expect(screen.getByTestId("neuraldeep-auth-hub-mismatch")).toBeTruthy(),
     );
-    fireEvent.click(screen.getByTestId("provider-save"));
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const putCall = fetchMock.mock.calls.find(
-      (c) => c[0] === "/foxxycode/config" && c[1]?.method === "PUT",
-    );
-    const body = JSON.parse(String(putCall![1]?.body));
-    expect(body.providers[0].api_base).toBe("https://api.neuraldeep.tech/v1");
-    // A key minted by hub.neuraldeep.ru is refused by api.neuraldeep.tech, so
-    // the row cannot be saved as though that login were its credential.
-    expect(body.providers[0].api_key).toBe("${NEURALDEEP_API_KEY}");
+    expect(input("save").disabled).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    change("api-key", "typed");
+    expect((await saveConfig()).providers[0]).toMatchObject({
+      api_base: "https://api.neuraldeep.tech/v1",
+      api_key: "typed",
+    });
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("saves a keyless row when the stored login is from the selected hub", async () => {
