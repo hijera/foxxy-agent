@@ -13,6 +13,7 @@ export type ProbeModelsInput = {
 type ProbeModelsResponse = {
   ok?: boolean;
   error?: string;
+  error_code?: string;
   models?: FetchedModel[];
 };
 
@@ -52,7 +53,11 @@ export function useProbeModels() {
         data.models.some((m) => typeof m?.id !== "string" || !m.id.trim())
       ) {
         setModels([]);
-        setError(data?.error || `HTTP ${res.status}`);
+        setError(
+          data?.error_code === "credential_route_mismatch"
+            ? data.error_code
+            : data?.error || `HTTP ${res.status}`,
+        );
       } else {
         setModels(data.models);
       }

@@ -34,6 +34,9 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"highlights the actual recommended upstream model",
 				"names the provider when checking a key from the environment",
 				"finishes NeuralDeep sign in after a slow status read",
+				"loads a saved compatible provider with a blank key only on Refresh",
+				"blocks catalog requests for a login from another NeuralDeep hub",
+				"clears the validation error when the model ID changes",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)

@@ -286,6 +286,7 @@ function ProviderPickerForm(props: PickerProps) {
   // True while the NeuralDeep hub login is the credential the saved row will
   // authenticate with: the device-flow widget set it, and no key was typed.
   const [hubLogin, setHubLogin] = useState(false);
+  const [mismatchedHub, setMismatchedHub] = useState(false);
   const {
     loading: modelsLoading,
     models: fetchedModels,
@@ -320,6 +321,7 @@ function ProviderPickerForm(props: PickerProps) {
    * same way Codex lists its models through the OAuth file. */
   const probeUsesStoredLogin =
     preset.providerType === "neuraldeep" && !apiKey.trim() && hubLogin;
+  const wrongHub = selected === "neuraldeep" && mismatchedHub && !apiKey.trim();
   const probeInput = useMemo(
     () => ({
       type: preset.providerType,
@@ -386,6 +388,7 @@ function ProviderPickerForm(props: PickerProps) {
     setApiKey(next.id === "ollama" ? "~" : "");
     setShowKey(false);
     setHubLogin(false);
+    setMismatchedHub(false);
     setManualModel(null);
     setAllowPresetDefault(true);
     setError(null);
@@ -503,7 +506,8 @@ function ProviderPickerForm(props: PickerProps) {
   // The local /v1/models lists configured models even when the provider
   // is unreachable. Both buttons must query the unsaved provider directly.
   const fetchCatalog = async (test: boolean) => {
-    if (invalidBase || (test && refreshOnly)) return;
+    if (busy || signingOut || wrongHub || invalidBase || (test && refreshOnly))
+      return;
     window.clearTimeout(autoProbe.current);
     setConnectionTest(test);
     setError(null);
@@ -512,14 +516,23 @@ function ProviderPickerForm(props: PickerProps) {
   };
 
   const tested = connectionTest && modelsFetched && !modelsLoading;
-  const testError =
-    tested && modelsError
-      ? !probeInput.api_key &&
-        !probeUsesStoredLogin &&
-        preset.providerType !== "codex"
-        ? t("onboarding.checkWithoutKey")
-        : t("onboarding.connectionFailed")
-      : tested && !fetchedModels.length
+  const routeBlocked = modelsError === "credential_route_mismatch";
+  const failureMessage = () => {
+    if (routeBlocked) return t("onboarding.credentialRouteMismatch");
+    if (
+      !probeInput.api_key &&
+      !probeUsesStoredLogin &&
+      preset.providerType !== "codex"
+    ) {
+      return t("onboarding.checkWithoutKey");
+    }
+    return t("onboarding.connectionFailed");
+  };
+  const testError = !tested
+    ? null
+    : modelsError
+      ? failureMessage()
+      : !fetchedModels.length
         ? t("onboarding.emptyCatalog")
         : null;
 
@@ -599,6 +612,7 @@ function ProviderPickerForm(props: PickerProps) {
               ]
                 .filter(Boolean)
                 .join(" ")}
+              disabled={busy}
               data-testid={`provider-card-${p.id}`}
               onClick={() => selectPreset(p)}
             >
@@ -618,10 +632,12 @@ function ProviderPickerForm(props: PickerProps) {
               <span>{t("onboarding.neuralDeepDomain")}</span>
               <select
                 className="provider-picker-input"
+                disabled={busy}
                 value={neuralDeepApiBase}
                 onChange={(ev) => {
                   setNeuralDeepApiBase(ev.target.value);
                   setHubLogin(false);
+                  setMismatchedHub(false);
                   setError(null);
                 }}
                 aria-label={t("onboarding.neuralDeepDomain")}
@@ -640,6 +656,7 @@ function ProviderPickerForm(props: PickerProps) {
               providerName={preset.providerName}
               proxy={proxy.trim()}
               onCredentialsChange={codexCredentialsChanged}
+              disabled={busy}
               onSigningOutChange={setSigningOut}
             />
           ) : (
@@ -674,7 +691,11 @@ function ProviderPickerForm(props: PickerProps) {
               apiBase={neuralDeepApiBase}
               descriptionKey="onboarding.neuralDeepAuth.description"
               fieldLabelKey="onboarding.neuralDeepAuth.fieldLabel"
-              onConnectedChange={setHubLogin}
+              onConnectedChange={(connected, mismatch) => {
+                setHubLogin(connected);
+                setMismatchedHub(mismatch);
+              }}
+              disabled={busy}
               onSigningOutChange={setSigningOut}
             />
           ) : null}
@@ -740,15 +761,17 @@ function ProviderPickerForm(props: PickerProps) {
               <Combobox
                 value={modelId}
                 selectedValue={pickedModel?.id ?? ""}
-                onChange={(value) =>
+                disabled={busy}
+                onChange={(value) => {
+                  setError(null);
                   setManualModel(
                     manualChoice(
                       value,
                       preset.providerName + "/",
                       fetchedModels,
                     ),
-                  )
-                }
+                  );
+                }}
                 options={fetchedModels.map((m) => {
                   const label = m.name || m.id;
                   return {
@@ -768,12 +791,7 @@ function ProviderPickerForm(props: PickerProps) {
                 className="provider-picker-ghost-btn"
                 onClick={() => void fetchCatalog(false)}
                 disabled={
-                  invalidBase ||
-                  signingOut ||
-                  modelsLoading ||
-                  (preset.providerType !== "codex" &&
-                    !apiKey.trim() &&
-                    !probeUsesStoredLogin)
+                  busy || invalidBase || wrongHub || signingOut || modelsLoading
                 }
                 data-testid="provider-fetch-models"
               >
@@ -789,7 +807,11 @@ function ProviderPickerForm(props: PickerProps) {
                 className="provider-picker-hint"
                 data-testid="provider-models-error"
               >
-                {t("onboarding.modelsFetchFailed")}
+                {t(
+                  routeBlocked
+                    ? "onboarding.credentialRouteMismatch"
+                    : "onboarding.modelsFetchFailed",
+                )}
               </span>
             ) : null}
             {needsModel ? (
@@ -848,6 +870,7 @@ function ProviderPickerForm(props: PickerProps) {
               busy ||
               signingOut ||
               invalidBase ||
+              wrongHub ||
               refreshOnly ||
               (connectionTest && modelsLoading)
             }

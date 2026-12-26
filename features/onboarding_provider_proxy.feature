@@ -55,3 +55,12 @@ Feature: Test a provider connection before saving it
 
   Scenario: Wait for a hub login to settle
     Then onboarding finishes NeuralDeep sign in after a slow status read
+
+  Scenario: Refresh with the environment credential of a saved connection
+    Then onboarding loads a saved compatible provider with a blank key only on Refresh
+
+  Scenario: Change the NeuralDeep domain after signing in
+    Then onboarding blocks catalog requests for a login from another NeuralDeep hub
+
+  Scenario: Fix a rejected model name
+    Then onboarding clears the validation error when the model ID changes

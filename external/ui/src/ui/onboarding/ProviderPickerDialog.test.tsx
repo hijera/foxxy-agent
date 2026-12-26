@@ -522,6 +522,125 @@ describe("ProviderPickerDialog", () => {
     expect(screen.queryByTestId("provider-test-ok")).toBeNull();
   });
 
+  it("loads a saved compatible provider with a blank key only on Refresh", async () => {
+    renderPicker({});
+    openCompatible("");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    expect(control("test").hasAttribute("disabled")).toBe(true);
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: [{ id: "gpt-4o" }] }),
+    );
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    expect(catalogRequests()).toHaveLength(1);
+    expect(JSON.parse(String(catalogRequests()[0]![1].body))).toMatchObject({
+      type: "openai",
+      provider_name: "custom",
+      api_key: "",
+      api_base: "",
+    });
+    expect((await saveConfig()).agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("blocks catalog requests for a login from another NeuralDeep hub", async () => {
+    ndStatusOverride = {
+      connected: true,
+      masked: "demo",
+      source: "oauth",
+      hub: "https://hub.neuraldeep.ru",
+      endpoint_hub: "https://hub.neuraldeep.tech",
+    };
+    renderPicker({});
+    fireEvent.click(control("card-neuraldeep"));
+    change("neuraldeep-domain", "https://api.neuraldeep.tech/v1");
+    await screen.findByTestId("neuraldeep-auth-hub-mismatch");
+    for (const field of ["test", "fetch-models"]) {
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+      fireEvent.click(control(field));
+    }
+    expect(catalogRequests()).toHaveLength(0);
+    change("api-key", "typed");
+    await testCatalog("example");
+    expect(JSON.parse(String(catalogRequests()[0]![1].body)).api_key).toBe(
+      "typed",
+    );
+  });
+
+  it("explains an environment key blocked by a changed NeuralDeep route", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    change("proxy", "http://localhost:9000");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ok: false,
+        error: "environment key unavailable",
+        error_code: "credential_route_mismatch",
+        models: [],
+      }),
+    );
+    fireEvent.click(control("test"));
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      "environment key",
+    );
+  });
+
+  it("clears the validation error when the model ID changes", async () => {
+    renderPicker({});
+    change("model-id", "invalid");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "bad model" }),
+    );
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(control("error").textContent).toBe("bad model");
+    change("model-id", "gpt-4o");
+    expect(screen.queryByTestId("provider-error")).toBeNull();
+  });
+
+  it.each(["codex", "neuraldeep"])(
+    "blocks %s sign out throughout validation and save",
+    async (kind) => {
+      let signOut: HTMLElement;
+      if (kind === "codex") signOut = await connectedCodex();
+      else {
+        ndConnected = true;
+        renderPicker({});
+        await act(async () => {
+          fireEvent.click(control("card-neuraldeep"));
+        });
+        await testCatalog("qwen3.6-35b-a3b");
+        signOut = screen.getByRole("button", { name: "Sign Out" });
+      }
+      const validate = deferNextRequest();
+      const put = deferNextRequest();
+      fireEvent.click(control("save"));
+      expect(signOut.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(signOut);
+      await act(async () => {
+        validate(Response.json({ ok: true }));
+      });
+      expect(signOut.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(signOut);
+      await act(async () => {
+        put(Response.json({ ok: true }));
+      });
+      expect(signOut.hasAttribute("disabled")).toBe(false);
+      expect(
+        fetchMock.mock.calls
+          .filter(([, init]) => ["DELETE", "PUT"].includes(init?.method ?? ""))
+          .map(([, init]) => init.method),
+      ).toEqual(["PUT"]);
+    },
+  );
+
   it("loads the default OpenAI endpoint only on Refresh for a blank compatible URL", async () => {
     renderPicker({});
     openCompatible("   ");

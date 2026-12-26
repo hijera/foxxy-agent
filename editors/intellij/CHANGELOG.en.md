@@ -10,7 +10,7 @@
 ## Unreleased — 2026-12-26
 
 **Test the provider connection before saving.**
-During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. If the recommended model is missing, choose a chat model even when the list has only one entry. You can also type a model ID and save it while the list loads in the background. Switching providers clears the previous API key and custom address.
+During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. If the recommended model is missing, choose a chat model even when the list has only one entry. You can also type a model ID and save it while the list loads in the background. Switching providers clears the previous API key and custom address. With a blank OpenAI-compatible address, you can use **Refresh** even if the key field is empty. The wizard checks that your NeuralDeep login matches the selected domain before requesting models.
 
 With a blank API address on the OpenAI-compatible card, only **Refresh** requests models from OpenAI. Refreshing the list keeps your chosen model ID. An invalid address blocks requests. The connection check can use an environment key on the default route or a saved endpoint with the same proxy.
 

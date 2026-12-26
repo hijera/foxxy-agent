@@ -65,8 +65,9 @@ export function NeuralDeepAuthField(props: {
   fieldLabelKey?: string;
   /** Notified on every status read; the onboarding picker saves a keyless
    * provider row when the stored login is the credential. */
-  onConnectedChange?: (connected: boolean) => void;
+  onConnectedChange?: (connected: boolean, mismatchedHub: boolean) => void;
   onSigningOutChange?: (pending: boolean) => void;
+  disabled?: boolean;
   /** Current unsaved provider proxy; undefined keeps the saved row route. */
   proxy?: string;
 }) {
@@ -103,7 +104,11 @@ export function NeuralDeepAuthField(props: {
   // the credential.
   const applyStatus = (next: AuthStatus) => {
     setStatus(next);
-    props.onConnectedChange?.(loginIsCredential(next));
+    const matches = loginIsCredential(next);
+    props.onConnectedChange?.(
+      matches,
+      next.connected && !matches && next.source !== "env",
+    );
   };
   // A pending login is tied to the provider it was started for, not to the
   // endpoint currently picked: switching the endpoint mid-flow keeps polling
@@ -397,7 +402,7 @@ export function NeuralDeepAuthField(props: {
           <button
             type="button"
             className="settings-btn settings-btn-danger"
-            disabled={loading}
+            disabled={props.disabled || loading}
             onClick={() => void signOut()}
           >
             {loading
@@ -409,7 +414,7 @@ export function NeuralDeepAuthField(props: {
             type="button"
             className="settings-btn settings-btn-primary"
             data-testid="neuraldeep-auth-sign-in"
-            disabled={!providerName || loading}
+            disabled={props.disabled || !providerName || loading}
             onClick={() => void signIn()}
           >
             {loading

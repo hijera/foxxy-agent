@@ -622,6 +622,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.hideKey": "Скрыть",
   "onboarding.invalidApiBase":
     "Укажите полный адрес API с http:// или https:// и именем хоста.",
+  "onboarding.credentialRouteMismatch":
+    "Ключ из окружения нельзя использовать с выбранным адресом API или прокси. Введите ключ вручную или верните прежние настройки подключения.",
   "onboarding.checkWithoutKey":
     "Не удалось загрузить модели. Проверьте адрес API и прокси. Для проверки нового адреса или прокси введите ключ вручную. Ключ из окружения используется только для доверенных подключений.",
   "onboarding.defaultOpenAIEndpoint":

@@ -594,6 +594,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.hideKey": "Hide",
   "onboarding.invalidApiBase":
     "Enter a full HTTP or HTTPS API URL with a host.",
+  "onboarding.credentialRouteMismatch":
+    "This environment key cannot be used with the selected API URL or proxy. Enter a key or restore the original connection settings.",
   "onboarding.checkWithoutKey":
     "Could not load models. Check the API URL and proxy. For a new custom address or proxy, enter the key here to test it. Environment keys are only used on trusted routes.",
   "onboarding.defaultOpenAIEndpoint":

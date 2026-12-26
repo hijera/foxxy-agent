@@ -161,45 +161,62 @@ func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context,
 	writeProviderModelsResult(w, models, err)
 }
 
-// probeEnvironmentKey resolves only the conventional NAME_API_KEY. Never
-// execute a helper or inherit a saved key for an unsaved form. A custom
-// endpoint and its proxy must already be configured together. New built-in
-// presets can use their own environment key on the server-defined route.
-func probeEnvironmentKey(c *config.Config, name, kind, base, proxy string) string {
-	if name == "" || c == nil {
-		return ""
+// Compare the endpoint used for model listing. Keep the hub identity even
+// when a test stand overrides both NeuralDeep deployments with one server.
+func probeEndpoint(kind, base string) string {
+	base = strings.TrimSpace(base)
+	if kind == "neuraldeep" {
+		if base == "" {
+			return llm.NeuralDeepDefaultAPIBase()
+		}
+		canonical, _ := llm.NormalizeNeuralDeepAPIBase(base)
+		return canonical
 	}
-	base, proxy = strings.TrimSpace(base), strings.TrimSpace(proxy)
-	env := config.ProviderConfig{Name: name, Type: kind}
-	key := env.EffectiveAPIKey()
-	if key == "" {
-		return ""
+	return strings.TrimRight(llm.ProviderEndpoint(kind, base), "/")
+}
+
+// Only a matching saved route or a built-in preset on its default route
+// may receive an environment key. Never inherit a saved key or run a command.
+func trustedProbeRoute(c *config.Config, name, kind, base, proxy, key string) bool {
+	if c == nil {
+		return false
 	}
+	endpoint := probeEndpoint(kind, base)
+	if endpoint == "" {
+		return false
+	}
+	proxy = strings.TrimSpace(proxy)
 	if saved := c.FindProvider(name); saved != nil {
-		if strings.TrimSpace(saved.APIKeyCommand) != "" || (strings.TrimSpace(saved.APIKey) != "" && strings.TrimSpace(saved.APIKey) != key) {
-			return ""
-		}
-		if saved.Type != kind || strings.TrimSpace(saved.APIBase) != base || strings.TrimSpace(saved.Proxy) != proxy {
-			return ""
-		}
-	} else {
-		if name != kind || proxy != "" {
-			return ""
-		}
-		switch kind {
-		case "openai", "anthropic":
-			if base != "" {
-				return ""
-			}
-		case "neuraldeep":
-			if _, ok := llm.NormalizeNeuralDeepAPIBase(base); base != "" && !ok {
-				return ""
-			}
-		default:
-			return ""
-		}
+		savedKey := strings.TrimSpace(saved.APIKey)
+		return saved.Type == kind && probeEndpoint(kind, saved.APIBase) == endpoint &&
+			strings.TrimSpace(saved.Proxy) == proxy && strings.TrimSpace(saved.APIKeyCommand) == "" &&
+			(savedKey == "" || savedKey == key)
 	}
-	return key
+	if name != kind || proxy != "" {
+		return false
+	}
+	switch kind {
+	case "openai", "anthropic":
+		return endpoint == probeEndpoint(kind, "")
+	case "neuraldeep":
+		return true // probeEndpoint accepted one of the pinned deployments.
+	default:
+		return false
+	}
+}
+
+// Distinguish an absent key from one that cannot be sent on this route.
+// A blocked environment key must not silently switch to a different login.
+func probeEnvironmentKey(c *config.Config, name, kind, base, proxy string) (key string, blocked bool) {
+	if name == "" {
+		return "", false
+	}
+	env := config.ProviderConfig{Name: name, Type: kind}
+	key = env.EffectiveAPIKey()
+	if key != "" && !trustedProbeRoute(c, name, kind, base, proxy, key) {
+		return "", true
+	}
+	return key, false
 }
 
 // foxxycodeProviderModelsProbe fetches the catalog for onboarding. A typed
@@ -233,7 +250,16 @@ func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Req
 		ProxyURL: in.Proxy,
 	}
 	if strings.TrimSpace(in.APIKey) == "" && in.Type != "codex" {
-		providerInput.APIKey = probeEnvironmentKey(s.activeCfg(), strings.TrimSpace(in.ProviderName), in.Type, in.APIBase, in.Proxy)
+		key, blocked := probeEnvironmentKey(s.activeCfg(), strings.TrimSpace(in.ProviderName), in.Type, in.APIBase, in.Proxy)
+		if blocked && in.Type == "neuraldeep" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": false, "models": []llm.ModelEntry{}, "error_code": "credential_route_mismatch",
+				"error": "The environment key cannot be used for this endpoint or proxy. Enter a key to test it.",
+			})
+			return
+		}
+		providerInput.APIKey = key
 	}
 	// Both managed-credential types are probed before the provider exists in
 	// config.yaml: onboarding signs in first and lists models second, so the

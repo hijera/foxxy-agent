@@ -39,6 +39,7 @@ export function CodexAuthField(props: {
   proxy?: string;
   onCredentialsChange?: () => void;
   onSigningOutChange?: (pending: boolean) => void;
+  disabled?: boolean;
 }) {
   const { t } = useT();
   const providerName = props.providerName.trim();
@@ -244,7 +245,7 @@ export function CodexAuthField(props: {
           <button
             type="button"
             className="settings-btn settings-btn-danger"
-            disabled={loading}
+            disabled={props.disabled || loading}
             onClick={() => void signOut()}
           >
             {loading
@@ -256,7 +257,7 @@ export function CodexAuthField(props: {
             type="button"
             className="settings-btn settings-btn-primary"
             data-testid="codex-auth-sign-in"
-            disabled={!providerName || loading}
+            disabled={props.disabled || !providerName || loading}
             onClick={() => void signIn()}
           >
             {loading

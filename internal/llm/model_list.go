@@ -142,10 +142,20 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		} else {
 			endpoint = base + "/models"
 		}
-		if in.Type == "neuraldeep" {
-			// Same credential order as completions: explicit key wins, the
-			// stored hub login fills in when the key is absent.
-			in.APIKey = neuralDeepEffectiveKey(in.APIKey, in.AuthPath)
+		if in.Type == "neuraldeep" && strings.TrimSpace(in.APIKey) == "" {
+			// Read the issuer and key together. Sign-in can replace the file
+			// between a separate status check and a second read of the key.
+			login, err := loadNeuralDeepAuth(in.AuthPath)
+			if err != nil {
+				return nil, fmt.Errorf("could not read the NeuralDeep login")
+			}
+			if login != nil {
+				status := NeuralDeepAuthStatus{Hub: login.Hub}
+				if !status.MatchesHub(in.BaseURL) {
+					return nil, fmt.Errorf("neuraldeep login belongs to a different hub, sign in for the selected endpoint")
+				}
+				in.APIKey = strings.TrimSpace(login.APIKey)
+			}
 		}
 	default:
 		return nil, &UnsupportedProviderError{Provider: in.Type}
