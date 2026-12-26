@@ -84,6 +84,78 @@ func TestProviderModelsHappyPath(t *testing.T) {
 	}
 }
 
+func TestProbeEnvironmentKeyDoesNotSubstituteAnExplicitSavedCredential(t *testing.T) {
+	t.Setenv("CUSTOM_API_KEY", "test-env")
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "custom", Type: "openai", APIBase: "https://saved.test", APIKey: "different-account"}}}
+	if probeEnvironmentKey(cfg, "custom", "openai", "https://saved.test", "") != "" {
+		t.Fatal("the saved endpoint uses a different credential")
+	}
+}
+
+func TestProbeEnvironmentKeyRequiresTrustedRoute(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-env")
+	t.Setenv("NEURALDEEP_API_KEY", "test-env")
+	empty := &config.Config{}
+	saved := &config.Config{Providers: []config.ProviderConfig{{Name: "openai", Type: "openai", APIBase: "https://saved.test", Proxy: "http://proxy.test"}}}
+	for _, tc := range []struct {
+		cfg                           *config.Config
+		name, kind, base, proxy, want string
+	}{
+		{empty, "openai", "openai", "", "", "test-env"},
+		{empty, "openai", "openai", "https://other.test", "", ""},
+		{empty, "openai", "anthropic", "", "", ""},
+		{empty, "openai", "openai", "", "http://proxy.test", ""},
+		{empty, "neuraldeep", "neuraldeep", llm.NeuralDeepDefaultAPIBase(), "", "test-env"},
+		{saved, "openai", "openai", "https://saved.test", "http://proxy.test", "test-env"},
+		{saved, "openai", "openai", "https://saved.test", "", ""},
+		{saved, "openai", "openai", "https://saved.test", "http://other.test", ""},
+		{saved, "openai", "anthropic", "https://saved.test", "http://proxy.test", ""},
+		{saved, "openai", "openai", "", "", ""},
+	} {
+		if got := probeEnvironmentKey(tc.cfg, tc.name, tc.kind, tc.base, tc.proxy); got != tc.want {
+			t.Errorf("wrong key choice for %s/%s base %q proxy %q", tc.name, tc.kind, tc.base, tc.proxy)
+		}
+	}
+}
+
+func TestProviderModelsProbeEnvironmentKey(t *testing.T) {
+	t.Setenv("CUSTOM_API_KEY", "test-env")
+	t.Setenv("OPENAI_API_KEY", "other-account")
+	auth := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth <- r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"data":[{"id":"chat"}]}`))
+	}))
+	defer upstream.Close()
+	ts := newProviderModelsServer(t, &config.Config{Providers: []config.ProviderConfig{{Name: "custom", Type: "openai", APIBase: upstream.URL}}})
+	for _, tc := range []struct{ name, provider, base, key, want string }{
+		{"same endpoint", "custom", upstream.URL, "", "Bearer test-env"},
+		{"other path", "custom", upstream.URL + "/other", "", ""},
+		{"no saved row", "openai", upstream.URL, "", ""},
+		{"anonymous", "", upstream.URL, "", ""},
+		{"typed key", "custom", upstream.URL, "manual", "Bearer manual"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"type": "openai", "provider_name": tc.provider, "api_base": tc.base, "api_key": tc.key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.Post(ts.URL+"/foxxycode/providers/models-probe", "application/json", strings.NewReader(string(body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			var result struct{ OK bool }
+			if err := json.NewDecoder(res.Body).Decode(&result); err != nil || !result.OK {
+				t.Fatalf("probe failed: %v, status %d", err, res.StatusCode)
+			}
+			if got := <-auth; got != tc.want {
+				t.Errorf("authorization = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestProviderModelsProbeHappyPath(t *testing.T) {
 	var gotAuth string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +208,7 @@ func TestProviderModelsProbeUsesEnvironmentCredential(t *testing.T) {
 	}))
 	defer upstream.Close()
 	t.Setenv("OPENAI_API_KEY", "sk-from-env")
-	ts := newProviderModelsServer(t, &config.Config{})
+	ts := newProviderModelsServer(t, &config.Config{Providers: []config.ProviderConfig{{Name: "openai", Type: "openai", APIBase: upstream.URL}}})
 
 	res, err := http.Post(
 		ts.URL+"/foxxycode/providers/models-probe",

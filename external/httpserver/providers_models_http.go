@@ -161,14 +161,49 @@ func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context,
 	writeProviderModelsResult(w, models, err)
 }
 
-// foxxycodeProviderModelsProbe fetches the model list for a provider that is not
-// saved in the config yet (onboarding): explicit API credentials arrive in the
-// request body. An empty key with provider_name resolves the conventional
-// <NAME>_API_KEY environment variable server-side; Codex and NeuralDeep can then
-// fall back to their managed login files. The browser never handles those tokens.
-// Response shape matches the GET variant:
-// {"ok":true,"models":[...]} or {"ok":false,"error":...,"models":[]} with HTTP
-// 200 on upstream failure so the UI can fall back to manual entry.
+// probeEnvironmentKey resolves only the conventional NAME_API_KEY. Never
+// execute a helper or inherit a saved key for an unsaved form. A custom
+// endpoint and its proxy must already be configured together. New built-in
+// presets can use their own environment key on the server-defined route.
+func probeEnvironmentKey(c *config.Config, name, kind, base, proxy string) string {
+	if name == "" || c == nil {
+		return ""
+	}
+	base, proxy = strings.TrimSpace(base), strings.TrimSpace(proxy)
+	env := config.ProviderConfig{Name: name, Type: kind}
+	key := env.EffectiveAPIKey()
+	if key == "" {
+		return ""
+	}
+	if saved := c.FindProvider(name); saved != nil {
+		if strings.TrimSpace(saved.APIKeyCommand) != "" || (strings.TrimSpace(saved.APIKey) != "" && strings.TrimSpace(saved.APIKey) != key) {
+			return ""
+		}
+		if saved.Type != kind || strings.TrimSpace(saved.APIBase) != base || strings.TrimSpace(saved.Proxy) != proxy {
+			return ""
+		}
+	} else {
+		if name != kind || proxy != "" {
+			return ""
+		}
+		switch kind {
+		case "openai", "anthropic":
+			if base != "" {
+				return ""
+			}
+		case "neuraldeep":
+			if _, ok := llm.NormalizeNeuralDeepAPIBase(base); base != "" && !ok {
+				return ""
+			}
+		default:
+			return ""
+		}
+	}
+	return key
+}
+
+// foxxycodeProviderModelsProbe fetches the catalog for onboarding. A typed
+// key wins, followed by a trusted environment key and managed sign-in.
 func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Request) {
 	// The body names an api_base the server then contacts, so this route starts
 	// work on the server exactly as the sign-in ones do (see requireJSONRequest).
@@ -197,20 +232,15 @@ func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Req
 		BaseURL:  in.APIBase,
 		ProxyURL: in.Proxy,
 	}
-	// An empty key on a named preset resolves exactly as it will after Save:
-	// the conventional <NAME>_API_KEY environment variable supplies the
-	// credential without exposing it to the browser. Managed logins below stay
-	// the fallback when the environment has no key either.
-	if strings.TrimSpace(in.APIKey) == "" && strings.TrimSpace(in.ProviderName) != "" {
-		probe := config.ProviderConfig{Name: strings.TrimSpace(in.ProviderName), Type: in.Type}
-		providerInput.APIKey = probe.EffectiveAPIKeyContext(r.Context())
+	if strings.TrimSpace(in.APIKey) == "" && in.Type != "codex" {
+		providerInput.APIKey = probeEnvironmentKey(s.activeCfg(), strings.TrimSpace(in.ProviderName), in.Type, in.APIBase, in.Proxy)
 	}
 	// Both managed-credential types are probed before the provider exists in
 	// config.yaml: onboarding signs in first and lists models second, so the
 	// catalog has to be readable from the stored credential alone. A neuraldeep
 	// probe that carries its own api_key needs no stored login, and therefore no
 	// provider name either - the explicit key wins in NewProvider as well.
-	if in.Type == "codex" || (in.Type == "neuraldeep" && strings.TrimSpace(in.APIKey) == "") {
+	if in.Type == "codex" || (in.Type == "neuraldeep" && providerInput.APIKey == "") {
 		probe := config.ProviderConfig{Name: strings.TrimSpace(in.ProviderName), Type: in.Type}
 		probe.Normalize()
 		if err := probe.Validate(); err != nil {

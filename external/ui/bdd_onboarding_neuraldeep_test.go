@@ -29,6 +29,11 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"loads the default OpenAI endpoint only on Refresh for a blank compatible URL",
 				"still requires a choice while a proxy edit resets the catalog",
 				"keeps a qualified reference across incompatible catalogs",
+				"rejects a slash-only API address before probing or saving",
+				"keeps image support for the selected model across a proxy edit",
+				"highlights the actual recommended upstream model",
+				"names the provider when checking a key from the environment",
+				"finishes NeuralDeep sign in after a slow status read",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)

@@ -592,6 +592,10 @@ export const messagesEn: Record<string, string> = {
   "onboarding.apiKey": "API key",
   "onboarding.showKey": "Show",
   "onboarding.hideKey": "Hide",
+  "onboarding.invalidApiBase":
+    "Enter a full HTTP or HTTPS API URL with a host.",
+  "onboarding.checkWithoutKey":
+    "Could not load models. Check the API URL and proxy. For a new custom address or proxy, enter the key here to test it. Environment keys are only used on trusted routes.",
   "onboarding.defaultOpenAIEndpoint":
     "With no API URL, this provider uses api.openai.com. Click Refresh to send the key to OpenAI and load the model list.",
   "onboarding.apiBase": "API base URL",

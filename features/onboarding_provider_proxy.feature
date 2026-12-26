@@ -40,3 +40,18 @@ Feature: Test a provider connection before saving it
 
   Scenario: Keep an explicit model when the second server uses a matching namespace
     Then onboarding keeps a qualified reference across incompatible catalogs
+
+  Scenario: A malformed endpoint never falls back to OpenAI
+    Then onboarding rejects a slash-only API address before probing or saving
+
+  Scenario: An explicit model keeps its catalog capabilities
+    Then onboarding keeps image support for the selected model across a proxy edit
+
+  Scenario: Display the model used for chat
+    Then onboarding highlights the actual recommended upstream model
+
+  Scenario: A saved route can use the configured environment key
+    Then onboarding names the provider when checking a key from the environment
+
+  Scenario: Wait for a hub login to settle
+    Then onboarding finishes NeuralDeep sign in after a slow status read

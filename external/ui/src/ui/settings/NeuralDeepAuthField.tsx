@@ -66,6 +66,7 @@ export function NeuralDeepAuthField(props: {
   /** Notified on every status read; the onboarding picker saves a keyless
    * provider row when the stored login is the credential. */
   onConnectedChange?: (connected: boolean) => void;
+  onSigningOutChange?: (pending: boolean) => void;
   /** Current unsaved provider proxy; undefined keeps the saved row route. */
   proxy?: string;
 }) {
@@ -114,6 +115,7 @@ export function NeuralDeepAuthField(props: {
     if (lastProviderRef.current !== providerName) {
       lastProviderRef.current = providerName;
       setLogin(null);
+      setLoading(false);
       setError("");
     }
     if (!providerName) {
@@ -167,8 +169,9 @@ export function NeuralDeepAuthField(props: {
         }
         const next = (await response.json()) as DeviceLogin;
         if (cancelled) return;
-        setLogin((current) => ({ ...current, ...next }));
         if (next.status === "completed") {
+          // Publishing "completed" reruns this effect and cancels the poll.
+          // Wait until the status read has finished before doing that.
           // Re-read the stored status: the poll response carries no masked
           // key, and "Signed in ()" with an empty mask reads as a bug. The
           // whole re-read resolves after the cancelled check above (another
@@ -191,10 +194,12 @@ export function NeuralDeepAuthField(props: {
           if (cancelled) {
             return;
           }
+          setLogin((current) => ({ ...current, ...next }));
           applyStatus(settled);
           setLoading(false);
           return;
         }
+        setLogin((current) => ({ ...current, ...next }));
         if (next.status === "failed") {
           setError(
             next.error ||
@@ -251,7 +256,24 @@ export function NeuralDeepAuthField(props: {
     }
   };
 
+  const { onSigningOutChange } = props;
+  const signOutRequest = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      if (signOutRequest.current) {
+        signOutRequest.current.abort();
+        signOutRequest.current = null;
+        onSigningOutChange?.(false);
+      }
+    },
+    [endpoint, onSigningOutChange],
+  );
+
   const signOut = async () => {
+    if (signOutRequest.current) return;
+    const controller = new AbortController();
+    signOutRequest.current = controller;
+    onSigningOutChange?.(true);
     setLoading(true);
     setError("");
     try {
@@ -259,17 +281,24 @@ export function NeuralDeepAuthField(props: {
         props.proxy === undefined
           ? endpoint
           : `${endpoint}?proxy=${encodeURIComponent(props.proxy)}`,
-        { method: "DELETE" },
+        { method: "DELETE", signal: controller.signal },
       );
       if (!response.ok) {
         throw new Error(await responseError(response));
       }
-      applyStatus((await response.json()) as AuthStatus);
+      const next = (await response.json()) as AuthStatus;
+      if (controller.signal.aborted) return;
+      applyStatus(next);
       setLogin(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        signOutRequest.current = null;
+        setLoading(false);
+        onSigningOutChange?.(false);
+      }
     }
   };
 

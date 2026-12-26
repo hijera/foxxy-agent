@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -122,17 +123,24 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 		}
 		return normalizeCodexModels(entries), nil
 	}
-	var url string
+	var endpoint string
 	switch in.Type {
 	case "openai", "anthropic", "neuraldeep":
-		base := strings.TrimRight(providerBaseURL(in.Type, in.BaseURL), "/")
+		base := providerBaseURL(in.Type, in.BaseURL)
 		if base == "" {
 			base = defaultModelListBaseURL(in.Type)
+		} else {
+			// A nonempty address must never collapse to the official endpoint.
+			u, err := url.Parse(base)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+				return nil, fmt.Errorf("invalid provider API base: expected an HTTP or HTTPS URL with a host")
+			}
+			base = strings.TrimRight(base, "/")
 		}
 		if in.Type == "anthropic" {
-			url = base + "/v1/models"
+			endpoint = base + "/v1/models"
 		} else {
-			url = base + "/models"
+			endpoint = base + "/models"
 		}
 		if in.Type == "neuraldeep" {
 			// Same credential order as completions: explicit key wins, the
@@ -151,7 +159,7 @@ func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
 	ctx, cancel := context.WithTimeout(ctx, modelListTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}

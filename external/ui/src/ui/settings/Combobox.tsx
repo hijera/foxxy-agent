@@ -19,6 +19,8 @@ export type ComboOption = { value: string; label?: string };
  */
 export function Combobox(props: {
   value: string;
+  /** Option ID when the input displays a qualified model reference. */
+  selectedValue?: string;
   onChange: (v: string) => void;
   options: ComboOption[];
   placeholder?: string | undefined;
@@ -42,6 +44,7 @@ export function Combobox(props: {
   const { t } = useT();
   const { value, onChange, options, placeholder, ariaLabel, testid, disabled } =
     props;
+  const selectedValue = props.selectedValue ?? value;
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -195,9 +198,9 @@ export function Combobox(props: {
             <li
               key={o.value}
               role="option"
-              aria-selected={o.value === value}
+              aria-selected={o.value === selectedValue}
               className={`settings-combobox-option${i === highlight ? " is-highlight" : ""}${
-                o.value === value ? " is-current" : ""
+                o.value === selectedValue ? " is-current" : ""
               }`}
               onMouseDown={(e) => {
                 e.preventDefault();

@@ -7,12 +7,14 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-25
+## Unreleased — 2026-12-26
 
 **Test the provider connection before saving.**
 During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. If the recommended model is missing, choose a chat model even when the list has only one entry. You can also type a model ID and save it while the list loads in the background. Switching providers clears the previous API key and custom address.
 
-With a blank API address on the OpenAI-compatible card, only **Refresh** requests models from OpenAI. Refreshing the list keeps your chosen model ID.
+With a blank API address on the OpenAI-compatible card, only **Refresh** requests models from OpenAI. Refreshing the list keeps your chosen model ID. An invalid address blocks requests. The connection check can use an environment key on the default route or a saved endpoint with the same proxy.
+
+The picker highlights the selected model even when two IDs look alike. Changing the proxy preserves image support. Closing the picker clears the typed key. NeuralDeep sign-in now finishes when the status check is slow, and saving waits for sign-out to complete.
 
 **The first provider form stays open.**
 In **Settings → LLM providers**, adding or importing the first provider now opens the form without a React #185 error.

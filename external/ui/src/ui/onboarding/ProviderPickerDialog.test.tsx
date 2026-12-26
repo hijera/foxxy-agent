@@ -333,6 +333,195 @@ describe("ProviderPickerDialog", () => {
       ([url]) => url === "/foxxycode/providers/models-probe",
     );
 
+  it("rejects a slash-only API address before probing or saving", async () => {
+    renderPicker({});
+    openCompatible(" /// ");
+    change("api-key", "sk-test");
+    change("model-id", "chat");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    for (const bad of [
+      "///",
+      "https:///",
+      "ftp://invalid.test",
+      "api.example.com",
+    ]) {
+      change("api-base", bad);
+      expect(control("api-base").getAttribute("aria-invalid")).toBe("true");
+      for (const field of ["test", "fetch-models", "save"])
+        expect(control(field).hasAttribute("disabled")).toBe(true);
+    }
+    change("api-base", "http://localhost:9001/v1");
+    await testCatalog("chat");
+  });
+
+  it("names the provider when checking a key from the environment", async () => {
+    renderPicker({});
+    await testCatalog("gpt-4o");
+    openCompatible();
+    await testCatalog("chat");
+    expect(
+      catalogRequests().map(
+        ([, init]) => JSON.parse(String(init.body)).provider_name,
+      ),
+    ).toEqual(["openai", "custom"]);
+  });
+
+  it("explains how to test a new endpoint without a typed key", async () => {
+    renderPicker({});
+    openCompatible();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "unauthorized" }),
+    );
+    fireEvent.click(control("test"));
+    expect((await screen.findByTestId("provider-error")).textContent).toContain(
+      "Environment",
+    );
+  });
+
+  it("highlights the actual recommended upstream model", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("gpt-4o", "custom/gpt-4o");
+    fireEvent.focus(input("model-id"));
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe(
+      "gpt-4o",
+    );
+    expect((await saveConfig()).agent.model).toBe("custom/gpt-4o");
+  });
+
+  it("highlights a qualified choice when the refreshed catalog also lists its full name", async () => {
+    renderPicker({});
+    openCompatible();
+    await testCatalog("chat");
+    change("model-id", "custom/chat");
+    await testCatalog("chat", "custom/chat");
+    fireEvent.focus(input("model-id"));
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe(
+      "chat",
+    );
+    fireEvent.mouseDown(screen.getByRole("option", { name: "custom/chat" }));
+    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+  });
+
+  it("keeps image support for the selected model across a proxy edit", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "sk-test");
+    await testCatalog("chat", "other");
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "chat" }));
+    change("proxy", "http://localhost:9000");
+    const saved = await saveConfig();
+    expect(saved.models[0]).toMatchObject({
+      model: "custom/chat",
+      multimodal: false,
+    });
+  });
+
+  it("clears the revealed key and proxy on reopening", async () => {
+    const picker = (open: boolean) => (
+      <I18nProvider>
+        <ProviderPickerDialog
+          open={open}
+          onSaved={() => {}}
+          onSkip={() => {}}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(picker(true));
+    change("api-key", "sk-test");
+    change("proxy", "http://localhost:9000");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    await act(async () => {
+      fireEvent.click(control("skip"));
+    });
+    rerender(picker(false));
+    rerender(picker(true));
+    expect(input("api-key").value).toBe("");
+    expect(input("api-key").type).toBe("password");
+    expect(input("proxy").value).toBe("");
+  });
+
+  it("finishes NeuralDeep sign in after a slow status read", async () => {
+    ndArmStatusHold = true;
+    vi.spyOn(window, "open").mockImplementation(() => null);
+    renderPicker({});
+    fireEvent.click(control("card-neuraldeep"));
+    fireEvent.click(screen.getByTestId("neuraldeep-auth-sign-in"));
+    await waitFor(() => expect(ndReleaseStatus).not.toBeNull());
+    await act(async () => {
+      ndReleaseStatus?.();
+    });
+    expect(screen.getByTestId("neuraldeep-auth-field").textContent).toContain(
+      "sk-7Hv",
+    );
+    expect((await saveConfig()).providers[0].api_key).toBeUndefined();
+  });
+
+  it("cancels the scheduled catalog request during NeuralDeep sign out", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    const finish = deferNextRequest();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+  });
+
+  it("forgets manual model capabilities when a Codex account signs out", async () => {
+    const signOut = await connectedCodex();
+    change("model-id", "gpt-5.6-sol");
+    await testCatalog("gpt-5.6-sol");
+    expect(control("multimodal-note")).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(Response.json({ connected: false }));
+    await act(async () => {
+      fireEvent.click(signOut);
+    });
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
+  });
+
+  it("clears a stale validation error when the proxy is corrected", async () => {
+    renderPicker({});
+    change("api-key", "sk-test");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "bad proxy" }),
+    );
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(control("error").textContent).toBe("bad proxy");
+    change("proxy", "http://localhost:9000");
+    expect(screen.queryByTestId("provider-error")).toBeNull();
+  });
+
+  it("blocks saving and probing during NeuralDeep sign out", async () => {
+    ndConnected = true;
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("card-neuraldeep"));
+    });
+    await testCatalog("qwen3.6-35b-a3b");
+    const finish = deferNextRequest();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    for (const field of ["save", "test", "fetch-models"])
+      expect(control(field).hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      finish(Response.json({ connected: false }));
+    });
+    expect(control("test").hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByTestId("provider-test-ok")).toBeNull();
+  });
+
   it("loads the default OpenAI endpoint only on Refresh for a blank compatible URL", async () => {
     renderPicker({});
     openCompatible("   ");
