@@ -592,6 +592,14 @@ export const messagesEn: Record<string, string> = {
   "onboarding.apiKey": "API key",
   "onboarding.showKey": "Show",
   "onboarding.hideKey": "Hide",
+  "onboarding.invalidApiBase":
+    "Enter a full HTTP or HTTPS API URL with a host.",
+  "onboarding.credentialRouteMismatch":
+    "This environment key cannot be used with the selected API URL or proxy. Enter a key or restore the original connection settings.",
+  "onboarding.checkWithoutKey":
+    "Could not load models. Check the API URL and proxy. For a new custom address or proxy, enter the key here to test it. Environment keys are only used on trusted routes.",
+  "onboarding.defaultOpenAIEndpoint":
+    "With no API URL, this provider uses api.openai.com. Click Refresh to send the key to OpenAI and load the model list.",
   "onboarding.apiBase": "API base URL",
   "onboarding.proxy": "Proxy (optional)",
   "onboarding.proxyHint":
@@ -615,13 +623,20 @@ export const messagesEn: Record<string, string> = {
   "onboarding.closeForNow": "Close for now",
   "onboarding.test": "Test connection",
   "onboarding.save": "Save and continue",
+  "onboarding.enterChatModel": "Enter a chat model ID or load the model list.",
+  "onboarding.chooseChatModel":
+    "Choose a chat model from the list or enter its ID.",
   "onboarding.testOk": "Connection OK — models reachable.",
   "onboarding.close": "Close onboarding",
   "onboarding.validationFailed": "Validation failed",
   "onboarding.saveFailed": "Save failed ({status})",
+  "onboarding.configReadFailed":
+    "Could not load the current settings. Try saving again.",
   "onboarding.saveFailedGeneric": "Save failed",
-  "onboarding.modelsProbeFailed": "Models probe failed ({status})",
-  "onboarding.connectionFailed": "Connection test failed",
+  "onboarding.emptyCatalog":
+    "The provider returned no models. You can enter a model ID manually.",
+  "onboarding.connectionFailed":
+    "Could not load models. Check the API URL, credentials and proxy settings.",
   "onboarding.provider.openai.description": "GPT-4o and compatible models",
   "onboarding.provider.anthropic.description": "Claude models",
   "onboarding.provider.ollama.description":

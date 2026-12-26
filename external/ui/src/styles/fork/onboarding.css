@@ -24,7 +24,8 @@
   border-radius: var(--foxxycode-glass-panel-radius, 16px);
   box-shadow: var(--foxxycode-glass-panel-shadow);
   background: var(--foxxycode-surface-elevated);
-  border: 1px solid color-mix(in srgb, var(--text) 8%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 8%, var(--foxxycode-blend-base));
   padding: 24px;
 }
 
@@ -50,7 +51,8 @@
 .provider-picker-card {
   text-align: left;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 10%, var(--foxxycode-blend-base));
   background: var(--foxxycode-surface-muted);
   padding: 12px 14px;
   cursor: pointer;
@@ -84,7 +86,8 @@
 .provider-picker-form > .settings-row {
   gap: 6px;
   padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
   border-radius: 10px;
   background: var(--foxxycode-surface-muted);
 }
@@ -100,7 +103,8 @@
   font: inherit;
   font-size: 14px;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
   background: var(--foxxycode-surface-muted);
   padding: 8px 10px;
   color: inherit;
@@ -179,6 +183,11 @@
   cursor: pointer;
 }
 
+.provider-picker-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .provider-picker-primary {
   border: none;
   background: var(--accent, #9333ea);
@@ -186,7 +195,8 @@
 }
 
 .provider-picker-secondary {
-  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
   background: transparent;
   color: inherit;
 }
@@ -200,7 +210,8 @@
   border-radius: 10px;
   padding: 8px 12px;
   text-decoration: none;
-  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
   background: var(--foxxycode-surface-muted);
   color: var(--foxxycode-link-action, var(--accent));
 }
@@ -231,7 +242,11 @@
   outline: 2px solid var(--accent, #9333ea);
   outline-offset: 2px;
   pointer-events: none;
-  transition: top 0.15s ease, left 0.15s ease, width 0.15s ease, height 0.15s ease;
+  transition:
+    top 0.15s ease,
+    left 0.15s ease,
+    width 0.15s ease,
+    height 0.15s ease;
 }
 
 .tour-bubble {
@@ -239,9 +254,13 @@
   width: 320px;
   max-width: calc(100vw - 24px);
   border-radius: var(--foxxycode-glass-panel-radius, 14px);
-  box-shadow: var(--foxxycode-glass-panel-shadow, 0 12px 32px rgba(0, 0, 0, 0.35));
+  box-shadow: var(
+    --foxxycode-glass-panel-shadow,
+    0 12px 32px rgba(0, 0, 0, 0.35)
+  );
   background: var(--foxxycode-surface-elevated);
-  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 10%, var(--foxxycode-blend-base));
   padding: 16px;
   pointer-events: auto;
 }
@@ -297,8 +316,8 @@
 }
 
 .tour-btn-ghost {
-  border: 1px solid color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
+  border: 1px solid
+    color-mix(in srgb, var(--text) 12%, var(--foxxycode-blend-base));
   background: transparent;
   color: inherit;
 }
-

@@ -620,6 +620,14 @@ export const messagesRu: Record<string, string> = {
   "onboarding.apiKey": "API-ключ",
   "onboarding.showKey": "Показать",
   "onboarding.hideKey": "Скрыть",
+  "onboarding.invalidApiBase":
+    "Укажите полный адрес API с http:// или https:// и именем хоста.",
+  "onboarding.credentialRouteMismatch":
+    "Ключ из окружения нельзя использовать с выбранным адресом API или прокси. Введите ключ вручную или верните прежние настройки подключения.",
+  "onboarding.checkWithoutKey":
+    "Не удалось загрузить модели. Проверьте адрес API и прокси. Для проверки нового адреса или прокси введите ключ вручную. Ключ из окружения используется только для доверенных подключений.",
+  "onboarding.defaultOpenAIEndpoint":
+    "Без адреса API провайдер использует api.openai.com. Нажмите «Обновить», чтобы отправить ключ в OpenAI и загрузить список моделей.",
   "onboarding.apiBase": "Базовый URL API",
   "onboarding.proxy": "Прокси (необязательно)",
   "onboarding.proxyHint":
@@ -643,13 +651,21 @@ export const messagesRu: Record<string, string> = {
   "onboarding.closeForNow": "Просто закрыть",
   "onboarding.test": "Проверить подключение",
   "onboarding.save": "Сохранить и продолжить",
+  "onboarding.enterChatModel":
+    "Введите ID модели для чата или загрузите список моделей.",
+  "onboarding.chooseChatModel":
+    "Выберите модель для чата из списка или введите её ID.",
   "onboarding.testOk": "Подключение работает — модели доступны.",
   "onboarding.close": "Закрыть онбординг",
   "onboarding.validationFailed": "Проверка конфигурации не прошла",
   "onboarding.saveFailed": "Не удалось сохранить ({status})",
+  "onboarding.configReadFailed":
+    "Не удалось загрузить текущие настройки. Повторите сохранение.",
   "onboarding.saveFailedGeneric": "Не удалось сохранить",
-  "onboarding.modelsProbeFailed": "Модели недоступны ({status})",
-  "onboarding.connectionFailed": "Не удалось проверить подключение",
+  "onboarding.emptyCatalog":
+    "Провайдер вернул пустой список моделей. Можно ввести ID модели вручную.",
+  "onboarding.connectionFailed":
+    "Не удалось получить модели. Проверьте адрес API, данные для входа и настройки прокси.",
   "onboarding.provider.openai.description": "GPT-4o и совместимые модели",
   "onboarding.provider.anthropic.description": "Модели Claude",
   "onboarding.provider.ollama.description":
