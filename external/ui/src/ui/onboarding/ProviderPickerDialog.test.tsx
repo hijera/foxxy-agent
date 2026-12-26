@@ -333,6 +333,166 @@ describe("ProviderPickerDialog", () => {
       ([url]) => url === "/foxxycode/providers/models-probe",
     );
 
+  it("locks connection fields and cancels pending discovery while saving", async () => {
+    renderPicker({});
+    openCompatible();
+    change("api-key", "test");
+    change("model-id", "chat");
+    const release = deferNextRequest();
+    fireEvent.click(control("save"));
+    for (const field of ["api-base", "api-key", "proxy", "proxy-edit"])
+      expect(input(field).disabled).toBe(true);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(catalogRequests()).toHaveLength(0);
+    await act(async () => release(Response.json({})));
+    expect(input("api-key").disabled).toBe(false);
+  });
+
+  it("keeps the selected model capabilities when a key is padded", async () => {
+    renderPicker({});
+    openCompatible("");
+    change("api-key", "fake");
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ok: true, models: [{ id: "text-chat", vision: false }] }),
+    );
+    await act(async () => {
+      fireEvent.click(control("fetch-models"));
+    });
+    fireEvent.focus(input("model-id"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "text-chat" }));
+    change("api-key", " fake ");
+    expect(control("multimodal-note")).toBeTruthy();
+    const body = await saveConfig();
+    expect(body.providers[0].api_key).toBe("fake");
+    expect(body.models[0].multimodal).toBe(false);
+  });
+
+  it("keeps other providers and models when setup runs again", async () => {
+    const others = [
+      {
+        name: "existing",
+        type: "openai",
+        api_base: "https://existing.test/v1",
+      },
+      { name: "local", type: "openai" },
+    ];
+    const models = [
+      { model: "existing/chat", temperature: 0.5 },
+      { model: "local/a", stream: false },
+    ];
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        revision: "rev",
+        providers: others,
+        models,
+        agent: { model: "existing/chat", max_turns: 17 },
+      }),
+    );
+    renderPicker({});
+    change("api-key", "typed");
+    const body = await saveConfig();
+    expect(body.providers).toEqual([
+      ...others,
+      { name: "openai", type: "openai", api_key: "typed" },
+    ]);
+    expect(body.models).toEqual([
+      ...models,
+      expect.objectContaining({ model: "openai/gpt-4o" }),
+    ]);
+    expect(body.agent).toMatchObject({ model: "openai/gpt-4o", max_turns: 17 });
+    expect(body.revision).toBe("rev");
+  });
+
+  it("updates matching rows once and preserves advanced settings", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        providers: [
+          {
+            name: "openai",
+            type: "openai",
+            api_key_command: "helper",
+            api_base: "https://old.test",
+            proxy: "http://old.test",
+            timeout_ms: 12345,
+          },
+        ],
+        models: [
+          {
+            model: "openai/gpt-4o",
+            max_tokens: 333,
+            temperature: 0,
+            stream: false,
+            multimodal: false,
+          },
+        ],
+      }),
+    );
+    renderPicker({});
+    change("api-key", "new");
+    const body = await saveConfig();
+    expect(body.providers).toEqual([
+      { name: "openai", type: "openai", api_key: "new", timeout_ms: 12345 },
+    ]);
+    expect(body.models).toEqual([
+      {
+        model: "openai/gpt-4o",
+        max_tokens: 333,
+        temperature: 0,
+        stream: false,
+        multimodal: false,
+      },
+    ]);
+  });
+
+  it("does not overwrite settings when the config read fails", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 503 }));
+    renderPicker({});
+    await act(async () => {
+      fireEvent.click(control("save"));
+    });
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    expect(control("error")).toBeTruthy();
+  });
+
+  it.each(["before", "after"])(
+    "keeps a typed reference when saving %s discovery finishes",
+    async (when) => {
+      renderPicker({});
+      openCompatible("");
+      const done = deferNextRequest();
+      fireEvent.click(control("fetch-models"));
+      change("model-id", "custom/chat");
+      const complete = () =>
+        act(async () =>
+          done(
+            Response.json({
+              ok: true,
+              models: [{ id: "custom/chat", vision: false }],
+            }),
+          ),
+        );
+      if (when === "after") await complete();
+      const result = await saveConfig();
+      if (when === "before") await complete();
+      expect(result.agent.model).toBe("custom/chat");
+    },
+  );
+
+  it("waits for the selected hub status before saving a keyless provider", async () => {
+    renderPicker({});
+    const done = deferNextRequest();
+    fireEvent.click(control("card-neuraldeep"));
+    expect(input("save").disabled).toBe(true);
+    await act(async () =>
+      done(Response.json({ connected: true, source: "oauth" })),
+    );
+    expect(input("save").disabled).toBe(false);
+  });
+
   it("rejects a slash-only API address before probing or saving", async () => {
     renderPicker({});
     openCompatible(" /// ");
@@ -493,6 +653,7 @@ describe("ProviderPickerDialog", () => {
   it("clears a stale validation error when the proxy is corrected", async () => {
     renderPicker({});
     change("api-key", "sk-test");
+    fetchMock.mockResolvedValueOnce(Response.json({}));
     fetchMock.mockResolvedValueOnce(
       Response.json({ ok: false, error: "bad proxy" }),
     );
@@ -594,6 +755,7 @@ describe("ProviderPickerDialog", () => {
   it("clears the validation error when the model ID changes", async () => {
     renderPicker({});
     change("model-id", "invalid");
+    fetchMock.mockResolvedValueOnce(Response.json({}));
     fetchMock.mockResolvedValueOnce(
       Response.json({ ok: false, error: "bad model" }),
     );
@@ -619,6 +781,7 @@ describe("ProviderPickerDialog", () => {
         await testCatalog("qwen3.6-35b-a3b");
         signOut = screen.getByRole("button", { name: "Sign Out" });
       }
+      fetchMock.mockResolvedValueOnce(Response.json({}));
       const validate = deferNextRequest();
       const put = deferNextRequest();
       fireEvent.click(control("save"));
@@ -689,16 +852,16 @@ describe("ProviderPickerDialog", () => {
     );
   });
 
-  it("keeps the first resolved upstream ID after a failed refresh", async () => {
+  it("keeps a typed reference after a conflicting catalog and a failed refresh", async () => {
     renderPicker({});
     openCompatible();
     change("model-id", "custom/chat");
     await testCatalog("custom/chat", "other");
-    expect(control("multimodal-note")).toBeTruthy();
+    expect(screen.queryByTestId("provider-multimodal-note")).toBeNull();
     fetchMock.mockResolvedValueOnce(Response.json({ ok: false }));
     fireEvent.click(control("test"));
     await screen.findByTestId("provider-error");
-    expect((await saveConfig()).agent.model).toBe("custom/custom/chat");
+    expect((await saveConfig()).agent.model).toBe("custom/chat");
   });
 
   it("keeps a qualified reference across incompatible catalogs", async () => {
@@ -927,7 +1090,7 @@ describe("ProviderPickerDialog", () => {
   });
 
   it.each(["typed", "selected"])(
-    "keeps the upstream namespace for a %s model matching the provider name",
+    "distinguishes a %s ID matching the provider name",
     async (source) => {
       renderPicker({});
       openCompatible();
@@ -940,7 +1103,9 @@ describe("ProviderPickerDialog", () => {
         );
       }
       const doc = await saveConfig();
-      expect(doc.agent.model).toBe("custom/custom/chat");
+      expect(doc.agent.model).toBe(
+        source === "typed" ? "custom/chat" : "custom/custom/chat",
+      );
       expect(doc.models[0]).toMatchObject({
         model: doc.agent.model,
         multimodal: false,
@@ -1727,16 +1892,17 @@ describe("ProviderPickerDialog", () => {
     await waitFor(() =>
       expect(screen.getByTestId("neuraldeep-auth-hub-mismatch")).toBeTruthy(),
     );
-    fireEvent.click(screen.getByTestId("provider-save"));
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const putCall = fetchMock.mock.calls.find(
-      (c) => c[0] === "/foxxycode/config" && c[1]?.method === "PUT",
-    );
-    const body = JSON.parse(String(putCall![1]?.body));
-    expect(body.providers[0].api_base).toBe("https://api.neuraldeep.tech/v1");
-    // A key minted by hub.neuraldeep.ru is refused by api.neuraldeep.tech, so
-    // the row cannot be saved as though that login were its credential.
-    expect(body.providers[0].api_key).toBe("${NEURALDEEP_API_KEY}");
+    expect(input("save").disabled).toBe(true);
+    fireEvent.click(control("save"));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "PUT"),
+    ).toBe(false);
+    change("api-key", "typed");
+    expect((await saveConfig()).providers[0]).toMatchObject({
+      api_base: "https://api.neuraldeep.tech/v1",
+      api_key: "typed",
+    });
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("saves a keyless row when the stored login is from the selected hub", async () => {

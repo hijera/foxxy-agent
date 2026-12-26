@@ -22,6 +22,8 @@ export function Combobox(props: {
   /** Option ID when the input displays a qualified model reference. */
   selectedValue?: string;
   onChange: (v: string) => void;
+  /** Override onChange for an explicit selection from the dropdown. */
+  onPick?: (v: string) => void;
   options: ComboOption[];
   placeholder?: string | undefined;
   ariaLabel?: string | undefined;
@@ -103,7 +105,7 @@ export function Combobox(props: {
   }, [open]);
 
   const pick = (o: ComboOption) => {
-    onChange(o.value);
+    (props.onPick ?? onChange)(o.value);
     if (props.showOptionLabel && focused) {
       setSelectionRevision((revision) => revision + 1);
     }

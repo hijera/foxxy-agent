@@ -128,32 +128,17 @@ const PRESETS: [ProviderPreset, ...ProviderPreset[]] = [
 
 type ManualModel = {
   value: string;
-  // Undefined until a catalog can distinguish an upstream ID such as
-  // "custom/chat" from the qualified reference for "chat".
-  upstreamId: string | undefined;
+  upstreamId: string;
   // A failed refresh must not replace a known text-only model with the preset default.
   listed: FetchedModel | undefined;
 };
 
-function upstreamId(value: string, prefix: string, catalog: FetchedModel[]) {
-  const raw = value.trim();
-  if (raw.startsWith(prefix) && !catalog.some((m) => m.id === raw)) {
-    return raw.slice(prefix.length);
-  }
-  return raw;
-}
-
-function manualChoice(
-  value: string,
-  prefix: string,
-  catalog: FetchedModel[],
-  resolved?: string,
-): ManualModel {
-  const id =
-    resolved ??
-    (catalog.length ? upstreamId(value, prefix, catalog) : undefined);
-  return { value, upstreamId: id, listed: catalog.find((m) => m.id === id) };
-}
+type ConfigRow = Record<string, unknown>;
+type SetupConfig = {
+  providers?: ConfigRow[];
+  models?: ConfigRow[];
+  agent?: ConfigRow;
+};
 
 function validApiBase(value: string) {
   // URL alone also accepts incomplete input such as "https:example.com".
@@ -173,7 +158,7 @@ function resolveModel(
 ) {
   const prefix = preset.providerName + "/";
   if (manual !== null) {
-    const id = manual.upstreamId ?? upstreamId(manual.value, prefix, catalog);
+    const id = manual.upstreamId;
     return {
       value: manual.value,
       ref: id ? prefix + id : "",
@@ -199,20 +184,26 @@ function buildConfigBody(
   apiBase: string,
   proxy: string,
   model: string,
-  baseDoc: Record<string, unknown>,
+  baseDoc: SetupConfig,
   listed: FetchedModel | undefined,
   hubLogin = false,
 ): Record<string, unknown> {
-  const provider: Record<string, unknown> = {
+  const { providers = [], models = [] } = baseDoc;
+  const previous = providers.find((row) => row.name === preset.providerName);
+  const provider: ConfigRow = {
+    ...(previous?.type === preset.providerType ? previous : {}),
     name: preset.providerName,
     type: preset.providerType,
   };
+  // Replace only connection fields, including any old credential helper.
+  for (const field of ["api_base", "api_key", "api_key_command", "proxy"])
+    delete provider[field];
   // A hub login is the credential: writing the env reference (let alone a
   // typed key) would shadow the stored login, so the row stays keyless and
   // requests resolve the key from the login file. Codex never carries a key.
   const keyless = preset.providerType === "codex" || hubLogin;
   if (!keyless) {
-    provider.api_key = apiKey.trim() || preset.envKey || "";
+    provider.api_key = apiKey || preset.envKey || "";
   }
   // NeuralDeep keeps the chosen official deployment; Codex uses its fixed backend.
   const base = apiBase.trim() || preset.apiBase || "";
@@ -224,31 +215,24 @@ function buildConfigBody(
   if (proxyURL) {
     provider.proxy = proxyURL;
   }
-  // A hub serves vision and text-only models side by side, so the per-provider
-  // preset constant is only a fallback: whenever the picked id is in the probed
-  // catalog, that entry's advisory vision flag decides. It stays advisory - the
-  // value is editable afterwards in Settings.
+  // Keep the user's model settings. Catalog hints only initialize new rows.
+  const savedModel = models.find((row) => row.model === model);
+  const entry = savedModel ?? {
+    model,
+    max_tokens: 8192,
+    temperature: 0.2,
+    ...(preset.maxContextTokens
+      ? { max_context_tokens: preset.maxContextTokens }
+      : {}),
+    multimodal: listed ? listed.vision === true : preset.multimodal,
+  };
   return {
     ...baseDoc,
-    providers: [provider],
-    models: [
-      {
-        model,
-        max_tokens: 8192,
-        temperature: 0.2,
-        ...(preset.maxContextTokens
-          ? { max_context_tokens: preset.maxContextTokens }
-          : {}),
-        multimodal: listed ? listed.vision === true : preset.multimodal,
-      },
-    ],
-    agent: {
-      ...(typeof baseDoc.agent === "object" && baseDoc.agent
-        ? (baseDoc.agent as Record<string, unknown>)
-        : {}),
-      model,
-      max_turns: 35,
-    },
+    providers: previous
+      ? providers.map((row) => (row === previous ? provider : row))
+      : [...providers, provider],
+    models: savedModel ? models : [...models, entry],
+    agent: { max_turns: 35, ...baseDoc.agent, model },
   };
 }
 
@@ -282,11 +266,11 @@ function ProviderPickerForm(props: PickerProps) {
   const [error, setError] = useState<string | null>(null);
   const [connectionTest, setConnectionTest] = useState(false);
   const autoProbe = useRef<number | undefined>(undefined);
-  const [baseDoc, setBaseDoc] = useState<Record<string, unknown>>({});
+  const key = apiKey.trim();
   // True while the NeuralDeep hub login is the credential the saved row will
   // authenticate with: the device-flow widget set it, and no key was typed.
   const [hubLogin, setHubLogin] = useState(false);
-  const [mismatchedHub, setMismatchedHub] = useState(false);
+  const [mismatchedHub, setMismatchedHub] = useState<boolean | null>(null);
   const {
     loading: modelsLoading,
     models: fetchedModels,
@@ -320,23 +304,21 @@ function ProviderPickerForm(props: PickerProps) {
    * login server-side, so the catalog is listed for a device-flow sign-in the
    * same way Codex lists its models through the OAuth file. */
   const probeUsesStoredLogin =
-    preset.providerType === "neuraldeep" && !apiKey.trim() && hubLogin;
-  const wrongHub = selected === "neuraldeep" && mismatchedHub && !apiKey.trim();
+    preset.providerType === "neuraldeep" && !key && hubLogin;
+  const wrongHub = selected === "neuraldeep" && mismatchedHub === true && !key;
   const probeInput = useMemo(
     () => ({
       type: preset.providerType,
-      ...(preset.providerType === "codex" || !apiKey.trim()
+      ...(preset.providerType === "codex" || !key
         ? { provider_name: preset.providerName }
         : {}),
       api_base: effectiveApiBase,
       api_key:
-        preset.providerType === "codex" || probeUsesStoredLogin
-          ? ""
-          : apiKey.trim(),
+        preset.providerType === "codex" || probeUsesStoredLogin ? "" : key,
       proxy: proxy.trim(),
     }),
     [
-      apiKey,
+      key,
       preset.providerName,
       preset.providerType,
       effectiveApiBase,
@@ -355,13 +337,6 @@ function ProviderPickerForm(props: PickerProps) {
       p.descriptionKey ? t(p.descriptionKey) : p.description,
     [t],
   );
-
-  useEffect(() => {
-    void fetch("/foxxycode/config")
-      .then((r) => (r.ok ? r.json() : {}))
-      .then((doc) => setBaseDoc((doc as Record<string, unknown>) || {}))
-      .catch(() => setBaseDoc({}));
-  }, []);
 
   const resetConnection = useCallback(() => {
     resetModels();
@@ -388,7 +363,7 @@ function ProviderPickerForm(props: PickerProps) {
     setApiKey(next.id === "ollama" ? "~" : "");
     setShowKey(false);
     setHubLogin(false);
-    setMismatchedHub(false);
+    setMismatchedHub(null);
     setManualModel(null);
     setAllowPresetDefault(true);
     setError(null);
@@ -400,26 +375,22 @@ function ProviderPickerForm(props: PickerProps) {
     if (!modelsFetched) return;
     setAllowPresetDefault(false);
     if (!fetchedModels.length) return;
-    // A user may have typed the value before the first result arrived.
-    // Once resolved, later catalogs may update metadata but not rewrite the ID.
+    // A later catalog can update capabilities, never the ID already entered.
     setManualModel(
       (current) =>
-        current &&
-        manualChoice(
-          current.value,
-          preset.providerName + "/",
-          fetchedModels,
-          current.upstreamId,
-        ),
+        current && {
+          ...current,
+          listed: fetchedModels.find((m) => m.id === current.upstreamId),
+        },
     );
-  }, [modelsFetched, fetchedModels, preset.providerName]);
+  }, [modelsFetched, fetchedModels]);
 
   // Keep the last known image support while a proxy edit reloads the same
   // catalog. A new endpoint or account must supply its own capabilities.
   useEffect(clearCapabilities, [
     clearCapabilities,
     effectiveApiBase,
-    apiKey,
+    key,
     probeUsesStoredLogin,
   ]);
 
@@ -463,7 +434,7 @@ function ProviderPickerForm(props: PickerProps) {
   // The hub login is the credential only while no key is typed: a typed key
   // shadows the stored login (the settings widget says so too), so the saved
   // row must then carry the key, not stay keyless.
-  const hubCredential = hubLogin && !apiKey.trim();
+  const hubCredential = hubLogin && !key;
 
   const {
     value: modelId,
@@ -479,29 +450,20 @@ function ProviderPickerForm(props: PickerProps) {
   const waitingForModel =
     modelsLoading && (connectionTest || !manualModel?.value.trim());
 
-  const configBody = useMemo(
-    () =>
-      buildConfigBody(
-        preset,
-        apiKey,
-        effectiveApiBase,
-        proxy,
-        modelRef,
-        baseDoc,
-        pickedModel,
-        hubCredential,
-      ),
-    [
-      preset,
-      apiKey,
-      effectiveApiBase,
-      proxy,
-      modelRef,
-      baseDoc,
-      pickedModel,
-      hubCredential,
-    ],
-  );
+  const chooseModel = (value: string, fromCatalog = false) => {
+    setError(null);
+    const prefix = preset.providerName + "/";
+    const raw = value.trim();
+    // Typed references may include the provider prefix. Catalog entries
+    // are always upstream IDs, even if they start with the same prefix.
+    const id =
+      !fromCatalog && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+    setManualModel({
+      value,
+      upstreamId: id,
+      listed: fetchedModels.find((m) => m.id === id),
+    });
+  };
 
   // The local /v1/models lists configured models even when the provider
   // is unreachable. Both buttons must query the unsaved provider directly.
@@ -536,12 +498,40 @@ function ProviderPickerForm(props: PickerProps) {
         ? t("onboarding.emptyCatalog")
         : null;
 
-  const save = useCallback(async () => {
+  const awaitingHub =
+    selected === "neuraldeep" && !key && mismatchedHub === null;
+  const save = async () => {
+    window.clearTimeout(autoProbe.current);
     setConnectionTest(false);
     setBusy(true);
     setError(null);
     try {
-      const body = JSON.stringify(configBody);
+      // A repeated setup must merge into the latest configuration. Never
+      // substitute an empty document if the read failed.
+      const current = await fetch("/foxxycode/config");
+      const doc: SetupConfig | null = current.ok ? await current.json() : null;
+      if (
+        !doc ||
+        typeof doc !== "object" ||
+        Array.isArray(doc) ||
+        (doc.providers !== undefined && !Array.isArray(doc.providers)) ||
+        (doc.models !== undefined && !Array.isArray(doc.models))
+      ) {
+        setError(t("onboarding.configReadFailed"));
+        return;
+      }
+      const body = JSON.stringify(
+        buildConfigBody(
+          preset,
+          key,
+          effectiveApiBase,
+          proxy,
+          modelRef,
+          doc,
+          pickedModel,
+          hubCredential,
+        ),
+      );
       const v = await fetch("/foxxycode/config/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -570,7 +560,7 @@ function ProviderPickerForm(props: PickerProps) {
     } finally {
       setBusy(false);
     }
-  }, [configBody, props, t]);
+  };
 
   const skip = async () => {
     setBusy(true);
@@ -637,7 +627,7 @@ function ProviderPickerForm(props: PickerProps) {
                 onChange={(ev) => {
                   setNeuralDeepApiBase(ev.target.value);
                   setHubLogin(false);
-                  setMismatchedHub(false);
+                  setMismatchedHub(null);
                   setError(null);
                 }}
                 aria-label={t("onboarding.neuralDeepDomain")}
@@ -667,6 +657,7 @@ function ProviderPickerForm(props: PickerProps) {
                   className="provider-picker-input"
                   type={showKey ? "text" : "password"}
                   value={apiKey}
+                  disabled={busy}
                   onChange={(ev) => setApiKey(ev.target.value)}
                   placeholder={preset.envKey || "sk-..."}
                   autoComplete="off"
@@ -687,7 +678,7 @@ function ProviderPickerForm(props: PickerProps) {
             <NeuralDeepAuthField
               providerName={preset.providerName}
               proxy={proxy.trim()}
-              hasExplicitKey={apiKey.trim() !== ""}
+              hasExplicitKey={key !== ""}
               apiBase={neuralDeepApiBase}
               descriptionKey="onboarding.neuralDeepAuth.description"
               fieldLabelKey="onboarding.neuralDeepAuth.fieldLabel"
@@ -706,6 +697,7 @@ function ProviderPickerForm(props: PickerProps) {
               <input
                 className="provider-picker-input"
                 value={apiBase}
+                disabled={busy}
                 onChange={(ev) => setApiBase(ev.target.value)}
                 placeholder="https://api.example.com/v1"
                 aria-invalid={invalidBase}
@@ -730,6 +722,7 @@ function ProviderPickerForm(props: PickerProps) {
             <span>{t("onboarding.proxy")}</span>
             <ProxyUrlField
               value={proxy}
+              disabled={busy}
               onChange={setProxy}
               ariaLabel={t("onboarding.proxy")}
               placeholder="socks5h://127.0.0.1:1080"
@@ -762,16 +755,8 @@ function ProviderPickerForm(props: PickerProps) {
                 value={modelId}
                 selectedValue={pickedModel?.id ?? ""}
                 disabled={busy}
-                onChange={(value) => {
-                  setError(null);
-                  setManualModel(
-                    manualChoice(
-                      value,
-                      preset.providerName + "/",
-                      fetchedModels,
-                    ),
-                  );
-                }}
+                onChange={chooseModel}
+                onPick={(value) => chooseModel(value, true)}
                 options={fetchedModels.map((m) => {
                   const label = m.name || m.id;
                   return {
@@ -883,7 +868,13 @@ function ProviderPickerForm(props: PickerProps) {
             className="provider-picker-primary"
             onClick={() => void save()}
             disabled={
-              busy || signingOut || invalidBase || needsModel || waitingForModel
+              busy ||
+              signingOut ||
+              wrongHub ||
+              awaitingHub ||
+              invalidBase ||
+              needsModel ||
+              waitingForModel
             }
             data-testid="provider-save"
           >

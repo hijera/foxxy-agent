@@ -340,6 +340,40 @@ async function checkFirstProvider(t, { embed, path }) {
     api.requests() > beforeReopen,
     "the saved key must still load the catalog",
   );
+  // Re-run the wizard after a manual setup. Both connections must still be
+  // usable, and the original model must keep its settings.
+  if (path === "manual") {
+    await page.goto(url + "#/settings/appearance");
+    await id("settings-restart-onboarding").click();
+    await id("provider-card-compatible").click();
+    await id("provider-api-base").fill(base);
+    await id("provider-api-key").fill(key);
+    await id("provider-model-id").fill("custom/" + model);
+    await save(page, "provider-save");
+    await picker.waitFor({ state: "hidden" });
+    const updated = await (
+      await page.request.get(origin + "/foxxycode/config")
+    ).json();
+    assert.deepEqual(
+      updated.providers.map((p) => p.name),
+      [provider, "custom"],
+    );
+    assert.deepEqual(
+      updated.models.map((m) => m.model),
+      [ref, "custom/" + model],
+    );
+    assert.deepEqual(updated.models[0], cfg.models[0]);
+    assert.equal(updated.agent.model, "custom/" + model);
+    for (const name of [provider, "custom"]) {
+      const result = await (
+        await page.request.get(
+          origin + "/foxxycode/providers/" + name + "/models",
+        )
+      ).json();
+      assert.equal(result.ok, true);
+      assert.ok(result.models.some((m) => m.id === model));
+    }
+  }
   assert.deepEqual(errors, []);
 }
 

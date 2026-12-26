@@ -659,6 +659,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.close": "Закрыть онбординг",
   "onboarding.validationFailed": "Проверка конфигурации не прошла",
   "onboarding.saveFailed": "Не удалось сохранить ({status})",
+  "onboarding.configReadFailed":
+    "Не удалось загрузить текущие настройки. Повторите сохранение.",
   "onboarding.saveFailedGeneric": "Не удалось сохранить",
   "onboarding.emptyCatalog":
     "Провайдер вернул пустой список моделей. Можно ввести ID модели вручную.",

@@ -64,3 +64,15 @@ Feature: Test a provider connection before saving it
 
   Scenario: Fix a rejected model name
     Then onboarding clears the validation error when the model ID changes
+
+  Scenario: Preserve configured connections on restart
+    Then onboarding keeps other providers and models when setup runs again
+
+  Scenario: Finish a save with the connection that was checked
+    Then onboarding locks connection fields and cancels pending discovery while saving
+
+  Scenario: Keep a manual model reference while loading
+    Then onboarding keeps a typed reference when saving after discovery finishes
+
+  Scenario: Use the selected NeuralDeep deployment
+    Then onboarding waits for the selected hub status before saving a keyless provider

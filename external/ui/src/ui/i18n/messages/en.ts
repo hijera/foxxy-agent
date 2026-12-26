@@ -630,6 +630,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.close": "Close onboarding",
   "onboarding.validationFailed": "Validation failed",
   "onboarding.saveFailed": "Save failed ({status})",
+  "onboarding.configReadFailed":
+    "Could not load the current settings. Try saving again.",
   "onboarding.saveFailedGeneric": "Save failed",
   "onboarding.emptyCatalog":
     "The provider returned no models. You can enter a model ID manually.",

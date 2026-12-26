@@ -37,6 +37,10 @@ func TestOnboardingNeuralDeepDomainFeature(t *testing.T) {
 				"loads a saved compatible provider with a blank key only on Refresh",
 				"blocks catalog requests for a login from another NeuralDeep hub",
 				"clears the validation error when the model ID changes",
+				"keeps other providers and models when setup runs again",
+				"locks connection fields and cancels pending discovery while saving",
+				"keeps a typed reference when saving after discovery finishes",
+				"waits for the selected hub status before saving a keyless provider",
 			} {
 				sc.Step("^onboarding "+regexp.QuoteMeta(name)+"$", func() error {
 					return runVitestScenario("src/ui/onboarding/ProviderPickerDialog.test.tsx", "ProviderPickerDialog "+name)
