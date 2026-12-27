@@ -2153,8 +2153,6 @@ func (a *Agent) runReActLoop(
 			return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w%s", streamErr, stallGaveUpSuffix(&stalls))
 		}
 
-		overflowRecoveries, overflowCompacted = 0, false
-
 		// What the provider served from its prompt cache. A long conversation
 		// only stays affordable while this is most of the input, which is what
 		// the frozen system prompt and the trailing turn context block are for
@@ -2293,6 +2291,8 @@ func (a *Agent) runReActLoop(
 		// A step that leaves text or a tool call in the history answers the
 		// messages recoveries sent before it: they no longer stand at its end.
 		if strings.TrimSpace(response.Content) != "" || len(response.ToolCalls) > 0 {
+			// A blank reply replays the same step, including its spent fold.
+			overflowRecoveries, overflowCompacted = 0, false
 			standing = nil
 		}
 

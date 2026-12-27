@@ -543,6 +543,27 @@ function isStackedShell(): boolean {
   );
 }
 
+type PendingWorkspace = {
+  path?: string;
+  branch?: string;
+  branchRef?: string | undefined;
+  worktree?: boolean;
+  vcs?: "git" | "svn";
+};
+
+function withPickedBranch(
+  ctx: WorkspaceContext,
+  picked: PendingWorkspace | null,
+): WorkspaceContext {
+  if (!picked?.branch) return ctx;
+  if (picked.vcs === "svn")
+    return {
+      ...ctx,
+      svn: { ...(ctx.svn ?? { available: true }), branch: picked.branch },
+    };
+  return { ...ctx, branch: picked.branch, is_worktree: Boolean(picked.worktree) };
+}
+
 export function App() {
   // Only the active locale id is needed here: memoized labels below must recompute when the user
   // switches language. Translations themselves go through the module-level t().
@@ -658,26 +679,13 @@ export function App() {
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
   // Pre-session workspace choices, applied right before the first send creates the session.
-  const pendingWorkspaceRef = useRef<{
-    path?: string;
-    branch?: string;
-    branchRef?: string | undefined;
-    worktree?: boolean;
-    vcs?: "git" | "svn";
-  } | null>(null);
+  const pendingWorkspaceRef = useRef<PendingWorkspace | null>(null);
   // The folder of pendingWorkspaceRef as state, set the moment it is picked:
   // what a new chat lists and highlights (skills, mentions, subagents) follows
   // the pick at once, never a preview answer that may still be in flight.
   const [pendingWorkspacePath, setPendingWorkspacePath] = useState("");
   const setPendingWorkspace = useCallback(
-    (
-      next: {
-        path?: string;
-        branch?: string;
-        worktree?: boolean;
-        vcs?: "git" | "svn";
-      } | null,
-    ) => {
+    (next: PendingWorkspace | null) => {
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
     },
@@ -894,9 +902,38 @@ export function App() {
   const relayAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
   // Stop appears before the IDE snapshot, upload and server admission. A
   // follow-up in that gap belongs to this POST alone, even if it is refused.
-  const pendingPostBySidRef = useRef(
-    new Map<string, Promise<AbortController | null>>(),
-  );
+  type Submission = { text: string; files: File[] };
+  type Admission = {
+    ready: Promise<AbortController | null>;
+    followUps: Submission[];
+    restored: boolean;
+  };
+  const pendingPostBySidRef = useRef(new Map<string, Admission>());
+  const queueTailBySidRef = useRef(new Map<string, Promise<void>>());
+  const refusedBySidRef = useRef(new Map<string, Submission>());
+
+  function restoreSubmission(sid: string, submission: Submission) {
+    const { text, files } = submission;
+    if (sid && viewedSessionIdRef.current.trim() !== sid) {
+      const earlier = refusedBySidRef.current.get(sid);
+      refusedBySidRef.current.set(sid, {
+        text: [earlier?.text, text].filter(Boolean).join("\n\n"),
+        files: [...(earlier?.files ?? []), ...files],
+      });
+      return;
+    }
+    setDraft((current) =>
+      !current.trim() || current.trim() === text.trim()
+        ? text
+        : [text, current].filter(Boolean).join("\n\n"),
+    );
+    if (files.length > 0)
+      setComposerFiles((prev) => [
+        ...files,
+        ...prev.filter((f) => !files.includes(f)),
+      ]);
+  }
+
   const streamGenerationBySidRef = useRef(new Map<string, number>());
 
   const activatedMCPSelectionsRef = useRef(new Set<string>());
@@ -1969,6 +2006,7 @@ export function App() {
     text: string;
     files: File[];
     pastes: Map<string, string>;
+    workspace: PendingWorkspace | null;
   } | null>(null);
   const heroAccentVerb = useMemo(
     () => pickHeroAccentVerb(sessionId, heroHomeGeneration),
@@ -2503,7 +2541,8 @@ export function App() {
           if (gen !== workspaceCtxGenRef.current) {
             return;
           }
-          setWorkspaceCtx(ctx);
+          const picked = sid ? null : pendingWorkspaceRef.current;
+          setWorkspaceCtx(withPickedBranch(ctx, picked));
           // Host fact, not a workspace one: the tool cards name the interpreter.
           // An answer from the environment the app was switched away from is
           // not this host's.
@@ -2555,15 +2594,7 @@ export function App() {
         return;
       }
       const picked = pendingWorkspaceRef.current;
-      setWorkspaceCtx(
-        picked?.branch
-          ? {
-              ...ctx,
-              branch: picked.branch,
-              is_worktree: Boolean(picked.worktree),
-            }
-          : ctx,
-      );
+      setWorkspaceCtx(withPickedBranch(ctx, picked));
     } catch {
       // ignore: the plate keeps the context it has
     }
@@ -2625,15 +2656,7 @@ export function App() {
           workspaceCtxGenRef.current += 1;
         }
         const picked = sid ? null : pendingWorkspaceRef.current;
-        setWorkspaceCtx(
-          picked?.branch
-            ? {
-                ...ctx,
-                branch: picked.branch,
-                is_worktree: Boolean(picked.worktree),
-              }
-            : ctx,
-        );
+        setWorkspaceCtx(withPickedBranch(ctx, picked));
         return outcome ?? null;
       } catch {
         return { status: "failed" };
@@ -2656,7 +2679,12 @@ export function App() {
       void switchWorkspace({ path: String(wanted?.path ?? "") });
       return;
     }
-    if (!sessionId && pendingWorkspaceRef.current?.path) {
+    // Opening the provisional session clears the home pick. Put it back
+    // before refreshing the folder when that first send was refused.
+    if (!sessionId && startScreenRestoreRef.current?.workspace) {
+      setPendingWorkspace(startScreenRestoreRef.current.workspace);
+    }
+    if (!sessionId && pendingWorkspaceRef.current) {
       void refreshHomeWorkspace();
       return;
     }
@@ -2841,8 +2869,10 @@ export function App() {
   // (issue #357). The pick is cleared once the session holds it, so the folder
   // the chat is scoped to never falls back to a stale preview in between, and
   // kept when it did not take, for the start screen the send returns to.
-  async function applyPendingWorkspace(sid: string): Promise<string | null> {
-    const pending = pendingWorkspaceRef.current;
+  async function applyPendingWorkspace(
+    sid: string,
+    pending: PendingWorkspace | null,
+  ): Promise<string | null> {
     if (!pending || (!pending.path && !pending.branch)) {
       setPendingWorkspace(null);
       return null;
@@ -5764,7 +5794,11 @@ export function App() {
       if (!back) resetNewChatSettings();
       return;
     }
-    setDraft("");
+    const refused = refusedBySidRef.current.get(sessionId.trim());
+    refusedBySidRef.current.delete(sessionId.trim());
+    setDraft(refused?.text ?? "");
+    if (refused?.files.length)
+      setComposerFiles((current) => [...refused.files, ...current]);
     setTokenUsage(null);
     setContextBreakdown(null);
     tokenBaselineRef.current = { input: 0, output: 0, total: 0 };
@@ -6746,6 +6780,7 @@ export function App() {
     const modeEditSeqAtTurnStart = modeEditSeqRef.current;
     let postCursor: ComposerStreamCursor | undefined;
     const isNewChatFirstSend = !sessionId.trim();
+    const startWorkspace = pendingWorkspaceRef.current;
     setStartNotice("");
     let releaseSessionId: ((id: string) => void) | undefined;
     const sessionIdWhenKnown = isNewChatFirstSend
@@ -6769,20 +6804,25 @@ export function App() {
     // never admitted the bubble goes away without the transcript merge that
     // would have revoked them, so giveBack returns them here.
     let optimisticBlobUrls: string[] = [];
-    const restoreToComposer = (owner: string) => {
-      restorePastes(owner, sentPastes);
-      setDraft((current) =>
-        !current.trim() || current.trim() === text.trim()
-          ? text
-          : `${text}\n\n${current}`,
-      );
-      const files = opts?.files ?? [];
-      if (files.length > 0)
-        setComposerFiles((prev) => [
-          ...files,
-          ...prev.filter((f) => !files.includes(f)),
-        ]);
+    let settleAdmission!: (owner: AbortController | null) => void;
+    const admission: Admission = {
+      ready: new Promise((resolve) => {
+        settleAdmission = resolve;
+      }),
+      followUps: [],
+      restored: false,
     };
+    // These follow-ups have not reached the server. Return the entire batch
+    // ahead of any newer draft, even if a different chat is now on screen.
+    const rejectedBatch = (): Submission => ({
+      text: [text, ...admission.followUps.map((q) => q.text)]
+        .filter(Boolean)
+        .join("\n\n"),
+      files: [
+        ...(opts?.files ?? []),
+        ...admission.followUps.flatMap((q) => q.files),
+      ],
+    });
     const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
       if (userItemId)
@@ -6791,12 +6831,11 @@ export function App() {
         );
       for (const url of optimisticBlobUrls) URL.revokeObjectURL(url);
       optimisticBlobUrls = [];
-      if (
-        !opts?.restoreOnRefusal ||
-        (key && viewedSessionIdRef.current.trim() !== key)
-      )
-        return;
-      restoreToComposer(returningHome ? "" : key || sidebarActiveId);
+      if (!opts?.restoreOnRefusal) return;
+      admission.restored = true;
+      if (returningHome) return;
+      restorePastes(key || sidebarActiveId, sentPastes);
+      restoreSubmission(key, rejectedBatch());
     };
     // The opened session's settings are still being read, so the selectors
     // name another session's, and what a prompt takes from them (the mode as
@@ -6807,10 +6846,6 @@ export function App() {
       giveBack();
       return;
     }
-    let settleAdmission!: (owner: AbortController | null) => void;
-    const admission = new Promise<AbortController | null>((resolve) => {
-      settleAdmission = resolve;
-    });
     const ownsPost = () =>
       postAbortBySidRef.current.get(postSessionKey) === abortCtl;
 
@@ -7035,7 +7070,10 @@ export function App() {
         setPermissionMode(startPermissionMode);
         // The folder and the branch picked on the start screen: a send whose
         // workspace did not take is not sent into another one (below).
-        const workspaceFailed = await applyPendingWorkspace(sid);
+        const workspaceFailed = await applyPendingWorkspace(
+          sid,
+          startWorkspace,
+        );
         if (workspaceFailed) {
           // A retry from a chat created without its workspace would go into
           // another one: the start screen comes back with the picks still
@@ -7070,12 +7108,15 @@ export function App() {
           const viewing = viewedSessionIdRef.current.trim();
           if (opts?.restoreOnRefusal) {
             if (!viewing) {
-              restoreToComposer("");
+              if (!pendingWorkspaceRef.current)
+                setPendingWorkspace(startWorkspace);
+              restorePastes("", sentPastes);
+              restoreSubmission("", rejectedBatch());
             } else {
               startScreenRestoreRef.current = {
-                text,
+                ...rejectedBatch(),
                 pastes: sentPastes,
-                files: opts.files ?? [],
+                workspace: startWorkspace,
               };
             }
           }
@@ -7244,7 +7285,11 @@ export function App() {
         setPendingPermissionMode("");
       }
       if (!ownsPost() || abortCtl.signal.aborted) return;
-      pendingPostBySidRef.current.delete(postSessionKey);
+      if (res.ok) {
+        pendingPostBySidRef.current.delete(postSessionKey);
+        // From here each queue request owns its own text and attachments.
+        admission.followUps.length = 0;
+      }
 
       if (res.status === 202) {
         const receipt = (await res.json()) as { status?: string };
@@ -7298,15 +7343,7 @@ export function App() {
         ]);
         giveBack();
         completedNormally = true;
-        if (busy.busy) {
-          // Only into the chat the text was written in, and never over what the
-          // reader typed since. Machine-generated commands stay out on refusal.
-          if (
-            opts?.restoreOnRefusal &&
-            viewedSessionIdRef.current.trim() === postSessionKey
-          ) {
-            setDraft((current) => current || text);
-          }
+        if (busy.busy && viewedSessionIdRef.current.trim() === postSessionKey) {
           if (busySid && viewedSessionIdRef.current.trim() !== busySid) {
             openSessionFromRoute(busySid);
           }
@@ -9244,8 +9281,17 @@ export function App() {
       const body = text.trim();
       if (!sid || (!body && files.length === 0)) return;
       const pending = pendingPostBySidRef.current.get(sid);
+      const submission = { text: body, files };
+      pending?.followUps.push(submission);
       setDraft("");
-      void (async () => {
+      // Reserve a position synchronously. A later text-only message must
+      // wait for both the file read and the server reply for its predecessor.
+      const tails = queueTailBySidRef.current;
+      const previous = tails.get(sid);
+      const task = (async () => {
+        if (previous) await previous;
+        const owner = await pending?.ready;
+        if (pending?.restored) return;
         type QueueAnswer = {
           messages?: QueuedMessage[];
           version?: number;
@@ -9273,22 +9319,16 @@ export function App() {
                 ),
             ),
           );
-          if (pending) {
-            const owner = await pending;
-            if (
-              !owner ||
-              owner.signal.aborted ||
-              postAbortBySidRef.current.get(sid) !== owner ||
-              queueOrderRef.current.capture(sid).epoch !== queueEpoch
-            ) {
-              if (viewedSessionIdRef.current.trim() === sid) {
-                setDraft((current) =>
-                  current && body ? `${current}\n\n${body}` : current || body,
-                );
-                setComposerFiles((current) => [...current, ...files]);
-              }
-              return;
-            }
+          if (
+            (pending &&
+              (!owner ||
+                owner.signal.aborted ||
+                postAbortBySidRef.current.get(sid) !== owner)) ||
+            queueOrderRef.current.capture(sid).epoch !== queueEpoch ||
+            turnActivity.generation(sid) !== generation
+          ) {
+            restoreSubmission(sid, submission);
+            return;
           }
           const res = await fetch(
             `/foxxycode/sessions/${encodeURIComponent(sid)}/queue`,
@@ -9344,10 +9384,7 @@ export function App() {
           void sendLatest(body, { files, restoreOnRefusal: true });
           return;
         }
-        if (viewedSessionIdRef.current.trim() === sid) {
-          setDraft((current) => current || body);
-          setComposerFiles((current) => [...files, ...current]);
-        }
+        restoreSubmission(sid, submission);
         const code = payload?.error?.code;
         applyStreamItemsForSession(sid, (prev) => [
           ...prev,
@@ -9365,6 +9402,10 @@ export function App() {
           },
         ]);
       })();
+      tails.set(sid, task);
+      void task.finally(() => {
+        if (tails.get(sid) === task) tails.delete(sid);
+      });
     },
   );
 

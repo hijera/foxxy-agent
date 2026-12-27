@@ -855,3 +855,25 @@ func TestOverflowRecoveryRejectsGrowth(t *testing.T) {
 		}
 	}
 }
+
+func TestOverflowRecoverySkipsCommandOnlyHead(t *testing.T) {
+	p := &recoveryProvider{steps: readSteps(5), refuse: refuseCalls(4)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	if _, err := f.ag.runCompactCommand(t.Context(), compactCommandArgs{}, "/compact "+strings.Repeat("preserve details ", 2000)); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := f.run(t, recoveryPrompt)
+	if err != nil || stop != string(acp.StopReasonEndTurn) || p.summary != 1 {
+		t.Fatalf("stop=%q err=%v summaries=%d, want one fold and an answer", stop, err, p.summary)
+	}
+}
+
+func TestOverflowRecoveryKeepsBudgetAcrossEmptyReplay(t *testing.T) {
+	steps := append(readSteps(4)[:4], evStep{text: " "}, evStep{text: "done"})
+	p := &recoveryProvider{steps: steps, refuse: refuseCalls(4, 6)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	stop, err := f.run(t, recoveryPrompt)
+	if stop != string(acp.StopReasonRefused) || !errors.Is(err, errRecoveryRefusal) || !strings.Contains(err.Error(), "compacted this turn and asked again") || p.summary != 1 || p.calls != 7 {
+		t.Fatalf("stop=%q err=%v summaries=%d calls=%d, want refusal after one fold and one empty replay", stop, err, p.summary, p.calls)
+	}
+}

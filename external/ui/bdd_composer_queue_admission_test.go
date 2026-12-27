@@ -15,6 +15,12 @@ func TestComposerQueueAdmissionFeature(t *testing.T) {
 			sc.Step(`^an immediate follow-up reaches the queue once and only after the server accepts the first prompt$`, func() error {
 				return runVitestScenario("src/ui/App.stopQueue.test.tsx", "an immediate follow-up waits for the local prompt (accepted=true)")
 			})
+			sc.Step(`^a later text message waits for the earlier attachment to reach the queue$`, func() error {
+				return runVitestScenario("src/ui/App.stopQueue.test.tsx", "follow-ups before admission pending follow-ups retain submission order while files load")
+			})
+			sc.Step(`^both messages return to the original chat without changing the open chat$`, func() error {
+				return runVitestScenario("src/ui/App.stopQueue.test.tsx", "follow-ups before admission a refused prompt and follow-up return to their own chat after navigation (413)")
+			})
 		},
 		Options: &godog.Options{Format: "pretty", Paths: []string{"../../features/composer_queue_admission.feature"}, TestingT: t, Strict: true},
 	}

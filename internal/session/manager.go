@@ -179,6 +179,8 @@ type Manager struct {
 	// testHooks pause the manager at points a test needs to observe; every
 	// field is nil outside tests (see export_test.go).
 	testHooks struct {
+		// afterSnapshotRead runs before the loaded state is built.
+		afterSnapshotRead func()
 		// afterSubagentPublish runs once a child state is in the live map and
 		// before its bundle exists.
 		afterSubagentPublish func(*State)
@@ -1103,9 +1105,19 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	// a change at the next turn instead of being stamped as already seen.
 	diskDir := m.store.SessionPath(params.SessionID)
 	diskFile, metaFile := statMessages(diskDir), statMeta(diskDir)
-	snap, err := m.store.ReadSnapshot(params.SessionID)
+	// Pin the lifetime before reading. A deletion followed by reuse of the
+	// same path must not give an old snapshot a fresh writer in makePersist.
+	deleted := m.store.bundleDeletion(diskDir)
+	if m.isDeleting(params.SessionID) {
+		return nil, fmt.Errorf("%w: %s", ErrSessionDeleting, params.SessionID)
+	}
+	snap, err := m.store.readSnapshotAt(diskDir, params.SessionID)
 	if err != nil {
 		return nil, err
+	}
+
+	if hook := m.testHooks.afterSnapshotRead; hook != nil {
+		hook()
 	}
 
 	fallback := snap.Meta.CWD
@@ -1128,6 +1140,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		ID:             params.SessionID,
 		CWD:            cwd,
 		SessionDir:     snap.Dir,
+		bundleDeleted:  deleted,
 		contextWindows: m,
 	}
 	if persistedCWD != "" {
@@ -1204,10 +1217,13 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	}
 
 	if winner, ok := m.registerSession(params.SessionID, st); !ok {
-		// A concurrent create or load registered this id first. The state built
-		// above is a duplicate: letting it live would put a second writer on the
-		// same bundle, so it is closed and the winner is returned instead.
+		// A deletion or another load won the race. Cleanup must not persist
+		// this copy over a newer owner of the bundle.
+		st.supersede()
 		st.CloseAll()
+		if winner == nil {
+			return nil, fmt.Errorf("%w: %s", ErrSessionGone, params.SessionID)
+		}
 		return &acp.SessionLoadResult{
 			Modes:         m.sessionResultModes(winner),
 			ConfigOptions: BuildACPConfigOptions(m.activeCfg(), winner),
@@ -2504,10 +2520,15 @@ func (m *Manager) getSession(id string) *State {
 // A concurrent create or load that already owns the id wins instead, so the
 // caller can discard the state it built: two State objects for one session id
 // would both write to the same bundle, and the one holding an older snapshot
-// rewrites history the other is still producing.
+// rewrites history the other is still producing. A deletion that raced
+// the read leaves no winner and the caller must discard the snapshot.
 func (m *Manager) registerSession(id string, st *State) (winner *State, registered bool) {
 	m.lockAfterSessionClose(id, &m.mu)
 	defer m.mu.Unlock()
+	// ForgetLiveSession takes this same lock before revoking the directory.
+	if m.isDeleting(id) || st.writerRetired() {
+		return nil, false
+	}
 	if existing, ok := m.sessions[id]; ok {
 		return existing, false
 	}

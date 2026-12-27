@@ -1175,6 +1175,8 @@ test("a rejected queue request never restores its draft into another session", a
   });
   expect(composer()).toHaveValue("B draft");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await navigate(A);
+  expect(composer()).toHaveValue("A follow-up");
 });
 
 test("relay EOF preserves partial text when persistence still has only the previous answer", async () => {
@@ -1720,6 +1722,137 @@ test.each([true, false])(
     expect(backend.posts).toHaveLength(1);
   },
 );
+
+describe("follow-ups before admission", () => {
+  afterEach(() => {
+    document.cookie = "foxxycode_llm_model=; Path=/; Max-Age=0";
+  });
+  async function startPrompt() {
+    document.cookie = "foxxycode_llm_model=test-model; Path=/";
+    const admission = deferred<Response>();
+    const submitted: string[] = [];
+    backend.override = (r) => {
+      if (r.path === "/v1/models")
+        return json({
+          data: [{ id: "test-model", owned_by: "test", multimodal: true }],
+        });
+      if (r.path.endsWith("/queue") && r.method === "POST")
+        submitted.push(JSON.parse(r.init.body as string).text);
+      if (r.path !== "/v1/responses") return undefined;
+      backend.posts.push({
+        sid: A,
+        stream: new ControlledStream(r.init.signal),
+      });
+      return admission.promise;
+    };
+    await mount();
+    await waitFor(() =>
+      expect(screen.getByTestId("composer-attach-btn")).toBeInTheDocument(),
+    );
+    await send("First message");
+    return { admission, submitted };
+  }
+
+  async function attachFollowUp() {
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: {
+        files: [
+          new File([new Uint8Array([137, 80, 78, 71])], "two.png", {
+            type: "image/png",
+          }),
+        ],
+      },
+    });
+    await screen.findByText("two.png");
+  }
+
+  test("pending follow-ups retain submission order while files load", async () => {
+    const { admission, submitted } = await startPrompt();
+    const releases: Array<() => void> = [];
+    class Delayed extends globalThis.FileReader {
+      override readAsDataURL(blob: Blob) {
+        releases.push(() => super.readAsDataURL(blob));
+      }
+    }
+    vi.stubGlobal("FileReader", Delayed);
+    await attachFollowUp();
+    for (const value of ["A2", "A3"]) {
+      await act(async () => {
+        fireEvent.change(composer(), { target: { value } });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Queue this message" }),
+        );
+      });
+    }
+    expect(submitted).toEqual([]);
+    await act(async () => {
+      backend.activity.set(A, true);
+      admission.resolve(backend.posts[0]!.stream.response);
+    });
+    await waitFor(() => expect(releases).toHaveLength(1));
+    expect(submitted).toEqual([]);
+    await act(async () => {
+      for (const release of releases) release();
+    });
+    await waitFor(() => expect(submitted.length).toBe(2));
+    expect(submitted).toEqual(["A2", "A3"]);
+  });
+
+  test.each([409, 413])(
+    "a refused prompt and follow-up return to their own chat after navigation (%s)",
+    async (status) => {
+      const { admission, submitted } = await startPrompt();
+      await attachFollowUp();
+      await act(async () => {
+        fireEvent.change(composer(), { target: { value: "Second message" } });
+        fireEvent.click(
+          screen.getByRole("button", { name: "Queue this message" }),
+        );
+      });
+      expect(submitted).toEqual([]);
+      await navigate(B);
+      fireEvent.change(composer(), { target: { value: "B draft" } });
+      expect(composer()).toHaveValue("B draft");
+      await act(async () => {
+        backend.activity.set(A, false);
+        admission.resolve(
+          json(
+            {
+              error: {
+                code: status === 409 ? "session_busy" : "too_large",
+                sessionId: A,
+                message: "Refused",
+              },
+            },
+            status,
+          ),
+        );
+      });
+      expect(composer()).toHaveValue("B draft");
+      expect(screen.queryByText("two.png")).not.toBeInTheDocument();
+      await navigate(A);
+      expect(await screen.findByText("two.png")).toBeInTheDocument();
+      expect(submitted).toEqual([]);
+      expect(composer()).toHaveValue("First message\n\nSecond message");
+    },
+  );
+
+  test("refusal restores pending messages before a newer draft", async () => {
+    const { admission, submitted } = await startPrompt();
+    for (const value of ["A2", "A3"]) {
+      fireEvent.change(composer(), { target: { value } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Queue this message" }),
+      );
+    }
+    fireEvent.change(composer(), { target: { value: "Still typing" } });
+    await act(async () => {
+      admission.resolve(json({ error: { message: "Refused" } }, 413));
+    });
+    expect(composer()).toHaveValue("First message\n\nA2\n\nA3\n\nStill typing");
+    expect(submitted).toEqual([]);
+  });
+});
 
 test("an old turn end cannot unlock a pending own POST, but its real end releases a wedged reader", async () => {
   await mount();

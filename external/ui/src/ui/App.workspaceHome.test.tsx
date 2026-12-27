@@ -474,7 +474,13 @@ test("a context read during the refresh does not hide the fetched branches", asy
   delete document.body.dataset.refresh;
 });
 
-test("a vanished remote branch keeps the first prompt in the composer", async () => {
+test("a vanished remote branch keeps the first prompt in the composer", () =>
+  retryMissingBranch(true));
+
+test("a vanished remote branch can be retried in the default folder", () =>
+  retryMissingBranch(false));
+
+async function retryMissingBranch(pickFolder: boolean) {
   history.replaceState(null, "", "/#/");
   let branchAttempts = 0;
   const request = vi.fn(
@@ -486,7 +492,11 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
         if (branchAttempts === 1) {
           return json({ error: { message: "no remote branch" } }, 409);
         }
-        return json({ path: PICKED, branch: "feat/fresh", is_worktree: true });
+        return json({
+          path: pickFolder ? PICKED : DEFAULT_WORKSPACE,
+          branch: "feat/fresh",
+          is_worktree: true,
+        });
       }
       return fetchMock(input, init);
     },
@@ -496,8 +506,10 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
   await waitFor(() =>
     expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
   );
-  fireEvent.click(screen.getByTestId("pick-folder"));
-  await waitFor(() => expect(state().textContent).toBe("home:" + PICKED));
+  if (pickFolder) {
+    fireEvent.click(screen.getByTestId("pick-folder"));
+    await waitFor(() => expect(state().textContent).toBe("home:" + PICKED));
+  }
   fireEvent.click(screen.getByTestId("pick-remote-branch"));
   expect(state().getAttribute("data-branch")).toBe("feat/fresh");
   fireEvent.click(screen.getByTestId("send-workspace-draft"));
@@ -544,7 +556,7 @@ test("a vanished remote branch keeps the first prompt in the composer", async ()
     branch: "refs/remotes/origin/feat/fresh",
     worktree: true,
   });
-});
+}
 
 // The branch list stays pickable while its fetch runs. A branch picked then is
 // the newer choice: the context the fetch read may be from before the

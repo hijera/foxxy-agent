@@ -5,8 +5,9 @@ Feature: Compaction inside a long turn
   turn ended on the provider's error. FoxxyCode now folds the earlier steps of the
   turn itself when the context reaches the threshold, and when the provider
   refuses a request as larger than its window it compacts the turn once and
-  asks again. The summary row that replaces the steps begins with the prompt,
-  verbatim, and the latest steps stay as they were. (foxxycode-project/foxxycode-agent#490)
+  asks again. The summarizer sees the whole prompt. The first summary keeps it
+  verbatim if it fits, otherwise it preserves both ends with an omission marker.
+  The latest steps stay intact. (foxxycode-project/foxxycode-agent#490)
 
   Scenario: A single long turn stays inside the window
     Given a model window of 36000 tokens
@@ -60,3 +61,14 @@ Feature: Compaction inside a long turn
     And the turn ended with the model's answer
     And the transcript holds a summary row that starts with the prompt
     And the transcript still holds every original message
+
+  Scenario: A previous /compact command alone cannot be summarized
+    Given a model window of 128000 tokens that the provider serves only up to 30000
+    And result eviction is off, so only compaction can keep the turn inside the window
+    And a model that reads 4 files in parallel at each of 5 steps and then answers
+    And the provider refuses any request larger than what it serves
+    When the user sends one prompt after a /compact command
+    Then the provider refused one request as larger than its window
+    And the turn was compacted inside the turn once
+    And the request sent again is smaller than the refused one and carries the prompt
+    And the turn ended with the model's answer

@@ -116,7 +116,12 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 			last = open
 		}
 		if idx, ok := session.CompactionSplitIndexUpTo(r.msgs, 1, last); ok {
-			if !hasSteps || r.tailTokens(idx) <= r.regularBudget {
+			// CompactSession rejects a head made up entirely of /compact
+			// exchanges. Try the tool steps instead of spending the recovery
+			// attempt on a boundary that cannot produce a summary.
+			_, start := session.LLMWindow(r.msgs)
+			if idx > start && !onlyCompactCommands(r.msgs[start:idx]) &&
+				(!hasSteps || r.tailTokens(idx) <= r.regularBudget) {
 				return inTurnSplit{idx: idx, regular: true}, nil
 			}
 		}

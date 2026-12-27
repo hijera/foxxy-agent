@@ -9,6 +9,11 @@
 
 ## Unreleased — 2026-12-27
 
+**Message order and context recovery.**
+Messages with attachments keep their place in the queue. If the server refuses the first message, you will find it and its pending follow-ups in the draft when you return to that chat. If the selected branch is unavailable, the start screen keeps the draft and branch selection for a retry.
+
+After `/compact`, the agent can summarize completed steps if the request exceeds the model window. An empty reply no longer triggers another summary of the same step. Deleting a chat while it loads prevents that old copy from overwriting the title of a new chat with the same ID.
+
 **Sending two messages in quick succession.**
 A follow-up sent immediately after the first message now waits for the turn to start and joins the queue. You no longer need to press Enter again.
 

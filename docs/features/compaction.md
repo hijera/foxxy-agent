@@ -156,7 +156,7 @@ compaction:
     enable: true
     keep_recent: 2         # most recent read/grep results kept intact
     min_result_bytes: 2000 # results at or below this size are never evicted
-    start_percent: 50      # evict only once the context reaches this percent of the window
+    start_percent: 50      # read and grep skip this threshold without max_context_tokens
 ```
 
 | Key | Default | Meaning |
@@ -169,7 +169,7 @@ compaction:
 | `result_eviction.enable` | `true` | collapse superseded `read` and `grep` results and listings |
 | `result_eviction.keep_recent` | `2` | number of recent `read` and `grep` results kept together |
 | `result_eviction.min_result_bytes` | `2000` | results at or below this size are left alone |
-| `result_eviction.start_percent` | `50` | how full the context must be before eviction starts; `0` evicts from the first result |
+| `result_eviction.start_percent` | `50` | Percentage of the context window at which eviction can start. `0` allows eviction immediately. Without an explicit `max_context_tokens`, `read` and `grep` skip this threshold. Listings use the resolved window, including the provider or default value. |
 
 `start_percent` exists because eviction and the provider's prompt cache pull in
 opposite directions. A placeholder is written **into the middle of the replayed
@@ -177,8 +177,8 @@ history**, and a provider caches a request by its prefix, so one collapsed resul
 throws away the cached copy of every message behind it. With a sliding working
 window that happens on nearly every step, and a long conversation is then
 reprocessed at full price to save a few thousand tokens the window was not short
-of yet. Below the mark the history therefore goes out exactly as the provider
-already has it; above it, the room matters more than the cache.
+of yet. Where the threshold applies, results stay intact below it to preserve the
+cached prefix. Above it, making room takes priority.
 
 When eviction is enabled, `read` and `grep` use the model entry's
 `max_context_tokens` for this threshold. If it is unset, their results are
