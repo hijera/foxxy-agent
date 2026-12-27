@@ -1104,7 +1104,13 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	// Stat before the read (disk_refresh.go): a write racing it then reads as
 	// a change at the next turn instead of being stamped as already seen.
 	diskDir := m.store.SessionPath(params.SessionID)
-	diskFile, metaFile := statMessages(diskDir), statMeta(diskDir)
+	diskFile := statMessages(diskDir)
+	metaFile, statErr := statDiskFile(filepath.Join(diskDir, sessionMetaFile))
+	// A missing bundle has no writer to retire. Never retain a deletion flag
+	// for a lookup miss. Other stat errors still go through the retrying read.
+	if os.IsNotExist(statErr) {
+		return nil, fmt.Errorf("session not found on disk: %s", params.SessionID)
+	}
 	// Pin the lifetime before reading. A deletion followed by reuse of the
 	// same path must not give an old snapshot a fresh writer in makePersist.
 	deleted := m.store.bundleDeletion(diskDir)

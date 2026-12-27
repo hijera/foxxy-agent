@@ -543,6 +543,15 @@ function isStackedShell(): boolean {
   );
 }
 
+type Submission = { text: string; files: File[] };
+
+function joinSubmissions(batch: Submission[]): Submission {
+  return {
+    text: batch.map((q) => q.text).filter(Boolean).join("\n\n"),
+    files: batch.flatMap((q) => q.files),
+  };
+}
+
 type PendingWorkspace = {
   path?: string;
   branch?: string;
@@ -902,36 +911,83 @@ export function App() {
   const relayAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
   // Stop appears before the IDE snapshot, upload and server admission. A
   // follow-up in that gap belongs to this POST alone, even if it is refused.
-  type Submission = { text: string; files: File[] };
   type Admission = {
     ready: Promise<AbortController | null>;
     followUps: Submission[];
     restored: boolean;
   };
   const pendingPostBySidRef = useRef(new Map<string, Admission>());
-  const queueTailBySidRef = useRef(new Map<string, Promise<void>>());
-  const refusedBySidRef = useRef(new Map<string, Submission>());
+  // A session id can be reused after deletion. Requests retain the owner
+  // they started with, and only the opening read can vouch for a saved draft.
+  type DraftOwner = {
+    createdAt?: string;
+    refused?: Submission;
+    queue?: { tail: Promise<void>; refused: Submission[]; visit: number };
+  };
+  const draftOwnersRef = useRef(new Map<string, DraftOwner>());
+  const openedDraftRef = useRef<DraftOwner | null>(null);
+  const draftVisitRef = useRef(0);
 
-  function restoreSubmission(sid: string, submission: Submission) {
-    const { text, files } = submission;
-    if (sid && viewedSessionIdRef.current.trim() !== sid) {
-      const earlier = refusedBySidRef.current.get(sid);
-      refusedBySidRef.current.set(sid, {
-        text: [earlier?.text, text].filter(Boolean).join("\n\n"),
-        files: [...(earlier?.files ?? []), ...files],
-      });
-      return;
+  function draftOwner(sid: string): DraftOwner {
+    const owners = draftOwnersRef.current;
+    let owner = owners.get(sid);
+    if (!owner) {
+      owner = {};
+      owners.set(sid, owner);
     }
-    setDraft((current) =>
-      !current.trim() || current.trim() === text.trim()
-        ? text
-        : [text, current].filter(Boolean).join("\n\n"),
-    );
+    return owner;
+  }
+
+  function retireDraft(sid: string) {
+    draftOwnersRef.current.delete(sid);
+    pendingPostBySidRef.current.delete(sid);
+    for (const key of pasteLiteralsRef.current.keys()) {
+      if (key.startsWith(sid + "\0")) pasteLiteralsRef.current.delete(key);
+    }
+  }
+
+  function restoreSubmission(
+    sid: string,
+    submission: Submission,
+    visit?: number,
+  ) {
+    const { text, files } = submission;
+    if (sid) {
+      const owner = draftOwner(sid);
+      // Text entered during this visit can come back immediately, even
+      // while the settings read is pending. Older visits need confirmation.
+      if (
+        viewedSessionIdRef.current.trim() !== sid ||
+        (visit !== draftVisitRef.current && openedDraftRef.current !== owner)
+      ) {
+        owner.refused = owner.refused
+          ? joinSubmissions([owner.refused, submission])
+          : submission;
+        return;
+      }
+    }
+    setDraft((current) => [text, current].filter(Boolean).join("\n\n"));
     if (files.length > 0)
       setComposerFiles((prev) => [
         ...files,
         ...prev.filter((f) => !files.includes(f)),
       ]);
+  }
+
+  function openDraft(sid: string, createdAt: string) {
+    if (!isAppEnvironment() || viewedSessionIdRef.current.trim() !== sid) return;
+    let owner = draftOwner(sid);
+    if (owner.createdAt !== undefined && owner.createdAt !== createdAt) {
+      retireDraft(sid);
+      owner = draftOwner(sid);
+    }
+    owner.createdAt = createdAt;
+    openedDraftRef.current = owner;
+    if (owner.refused) {
+      const submission = owner.refused;
+      delete owner.refused;
+      restoreSubmission(sid, submission);
+    }
   }
 
   const streamGenerationBySidRef = useRef(new Map<string, number>());
@@ -4564,6 +4620,7 @@ export function App() {
   ): Promise<OpeningRead> {
     try {
       const res = await fetchJSON<{
+        sessionCreatedAt?: string;
         settings?: unknown;
         model?: string;
         selectedModelId?: string;
@@ -4575,6 +4632,7 @@ export function App() {
       if (viewedSessionIdRef.current.trim() !== sid) return "superseded";
       if (res.status === 404) return "missing";
       if (!res.ok || !res.data) return "failed";
+      openDraft(sid, res.data.sessionCreatedAt ?? "");
       mirrorSettingsRead(sid, res.data);
       return "read";
     } catch {
@@ -4591,6 +4649,9 @@ export function App() {
    */
   function settleUnknownSession(sid: string) {
     if (viewedSessionIdRef.current.trim() !== sid) return;
+    if (draftOwnersRef.current.get(sid)?.createdAt !== undefined)
+      retireDraft(sid);
+    openedDraftRef.current = draftOwner(sid);
     const held = settingsVersionRef.current.sid;
     const selectionHeld = openSessionSelection?.sid.trim() ?? "";
     if (
@@ -4714,6 +4775,7 @@ export function App() {
       archived?: boolean;
       rewindUndo?: { userMessageIndex?: number; snapshotId?: string } | null;
       messagesRev?: number;
+      sessionCreatedAt?: string;
       uiLog?: Array<{
         id?: string;
         level?: string;
@@ -4743,6 +4805,7 @@ export function App() {
       return null;
     }
     if (viewingNow === sid) {
+      openDraft(sid, res.data.sessionCreatedAt ?? "");
       // Settings are independent of the transcript paint fence: opening a live
       // session must restore its selectors even while its stream owns the rows.
       mirrorSettingsRead(sid, res.data);
@@ -5330,13 +5393,18 @@ export function App() {
     if (!ok) {
       return;
     }
-    clearQuestionPromptRecords(id);
-    await fetch(`/foxxycode/sessions/${encodeURIComponent(id)}`, {
+    const deleting = draftOwner(id);
+    const res = await fetch(`/foxxycode/sessions/${encodeURIComponent(id)}`, {
       method: "DELETE",
       headers,
     });
+    if (!res.ok && res.status !== 404) return;
+    const owner = draftOwnersRef.current.get(id);
+    if (owner && owner !== deleting) return;
+    retireDraft(id);
+    clearQuestionPromptRecords(id);
     setSessions((prev) => prev.filter((s) => s.id !== id));
-    const viewingId = sidebarActiveId.trim();
+    const viewingId = viewedSessionIdRef.current.trim();
     if (id === viewingId) {
       setSessionsOpen(false);
       goHome();
@@ -5573,6 +5641,7 @@ export function App() {
     }
     const gone = new Set(ids);
     for (const id of ids) {
+      retireDraft(id);
       clearQuestionPromptRecords(id);
     }
     setSessions((prev) => prev.filter((row) => !gone.has(row.id)));
@@ -5756,6 +5825,7 @@ export function App() {
   }
 
   useEffect(() => {
+    draftVisitRef.current++;
     if (sessionId) setStartNotice("");
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
@@ -5794,11 +5864,10 @@ export function App() {
       if (!back) resetNewChatSettings();
       return;
     }
-    const refused = refusedBySidRef.current.get(sessionId.trim());
-    refusedBySidRef.current.delete(sessionId.trim());
-    setDraft(refused?.text ?? "");
-    if (refused?.files.length)
-      setComposerFiles((current) => [...refused.files, ...current]);
+    // Keep an off-screen refusal private until the server confirms the
+    // session creation time, even if the same id is back on screen.
+    openedDraftRef.current = null;
+    setDraft("");
     setTokenUsage(null);
     setContextBreakdown(null);
     tokenBaselineRef.current = { input: 0, output: 0, total: 0 };
@@ -5921,6 +5990,13 @@ export function App() {
     })();
     return () => {
       lifecycle.abort();
+      const owner = draftOwnersRef.current.get(sessionId);
+      if (
+        !owner?.refused &&
+        !owner?.queue &&
+        !pendingPostBySidRef.current.has(sessionId)
+      )
+        draftOwnersRef.current.delete(sessionId);
       failedReadStatusRef.current.delete(sessionId);
     };
     // Intentionally sessionId only for loadMessages coalescing; rejoin runs detached.
@@ -6814,15 +6890,10 @@ export function App() {
     };
     // These follow-ups have not reached the server. Return the entire batch
     // ahead of any newer draft, even if a different chat is now on screen.
-    const rejectedBatch = (): Submission => ({
-      text: [text, ...admission.followUps.map((q) => q.text)]
-        .filter(Boolean)
-        .join("\n\n"),
-      files: [
-        ...(opts?.files ?? []),
-        ...admission.followUps.flatMap((q) => q.files),
-      ],
-    });
+    const rejectedBatch = () =>
+      joinSubmissions([{ text, files: opts?.files ?? [] }, ...admission.followUps]);
+    const visit = draftVisitRef.current;
+    let postOwner = sessionId ? draftOwner(sessionId.trim()) : undefined;
     const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
       if (userItemId)
@@ -6833,9 +6904,14 @@ export function App() {
       optimisticBlobUrls = [];
       if (!opts?.restoreOnRefusal) return;
       admission.restored = true;
+      if (
+        !isAppEnvironment() ||
+        (key && draftOwnersRef.current.get(key) !== postOwner)
+      )
+        return;
       if (returningHome) return;
       restorePastes(key || sidebarActiveId, sentPastes);
-      restoreSubmission(key, rejectedBatch());
+      restoreSubmission(key, rejectedBatch(), visit);
     };
     // The opened session's settings are still being read, so the selectors
     // name another session's, and what a prompt takes from them (the mode as
@@ -6904,6 +6980,7 @@ export function App() {
       addActiveComposer(postSessionKey);
       attention.noteSent(postSessionKey);
       restoreKey = postSessionKey;
+      postOwner = draftOwner(postSessionKey);
       postAbortBySidRef.current.set(postSessionKey, abortCtl);
       pendingPostBySidRef.current.set(postSessionKey, admission);
       streamGenerationBySidRef.current.set(
@@ -7091,7 +7168,8 @@ export function App() {
             .then((res) => res.ok || res.status === 404)
             .catch(() => false)
             .then((removed) => {
-              if (removed) {
+              if (removed && draftOwnersRef.current.get(sid) === postOwner) {
+                retireDraft(sid);
                 setSessions((prev) => prev.filter((row) => row.id !== sid));
                 setDescribePreview((p) => (p?.sessionId === sid ? null : p));
               }
@@ -7366,6 +7444,7 @@ export function App() {
         streamKey = postSessionKey;
         bumpTranscriptEpoch(postSessionKey);
         restoreKey = postSessionKey;
+        postOwner = draftOwner(postSessionKey);
         postAbortBySidRef.current.delete(oldKey);
         postAbortBySidRef.current.set(postSessionKey, abortCtl);
         streamGenerationBySidRef.current.set(
@@ -9286,12 +9365,17 @@ export function App() {
       setDraft("");
       // Reserve a position synchronously. A later text-only message must
       // wait for both the file read and the server reply for its predecessor.
-      const tails = queueTailBySidRef.current;
-      const previous = tails.get(sid);
+      const visit = draftVisitRef.current;
+      const lifetime = draftOwner(sid);
+      const current = () =>
+        isAppEnvironment() && draftOwnersRef.current.get(sid) === lifetime;
+      const batchVisit = lifetime.queue?.visit ?? visit;
+      const previous = lifetime.queue?.tail;
+      const refused = lifetime.queue?.refused ?? [];
       const task = (async () => {
         if (previous) await previous;
         const owner = await pending?.ready;
-        if (pending?.restored) return;
+        if (pending?.restored || !current()) return;
         type QueueAnswer = {
           messages?: QueuedMessage[];
           version?: number;
@@ -9319,6 +9403,7 @@ export function App() {
                 ),
             ),
           );
+          if (!current()) return;
           if (
             (pending &&
               (!owner ||
@@ -9327,7 +9412,7 @@ export function App() {
             queueOrderRef.current.capture(sid).epoch !== queueEpoch ||
             turnActivity.generation(sid) !== generation
           ) {
-            restoreSubmission(sid, submission);
+            refused.push(submission);
             return;
           }
           const res = await fetch(
@@ -9348,6 +9433,7 @@ export function App() {
         } catch {
           // Network failure: treated as a refusal below.
         }
+        if (!current()) return;
         if (
           (status === 201 || status === 200) &&
           Array.isArray(payload?.messages)
@@ -9373,6 +9459,7 @@ export function App() {
         }
         if (
           payload?.error?.code === "no_active_turn" &&
+          (visit === draftVisitRef.current || openedDraftRef.current === lifetime) &&
           queueOrderRef.current.capture(sid).epoch === queueEpoch &&
           turnActivity.generation(sid) === generation &&
           viewedSessionIdRef.current.trim() === sid
@@ -9384,7 +9471,7 @@ export function App() {
           void sendLatest(body, { files, restoreOnRefusal: true });
           return;
         }
-        restoreSubmission(sid, submission);
+        refused.push(submission);
         const code = payload?.error?.code;
         applyStreamItemsForSession(sid, (prev) => [
           ...prev,
@@ -9402,9 +9489,13 @@ export function App() {
           },
         ]);
       })();
-      tails.set(sid, task);
+      lifetime.queue = { tail: task, refused, visit: batchVisit };
       void task.finally(() => {
-        if (tails.get(sid) === task) tails.delete(sid);
+        if (lifetime.queue?.tail !== task) return;
+        delete lifetime.queue;
+        // Prepend once, in submission order, even for identical texts.
+        if (current() && refused.length)
+          restoreSubmission(sid, joinSubmissions(refused), batchVisit);
       });
     },
   );

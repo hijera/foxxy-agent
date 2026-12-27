@@ -935,6 +935,19 @@ func TestPruneListingNotStaleAfterEarlierWrite(t *testing.T) {
 	}
 }
 
+func TestPruneListingAndRefusedWriteInOneStep(t *testing.T) {
+	for _, result := range []string{"blocked by hook: read only", "cancelled before the tool ran", "written"} {
+		for _, list := range []llm.ToolCall{tcGlob("l", "*.go", "pkg"), tcTree("l", "pkg", 3)} {
+			w := asstWrite("w", "write", filepath.Join("pkg", "new.go")).ToolCalls[0]
+			in := historyOf([]llm.Message{asstStep(list, w), toolResult("l", linesBody("LIST", 40)), toolResult("w", result)})
+			got := contentByID(pruneToolResults(in, listingOpts(3)), "l")
+			if evicted(got) != (result == "written") {
+				t.Errorf("%s followed by %q: evicted = %v", list.Name, result, evicted(got))
+			}
+		}
+	}
+}
+
 func TestPruneListingFailedWriteDoesNotMakeItStale(t *testing.T) {
 	for _, result := range []string{
 		"error: write: permission denied",

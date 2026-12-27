@@ -489,12 +489,14 @@ func resultBytes(m llm.Message) int {
 func writeResultSucceeded(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	switch trimmed {
-	case "", permissionDeniedByUser, toolLoopNudge, toolCycleNudge:
+	case "", permissionDeniedByUser, toolLoopNudge, toolCycleNudge, toolCancelledBeforeRun:
 		return false
 	}
 	// A skipped call has a synthetic result to pair with the request,
 	// but it never reached the filesystem.
-	if strings.HasPrefix(trimmed, "not executed:") || strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
+	if strings.HasPrefix(trimmed, "not executed:") ||
+		strings.HasPrefix(trimmed, toolBlockedByHookPrefix) ||
+		strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
 		return false
 	}
 	return !strings.HasPrefix(trimmed, "error:")

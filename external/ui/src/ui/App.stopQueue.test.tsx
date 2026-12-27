@@ -101,6 +101,7 @@ class Backend {
     [B, false],
   ]);
   history = [A, B];
+  created = new Map<string, string>();
   queues = new Map<string, Queue>();
   // The images a queued row carries, by id: the server keeps them and hands
   // them back only to the DELETE that takes the row back.
@@ -240,6 +241,7 @@ class Backend {
         });
       if (suffix === "/messages")
         return json({
+          sessionCreatedAt: this.created.get(sid),
           messages: this.messages.get(sid) ?? [],
           ...(this.messagesRev.has(sid)
             ? { messagesRev: this.messagesRev.get(sid) }
@@ -1753,18 +1755,139 @@ describe("follow-ups before admission", () => {
     return { admission, submitted };
   }
 
-  async function attachFollowUp() {
+  async function attachFollowUp(name = "two.png") {
     fireEvent.change(screen.getByTestId("composer-file-input"), {
       target: {
         files: [
-          new File([new Uint8Array([137, 80, 78, 71])], "two.png", {
+          new File([new Uint8Array([137, 80, 78, 71])], name, {
             type: "image/png",
           }),
         ],
       },
     });
-    await screen.findByText("two.png");
+    await screen.findByText(name);
   }
+
+  async function fullQueue() {
+    document.cookie = "foxxycode_llm_model=test-model; Path=/";
+    const queued = deferred<Response>();
+    backend.activity.set(A, true);
+    backend.created.set(A, "2026-01-01T00:00:00Z");
+    backend.override = (r) => {
+      if (r.path === "/v1/models")
+        return json({
+          data: [{ id: "test-model", owned_by: "test", multimodal: true }],
+        });
+      if (r.path.endsWith("/queue") && r.method === "POST")
+        return queued.promise.then((res) => res.clone());
+      return undefined;
+    };
+    await mount();
+    await waitFor(() => expect(stop()).toBeEnabled());
+    await screen.findByTestId("composer-attach-btn");
+    return async () => {
+      await act(async () => {
+        queued.resolve(json({ error: { code: "queue_full" } }, 409));
+      });
+    };
+  }
+
+  function queueText(value: string) {
+    fireEvent.change(composer(), { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue this message" }));
+  }
+
+  test.each(["A3", "A2"])(
+    "queue refusals keep A2 and %s ahead of a newer draft",
+    async (second) => {
+      const refuse = await fullQueue();
+      await attachFollowUp();
+      queueText("A2");
+      await attachFollowUp("three.png");
+      queueText(second);
+      fireEvent.change(composer(), { target: { value: "A4" } });
+      await refuse();
+      await waitFor(() =>
+        expect(composer()).toHaveValue(["A2", second, "A4"].join("\n\n")),
+      );
+      expect(
+        screen.getAllByText(/^(two|three)\.png$/).map((el) => el.textContent),
+      ).toEqual(["two.png", "three.png"]);
+    },
+  );
+
+  test.each([true, false])(
+    "a reused session ID discards old queue refusals (late=%s)",
+    async (late) => {
+      const refuse = await fullQueue();
+      await attachFollowUp();
+      queueText("private draft from original session");
+      await waitFor(() =>
+        expect(
+          backend.count("/foxxycode/sessions/" + A + "/queue", "POST"),
+        ).toBe(1),
+      );
+      await navigate(B);
+      if (!late) await refuse();
+      backend.activity.delete(A);
+      backend.created.set(A, "2026-01-02T00:00:00Z");
+      backend.messages.set(A, [
+        { role: "user", content: "Completely new session" },
+      ]);
+      await act(async () => {
+        history.replaceState(null, "", "/#/s/" + A);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      await screen.findByText("Completely new session");
+      if (late) await refuse();
+      expect(composer()).toHaveValue("");
+      expect(screen.queryByText("two.png")).not.toBeInTheDocument();
+    },
+  );
+
+  test("a queue refusal waits for the original session before restoring files", async () => {
+    const refuse = await fullQueue();
+    await attachFollowUp();
+    queueText("return this");
+    await waitFor(() =>
+      expect(backend.count("/foxxycode/sessions/" + A + "/queue", "POST")).toBe(
+        1,
+      ),
+    );
+    await navigate(B);
+    await refuse();
+    expect(composer()).toHaveValue("");
+    expect(screen.queryByText("two.png")).not.toBeInTheDocument();
+    await navigate(A);
+    await screen.findByText("two.png");
+    expect(composer()).toHaveValue("return this");
+  });
+
+  test("a confirmed deletion discards a late queue refusal", async () => {
+    const refuse = await fullQueue();
+    queueText("do not restore");
+    await waitFor(() =>
+      expect(backend.count("/foxxycode/sessions/" + A + "/queue", "POST")).toBe(
+        1,
+      ),
+    );
+    await navigate(B);
+    await act(async () => {
+      history.replaceState(null, "", "/#/history");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    fireEvent.click(await screen.findByTestId("session-menu-" + A));
+    fireEvent.click(await screen.findByTestId("session-menu-delete-" + A));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(backend.count("/foxxycode/sessions/" + A, "DELETE")).toBe(1),
+    );
+    await refuse();
+    // Even an older server without distinctive creation stamps must respect
+    // deletion confirmed in this tab.
+    await navigate(A);
+    expect(composer()).toHaveValue("");
+  });
 
   test("pending follow-ups retain submission order while files load", async () => {
     const { admission, submitted } = await startPrompt();

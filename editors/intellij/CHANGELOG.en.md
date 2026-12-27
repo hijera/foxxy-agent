@@ -9,6 +9,9 @@
 
 ## Unreleased — 2026-12-27
 
+**Full message queues.**
+Refused messages and attachments return to the draft in submission order. A new chat that reuses a deleted chat's ID no longer inherits its draft. The agent keeps file listings when a hook blocks a write or the write is cancelled before it starts.
+
 **Message order and context recovery.**
 Messages with attachments keep their place in the queue. If the server refuses the first message, you will find it and its pending follow-ups in the draft when you return to that chat. If the selected branch is unavailable, the start screen keeps the draft and branch selection for a retry.
 

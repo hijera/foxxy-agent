@@ -799,6 +799,13 @@ func restoreRecoveries(msgs []llm.Message, standing []string) []llm.Message {
 	return emptyRecoveryProjection(msgs, standing...)
 }
 
+// These outcomes pair calls with results but never modify files. The
+// eviction pass recognizes them in stored transcripts as well as live turns.
+const (
+	toolCancelledBeforeRun  = "cancelled before the tool ran"
+	toolBlockedByHookPrefix = "blocked by hook:"
+)
+
 // Loop-guard nudges are injected into the LLM-facing message slice only (never
 // persisted to the transcript), the same way emptyAssistantContinuationNudge is.
 // The repeated passage itself is stripped from the assistant message before the
@@ -3023,14 +3030,14 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		var ran bool
 		hookRes, ran = a.runPreToolUseHooks(ctx, &tc, mode)
 		if ran && hookRes.blocked {
-			result := "blocked by hook: " + hookRes.reason
+			result := toolBlockedByHookPrefix + " " + hookRes.reason
 			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// The turn was cancelled while a hook was running: the hooks answered
 		// nothing, and the call must not run on the strength of that silence.
 		if ran && ctx.Err() != nil {
-			result := "cancelled before the tool ran"
+			result := toolCancelledBeforeRun
 			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
@@ -3215,7 +3222,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	default:
 	}
 	if cancelled {
-		result := "cancelled before the tool ran"
+		result := toolCancelledBeforeRun
 		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	}
@@ -3249,7 +3256,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Blocked():
-			result := "blocked by hook: " + reasonOr(external.Reason, "blocked by a hook")
+			result := toolBlockedByHookPrefix + " " + reasonOr(external.Reason, "blocked by a hook")
 			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		case external.Handled:
@@ -3261,7 +3268,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			}
 			return complete(result, execErr, nil)
 		case ctx.Err() != nil:
-			result := "cancelled before the tool ran"
+			result := toolCancelledBeforeRun
 			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
@@ -3281,7 +3288,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
 		}
 	} else if ctx.Err() != nil {
-		result := "cancelled before the tool ran"
+		result := toolCancelledBeforeRun
 		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 		return result, nil
 	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {

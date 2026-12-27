@@ -9,3 +9,9 @@ Feature: Queueing a message while the composer starts a turn
 
   Scenario: The first request is refused while another chat is open
     Then both messages return to the original chat without changing the open chat
+
+  Scenario: The queue fills while two follow-ups are being sent
+    Then both refusals restore the messages and files in order before newer text
+
+  Scenario: Another client reuses a deleted chat's ID
+    Then the replacement chat ignores the old queue response

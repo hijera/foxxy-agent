@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -186,5 +187,22 @@ func TestSessionLoadRejectsSnapshotDeletedBeforeRegistration(t *testing.T) {
 	}
 	if !errors.Is(err, ErrSessionGone) || m.SessionByID(old.ID) != nil || snap.Meta.TitleAuto != "replacement" {
 		t.Fatalf("load error=%v, live=%t, title=%q", err, m.SessionByID(old.ID) != nil, snap.Meta.TitleAuto)
+	}
+}
+
+func TestSessionLoadMissingIDsDoNotRetainDeletionFlags(t *testing.T) {
+	root := t.TempDir()
+	fs := &FileStore{Root: root}
+	mgr := newLoadTestManager(t, root, fs)
+	for i := range 256 {
+		_, err := mgr.HandleSessionLoad(t.Context(), acp.SessionLoadParams{SessionID: fmt.Sprintf("sess_absent_%d", i)})
+		if err == nil {
+			t.Fatal("unexpected success")
+		}
+	}
+	fs.msgCacheMu.Lock()
+	defer fs.msgCacheMu.Unlock()
+	if n := len(fs.bundleDeletions); n > 0 {
+		t.Errorf("%d stale flags after 256 missed loads", n)
 	}
 }
