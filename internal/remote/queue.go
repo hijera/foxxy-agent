@@ -3,6 +3,7 @@ package remote
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -186,7 +187,11 @@ func (h *Handler) TakeBackQueuedTurnMessage(sessionID, messageID string) (sessio
 			InlineFiles []acp.ImagePartRef `json:"inline_files"`
 		} `json:"message"`
 	}
-	if err := h.deleteJSON(h.controlCtx, queuePath(sessionID)+"/"+url.PathEscape(messageID), &out); err != nil {
+	// POST accepts a 16 MiB request. The answer also includes file
+	// descriptors and the rest of the queue.
+	const maxBytes = 32 << 20
+	path := queuePath(sessionID) + "/" + url.PathEscape(messageID) + "?max_response_bytes=" + strconv.Itoa(maxBytes)
+	if err := h.deleteJSONWithin(h.controlCtx, path, &out, maxBytes); err != nil {
 		return session.QueuedMessage{}, nil, translateQueueError(err)
 	}
 	h.publishQueue(sessionID, out.queueResponse, fence)

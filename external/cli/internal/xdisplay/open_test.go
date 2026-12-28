@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,5 +32,33 @@ func TestCookieUsesTheRequestedDisplayAndHost(t *testing.T) {
 	t.Setenv("XAUTHORITY", path)
 	if cookie("local", "20") != hex.EncodeToString([]byte(want)) || cookie("local", "10") != "" {
 		t.Fatal("matched the wrong authority record")
+	}
+}
+
+func TestCookieMatchesPeerAddressFamilyAndDisplay(t *testing.T) {
+	var records bytes.Buffer
+	add := func(family uint16, address net.IP, display, data string) {
+		records.Write(binary.BigEndian.AppendUint16(nil, family))
+		for _, field := range []string{string(address), display, "MIT-MAGIC-COOKIE-1", data} {
+			records.Write(binary.BigEndian.AppendUint16(nil, uint16(len(field))))
+			records.WriteString(field)
+		}
+	}
+	v4, v6 := net.ParseIP("192.0.2.10").To4(), net.ParseIP("2001:db8::1")
+	const want4, want6 = "0123456789abcdef", "fedcba9876543210"
+	add(6, v4, "0", want6)
+	add(0, v6, "0", want4)
+	add(0, v4, "2", want6)
+	add(0, v4, "0", want4)
+	add(6, v6, "0", want6)
+	path := filepath.Join(t.TempDir(), "authority")
+	if err := os.WriteFile(path, records.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XAUTHORITY", path)
+	for host, want := range map[string]string{"192.0.2.10": want4, "2001:db8::1": want6, "192.0.2.11": "", "2001:db8::2": ""} {
+		if got := cookie(host, "0"); got != hex.EncodeToString([]byte(want)) {
+			t.Errorf("wrong authority for %s", host)
+		}
 	}
 }

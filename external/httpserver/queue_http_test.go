@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -233,5 +235,56 @@ func TestQueueRefusesWholeMessageWhenFilesRequired(t *testing.T) {
 	rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
 	if err != nil || status != http.StatusBadRequest || len(rows) != 0 {
 		t.Fatalf("queue: %d %v rows=%d err=%v", status, out, len(rows), err)
+	}
+}
+
+func TestRemoteTakeBackLargePicture(t *testing.T) {
+	s := runningQueueStand(t, false)
+	h, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	part := acp.ImagePartRef{Name: "big.png", DataURL: "data:image/png;base64," + strings.Repeat("AAAA", (1<<20)+1)}
+	msg, queued, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, "inspect [image #1]", "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
+	if err != nil || !queued {
+		t.Fatalf("queue: %v %v", queued, err)
+	}
+	// A client with a smaller budget must leave the entire message in place.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, s.queueURL("/"+msg.ID)+"?max_response_bytes=4194304", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("small budget: HTTP %d", resp.StatusCode)
+	}
+	taken, left, err := h.TakeBackQueuedTurnMessage(s.sessionID, msg.ID)
+	if err != nil || len(taken.ImageParts) != 1 || taken.ImageParts[0] != part || taken.Text != msg.Text || len(left) != 0 {
+		t.Fatalf("take back: %v, got %d files, %d waiting", err, len(taken.ImageParts), len(left))
+	}
+}
+
+func TestQueueTakeBackRejectsStaleSnapshot(t *testing.T) {
+	s := runningQueueStand(t, false)
+	mgr := s.srv.mgr
+	msg, _, err := mgr.EnqueueTurnMessage(s.sessionID, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(s.sessionID)
+	_, version := st.QueueSnapshot()
+	if _, _, err := mgr.EnqueueTurnMessage(s.sessionID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.TakeBackQueuedTurnMessageAtVersion(s.sessionID, msg.ID, version); err == nil {
+		t.Fatal("removed from a changed queue")
+	}
+	if rows := st.QueuedMessages(); len(rows) != 2 || rows[0].ID != msg.ID {
+		t.Fatalf("queue changed: %+v", rows)
 	}
 }

@@ -452,6 +452,21 @@ func TestFoxxyCodeSessionPatchSelectedToolset(t *testing.T) {
 	if err != nil || st.GetSelectedToolset() != "lean" {
 		t.Fatalf("reopened session did not keep lean: %v", err)
 	}
+	if code, out := patch(`{"selectedModelId":"openai/gpt-4o"}`); code != http.StatusOK {
+		t.Fatalf("set model: %d %v", code, out)
+	}
+	live := mgr.SessionByID(res.SessionID)
+	live.ArmTurnOverride(session.SettingModel, cfg.Agent.Model, 1)
+	if code, out := patch(`{"selectedModelId":"","selectedToolset":"nope"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid reset: %d %v", code, out)
+	}
+	snap, err = store.ReadSnapshot(res.SessionID)
+	if err != nil || snap.Meta.SelectedModelID != cfg.Models[1].Model || live.GetSelectedModelID() != cfg.Models[1].Model || len(live.TurnOverrides()) != 1 {
+		t.Fatalf("rejected PATCH changed model or override: %q, %q, %v, %v", snap.Meta.SelectedModelID, live.GetSelectedModelID(), live.TurnOverrides(), err)
+	}
+	if code, out := patch(`{"selectedModelId":"","selectedReasoning":"high","selectedToolset":"lean"}`); code != http.StatusOK || live.GetSelectedModelID() != "" || len(live.TurnOverrides()) != 0 || live.GetSelectedReasoning() != "high" {
+		t.Fatalf("valid reset: %d %v", code, out)
+	}
 	if code, out := patch(`{"selectedToolset":"nope"}`); code != http.StatusBadRequest {
 		t.Fatalf("PATCH an unknown toolset = %d %v", code, out)
 	}
@@ -563,5 +578,125 @@ func TestInTurnPromptBoundaryOnTheWire(t *testing.T) {
 	rows := llmMsgsToFoxxyCodeOpenAI([]llm.Message{msg})
 	if len(rows) != 1 || rows[0]["compaction_prompt_bytes"] != len(prompt) {
 		t.Fatalf("prompt length: %v", rows)
+	}
+}
+
+func TestRemoteReopenPreservesTemporarySettings(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		picture, reasoning bool
+	}{
+		{name: "text"}, {name: "picture", picture: true}, {name: "reasoning", reasoning: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := reasoningHTTPConfig()
+			cfg.Models[1].Multimodal = true
+			cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
+			want := "high"
+			change := session.SettingsChange{Turns: 1}
+			if test.reasoning {
+				change.Reasoning = &want
+			} else {
+				want = cfg.Models[1].Model
+				change.Model = &want
+			}
+			var actual string
+			var files int
+			mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+				actual = s.EffectiveModelID(cfg)
+				if test.reasoning {
+					actual = s.EffectiveReasoning(cfg)
+				}
+				files = len(s.TakePendingImageParts())
+				return "", nil
+			}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+			srv := New(cfg, mgr, slog.Default(), root)
+			t.Cleanup(srv.Drain)
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+			res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mgr.ApplySessionSettings(t.Context(), res.SessionID, change); err != nil {
+				t.Fatal(err)
+			}
+			h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			h.SetPreferredSessionID(res.SessionID)
+			if _, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root}); err != nil {
+				t.Fatal(err)
+			}
+			p := acp.SessionPromptParams{SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}}}
+			if test.picture {
+				p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}}
+			}
+			if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if actual != want || files != len(p.ImageParts) {
+				t.Fatalf("turn used %s with %d files, want %s with %d", actual, files, want, len(p.ImageParts))
+			}
+			if st := mgr.SessionByID(res.SessionID); st.GetSelectedModelID() != "" || st.GetSelectedReasoning() != "" || len(st.TurnOverrides()) != 0 {
+				t.Fatalf("snapshot was written back: model %q reasoning %q overrides %+v", st.GetSelectedModelID(), st.GetSelectedReasoning(), st.TurnOverrides())
+			}
+		})
+	}
+}
+
+func TestRemoteAttachmentRefusalKeepsFirstToolset(t *testing.T) {
+	root := t.TempDir()
+	cfg := reasoningHTTPConfig()
+	cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
+	cfg.Models[0].Multimodal = true
+	cfg.Toolsets = []config.Toolset{{Name: "lean", Tools: []string{"read"}}}
+	var effective string
+	mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		effective = s.GetSelectedToolset()
+		return "", nil
+	}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	val := "lean"
+	snap, err := h.ApplySessionSettings(t.Context(), res.SessionID, session.SettingsChange{Toolset: &val})
+	if err != nil || snap.Toolset != val {
+		t.Fatalf("initial pick %q: %v", snap.Toolset, err)
+	}
+	if takes, known := h.ModelMultimodal(cfg.Agent.Model); !known || !takes {
+		t.Fatal("initial model should allow pictures")
+	}
+	next := reasoningHTTPConfig()
+	next.Paths = cfg.Paths
+	next.Toolsets = cfg.Toolsets
+	mgr.ReplaceConfig(next)
+	srv.ReplaceConfig(next)
+	p := acp.SessionPromptParams{SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}}, ImageParts: []acp.ImagePartRef{{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}}}
+	_, err = h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("first: %v", err)
+	}
+	p.ImageParts = nil
+	_, err = h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = h.SessionSettings(res.SessionID)
+	if effective != val || snap.Toolset != val {
+		t.Fatalf("retry selected %q, client displayed %q", effective, snap.Toolset)
 	}
 }

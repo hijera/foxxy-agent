@@ -105,7 +105,7 @@ func TestQueueDropRestoresImagesWithTheText(t *testing.T) {
 		t.Fatalf("drop answered %+v, want the text with its image", res)
 	}
 
-	a := newTestApp(t)
+	a := multimodalApp(t)
 	a.mgr = mgr
 	a.applyQueueResult(res)
 	if got := a.editor.PendingText(); got != "look" {

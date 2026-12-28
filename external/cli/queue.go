@@ -251,7 +251,7 @@ func (a *App) flushPromptsAfterTurn() {
 // travel with the message rather than being named and dropped - a terminal
 // draft is text only, but the queue holds either.
 func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
-	if a.rejectRemoteImages(text, images) {
+	if a.rejectImages(text, images, true) {
 		return
 	}
 	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt)
@@ -436,9 +436,10 @@ func (a *App) applyQueueResult(u queueResult) {
 		// the way the browser's cross gives it back - taking a message back is
 		// how it gets edited. Its images wait with the draft for the next
 		// message, named on screen because a terminal shows no chips.
-		a.restoreDraft(u.text)
-		a.restoreDraftImages(a.independentImages(u.text, u.images))
-		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(u.text))
+		text, independent := a.restoreQueueImages(u.text, u.images)
+		a.restoreDraft(text)
+		a.restoreDraftImages(independent)
+		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(text))
 	}
 }
 

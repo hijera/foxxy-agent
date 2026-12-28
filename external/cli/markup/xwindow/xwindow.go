@@ -21,6 +21,9 @@ import (
 // Title is the window's title.
 const Title = "FoxxyCode - mark up the picture"
 
+// ErrOpen means the editor never opened, so there are no edits to lose.
+var ErrOpen = errors.New("could not open the markup window")
+
 // ErrUnsupportedVisual says the display's default visual is not a 24-bit
 // true-colour one, which is the only kind the window paints on.
 var ErrUnsupportedVisual = errors.New("the X display has no 24-bit true-colour visual")
@@ -32,16 +35,16 @@ var mapped func(win xproto.Window, l markup.Layout)
 // Edit shows img in the markup window on the display and waits. It returns
 // the picture as PNG when the person clicks Done (or presses enter), and
 // ok false when they click Cancel, press escape, close the window or ctx
-// ends. An error means no window could be shown.
+// ends. Errors after the window opens never wrap ErrOpen.
 func Edit(ctx context.Context, display string, img image.Image) (png []byte, ok bool, err error) {
 	c, closeDisplay, err := xdisplay.Open(ctx, display)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("%w: %w", ErrOpen, err)
 	}
 	defer closeDisplay()
 	w, err := newWindow(c, img)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("%w: %w", ErrOpen, err)
 	}
 	defer w.destroy()
 	return w.run(ctx)
@@ -280,18 +283,28 @@ func (w *window) paint() {
 		w.buf = make([]byte, stride*sz.Y)
 	}
 	buf := w.buf[:stride*sz.Y]
-	for i := 0; i < len(buf); i += 4 {
-		r, g, b := f.Pix[i], f.Pix[i+1], f.Pix[i+2]
-		if w.lsb {
-			buf[i], buf[i+1], buf[i+2], buf[i+3] = b, g, r, 0
-		} else {
-			buf[i], buf[i+1], buf[i+2], buf[i+3] = 0, r, g, b
-		}
-	}
+	w.packFrame(buf, f.Pix)
 	rows := max(1, (w.maxReq-64)/stride)
 	for y := 0; y < sz.Y; y += rows {
 		n := min(rows, sz.Y-y)
 		xproto.PutImage(w.c.Conn, xproto.ImageFormatZPixmap, xproto.Drawable(w.id), w.gc,
 			uint16(sz.X), uint16(n), 0, int16(y), 0, w.depth, buf[y*stride:(y+n)*stride])
+	}
+}
+
+// The fourth byte pads a 24-bit visual. On a 32-bit ARGB visual the
+// compositor reads it as alpha, so the finished editor frame must be opaque.
+func (w *window) packFrame(buf, pixels []byte) {
+	var alpha byte
+	if w.depth == 32 {
+		alpha = 0xff
+	}
+	for i := 0; i < len(buf); i += 4 {
+		r, g, b := pixels[i], pixels[i+1], pixels[i+2]
+		if w.lsb {
+			buf[i], buf[i+1], buf[i+2], buf[i+3] = b, g, r, alpha
+		} else {
+			buf[i], buf[i+1], buf[i+2], buf[i+3] = alpha, r, g, b
+		}
 	}
 }

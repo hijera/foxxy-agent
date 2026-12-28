@@ -79,9 +79,10 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	st := h.session(sid)
 	h.mu.Lock()
 	mode := st.mode
-	selected := st.modelID
-	reasoning := st.reasoning
-	defaultModel := h.defModel
+	defaultModel := st.modelID
+	if defaultModel == "" {
+		defaultModel = h.defModel
+	}
 	models := h.models
 	h.mu.Unlock()
 	if mode == "" {
@@ -111,11 +112,24 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	defer h.endTurn(st, owned)
 
+	if len(params.ImageParts) > 0 {
+		if err := h.checkInlineFiles(streamCtx); err != nil {
+			return nil, err
+		}
+	}
+	pending := h.takePendingSettings(st)
+	restore := true
+	defer func() {
+		if restore {
+			h.restorePendingSettings(st, pending)
+		}
+	}()
+	selected, reasoning := pending.pendingModel, pending.pendingReasoning
 	input, attachments := promptInput(params.Prompt)
 	// Settings asked for before the server had this session travel as the
 	// commands that ask for them, at the start of its first prompt.
-	if pending := h.takePendingSettings(st); pending != "" {
-		input = pending + "\n" + input
+	if commands := session.FormatSettingsCommands(pending.pendingSettings); commands != "" {
+		input = commands + "\n" + input
 	}
 	body := responsesRequest{Model: mode, Input: input, Stream: true, Attachments: attachments}
 	if selected != "" {
@@ -167,6 +181,9 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		req.Header.Set(session.OriginHeader, origin)
 	}
 
+	// A transport error or a broken stream does not tell us whether the
+	// server applied the commands. Never replay a possibly spent override.
+	restore = false
 	res, err := h.hc.Do(req)
 	if err != nil {
 		if h.endTurn(st, owned) || ctx.Err() != nil {
@@ -177,6 +194,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	defer func() { _ = res.Body.Close() }()
 
 	if res.StatusCode != http.StatusOK {
+		restore = res.StatusCode >= 400 && res.StatusCode < 500
 		payload, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		if res.StatusCode == http.StatusConflict && sessionBusyPayload(payload) {
 			return nil, fmt.Errorf("remote foxxycode: %w", ErrSessionBusy)

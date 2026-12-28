@@ -115,8 +115,12 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	}
 	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
 	st := h.session(sid)
+	if err != nil && !isNotFound(err) {
+		return acp.SessionSettings{}, err
+	}
+	h.mu.Lock()
+	st.supersedePending(ch)
 	if isNotFound(err) {
-		h.mu.Lock()
 		st.pendingSettings = append(st.pendingSettings, ch)
 		if ch.Turns == 0 {
 			if ch.Model != nil {
@@ -146,9 +150,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		}
 		return snap, nil
 	}
-	if err != nil {
-		return acp.SessionSettings{}, err
-	}
+	h.mu.Unlock()
 	h.mirrorSettings(sid, out.Settings)
 	return out.Settings, nil
 }
@@ -165,6 +167,11 @@ func (h *Handler) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 }
 
 func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef, lang string) (session.QueuedMessage, bool, string, error) {
+	if len(parts) > 0 {
+		if err := h.checkInlineFiles(h.controlCtx); err != nil {
+			return session.QueuedMessage{}, false, "", err
+		}
+	}
 	fence := h.queueRequestFence(sessionID)
 	var out struct {
 		queueResponse
@@ -185,21 +192,35 @@ func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, 
 	return *out.Message, true, out.Notice, nil
 }
 
-// takePendingSettings returns and forgets the settings held for a session
-// the server has not created yet, as the command lines that ask for them.
-func (h *Handler) takePendingSettings(st *sessionState) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(st.pendingSettings) == 0 {
-		return ""
-	}
-	text := session.FormatSettingsCommands(st.pendingSettings)
-	st.pendingSettings = nil
-	return text
+// Commands and ACP selector metadata for the first prompt of a new session.
+type pendingPromptSettings struct {
+	pendingSettings                []session.SettingsChange
+	pendingModel, pendingReasoning string
 }
 
-// mirrorSettings adopts a snapshot of the server's: the values the next
-// prompt sends and the footer shows.
+func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	pending := st.pendingPromptSettings
+	st.pendingPromptSettings = pendingPromptSettings{}
+	return pending
+}
+
+// Only a definite refusal before the turn starts is safe to retry. Keep
+// changes made while the request was in flight after the earlier choices.
+func (h *Handler) restorePendingSettings(st *sessionState, pending pendingPromptSettings) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if st.pendingModel == "" {
+		st.pendingModel = pending.pendingModel
+	}
+	if st.pendingReasoning == "" {
+		st.pendingReasoning = pending.pendingReasoning
+	}
+	st.pendingSettings = dropPendingArmedBy(append(pending.pendingSettings, st.pendingSettings...), st.overrides)
+}
+
+// mirrorSettings adopts the server's snapshot for the footer and selectors.
 func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 	st := h.session(sessionID)
 	h.mu.Lock()
@@ -244,34 +265,56 @@ func dropPendingArmedBy(pending []session.SettingsChange, snap []acp.TurnOverrid
 	if len(armed) == 0 {
 		return pending
 	}
+	return withoutPending(pending, armed, true)
+}
+
+// A refused first request can still create the session. A later successful
+// PATCH must take precedence over the pending command on retry. h.mu is held.
+func (p *pendingPromptSettings) supersedePending(ch session.SettingsChange) {
+	if ch.Turns != 0 {
+		return
+	}
+	if ch.Model != nil {
+		p.pendingModel = ""
+	}
+	if ch.Reasoning != nil {
+		p.pendingReasoning = ""
+	}
+	if len(p.pendingSettings) == 0 {
+		return
+	}
+	changed := make(map[string]bool)
+	for _, name := range settingNames {
+		changed[name] = settingValue(ch, name) != nil
+	}
+	p.pendingSettings = withoutPending(p.pendingSettings, changed, false)
+}
+
+func withoutPending(pending []session.SettingsChange, changed map[string]bool, turnsOnly bool) []session.SettingsChange {
 	out := make([]session.SettingsChange, 0, len(pending))
 	for _, ch := range pending {
-		if ch.Turns == 0 {
+		if turnsOnly && ch.Turns == 0 {
 			out = append(out, ch)
 			continue
 		}
-		if armed[session.SettingModel] {
+		if changed[session.SettingModel] {
 			ch.Model = nil
 		}
-		if armed[session.SettingToolset] {
+		if changed[session.SettingToolset] {
 			ch.Toolset = nil
 		}
-		if armed[session.SettingReasoning] {
+		if changed[session.SettingReasoning] {
 			ch.Reasoning = nil
 		}
-		if armed[session.SettingMode] {
+		if changed[session.SettingMode] {
 			ch.Mode = nil
 		}
-		if armed[session.SettingPermissionMode] {
+		if changed[session.SettingPermissionMode] {
 			ch.PermissionMode = nil
 		}
-		if ch.Empty() {
-			continue
+		if !ch.Empty() {
+			out = append(out, ch)
 		}
-		out = append(out, ch)
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }

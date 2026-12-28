@@ -81,9 +81,24 @@ func systemImageIO(getenv func(string) string) imageIO {
 // rest of the session. The markup window has no bound: it waits for a person.
 var clipboardReadTimeout = 15 * time.Second
 
-// pictureModel includes settings on this prompt and an armed selection.
+// A follow-up, including after_turn, runs under the active turn's
+// settings. A selection armed for the next standalone turn does not apply.
 func (a *App) pictureModel(text string) string {
-	return session.PromptModelID(a.modelID, a.foot.overrides, text)
+	return a.pictureModelFor(text, a.turnActive || a.remoteTurnActive)
+}
+
+func (a *App) pictureModelFor(text string, queued bool) string {
+	if !queued {
+		return session.PromptModelID(a.modelID, a.foot.overrides, text)
+	}
+	model := a.modelID
+	for _, o := range a.foot.overrides {
+		if o.Setting == session.SettingModel && o.Active {
+			model = o.Value
+			break
+		}
+	}
+	return session.PromptModelID(model, nil, text)
 }
 
 func (a *App) modelTakesPictures() bool {
@@ -104,11 +119,11 @@ func (a *App) takesPictures(model string) bool {
 
 // Recheck on submit: the model may have changed since paste. Leave the
 // draft editable and keep the bytes on this computer when it cannot read them.
-func (a *App) rejectRemoteImages(text string, independent []acp.ImagePartRef) bool {
-	if a.remoteURL == "" || (len(independent) == 0 && !imageMarkerRE.MatchString(text)) {
+func (a *App) rejectImages(text string, independent []acp.ImagePartRef, queued bool) bool {
+	if len(independent) == 0 && !imageMarkerRE.MatchString(text) {
 		return false
 	}
-	model := a.pictureModel(text)
+	model := a.pictureModelFor(text, queued)
 	if a.takesPictures(model) || (len(independent) == 0 && len(a.imagePartsFor(text)) == 0) {
 		return false
 	}
@@ -192,9 +207,11 @@ func (a *App) pasteImage() {
 		png, ok, err := io.edit(ctx, got.Picture)
 		post(true, func() {
 			switch {
-			case err != nil:
+			case errors.Is(err, xwindow.ErrOpen):
 				a.appendStatus(roleWarning, "The markup window did not open ("+err.Error()+"): the picture is attached as copied")
 				a.attachImage(got.Data, got.MIME, got.Name)
+			case err != nil:
+				a.appendStatus(roleWarning, "Markup failed. The picture was not attached: "+err.Error())
 			case !ok:
 				a.appendStatus(roleDim, "The picture was not attached")
 			default:
@@ -321,11 +338,15 @@ func (a *App) pinImages(text string, delta int) {
 // makeImageRoom evicts the oldest history first. A failed paste must not
 // break a marker in the editor, a pending request or the displayed queue.
 func (a *App) makeImageRoom(size int) bool {
+	return a.makeRoomForImages(1, size)
+}
+
+func (a *App) makeRoomForImages(count, size int) bool {
 	total := size
 	for _, p := range a.pasted {
 		total += len(p.dataURL)
 	}
-	if total <= maxPastedBytes && len(a.pasted) < maxPastedImages {
+	if total <= maxPastedBytes && len(a.pasted)+count <= maxPastedImages {
 		return true
 	}
 	live := map[int]bool{}
@@ -352,7 +373,7 @@ func (a *App) makeImageRoom(size int) bool {
 	sort.Ints(ids)
 	for i, id := range ids {
 		total -= len(a.pasted[id].dataURL)
-		if total <= maxPastedBytes && len(a.pasted)-i-1 < maxPastedImages {
+		if total <= maxPastedBytes && len(a.pasted)-i-1+count <= maxPastedImages {
 			for _, k := range ids[:i+1] {
 				delete(a.pasted, k)
 			}
@@ -372,4 +393,48 @@ func (a *App) independentImages(text string, images []acp.ImagePartRef) []acp.Im
 		return images[:n:n]
 	}
 	return images
+}
+
+// A marker number is local to the console that wrote the message. Bind a
+// returned suffix to fresh numbers if any marker is missing or collides.
+// Never let a foreign marker recover an unrelated file from local history.
+func (a *App) restoreQueueImages(text string, images []acp.ImagePartRef) (string, []acp.ImagePartRef) {
+	markers := imageMarkerRE.FindAllString(text, -1)
+	if len(markers) == 0 {
+		return text, images
+	}
+	indices := make(map[string]int)
+	for _, marker := range markers {
+		if _, ok := indices[marker]; !ok {
+			indices[marker] = len(indices)
+		}
+	}
+	n := len(images) - len(indices)
+	if n >= 0 {
+		marked := images[n:]
+		if slices.Equal(marked, a.imagePartsFor(text)) {
+			return text, images[:n:n]
+		}
+		size := 0
+		for _, p := range marked {
+			size += len(p.DataURL)
+		}
+		if a.makeRoomForImages(len(marked), size) {
+			if a.pasted == nil {
+				a.pasted = make(map[int]pastedImage)
+			}
+			first := a.pastedSeq + 1
+			for _, p := range marked {
+				a.pastedSeq++
+				a.pasted[a.pastedSeq] = pastedImage{sessionID: a.sessionID, dataURL: p.DataURL, name: p.Name}
+			}
+			text = imageMarkerRE.ReplaceAllStringFunc(text, func(marker string) string {
+				return fmt.Sprintf("[image #%d]", first+indices[marker])
+			})
+			return text, images[:n:n]
+		}
+	}
+	// Incomplete marker lists and files beyond the paste budget are
+	// displayed as independent attachments. The numbers remain inert text.
+	return imageMarkerRE.ReplaceAllString(text, "[image $1]"), images
 }

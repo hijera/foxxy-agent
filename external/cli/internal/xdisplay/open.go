@@ -74,7 +74,11 @@ func Open(ctx context.Context, display string) (*xutil.Conn, func(), error) {
 		return nil, nil, err
 	}
 	// xgb's network constructor has no DISPLAY to look up in Xauthority.
-	// Use the same local/wildcard cookie selection as NewConnDisplay.
+	// Match TCP records to the actual peer, including when DISPLAY is a
+	// DNS name with several addresses. Never resolve it a second time.
+	if peer, ok := raw.RemoteAddr().(*net.TCPAddr); ok {
+		host = peer.IP.String()
+	}
 	xgb.Logger.SetOutput(io.Discard)
 	c, err := xgb.NewConnNetWithCookieHex(raw, cookie(host, number))
 	if err != nil {
@@ -97,7 +101,8 @@ func Open(ctx context.Context, display string) (*xutil.Conn, func(), error) {
 // cookie reads length-prefixed Xauthority records. A display without a
 // matching record (for example Xvfb) can allow unauthenticated clients.
 func cookie(host, display string) string {
-	if host == "" || host == "localhost" {
+	ip := net.ParseIP(host)
+	if host == "" || host == "localhost" || ip.IsLoopback() {
 		host, _ = os.Hostname()
 	}
 	path := os.Getenv("XAUTHORITY")
@@ -130,8 +135,14 @@ func cookie(host, display string) string {
 				return ""
 			}
 		}
-		const local, wild = 256, 65535
-		if (family == wild || family == local && string(fields[0]) == host) &&
+		const internet, internet6, local, wild = 0, 6, 256, 65535
+		match := family == wild || family == local && (ip == nil || ip.IsLoopback()) && string(fields[0]) == host
+		if ip != nil {
+			addr := net.IP(fields[0])
+			match = match || (family == internet && len(addr) == net.IPv4len && addr.Equal(ip)) ||
+				(family == internet6 && len(addr) == net.IPv6len && ip.To4() == nil && addr.Equal(ip))
+		}
+		if match &&
 			(len(fields[1]) == 0 || string(fields[1]) == display) &&
 			string(fields[2]) == "MIT-MAGIC-COOKIE-1" && len(fields[3]) == 16 {
 			return hex.EncodeToString(fields[3])

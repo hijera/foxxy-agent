@@ -326,6 +326,9 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	a.turnHookContext = ""
 	a.firstPromptContext = nil
 
+	// Claim these files before any built-in or hook can end the prompt.
+	// A supervisor continuation is a separate prompt even in the same turn.
+	imageParts := a.state.TakePendingImageParts()
 	// Build the user message from prompt content blocks.
 	a.state.ClearMemoryCopilotBlock()
 	userText := contentBlocksToText(prompt)
@@ -379,7 +382,6 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		return string(acp.StopReasonRefused), fmt.Errorf("prompt rejected by hook: %s", reason)
 	}
 
-	imageParts := a.state.TakePendingImageParts()
 	messageContent := userText
 	if note := filePathsNote(imageParts); note != "" {
 		messageContent = messageContent + "\n\n" + note

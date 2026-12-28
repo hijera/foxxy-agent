@@ -67,7 +67,7 @@ func TestSessionSettingsListsAnOverrideTheSnapshotCarriesOnce(t *testing.T) {
 
 	// The held copy is gone, so the first prompt does not arm it a second
 	// time (which would put its turns back to two).
-	if pending := h.takePendingSettings(h.session("sess_x")); pending != "" {
+	if pending := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); pending != "" {
 		t.Fatalf("first prompt would still send %q", pending)
 	}
 }
@@ -110,7 +110,7 @@ func TestSessionSettingsKeepsAnOverrideTheSnapshotDoesNotCarry(t *testing.T) {
 		{Setting: session.SettingModel, Value: mini, TurnsLeft: 2},
 		{Setting: session.SettingReasoning, Value: high, TurnsLeft: 2},
 	})
-	if pending := h.takePendingSettings(h.session("sess_x")); pending != "/reasoning high --count=2" {
+	if pending := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); pending != "/reasoning high --count=2" {
 		t.Fatalf("first prompt would send %q, want the reasoning command only", pending)
 	}
 
@@ -196,7 +196,7 @@ func TestPermissionLaunchFlagKeepsSessionOnlyScope(t *testing.T) {
 		if _, err := h.ApplySessionSettings(context.Background(), "sess_x", session.SettingsChange{PermissionMode: &mode, SessionOnly: true}); err != nil {
 			t.Fatal(err)
 		}
-		if got := h.takePendingSettings(h.session("sess_x")); got != "/permissions bypass --session" {
+		if got := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); got != "/permissions bypass --session" {
 			t.Fatalf("first prompt settings = %q, want session-only scope", got)
 		}
 	})
@@ -212,7 +212,7 @@ func TestToolsetSnapshotSupersedesHeldChoiceAndCatalog(t *testing.T) {
 	h.serverToolsets = []string{pick}
 	st.pendingSettings = []session.SettingsChange{{Toolset: &pick, Turns: 1}}
 	h.mirrorSettings("test", acp.SessionSettings{Toolset: "default", ToolsetChoices: []string{pick, "default"}, Overrides: []acp.TurnOverride{{Setting: session.SettingToolset, Value: "wide", TurnsLeft: 1}}})
-	if got := h.takePendingSettings(st); got != "" {
+	if got := session.FormatSettingsCommands(h.takePendingSettings(st).pendingSettings); got != "" {
 		t.Errorf("client would override the server: %q", got)
 	}
 	h.mirrorSettings("test", acp.SessionSettings{})
@@ -222,8 +222,12 @@ func TestToolsetSnapshotSupersedesHeldChoiceAndCatalog(t *testing.T) {
 	}
 }
 
-func TestRemoteQueueReportsDroppedFilesFromOlderServer(t *testing.T) {
+func TestRemoteQueueReportsDroppedFilesDespiteRequiredDelivery(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/foxxycode/info" {
+			_, _ = w.Write([]byte(`{"requireInlineFiles":true}`))
+			return
+		}
 		var req struct {
 			Require bool `json:"require_inline_files"`
 		}
@@ -240,5 +244,49 @@ func TestRemoteQueueReportsDroppedFilesFromOlderServer(t *testing.T) {
 	_, ok, notice, err := h.EnqueueFollowUpWithLocale(t.Context(), "sess_x", "inspect", "console", session.QueueModeSteer, []acp.ImagePartRef{{Name: "x.png"}}, "")
 	if err != nil || !ok || !strings.Contains(notice, "dropped 1") {
 		t.Fatalf("queue: %t %q %v", ok, notice, err)
+	}
+}
+
+func TestOldServerNeverReceivesUnprotectedFiles(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/foxxycode/info" || r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"object":"foxxycode.info"}`))
+	}))
+	defer s.Close()
+	h, err := NewHandler(Options{BaseURL: s.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	files := []acp.ImagePartRef{{Name: "shot.png", DataURL: "data:image/png;base64,AAAA"}}
+	_, err = h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: "sess_x", Prompt: []acp.ContentBlock{{Type: "text", Text: "look"}}, ImageParts: files}, &collectSender{}, nil)
+	if !ImagesRefused(err) {
+		t.Fatalf("prompt: %v", err)
+	}
+	_, ok, _, err := h.EnqueueFollowUpWithMode(t.Context(), "sess_x", "inspect", "console", session.QueueModeSteer, files)
+	if ok || !ImagesRefused(err) {
+		t.Fatalf("queue: %t %v", ok, err)
+	}
+}
+
+func TestRefusedPendingSettingsYieldToNewerChoices(t *testing.T) {
+	h, err := NewHandler(Options{BaseURL: "http://example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	st := h.session("fresh")
+	preset, model, reasoning := "lean", "vision", "low"
+	st.pendingSettings = []session.SettingsChange{{Toolset: &preset, Model: &model}, {Reasoning: &reasoning, Turns: 1}}
+	held := h.takePendingSettings(st)
+	h.restorePendingSettings(st, held)
+	// A refused request can create the session before rejecting its picture.
+	// The next toolset selection now reaches the server through PATCH.
+	replacement := "default"
+	st.supersedePending(session.SettingsChange{Toolset: &replacement})
+	if got := session.FormatSettingsCommands(h.takePendingSettings(st).pendingSettings); got != "/model vision\n/reasoning low --count=1" {
+		t.Fatalf("unexpected commands on retry: %q", got)
 	}
 }

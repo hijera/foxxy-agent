@@ -2096,8 +2096,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
 	}
 
+	var parts []llm.ImagePart
 	if len(params.ImageParts) > 0 {
-		parts := make([]llm.ImagePart, len(params.ImageParts))
+		parts = make([]llm.ImagePart, len(params.ImageParts))
 		for i, p := range params.ImageParts {
 			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
 		}
@@ -2105,7 +2106,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			m.log.Warn("save uploaded files to assets", "error", err)
 			return nil, errors.New("could not save the attachments in the session")
 		}
-		state.SetPendingImageParts(parts)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())
@@ -2144,6 +2144,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
+	// Publish only to the runner for this prompt, after preparation and
+	// early command returns. runSupervisedTurn clears unused files.
+	state.SetPendingImageParts(parts)
 	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd, "")
 	if err != nil {
 		state.TakeTurnStopNotice()
@@ -2324,7 +2327,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			// promises, and the images it was to carry are not left for the next
 			// prompt. Unread steer messages were written for a turn that is now
 			// over and go the way Stop drops them - said so, not silently.
-			state.TakePendingImageParts()
 			kept := keepAfterTurn(queued)
 			state.ReturnQueuedMessages(kept)
 			if dropped := len(queued) - len(kept); dropped > 0 {

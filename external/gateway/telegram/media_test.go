@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/color"
 	"io"
 	"log/slog"
@@ -591,6 +592,16 @@ func TestAlbumsRunInTheOrderSent(t *testing.T) {
 		}
 		b.dispatch(context.Background(), f.api, mustMedia(t, f, in))
 	}
+	// A different album no longer closes the first. Simulate expiry of
+	// just its timer, leaving the second pending until the next text.
+	b.mu.Lock()
+	for id, a := range b.albums {
+		if a.msgs[0].MediaGroupID == "album-1" {
+			a.timer.Stop()
+			b.finishAlbum(id, a)
+		}
+	}
+	b.mu.Unlock()
 	waitFor(t, "the first album", func() bool { return runner.turns() == 1 })
 	b.dispatch(context.Background(), f.api, f.userMessage(9, 9, "done"))
 	waitFor(t, "every turn", func() bool { return runner.turns() == 3 })
@@ -911,5 +922,92 @@ func TestExpiredAlbumAndLateItemKeepTheirPlaces(t *testing.T) {
 	b.drain()
 	if got := strings.Join(r.prompts, "/"); got != "early/late/after" {
 		t.Fatalf("turns: %q", got)
+	}
+}
+
+func TestUnaddressedAlbumsDontDisplaceAddressedText(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	b.cfg.DefaultIsolation = config.IsolationShared
+	key := sessionstore.SessionKey(adapterName, -100, 9, config.IsolationShared, true)
+	ch := make(chan workerJob, workerQueueCap)
+	b.workers[key] = ch
+	b.albumWait = time.Minute
+	chat := &tgbotapi.Chat{ID: -100, Type: "group"}
+	for i := 1; i <= workerQueueCap; i++ {
+		for j := 0; j < 2; j++ {
+			msg := &tgbotapi.Message{From: &tgbotapi.User{ID: 9}, Chat: chat, MessageID: i*2 + j, MediaGroupID: fmt.Sprint(i), Photo: []tgbotapi.PhotoSize{{FileID: "file"}}}
+			b.dispatch(t.Context(), f.api, msg)
+		}
+	}
+	u := &tgbotapi.Message{From: &tgbotapi.User{ID: 10}, Chat: chat, MessageID: 100, Text: "@tgfake_bot help"}
+	b.dispatch(t.Context(), f.api, u)
+	b.flushAlbumsBefore(&tgbotapi.Message{From: &tgbotapi.User{ID: 9}, Chat: chat})
+	if len(ch) != 1 {
+		t.Fatalf("expected just the addressed text in the worker, got %d jobs", len(ch))
+	}
+	job := <-ch
+	b.inFlight.Done()
+	b.drain()
+	if job.msg != u {
+		t.Fatal("the addressed message was displaced")
+	}
+}
+
+func TestIgnoredAlbumNeverCreatesAWorker(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	chat := &tgbotapi.Chat{ID: -100, Type: "group"}
+	from := &tgbotapi.User{ID: 9}
+	b.dispatch(t.Context(), f.api, &tgbotapi.Message{From: from, Chat: chat, MessageID: 1, MediaGroupID: "unrelated", Photo: []tgbotapi.PhotoSize{{FileID: "file"}}})
+	b.flushAlbumsBefore(&tgbotapi.Message{From: from, Chat: chat})
+	b.drain()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.workers)+len(b.waiting)+len(b.albums) != 0 {
+		t.Fatal("ignored album retained worker or pending state")
+	}
+}
+
+func TestConcurrentUnaddressedAlbumsLeaveRoomForText(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	b.cfg.DefaultIsolation = config.IsolationShared
+	b.albumWait = time.Minute
+	chat := &tgbotapi.Chat{ID: -100, Type: "group"}
+	key := sessionstore.SessionKey(adapterName, chat.ID, 9, config.IsolationShared, true)
+	ch := make(chan workerJob, workerQueueCap)
+	b.workers[key] = ch
+	for i := 1; i <= workerQueueCap; i++ {
+		b.dispatch(t.Context(), f.api, &tgbotapi.Message{From: &tgbotapi.User{ID: int64(i)}, Chat: chat, MessageID: i, MediaGroupID: "album", Photo: []tgbotapi.PhotoSize{{FileID: "file"}}})
+	}
+	addressed := &tgbotapi.Message{From: &tgbotapi.User{ID: 99}, Chat: chat, MessageID: 100, Text: "@tgfake_bot help"}
+	b.dispatch(t.Context(), f.api, addressed)
+	for i := workerQueueCap; i >= 1; i-- {
+		b.flushAlbumsBefore(&tgbotapi.Message{From: &tgbotapi.User{ID: int64(i)}, Chat: chat})
+	}
+	if len(ch) != 1 || (<-ch).msg != addressed {
+		t.Fatal("lost direct mention behind simultaneous albums")
+	}
+	b.inFlight.Done()
+	b.drain()
+}
+
+func TestInterleavedAlbumsKeepBothCaptionsAndAllPhotos(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	group := tgfake.IncomingMessage{ChatID: -100, ChatType: "group", UserID: 9}
+	for i, id := range []string{"a", "b", "a", "b"} {
+		item := tgfake.IncomingMedia{IncomingMessage: group, Type: "photo", Data: solidPNG(4+i, 4, color.NRGBA{A: 255}), MediaGroupID: id}
+		if i < 2 {
+			item.Mention = true
+			item.Caption = "compare " + id
+		}
+		b.dispatch(t.Context(), f.api, mustMedia(t, f, item))
+	}
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: &tgbotapi.Chat{ID: -100}, From: &tgbotapi.User{ID: 9}})
+	b.drain()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if strings.Join(r.prompts, "/") != "compare a/compare b" || len(r.images) != 2 || len(r.images[0]) != 2 || len(r.images[1]) != 2 {
+		t.Fatalf("interleaved albums: %v, %d media turns", r.prompts, len(r.images))
 	}
 }

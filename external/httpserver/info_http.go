@@ -42,10 +42,11 @@ func (s *Server) foxxycodeInfoGet(w http.ResponseWriter, _ *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"object":         "foxxycode.info",
-		"version":        version.Get(),
-		"hostname":       host,
-		"permissionMode": permissionMode,
-		"toolsets":       toolsets,
+		"object":             "foxxycode.info",
+		"version":            version.Get(),
+		"hostname":           host,
+		"permissionMode":     permissionMode,
+		"toolsets":           toolsets,
+		"requireInlineFiles": true,
 	})
 }

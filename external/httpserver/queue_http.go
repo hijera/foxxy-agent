@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -241,6 +242,15 @@ func (s *Server) foxxycodeQueueDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	messageID := strings.TrimSpace(r.PathValue("message_id"))
+	if limit := r.URL.Query().Get("max_response_bytes"); limit != "" {
+		n, err := strconv.ParseInt(limit, 10, 64)
+		if err != nil || n < 1 {
+			s.queueError(w, http.StatusBadRequest, "invalid_request", errors.New("invalid max_response_bytes"))
+			return
+		}
+		s.takeBackWithin(w, r, id, st, messageID, n)
+		return
+	}
 	taken, _, err := s.mgr.TakeBackQueuedTurnMessage(id, messageID)
 	switch {
 	case errors.Is(err, session.ErrQueuedMessageNotFound):
@@ -276,4 +286,36 @@ func (s *Server) queueError(w http.ResponseWriter, status int, code string, err 
 			"code":    code,
 		},
 	})
+}
+
+// Prepare the full response before removing the message. Measuring only the
+// uploaded bytes misses the JSON escaping, file metadata and remaining rows.
+// Encoding happens outside the queue lock.
+func (s *Server) takeBackWithin(w http.ResponseWriter, r *http.Request, id string, st *session.State, messageID string, limit int64) {
+	rows, version := st.QueueSnapshot()
+	for i, row := range rows {
+		if row.ID != messageID {
+			continue
+		}
+		rest := append(rows[:i:i], rows[i+1:]...)
+		out := map[string]any{"object": "foxxycode.message_queue", "sessionId": id, "messages": session.QueuedMessagesWire(rest), "message": takenBack(row), "version": ^uint64(0)}
+		// Reserve the widest possible version and the encoder's newline.
+		raw, err := json.Marshal(out)
+		if err != nil || int64(len(raw))+1 > limit {
+			s.queueError(w, http.StatusRequestEntityTooLarge, "response_too_large", errors.New("the queue response exceeds the client limit; the message is still queued"))
+			return
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		next, err := s.mgr.TakeBackQueuedTurnMessageAtVersion(id, messageID, version)
+		if err != nil {
+			s.queueError(w, http.StatusConflict, "queue_changed", errors.New("the queue changed; refresh it and try again"))
+			return
+		}
+		out["version"] = next
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	s.queueError(w, http.StatusNotFound, "not_found", session.ErrQueuedMessageNotFound)
 }

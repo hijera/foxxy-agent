@@ -26,6 +26,16 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 			"[image #1] what is circled here?",
 		},
 		{
+			"numbering continues across prompts",
+			"describe [image #2]" + note("- /a/pasted-2.png"),
+			"describe [image #2]",
+		},
+		{
+			"repeated marker leaves one unnamed picture",
+			"[image #7] and [image #7]" + note("- /a/shared.png", "- /a/cat.png"),
+			"[image #1] [image #7] and [image #7]",
+		},
+		{
 			"pictures and a file sent from the web UI",
 			"describe them" + note(
 				"- /h/sessions/s/assets/pasted-1.png",

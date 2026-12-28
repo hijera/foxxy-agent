@@ -190,3 +190,49 @@ func TestAssetNamesArePortableAndKeepOriginalMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestShortenedAssetNamesArePortable(t *testing.T) {
+	for name, want := range map[string]string{
+		"CON" + strings.Repeat(" ", 177) + "x":     "_CON",
+		"NUL" + strings.Repeat(" ", 177) + "x.png": "_NUL.png",
+		strings.Repeat(" ", 180) + "x":             "file",
+	} {
+		if got := assetName(name); got != want {
+			t.Errorf("assetName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestThumbnailFailureKeepsOriginalsAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(AssetThumbnailPath(dir, "first.png"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	url := makeDataURL("image/png", data.String())
+	parts := []llm.ImagePart{{Name: "first.png", DataURL: url}, {Name: "second.png", DataURL: url}}
+	if err := SavePartsToAssets(parts, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range parts {
+		if saved, err := os.ReadFile(p.FilePath); err != nil || !bytes.Equal(saved, data.Bytes()) {
+			t.Fatalf("saved %q: %v", p.Name, err)
+		}
+	}
+	if parts[0].ThumbnailPath != "" || parts[1].ThumbnailPath == "" {
+		t.Fatal("only the second preview should be available")
+	}
+}
+
+func TestUniqueAssetNameRequiresConfirmedAbsence(t *testing.T) {
+	// A NUL in the parent path fails lookup on all supported platforms.
+	for _, n := range []int{0, 1} {
+		got, err := uniqueAssetName("invalid\x00dir", "file.png", map[string]int{"file.png": n})
+		if err == nil || got != "" {
+			t.Fatalf("counter %d: assumed %q was free after a lookup error", n, got)
+		}
+	}
+}

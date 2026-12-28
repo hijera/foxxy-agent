@@ -14,6 +14,7 @@ import (
 // SettingsChange is one change of a session's settings, whichever surface
 // asked for it. A nil field is left alone.
 type SettingsChange struct {
+	// An empty session selection returns to the configured default.
 	Model *string
 	// Reasoning is a level the model offers, "off" where its provider can
 	// turn thinking off, or "default" (or "") for the model's default level.
@@ -284,21 +285,26 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 	model := ""
 	if ch.Model != nil {
 		v := strings.TrimSpace(*ch.Model)
-		if cfg == nil || len(cfg.Models) == 0 {
+		switch {
+		case v == "" && ch.Turns == 0 && !ch.ByAgent():
+			if cfg != nil {
+				model = ResolveModelID(cfg, "")
+			}
+		case cfg == nil || len(cfg.Models) == 0:
 			return nil, fmt.Errorf("no models configured")
-		}
-		if cfg.FindModelEntry(v) == nil || v == "" {
+		case v == "" || cfg.FindModelEntry(v) == nil:
 			return nil, fmt.Errorf("unknown model %q (configured: %s)", v, strings.Join(configuredModelIDs(cfg), ", "))
+		default:
+			model = v
 		}
 		out[SettingModel] = v
-		model = v
 	}
 	if ch.Reasoning != nil {
 		v := strings.ToLower(strings.TrimSpace(*ch.Reasoning))
 		if v == "" {
 			v = config.ReasoningDefault
 		}
-		if model == "" {
+		if model == "" && ch.Model == nil {
 			if ch.Turns > 0 {
 				model = st.EffectiveModelID(cfg)
 			} else {
@@ -382,7 +388,7 @@ func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, 
 			// in the snapshot for everyone to see, instead of lingering unused.
 			if _, named := values[SettingReasoning]; !named && cfg != nil {
 				sel := strings.TrimSpace(st.GetSelectedReasoning())
-				if sel != "" && !containsLevel(cfg.ReasoningChoicesFor(cfg.FindModelEntry(v)), sel) {
+				if sel != "" && !containsLevel(cfg.ReasoningChoicesFor(cfg.FindModelEntry(st.SessionModelID(cfg))), sel) {
 					st.SetSelectedReasoning("")
 				}
 			}

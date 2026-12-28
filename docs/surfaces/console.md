@@ -259,18 +259,31 @@ it; a second one ends the process the default way instead of being swallowed.
 ## Commands and keys
 
 Use `Ctrl+V` (`Alt+V` if the terminal handles the shortcut) to paste a picture.
-On an X display you can mark it up before attaching it. Delete the `[image #N]`
-marker to remove the picture, including after `/queue drop`. Markers belong
-to the session where you pasted them. Switching sessions cancels an unfinished
-paste. With `--remote`, the console checks the server's model catalog and
-keeps the draft if the selected model refuses pictures.
+On an X display, choose `Done` to attach the marked-up picture or `Cancel` to
+discard it. If the window cannot open, the console warns you and attaches
+the original. If the editor fails after opening, it attaches nothing.
 
-A picture can be up to 50 MiB. The console keeps up to 32 pictures and 96 MiB
-of encoded data. When the draft and queue fill that space, send or remove a
-picture before pasting another. Use `/toolset` to choose a tool preset when
-the server or local configuration offers one. Choose `default` to reset it.
+![An arrow, ellipse and label in the console markup window](../assets/console/console-markup-window-dark-1280.png)
+*Annotating a chart before sending it to the chat.*
 
-Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
+Delete the `[image #N]` marker to remove the picture, including after
+`/queue drop`. A message from another console can get new marker numbers.
+Switching sessions cancels an unfinished paste. For queued messages the
+console checks the model running the current turn. If the model refuses
+pictures, the message stays in the draft.
+
+A clipboard file can be up to 50 MiB. The console keeps up to 32 pictures
+and 96 MiB of encoded data. When the draft and queue fill that space, send
+or remove a picture before pasting another. With `--remote`, each request to
+queue a message is limited to 16 MiB including text, JSON fields and base64
+files. If the server cannot confirm support for `require_inline_files`, the
+console keeps the draft. Update the server or remove the files before retrying.
+
+With tool presets configured, use `/toolset` to choose one. Use
+`/toolset default` to offer all the tools of the current mode. If the
+server refuses your first message, your choice carries over to the retry.
+
+Slash commands: the settings commands `/model`, `/toolset`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/agent`, `/plan`, `/ask`, `/debug` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only
 ([Session settings](../features/session-settings.md)); client-side `/resume`,

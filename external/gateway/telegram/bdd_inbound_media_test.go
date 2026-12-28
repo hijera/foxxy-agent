@@ -420,3 +420,40 @@ func TestGatewayTelegramInboundMediaFeature(t *testing.T) {
 		t.Fatal("gateway telegram inbound media feature failed")
 	}
 }
+
+func TestCompactNeverForwardsPicturesToTheNextPrompt(t *testing.T) {
+	w := &inboundWorld{}
+	if err := w.reset(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if err := w.chatWhoseModelReadsImages(); err != nil {
+		t.Fatal(err)
+	}
+	mgr := w.bot.runner.(*session.Manager)
+	sid, err := w.bot.store.Get(privateKey(inboundUserID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = mgr.EnsureHTTPSession(t.Context(), sid, w.bot.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, text := range []string{"/compact [image #1]", "What is on this picture?"} {
+		p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: text}}}
+		if i == 0 {
+			p.ImageParts = []acp.ImagePartRef{{Name: "screenshot.png", DataURL: "data:image/png;base64,AAAA"}}
+		}
+		if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopUpdateSender{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asks := w.requests.all()
+	if len(asks) == 0 {
+		t.Fatal("no model requests")
+	}
+	p, ok := promptOf(asks[len(asks)-1], "What is on this picture?")
+	if !ok || len(p.pictures) > 0 {
+		t.Fatalf("new text-only message carried %d previous files, prompt found=%v", len(p.pictures), ok)
+	}
+}

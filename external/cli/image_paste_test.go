@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/external/cli/clipimage"
+	"github.com/hijera/foxxycode-agent/external/cli/markup/xwindow"
+	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -95,7 +97,7 @@ func TestAWindowThatDoesNotOpenAttachesThePictureAsCopied(t *testing.T) {
 	a.imgIO = imageIO{
 		read: func(context.Context) (clipimage.Image, error) { return copiedPicture() },
 		edit: func(context.Context, image.Image) ([]byte, bool, error) {
-			return nil, false, errors.New("connection refused")
+			return nil, false, xwindow.ErrOpen
 		},
 	}
 	a.pasteImage()
@@ -104,7 +106,7 @@ func TestAWindowThatDoesNotOpenAttachesThePictureAsCopied(t *testing.T) {
 	if len(parts) != 1 || !strings.HasSuffix(parts[0].DataURL, "cG5nLWJ5dGVz") {
 		t.Fatalf("parts %+v, want the copied bytes", parts)
 	}
-	if !strings.Contains(transcriptText(a), "did not open (connection refused)") {
+	if !strings.Contains(transcriptText(a), "did not open") {
 		t.Fatalf("the failure was not reported:\n%s", transcriptText(a))
 	}
 }
@@ -324,5 +326,85 @@ func TestRemoteRefusesPicturesBeforePasteAndSend(t *testing.T) {
 	a.enqueuePrompt(text)
 	if a.editor.PendingText() != text {
 		t.Fatal("lost draft on refused queue")
+	}
+}
+
+func TestTakeBackSecondClientRebindsImageNumber(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "same"
+	a.attachImage([]byte("local"), "image/png", "local.png")
+	a.editor.SetText("")
+	foreign := acp.ImagePartRef{Name: "remote.png", DataURL: "data:image/png;base64,AAAA"}
+	mgr := &dropBackend{rows: []session.QueuedMessage{{ID: "q1", Text: "inspect [image #1]"}}, taken: session.QueuedMessage{ID: "q1", Text: "inspect [image #1]", ImageParts: []acp.ImagePartRef{foreign}}}
+	a.mgr = mgr
+	u := runQueueCommand(mgr, "same", "drop 1")
+	if u.err != nil {
+		t.Fatal(u.err)
+	}
+	a.applyQueueResult(u)
+	if a.editor.PendingText() != "inspect [image #2]" {
+		t.Fatalf("marker was not rebound: %q", a.editor.PendingText())
+	}
+	a.enqueuePromptWithMode(a.editor.PendingText(), session.QueueModeSteer, false)
+	if len(mgr.queued) != 1 || mgr.queued[0] != foreign {
+		t.Fatalf("retrieved remote.png, resubmission: %+v", mgr.queued)
+	}
+	a.editor.SetText("")
+	a.applyQueueResult(u)
+	a.enqueuePromptWithMode("removed", session.QueueModeSteer, false)
+	if len(mgr.queued) > 0 {
+		t.Fatal("removed foreign picture stayed attached")
+	}
+	a.editor.SetText("")
+	a.applyQueueResult(queueResult{action: "drop", text: "[image #1]"})
+	if len(a.imagePartsFor(a.editor.PendingText())) != 0 {
+		t.Fatal("plain marker recovered local picture")
+	}
+}
+
+func TestCurrentModelQueue(t *testing.T) {
+	a := multimodalApp(t)
+	a.remoteURL = "http://127.0.0.1"
+	a.mgr = textRemote{}
+	a.modelID = "remote/text"
+	a.remoteTurnActive = true
+	a.foot.overrides = []acp.TurnOverride{{Setting: session.SettingModel, Value: "stub/eyes", Active: true, TurnsLeft: 0}}
+	if !a.modelTakesPictures() {
+		t.Errorf("running vision model rejected a paste, selected %s", a.pictureModel(""))
+	}
+	a.modelID = "stub/eyes"
+	a.foot.overrides = []acp.TurnOverride{{Setting: session.SettingModel, Value: "remote/text", TurnsLeft: 1}}
+	if !a.modelTakesPictures() {
+		t.Errorf("running vision model rejected a paste due to next model %s", a.pictureModel(""))
+	}
+}
+
+func TestLocalSubmissionChangedModel(t *testing.T) {
+	a := multimodalApp(t)
+	a.config().Models = append(a.config().Models, config.ModelEntry{Model: "stub/text"})
+	a.attachImage([]byte("x"), "image/png", "x.png")
+	text := "/model stub/text inspect " + a.editor.PendingText()
+	a.editor.SetText("")
+	mgr := &dropBackend{}
+	a.mgr = mgr
+	a.enqueuePromptWithMode(text, session.QueueModeSteer, false)
+	if len(mgr.queued) > 0 || a.editor.PendingText() != text {
+		t.Errorf("queued %d images for text-only model, draft=%q", len(mgr.queued), a.editor.Text())
+	}
+}
+
+func TestLateEditFailure(t *testing.T) {
+	a := multimodalApp(t)
+	a.imgIO = imageIO{
+		read: func(context.Context) (clipimage.Image, error) { return copiedPicture() },
+		edit: func(_ context.Context, pic image.Image) ([]byte, bool, error) {
+			pic.(*image.RGBA).Pix[0] = 255
+			return nil, false, errors.New("the X connection closed")
+		},
+	}
+	a.pasteImage()
+	settle(t, a)
+	if parts := a.imagePartsFor(a.editor.Text()); len(parts) > 0 {
+		t.Errorf("original attachment after edit error: %+v", parts)
 	}
 }

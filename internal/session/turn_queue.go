@@ -360,28 +360,29 @@ func (s *State) CancelQueuedMessage(id string) bool {
 // it back whole, images included, so the surface that took it back can put it
 // into its draft exactly as it was written.
 func (s *State) TakeBackQueuedMessage(id string) (QueuedMessage, bool) {
+	taken, _, ok := s.takeBackQueuedMessage(id, 0)
+	return taken, ok
+}
+
+// A client that prepared a bounded response from a snapshot needs the exact
+// queue it saw, and the version of the removal even if a writer races it.
+func (s *State) takeBackQueuedMessage(id string, expected uint64) (QueuedMessage, uint64, bool) {
 	want := strings.TrimSpace(id)
-	if want == "" {
-		return QueuedMessage{}, false
-	}
 	s.queueMu.Lock()
-	var taken QueuedMessage
-	found := false
-	for i, m := range s.queue {
-		if m.ID != want {
-			continue
+	if expected == 0 || s.queueVersion == expected {
+		for i, m := range s.queue {
+			if m.ID != want {
+				continue
+			}
+			s.queue = append(s.queue[:i:i], s.queue[i+1:]...)
+			version := s.bumpQueueLocked()
+			s.queueMu.Unlock()
+			s.notifyQueue()
+			return m, version, true
 		}
-		taken = m
-		s.queue = append(s.queue[:i:i], s.queue[i+1:]...)
-		s.bumpQueueLocked()
-		found = true
-		break
 	}
 	s.queueMu.Unlock()
-	if found {
-		s.notifyQueue()
-	}
-	return taken, found
+	return QueuedMessage{}, 0, false
 }
 
 // SetQueuedMessageMode changes the destination of a message still waiting.

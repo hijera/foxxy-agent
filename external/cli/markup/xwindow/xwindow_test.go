@@ -169,3 +169,23 @@ func TestEditWithoutADisplay(t *testing.T) {
 		t.Fatal("no display name and no error")
 	}
 }
+
+func TestPackFrameKeepsARGBWindowOpaque(t *testing.T) {
+	for _, tc := range []struct {
+		depth byte
+		lsb   bool
+		want  []byte
+	}{
+		{24, true, []byte{3, 2, 1, 0}},
+		{24, false, []byte{0, 1, 2, 3}},
+		{32, true, []byte{3, 2, 1, 255}},
+		{32, false, []byte{255, 1, 2, 3}},
+	} {
+		w := window{depth: tc.depth, lsb: tc.lsb}
+		buf := make([]byte, 4)
+		w.packFrame(buf, []byte{1, 2, 3, 255})
+		if !bytes.Equal(buf, tc.want) {
+			t.Fatalf("depth %d lsb %v: got %v, want %v", tc.depth, tc.lsb, buf, tc.want)
+		}
+	}
+}

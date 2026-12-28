@@ -403,8 +403,10 @@ type pendingAlbum struct {
 	chatID, userID int64
 	msgs           []*tgbotapi.Message
 	timer          *time.Timer
-	// The worker may read msgs only after ready closes.
-	ready chan struct{}
+	// Overflow replies may read msgs only after ready closes. onReady
+	// releases an ordered reservation without waiting for the worker.
+	ready   chan struct{}
+	onReady func()
 }
 
 func (b *Bot) albumWaitOrDefault() time.Duration {
@@ -451,28 +453,33 @@ func (b *Bot) finishAlbum(id string, a *pendingAlbum) {
 	if b.albums[id] == a {
 		delete(b.albums, id)
 		close(a.ready)
+		if a.onReady != nil {
+			a.onReady()
+		}
 	}
 }
 
-// Only the sender's next message ends collection early. Nobody waits in
-// the poller for a timer callback, a download or a reply.
+// Only a standalone message from this sender ends collection early.
+// Items from distinct media groups can arrive interleaved.
 func (b *Bot) flushAlbumsBefore(msg *tgbotapi.Message) {
-	own := albumID(msg)
+	if msg.MediaGroupID != "" {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, a := range b.albums {
-		if id != own && a.chatID == msg.Chat.ID && a.userID == msg.From.ID {
+		if a.chatID == msg.Chat.ID && a.userID == msg.From.ID {
 			a.timer.Stop()
 			b.finishAlbum(id, a)
 		}
 	}
 }
 
-// readyMessage runs in the worker. A reply can be on a different item
+// A reply can be on a different item
 // from the first caption, which remains the command and reply target.
 func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Message, []*tgbotapi.Message, bool) {
 	if job.album == nil {
-		return job.msg, nil, ctx.Err() == nil
+		return job.msg, job.items, ctx.Err() == nil
 	}
 	select {
 	case <-ctx.Done():

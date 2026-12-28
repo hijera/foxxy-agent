@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,8 +47,9 @@ type SessionRunner interface {
 type workerJob struct {
 	bot   *tgbotapi.BotAPI
 	msg   *tgbotapi.Message
-	album *pendingAlbum
-	key   string // pre-computed session key
+	album *pendingAlbum       // while awaiting its final caption
+	items []*tgbotapi.Message // confirmed album, in message order
+	key   string              // pre-computed session key
 }
 
 // Bot is the Telegram gateway adapter.
@@ -65,6 +67,7 @@ type Bot struct {
 	apiBase string
 
 	mu          sync.Mutex
+	waiting     map[string][]workerJob    // first-item order while collecting albums
 	workers     map[string]chan workerJob // session key → sequential job queue
 	albums      map[string]*pendingAlbum  // chat, sender and media group → items still arriving
 	mediaSlots  chan struct{}
@@ -116,6 +119,7 @@ func New(cfg *config.TelegramGatewayConfig, runner SessionRunner, cwd string, lo
 		cwd:         cwd,
 		log:         log,
 		store:       store,
+		waiting:     make(map[string][]workerJob),
 		workers:     make(map[string]chan workerJob),
 		albums:      make(map[string]*pendingAlbum),
 		mediaSlots:  make(chan struct{}, 2),
@@ -347,15 +351,77 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 		}
 		job.album = album
 	}
-	// The first item reserves the album's place even before we know which
-	// caption addresses the bot. Other senders can share this session.
+	// Keep first-item order across senders without creating workers or
+	// consuming their queue slots for albums meant for someone else.
+	b.inFlight.Add(1)
+	if job.album == nil && len(b.waiting[key]) == 0 {
+		b.enqueueJob(ctx, job)
+		return
+	}
+	// Bound unfinished albums separately. Even a burst of albums from
+	// different senders must leave room for confirmed messages.
+	waiting := b.waiting[key]
+	if len(waiting) >= workerQueueCap {
+		sameKind := 0
+		for _, other := range waiting {
+			if (other.album == nil) == (job.album == nil) {
+				sameKind++
+			}
+		}
+		if sameKind >= workerQueueCap || len(waiting) >= 2*workerQueueCap {
+			b.notifyOverflow(ctx, job)
+			return
+		}
+	}
+	b.waiting[key] = append(b.waiting[key], job)
+	if a := job.album; a != nil {
+		a.onReady = func() { b.releaseAlbum(ctx, key, a) }
+	}
+}
+
+// releaseAlbum runs under b.mu. A completed album addressed elsewhere
+// leaves immediately, even behind another sender's incomplete album.
+func (b *Bot) releaseAlbum(ctx context.Context, key string, album *pendingAlbum) {
+	jobs := b.waiting[key]
+	for i, job := range jobs {
+		if job.album != album {
+			continue
+		}
+		msg, items, ok := b.readyMessage(ctx, job)
+		if !ok {
+			jobs = slices.Delete(jobs, i, i+1)
+			b.inFlight.Done()
+		} else {
+			jobs[i].msg, jobs[i].items, jobs[i].album = msg, items, nil
+		}
+		break
+	}
+	for len(jobs) > 0 && jobs[0].album == nil {
+		b.enqueueJob(ctx, jobs[0])
+		jobs[0] = workerJob{}
+		jobs = jobs[1:]
+	}
+	if len(jobs) == 0 {
+		delete(b.waiting, key)
+	} else {
+		b.waiting[key] = jobs
+	}
+}
+
+// enqueueJob transfers the existing in-flight count to the worker or
+// overflow notification. The caller holds b.mu.
+func (b *Bot) enqueueJob(ctx context.Context, job workerJob) {
+	if ctx.Err() != nil {
+		b.inFlight.Done()
+		return
+	}
+	key := job.key
 	ch := b.workers[key]
 	if ch == nil {
 		ch = make(chan workerJob, workerQueueCap)
 		b.workers[key] = ch
 		go b.sessionWorker(ctx, ch)
 	}
-	b.inFlight.Add(1)
 	select {
 	case ch <- job:
 	default:

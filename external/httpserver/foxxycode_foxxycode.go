@@ -2007,19 +2007,21 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// surface's, so the change is validated once, logged, and mirrored by
 	// every client watching the session (event: session_settings).
 	change := session.SettingsChange{Source: "web", Turns: body.Turns, SessionOnly: body.SessionOnly}
-	clearModel := false
 	if body.SelectedModelID != nil {
 		mid := strings.TrimSpace(*body.SelectedModelID)
 		switch {
 		case mid == "":
-			// Clearing the selection goes back to the configured agent model.
-			clearModel = true
+			if body.Turns > 0 {
+				http.Error(w, `{"error":{"message":"selectedModelId cannot be cleared for a number of turns"}}`, http.StatusBadRequest)
+				return
+			}
 		case s.activeCfg() == nil || s.activeCfg().FindModelEntry(mid) == nil:
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, ErrUnknownMetadataModel.Error()), http.StatusBadRequest)
 			return
-		default:
-			change.Model = &mid
 		}
+		// The manager validates the reset with the rest of the patch before
+		// writing anything or disarming a temporary model.
+		change.Model = &mid
 	}
 	if body.SelectedReasoning != nil {
 		level := strings.TrimSpace(*body.SelectedReasoning)
@@ -2034,22 +2036,8 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	change.Toolset = body.SelectedToolset
 	change.Mode = body.Mode
 	change.PermissionMode = body.PermissionMode
-	if clearModel {
-		if body.Turns > 0 {
-			http.Error(w, `{"error":{"message":"selectedModelId cannot be cleared for a number of turns"}}`, http.StatusBadRequest)
-			return
-		}
-		st.SetSelectedModelID("")
-		st.ClearTurnOverride(session.SettingModel)
-	}
-	if !change.Empty() || clearModel {
-		var snap acp.SessionSettings
-		var err error
-		if change.Empty() {
-			snap = s.mgr.PublishSessionSettings(id, st, "", "web")
-		} else {
-			snap, err = s.mgr.ApplySessionSettings(r.Context(), id, change)
-		}
+	if !change.Empty() {
+		snap, err := s.mgr.ApplySessionSettings(r.Context(), id, change)
 		if err != nil {
 			code := http.StatusBadRequest
 			if isSubagentReadOnly(err) {

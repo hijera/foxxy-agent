@@ -141,6 +141,10 @@ func (h *Handler) postJSON(ctx context.Context, path string, in interface{}, out
 
 // deleteJSON performs DELETE path and decodes the answer into out (may be nil).
 func (h *Handler) deleteJSON(ctx context.Context, path string, out interface{}) error {
+	return h.deleteJSONWithin(ctx, path, out, 4<<20)
+}
+
+func (h *Handler) deleteJSONWithin(ctx context.Context, path string, out interface{}, limit int64) error {
 	ctx, cancel := context.WithTimeout(ctx, restTimeout)
 	defer cancel()
 	req, err := h.newRequest(ctx, http.MethodDelete, path, nil)
@@ -152,7 +156,13 @@ func (h *Handler) deleteJSON(ctx context.Context, path string, out interface{}) 
 		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(body)) > limit {
+		return fmt.Errorf("remote foxxycode: DELETE response exceeds %d bytes", limit)
+	}
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		return h.remoteError(res, body)
 	}
@@ -229,11 +239,27 @@ func (h *Handler) ModelMultimodal(id string) (bool, bool) {
 	return false, false
 }
 
-// ImagesRefused identifies a prompt rejected before generation because
-// the server's model no longer accepts attachments.
+var errInlineFilesUnsupported = errors.New("remote server cannot confirm required attachment support. Update the server or remove the files")
+
+// Check the server that will receive the files, including after a restart.
+// Older servers ignore require_inline_files and may silently run text alone.
+func (h *Handler) checkInlineFiles(ctx context.Context) error {
+	var info struct {
+		RequireInlineFiles bool `json:"requireInlineFiles"`
+	}
+	if err := h.getJSON(ctx, "/foxxycode/info", &info); err != nil {
+		return fmt.Errorf("%w: %w", errInlineFilesUnsupported, err)
+	}
+	if !info.RequireInlineFiles {
+		return errInlineFilesUnsupported
+	}
+	return nil
+}
+
+// ImagesRefused identifies an attachment request rejected before generation.
 func ImagesRefused(err error) bool {
 	var ae *apiError
-	return errors.As(err, &ae) && ae.code == "model_not_multimodal"
+	return errors.Is(err, errInlineFilesUnsupported) || (errors.As(err, &ae) && ae.code == "model_not_multimodal")
 }
 
 // ensureModels fetches the remote model catalog once. It doubles as the

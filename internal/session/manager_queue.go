@@ -125,14 +125,33 @@ func (m *Manager) TakeBackQueuedTurnMessage(sessionID, messageID string) (Queued
 	if err != nil {
 		return QueuedMessage{}, nil, err
 	}
-	taken, ok := st.TakeBackQueuedMessage(messageID)
+	taken, _, err := m.takeBackQueuedTurnMessage(sessionID, st, messageID, 0)
+	return taken, st.QueuedMessages(), err
+}
+
+// TakeBackQueuedTurnMessageAtVersion commits a take-back prepared from an
+// immutable queue snapshot. A stale snapshot leaves the queue untouched.
+func (m *Manager) TakeBackQueuedTurnMessageAtVersion(sessionID, messageID string, expected uint64) (uint64, error) {
+	st, err := m.queueSession(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if expected == 0 {
+		return 0, ErrQueuedMessageNotFound
+	}
+	_, version, err := m.takeBackQueuedTurnMessage(sessionID, st, messageID, expected)
+	return version, err
+}
+
+func (m *Manager) takeBackQueuedTurnMessage(sessionID string, st *State, messageID string, expected uint64) (QueuedMessage, uint64, error) {
+	taken, version, ok := st.takeBackQueuedMessage(messageID, expected)
 	if !ok {
-		return QueuedMessage{}, st.QueuedMessages(), ErrQueuedMessageNotFound
+		return QueuedMessage{}, 0, ErrQueuedMessageNotFound
 	}
 	if !st.MessageQueueOpen() {
 		m.PublishMessageQueue(sessionID, st)
 	}
-	return taken, st.QueuedMessages(), nil
+	return taken, version, nil
 }
 
 func (m *Manager) SetQueuedTurnMessageMode(sessionID, messageID string, mode QueueMode) ([]QueuedMessage, error) {

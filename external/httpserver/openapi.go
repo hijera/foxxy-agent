@@ -1448,12 +1448,13 @@ func openAPISpec() map[string]interface{} {
 								"application/json": map[string]interface{}{
 									"schema": map[string]interface{}{
 										"type":     "object",
-										"required": []string{"object", "version", "hostname", "permissionMode", "toolsets"},
+										"required": []string{"object", "version", "hostname", "permissionMode", "toolsets", "requireInlineFiles"},
 										"properties": map[string]interface{}{
-											"object":   map[string]interface{}{"type": "string", "enum": []string{"foxxycode.info"}},
-											"version":  map[string]interface{}{"type": "string", "example": "1.2.35"},
-											"hostname": map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
-											"toolsets": map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Configured toolset names, empty when none are configured."},
+											"object":             map[string]interface{}{"type": "string", "enum": []string{"foxxycode.info"}},
+											"version":            map[string]interface{}{"type": "string", "example": "1.2.35"},
+											"hostname":           map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
+											"toolsets":           map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Configured toolset names, empty when none are configured."},
+											"requireInlineFiles": map[string]interface{}{"type": "boolean", "description": "The server honors require_inline_files on prompts and queued messages."},
 											"permissionMode": map[string]interface{}{
 												"type":        "string",
 												"enum":        []string{"ask", "accept_edits", "bypass"},
@@ -1815,8 +1816,9 @@ func openAPISpec() map[string]interface{} {
 				},
 				"delete": map[string]interface{}{
 					"summary":     "Take one queued follow-up back",
-					"description": "Removes a message the agent has not read yet and answers with the rest of the queue, plus **message**: the message taken back, with its images in full under **inline_files** (**[{name, data_url}]**, the shape POST takes), so a client can put it back into its draft. A message the turn read a moment ago is gone from the queue and answers **404** with code **not_found** - losing that race is ordinary, and the message is already part of the conversation.",
+					"description": "Removes a message the agent has not read yet and answers with the rest of the queue, plus **message**: the message taken back, with its images in full under **inline_files** (**[{name, data_url}]**, the shape POST takes), so a client can put it back into its draft. A message the turn read a moment ago is gone from the queue and answers **404** with code **not_found** - losing that race is ordinary, and the message is already part of the conversation. With max_response_bytes the server checks the full response before removing the message. A response over budget returns 413 and a concurrent queue change returns 409.",
 					"parameters": []interface{}{
+						map[string]interface{}{"name": "max_response_bytes", "in": "query", "schema": map[string]interface{}{"type": "integer", "minimum": 1}, "description": "Budget for the uncompressed JSON response, including room for a 20-digit version."},
 						map[string]interface{}{
 							"name": "id", "in": "path", "required": true,
 							"schema":      map[string]string{"type": "string"},
@@ -1831,6 +1833,8 @@ func openAPISpec() map[string]interface{} {
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{"description": "The queue without that message"},
 						"400": errorResponseRef(),
+						"409": errorResponseRef(),
+						"413": errorResponseRef(),
 						"404": errorResponseRef(),
 					},
 				},

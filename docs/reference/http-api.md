@@ -455,14 +455,23 @@ Malformed ids (**HTTP 400**). Dedicated **`/foxxycode/*`** helpers return **503*
 `GET /v1/models` includes `toolset` when a model specifies a preset. For a new
 chat pass `metadata.toolset` on the first profile request. For an existing
 session, send `selectedToolset` to `PATCH /foxxycode/sessions/{id}` with
-a preset name or `default`. Unknown names return `400`. The `settings`
+a preset name or `default`. Unknown names return `400` and leave the session settings unchanged. The `settings`
 snapshot includes `toolset` and `toolsetChoices` when presets are available.
 
+First check that `GET /foxxycode/info` reports `requireInlineFiles: true`.
+Older servers may ignore the requirement and run the request without files.
 Set `require_inline_files` to `true` on `POST /v1/responses` or
 `POST /foxxycode/sessions/{id}/queue` to reject the whole message with
 `400` and `model_not_multimodal` if the model cannot accept `inline_files`.
 By default the server can keep the text alone. The queue response reports
 how many files it omitted in `images_dropped`.
+
+The queue accepts requests up to 16 MiB including JSON and base64 files.
+On `DELETE /foxxycode/sessions/{id}/queue/{message_id}`, the optional query
+parameter `max_response_bytes` covers the files, remaining rows and room for
+a 20-digit version. The console requests 32 MiB. If the response would exceed
+that budget, the server returns `413 response_too_large` and keeps the message
+queued. On `409 queue_changed`, refresh the queue before retrying.
 
 In the message history, `compaction_prompt_bytes` gives the byte length of
 the original request at the start of an in-turn `compaction_summary`.

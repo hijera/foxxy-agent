@@ -97,9 +97,9 @@ type sessionState struct {
 	permissionMode  string
 	settingsVersion uint64
 	hasSettings     bool
-	// pendingSettings are changes held for a session the server has not
-	// created yet; they ride in at the start of its first prompt.
-	pendingSettings  []session.SettingsChange
+	// Only explicit choices the server could not yet save go on the wire.
+	// A snapshot includes defaults, which must not disarm --once.
+	pendingPromptSettings
 	pendingReplay    []messageRow
 	turn             *remoteTurn
 	activityRevision uint64
@@ -521,14 +521,17 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		if !known {
 			return nil, fmt.Errorf("unknown model value: %q", params.Value)
 		}
+		err := h.patchSelectedModel(ctx, params.SessionID, params.Value)
+		if err != nil && !isNotFound(err) {
+			return nil, err
+		}
 		h.mu.Lock()
 		st.modelID = params.Value
-		h.mu.Unlock()
-		// Persist for the remote UI too; a session that has not run yet does
-		// not exist server-side, so a 404 here is expected and harmless.
-		if err := h.patchSelectedModel(ctx, params.SessionID, params.Value); err != nil {
-			h.log.Debug("remote selected model patch", "error", err)
+		st.supersedePending(session.SettingsChange{Model: &params.Value})
+		if isNotFound(err) {
+			st.pendingModel = params.Value
 		}
+		h.mu.Unlock()
 		if sender := h.currentSender(); sender != nil {
 			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
 				SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
@@ -574,11 +577,16 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 				return nil, fmt.Errorf("unknown reasoning value: %q", value)
 			}
 		}
-		if err := h.patchSelectedReasoning(ctx, params.SessionID, value); err != nil && !isNotFound(err) {
+		err := h.patchSelectedReasoning(ctx, params.SessionID, value)
+		if err != nil && !isNotFound(err) {
 			return nil, err
 		}
 		h.mu.Lock()
 		st.reasoning = value
+		st.supersedePending(session.SettingsChange{Reasoning: &value})
+		if isNotFound(err) {
+			st.pendingReasoning = value
+		}
 		h.mu.Unlock()
 		if sender := h.currentSender(); sender != nil {
 			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{

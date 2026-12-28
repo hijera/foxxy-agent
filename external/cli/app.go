@@ -976,7 +976,7 @@ func (a *App) submitPrompt(text string) {
 }
 
 func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
-	if a.rejectRemoteImages(text, images) {
+	if a.rejectImages(text, images, false) {
 		return
 	}
 	images = append(images, a.imagePartsFor(text)...)

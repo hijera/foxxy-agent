@@ -8,6 +8,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,22 +47,28 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 		if err != nil {
 			continue // best-effort; leave FilePath empty
 		}
-		name := uniqueAssetName(assetsDir, p.Name, seen)
+		name, err := uniqueAssetName(assetsDir, p.Name, seen)
+		if err != nil {
+			return fmt.Errorf("check asset name: %w", err)
+		}
 		dest := filepath.Join(assetsDir, name)
 		if err := writeReadOnly(dest, data); err != nil {
 			return fmt.Errorf("write asset %s: %w", name, err)
 		}
 		p.FilePath = dest
+		p.ThumbnailPath = ""
 		thumb, ok := makeImageThumbnail(data)
 		if !ok {
 			continue
 		}
 		if err := os.MkdirAll(AssetThumbnailsPath(sessionDir), 0o755); err != nil {
-			return fmt.Errorf("thumbnail dir: %w", err)
+			slog.Warn("create session thumbnail directory", "error", err)
+			continue
 		}
 		thumbPath := AssetThumbnailPath(sessionDir, name)
 		if err := writeReadOnly(thumbPath, thumb); err != nil {
-			return fmt.Errorf("write thumbnail %s: %w", name, err)
+			slog.Warn("write session thumbnail", "name", name, "error", err)
+			continue
 		}
 		p.ThumbnailPath = thumbPath
 	}
@@ -145,50 +152,55 @@ func assetName(name string) string {
 		return r
 	}, name)
 	name = strings.TrimRight(name, " .")
+	// Leave room for collision counters and the thumbnail suffix. Trimming
+	// the shortened stem can expose a device name or remove the whole stem.
+	const maxBytes = 180
+	if len(name) > maxBytes {
+		ext := filepath.Ext(name)
+		if len(ext) > 32 {
+			ext = ""
+		}
+		end := maxBytes - len(ext)
+		for !utf8.RuneStart(name[end]) {
+			end--
+		}
+		name = strings.TrimRight(name[:end], " .") + ext
+	}
 	if name == "" {
 		return "file"
 	}
 	if reservedDevice.MatchString(name) {
+		// Reserve a byte for the prefix even for a long device-name extension.
+		if len(name) == maxBytes {
+			_, size := utf8.DecodeLastRuneInString(name)
+			name = strings.TrimRight(name[:len(name)-size], " .")
+		}
 		name = "_" + name
 	}
-	// Leave room for collision counters and the thumbnail suffix.
-	const maxBytes = 180
-	if len(name) <= maxBytes {
-		return name
-	}
-	ext := filepath.Ext(name)
-	if len(ext) > 32 {
-		ext = ""
-	}
-	end := maxBytes - len(ext)
-	for !utf8.RuneStart(name[end]) {
-		end--
-	}
-	return strings.TrimRight(name[:end], " .") + ext
+	return name
 }
 
 // uniqueAssetName returns a base name that does not collide with an existing
 // file in assetsDir. seen tracks how often each name was requested.
-func uniqueAssetName(assetsDir, name string, seen map[string]int) string {
-	name = assetName(name)
-	base := name
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
+func uniqueAssetName(assetsDir, name string, seen map[string]int) (string, error) {
+	base := assetName(name)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
 
-	seen[base]++
-	if seen[base] == 1 {
-		if _, err := os.Stat(filepath.Join(assetsDir, name)); err == nil {
-			// File already present from a previous request — use counter.
-			seen[base]++
-		} else {
-			return name
+	for n := seen[base]; ; n++ {
+		candidate := base
+		if n > 0 {
+			candidate = fmt.Sprintf("%s_%d%s", stem, n, ext)
 		}
-	}
-	for n := seen[base] - 1; ; n++ {
-		candidate := fmt.Sprintf("%s_%d%s", stem, n, ext)
-		if _, err := os.Stat(filepath.Join(assetsDir, candidate)); err != nil {
+		// A dangling link also occupies a name. A lookup failure other
+		// than a missing file is not permission to replace it.
+		_, err := os.Lstat(filepath.Join(assetsDir, candidate))
+		if os.IsNotExist(err) {
 			seen[base] = n + 1
-			return candidate
+			return candidate, nil
+		}
+		if err != nil {
+			return "", err
 		}
 	}
 }

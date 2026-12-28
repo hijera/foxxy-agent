@@ -163,6 +163,9 @@ func (r promptRunResult) allowsQueue() bool {
 // goal commands change session state without writing a model turn, and the
 // queue must consume them even when the message revision stays the same.
 func (m *Manager) runSupervisedTurn(ctx context.Context, st *State, prompt []acp.ContentBlock, sender acp.UpdateSender, opts *PromptRunOpts, cmd GoalCommand, deferredGoalID string) (promptRunResult, error) {
+	// A refused prompt or a command can return without consuming its files.
+	// A queued follow-up in this same turn must never inherit them.
+	defer st.TakePendingImageParts()
 	topLevel := st.Subagent() == nil && (opts == nil || !opts.subagentTurn)
 	handled := topLevel && cmd.Kind != GoalCommandNone
 	var first *llm.GoalTurn
