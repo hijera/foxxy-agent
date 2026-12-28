@@ -251,13 +251,22 @@ func (a *App) flushPromptsAfterTurn() {
 // travel with the message rather than being named and dropped - a terminal
 // draft is text only, but the queue holds either.
 func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
+	if a.rejectRemoteImages(text, images) {
+		return
+	}
+	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt)
+}
+
+// enqueueResolved also accepts a turn refused with session_busy. Its
+// images have already been resolved, so the retry must not append them again.
+func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
 	body := strings.TrimSpace(text)
 	if body == "" && len(images) == 0 {
 		return
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
-	images = append(images, a.imagePartsFor(body)...)
+	a.pinImages(body, 1)
 	a.runQueueRequest(sessionID, func() queueResult {
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
@@ -269,12 +278,13 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
 		var queued bool
+		var notice string
 		var message session.QueuedMessage
 		var err error
 		if withLocale, ok := mgr.(interface {
 			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, _, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
 		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
@@ -288,7 +298,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a
 			// session_settings update, and the images come back to the draft.
-			return queueResult{action: "settings", text: body, images: images}
+			return queueResult{action: "settings", text: body, images: images, notice: notice}
 		}
 		// Remote rows arrive as versioned backend updates; the in-process
 		// queue is read back here, as the enqueue itself used to answer.
@@ -296,7 +306,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		if local {
 			rows, _ = mgr.QueuedTurnMessages(sessionID)
 		}
-		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows}
+		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows, notice: notice}
 	})
 }
 
@@ -329,6 +339,7 @@ func (a *App) dispatchQueueCommand(args string) {
 }
 
 type queueResult struct {
+	notice    string
 	action    string
 	text      string
 	messageID string
@@ -362,6 +373,12 @@ func (a *App) refreshRemoteControls() {
 }
 
 func (a *App) applyQueueResult(u queueResult) {
+	if u.action == "enqueue" || u.action == "settings" {
+		a.pinImages(u.text, -1)
+	}
+	if u.notice != "" && a.remoteURL != "" {
+		a.appendStatus(roleWarning, u.notice)
+	}
 	if u.err != nil && u.action == "enqueue" && u.menuAttempt > 0 && isNoActiveTurn(u.err) {
 		// The turn ended between the menu and the enqueue: the prompt runs
 		// as the next turn, as if picked a moment later.
@@ -376,7 +393,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	if u.err != nil {
 		if u.action == "enqueue" && u.menuAttempt == 0 {
 			a.restoreDraft(u.text)
-			a.draftImages = append(u.images, a.draftImages...)
+			a.restoreDraftImages(a.independentImages(u.text, u.images))
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
@@ -420,7 +437,7 @@ func (a *App) applyQueueResult(u queueResult) {
 		// how it gets edited. Its images wait with the draft for the next
 		// message, named on screen because a terminal shows no chips.
 		a.restoreDraft(u.text)
-		a.restoreDraftImages(u.images)
+		a.restoreDraftImages(a.independentImages(u.text, u.images))
 		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(u.text))
 	}
 }

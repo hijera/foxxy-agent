@@ -213,6 +213,29 @@ type modelsResponse struct {
 	Data []modelRow `json:"data"`
 }
 
+// ModelMultimodal reports the remote catalog value and whether the
+// model is known. A console must not consult its local models for this.
+func (h *Handler) ModelMultimodal(id string) (bool, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if id == "" {
+		id = h.defModel
+	}
+	for _, m := range h.models {
+		if m.ID == id {
+			return m.Multimodal, true
+		}
+	}
+	return false, false
+}
+
+// ImagesRefused identifies a prompt rejected before generation because
+// the server's model no longer accepts attachments.
+func ImagesRefused(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.code == "model_not_multimodal"
+}
+
 // ensureModels fetches the remote model catalog once. It doubles as the
 // connectivity and authentication probe.
 func (h *Handler) ensureModels(ctx context.Context) error {
@@ -327,7 +350,8 @@ type messageRow struct {
 			Arguments string `json:"arguments"`
 		} `json:"function"`
 	} `json:"tool_calls,omitempty"`
-	CompactionSummary bool `json:"compaction_summary,omitempty"`
+	CompactionPromptBytes int  `json:"compaction_prompt_bytes,omitempty"`
+	CompactionSummary     bool `json:"compaction_summary,omitempty"`
 	// BackgroundWake marks the first message of a turn a finished background
 	// task started; it is replayed as the wake, not as a user message.
 	BackgroundWake *llm.BackgroundWake `json:"background_wake,omitempty"`

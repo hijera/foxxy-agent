@@ -388,6 +388,13 @@ func (b *Bot) applyInitialModel(ctx context.Context, st *session.State) {
 	if st == nil || st.GetSelectedModelID() != "" || len(st.GetMessages()) != 0 {
 		return
 	}
+	// A session model change clears a pending model override. Even a
+	// brand new chat can already have a model armed by /model --once.
+	for _, o := range st.TurnOverrides() {
+		if o.Setting == session.SettingModel && o.TurnsLeft > 0 {
+			return
+		}
+	}
 	cfg := b.runner.Cfg()
 	initial := cfg.FirstModelID()
 	if last := b.store.LastModel(); cfg.FindModelEntry(last) != nil {

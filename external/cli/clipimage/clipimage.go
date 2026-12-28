@@ -21,9 +21,11 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	// The formats a clipboard hands out, decoded to check and to edit.
@@ -208,18 +210,19 @@ func fromBytes(data []byte, name string) (Image, error) {
 	case "png", "jpeg", "gif", "webp":
 		return Image{Data: data, MIME: "image/" + format, Name: name, Picture: pic}, nil
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, pic); err != nil {
+	encoded := cappedBuffer{max: MaxBytes}
+	if err := png.Encode(&encoded, pic); err != nil {
 		return Image{}, err
 	}
 	if name != "" {
 		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".png"
 	}
-	return Image{Data: buf.Bytes(), MIME: "image/png", Name: name, Picture: pic}, nil
+	return Image{Data: encoded.buf.Bytes(), MIME: "image/png", Name: name, Picture: pic}, nil
 }
 
 // fromURIList reads the first picture file a copied file list names.
 func fromURIList(list string) (Image, error) {
+	var firstErr error
 	for _, line := range strings.Split(list, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -228,16 +231,25 @@ func fromURIList(list string) (Image, error) {
 		path := line
 		if strings.HasPrefix(line, "file://") {
 			u, err := url.Parse(line)
-			if err != nil {
+			if err != nil || u.User != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
 				continue
 			}
 			path = u.Path
-		} else if !filepath.IsAbs(line) {
+			if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+				path = path[1:]
+			}
+		}
+		if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") {
 			continue
 		}
 		if img, err := fromFile(path); err == nil {
 			return img, nil
+		} else if firstErr == nil && !errors.Is(err, ErrNoImage) {
+			firstErr = err
 		}
+	}
+	if firstErr != nil {
+		return Image{}, firstErr
 	}
 	return Image{}, ErrNoImage
 }
@@ -256,7 +268,15 @@ func fromFile(path string) (Image, error) {
 	if st.Size() > MaxBytes {
 		return Image{}, badImage("%s is larger than %d MB", filepath.Base(path), MaxBytes>>20)
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return Image{}, err
+	}
+	defer func() { _ = f.Close() }()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return Image{}, ErrNoImage
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 	if err != nil {
 		return Image{}, err
 	}

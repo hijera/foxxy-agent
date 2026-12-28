@@ -21,12 +21,13 @@ import (
 
 // responsesRequest is the POST /v1/responses body a remote turn sends.
 type responsesRequest struct {
-	Model       string                         `json:"model"`
-	Input       string                         `json:"input"`
-	Stream      bool                           `json:"stream"`
-	Metadata    map[string]string              `json:"metadata,omitempty"`
-	InlineFiles []inlineFile                   `json:"inline_files,omitempty"`
-	Attachments []session.PromptFileAttachment `json:"attachments,omitempty"`
+	Model              string                         `json:"model"`
+	Input              string                         `json:"input"`
+	Stream             bool                           `json:"stream"`
+	Metadata           map[string]string              `json:"metadata,omitempty"`
+	RequireInlineFiles bool                           `json:"require_inline_files,omitempty"`
+	InlineFiles        []inlineFile                   `json:"inline_files,omitempty"`
+	Attachments        []session.PromptFileAttachment `json:"attachments,omitempty"`
 }
 
 type inlineFile struct {
@@ -149,6 +150,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		body.InlineFiles = append(body.InlineFiles, inlineFile{Name: part.Name, DataURL: part.DataURL})
 	}
 
+	body.RequireInlineFiles = len(body.InlineFiles) > 0
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err

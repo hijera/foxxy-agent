@@ -25,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/external/gateway/replyquote"
 	"github.com/hijera/foxxycode-agent/external/gateway/sessionstore"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // logRecords collects the adapter's log records, safe for the worker
@@ -636,7 +637,7 @@ func TestEveryCaptionOfAnAlbumIsRead(t *testing.T) {
 		sent = append(sent, in.Data)
 		b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
 	}
-	b.flushAlbumsBefore(t.Context(), f.api, f.userMessage(9, 9, "done"))
+	b.flushAlbumsBefore(f.userMessage(9, 9, "done"))
 	b.drain()
 	checkAlbumTurn(t, runner, "the old logo\n\nthe new one", sent)
 }
@@ -695,5 +696,220 @@ func TestLocalModeServerPathIsNotDownloaded(t *testing.T) {
 	}
 	if rec, ok := logs.find("telegram: file download failed", map[string]any{"file": "notes.txt"}); !ok || !strings.Contains(rec["err"].(string), "--local") {
 		t.Fatalf("the log does not say why:\n%s", logs.raw())
+	}
+}
+
+func TestAlbumReservesSharedTurnAndKeepsReplyAcrossCaptions(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	b.cfg.DefaultIsolation = config.IsolationShared
+	group := tgfake.IncomingMessage{ChatID: -100, ChatType: "group", UserID: 9}
+	item := tgfake.IncomingMedia{IncomingMessage: group, Type: "photo", Data: solidPNG(4, 4, color.NRGBA{A: 255}), MediaGroupID: "abc"}
+	m := mustMedia(t, f, item)
+	m.ReplyToMessage = &tgbotapi.Message{Text: "quoted design", From: &tgbotapi.User{UserName: strings.ToUpper(b.botName)}}
+	b.dispatch(t.Context(), f.api, m)
+	other := item
+	other.MediaGroupID, other.Caption, other.UserID, other.Mention = "", "after", 10, true
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, other))
+	item.Caption = "compare"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, item))
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: m.Chat, From: m.From})
+	b.drain()
+	if len(r.prompts) != 2 || !strings.Contains(r.prompts[0], "quoted design") || !strings.Contains(r.prompts[0], "compare") || r.prompts[1] != "after" {
+		t.Fatalf("shared turns: %q", r.prompts)
+	}
+}
+
+func TestAlbumCannotRedirectAnotherBotsCommand(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	key := "tg:chat:-100:user:9"
+	prev, err := b.store.Get(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := tgfake.IncomingMessage{ChatID: -100, ChatType: "group", UserID: 9}
+	item := tgfake.IncomingMedia{IncomingMessage: group, Type: "photo", Data: solidPNG(4, 4, color.NRGBA{A: 255}), MediaGroupID: "abc", Caption: "/clear@different_bot"}
+	m := mustMedia(t, f, item)
+	b.dispatch(t.Context(), f.api, m)
+	item.Caption = "@tgfake_bot new"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, item))
+	item.MediaGroupID, item.Caption = "", "@tgfake_bot_extra unrelated"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, item))
+	b.drain()
+	if prev != b.store.Peek(key) || r.turns() != 0 {
+		t.Fatal("answered another bot's command or a longer username")
+	}
+	msg := &tgbotapi.Message{Text: "🌍 @TGFAKE_BOT", Entities: []tgbotapi.MessageEntity{{Offset: 3, Length: 11, Type: "mention"}}}
+	if !b.shouldRespond(msg, msg.Text) {
+		t.Fatal("missed mention after a surrogate pair")
+	}
+}
+
+func TestCaptionSettingsWithPhotoRunThisTurn(t *testing.T) {
+	w := &inboundWorld{}
+	if err := w.reset(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if err := w.chatWhoseModelReadsImages(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.personSendsPhoto("/plan --once"); err != nil {
+		t.Fatal(err)
+	}
+	w.bot.drain()
+	mgr := w.bot.runner.(*session.Manager)
+	snap, err := mgr.SessionSettings(w.bot.store.Peek(privateKey(inboundUserID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := w.requests.all()
+	if len(requests) != 1 || len(snap.Overrides) != 0 {
+		t.Fatalf("requests=%d overrides=%+v", len(requests), snap.Overrides)
+	}
+	if p, ok := promptOf(requests[0], ""); !ok || len(p.pictures) != 1 {
+		t.Fatal("the model did not receive the picture")
+	}
+}
+
+func TestPhotoUsesModelOnCaption(t *testing.T) {
+	for _, vision := range []bool{false, true} {
+		b, r, f := mediaBot(t, !vision, nil)
+		r.cfg.Models = append(r.cfg.Models, config.ModelEntry{Model: "other/model", Multimodal: vision})
+		msg := mustMedia(t, f, tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: 9, UserID: 9}, Type: "photo", Data: solidPNG(4, 4, color.NRGBA{A: 255}), Caption: "/model --once other/model describe"})
+		b.processMessage(t.Context(), f.api, msg, privateKey(9))
+		if (r.turns() == 1) != vision {
+			t.Errorf("caption model multimodal=%t, turns=%d", vision, r.turns())
+		}
+	}
+}
+
+func TestFileRequestDoesNotFollowRedirects(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	dst := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("download followed a redirect") }))
+	defer dst.Close()
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getFile") {
+			_, _ = io.WriteString(w, "{\"ok\":true,\"result\":{\"file_path\":\"images/example.png\"}}")
+			return
+		}
+		http.Redirect(w, r, dst.URL+"/ok", http.StatusFound)
+	}))
+	defer src.Close()
+	api := *f.api
+	api.SetAPIEndpoint(telegramAPIEndpoint(src.URL))
+	api.Client = redactingClient{inner: http.DefaultClient, token: fakeToken}
+	b.apiBase = src.URL
+	if _, err := b.downloadFile(t.Context(), &api, "fake", maxInboundFileBytes); err == nil || strings.Contains(err.Error(), fakeToken) {
+		t.Fatalf("redirect: %v", err)
+	}
+}
+
+func TestFileMetadataHasDeadlineAndCancellation(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	api := *f.api
+	api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if _, ok := r.Context().Deadline(); !ok {
+			t.Error("unbounded metadata lookup")
+		}
+		cancel()
+		if r.Context().Err() == nil {
+			t.Error("getFile ignored cancellation")
+		}
+		return nil, context.Canceled
+	})}
+	if _, err := b.downloadFile(ctx, &api, "fake", maxInboundFileBytes); err == nil {
+		t.Fatal("download succeeded")
+	}
+}
+
+func TestAlbumBudgetChecksDeclaredAndReceivedBytes(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	files := []inboundFile{{size: maxInboundFileBytes}, {size: maxInboundFileBytes}, {name: "extra", size: 1}}
+	if _, name, err := b.downloadFiles(t.Context(), nil, files); !errors.Is(err, errAlbumTooLarge) || name != "extra" {
+		t.Fatalf("preflight %q: %v", name, err)
+	}
+	api := *f.api
+	api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := "123456"
+		if strings.HasSuffix(r.URL.Path, "/getFile") {
+			body = "{\"ok\":true,\"result\":{\"file_path\":\"files/test.txt\"}}"
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1, Request: r}, nil
+	})}
+	if _, err := b.downloadFile(t.Context(), &api, "fake", 5); !errors.Is(err, errAlbumTooLarge) {
+		t.Fatalf("streamed past remaining budget: %v", err)
+	}
+}
+
+func TestDownloadPathRequiresRelativeAPIPath(t *testing.T) {
+	for _, bad := range []string{"C:\\temp\\file.jpg", "d:/tmp/file.jpg", "\\\\server\\share\\file.jpg", "//server/share/file.jpg", "../file.jpg", "images/../file.jpg", "file:///tmp/image.png", "images/%2e%2e/test.jpg"} {
+		if downloadPath(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if !downloadPath("photos/file_2.jpg") {
+		t.Error("valid file path refused")
+	}
+}
+
+func TestFullWorkerDoesNotBlockPollingOnItsReply(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	q := make(chan workerJob, 1)
+	q <- workerJob{}
+	b.workers[privateKey(9)] = q
+	api := *f.api
+	reached, release := make(chan struct{}), make(chan struct{})
+	api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if _, ok := r.Context().Deadline(); !ok {
+			t.Error("unbounded overflow reply")
+		}
+		close(reached)
+		<-release
+		return nil, context.Canceled
+	})}
+	msg := f.userMessage(9, 9, "full")
+	done := make(chan struct{})
+	go func() { b.dispatch(t.Context(), &api, msg); close(done) }()
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("no overflow notification")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("overflow reply stalled polling")
+	}
+	close(release)
+	b.drain()
+}
+
+func TestExpiredAlbumAndLateItemKeepTheirPlaces(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	item := tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: 9, UserID: 9}, Type: "photo", Data: solidPNG(4, 4, color.NRGBA{A: 255}), MediaGroupID: "abc", Caption: "early"}
+	m := mustMedia(t, f, item)
+	b.dispatch(t.Context(), f.api, m)
+	// Stop returning false is the state between timer expiry and its
+	// callback taking b.mu. A late callback must not close the new batch.
+	id := albumID(m)
+	b.mu.Lock()
+	old := b.albums[id]
+	old.timer.Stop()
+	b.mu.Unlock()
+	item.Caption = "late"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, item))
+	b.mu.Lock()
+	b.finishAlbum(id, old)
+	b.mu.Unlock()
+	b.dispatch(t.Context(), f.api, f.userMessage(9, 9, "after"))
+	b.drain()
+	if got := strings.Join(r.prompts, "/"); got != "early/late/after" {
+		t.Fatalf("turns: %q", got)
 	}
 }

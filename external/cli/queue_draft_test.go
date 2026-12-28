@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -123,5 +124,22 @@ func TestQueueDropRestoresImagesWithTheText(t *testing.T) {
 	}
 	if len(a.draftImages) != 0 {
 		t.Fatalf("the draft kept %+v after the images rode out", a.draftImages)
+	}
+}
+
+func TestBusyTurnQueuesResolvedImagesOnlyOnce(t *testing.T) {
+	a := multimodalApp(t)
+	mgr := &dropBackend{}
+	a.mgr = mgr
+	a.sessionID = "active"
+	a.attachImage([]byte("one"), "image/png", "one.png")
+	text := a.editor.PendingText()
+	row := newUserMessage(a.theme, text)
+	a.chat.AddChild(row)
+	a.applyLoopMessage(updateMsg{update: turnDone{
+		sessionID: a.sessionID, text: text, row: row, images: a.imagePartsFor(text), err: remote.ErrSessionBusy,
+	}})
+	if len(mgr.queued) != 1 || mgr.queuedTo != text {
+		t.Fatalf("busy retry: %q, %d files", mgr.queuedTo, len(mgr.queued))
 	}
 }

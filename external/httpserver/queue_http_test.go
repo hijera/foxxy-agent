@@ -226,3 +226,12 @@ func TestQueueResponsesRemainConsistentDuringMutations(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueRefusesWholeMessageWhenFilesRequired(t *testing.T) {
+	s := runningQueueStand(t, true)
+	status, out := postQueue(t, s, `{"text":"inspect","require_inline_files":true,"inline_files":[{"name":"pixel.png","data_url":"`+queueFeatureImage+`"}]}`)
+	rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil || status != http.StatusBadRequest || len(rows) != 0 {
+		t.Fatalf("queue: %d %v rows=%d err=%v", status, out, len(rows), err)
+	}
+}

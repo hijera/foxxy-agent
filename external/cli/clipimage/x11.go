@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hijera/foxxycode-agent/external/cli/internal/xdisplay"
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 
@@ -23,11 +24,11 @@ const stepTimeout = 3 * time.Second
 // picture among them (or for the file list of a copied file), and takes an
 // answer of any size, the INCR transfer included.
 func ReadX11(ctx context.Context, display string) (Image, error) {
-	c, err := xutil.Open(display)
+	c, closeDisplay, err := xdisplay.Open(ctx, display)
 	if err != nil {
 		return Image{}, err
 	}
-	defer c.Close()
+	defer closeDisplay()
 	atoms, err := c.Atoms("CLIPBOARD", "TARGETS", "INCR", "FOXXYCODE_CLIPBOARD")
 	if err != nil {
 		return Image{}, err

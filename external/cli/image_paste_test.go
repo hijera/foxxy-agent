@@ -12,6 +12,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/external/cli/clipimage"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // settle runs what the paste worker posts to the UI loop until the paste is
@@ -132,6 +133,7 @@ func TestOnlyTheLatestPicturesAreKept(t *testing.T) {
 	a := multimodalApp(t)
 	for i := 0; i < maxPastedImages+3; i++ {
 		a.attachImage([]byte{byte(i)}, "image/png", "")
+		a.editor.SetText("") // a sent prompt is now history
 	}
 	if len(a.pasted) != maxPastedImages {
 		t.Fatalf("kept %d pictures", len(a.pasted))
@@ -203,5 +205,124 @@ func TestAPictureIsNotAttachedForAModelSwitchedMeanwhile(t *testing.T) {
 	settle(t, a)
 	if strings.Contains(a.editor.Text(), "[image #") {
 		t.Fatalf("a picture reached the prompt of a model that takes none: %q", a.editor.Text())
+	}
+}
+
+func TestDraftKeepsOnlyIndependentImagesOnQueueReturn(t *testing.T) {
+	for _, action := range []string{"drop", "enqueue"} {
+		a := multimodalApp(t)
+		a.attachImage([]byte("x"), "image/png", "x.png")
+		text := a.editor.PendingText()
+		parts := a.imagePartsFor(text)
+		a.editor.SetText("")
+		u := queueResult{action: action, text: text, images: parts}
+		if action == "enqueue" {
+			u.err = errors.New("queue closed")
+		}
+		a.applyQueueResult(u)
+		mgr := &dropBackend{}
+		a.mgr = mgr
+		a.enqueuePromptWithMode(a.editor.PendingText(), session.QueueModeSteer, false)
+		if len(mgr.queued) != 1 {
+			t.Errorf("%s requeued %d images", action, len(mgr.queued))
+		}
+		a.editor.SetText("")
+		a.applyQueueResult(u)
+		a.enqueuePromptWithMode("marker removed", session.QueueModeSteer, false)
+		if len(mgr.queued) != 0 {
+			t.Errorf("%s left a hidden image", action)
+		}
+		// An independent file with identical content still rides out.
+		u.images = append(parts, parts...)
+		a.applyQueueResult(u)
+		a.enqueuePromptWithMode("marker removed", session.QueueModeSteer, false)
+		if len(mgr.queued) != 1 {
+			t.Errorf("%s lost independent file", action)
+		}
+	}
+}
+
+func TestSessionChangeDiscardsMarkupAndOldMarkers(t *testing.T) {
+	a := multimodalApp(t)
+	a.mgr = newReasoningApp(t).mgr
+	a.adoptSession("a", nil, nil)
+	a.modelID = "stub/eyes"
+	a.attachImage([]byte("one"), "image/png", "")
+	marker := a.editor.Text()
+	a.editor.SetText("")
+	started, release := make(chan struct{}), make(chan struct{})
+	a.imgIO = imageIO{read: func(context.Context) (clipimage.Image, error) { return copiedPicture() }, edit: func(context.Context, image.Image) ([]byte, bool, error) {
+		close(started)
+		<-release
+		return []byte("late"), true, nil
+	}}
+	a.pasteImage()
+	<-started
+	a.adoptSession("b", nil, nil)
+	a.modelID = "stub/eyes"
+	close(release)
+	a.workers.Wait()
+	for len(a.updatesCh) > 0 {
+		a.applyLoopMessage(<-a.updatesCh)
+	}
+	if a.imageBusy || a.editor.Text() != "" || len(a.imagePartsFor(marker)) != 0 {
+		t.Fatal("old paste or marker escaped to the new session")
+	}
+}
+
+func TestClipboardTimeoutDiscardsLateRead(t *testing.T) {
+	old := clipboardReadTimeout
+	clipboardReadTimeout = 50 * time.Millisecond
+	defer func() { clipboardReadTimeout = old }()
+	release := make(chan struct{})
+	defer close(release)
+	a := multimodalApp(t)
+	a.imgIO = imageIO{read: func(context.Context) (clipimage.Image, error) { <-release; return copiedPicture() }}
+	a.pasteImage()
+	settle(t, a)
+	if a.editor.Text() != "" || !strings.Contains(transcriptText(a), "did not answer") {
+		t.Fatal("late read did not time out")
+	}
+}
+
+func TestImageBudgetKeepsDraftAndQueue(t *testing.T) {
+	a := multimodalApp(t)
+	a.attachImage([]byte("one"), "image/png", "")
+	a.pendingQueueText = a.editor.Text()
+	a.editor.SetText("")
+	a.attachImage([]byte("two"), "image/png", "")
+	if a.makeImageRoom(maxPastedBytes) || len(a.pasted) != 2 {
+		t.Fatal("oversized paste evicted a live picture")
+	}
+	a.pendingQueueText = ""
+	if !a.makeImageRoom(maxPastedBytes-len(a.pasted[2].dataURL)) || len(a.pasted) != 1 || len(a.imagePartsFor(a.editor.Text())) != 1 {
+		t.Fatal("wrong picture evicted")
+	}
+}
+
+type textRemote struct{ backend }
+
+func (textRemote) ModelMultimodal(id string) (bool, bool) { return id == "stub/eyes", true }
+
+func TestRemoteRefusesPicturesBeforePasteAndSend(t *testing.T) {
+	a := multimodalApp(t)
+	a.remoteURL = "http://127.0.0.1:1"
+	a.mgr = textRemote{}
+	a.attachImage([]byte("x"), "image/png", "x.png")
+	text := a.editor.PendingText()
+	a.editor.SetText("")
+	a.modelID = "remote/text"
+	a.pasteImage()
+	if a.imageBusy {
+		t.Fatal("read clipboard for a text model")
+	}
+	a.sendPrompt(text, nil, 0)
+	if a.turnActive || a.editor.PendingText() != text {
+		t.Fatal("lost draft on refusal")
+	}
+	a.editor.SetText("")
+	a.enqueuePrompt(text)
+	if a.editor.PendingText() != text {
+		t.Fatal("lost draft on refused queue")
 	}
 }

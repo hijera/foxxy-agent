@@ -64,6 +64,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			return
 		}
 		a.curAssistant = nil
+		a.pinImages(u.text, -1)
+		if remote.ImagesRefused(u.err) {
+			a.chat.RemoveChild(u.row)
+			a.restoreDraft(u.text)
+			a.restoreDraftImages(a.independentImages(u.text, u.images))
+		}
 		if errors.Is(u.err, remote.ErrSessionBusy) {
 			// The server answered 409 session_busy: a turn this console had not
 			// heard of yet owns the session (another client, or another process
@@ -76,7 +82,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				return
 			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueuePromptParts(u.text, session.QueueModeSteer, false, u.images, 0)
+			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0)
 			return
 		}
 		if u.woken && errors.Is(u.err, session.ErrSessionTurnBusy) {

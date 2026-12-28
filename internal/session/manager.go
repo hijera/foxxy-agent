@@ -1960,7 +1960,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			// A messenger user who is not the bot's admin changes the
 			// settings of the chat's session only.
 			restricted := opts != nil && opts.Restriction != nil
-			taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted)
+			taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted, len(params.ImageParts) > 0)
 			if err != nil {
 				return nil, err
 			}
@@ -2103,6 +2103,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
 			m.log.Warn("save uploaded files to assets", "error", err)
+			return nil, errors.New("could not save the attachments in the session")
 		}
 		state.SetPendingImageParts(parts)
 	}

@@ -29,10 +29,11 @@ func (s *Server) registerQueueRoutes() {
 
 // queueBody is what a client posts to add a follow-up.
 type queueBody struct {
-	Text        string             `json:"text"`
-	Lang        string             `json:"lang,omitempty"`
-	Mode        session.QueueMode  `json:"mode,omitempty"`
-	InlineFiles []acp.ImagePartRef `json:"inline_files,omitempty"`
+	Text               string             `json:"text"`
+	Lang               string             `json:"lang,omitempty"`
+	Mode               session.QueueMode  `json:"mode,omitempty"`
+	RequireInlineFiles bool               `json:"require_inline_files,omitempty"`
+	InlineFiles        []acp.ImagePartRef `json:"inline_files,omitempty"`
 }
 
 // writeQueue answers with the queue as it now stands.
@@ -148,10 +149,10 @@ func (s *Server) foxxycodeQueuePost(w http.ResponseWriter, r *http.Request) {
 	// refused so the client keeps them, and one that still has text answers with
 	// the number it dropped.
 	var imagesDropped int
-	if cfg := s.activeCfg(); len(files) > 0 && !configuredModelMultimodal(cfg, effectiveYAMLModel(cfg, st)) {
+	if cfg := s.activeCfg(); len(files) > 0 && !configuredModelMultimodal(cfg, session.PromptModelID(effectiveYAMLModel(cfg, st), nil, body.Text)) {
 		imagesDropped = len(files)
 		files = nil
-		if strings.TrimSpace(body.Text) == "" {
+		if body.RequireInlineFiles || strings.TrimSpace(body.Text) == "" {
 			s.queueError(w, http.StatusBadRequest, "model_not_multimodal", fmt.Errorf(
 				"the session's model takes no images, so its %d attachment(s) cannot be queued: switch the model or send the message without them", imagesDropped))
 			return

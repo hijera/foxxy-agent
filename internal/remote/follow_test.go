@@ -218,11 +218,12 @@ func TestReplayShowsAnInTurnSummaryFromItsPreambleOn(t *testing.T) {
 	}
 	sender := &collectSender{}
 	h.SetServer(sender)
-	const prompt = "Fix the parser and keep the API."
+	prompt := session.NewCompactionSummaryMessage("pasted summary", "m").Content
+	summary := session.NewInTurnCompactionSummaryMessage(prompt, "the worker read two files", "m")
 	h.replayMessages("sess_1", []messageRow{
 		{Role: "user", Content: prompt},
 		{Role: "assistant", Content: "reading"},
-		{Role: "user", CompactionSummary: true, Content: session.NewInTurnCompactionSummaryMessage(prompt, "the worker read two files", "m").Content},
+		{Role: "user", CompactionSummary: true, Content: summary.Content, CompactionPromptBytes: summary.CompactionPromptBytes},
 		{Role: "assistant", Content: "continuing"},
 		{Role: "user", CompactionSummary: true, Content: session.NewCompactionSummaryMessage("an older turn", "m").Content},
 	})

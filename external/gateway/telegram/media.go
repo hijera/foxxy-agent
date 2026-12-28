@@ -36,6 +36,8 @@ const (
 	// maxInboundFileBytes is the most a bot downloads through the Bot API:
 	// getFile refuses a larger file.
 	maxInboundFileBytes = 20 << 20
+	// Bound the decoded bytes across an album before allocating base64 strings.
+	maxAlbumBytes = 40 << 20
 	// maxAlbumItems is the most items Telegram puts in one album.
 	maxAlbumItems = 10
 	// defaultAlbumWait is how long the bot waits after the latest item of an
@@ -225,18 +227,31 @@ func (b *Bot) apiOrigin() string {
 // errFileDownload is a download that failed; its text names neither the
 // file's address nor the token in it.
 var errFileDownload = errors.New("download failed")
+var errAlbumTooLarge = errors.New("the attachments exceed 40 MiB in total")
 
 // downloadFiles fetches every file through the Bot API - getFile, then the
 // file's address on the same origin - with the bot's own HTTP client, so the
 // configured proxy applies, and returns them as the session takes
 // attachments. The first failure stops it and names the file.
 func (b *Bot) downloadFiles(ctx context.Context, bot *tgbotapi.BotAPI, files []inboundFile) ([]acp.ImagePartRef, string, error) {
+	remaining := maxAlbumBytes
+	for _, f := range files {
+		if f.size > remaining {
+			return nil, f.name, errAlbumTooLarge
+		}
+		remaining -= max(0, f.size)
+	}
+	remaining = maxAlbumBytes
 	parts := make([]acp.ImagePartRef, 0, len(files))
 	for _, f := range files {
-		data, err := b.downloadFile(ctx, bot, f.fileID)
+		if err := ctx.Err(); err != nil {
+			return nil, f.name, err
+		}
+		data, err := b.downloadFile(ctx, bot, f.fileID, remaining)
 		if err != nil {
 			return nil, f.name, err
 		}
+		remaining -= len(data)
 		mediaType := fileType(f.mime, data)
 		name := f.name
 		if path.Ext(name) == "" {
@@ -250,7 +265,10 @@ func (b *Bot) downloadFiles(ctx context.Context, bot *tgbotapi.BotAPI, files []i
 	return parts, "", nil
 }
 
-func (b *Bot) downloadFile(ctx context.Context, bot *tgbotapi.BotAPI, fileID string) ([]byte, error) {
+func (b *Bot) downloadFile(ctx context.Context, bot *tgbotapi.BotAPI, fileID string, remaining int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, fileDownloadTimeout)
+	defer cancel()
+	bot = botWithContext(ctx, bot)
 	file, err := bot.GetFile(tgbotapi.FileConfig{FileID: fileID})
 	if err != nil {
 		// Telegram's refusal names no address, but a request that failed on
@@ -260,13 +278,14 @@ func (b *Bot) downloadFile(ctx context.Context, bot *tgbotapi.BotAPI, fileID str
 	if file.FileSize > maxInboundFileBytes {
 		return nil, fmt.Errorf("getFile: the file is %d bytes, over the %d a bot downloads", file.FileSize, maxInboundFileBytes)
 	}
-	if path.IsAbs(file.FilePath) {
+	if file.FileSize > remaining {
+		return nil, errAlbumTooLarge
+	}
+	if !downloadPath(file.FilePath) {
 		// A self-hosted Bot API server started with --local answers with a
 		// path on its own disk instead of a download address.
 		return nil, fmt.Errorf("getFile: the Bot API server answered with a path on its own disk (a server in --local mode), not a download address")
 	}
-	ctx, cancel := context.WithTimeout(ctx, fileDownloadTimeout)
-	defer cancel()
 	address := b.apiOrigin() + "/file/bot" + bot.Token + "/" + file.FilePath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -280,14 +299,55 @@ func (b *Bot) downloadFile(ctx context.Context, bot *tgbotapi.BotAPI, fileID str
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: HTTP %d", errFileDownload, resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxInboundFileBytes+1))
+	limit := min(remaining, maxInboundFileBytes)
+	if resp.ContentLength > int64(remaining) {
+		return nil, errAlbumTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", errFileDownload, withoutAddress(err))
+	}
+	if len(data) > remaining {
+		return nil, errAlbumTooLarge
 	}
 	if len(data) > maxInboundFileBytes {
 		return nil, fmt.Errorf("%w: the file is over %d bytes", errFileDownload, maxInboundFileBytes)
 	}
 	return data, nil
+}
+
+// downloadPath accepts only relative Bot API file paths, regardless of
+// the operating system of the bot or of a self-hosted API.
+func downloadPath(name string) bool {
+	return name != "" && name != "." && name != ".." && !path.IsAbs(name) &&
+		!strings.ContainsAny(name, "\\:?#%") && !strings.HasPrefix(name, "../") && path.Clean(name) == name
+}
+
+// The Telegram library builds its own requests without a context. Give
+// this operation a private client, keeping the proxy and token redaction.
+// A redirect could put the bot token from the path into a Referer header.
+func botWithContext(ctx context.Context, bot *tgbotapi.BotAPI) *tgbotapi.BotAPI {
+	api := *bot
+	client := bot.Client
+	if c, ok := client.(redactingClient); ok {
+		client = c.inner
+	}
+	if c, ok := client.(*http.Client); ok {
+		copyClient := *c
+		copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &copyClient
+	}
+	api.Client = contextClient{ctx: ctx, inner: redactingClient{inner: client, token: bot.Token}}
+	return &api
+}
+
+type contextClient struct {
+	ctx   context.Context
+	inner tgbotapi.HTTPClient
+}
+
+func (c contextClient) Do(req *http.Request) (*http.Response, error) {
+	return c.inner.Do(req.WithContext(c.ctx))
 }
 
 // withoutAddress is the text of a request's error without the address it
@@ -343,8 +403,8 @@ type pendingAlbum struct {
 	chatID, userID int64
 	msgs           []*tgbotapi.Message
 	timer          *time.Timer
-	// routed is closed once the album is in its worker's queue.
-	routed chan struct{}
+	// The worker may read msgs only after ready closes.
+	ready chan struct{}
 }
 
 func (b *Bot) albumWaitOrDefault() time.Duration {
@@ -356,110 +416,86 @@ func (b *Bot) albumWaitOrDefault() time.Duration {
 
 // albumID keys a pending album: an album's media_group_id within its chat.
 func albumID(msg *tgbotapi.Message) string {
-	return strconv.FormatInt(msg.Chat.ID, 10) + "/" + msg.MediaGroupID
+	return strconv.FormatInt(msg.Chat.ID, 10) + "/" + strconv.FormatInt(msg.From.ID, 10) + "/" + msg.MediaGroupID
 }
 
-// collectAlbum holds an item of an album until the rest has arrived, then
-// routes the whole album as one message. The album counts as in flight from
-// its first item, here in the polling goroutine, so a stop waits for it.
-func (b *Bot) collectAlbum(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message) {
+// collectAlbum runs under b.mu. A timer that already fired closes only
+// its own batch. The next batch takes a new place in the same worker.
+func (b *Bot) collectAlbum(msg *tgbotapi.Message) (*pendingAlbum, bool) {
 	id := albumID(msg)
-	b.mu.Lock()
-	album := b.albums[id]
-	if album != nil && !album.timer.Stop() {
-		// Its wait ran out and its turn is being routed: this item starts
-		// another.
-		album = nil
+	a := b.albums[id]
+	if a != nil && !a.timer.Stop() {
+		b.finishAlbum(id, a)
+		a = nil
 	}
-	if album == nil {
-		album = &pendingAlbum{chatID: msg.Chat.ID, userID: msg.From.ID, routed: make(chan struct{})}
-		b.albums[id] = album
-		b.inFlight.Add(1)
+	first := a == nil
+	if first {
+		a = &pendingAlbum{chatID: msg.Chat.ID, userID: msg.From.ID, ready: make(chan struct{})}
+		b.albums[id] = a
 	}
-	album.msgs = append(album.msgs, msg)
-	if len(album.msgs) < maxAlbumItems {
-		if album.timer == nil {
-			album.timer = time.AfterFunc(b.albumWaitOrDefault(), func() { b.flushAlbum(ctx, bot, id, album) })
-		} else {
-			album.timer.Reset(b.albumWaitOrDefault())
-		}
-		b.mu.Unlock()
-		return
+	a.msgs = append(a.msgs, msg)
+	if len(a.msgs) >= maxAlbumItems {
+		b.finishAlbum(id, a)
+	} else {
+		a.timer = time.AfterFunc(b.albumWaitOrDefault(), func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.finishAlbum(id, a)
+		})
 	}
-	// Telegram puts no more items in an album: it is complete.
-	delete(b.albums, id)
-	b.mu.Unlock()
-	b.routeAlbum(ctx, bot, album)
+	return a, first
 }
 
-// flushAlbum routes an album once no item came for the wait. The album stays
-// listed until it is in its worker's queue, so a message of the same person
-// arriving meanwhile waits for it (flushAlbumsBefore).
-func (b *Bot) flushAlbum(ctx context.Context, bot *tgbotapi.BotAPI, id string, album *pendingAlbum) {
-	b.routeAlbum(ctx, bot, album)
-	b.mu.Lock()
-	if b.albums[id] == album {
+// finishAlbum publishes a complete batch once, under b.mu.
+func (b *Bot) finishAlbum(id string, a *pendingAlbum) {
+	if b.albums[id] == a {
 		delete(b.albums, id)
+		close(a.ready)
 	}
-	b.mu.Unlock()
 }
 
-// flushAlbumsBefore routes, ahead of msg, every album its sender still has
-// pending in the chat - other than the one msg belongs to - and waits for one
-// whose wait already ran out to be queued: a question asked right after an
-// album, or a /clear, must not overtake the pictures.
-func (b *Bot) flushAlbumsBefore(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message) {
-	own := ""
-	if msg.MediaGroupID != "" {
-		own = albumID(msg)
-	}
-	var now, routing []*pendingAlbum
+// Only the sender's next message ends collection early. Nobody waits in
+// the poller for a timer callback, a download or a reply.
+func (b *Bot) flushAlbumsBefore(msg *tgbotapi.Message) {
+	own := albumID(msg)
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	for id, a := range b.albums {
-		if id == own || a.chatID != msg.Chat.ID || a.userID != msg.From.ID {
-			continue
+		if id != own && a.chatID == msg.Chat.ID && a.userID == msg.From.ID {
+			a.timer.Stop()
+			b.finishAlbum(id, a)
 		}
-		if a.timer.Stop() {
-			delete(b.albums, id)
-			now = append(now, a)
-		} else {
-			routing = append(routing, a)
-		}
-	}
-	b.mu.Unlock()
-	sort.Slice(now, func(i, j int) bool { return firstMessageID(now[i]) < firstMessageID(now[j]) })
-	for _, a := range now {
-		b.routeAlbum(ctx, bot, a)
-	}
-	for _, a := range routing {
-		<-a.routed
 	}
 }
 
-func firstMessageID(a *pendingAlbum) int {
-	first := a.msgs[0].MessageID
-	for _, m := range a.msgs {
-		first = min(first, m.MessageID)
+// readyMessage runs in the worker. A reply can be on a different item
+// from the first caption, which remains the command and reply target.
+func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Message, []*tgbotapi.Message, bool) {
+	if job.album == nil {
+		return job.msg, nil, ctx.Err() == nil
 	}
-	return first
-}
-
-// routeAlbum routes the items of an album in the order they were sent,
-// headed by the one that carries the caption, and marks the album routed.
-func (b *Bot) routeAlbum(ctx context.Context, bot *tgbotapi.BotAPI, album *pendingAlbum) {
-	defer close(album.routed)
-	// The items were appended under b.mu; reading them under it too keeps the
-	// timer's goroutine ordered after the last append.
-	b.mu.Lock()
-	msgs := append([]*tgbotapi.Message(nil), album.msgs...)
-	b.mu.Unlock()
-	sort.Slice(msgs, func(i, j int) bool { return msgs[i].MessageID < msgs[j].MessageID })
-	lead := msgs[0]
-	for _, m := range msgs {
-		if strings.TrimSpace(m.Caption) != "" {
+	select {
+	case <-ctx.Done():
+		return nil, nil, false
+	case <-job.album.ready:
+	}
+	items := job.album.msgs
+	sort.SliceStable(items, func(i, j int) bool { return items[i].MessageID < items[j].MessageID })
+	lead := items[0]
+	var reply *tgbotapi.Message
+	for _, m := range items {
+		if messageText(lead) == "" && messageText(m) != "" {
 			lead = m
-			break
+		}
+		if reply == nil {
+			reply = m.ReplyToMessage
 		}
 	}
-	b.route(ctx, bot, lead, msgs, true)
+	if forAnotherBot(lead, b.botName) || (isGroupChat(lead.Chat) && !b.addressed(lead, items)) {
+		b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "chat", lead.Chat.ID)
+		return nil, nil, false
+	}
+	out := *lead
+	out.ReplyToMessage = reply
+	return &out, items, ctx.Err() == nil
 }

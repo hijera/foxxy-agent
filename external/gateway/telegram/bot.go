@@ -5,8 +5,10 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,11 +44,9 @@ type SessionRunner interface {
 }
 
 type workerJob struct {
-	bot *tgbotapi.BotAPI
-	msg *tgbotapi.Message
-	// album is every item of an album, msg among them, for the one turn the
-	// album makes; nil for a message of its own.
-	album []*tgbotapi.Message
+	bot   *tgbotapi.BotAPI
+	msg   *tgbotapi.Message
+	album *pendingAlbum
 	key   string // pre-computed session key
 }
 
@@ -64,9 +64,11 @@ type Bot struct {
 	// api.telegram.org. Tests set it to point the bot at a local stand-in.
 	apiBase string
 
-	mu      sync.Mutex
-	workers map[string]chan workerJob // session key → sequential job queue
-	albums  map[string]*pendingAlbum  // chat id/media group id → items still arriving (media.go)
+	mu          sync.Mutex
+	workers     map[string]chan workerJob // session key → sequential job queue
+	albums      map[string]*pendingAlbum  // chat, sender and media group → items still arriving
+	mediaSlots  chan struct{}
+	noticeSlots chan struct{}
 
 	draftSeq atomic.Int64 // monotonic source of non-zero rich-message draft IDs
 
@@ -109,15 +111,17 @@ func New(cfg *config.TelegramGatewayConfig, runner SessionRunner, cwd string, lo
 		mirror = session.NopTurnMirror{}
 	}
 	b := &Bot{
-		cfg:     cfg,
-		runner:  runner,
-		cwd:     cwd,
-		log:     log,
-		store:   store,
-		workers: make(map[string]chan workerJob),
-		albums:  make(map[string]*pendingAlbum),
-		mirror:  mirror,
-		asks:    newChatPermissions(),
+		cfg:         cfg,
+		runner:      runner,
+		cwd:         cwd,
+		log:         log,
+		store:       store,
+		workers:     make(map[string]chan workerJob),
+		albums:      make(map[string]*pendingAlbum),
+		mediaSlots:  make(chan struct{}, 2),
+		noticeSlots: make(chan struct{}, 4),
+		mirror:      mirror,
+		asks:        newChatPermissions(),
 	}
 	return b
 }
@@ -327,59 +331,60 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 		return
 	}
 
-	// What the person sent before this message goes first: an album still
-	// collecting its items would otherwise reach the worker after it.
-	b.flushAlbumsBefore(ctx, bot, msg)
-	if msg.MediaGroupID != "" {
-		b.collectAlbum(ctx, bot, msg)
-		return
-	}
-	b.route(ctx, bot, msg, nil, false)
-}
-
-// route hands a message - or an album, headed by msg - to the worker of its
-// session key. In a group it goes only when addressed to the bot, an album
-// when any item is. counted says the message already counts as in flight
-// (an album, from its first item); otherwise route counts it.
-func (b *Bot) route(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message, album []*tgbotapi.Message, counted bool) {
-	userID := msg.From.ID
-	chatID := msg.Chat.ID
-	isGroup := isGroupChat(msg.Chat)
-	if isGroup && !b.addressed(msg, album) {
-		if counted {
-			b.inFlight.Done()
-		}
+	b.flushAlbumsBefore(msg)
+	if msg.MediaGroupID == "" && isGroup && !b.shouldRespond(msg, messageText(msg)) {
 		b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "user", userID, "chat", chatID)
 		return
 	}
-
-	isolation := access.EffectiveIsolation(chatID, b.cfg)
 	key := sessionstore.SessionKey(adapterName, chatID, userID, isolation, isGroup)
-
 	b.mu.Lock()
-	ch, ok := b.workers[key]
-	if !ok {
+	defer b.mu.Unlock()
+	job := workerJob{bot: bot, msg: msg, key: key}
+	if msg.MediaGroupID != "" {
+		album, first := b.collectAlbum(msg)
+		if !first {
+			return
+		}
+		job.album = album
+	}
+	// The first item reserves the album's place even before we know which
+	// caption addresses the bot. Other senders can share this session.
+	ch := b.workers[key]
+	if ch == nil {
 		ch = make(chan workerJob, workerQueueCap)
 		b.workers[key] = ch
 		go b.sessionWorker(ctx, ch)
 	}
-	b.mu.Unlock()
-
-	// A queued message counts as in flight from here, so a stop waits for it
-	// as well as for the turn running ahead of it: Telegram already
-	// confirmed its update. Only the polling goroutine counts a message, and
-	// it is the one that waits at a stop, so the count never grows during
-	// that wait; an album was counted there at its first item.
-	if !counted {
-		b.inFlight.Add(1)
-	}
+	b.inFlight.Add(1)
 	select {
-	case ch <- workerJob{bot: bot, msg: msg, album: album, key: key}:
+	case ch <- job:
+	default:
+		b.log.Debug("telegram: update rejected", "reason", "worker queue full", "key", key, "cap", workerQueueCap)
+		b.notifyOverflow(ctx, job)
+	}
+}
+
+// notifyOverflow takes over the rejected job's in-flight count. A slow
+// Telegram endpoint must not block polling or spawn unlimited senders.
+func (b *Bot) notifyOverflow(ctx context.Context, job workerJob) {
+	select {
+	case b.noticeSlots <- struct{}{}:
 	default:
 		b.inFlight.Done()
-		b.log.Debug("telegram: update rejected", "reason", "worker queue full", "key", key, "cap", workerQueueCap)
-		b.reply(bot, chatID, msg.MessageID, "⏳ Still processing your previous message, please wait.")
+		return
 	}
+	go func() {
+		defer b.inFlight.Done()
+		defer func() { <-b.noticeSlots }()
+		msg, _, ok := b.readyMessage(ctx, job)
+		if !ok {
+			return
+		}
+		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		api := botWithContext(sendCtx, job.bot)
+		b.reply(api, msg.Chat.ID, msg.MessageID, "⏳ Still processing your previous message, please wait.")
+	}()
 }
 
 // addressed reports whether a group message, or any item of an album, is
@@ -405,7 +410,9 @@ func (b *Bot) sessionWorker(ctx context.Context, ch chan workerJob) {
 			if !ok {
 				return
 			}
-			b.processTurn(ctx, job.bot, job.msg, job.album, job.key)
+			if msg, items, ready := b.readyMessage(ctx, job); ready {
+				b.processTurn(ctx, job.bot, msg, items, job.key)
+			}
 			b.inFlight.Done()
 		case <-ctx.Done():
 			// The stop waited as long as it could: what is still queued is
@@ -432,6 +439,9 @@ func (b *Bot) processMessage(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgb
 // message or the album carries.
 func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message, album []*tgbotapi.Message, key string) {
 	msg = commandAfterMention(withCaptionAsText(msg), b.botName)
+	if forAnotherBot(msg, b.botName) {
+		return
+	}
 	userID := msg.From.ID
 	chatID := msg.Chat.ID
 	text := messageText(msg)
@@ -563,17 +573,6 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		text = replyquote.Prompt(author, quoted, text)
 	}
 
-	// A typed "/model <id>" is a session-scoped pick on this surface even
-	// though the manager applies it inside the turn: the gateway remembers it
-	// like a keyboard tap (turn-scoped forms live in line.Turns and never
-	// reach this) - when an admin typed it, since the remembered model is
-	// what every fresh chat of the bot starts on.
-	if line, err := session.ParseSettingsCommands(text); err == nil && line.Session.Model != nil && b.cfg.IsAdmin(userID) {
-		if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindModelEntry(id) != nil {
-			b.store.SetLastModel(id)
-		}
-	}
-
 	// --- Get or create session ---
 	sessionID, err := b.store.Get(key)
 	if err != nil {
@@ -597,22 +596,36 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	// attachments follow, and nothing is downloaded for one that does not.
 	if len(files) > 0 {
 		cfg := b.runner.Cfg()
-		model := st.EffectiveModelID(cfg)
+		model := session.PromptModelID(st.SessionModelID(cfg), st.TurnOverrides(), text)
 		if entry := cfg.FindModelEntry(model); entry == nil || !entry.Multimodal {
 			b.log.Debug("telegram: update refused", "reason", "model does not read images", "model", model, "session", st.GetID(), "user", userID, "chat", chatID)
 			b.reply(bot, chatID, msg.MessageID, multimodalNote(model))
 			return
 		}
+		// Hold the slot while the turn retains the encoded attachments.
+		select {
+		case b.mediaSlots <- struct{}{}:
+			defer func() { <-b.mediaSlots }()
+		case <-ctx2.Done():
+			return
+		}
 	}
 
 	// Show "typing…" in the chat header while the agent prepares its first response.
-	if _, err := bot.Request(tgbotapi.NewChatAction(chatID, tgbotapi.ChatTyping)); err != nil {
+	if _, err := botWithContext(ctx2, bot).Request(tgbotapi.NewChatAction(chatID, tgbotapi.ChatTyping)); err != nil {
 		b.log.Debug("telegram: typing action", "err", err)
 	}
 
 	parts, failed, err := b.downloadFiles(ctx2, bot, files)
 	if err != nil {
 		b.log.Warn("telegram: file download failed", "file", failed, "err", err, "session", st.GetID(), "chat", chatID)
+		if ctx2.Err() != nil {
+			return
+		}
+		if errors.Is(err, errAlbumTooLarge) {
+			b.reply(bot, chatID, msg.MessageID, "The attachments exceed 40 MiB in total. Please send smaller albums.")
+			return
+		}
 		b.reply(bot, chatID, msg.MessageID, "❌ Could not download "+failed+" from Telegram; send it again.")
 		return
 	}
@@ -683,6 +696,12 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		)
 		b.reply(bot, chatID, msg.MessageID, "❌ Agent error: "+err.Error())
 	} else {
+		// Only a successful session-wide admin choice seeds future chats.
+		if line, err := session.ParseSettingsCommands(text); err == nil && line.Session.Model != nil && b.cfg.IsAdmin(userID) {
+			if id := strings.TrimSpace(*line.Session.Model); b.runner.Cfg().FindModelEntry(id) != nil {
+				b.store.SetLastModel(id)
+			}
+		}
 		b.log.Debug("telegram: agent turn done",
 			"session", st.GetID(),
 			"stop_reason", stopReason,
@@ -718,16 +737,50 @@ func replyContext(msg *tgbotapi.Message) (author, text string) {
 	return author, text
 }
 
+func forAnotherBot(msg *tgbotapi.Message, botName string) bool {
+	if msg.IsCommand() {
+		if _, target, ok := strings.Cut(msg.CommandWithAt(), "@"); ok {
+			return !strings.EqualFold(target, botName)
+		}
+	}
+	// A command after a mention is not a bot_command entity.
+	text := strings.TrimSpace(stripMention(msg.Text, botName))
+	if strings.HasPrefix(text, "/") {
+		_, target, ok := strings.Cut(strings.Fields(text)[0], "@")
+		return ok && !strings.EqualFold(target, botName)
+	}
+	return false
+}
+
 // shouldRespond checks whether the bot should process a group message. A
 // group is where many people talk, so only a mention of the bot or a reply to
 // one of its messages is for it; a command needs the mention too, which
 // Telegram writes as /command@botname.
 func (b *Bot) shouldRespond(msg *tgbotapi.Message, text string) bool {
-	if strings.Contains(text, "@"+b.botName) {
+	if b.botName == "" || forAnotherBot(msg, b.botName) {
+		return false
+	}
+	if reply := msg.ReplyToMessage; reply != nil && reply.From != nil && strings.EqualFold(reply.From.UserName, b.botName) {
 		return true
 	}
-	if msg.ReplyToMessage != nil && msg.ReplyToMessage.From != nil && msg.ReplyToMessage.From.UserName == b.botName {
-		return true
+	if len(msg.Entities) == 0 {
+		return stripMention(text, b.botName) != strings.TrimSpace(text)
+	}
+	// Telegram offsets count UTF-16 code units, including in captions.
+	units := utf16.Encode([]rune(msg.Text))
+	for _, e := range msg.Entities {
+		if (e.Type != "mention" && e.Type != "bot_command") || e.Offset < 0 || e.Length <= 0 || e.Offset > len(units)-e.Length {
+			continue
+		}
+		value := string(utf16.Decode(units[e.Offset : e.Offset+e.Length]))
+		if e.Type == "bot_command" {
+			_, target, ok := strings.Cut(value, "@")
+			if ok && strings.EqualFold(target, b.botName) {
+				return true
+			}
+		} else if strings.EqualFold(value, "@"+b.botName) {
+			return true
+		}
 	}
 	return false
 }
@@ -822,14 +875,21 @@ func isCommand(msg *tgbotapi.Message, cmd string) bool {
 	return msg.IsCommand() && strings.EqualFold(msg.Command(), cmd)
 }
 
+// Also handle plain messages without entities, but never a longer user
+// name or an address embedded in a word.
+var telegramMention = regexp.MustCompile(`(?i)(^|[^a-z0-9_]|(?:^|\s)/[a-z0-9_]+)@[a-z0-9_]+`)
+
 func stripMention(text, botName string) string {
 	if botName == "" {
 		return text
 	}
-	mention := "@" + botName
-	s := strings.TrimPrefix(text, mention)
-	s = strings.ReplaceAll(s, mention, "")
-	return strings.TrimSpace(s)
+	return strings.TrimSpace(telegramMention.ReplaceAllStringFunc(text, func(token string) string {
+		before, name, _ := strings.Cut(token, "@")
+		if strings.EqualFold(name, botName) {
+			return before
+		}
+		return token
+	}))
 }
 
 // reply sends one plain message back into the chat. It is a method so the

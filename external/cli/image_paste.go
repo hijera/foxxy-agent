@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/hijera/foxxycode-agent/external/cli/clipimage"
 	"github.com/hijera/foxxycode-agent/external/cli/markup/xwindow"
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // Pictures in the prompt. ctrl+v (alt+v where the terminal keeps ctrl+v for
@@ -33,14 +35,16 @@ import (
 
 // pastedImage is a picture attached to the prompt being written.
 type pastedImage struct {
-	dataURL string
-	name    string
+	sessionID string
+	dataURL   string
+	name      string
 }
 
 // maxPastedImages bounds the pictures the console remembers: a prompt
 // recalled from history attaches its pictures again while they are among the
 // last this many.
 const maxPastedImages = 32
+const maxPastedBytes = 96 << 20 // encoded data URLs across all sessions
 
 var imageMarkerRE = regexp.MustCompile(`\[image #(\d+)\]`)
 
@@ -77,24 +81,53 @@ func systemImageIO(getenv func(string) string) imageIO {
 // rest of the session. The markup window has no bound: it waits for a person.
 var clipboardReadTimeout = 15 * time.Second
 
-// modelTakesPictures reports whether the session's model is marked as one
-// that reads images. Over --remote the server decides with its own
-// catalogue, which the local config does not mirror; in-process a model with
-// no models row takes none, as the send boundary decides.
+// pictureModel includes settings on this prompt and an armed selection.
+func (a *App) pictureModel(text string) string {
+	return session.PromptModelID(a.modelID, a.foot.overrides, text)
+}
+
 func (a *App) modelTakesPictures() bool {
+	return a.takesPictures(a.pictureModel(a.editor.PendingText()))
+}
+
+func (a *App) takesPictures(model string) bool {
 	if a.remoteURL != "" {
+		if catalog, ok := a.mgr.(interface{ ModelMultimodal(string) (bool, bool) }); ok {
+			accepts, known := catalog.ModelMultimodal(model)
+			return !known || accepts
+		}
 		return true
 	}
-	entry := a.config().FindModelEntry(a.modelID)
+	entry := a.config().FindModelEntry(model)
 	return entry != nil && entry.Multimodal
 }
 
-func (a *App) refuseForModel() {
-	if a.config().FindModelEntry(a.modelID) == nil {
-		a.appendStatus(roleWarning, fmt.Sprintf("The model %s is not in models, so it takes no pictures: add it there with multimodal: true, or pick a model that has it", a.modelID))
+// Recheck on submit: the model may have changed since paste. Leave the
+// draft editable and keep the bytes on this computer when it cannot read them.
+func (a *App) rejectRemoteImages(text string, independent []acp.ImagePartRef) bool {
+	if a.remoteURL == "" || (len(independent) == 0 && !imageMarkerRE.MatchString(text)) {
+		return false
+	}
+	model := a.pictureModel(text)
+	if a.takesPictures(model) || (len(independent) == 0 && len(a.imagePartsFor(text)) == 0) {
+		return false
+	}
+	a.restoreDraft(text)
+	a.restoreDraftImages(independent)
+	a.refuseForModel(model)
+	return true
+}
+
+func (a *App) refuseForModel(model string) {
+	if a.remoteURL != "" {
+		a.appendStatus(roleWarning, fmt.Sprintf("The remote model %s does not take pictures. Choose a multimodal model or remove the pictures.", model))
 		return
 	}
-	a.appendStatus(roleWarning, fmt.Sprintf("The model %s does not take pictures: set multimodal: true on its models row", a.modelID))
+	if a.config().FindModelEntry(model) == nil {
+		a.appendStatus(roleWarning, fmt.Sprintf("The model %s is not in models, so it takes no pictures: add it there with multimodal: true, or pick a model that has it", model))
+		return
+	}
+	a.appendStatus(roleWarning, fmt.Sprintf("The model %s does not take pictures: set multimodal: true on its models row", model))
 }
 
 // pasteImage starts taking a picture from the clipboard (ctrl+v, alt+v).
@@ -104,7 +137,7 @@ func (a *App) pasteImage() {
 		return
 	}
 	if !a.modelTakesPictures() {
-		a.refuseForModel()
+		a.refuseForModel(a.pictureModel(a.editor.PendingText()))
 		return
 	}
 	io := a.imgIO
@@ -112,45 +145,53 @@ func (a *App) pasteImage() {
 		io = systemImageIO(os.Getenv)
 		a.imgIO = io
 	}
-	a.imageBusy = true
-	ctx := a.workCtx
+	ctx, cancel := context.WithCancel(a.workCtx)
+	a.imageBusy, a.imageCancel = true, cancel
+	generation, sid := a.imageGeneration, a.sessionID
+	post := func(final bool, fn func()) {
+		a.postUI(func() {
+			if generation != a.imageGeneration || sid != a.sessionID {
+				return
+			}
+			if final {
+				a.imageBusy, a.imageCancel = false, nil
+				defer cancel()
+			}
+			if ctx.Err() == nil {
+				fn()
+			}
+		})
+	}
+	timeout := clipboardReadTimeout
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		readCtx, cancel := context.WithTimeout(ctx, clipboardReadTimeout)
-		got, err := io.read(readCtx)
-		cancel()
+		readCtx, stop := context.WithTimeout(ctx, timeout)
+		got, err := readPicture(readCtx, io.read)
+		stop()
 		if err != nil {
-			a.postUI(func() {
-				a.imageBusy = false
+			post(true, func() {
 				switch {
 				case errors.Is(err, clipimage.ErrNoImage):
 					a.appendStatus(roleDim, "No picture in the clipboard")
-				case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+				case errors.Is(err, context.DeadlineExceeded):
 					a.appendStatus(roleWarning, "Could not read the clipboard: its owner did not answer")
-				case ctx.Err() == nil:
+				default:
 					a.appendStatus(roleWarning, "Could not read the clipboard: "+err.Error())
 				}
 			})
 			return
 		}
-		if ctx.Err() != nil {
-			// The console is closing: no window, nothing to attach.
-			a.postUI(func() { a.imageBusy = false })
+		if io.edit == nil || ctx.Err() != nil {
+			post(true, func() { a.attachImage(got.Data, got.MIME, got.Name) })
 			return
 		}
-		if io.edit == nil {
-			a.postUI(func() { a.imageBusy = false; a.attachImage(got.Data, got.MIME, got.Name) })
-			return
-		}
-		a.postUI(func() {
+		post(false, func() {
 			a.appendStatus(roleDim, "Marking up the picture in its window: Done attaches it, Cancel drops it")
 		})
 		png, ok, err := io.edit(ctx, got.Picture)
-		a.postUI(func() {
-			a.imageBusy = false
+		post(true, func() {
 			switch {
-			case ctx.Err() != nil:
 			case err != nil:
 				a.appendStatus(roleWarning, "The markup window did not open ("+err.Error()+"): the picture is attached as copied")
 				a.attachImage(got.Data, got.MIME, got.Name)
@@ -161,6 +202,38 @@ func (a *App) pasteImage() {
 			}
 		})
 	}()
+}
+
+// An OS file operation (for example Stat on a network drive) may ignore
+// cancellation. Its late result must never reach the editor.
+func readPicture(ctx context.Context, read func(context.Context) (clipimage.Image, error)) (clipimage.Image, error) {
+	type result struct {
+		img clipimage.Image
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		img, err := read(ctx)
+		done <- result{img, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return clipimage.Image{}, ctx.Err()
+	case r := <-done:
+		if ctx.Err() != nil {
+			return clipimage.Image{}, ctx.Err()
+		}
+		return r.img, r.err
+	}
+}
+
+func (a *App) cancelImagePaste() {
+	a.imageGeneration++
+	if a.imageCancel != nil {
+		a.imageCancel()
+		a.imageCancel = nil
+	}
+	a.imageBusy = false
 }
 
 func pngName(name string) string {
@@ -178,7 +251,12 @@ func pngName(name string) string {
 // way.
 func (a *App) attachImage(data []byte, mime, name string) {
 	if !a.modelTakesPictures() {
-		a.refuseForModel()
+		a.refuseForModel(a.pictureModel(a.editor.PendingText()))
+		return
+	}
+	prefix := "data:" + mime + ";base64,"
+	if len(data) > clipimage.MaxBytes || !a.makeImageRoom(len(prefix)+base64.StdEncoding.EncodedLen(len(data))) {
+		a.appendStatus(roleWarning, "Picture not attached. The clipboard limit is 50 MiB per file, 32 pictures and 96 MiB encoded in total. Remove a picture or send the draft first.")
 		return
 	}
 	if a.pasted == nil {
@@ -189,17 +267,7 @@ func (a *App) attachImage(data []byte, mime, name string) {
 	if name == "" {
 		name = "pasted-" + strconv.Itoa(id) + extForMIME(mime)
 	}
-	a.pasted[id] = pastedImage{dataURL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), name: name}
-	if len(a.pasted) > maxPastedImages {
-		ids := make([]int, 0, len(a.pasted))
-		for k := range a.pasted {
-			ids = append(ids, k)
-		}
-		sort.Ints(ids)
-		for _, k := range ids[:len(ids)-maxPastedImages] {
-			delete(a.pasted, k)
-		}
-	}
+	a.pasted[id] = pastedImage{sessionID: a.sessionID, dataURL: prefix + base64.StdEncoding.EncodeToString(data), name: name}
 	a.editor.InsertAtom(fmt.Sprintf("[image #%d]", id))
 	a.screen.RequestRender()
 }
@@ -229,9 +297,79 @@ func (a *App) imagePartsFor(text string) []acp.ImagePartRef {
 			continue
 		}
 		seen[id] = true
-		if img, ok := a.pasted[id]; ok {
+		if img, ok := a.pasted[id]; ok && img.sessionID == a.sessionID {
 			parts = append(parts, acp.ImagePartRef{DataURL: img.dataURL, Name: img.name})
 		}
 	}
 	return parts
+}
+
+// pinImages keeps an in-flight prompt editable until a receipt arrives.
+func (a *App) pinImages(text string, delta int) {
+	if !imageMarkerRE.MatchString(text) {
+		return
+	}
+	if a.imagePins == nil {
+		a.imagePins = make(map[string]int)
+	}
+	a.imagePins[text] += delta
+	if a.imagePins[text] <= 0 {
+		delete(a.imagePins, text)
+	}
+}
+
+// makeImageRoom evicts the oldest history first. A failed paste must not
+// break a marker in the editor, a pending request or the displayed queue.
+func (a *App) makeImageRoom(size int) bool {
+	total := size
+	for _, p := range a.pasted {
+		total += len(p.dataURL)
+	}
+	if total <= maxPastedBytes && len(a.pasted) < maxPastedImages {
+		return true
+	}
+	live := map[int]bool{}
+	protect := func(text string) {
+		for _, m := range imageMarkerRE.FindAllStringSubmatch(text, -1) {
+			id, _ := strconv.Atoi(m[1])
+			live[id] = true
+		}
+	}
+	protect(a.editor.PendingText())
+	protect(a.pendingQueueText)
+	for text := range a.imagePins {
+		protect(text)
+	}
+	for _, row := range a.queue.Rows() {
+		protect(row.Text)
+	}
+	var ids []int
+	for id := range a.pasted {
+		if !live[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Ints(ids)
+	for i, id := range ids {
+		total -= len(a.pasted[id].dataURL)
+		if total <= maxPastedBytes && len(a.pasted)-i-1 < maxPastedImages {
+			for _, k := range ids[:i+1] {
+				delete(a.pasted, k)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// A resolved prompt always has independent files first, followed by one
+// file per distinct live marker. Only that suffix is owned by the text.
+// Identical independent files must survive removing the marker.
+func (a *App) independentImages(text string, images []acp.ImagePartRef) []acp.ImagePartRef {
+	marked := a.imagePartsFor(text)
+	n := len(images) - len(marked)
+	if n >= 0 && slices.Equal(images[n:], marked) {
+		return images[:n:n]
+	}
+	return images
 }

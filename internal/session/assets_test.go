@@ -8,7 +8,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
@@ -172,5 +174,19 @@ func TestSavePartsToAssets_NamesStayInsideTheFolder(t *testing.T) {
 	}
 	if filepath.Base(parts[2].FilePath) != "escape.txt" {
 		t.Fatalf("a path kept more than its last element: %q", parts[2].FilePath)
+	}
+}
+
+func TestAssetNamesArePortableAndKeepOriginalMetadata(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"CON.pdf", "lpt1.txt", "dir\\bad:name?.pdf", strings.Repeat("ф", 257) + ".pdf"} {
+		parts := []llm.ImagePart{{DataURL: makeDataURL("application/pdf", "pdf"), Name: name}}
+		if err := SavePartsToAssets(parts, dir); err != nil {
+			t.Fatal(err)
+		}
+		got := filepath.Base(parts[0].FilePath)
+		if got == name || parts[0].Name != name || !utf8.ValidString(got) || len(got) > 200 || strings.ContainsAny(got, "\\:?") || filepath.Ext(got) != filepath.Ext(name) {
+			t.Fatalf("asset %q was stored as %q", name, got)
+		}
 	}
 }

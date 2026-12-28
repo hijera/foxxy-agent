@@ -10,8 +10,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
@@ -130,18 +132,45 @@ func decodeDataURLBytes(dataURL string) ([]byte, error) {
 	return []byte(payload), nil
 }
 
-// uniqueAssetName returns a base name that does not collide with an existing
-// file in assetsDir.  seen tracks how many times each base name was requested.
-func uniqueAssetName(assetsDir, name string, seen map[string]int) string {
-	if name == "" {
-		name = "file"
-	}
-	// Sanitise: strip path separators so the name stays under assetsDir.
-	name = filepath.Base(filepath.Clean(name))
-	if name == "." || name == "/" {
-		name = "file"
-	}
+// Use a portable component even when a session moves to another OS.
+// ImagePart.Name remains the name supplied by the user.
+var reservedDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *($|\.)`)
 
+func assetName(name string) string {
+	name = name[strings.LastIndexAny(name, "/\\")+1:]
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune("<>:\"|?*", r) {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.TrimRight(name, " .")
+	if name == "" {
+		return "file"
+	}
+	if reservedDevice.MatchString(name) {
+		name = "_" + name
+	}
+	// Leave room for collision counters and the thumbnail suffix.
+	const maxBytes = 180
+	if len(name) <= maxBytes {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) > 32 {
+		ext = ""
+	}
+	end := maxBytes - len(ext)
+	for !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return strings.TrimRight(name[:end], " .") + ext
+}
+
+// uniqueAssetName returns a base name that does not collide with an existing
+// file in assetsDir. seen tracks how often each name was requested.
+func uniqueAssetName(assetsDir, name string, seen map[string]int) string {
+	name = assetName(name)
 	base := name
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -157,7 +186,7 @@ func uniqueAssetName(assetsDir, name string, seen map[string]int) string {
 	}
 	for n := seen[base] - 1; ; n++ {
 		candidate := fmt.Sprintf("%s_%d%s", stem, n, ext)
-		if _, err := os.Stat(filepath.Join(assetsDir, candidate)); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(assetsDir, candidate)); err != nil {
 			seen[base] = n + 1
 			return candidate
 		}

@@ -451,6 +451,23 @@ Malformed ids (**HTTP 400**). Dedicated **`/foxxycode/*`** helpers return **503*
 
 ### Per-session mode and model (bundled UI)
 
+`GET /foxxycode/info` lists configured preset names in `toolsets`.
+`GET /v1/models` includes `toolset` when a model specifies a preset. For a new
+chat pass `metadata.toolset` on the first profile request. For an existing
+session, send `selectedToolset` to `PATCH /foxxycode/sessions/{id}` with
+a preset name or `default`. Unknown names return `400`. The `settings`
+snapshot includes `toolset` and `toolsetChoices` when presets are available.
+
+Set `require_inline_files` to `true` on `POST /v1/responses` or
+`POST /foxxycode/sessions/{id}/queue` to reject the whole message with
+`400` and `model_not_multimodal` if the model cannot accept `inline_files`.
+By default the server can keep the text alone. The queue response reports
+how many files it omitted in `images_dropped`.
+
+In the message history, `compaction_prompt_bytes` gives the byte length of
+the original request at the start of an in-turn `compaction_summary`.
+Older summaries can omit this field.
+
 - **`GET /foxxycode/sessions/{id}/messages`** returns **`mode`** (stored session profile: **`agent`**, **`plan`**, **`docs`**, **`ask`** or **`debug`**), **`model`** (effective YAML backend for the session), **`selectedModelId`** (stored override in **`session.json`**, may be empty), and **`selectedReasoning`** (effective reasoning level for the session, empty when the model has none).
 - **`PATCH /foxxycode/sessions/{id}`** accepts **`mode`** to set the session profile (anything outside the five profiles **400**), **`selectedModelId`** to set the YAML **`models[].model`** selector for that session (unknown ids **400**) and **`selectedReasoning`** to set the reasoning level (must be one of the model's **`reasoning_levels`**; empty clears it; unsupported value **400**).
 - The SPA restores **Model** from **`model`** and **Mode** from **`mode`** when opening a chat; a **New chat** starts in **`agent`**. Changing **Model** writes cookie **`foxxycode_llm_model`** (default for the next **New chat**) and **`PATCH`**es the active session; changing **Mode** **`PATCH`**es **`mode`** so the profile survives a reload even when no turn was sent. A turn writes the profile too, through the top-level **`model`** of **`POST /v1/responses`**.

@@ -25,17 +25,17 @@ var errOutputTooLarge error = &BadImageError{Err: errors.New("the clipboard imag
 // cappedBuffer keeps at most max bytes and fails the write past them, which
 // ends the copy from the program's pipe.
 type cappedBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	max  int
 	over bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.max {
+	if b.buf.Len()+len(p) > b.max {
 		b.over = true
 		return 0, errOutputTooLarge
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 // RunProgram runs a program and returns its standard output; a non-zero exit
@@ -53,9 +53,9 @@ func RunProgram(ctx context.Context, name string, args ...string) ([]byte, error
 		if out.over || errors.Is(err, errOutputTooLarge) {
 			return nil, errOutputTooLarge
 		}
-		return out.Bytes(), err
+		return out.buf.Bytes(), err
 	}
-	return out.Bytes(), nil
+	return out.buf.Bytes(), nil
 }
 
 // exitCode is the exit status a failed run reports (*exec.ExitError has
@@ -139,7 +139,8 @@ func parseAppleData(s string) ([]byte, bool) {
 
 // windowsScript prints the clipboard picture as base64 PNG, or "FILE:" and
 // the first copied file, or exits 3 when there is neither.
-const windowsScript = `Add-Type -AssemblyName System.Windows.Forms
+const windowsScript = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $img = [System.Windows.Forms.Clipboard]::GetImage()
 if ($img -eq $null) {

@@ -9,14 +9,19 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/image/bmp"
 )
@@ -286,5 +291,88 @@ func TestFormatsAModelDoesNotTakeBecomePNG(t *testing.T) {
 	}
 	if _, err := fromBytes(nil, ""); !errors.Is(err, ErrNoImage) {
 		t.Fatalf("empty: %v", err)
+	}
+}
+
+func TestProgramPipeCannotBypassLimit(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if _, err := w.Write([]byte("12345678")); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	b := &cappedBuffer{max: 4}
+	if n, err := io.Copy(b, r); n > 4 || !errors.Is(err, errOutputTooLarge) || !b.over {
+		t.Fatalf("copied %d bytes, over=%v, err=%v", n, b.over, err)
+	}
+}
+
+func TestURIListOnlyLocalFilesAndImageErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "photo.png")
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var bad *BadImageError
+	if _, err := fromURIList(path + "\nnotes.txt"); !errors.As(err, &bad) {
+		t.Fatalf("lost error: %v", err)
+	}
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fromURIList("file://remote/" + strings.TrimPrefix(filepath.ToSlash(path), "/")); !errors.Is(err, ErrNoImage) {
+		t.Fatalf("remote URI: %v", err)
+	}
+	if _, err := fromURIList("file://localhost/" + strings.TrimPrefix(filepath.ToSlash(path), "/")); err != nil {
+		t.Fatalf("localhost URI: %v", err)
+	}
+}
+
+func TestXHandshakeHonorsCancellation(t *testing.T) {
+	t.Setenv("XAUTHORITY", filepath.Join(t.TempDir(), "empty"))
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	display := fmt.Sprintf("127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port-6000)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := ReadX11(ctx, display); done <- err }()
+	_ = ln.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(conn, make([]byte, 12)); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("handshake succeeded without a reply")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation did not end the handshake")
+	}
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Errorf("client left its connection open: %v", err)
+	}
+}
+
+func TestWindowsPathOutputEncoding(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows PowerShell")
+	}
+	prefix, _, _ := strings.Cut(windowsScript, "Add-Type")
+	raw, err := RunProgram(t.Context(), "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", prefix+"[Console]::Out.Write('FILE:пример.png')")
+	if err != nil || string(raw) != "FILE:пример.png" {
+		t.Fatalf("path %q, err=%v", raw, err)
 	}
 }

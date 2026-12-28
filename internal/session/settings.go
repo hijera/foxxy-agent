@@ -553,12 +553,12 @@ type TakenSettings struct {
 // attachments a mention resolved and the bodies of skills come later, so a
 // file or a page that starts with /model switches nothing.
 func (m *Manager) TakeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
-	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false)
+	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false, false)
 }
 
 // takeSettingsCommands is TakeSettingsCommands; sessionOnly marks every change
 // it takes SettingsChange.SessionOnly.
-func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool) (TakenSettings, error) {
+func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly, hasAttachments bool) (TakenSettings, error) {
 	out := TakenSettings{Prompt: prompt}
 	idx := -1
 	for i, b := range prompt {
@@ -604,7 +604,7 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		notices = append(notices, notice)
 	}
 	rest := strings.TrimSpace(line.Rest)
-	others := false
+	others := hasAttachments
 	for i, b := range prompt {
 		if i != idx && (b.Type != acp.ContentTypeText || strings.TrimSpace(b.Text) != "") {
 			others = true
@@ -719,4 +719,28 @@ func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch Sett
 	}
 	m.log.Info("turn settings changed", "session", sessionID, "source", source, "change", notice)
 	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source), nil
+}
+
+// PromptModelID previews an operator turn without consuming an override.
+// A session-wide selection clears the armed value. An explicit turn
+// selection then takes precedence, just as on admission.
+func PromptModelID(current string, overrides []acp.TurnOverride, text string) string {
+	for _, o := range overrides {
+		if o.Setting == SettingModel && o.TurnsLeft > 0 {
+			current = o.Value
+		}
+	}
+	line, err := ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return current
+	}
+	if line.Session.Model != nil {
+		current = *line.Session.Model
+	}
+	for _, ch := range line.Turns {
+		if ch.Model != nil {
+			current = *ch.Model
+		}
+	}
+	return strings.TrimSpace(current)
 }

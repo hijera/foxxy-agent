@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -199,4 +200,45 @@ func TestPermissionLaunchFlagKeepsSessionOnlyScope(t *testing.T) {
 			t.Fatalf("first prompt settings = %q, want session-only scope", got)
 		}
 	})
+}
+
+func TestToolsetSnapshotSupersedesHeldChoiceAndCatalog(t *testing.T) {
+	h, err := NewHandler(Options{BaseURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := h.session("test")
+	pick := "lean"
+	h.serverToolsets = []string{pick}
+	st.pendingSettings = []session.SettingsChange{{Toolset: &pick, Turns: 1}}
+	h.mirrorSettings("test", acp.SessionSettings{Toolset: "default", ToolsetChoices: []string{pick, "default"}, Overrides: []acp.TurnOverride{{Setting: session.SettingToolset, Value: "wide", TurnsLeft: 1}}})
+	if got := h.takePendingSettings(st); got != "" {
+		t.Errorf("client would override the server: %q", got)
+	}
+	h.mirrorSettings("test", acp.SessionSettings{})
+	snap, _ := h.SessionSettings("test")
+	if len(snap.ToolsetChoices) > 0 {
+		t.Errorf("stale choices: %v", snap.ToolsetChoices)
+	}
+}
+
+func TestRemoteQueueReportsDroppedFilesFromOlderServer(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Require bool `json:"require_inline_files"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Require {
+			t.Errorf("client did not require the files: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"message":{"id":"q1"},"images_dropped":1}`))
+	}))
+	defer s.Close()
+	h, err := NewHandler(Options{BaseURL: s.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok, notice, err := h.EnqueueFollowUpWithLocale(t.Context(), "sess_x", "inspect", "console", session.QueueModeSteer, []acp.ImagePartRef{{Name: "x.png"}}, "")
+	if err != nil || !ok || !strings.Contains(notice, "dropped 1") {
+		t.Fatalf("queue: %t %q %v", ok, notice, err)
+	}
 }

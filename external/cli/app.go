@@ -225,10 +225,13 @@ type App struct {
 	// Pictures pasted into the prompt (image_paste.go): how the clipboard is
 	// read and a picture marked up, whether one is on its way, and the
 	// pictures the [image #N] markers name.
-	imgIO     imageIO
-	imageBusy bool
-	pasted    map[int]pastedImage
-	pastedSeq int
+	imgIO           imageIO
+	imageBusy       bool
+	imageCancel     context.CancelFunc
+	imageGeneration uint64
+	imagePins       map[string]int
+	pasted          map[int]pastedImage
+	pastedSeq       int
 
 	quitErr error
 }
@@ -312,6 +315,7 @@ func (a *App) buildTree() {
 		if text == "" || (!a.turnActive && !a.remoteTurnActive) {
 			return false
 		}
+		a.cancelImagePaste()
 		a.submitQueueChoice(text, true)
 		return true
 	}
@@ -448,6 +452,11 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
 	switched := id != a.sessionID
 	if switched {
+		a.cancelImagePaste()
+		a.draftImages, a.pendingQueueImages = nil, nil
+		a.pendingQueueText, a.pendingQueueAlternate = "", false
+		a.imagePins = nil
+		a.dismissQueueChoice()
 		a.remoteTurnActive, a.remoteActivityRevision = false, 0
 		a.queue.Reset()
 		a.resetGoal()
@@ -811,7 +820,8 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		}
 		return false
 	case "ctrl+c":
-		if !a.editor.IsEmpty() || len(a.draftImages) > 0 {
+		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy {
+			a.cancelImagePaste()
 			a.editor.SetText("")
 			a.draftImages = nil
 			return true
@@ -938,6 +948,7 @@ func (a *App) onSubmit(text string) {
 	if strings.TrimSpace(text) == "" && len(a.draftImages) == 0 {
 		return
 	}
+	a.cancelImagePaste()
 	a.editor.AddToHistory(text)
 	if a.dispatchLocalShell(text) {
 		return
@@ -965,7 +976,11 @@ func (a *App) submitPrompt(text string) {
 }
 
 func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
+	if a.rejectRemoteImages(text, images) {
+		return
+	}
 	images = append(images, a.imagePartsFor(text)...)
+	a.pinImages(text, 1)
 	row := newUserMessage(a.theme, text)
 	a.chat.AddChild(row)
 	// A goal command answers for itself in its turn (goal.go), so the notice
@@ -1501,6 +1516,10 @@ func (a *App) loadSession(ctx context.Context, id string) error {
 // command, so it is visible before enter that the text runs locally instead
 // of reaching the model (pi's bash-mode border).
 func (a *App) onEditorChange(string) {
+	// Clearing or replacing a draft also retires any paste begun for it.
+	if a.imageBusy && a.editor.IsEmpty() {
+		a.cancelImagePaste()
+	}
 	// Read the buffer the way submit will deliver it - trimmed, with paste
 	// markers expanded - so the border promises exactly what enter will do:
 	// "  !!rm -rf x" and a collapsed paste starting with !! both run.
@@ -1609,9 +1628,10 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 	for _, c := range session.SettingsCommands() {
 		// /toolset only while there is a preset to pick.
 		if c.Setting == session.SettingToolset && a.toolsetOption() == nil {
+			seen[c.Name] = true
 			continue
 		}
-		if len(a.slashServer) == 0 && !seen[c.Name] {
+		if (len(a.slashServer) == 0 || c.Setting == session.SettingToolset) && !seen[c.Name] {
 			items = append(items, tui.AutocompleteItem{Value: c.Name, Label: c.Name, Description: c.Description})
 			seen[c.Name] = true
 		}

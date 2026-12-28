@@ -76,3 +76,31 @@ func TestMessageWithoutTextIsAnsweredAndLogged(t *testing.T) {
 		t.Fatalf("%d answers, want one to the message without text and none to the bare mention", answers)
 	}
 }
+
+func TestFileNoticeWaitsBehindEarlierReply(t *testing.T) {
+	e := newTestEnv(t, pachcafake.Options{IgnoreSelfMessages: true}, nil)
+	gate := make(chan struct{})
+	e.runner.mu.Lock()
+	e.runner.gate = gate
+	e.runner.mu.Unlock()
+	e.startAt(t)
+	e.dm(t, 1, "first")
+	e.dm(t, 1, "")
+	e.tickUntilQuiet(t, 2)
+	waitFor(t, func() bool { return e.runner.promptCount() == 1 && len(e.fake.Events()) == 0 }, "the first turn and the queued file")
+	notices := func() int {
+		n := 0
+		for _, x := range e.fake.Messages(e.fake.PersonalChat(1)) {
+			if x.UserID == e.fake.BotUserID() && strings.Contains(x.Content, "only read text") {
+				n++
+			}
+		}
+		return n
+	}
+	before := notices()
+	close(gate)
+	e.bot.inFlight.Wait()
+	if before != 0 || notices() != 1 || e.runner.promptCount() != 1 {
+		t.Fatalf("file notices before=%d after=%d turns=%d", before, notices(), e.runner.promptCount())
+	}
+}

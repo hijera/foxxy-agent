@@ -96,6 +96,7 @@ type sessionState struct {
 	// settingsVersion the last settings snapshot adopted (settings.go).
 	permissionMode  string
 	settingsVersion uint64
+	hasSettings     bool
 	// pendingSettings are changes held for a session the server has not
 	// created yet; they ride in at the start of its first prompt.
 	pendingSettings  []session.SettingsChange
@@ -293,20 +294,7 @@ func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		case err != nil:
 			return nil, fmt.Errorf("session/new: reopen %s: %w", id, err)
 		case err == nil:
-			h.mu.Lock()
-			st.pendingReplay = msgs.Messages
-			st.historyRev, st.historyLoaded = msgs.MessagesRev, true
-			if msgs.SelectedModelID != "" {
-				st.modelID = msgs.SelectedModelID
-			}
-			st.reasoning = msgs.SelectedReasoning
-			if msgs.Mode != "" {
-				st.mode = msgs.Mode
-			}
-			h.mu.Unlock()
-			if msgs.Goal != nil {
-				h.mirrorGoal(id, msgs.Goal.Goal, msgs.Goal.Version)
-			}
+			h.adoptHistory(id, st, msgs, true)
 		}
 	}
 
@@ -339,7 +327,24 @@ func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 		return nil, fmt.Errorf("session/load: %w", err)
 	}
 	st := h.session(id)
+	h.adoptHistory(id, st, msgs, false)
+	h.replayMessages(id, msgs.Messages)
+	// A background subagent of this session may have asked before the console
+	// opened it; the server announced that prompt then, and it is shown now.
+	h.offerDetachedPromptsFor(id)
+	return &acp.SessionLoadResult{
+		Modes:         h.modeState(st),
+		ConfigOptions: h.configOptions(st),
+	}, nil
+}
+
+// Opening a preferred id and explicitly loading a session adopt the same
+// settings. Only the time of replay differs.
+func (h *Handler) adoptHistory(id string, st *sessionState, msgs *messagesResponse, deferReplay bool) {
 	h.mu.Lock()
+	if deferReplay {
+		st.pendingReplay = msgs.Messages
+	}
 	// The snapshot is the session's own settings, the permission mode among
 	// them: what the console shows on entering the session. The top-level
 	// selectedReasoning names what a running turn holds, so it stands in
@@ -362,14 +367,6 @@ func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 	if msgs.Goal != nil {
 		h.mirrorGoal(id, msgs.Goal.Goal, msgs.Goal.Version)
 	}
-	h.replayMessages(id, msgs.Messages)
-	// A background subagent of this session may have asked before the console
-	// opened it; the server announced that prompt then, and it is shown now.
-	h.offerDetachedPromptsFor(id)
-	return &acp.SessionLoadResult{
-		Modes:         h.modeState(st),
-		ConfigOptions: h.configOptions(st),
-	}, nil
 }
 
 // HandleSessionList lists the remote server's sessions (newest first). The
@@ -811,7 +808,7 @@ func (h *Handler) configOptions(st *sessionState) []acp.ConfigOption {
 // toolset of its model. No choices while the server names no preset. h.mu is
 // held.
 func (h *Handler) toolsetLocked(st *sessionState) (string, []string) {
-	if len(st.toolsetChoices) > 0 {
+	if st.hasSettings {
 		return st.toolset, append([]string(nil), st.toolsetChoices...)
 	}
 	if len(h.serverToolsets) == 0 {
@@ -942,7 +939,7 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow) {
 			if row.CompactionSummary {
 				// Replayed from the preamble on when the row was written inside
 				// a turn: its request is already shown at its own place.
-				text = session.SummaryReplayText(llm.Message{Content: text})
+				text = session.SummaryReplayText(llm.Message{Content: text, CompactionPromptBytes: row.CompactionPromptBytes})
 			}
 			if text = strings.TrimSpace(text); text != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{

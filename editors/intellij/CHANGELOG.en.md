@@ -9,6 +9,9 @@
 
 ## Unreleased — 2026-12-28
 
+**Chat attachments.**
+When a file name is too long or contains invalid characters, the session saves the copy under a safe name. The message keeps the original name. If the attachment cannot be saved, you see an error before the request reaches the model.
+
 **Continuing a long task.**
 When a single turn fills the model’s context window, the agent can summarize earlier steps and continue working. This also helps when the request still exceeds the limit after `/compact`. An empty reply no longer triggers another summary of the same step.
 

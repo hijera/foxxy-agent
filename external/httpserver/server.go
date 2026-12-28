@@ -433,6 +433,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		// Default marks the row a session that selected no model runs on,
 		// so a client (the remote console) shows the model that will run.
 		Default bool `json:"default,omitempty"`
+		// Toolset is the toolsets[] preset the model names (models[].toolset):
+		// what a new chat on it is offered until it picks another.
+		Toolset string `json:"toolset,omitempty"`
 	}
 	out := struct {
 		Object string     `json:"object"`
@@ -489,6 +492,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				ReasoningLevels:  cfg.ReasoningChoicesFor(ent),
 				ReasoningDefault: cfg.DefaultReasoningLevelFor(ent),
 				Default:          defaultModel != "" && mid == defaultModel,
+				Toolset:          ent.Toolset,
 			})
 		}
 	}
@@ -1242,7 +1246,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		Attachments []session.PromptFileAttachment `json:"attachments,omitempty"`
 		// InlineFiles carries base64 data URIs from the browser file picker.
 		// It is forwarded only when the effective YAML model is multimodal.
-		InlineFiles []inlineFileJSON `json:"inline_files,omitempty"`
+		RequireInlineFiles bool             `json:"require_inline_files,omitempty"`
+		InlineFiles        []inlineFileJSON `json:"inline_files,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1383,8 +1388,15 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	effectiveModel := model
 	if httpModelIsFoxxyCodeProfile(model) {
 		effectiveModel = effectiveYAMLModel(s.activeCfg(), st)
+		if len(inlineFiles) > 0 {
+			effectiveModel = session.PromptModelID(effectiveModel, st.TurnOverrides(), body.Input)
+		}
 	}
 	if !configuredModelMultimodal(s.activeCfg(), effectiveModel) {
+		if len(inlineFiles) > 0 && body.RequireInlineFiles {
+			s.queueError(w, http.StatusBadRequest, "model_not_multimodal", errors.New("the selected model does not accept attachments"))
+			return
+		}
 		inlineFiles = nil
 	}
 	// inline_files are supported for both direct YAML calls and session profiles.

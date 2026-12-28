@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/hijera/foxxycode-agent/external/cli/internal/xdisplay"
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 
@@ -33,11 +34,11 @@ var mapped func(win xproto.Window, l markup.Layout)
 // ok false when they click Cancel, press escape, close the window or ctx
 // ends. An error means no window could be shown.
 func Edit(ctx context.Context, display string, img image.Image) (png []byte, ok bool, err error) {
-	c, err := xutil.Open(display)
+	c, closeDisplay, err := xdisplay.Open(ctx, display)
 	if err != nil {
 		return nil, false, err
 	}
-	defer c.Close()
+	defer closeDisplay()
 	w, err := newWindow(c, img)
 	if err != nil {
 		return nil, false, err

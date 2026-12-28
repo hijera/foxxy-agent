@@ -512,3 +512,25 @@ func TestRemoteConsoleToolsetFollowsTheServersSnapshot(t *testing.T) {
 		t.Fatal("the toolset option outlived the last preset")
 	}
 }
+
+func TestToolsetMenuFollowsSnapshotsEvenWithServerCommands(t *testing.T) {
+	a := newReasoningAppOver(t, func(b backend) backend { return noLocalSessions{b} })
+	visible := func() bool {
+		for _, it := range a.slashCatalog() {
+			if it.Value == "toolset" {
+				return true
+			}
+		}
+		return false
+	}
+	a.refreshServerCommands([]acp.AvailableCommand{{Name: "model"}})
+	a.applySettingsSnapshot(acp.SessionSettings{Version: 1 << 40, Toolset: "default", ToolsetChoices: []string{"lean", "default"}})
+	if !visible() {
+		t.Error("menu missing new toolsets")
+	}
+	a.refreshServerCommands([]acp.AvailableCommand{{Name: "toolset"}})
+	a.applySettingsSnapshot(acp.SessionSettings{Version: 1<<40 + 1})
+	if visible() {
+		t.Error("menu kept removed toolsets")
+	}
+}

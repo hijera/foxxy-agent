@@ -258,6 +258,18 @@ it; a second one ends the process the default way instead of being swallowed.
 
 ## Commands and keys
 
+Use `Ctrl+V` (`Alt+V` if the terminal handles the shortcut) to paste a picture.
+On an X display you can mark it up before attaching it. Delete the `[image #N]`
+marker to remove the picture, including after `/queue drop`. Markers belong
+to the session where you pasted them. Switching sessions cancels an unfinished
+paste. With `--remote`, the console checks the server's model catalog and
+keeps the draft if the selected model refuses pictures.
+
+A picture can be up to 50 MiB. The console keeps up to 32 pictures and 96 MiB
+of encoded data. When the draft and queue fill that space, send or remove a
+picture before pasting another. Use `/toolset` to choose a tool preset when
+the server or local configuration offers one. Choose `default` to reset it.
+
 Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/agent`, `/plan`, `/ask`, `/debug` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only

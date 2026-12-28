@@ -140,15 +140,8 @@ func (b *Bot) handleMessage(ctx, turnCtx context.Context, c *Client, p messagePa
 		b.log.Debug("pachca: update ignored", "reason", "not addressed to the bot", "user", p.UserID, "chat", p.ChatID)
 		return true
 	}
-	if strings.TrimSpace(p.Content) == "" {
-		// Nothing written at all: what Pachca delivers for a file sent on its
-		// own. The bot reads text only, so it says so rather than stay silent.
-		b.log.Debug("pachca: update refused", "reason", "no text", "user", p.UserID, "chat", p.ChatID)
-		b.seen.add(seenKey)
-		b.reply(ctx, c, b.answerTarget(in), b.replyParent(in), noTextNote)
-		return true
-	}
-	if in.text == "" && p.ParentMessageID == nil {
+	noText := strings.TrimSpace(p.Content) == ""
+	if !noText && in.text == "" && p.ParentMessageID == nil {
 		b.log.Debug("pachca: update ignored", "reason", "empty message", "user", p.UserID, "chat", p.ChatID)
 		return true
 	}
@@ -156,7 +149,9 @@ func (b *Bot) handleMessage(ctx, turnCtx context.Context, c *Client, p messagePa
 	isolation := access.EffectiveIsolation(p.ChatID, b.cfg)
 	key := sessionstore.SessionKey(adapterName, p.ChatID, p.UserID, isolation, isGroup)
 	accepted, queued := b.enqueue(turnCtx, in, key)
-	if !accepted {
+	// Do not acknowledge a file-only message until its notice has a
+	// queue position. A full worker leaves it for the next poll.
+	if !accepted || noText && !queued {
 		return false
 	}
 	b.seen.add(seenKey)
@@ -374,6 +369,13 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 	target := b.answerTarget(in)
 	parent := b.replyParent(in)
 	userID := in.msg.UserID
+	if strings.TrimSpace(in.msg.Content) == "" {
+		b.log.Debug("pachca: update refused", "reason", "no text", "user", userID, "chat", in.msg.ChatID)
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		b.reply(sendCtx, c, target, parent, noTextNote)
+		return
+	}
 
 	if in.command != "" {
 		b.log.Debug("pachca: command", "command", in.command, "session", b.store.Peek(key), "user", userID, "chat", in.msg.ChatID)

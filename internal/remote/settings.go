@@ -168,12 +168,17 @@ func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, 
 	fence := h.queueRequestFence(sessionID)
 	var out struct {
 		queueResponse
-		Notice string `json:"notice"`
+		ImagesDropped int    `json:"images_dropped"`
+		Notice        string `json:"notice"`
 	}
-	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts, "lang": lang}, &out); err != nil {
+	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts, "require_inline_files": len(parts) > 0, "lang": lang}, &out); err != nil {
 		return session.QueuedMessage{}, false, "", translateQueueError(err)
 	}
 	h.publishQueue(sessionID, out.queueResponse, fence)
+	if out.ImagesDropped > 0 {
+		// Older servers can accept the text alone. Retrying would queue it twice.
+		out.Notice = strings.TrimSpace(fmt.Sprintf("%s The server dropped %d attachment(s) because the model does not take images.", out.Notice, out.ImagesDropped))
+	}
 	if out.Message == nil {
 		return session.QueuedMessage{}, false, out.Notice, nil
 	}
@@ -202,6 +207,7 @@ func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 	if snap.Version != 0 && snap.Version < st.settingsVersion {
 		return
 	}
+	st.hasSettings = true
 	st.settingsVersion = snap.Version
 	if snap.Model != "" {
 		st.modelID = snap.Model
@@ -246,6 +252,9 @@ func dropPendingArmedBy(pending []session.SettingsChange, snap []acp.TurnOverrid
 		}
 		if armed[session.SettingModel] {
 			ch.Model = nil
+		}
+		if armed[session.SettingToolset] {
+			ch.Toolset = nil
 		}
 		if armed[session.SettingReasoning] {
 			ch.Reasoning = nil
