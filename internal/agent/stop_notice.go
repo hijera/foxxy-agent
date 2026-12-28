@@ -16,14 +16,15 @@ import (
 // the answer and stored in the transcript - what the max_tokens notice already
 // did (max_tokens_notice.go) - so it survives a reload the way the answer does
 // and every surface that shows the stream shows it once. StopNotice carries the
-// same text for the callers that read the result rather than the stream: the
+// shorter cap notice for a parent at its output limit, otherwise the same
+// text, for callers that read the result rather than the stream: the
 // HTTP API's meta.stop_notice, the remote client, the subagent report.
 
 // noteStopNotice says why the turn stopped before its answer, on the stream,
 // in the transcript and to the session manager.
-func (a *Agent) noteStopNotice(text string) {
+func (a *Agent) noteStopNotice(text, metadata string) {
 	a.persistTruncationNotice(text)
-	a.state.SetTurnStopNotice(text)
+	a.state.SetTurnStopNotice(metadata)
 }
 
 // maxTurnsNotice names the step limit a turn ran into and the key that set it.

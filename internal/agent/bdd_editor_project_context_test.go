@@ -12,6 +12,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/ideenv"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -127,11 +128,24 @@ func (s *editorContextFeatureState) agentSession() error {
 	return nil
 }
 
-func (s *editorContextFeatureState) userAsksAboutProjectSetup() error {
+func (s *editorContextFeatureState) onlyReadmeOpen() error {
+	if err := os.WriteFile(filepath.Join(s.cwd, "sample.txt"), []byte("sample contents"), 0o644); err != nil {
+		return err
+	}
+	path := filepath.Join(s.cwd, "README.md")
+	const overview = "Project overview"
+	if err := os.WriteFile(path, []byte(overview), 0o644); err != nil {
+		return err
+	}
+	ideenv.SetWithBuffersForWorkspace(s.cwd, []string{path}, path, nil, []ideenv.Buffer{{Path: path, Text: overview}})
+	return nil
+}
+
+func (s *editorContextFeatureState) ask(prompt string) error {
 	if s.agent == nil {
 		return fmt.Errorf("no agent prepared")
 	}
-	stop, err := s.agent.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: "Which IDE modules and plugins does this project use?"}})
+	stop, err := s.agent.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: prompt}})
 	if err != nil {
 		return err
 	}
@@ -139,6 +153,23 @@ func (s *editorContextFeatureState) userAsksAboutProjectSetup() error {
 		return fmt.Errorf("stop reason = %q, want end_turn", stop)
 	}
 	return nil
+}
+
+func (s *editorContextFeatureState) checkSnapshotScope() error {
+	for _, m := range s.provider.seen {
+		if m.Role != llm.RoleUser || !strings.Contains(m.Content, "sample.txt") {
+			continue
+		}
+		_, note, ok := strings.Cut(m.Content, "<foxxycode_ide_context>")
+		if !ok || !strings.Contains(note, "## README.md\nProject overview") {
+			return fmt.Errorf("missing README buffer in the editor snapshot: %q", m.Content)
+		}
+		if !strings.Contains(note, "Other files may exist") || !strings.Contains(note, "check a requested path before reporting it missing") {
+			return fmt.Errorf("editor snapshot does not explain how to handle unopened files: %q", note)
+		}
+		return nil
+	}
+	return fmt.Errorf("missing request to read sample.txt")
 }
 
 func (s *editorContextFeatureState) firstRequestContains(tokens ...string) error {
@@ -168,6 +199,7 @@ func initializeEditorContextScenario(sc *godog.ScenarioContext) {
 		return ctx, s.reset()
 	})
 	sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
+		ideenv.Reset()
 		s.close()
 		return ctx, nil
 	})
@@ -180,7 +212,10 @@ func initializeEditorContextScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^a foxxycode agent session in that VS Code project$`, s.agentSession)
 	sc.Step(`^the first model request contains the VS Code workspace settings and tasks$`, s.firstRequestContainsVSCodeMetadata)
 
-	sc.Step(`^the user asks about the project setup$`, s.userAsksAboutProjectSetup)
+	sc.Step(`^the user asks about the project setup$`, func() error { return s.ask("Which IDE modules and plugins does this project use?") })
+	sc.Step(`^the IDE shows only README\.md while sample\.txt exists on disk$`, s.onlyReadmeOpen)
+	sc.Step(`^the user asks to read sample\.txt$`, func() error { return s.ask("Read sample.txt") })
+	sc.Step(`^the editor snapshot tells the model to check the requested path before reporting it missing$`, s.checkSnapshotScope)
 }
 
 func TestEditorProjectContextFeature(t *testing.T) {

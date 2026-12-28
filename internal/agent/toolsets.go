@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/subagents"
 	"github.com/hijera/foxxycode-agent/internal/svn"
 )
 
@@ -18,7 +20,7 @@ type ToolSet []string
 const PlanExitToolName = "plan_exit"
 
 // planToolNames is the fixed allowlist for plan mode (read-only registry builtins plus shell).
-// MCP server tools are appended separately in react.go (same as agent mode).
+// The tools of the connected MCP servers join it (modePolicies), as in agent mode.
 var planToolNames = []string{
 	"read",
 	"keep_result",
@@ -87,7 +89,7 @@ var docsToolNames = []string{
 
 // askToolNames is the fixed allowlist for ask mode: repository reads and web
 // research only. No shell, no plan tools, no config tools, and no MCP tools
-// (react.go never appends MCP definitions in this mode).
+// (modePolicies offers none in this mode).
 var askToolNames = []string{
 	"read",
 	"keep_result",
@@ -112,41 +114,94 @@ var askToolNames = []string{
 	"foxxycode_docs_read",
 }
 
-// ToolSetForMode returns the tool allowlist for the session mode. Agent mode is unrestricted.
-// Debug mode is likewise unrestricted (full tool access, matching kilocode's Debug mode); its
-// behaviour is driven entirely by the debug.md system prompt, so it intentionally falls through
-// to the nil (unrestricted) return below instead of getting a named allowlist.
-// noSelfRun mirrors tools.plan_no_self_run: in plan mode it removes plan_exit, so the model
-// cannot switch the session to agent mode and start implementing on its own.
-func ToolSetForMode(mode string, noSelfRun bool) ToolSet {
-	var names []string
-	switch mode {
-	case "plan":
-		out := make(ToolSet, 0, len(planToolNames))
-		for _, n := range planToolNames {
-			if noSelfRun && n == PlanExitToolName {
-				continue
-			}
-			out = append(out, n)
-		}
-		// Read-only Subversion inspection lives with the tools themselves:
-		// svn.ReadOnlyToolNames carries why the planner gets them and why an
-		// unregistered name is harmless.
-		return append(out, svn.ToolsForMode(mode)...)
-	case "docs":
-		names = docsToolNames
-	case "ask":
-		names = askToolNames
-	default:
+// modePolicy is what a restricted operating mode lets the model use, kept in
+// one place: the built-in tools it offers, whether the tools of the connected
+// MCP servers join them, and the notice a call outside them is refused with.
+type modePolicy struct {
+	tools   ToolSet
+	mcp     bool
+	refusal string
+}
+
+var modePolicies = map[string]modePolicy{
+	"plan": {
+		tools:   planToolNames,
+		mcp:     true,
+		refusal: "error: tool %q is not available in Plan mode because it is outside the plan tool set; the user can switch to Agent mode to use it",
+	},
+	"ask": {
+		tools:   askToolNames,
+		refusal: "error: tool %q is not available in Ask mode because it is not read-only",
+	},
+	"docs": {
+		tools:   docsToolNames,
+		refusal: "error: tool %q is not available in Docs mode because it is outside the documentation tool set",
+	},
+}
+
+// ToolSetForMode returns the built-in tool allowlist for the session mode.
+// Agent and debug modes are unrestricted. Plan's optional no-self-run policy
+// removes plan_exit and keeps read-only Subversion inspection available.
+func ToolSetForMode(mode string, noSelfRun ...bool) ToolSet {
+	p, ok := modePolicies[mode]
+	if !ok {
 		return nil
 	}
-	out := make(ToolSet, len(names))
-	copy(out, names)
+	out := make(ToolSet, 0, len(p.tools))
+	for _, n := range p.tools {
+		if mode == "plan" && len(noSelfRun) > 0 && noSelfRun[0] && n == PlanExitToolName {
+			continue
+		}
+		out = append(out, n)
+	}
+	if mode == "plan" {
+		out = append(out, svn.ToolsForMode(mode)...)
+	}
 	return out
 }
 
-// askToolSet is the ask allowlist as a ToolSet, built once for the per-call check.
-var askToolSet = ToolSet(askToolNames)
+// modeOffersMCP reports whether the tools of the connected MCP servers are
+// offered in mode: in agent and plan mode, not in ask mode.
+func modeOffersMCP(mode string) bool {
+	p, ok := modePolicies[mode]
+	return !ok || p.mcp
+}
+
+// isMCPToolName reports whether name is namespaced like the tool of an MCP
+// server (server__tool). executeToolCall routes every such name to callMCPTool
+// and never to the registry, and no built-in tool is named that way (a test
+// pins it). callMCPTool decides about such a name and fails closed for one
+// that is not a connected server's tool: the per-tool filter first, then the
+// lookup of the server ("MCP server not found"), then the server itself.
+func isMCPToolName(name string) bool {
+	return strings.Contains(name, "__")
+}
+
+func modeAdmitsWithPolicy(mode, name string, noSelfRun ...bool) bool {
+	p, ok := modePolicies[mode]
+	if !ok {
+		return true
+	}
+	return ToolSetForMode(mode, noSelfRun...).Allows(name) || (p.mcp && isMCPToolName(name))
+}
+
+// modeToolNames is the mode's set for a child or a scheduled run to be
+// narrowed by (subagents.EffectiveTools): the names of names that mode admits,
+// MCP tools included where it offers them, or nil when the mode is
+// unrestricted. Narrowing by the bare allowlist would drop every MCP tool of a
+// plan-mode run.
+func modeToolNames(mode string, names []string, noSelfRun ...bool) []string {
+	if _, ok := modePolicies[mode]; !ok {
+		return nil
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if modeAdmitsWithPolicy(mode, n, noSelfRun...) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 // modeMaySpawn reports whether a turn admitted in mode may delegate to a
 // subagent. The fork has five modes where upstream has three: agent, plan and
@@ -173,30 +228,17 @@ func ModeAllowsMCPTools(mode string) bool {
 // toolCallRefusedByMode reports whether a tool call must be refused at execution
 // time in the given mode, with the refusal text returned as the tool result.
 // Definition filtering already hides restricted tools from the LLM, but a model
-// can still replay a call from earlier history (recorded in another mode), so
-// ask mode re-checks its allowlist here, and plan mode does the same under
-// tools.plan_no_self_run. MCP tool names (server__tool) are not in the ask
-// allowlist and are refused the same way; plan mode keeps them reachable.
-func toolCallRefusedByMode(mode, name string, noSelfRun bool) (string, bool) {
-	name = strings.TrimSpace(name)
-	switch mode {
-	case "ask":
-		if name == "" || askToolSet.Allows(name) {
-			return "", false
-		}
-		return fmt.Sprintf("error: tool %q is not available in Ask mode because it is not read-only", name), true
-	case "plan":
-		if !noSelfRun || name == "" || strings.Contains(name, "__") {
-			return "", false
-		}
-		if ToolSetForMode(mode, noSelfRun).Allows(name) {
-			return "", false
-		}
-		return fmt.Sprintf("error: tool %q is not available in %s mode; "+
-			"the user starts the implementation from the plan card", name, mode), true
-	default:
+// can still replay a call from earlier history (recorded in another mode) or a
+// provider can ignore the offered list, so restricted modes re-check their
+// allowlists here. The same check guards the permission-resume path.
+func toolCallRefusedByMode(mode, name string, noSelfRun ...bool) (string, bool) {
+	if modeAdmitsWithPolicy(mode, name, noSelfRun...) {
 		return "", false
 	}
+	if mode == "plan" && len(noSelfRun) > 0 && noSelfRun[0] {
+		return fmt.Sprintf("error: tool %q is not available in plan mode; the user starts the implementation from the plan card", name), true
+	}
+	return fmt.Sprintf(modePolicies[mode].refusal, name), true
 }
 
 // Unrestricted reports whether the set imposes no name filter.
@@ -229,4 +271,168 @@ func FilterToolDefinitions(defs []llm.ToolDefinition, set ToolSet) []llm.ToolDef
 		}
 	}
 	return out
+}
+
+// Toolsets: the toolsets[] presets of the configuration (config.Toolset).
+//
+// The session is offered the tools of one preset at most: the one it picked
+// (/toolset, kept in the session), else the one its
+// model names (models[].toolset); "default" picks none. The point is context,
+// not permission: a local model with a 49k window that the work only ever asks
+// for a dozen tools should not be sent the schemas of the other forty (about
+// 12k tokens), while a Codex or GPT model on the same configuration keeps
+// every tool.
+//
+// A preset only narrows. It is applied last, to what the mode, the session's
+// switches and a subagent's definition already offer, with the rule a subagent
+// definition's own lists follow (subagents.AllowsTool), and it is resolved for
+// the model a request is built for (toolOffer), so a switch of the model or of
+// the toolset, a config_commit or a model chosen for a spawned child changes
+// the set the next request carries. Nothing is forced in: the loop works
+// without any tool, so a preset that leaves nothing simply offers none.
+//
+// The same check runs when a call is about to execute (toolCallRefused), like
+// the mode's, so a call replayed from history or invented by the model for a
+// tool it was not offered is refused with a clear result before any permission
+// prompt.
+
+// toolOffer is what the requests of a running turn are offered their tools
+// for: the model of the turn's transport and a copy of the preset that applied
+// when the offer was made. A call is judged by the offer of the request that
+// produced it, so neither a switch nor a config_commit earlier in the same
+// batch changes how the rest of the batch is judged; both take effect from the
+// next request.
+type toolOffer struct {
+	model string
+	// toolset is a copy of the preset, nil when nothing restricts the set.
+	toolset *config.Toolset
+}
+
+// activeToolset is the preset whose lists apply to this agent right now: the
+// offer of the request being worked on while a turn runs, else the session's
+// own; nil when nothing restricts the set. A system child (the memory
+// subagent) is out of reach of it: its tool set is fixed by the runtime that
+// launched it, and a preset written for the main loop would strip it.
+func (a *Agent) activeToolset() *config.Toolset {
+	if a == nil || a.cfg == nil || a.state == nil {
+		return nil
+	}
+	if a.subagent != nil && a.subagent.Kind != "" {
+		return nil
+	}
+	a.offerMu.RLock()
+	offer := a.offer
+	a.offerMu.RUnlock()
+	if offer != nil {
+		return offer.toolset
+	}
+	return a.cfg.ResolveToolset(a.state.EffectiveModelID(a.cfg), a.state.EffectiveToolset())
+}
+
+// setOfferModel makes the offer the next requests of the turn are built and
+// judged by: the preset the session's choice and model id resolve to in the
+// configuration now. "" ends the offer and hands the decision back to the
+// session's current settings.
+func (a *Agent) setOfferModel(id string) {
+	var offer *toolOffer
+	if id != "" {
+		offer = &toolOffer{model: id}
+		if ts := a.cfg.ResolveToolset(id, a.state.EffectiveToolset()); ts != nil {
+			offer.toolset = &config.Toolset{
+				Name:            ts.Name,
+				Tools:           append([]string(nil), ts.Tools...),
+				DisallowedTools: append([]string(nil), ts.DisallowedTools...),
+			}
+		}
+	}
+	a.offerMu.Lock()
+	a.offer = offer
+	a.offerMu.Unlock()
+}
+
+// toolsetAllows reports whether a preset offers a tool. A nil preset offers
+// everything.
+func toolsetAllows(ts *config.Toolset, name string) bool {
+	if ts == nil {
+		return true
+	}
+	return subagents.AllowsTool(ts.Tools, ts.DisallowedTools, name)
+}
+
+// filterToolDefsByToolset keeps the definitions a preset offers. Without one
+// it returns defs itself, so a configuration that sets none sends the bytes it
+// always did.
+func filterToolDefsByToolset(defs []llm.ToolDefinition, ts *config.Toolset) []llm.ToolDefinition {
+	if ts == nil {
+		return defs
+	}
+	out := make([]llm.ToolDefinition, 0, len(defs))
+	for _, d := range defs {
+		if toolsetAllows(ts, d.Name) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// sameToolNames reports whether two tool sets name the same tools in the same
+// order, the test for whether a switch moved the set a request carries.
+func sameToolNames(a, b []llm.ToolDefinition) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name {
+			return false
+		}
+	}
+	return true
+}
+
+// narrowToolNamesByToolset is filterToolDefsByToolset for a list of names: the
+// effective set of a spawned child, narrowed by the preset of the model it
+// will run on.
+func narrowToolNamesByToolset(names []string, ts *config.Toolset) []string {
+	if ts == nil {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if toolsetAllows(ts, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// toolsetHidesTool reports whether the active preset leaves a tool out, for
+// the parts of the system prompt that describe one.
+func (a *Agent) toolsetHidesTool(name string) bool {
+	return !toolsetAllows(a.activeToolset(), name)
+}
+
+// toolCallRefusedByToolset reports whether a call must be refused at
+// execution time because the active preset leaves the tool out, with the
+// refusal text returned as the tool result. Definition filtering already hides
+// the tool from the model, but a call can still name it (replayed from history
+// recorded under another toolset, or made up), so the preset is checked again
+// where the mode is.
+func (a *Agent) toolCallRefusedByToolset(name string) (string, bool) {
+	ts := a.activeToolset()
+	if toolsetAllows(ts, name) {
+		return "", false
+	}
+	return fmt.Sprintf("error: tool %q is not offered: this session runs with the toolset %q. Use one of the tools you were given.",
+		name, ts.Name), true
+}
+
+// toolCallRefused is the execution-time gate every call passes before a
+// permission prompt: the mode's allowlist first, then the active toolset.
+// Both the first run of a call and its resume after a permission answer go
+// through it.
+func (a *Agent) toolCallRefused(mode, name string) (string, bool) {
+	if refusal, refused := toolCallRefusedByMode(mode, name, a.cfg.Tools.PlanNoSelfRunEnabled()); refused {
+		return refusal, true
+	}
+	return a.toolCallRefusedByToolset(name)
 }

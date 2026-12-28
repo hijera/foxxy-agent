@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -153,5 +155,54 @@ func TestKeptProcessSettingsFollowTheSessionsLife(t *testing.T) {
 	mgr.markDeleting([]string{"s1"}, false)
 	if _, ok := mgr.keptProcessSettings("s1"); ok {
 		t.Fatal("a deleted session left its settings set aside")
+	}
+}
+
+func TestSessionLoadRejectsSnapshotDeletedBeforeRegistration(t *testing.T) {
+	fs, old := savedState(t, "sess_reused", 2)
+	m := newLoadTestManager(t, t.TempDir(), fs)
+	m.testHooks.afterSnapshotRead = func() {
+		if err := m.DeleteSessionTree(old.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		// The same path exists again before the load resumes. A stat alone
+		// cannot distinguish the two lifetimes.
+		dir, err := fs.EnsureLayout(old.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement := &State{ID: old.ID, SessionDir: dir, CWD: t.TempDir(), Mode: ModeAgent}
+		replacement.SetTitleAuto("replacement")
+		if err := fs.Save(replacement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := m.HandleSessionLoad(t.Context(), acp.SessionLoadParams{SessionID: old.ID, CWD: t.TempDir()})
+	if stale := m.SessionByID(old.ID); stale != nil {
+		stale.SetTitleAuto("stale")
+	}
+	snap, readErr := fs.ReadSnapshot(old.ID)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !errors.Is(err, ErrSessionGone) || m.SessionByID(old.ID) != nil || snap.Meta.TitleAuto != "replacement" {
+		t.Fatalf("load error=%v, live=%t, title=%q", err, m.SessionByID(old.ID) != nil, snap.Meta.TitleAuto)
+	}
+}
+
+func TestSessionLoadMissingIDsDoNotRetainDeletionFlags(t *testing.T) {
+	root := t.TempDir()
+	fs := &FileStore{Root: root}
+	mgr := newLoadTestManager(t, root, fs)
+	for i := range 256 {
+		_, err := mgr.HandleSessionLoad(t.Context(), acp.SessionLoadParams{SessionID: fmt.Sprintf("sess_absent_%d", i)})
+		if err == nil {
+			t.Fatal("unexpected success")
+		}
+	}
+	fs.msgCacheMu.Lock()
+	defer fs.msgCacheMu.Unlock()
+	if n := len(fs.bundleDeletions); n > 0 {
+		t.Errorf("%d stale flags after 256 missed loads", n)
 	}
 }

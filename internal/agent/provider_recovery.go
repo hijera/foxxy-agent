@@ -7,6 +7,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // Provider recovery, from upstream 1.2.9 (#351, issue #246): a failure of the
@@ -82,4 +83,12 @@ func (a *Agent) keepInterruptedAnswer(model, text, reasoning string, segments *s
 	})
 	a.refreshConversationContextUsage(true)
 	return strings.TrimSpace(text) != ""
+}
+
+// keptAnswerOf returns the kept answer as the next request carries it.
+func keptAnswerOf(stored []llm.Message) llm.Message {
+	n := len(stored)
+	answer := stored[n-1]
+	answer.Content = session.StripAssistantContent(answer.Content, session.FollowsTruncated(stored[:n-1]), answer.Truncated)
+	return answer
 }

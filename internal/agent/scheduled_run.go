@@ -131,24 +131,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	if cfg.Subagents.EffectiveMaxDepth() <= 0 {
 		exclusions = append(exclusions, tools.ToolSpawnAgent)
 	}
-	registryNames := registryToolNamesForMode(cfg, mode)
-	resolve := func(mcpTools []string) []string {
-		all := append(append([]string(nil), registryNames...), mcpTools...)
-		if def != nil {
-			return subagents.EffectiveTools(all, ToolSetForMode(mode, cfg.Tools.PlanNoSelfRunEnabled()), def, exclusions)
-		}
-		return subagents.EffectiveTools(all, ToolSetForMode(mode, cfg.Tools.PlanNoSelfRunEnabled()), nil, exclusions)
-	}
-	connectMCP := mode != string(session.ModeAsk)
-	if connectMCP && def != nil {
-		connectMCP = false
-		for _, server := range spec.MCPServerNames {
-			if def.Allows(strings.TrimSpace(server) + "__probe") {
-				connectMCP = true
-				break
-			}
-		}
-	}
+	connectMCP := scheduledRunDialsMCP(mode, def, spec.MCPServerNames)
 
 	model := strings.TrimSpace(spec.Model)
 	unknownModel := ""
@@ -171,6 +154,21 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 		} else {
 			log.Warn("scheduled run: the definition names a reasoning level its model does not offer; the default is used", "job_id", jobID, "agent", def.Name, "reasoning", def.Reasoning, "model", runModel)
 		}
+	}
+
+	// The run's tool set, decided once the MCP names are known. The toolset
+	// the model it runs on names (models[].toolset) applies while it runs,
+	// like a spawned child's (toolsets.go); a toolset that leaves the run
+	// nothing is refused here, as a definition that does is.
+	registryNames := registryToolNamesForMode(cfg, mode)
+	runToolset := cfg.ResolveToolset(session.ResolveModelID(cfg, model), "")
+	resolve := func(mcpTools []string) []string {
+		all := append(append([]string(nil), registryNames...), mcpTools...)
+		effective := subagents.EffectiveTools(all, modeToolNames(mode, all, cfg.Tools.PlanNoSelfRunEnabled()), def, exclusions)
+		if len(narrowToolNamesByToolset(effective, runToolset)) == 0 {
+			return nil
+		}
+		return effective
 	}
 
 	label := strings.TrimSpace(spec.Label)
@@ -260,6 +258,26 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	return snap, nil
 }
 
+// scheduledRunDialsMCP reports whether a scheduled run dials the configured
+// MCP servers at all: only in a mode that offers MCP tools, and under a
+// definition only when it can admit a tool of one of them. The tool names are
+// not known before a server is dialed, so the definition is asked about the
+// server (MayAdmitServer), and the run's tool set then narrows by name.
+func scheduledRunDialsMCP(mode string, def *subagents.Definition, servers []string) bool {
+	if !modeOffersMCP(mode) {
+		return false
+	}
+	if def == nil {
+		return true
+	}
+	for _, server := range servers {
+		if def.MayAdmitServer(server) {
+			return true
+		}
+	}
+	return false
+}
+
 // registryToolNamesForMode lists the built-in tools a session of the mode may
 // call: every registered definition, filtered by the mode's allowlist. The
 // scheduled run's tool set is intersected with it the way a spawn intersects
@@ -275,14 +293,19 @@ func registryToolNamesForMode(cfg *config.Config, mode string) []string {
 }
 
 // lastAssistantPlainText returns the last assistant message with text, or ""
-// when the transcript holds none: the report of a child run.
+// when the transcript holds none: the report of a child run. An answer the
+// output limit cut off and the model continued is several messages of the
+// transcript, and the report is all of it (session.ContinuedAnswer), not the
+// part after the last cut. The placement markers of shared files are for the
+// web UI and stay out of it.
 func lastAssistantPlainText(msgs []llm.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role != llm.RoleAssistant {
 			continue
 		}
 		if s := strings.TrimSpace(msgs[i].Content); s != "" {
-			return msgs[i].Content
+			// Trim only after joining so spaces at fragment boundaries survive.
+			return strings.TrimSpace(session.WithoutArtifactMarkers(session.ContinuedAnswer(msgs, i)))
 		}
 	}
 	return ""

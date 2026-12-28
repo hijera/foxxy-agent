@@ -754,11 +754,10 @@ func digestSummaries(rows []llm.Message) string {
 			b.WriteString("\n\n")
 		}
 		text := row.Content
-		if prompt, summary, ok := SplitInTurnSummary(text); ok {
+		if prompt, summary, ok := SplitInTurnSummary(row); ok {
 			start = b.Len()
 			b.WriteString(clipText(strings.TrimSpace(prompt), sessionDigestMessageBytes))
-			b.WriteString("\n\n")
-			b.WriteString(inTurnSummaryPreamble)
+			b.WriteString(text[len(prompt) : len(text)-len(summary)])
 			end = b.Len()
 			text = summary
 		}

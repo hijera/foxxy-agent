@@ -47,7 +47,10 @@ func EditorNote(cwd string, snap ideenv.Snapshot) string {
 		return filepath.ToSlash(p)
 	}
 	var b strings.Builder
-	b.WriteString("<foxxycode_ide_context>\n# Active File\n")
+	b.WriteString("<foxxycode_ide_context>\n")
+	b.WriteString("This snapshot covers only open editors. Other files may exist in the workspace. ")
+	b.WriteString("Use the read tool when available to check a requested path before reporting it missing.\n\n")
+	b.WriteString("# Active File\n")
 	if af := rel(snap.ActiveFile); af != "" {
 		b.WriteString(af)
 	} else {

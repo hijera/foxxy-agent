@@ -164,7 +164,8 @@ func pagedSession(t *testing.T, turns int) (*Server, string) {
 }
 
 type pagedMessagesBody struct {
-	Messages []struct {
+	SessionCreatedAt string `json:"sessionCreatedAt"`
+	Messages         []struct {
 		Role       string `json:"role"`
 		Content    string `json:"content"`
 		ToolCallID string `json:"tool_call_id"`
@@ -202,6 +203,9 @@ func TestSessionMessagesReadsAPage(t *testing.T) {
 	rec, full := getPaged(t, srv, base)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if full.SessionCreatedAt == "" {
+		t.Fatal("missing session creation time")
 	}
 	if len(full.Messages) != 20 || full.Window.Offset != 0 || full.Window.Total != 20 {
 		t.Fatalf("full read: %d messages, window %+v", len(full.Messages), full.Window)

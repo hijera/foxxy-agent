@@ -31,5 +31,6 @@ func executePlanExit(_ context.Context, _ string, env *tooling.Env) (string, err
 	if err := env.SetSessionMode("agent"); err != nil {
 		return "", err
 	}
+	env.NextMode = "agent"
 	return "switched session to agent mode", nil
 }

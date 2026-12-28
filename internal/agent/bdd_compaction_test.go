@@ -29,15 +29,38 @@ type bddCompactionProvider struct {
 	// toolCall, when set, is what the first Stream answers with; the second
 	// answers with plain text, so a turn that calls a tool still ends.
 	toolCall *llm.ToolCall
+	// streamErr, when set, is what every Stream refuses with.
+	streamErr error
+	// completeLimit, when positive, is the length of a summarization request
+	// (its transcript message) the provider still accepts; a longer one is
+	// refused as too large for the model's window, and counted.
+	completeLimit   int
+	completeRefused int
+	// summaryPad, when positive, pads every summary to about that many estimate
+	// tokens, so a scenario can grow a chain of summaries past its share.
+	summaryPad int
 }
 
 func (p *bddCompactionProvider) Complete(_ context.Context, messages []llm.Message, _ []llm.ToolDefinition) (*llm.Response, error) {
 	p.completeSeen = append(p.completeSeen, append([]llm.Message(nil), messages...))
-	return &llm.Response{Content: "CANNED-SUMMARY of the earlier exchanges", StopReason: "end_turn"}, nil
+	if p.completeLimit > 0 && len(messages[len(messages)-1].Content) > p.completeLimit {
+		p.completeRefused++
+		return nil, fmt.Errorf("400 Bad Request: This model's maximum context length is 8192 tokens. However, your messages resulted in 12000 tokens. Please reduce the length of the messages.")
+	}
+	// Numbered by call, so a scenario that compacts twice can tell the summaries
+	// apart.
+	summary := fmt.Sprintf("CANNED-SUMMARY %d of the earlier exchanges", len(p.completeSeen))
+	if p.summaryPad > 0 {
+		summary += " " + strings.Repeat("x", p.summaryPad*3)
+	}
+	return &llm.Response{Content: summary, StopReason: "end_turn"}, nil
 }
 
 func (p *bddCompactionProvider) Stream(_ context.Context, messages []llm.Message, _ []llm.ToolDefinition, onChunk func(llm.StreamChunk)) (*llm.Response, error) {
 	p.streamSeen = append(p.streamSeen, append([]llm.Message(nil), messages...))
+	if p.streamErr != nil {
+		return nil, p.streamErr
+	}
 	if p.toolCall != nil {
 		tc := *p.toolCall
 		p.toolCall = nil
@@ -71,6 +94,18 @@ type compactionFeatureState struct {
 	// filler pads every answer, so a scenario can build a history no single
 	// summarization request can hold.
 	filler string
+	// stop and runErr are how the turn of a scenario meant to fail ended.
+	stop   string
+	runErr error
+	// compactions records, for every compaction a scenario ran, the index of
+	// its first summarization request and the summary row it inserted.
+	compactions []compactionRecord
+}
+
+type compactionRecord struct {
+	firstRequest int
+	summary      string
+	merged       int
 }
 
 func (s *compactionFeatureState) reset() error {
@@ -80,6 +115,8 @@ func (s *compactionFeatureState) reset() error {
 	s.exchanges = 0
 	s.beforeUsed = 0
 	s.filler = ""
+	s.stop, s.runErr = "", nil
+	s.compactions = nil
 	return nil
 }
 
@@ -162,8 +199,9 @@ func (s *compactionFeatureState) foldsOpenCodeSummary() error {
 		return fmt.Errorf("summarizer did not use the archived summary in place of the folded exchange: %s", request)
 	}
 	window := session.MessagesForLLM(s.st.GetMessages())
-	if len(window) == 0 || !window[0].CompactionSummary || !strings.Contains(window[0].Content, "CANNED-SUMMARY") {
-		return fmt.Errorf("the replay window does not start at the new summary: %+v", window)
+	if len(window) < 2 || !strings.Contains(window[0].Content, "LEGACY-SUMMARY") ||
+		!window[1].CompactionBlock || !strings.Contains(window[1].Content, "CANNED-SUMMARY") {
+		return fmt.Errorf("the replay window does not keep the legacy summary ahead of the new block: %+v", window)
 	}
 	return nil
 }
@@ -172,12 +210,190 @@ func (s *compactionFeatureState) compactSession() error {
 	if s.ag == nil {
 		return fmt.Errorf("no session prepared")
 	}
+	first := len(s.provider.completeSeen)
 	res, err := s.ag.CompactSession(context.Background(), CompactOptions{})
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(res.Summary) == "" {
 		return fmt.Errorf("compaction returned an empty summary")
+	}
+	row := ""
+	for _, m := range s.st.GetMessages() {
+		if m.CompactionSummary && strings.Contains(m.Content, res.Summary) {
+			row = m.Content
+		}
+	}
+	if row == "" {
+		return fmt.Errorf("no summary row carries the summary %q", res.Summary)
+	}
+	s.compactions = append(s.compactions, compactionRecord{firstRequest: first, summary: row, merged: res.MergedSummaries})
+	return nil
+}
+
+func (s *compactionFeatureState) summarizerWritesSummariesOf(tokens int) error {
+	s.provider.summaryPad = tokens
+	return nil
+}
+
+func (s *compactionFeatureState) compactedTimesWithExchangesBetween(times, exchanges int) error {
+	for i := 0; i < times; i++ {
+		if i > 0 {
+			if err := s.moreExchangesAdded(exchanges); err != nil {
+				return err
+			}
+		}
+		if err := s.compactSession(); err != nil {
+			return fmt.Errorf("compaction %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) aCompactionMergedTheEarliestSummaries() error {
+	merges := 0
+	for _, c := range s.compactions {
+		if c.merged > 0 {
+			merges++
+		}
+	}
+	if merges == 0 {
+		return fmt.Errorf("no compaction merged summaries")
+	}
+	window := session.MessagesForLLM(s.st.GetMessages())
+	if len(window) == 0 || !window[0].CompactionSummary || window[0].CompactionBlock {
+		return fmt.Errorf("the window does not open with a merged row that starts the chain: %+v", window[0])
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) transcriptKeepsEverySummaryRow() error {
+	joined := transcriptText(s.st.GetMessages())
+	for i, c := range s.compactions {
+		if !strings.Contains(joined, c.summary) {
+			return fmt.Errorf("summary row %d is gone from the transcript", i+1)
+		}
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) nextRequestCarriesUnderAThirdOfTheWindowInSummaries() error {
+	req, err := s.nextLLMRequest()
+	if err != nil {
+		return err
+	}
+	tokens := 0
+	for _, m := range req {
+		if m.CompactionSummary {
+			tokens += session.EstimateContextTokens(m.Content)
+		}
+	}
+	if window := s.ag.cfg.Models[0].MaxContextTokens; tokens*3 >= window {
+		return fmt.Errorf("the request carries %d tokens of summaries, a third of the window is %d", tokens, window/3)
+	}
+	return nil
+}
+
+// moreExchangesAdded appends exchanges numbered after the ones the session
+// already has, the way a few more turns would leave them.
+func (s *compactionFeatureState) moreExchangesAdded(n int) error {
+	if s.st == nil {
+		return fmt.Errorf("no session prepared")
+	}
+	for i := s.exchanges + 1; i <= s.exchanges+n; i++ {
+		s.st.AddMessage(llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf("question %d", i)})
+		s.st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: fmt.Sprintf("answer %d%s", i, s.filler)})
+	}
+	s.exchanges += n
+	return nil
+}
+
+func (s *compactionFeatureState) firstSummaryUnchanged() error {
+	if len(s.compactions) < 2 {
+		return fmt.Errorf("the scenario compacted %d times, want at least twice", len(s.compactions))
+	}
+	want := s.compactions[0].summary
+	for _, m := range s.st.GetMessages() {
+		if m.CompactionSummary {
+			if m.Content != want {
+				return fmt.Errorf("the first summary row reads %q, want it unchanged: %q", m.Content, want)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no compaction summary row in transcript")
+}
+
+// secondSummarizationRequest is the user message of the first summarization
+// request the second compaction sent.
+func (s *compactionFeatureState) secondSummarizationRequest() (string, error) {
+	if len(s.compactions) < 2 {
+		return "", fmt.Errorf("the scenario compacted %d times, want at least twice", len(s.compactions))
+	}
+	req := s.provider.completeSeen[s.compactions[1].firstRequest]
+	return req[len(req)-1].Content, nil
+}
+
+func (s *compactionFeatureState) secondRequestRetellsOnly(from, to int) error {
+	content, err := s.secondSummarizationRequest()
+	if err != nil {
+		return err
+	}
+	start := strings.Index(content, "<transcript>")
+	end := strings.LastIndex(content, "</transcript>")
+	if start < 0 || end < start {
+		return fmt.Errorf("the summarization request has no transcript: %q", content)
+	}
+	transcript := content[start:end]
+	for i := 1; i <= s.exchanges; i++ {
+		in := strings.Contains(transcript, fmt.Sprintf("question %d\n", i)) || strings.Contains(transcript, fmt.Sprintf("answer %d\n", i))
+		if want := i >= from && i <= to; in != want {
+			return fmt.Errorf("exchange %d in the transcript to retell = %v, want %v: %q", i, in, want, transcript)
+		}
+	}
+	if strings.Contains(transcript, "CANNED-SUMMARY") {
+		return fmt.Errorf("the transcript to retell carries an earlier summary: %q", transcript)
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) secondRequestShowsFirstSummary() error {
+	content, err := s.secondSummarizationRequest()
+	if err != nil {
+		return err
+	}
+	before, _, _ := strings.Cut(content, "<transcript>")
+	if !strings.Contains(before, "CANNED-SUMMARY 1") {
+		return fmt.Errorf("the first summary is not shown ahead of the transcript: %q", content)
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) nextRequestCarriesBothSummariesThenTail(keep int) error {
+	req, err := s.nextLLMRequest()
+	if err != nil {
+		return err
+	}
+	var history []llm.Message
+	for _, m := range req {
+		if m.Role != llm.RoleSystem {
+			history = append(history, m)
+		}
+	}
+	var want []string
+	for _, c := range s.compactions {
+		want = append(want, c.summary)
+	}
+	for i := s.exchanges - keep + 1; i <= s.exchanges; i++ {
+		want = append(want, fmt.Sprintf("question %d", i), fmt.Sprintf("answer %d%s", i, s.filler))
+	}
+	if len(history) < len(want) {
+		return fmt.Errorf("the request carries %d history messages, want at least %d: %s", len(history), len(want), transcriptText(history))
+	}
+	for i, w := range want {
+		if history[i].Content != w {
+			return fmt.Errorf("history message %d = %q, want %q", i, history[i].Content, w)
+		}
 	}
 	return nil
 }
@@ -275,7 +491,7 @@ func (s *compactionFeatureState) nextRequestStartsFromSummary() error {
 		if m.Role == llm.RoleSystem {
 			continue
 		}
-		if !m.CompactionSummary || !strings.Contains(m.Content, "CANNED-SUMMARY") {
+		if !m.CompactionSummary || (!strings.Contains(m.Content, "CANNED-SUMMARY") && !strings.Contains(m.Content, "LEGACY-SUMMARY")) {
 			return fmt.Errorf("first history message is not the compaction summary: %+v", m)
 		}
 		return nil
@@ -321,6 +537,93 @@ func (s *compactionFeatureState) nextRequestOmitsOlderExchanges() error {
 func (s *compactionFeatureState) userSendsNewPrompt() error {
 	_, err := s.ag.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: "probe prompt"}})
 	return err
+}
+
+// contextWindowIs sets the window the model entry declares, which is what the
+// trigger measures against and what an overflow error reports.
+func (s *compactionFeatureState) contextWindowIs(tokens int) error {
+	if s.ag == nil {
+		return fmt.Errorf("no session prepared")
+	}
+	s.ag.cfg.Models[0].MaxContextTokens = tokens
+	return nil
+}
+
+// providerRefusesEveryTurnRequest makes every model call of the turn fail the
+// way a backend answers a request that does not fit: a 404 whose body names the
+// limit. The summarizer's calls (Complete) are not the turn's and are answered.
+func (s *compactionFeatureState) providerRefusesEveryTurnRequest(body string) error {
+	s.provider.streamErr = fmt.Errorf("provider %q (http://127.0.0.1:8080/v1): openai stream: POST %q: 404 Not Found %q",
+		"local", "http://127.0.0.1:8080/v1/chat/completions", body)
+	return nil
+}
+
+func (s *compactionFeatureState) userSendsPromptAndTheTurnFails() error {
+	s.stop, s.runErr = s.ag.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: "resume"}})
+	if s.runErr == nil {
+		return fmt.Errorf("the turn ended with stop reason %q and no error", s.stop)
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) turnWasRefusedWithAnExplanation() error {
+	if s.stop != string(acp.StopReasonRefused) {
+		return fmt.Errorf("stop reason = %q, want %q", s.stop, acp.StopReasonRefused)
+	}
+	if !strings.HasPrefix(s.runErr.Error(), "context window exceeded") {
+		return fmt.Errorf("the error does not start by saying the context window was exceeded: %v", s.runErr)
+	}
+	return nil
+}
+
+func (s *compactionFeatureState) errorSays(want string) error {
+	if !strings.Contains(s.runErr.Error(), want) {
+		return fmt.Errorf("the error does not say %q: %v", want, s.runErr)
+	}
+	return nil
+}
+
+// turnRequestSentTwice holds the story of a turn whose request was refused as
+// too large: the loop compacted the turn once (a summary row folds the earlier
+// exchanges, the prompt stays), asked the same step again, was refused again
+// and stopped - it neither gave up at the first refusal nor went on asking.
+func (s *compactionFeatureState) turnRequestSentTwice() error {
+	if got := len(s.provider.streamSeen); got != 2 {
+		return fmt.Errorf("the turn's request was sent %d times, want twice", got)
+	}
+	if len(s.provider.completeSeen) != 1 {
+		return fmt.Errorf("the summarizer was called %d times, want once", len(s.provider.completeSeen))
+	}
+	// The exchanges here are a few words each, so the summary row is no smaller
+	// than what it replaced; that the second request is smaller is held by
+	// features/context_in_turn_compaction.feature, over a history with some bulk.
+	second := s.provider.streamSeen[1]
+	if !strings.Contains(transcriptText(second), "resume") {
+		return fmt.Errorf("the request sent after the compaction lost the prompt")
+	}
+	folded := false
+	for _, m := range second {
+		folded = folded || (m.CompactionSummary && strings.Contains(m.Content, "CANNED-SUMMARY"))
+	}
+	if !folded {
+		return fmt.Errorf("the request sent after the compaction does not start from the summary: %s", transcriptText(second))
+	}
+	return nil
+}
+
+// summarizerRefusesLargeRequests gives the summarizer a window of its own that
+// is smaller than the pass the fold sizes for it: the situation of a backend
+// whose real window is below the one it was configured with.
+func (s *compactionFeatureState) summarizerRefusesLargeRequests() error {
+	s.provider.completeLimit = 1500
+	return nil
+}
+
+func (s *compactionFeatureState) summarizerRefusedARequestAsTooLarge() error {
+	if s.provider.completeRefused == 0 {
+		return fmt.Errorf("the summarizer never refused a request, so nothing was asked again with less")
+	}
+	return nil
 }
 
 func (s *compactionFeatureState) agentRepliesSuccessfully() error {
@@ -395,10 +698,6 @@ func (s *compactionFeatureState) reportedACPUsageMatchesContext() error {
 	wantConversation := conversationTokens(window, s.ag.modelReadsImages())
 	if b.Conversation != wantConversation {
 		return fmt.Errorf("conversation tokens = %d, want %d", b.Conversation, wantConversation)
-	}
-	wantSummary := session.EstimateContextTokens(compactionSummaryText(window))
-	if b.Summary != wantSummary {
-		return fmt.Errorf("summary tokens = %d, want %d", b.Summary, wantSummary)
 	}
 	if used != b.EstimatedTotal {
 		return fmt.Errorf("ACP used = %d, context breakdown total = %d", used, b.EstimatedTotal)
@@ -617,19 +916,37 @@ func initializeCompactionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the summarizer reads "([^"]+)" from the older turn$`, s.summarizerReads)
 	sc.Step(`^the summarizer does not read the kept turns$`, s.summarizerOmitsKeptTurns)
 	sc.Step(`^the session is compacted keeping the last 2 user turns$`, s.compactSession)
+	sc.Step(`^(\d+) more exchanges are added to the session$`, s.moreExchangesAdded)
+	sc.Step(`^the summarizer writes summaries of (\d+) tokens$`, s.summarizerWritesSummariesOf)
+	sc.Step(`^the session is compacted (\d+) times, with (\d+) exchanges added before each compaction after the first$`, s.compactedTimesWithExchangesBetween)
+	sc.Step(`^a compaction merged the earliest summaries into one row that starts the chain$`, s.aCompactionMergedTheEarliestSummaries)
+	sc.Step(`^the transcript still contains every summary row that was written$`, s.transcriptKeepsEverySummaryRow)
+	sc.Step(`^the next LLM request carries less than a third of the window in summaries$`, s.nextRequestCarriesUnderAThirdOfTheWindowInSummaries)
+	sc.Step(`^the first summary is still in the transcript, unchanged$`, s.firstSummaryUnchanged)
+	sc.Step(`^the second summarization request retells only exchanges (\d+) to (\d+)$`, s.secondRequestRetellsOnly)
+	sc.Step(`^the second summarization request shows the first summary as earlier context$`, s.secondRequestShowsFirstSummary)
+	sc.Step(`^the next LLM request carries both summaries in order, then the last (\d+) exchanges verbatim$`, s.nextRequestCarriesBothSummariesThenTail)
 	sc.Step(`^the compaction summary is inserted into the transcript$`, s.summaryInsertedIntoTranscript)
 	sc.Step(`^the transcript still contains all (\d+) original exchanges$`, func(int) error { return s.transcriptContainsAllExchanges() })
 	sc.Step(`^the next LLM request starts from the summary$`, s.nextRequestStartsFromSummary)
 	sc.Step(`^the next LLM request contains the last (\d+) exchanges verbatim$`, s.nextRequestContainsLastExchanges)
 	sc.Step(`^the next LLM request does not contain the older exchanges$`, s.nextRequestOmitsOlderExchanges)
 	sc.Step(`^the user sends a new prompt$`, s.userSendsNewPrompt)
+	sc.Step(`^the model's context window is (\d+) tokens$`, s.contextWindowIs)
+	sc.Step(`^the provider refuses every request of the turn: "([^"]+)"$`, s.providerRefusesEveryTurnRequest)
+	sc.Step(`^the user sends a new prompt and the turn fails$`, s.userSendsPromptAndTheTurnFails)
+	sc.Step(`^the turn is refused with an explanation that the context window was exceeded$`, s.turnWasRefusedWithAnExplanation)
+	sc.Step(`^the error says "([^"]+)"$`, s.errorSays)
+	sc.Step(`^the turn's request was sent twice, before and after the compaction$`, s.turnRequestSentTwice)
+	sc.Step(`^the summarizer refuses requests larger than its window$`, s.summarizerRefusesLargeRequests)
+	sc.Step(`^the summarizer refused a request as too large$`, s.summarizerRefusedARequestAsTooLarge)
 	sc.Step(`^the agent replies successfully$`, s.agentRepliesSuccessfully)
 	sc.Step(`^the LLM request for that reply starts from the summary$`, s.nextRequestStartsFromSummary)
 	sc.Step(`^the ACP client has observed the context usage before compaction$`, s.clientObservedContextUsageBeforeCompaction)
 	sc.Step(`^the ACP client receives a smaller context usage update$`, s.clientReceivesSmallerContextUsage)
 	sc.Step(`^the reported ACP usage matches the compacted LLM context$`, s.reportedACPUsageMatchesContext)
 	sc.Step(`^OpenCode previously summarized the first exchange$`, s.seedOpenCodeSummary)
-	sc.Step(`^Coddy folds the OpenCode summary into its new summary$`, s.foldsOpenCodeSummary)
+	sc.Step(`^FoxxyCode keeps the OpenCode summary ahead of its new summary$`, s.foldsOpenCodeSummary)
 	sc.Step(`^the summarizer model has room for only part of the history per request$`, s.summarizerFitsPartOfTheHistory)
 	sc.Step(`^the summarizer was called more than once$`, s.summarizerCalledMoreThanOnce)
 	sc.Step(`^every summarization request after the first carries the summary so far$`, s.laterRequestsCarryTheSummarySoFar)

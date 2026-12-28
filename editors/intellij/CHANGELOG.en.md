@@ -7,7 +7,28 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-26
+## Unreleased — 2026-12-28
+
+**Continuing a long task.**
+When a single turn fills the model’s context window, the agent can summarize earlier steps and continue working. This also helps when the request still exceeds the limit after `/compact`. An empty reply no longer triggers another summary of the same step.
+
+**Tools in Ask, Plan and Docs.**
+Before running a tool, the agent checks whether the current mode allows it. A tool used in a previous mode can no longer bypass that check.
+
+**Sending messages while the agent is busy.**
+You can send a follow-up as soon as the Stop button appears. In Steer mode the agent can answer several follow-ups together. Choose After turn to run each message separately in the order you sent it. Press Tab to use the other mode for one message.
+
+**Recovering drafts.**
+If the server refuses a message or the queue is full, messages and attachments return to the original draft in order, ahead of any newer text. A new chat that reuses a deleted chat’s ID no longer inherits its draft or title. If a branch is unavailable, the start screen keeps your draft and branch selection for a retry.
+
+**Checking files outside the open tabs.**
+The agent keeps the current file list if a hook blocks a write or the write is cancelled before it starts.
+The agent now gets a reminder that other files can exist in the project and should check the requested path before reporting a missing file.
+
+**Reading files changed outside the IDE.**
+The agent reads the current file from disk after an external edit. Unsaved changes in the editor still take priority.
+
+## 0.3.79 — 2026-12-26
 
 **Test the provider connection before saving.**
 During setup, **Test connection** requests the provider’s model list using your current proxy settings. If the proxy is unreachable or the list is empty, the wizard explains the problem. Your settings are saved only when you choose **Save and continue**. If the recommended model is missing, choose a chat model even when the list has only one entry. You can also type a model ID and save it while the list loads in the background. Switching providers clears the previous API key and custom address. With a blank OpenAI-compatible address, you can use **Refresh** even if the key field is empty. The wizard checks the NeuralDeep domain before loading models or saving settings. Restarting setup keeps your other providers and models. Loading the catalog no longer changes a model ID you typed.

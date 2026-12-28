@@ -577,6 +577,79 @@ func TestDeleteEmptySessionTreeLeavesAnActiveTurnAlone(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionTreeRetiresDetachedTitleWriter(t *testing.T) {
+	m, store, root := newSubagentTestManager(t)
+	parent := newParent(t, m, root)
+	parent.AddMessage(llm.Message{Role: llm.RoleUser, Content: "throwaway question"})
+	if err := m.DeleteSessionTree(parent.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A title completion holds the old State even after deletion. Reuse
+	// the directory so a missing parent cannot mask a stale save.
+	dir := store.SessionPath(parent.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent.SetTitleAuto("late title")
+	if err := store.Save(parent); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("retired writer touched a deleted session: files=%v err=%v", files, err)
+	}
+}
+
+func TestDeleteSessionTreeRetiresUnloadedWriterOnIDReuse(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deferred bool
+	}{{"immediate", false}, {"deferred", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, store, root := newSubagentTestManager(t)
+			m.SetDeferNewSessionBundle(tc.deferred)
+			prompt := func(st *session.State, text string) {
+				t.Helper()
+				_, err := m.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: st.ID, Prompt: []acp.ContentBlock{{Type: "text", Text: text}}}, nil, nil)
+				if err != nil || st.BundleDeferred() || !store.HasPersistedSnapshot(st.ID) {
+					t.Fatalf("first prompt did not create the bundle: %v", err)
+				}
+			}
+			old := newParent(t, m, root)
+			if old.BundleDeferred() != tc.deferred {
+				t.Fatal("unexpected initial bundle state")
+			}
+			prompt(old, "old question")
+			m.ForgetLiveSession(old.ID)
+			// An unload alone still allows title generation to finish.
+			old.SetTitleAuto("first title")
+			snap, err := store.ReadSnapshot(old.ID)
+			if err != nil || snap.Meta.TitleAuto != "first title" {
+				t.Fatalf("unload prevented the title from being saved: %v", err)
+			}
+			if err := m.DeleteSessionTree(old.ID, nil); err != nil {
+				t.Fatal(err)
+			}
+			current, err := m.EnsureHTTPSessionAs(t.Context(), old.ID, root, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompt(current, "new question")
+			current.SetTitleAuto("new title")
+			old.SetTitleAuto("stale title")
+			if err := store.Save(old); err != nil {
+				t.Fatal(err)
+			}
+			snap, err = store.ReadSnapshot(old.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.Meta.TitleAuto != "new title" || len(snap.Messages) != 1 || snap.Messages[0].Content != "new question" {
+				t.Fatalf("stale writer changed replacement: title=%q messages=%+v", snap.Meta.TitleAuto, snap.Messages)
+			}
+		})
+	}
+}
+
 func TestDeleteEmptySessionTreeRemovesAnEmptyBundle(t *testing.T) {
 	m, store, root := newSubagentTestManager(t)
 	parent := newParent(t, m, root)

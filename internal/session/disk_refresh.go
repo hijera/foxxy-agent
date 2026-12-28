@@ -87,19 +87,21 @@ func (s *State) markRestoredSidecarsSaved() {
 // revisions. A missing file is a state of its own, so a history written later
 // by another process still reads as a change.
 func statMessages(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, messagesFile))
+	stamp, _ := statDiskFile(filepath.Join(dir, messagesFile))
+	return stamp
 }
 
 func statMeta(dir string) diskStamp {
-	return statDiskFile(filepath.Join(dir, sessionMetaFile))
+	stamp, _ := statDiskFile(filepath.Join(dir, sessionMetaFile))
+	return stamp
 }
 
-func statDiskFile(path string) diskStamp {
+func statDiskFile(path string) (diskStamp, error) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return diskStamp{set: true}
+		return diskStamp{set: true}, err
 	}
-	return diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}
+	return diskStamp{set: true, exists: true, size: st.Size(), modTime: st.ModTime()}, nil
 }
 
 // sameFile reports whether two stamps describe the same file contents.
@@ -141,6 +143,17 @@ func (s *State) stampCurrentMessages(file diskStamp, rev, editRev uint64) {
 	s.mu.Lock()
 	s.diskMsgs = file
 	s.mu.Unlock()
+}
+
+// SessionCreatedAt identifies this bundle across reloads. Legacy bundles
+// and sessions that have not yet been saved have no creation stamp.
+func (s *State) SessionCreatedAt() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.persistedMeta == nil {
+		return ""
+	}
+	return s.persistedMeta.CreatedAt
 }
 
 func (s *State) lastPersistedMeta() (SessionMeta, bool) {

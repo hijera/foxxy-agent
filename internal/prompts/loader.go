@@ -121,27 +121,43 @@ type TemplateData struct {
 // sections/ (see sections.go). On-disk custom prompts keep the legacy
 // one-file-per-mode shape described by loadSource.
 
-// Render renders the prompt template for the given mode with the provided data.
-// promptsDir must be empty to use built-in templates; otherwise it is a directory that
-// contains the files named agentFile, planFile, and docsFile plus askFile.
-// mode must be "agent", "plan", "docs", or "ask". Unknown modes use the agent template file.
-func Render(mode, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, error) {
-	return RenderForFamily(mode, "", promptsDir, agentFile, planFile, docsFile, askFile, data)
+// Templates says where the template of each mode is read from: the built-in
+// ones when Dir is empty, else the file named for the mode under Dir. A name
+// left empty is the mode's default file. Variants selects provider-specific
+// templates, most-specific first, before the base file.
+type Templates struct {
+	Dir      string
+	Agent    string
+	Plan     string
+	Docs     string
+	Ask      string
+	Variants []string
 }
 
-// RenderForFamily is Render with a provider family. When family is non-empty it selects the
-// per-family template variant (for example agent.anthropic.md), falling back to the base
-// per-mode template when the variant does not exist. family "" behaves exactly like Render.
-func RenderForFamily(mode, family, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, error) {
-	return RenderForVariants(mode, familyVariants(family), promptsDir, agentFile, planFile, docsFile, askFile, data)
+// file is the template file name for mode; an unknown mode reads the agent
+// template.
+func (t Templates) file(mode string) string {
+	fn := t.Agent
+	switch mode {
+	case "plan":
+		fn = t.Plan
+	case "docs":
+		fn = t.Docs
+	case "ask":
+		fn = t.Ask
+	case "debug":
+		fn = fileDebug
+	}
+	if fn = strings.TrimSpace(fn); fn != "" {
+		return fn
+	}
+	return fileNameForMode(mode)
 }
 
-// RenderForVariants is Render with an ordered list of variant keys, most-specific first
-// (for example model-reference slug, API-model slug, then provider family). Embedded prompts
-// resolve the manifest and each fragment across that list; custom prompt directories select
-// the first complete <mode>.<key>.md file. A nil or empty list behaves exactly like Render.
-func RenderForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, error) {
-	src, err := loadSource(mode, variants, promptsDir, agentFile, planFile, docsFile, askFile)
+// Render renders the prompt template for the given mode with the provided data,
+// read from tpl. Unknown modes use the agent template.
+func Render(mode string, tpl Templates, data TemplateData) (string, error) {
+	src, err := loadSource(mode, tpl)
 	if err != nil {
 		return "", err
 	}
@@ -157,6 +173,17 @@ func RenderForVariants(mode string, variants []string, promptsDir, agentFile, pl
 	}
 
 	return strings.TrimSpace(b.String()), nil
+}
+
+// RenderForFamily renders the provider-family variant when one exists.
+func RenderForFamily(mode, family string, tpl Templates, data TemplateData) (string, error) {
+	tpl.Variants = familyVariants(family)
+	return Render(mode, tpl, data)
+}
+
+// RenderForVariants renders the most-specific available provider variant.
+func RenderForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, error) {
+	return Render(mode, Templates{Dir: promptsDir, Agent: agentFile, Plan: planFile, Docs: docsFile, Ask: askFile, Variants: variants}, data)
 }
 
 // RenderSource renders a template given as text with the same data a mode
@@ -179,34 +206,33 @@ func RenderSource(name, src string, data TemplateData) (string, error) {
 // execute), and reports which one it was: true for the template. The fallback
 // carries none of the blocks of data, so a caller that must deliver one of
 // them (the AGENTS.md documents) appends it.
-func RenderChecked(mode, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, bool) {
-	return RenderCheckedForVariants(mode, nil, promptsDir, agentFile, planFile, docsFile, askFile, data)
+func RenderChecked(mode string, tpl Templates, data TemplateData) (string, bool) {
+	s, err := Render(mode, tpl, data)
+	if err != nil {
+		return fallbackPrompt(mode, data.CWD), false
+	}
+	return s, true
 }
 
-// RenderWithFallback renders the standard template or a safe default on error.
+// RenderWithFallback renders a template or the safe fallback.
 func RenderWithFallback(mode, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) string {
 	return RenderWithFallbackForVariants(mode, nil, promptsDir, agentFile, planFile, docsFile, askFile, data)
 }
 
-// RenderWithFallbackForFamily renders the per-family prompt and returns a safe default on error.
+// RenderWithFallbackForFamily renders a provider-family template or the safe fallback.
 func RenderWithFallbackForFamily(mode, family, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) string {
 	return RenderWithFallbackForVariants(mode, familyVariants(family), promptsDir, agentFile, planFile, docsFile, askFile, data)
 }
 
-// RenderWithFallbackForVariants renders the most-specific available variant and returns a
-// safe default on error.
+// RenderWithFallbackForVariants renders a provider variant or the safe fallback.
 func RenderWithFallbackForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) string {
 	s, _ := RenderCheckedForVariants(mode, variants, promptsDir, agentFile, planFile, docsFile, askFile, data)
 	return s
 }
 
-// RenderCheckedForVariants reports whether the selected provider template rendered.
+// RenderCheckedForVariants reports whether a provider variant rendered.
 func RenderCheckedForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string, data TemplateData) (string, bool) {
-	s, err := RenderForVariants(mode, variants, promptsDir, agentFile, planFile, docsFile, askFile, data)
-	if err != nil {
-		return fallbackPrompt(mode, data.CWD), false
-	}
-	return s, true
+	return RenderChecked(mode, Templates{Dir: promptsDir, Agent: agentFile, Plan: planFile, Docs: docsFile, Ask: askFile, Variants: variants}, data)
 }
 
 // familyVariants wraps a single family key into a variant list (empty family -> nil).
@@ -252,33 +278,17 @@ func fileNameForMode(mode string) string {
 	}
 }
 
-// loadSource returns the template source: files from promptsDir when set, built-in otherwise.
-// variants is an ordered list of keys tried most-specific first (agent.<key>.md); the base
-// file is always the final fallback (embedded for built-ins, on-disk for promptsDir).
-func loadSource(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string) (string, error) {
-	dir := strings.TrimSpace(promptsDir)
+// loadSource returns the template source: the mode's file under tpl.Dir when
+// set, built-in otherwise.
+func loadSource(mode string, tpl Templates) (string, error) {
+	dir := strings.TrimSpace(tpl.Dir)
 	if dir == "" {
-		return assembleEmbeddedSource(mode, variants), nil
+		return assembleEmbeddedSource(mode, tpl.Variants), nil
 	}
 
-	base := strings.TrimSpace(agentFile)
-	switch mode {
-	case "plan":
-		base = strings.TrimSpace(planFile)
-	case "docs":
-		base = strings.TrimSpace(docsFile)
-	case "ask":
-		base = strings.TrimSpace(askFile)
-	case "debug":
-		base = fileDebug
-	}
-	if base == "" {
-		base = fileNameForMode(mode)
-	}
-
-	// Prefer variant files on disk (most-specific first), then fall back to the base file.
-	candidates := make([]string, 0, len(variants)+1)
-	seen := make(map[string]struct{}, len(variants)+1)
+	base := tpl.file(mode)
+	candidates := make([]string, 0, len(tpl.Variants)+1)
+	seen := make(map[string]struct{}, len(tpl.Variants)+1)
 	add := func(fn string) {
 		if _, dup := seen[fn]; dup {
 			return
@@ -286,7 +296,7 @@ func loadSource(mode string, variants []string, promptsDir, agentFile, planFile,
 		seen[fn] = struct{}{}
 		candidates = append(candidates, fn)
 	}
-	for _, v := range variants {
+	for _, v := range tpl.Variants {
 		if fam := familyFileName(base, v); fam != base {
 			add(fam)
 		}
@@ -313,12 +323,17 @@ func loadSource(mode string, variants []string, promptsDir, agentFile, planFile,
 // be read counts as printing the block: its fallback gets the always-on rules
 // appended. The field is looked for by name, so {{if .Rules}} and
 // {{ .Rules }} count too.
-func RendersRules(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string) bool {
-	src, err := loadSource(mode, variants, promptsDir, agentFile, planFile, docsFile, askFile)
+func RendersRules(mode string, tpl Templates) bool {
+	src, err := loadSource(mode, tpl)
 	if err != nil {
 		return true
 	}
 	return strings.Contains(src, ".Rules")
+}
+
+// RendersRulesForVariants is RendersRules for a provider variant list.
+func RendersRulesForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string) bool {
+	return RendersRules(mode, Templates{Dir: promptsDir, Agent: agentFile, Plan: planFile, Docs: docsFile, Ask: askFile, Variants: variants})
 }
 
 // RendersVolatile reports whether the template for mode prints something that
@@ -332,12 +347,17 @@ func RendersRules(mode string, variants []string, promptsDir, agentFile, planFil
 //
 // A source that cannot be read counts as volatile: the render fallback
 // (fallbackPrompt) carries a clock of its own.
-func RendersVolatile(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string) bool {
-	src, err := loadSource(mode, variants, promptsDir, agentFile, planFile, docsFile, askFile)
+func RendersVolatile(mode string, tpl Templates) bool {
+	src, err := loadSource(mode, tpl)
 	if err != nil {
 		return true
 	}
 	return strings.Contains(src, ".UTCNow") || strings.Contains(src, ".TodoList")
+}
+
+// RendersVolatileForVariants is RendersVolatile for a provider variant list.
+func RendersVolatileForVariants(mode string, variants []string, promptsDir, agentFile, planFile, docsFile, askFile string) bool {
+	return RendersVolatile(mode, Templates{Dir: promptsDir, Agent: agentFile, Plan: planFile, Docs: docsFile, Ask: askFile, Variants: variants})
 }
 
 func fallbackPrompt(mode, cwd string) string {

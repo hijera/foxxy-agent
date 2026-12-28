@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -23,6 +24,8 @@ import (
 // ErrNothingToCompact is returned when the history has no full user turn to
 // fold away before the keep-recent boundary.
 var ErrNothingToCompact = errors.New("nothing to compact")
+
+var errCompactionNoProgress = errors.New("compaction would not reduce the request")
 
 // ErrCompactionBlocked wraps the reason a PreCompact hook vetoed a compaction.
 var ErrCompactionBlocked = errors.New("compaction blocked by hook")
@@ -60,6 +63,21 @@ type CompactOptions struct {
 	// FromTool marks a compaction the model asked for in the middle of its own
 	// turn: the assistant message carrying that tool call is never folded.
 	FromTool bool
+	// InTurn folds the earlier steps of the turn being answered instead of
+	// earlier turns: the cut is a step boundary, the latest steps stay verbatim
+	// (inTurnKeepRecentSteps at most, fewer when they would not
+	// fit the budget), and the summary row begins with the prompt. It is the
+	// automatic trigger's fallback when the window holds no earlier turn, and
+	// the recovery from a request the provider refused as too large
+	// (compact_in_turn.go). Hooks see it as an automatic compaction.
+	InTurn bool
+	// Recovery marks an InTurn compaction made after the provider refused a
+	// request: it goes down to keeping no step, and prefers the regular split
+	// while the turn in progress fits.
+	Recovery bool
+	// LimitTokens is the size, in FoxxyCode's estimate units, the next request has to
+	// fit under. Unset, it is the session's context window. Only InTurn reads it.
+	LimitTokens int
 }
 
 // CompactionResult reports what a successful compaction did.
@@ -76,6 +94,20 @@ type CompactionResult struct {
 	// history fits a single request, more when it had to be folded in passes
 	// (compact_fold.go).
 	Steps int
+	// InTurn is true when the fold cut inside the turn being answered: the
+	// summary row begins with the prompt and the steps after the cut stay. A
+	// compaction asked for as InTurn that found earlier turns to fold instead
+	// (a recovery) reports false.
+	InTurn bool
+	// KeptSteps is how many steps of the turn stayed verbatim after an in-turn
+	// cut.
+	KeptSteps int
+	// MergedSummaries is how many of the earliest summary rows were retold as
+	// one because the chain outgrew its share of the window (compact_merge.go).
+	MergedSummaries int
+	// MergeError is why a merge that was due did not happen. The compaction
+	// itself is done: its block is in the transcript.
+	MergeError string
 }
 
 // compactionSystemPrompt instructs the summarizer model.
@@ -100,6 +132,10 @@ Output plain markdown, no preamble and no closing remarks. Do not invent facts t
 // verbatim, and with a single user turn there is nothing to fold. A session of
 // a few long agent turns is what that fallback is for: without it, a window of
 // keep_recent_turns turns would grow past the threshold and never compact.
+//
+// opts.InTurn cuts inside the turn being answered instead (compact_in_turn.go).
+// Either way the cut is decided before the PreCompact hooks run, so a call with
+// nothing to fold answers ErrNothingToCompact without waking them.
 func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*CompactionResult, error) {
 	if !a.cfg.Compaction.IsEnabled() {
 		return nil, ErrCompactionDisabled
@@ -121,8 +157,89 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCompactionModel, err)
 	}
+	// What is folded is decided before anything runs, hooks included: a
+	// compaction with nothing to fold must not tell a PreCompact hook one is
+	// about to start (an over-threshold step with nothing earlier to fold used
+	// to run them every time, only to find that out afterwards).
+	msgs := a.state.GetMessages()
+	// The window is the chain of summary rows earlier compactions inserted, then
+	// the verbatim tail after the last of them. Only the tail is folded: the
+	// summaries stay as they were written and the new one goes after them
+	// (issue #361).
+	blocks, tailStart := session.LLMWindow(msgs)
+	visible := session.MessagesForLLM(msgs)
+	// viewOffset maps the tail into the window: msgs[i] is visible[i-viewOffset]
+	// for every i from tailStart on (the chain's rows sit in front of the tail).
+	viewOffset := tailStart - len(blocks)
+	var splitIdx int
+	var plan *inTurnPlan
+	if opts.InTurn {
+		var planErr error
+		if plan, planErr = a.planInTurn(opts, msgs, viewOffset, visible); planErr != nil {
+			return nil, planErr
+		}
+		splitIdx = plan.idx
+	} else {
+		keep := a.cfg.Compaction.EffectiveKeepRecentTurns()
+		// The floor holds for the configured value too, not only for the
+		// retries below it: keep_recent_turns: 0 means "summarize everything",
+		// which is a thing to ask of /compact and never of the automatic
+		// trigger - folding the prompt being answered would send the model a
+		// turn with no prompt in it.
+		minKeep := 1
+		if force {
+			minKeep = 0
+		}
+		if keep < minKeep {
+			keep = minKeep
+		}
+		// The automatic split cuts at user turns, and the follow-ups the user sent
+		// during the turn in progress are not turns of their own: a cut at one
+		// would fold the opening prompt into a plain summary. Only the user
+		// messages up to the opening prompt are boundaries. A manual compaction
+		// keeps every user message as a boundary - it folds the prompt on purpose.
+		last := len(msgs) - 1
+		if !force {
+			if open, found := session.OpeningPromptIndex(msgs); found {
+				last = open
+			}
+		}
+		idx, ok := session.CompactionSplitIndexUpTo(msgs, keep, last)
+		for k := keep - 1; !ok && k >= minKeep; k-- {
+			idx, ok = session.CompactionSplitIndexUpTo(msgs, k, last)
+		}
+		if !ok {
+			return nil, ErrNothingToCompact
+		}
+		if !force && idx > tailStart && idx == a.autoCompactStalledAt {
+			return nil, errCompactionNoProgress
+		}
+		splitIdx = idx
+	}
+	if opts.FromTool {
+		// The call being executed sits in the last assistant message, and its
+		// result is appended after this returns. Folding that message would
+		// leave the result answering a call the provider never sees.
+		if i := lastToolCallMessageIndex(msgs); i >= 0 && splitIdx > i {
+			splitIdx = i
+		}
+	}
+	if splitIdx > len(msgs) {
+		return nil, fmt.Errorf("invalid compaction boundary %d for the tail %d..%d", splitIdx, tailStart, len(msgs))
+	}
+	// A boundary at the start of the tail or before it leaves nothing to fold:
+	// the history up to there is in the chain already. It is where a turn whose
+	// prompt an in-turn fold took away is counted from (the last block), and
+	// where a second /compact with nothing said since the first one cuts.
+	// Nor does a head of nothing but /compact commands and their answers, the
+	// rows a /compact typed into the chat leaves after its own summary: folding
+	// them would add a block that summarizes a command.
+	if splitIdx <= tailStart || onlyCompactCommands(msgs[tailStart:splitIdx]) {
+		return nil, ErrNothingToCompact
+	}
 	// PreCompact hooks see the trigger and may veto: the manual command
-	// reports the veto, an automatic compaction is skipped for this check.
+	// reports the veto, an automatic compaction is skipped for this check. An
+	// in-turn fold and the recovery from a refused request are automatic.
 	trigger := compactTriggerAuto
 	if force {
 		trigger = compactTriggerManual
@@ -136,72 +253,41 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// supervisor's next continuation and the model read the same story. Added
 	// after the hooks, which see the operator's own words only.
 	instructions = withGoalSummaryInstructions(a.state, instructions)
+	// A merge of the chain keeps the operator's and the goal's notes, not the
+	// in-turn one: the rows it retells are summaries, not work in progress.
+	mergeInstructions := instructions
+	// A cut inside the turn tells the summarizer the work is still going on and
+	// that the request stays ahead of its summary: in front of it on the first
+	// fold of the turn, in the row of that fold on a later one.
+	if plan != nil && !plan.regular {
+		instructions = withInTurnSummaryInstructions(instructions, plan.prompt.Shortened)
+	}
 
-	msgs := a.state.GetMessages()
-	keep := a.cfg.Compaction.EffectiveKeepRecentTurns()
-	// The floor holds for the configured value too, not only for the retries
-	// below it: keep_recent_turns: 0 means "summarize everything", which is a
-	// thing to ask of /compact and never of the automatic trigger - folding
-	// the prompt being answered would send the model a turn with no prompt in
-	// it.
-	minKeep := 1
-	if force {
-		minKeep = 0
-	}
-	if keep < minKeep {
-		keep = minKeep
-	}
-	lastTurnStart := len(msgs) - 1
-	if !force {
-		if opening, found := session.OpeningPromptIndex(msgs); found {
-			lastTurnStart = opening
-		}
-	}
-	splitIdx, ok := session.CompactionSplitIndexUpTo(msgs, keep, lastTurnStart)
-	for k := keep - 1; !ok && k >= minKeep; k-- {
-		splitIdx, ok = session.CompactionSplitIndexUpTo(msgs, k, lastTurnStart)
-	}
-	if !ok {
-		return nil, ErrNothingToCompact
-	}
-	visible := session.MessagesForLLM(msgs)
-	visibleStart := len(msgs) - len(visible)
-	if opts.FromTool {
-		// The call being executed sits in the last assistant message, and its
-		// result is appended after this returns. Folding that message would
-		// leave the result answering a call the provider never sees.
-		if i := lastToolCallMessageIndex(msgs); i >= 0 && splitIdx > i {
-			splitIdx = i
-		}
-		headStart := visibleStart
-		if len(visible) > 0 && visible[0].CompactionSummary {
-			headStart++
-		}
-		if splitIdx <= headStart {
-			return nil, ErrNothingToCompact
-		}
-	}
-	if splitIdx < visibleStart || splitIdx > len(msgs) {
-		return nil, fmt.Errorf("invalid compaction boundary %d for visible window %d..%d", splitIdx, visibleStart, len(msgs))
-	}
-	// Analyze the full visible window before selecting the compacted head: pins
-	// and writes in the kept tail can change whether an older result is useful or
-	// stale, even though the tail itself is not sent to the summarizer.
-	projected := a.prunedForSummary(visible)
-	head := projected[:splitIdx-visibleStart]
+	// The summarizer can evict stale results even below the replay gate.
+	// Inspect the whole window for pins and writes before slicing the head.
+	head := a.prunedForSummary(visible)[len(blocks) : splitIdx-viewOffset]
 
 	chain, err := a.compactionChain(override, reasoning)
 	if err != nil {
 		return nil, fmt.Errorf("compaction model: %w", err)
 	}
 
+	// The middle omitted from the carried prompt must reach the summarizer
+	// in full, even if it repeats earlier lines or spans multiple passes.
+	opening := -1
+	if plan != nil && plan.prompt.Shortened && plan.prompt.Text != "" {
+		if i, ok := session.OpeningPromptIndex(msgs); ok && i >= tailStart && i < splitIdx {
+			opening = i - tailStart
+		}
+	}
+
 	// Lines the history already carried go before anything is measured: a
 	// session fills its window by repeating itself, and the repeats are what
 	// push a fold past the summarizer's window (compact_fold.go).
-	if deduped, dropped := dedupeCompactionHead(head); dropped > 0 {
+	head, dropped := dedupeCompactionHead(head, opening)
+	if dropped > 0 {
 		a.log.Info("compaction dropped repeated lines from the history it is folding",
 			"lines", dropped, "messages", len(head))
-		head = deduped
 	}
 
 	// The fold is sized against the summarizer's own window, not the session's:
@@ -209,17 +295,64 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// The first of the chain sets the size; a fallback below it reads the same
 	// pass, which is why the share is a share rather than the whole window.
 	window, _ := a.contextWindowFor(chain[0].modelID)
-	budget := compactionInputBudget(window, session.EstimateTokens(instructions))
+	// The summaries already written are what the new one continues: the
+	// summarizer reads them so it does not repeat them, and never retells them.
+	// They are reference only and take at most half of a pass: the chain is
+	// sized against the session's window, and a summarizer with a smaller one
+	// would otherwise get passes with no room for the transcript, or none that
+	// fit at all.
+	instructionTokens := session.EstimateContextTokens(instructions)
+	earlier := renderEarlierSummaries(visible[:len(blocks)], compactionInputBudget(window, instructionTokens)/compactionCarryShare)
+	budget := compactionInputBudget(window, instructionTokens+session.EstimateContextTokens(earlier))
 
 	row := a.newCompactionRow()
-	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, head, instructions, budget, row.step)
+	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, earlier, head, opening, instructions, budget, row.step)
 	if err != nil {
 		row.failed(err)
 		return nil, err
 	}
 
-	a.state.InsertCompactionSummary(splitIdx, session.NewCompactionSummaryMessage(summary, modelID))
-	// The history the provider had cached is rewritten from here on, which
+	// A cut inside the turn takes the prompt out of the window with the steps,
+	// so the row that replaces them begins with it (the prompt's pictures stay
+	// in the transcript; they are not copied onto the row).
+	summaryRow := session.NewCompactionBlockMessage(summary, modelID, len(blocks) > 0)
+	if plan != nil && plan.prompt.Text != "" {
+		summaryRow = plan.prompt.SummaryMessage(summary, modelID)
+		summaryRow.CompactionBlock = true
+	}
+	// Plan both rows on the transcript snapshot. The newest block stays
+	// separate even when the earlier summaries merge.
+	pending := slices.Insert(slices.Clip(msgs), splitIdx, summaryRow)
+	merge, mergeErr := a.planChainMerge(ctx, pending, chain, mergeInstructions, opts.LimitTokens, func(step, total int) {
+		row.step(steps+step, steps+total)
+	})
+	if mergeErr != nil {
+		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
+	}
+	// Measure the proposed history with the same eviction policy as the
+	// next send. A recovery must shrink even below the automatic threshold.
+	if !force && (opts.InTurn || len(blocks) > 0) {
+		if merge.count > 0 {
+			pending = slices.Insert(pending, merge.index, merge.row)
+		}
+		after := a.projectedRequestTokens(a.prunedForLLM(session.MessagesForLLM(pending)))
+		limit, _ := a.contextWindow()
+		overThreshold := limit > 0 && after*100 >= a.cfg.Compaction.EffectiveThresholdPercent()*limit
+		before := a.projectedRequestTokens(a.prunedForLLM(visible))
+		if (opts.Recovery || overThreshold) && after >= before {
+			if !opts.InTurn {
+				a.autoCompactStalledAt = splitIdx
+			}
+			err := fmt.Errorf("%w: estimated %d tokens before, %d after", errCompactionNoProgress, before, after)
+			row.failed(err)
+			return nil, err
+		}
+	}
+	a.state.InsertCompactionSummary(splitIdx, summaryRow)
+	if merge.count > 0 {
+		a.state.InsertCompactionSummary(merge.index, merge.row)
+	}
+	// The history the provider had cached changes from the new block on, which
 	// makes this the moment to read the standing rules again: an AGENTS.md or
 	// a rule file edited since the session started reaches the next system
 	// prompt, and a rule the summary folded away comes back with the next
@@ -236,6 +369,13 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		Model:             modelID,
 		Steps:             steps,
 	}
+	if plan != nil && !plan.regular {
+		res.InTurn, res.KeptSteps = true, plan.keptSteps
+	}
+	res.MergedSummaries = merge.count
+	if mergeErr != nil {
+		res.MergeError = mergeErr.Error()
+	}
 	row.done(compactionOutcomeText(res))
 	return res, nil
 }
@@ -249,11 +389,21 @@ func compactionOutcomeText(res *CompactionResult) string {
 	}
 	text := fmt.Sprintf("Context compacted: %d message(s) summarized, %d kept verbatim.",
 		res.CompactedMessages, res.KeptMessages)
+	if res.InTurn {
+		text = fmt.Sprintf("Context compacted inside the current turn: %d message(s) summarized, %d kept verbatim. The request being answered starts the summary.",
+			res.CompactedMessages, res.KeptMessages)
+	}
 	if res.Model != "" {
 		text += fmt.Sprintf(" Summarizer: %s.", res.Model)
 	}
 	if res.Steps > 1 {
 		text += fmt.Sprintf(" The history did not fit one summarization request, so it was folded in %d passes.", res.Steps)
+	}
+	if res.MergedSummaries > 0 {
+		text += fmt.Sprintf(" The %d earliest summaries were merged into one to keep them within their share of the context window.", res.MergedSummaries)
+	}
+	if res.MergeError != "" {
+		text += " The earliest summaries could not be merged and stay as they are: " + res.MergeError
 	}
 	return text
 }
@@ -270,7 +420,7 @@ func (a *Agent) compactFromTool(ctx context.Context, req tooling.CompactRequest)
 	})
 	switch {
 	case errors.Is(err, ErrNothingToCompact):
-		return "Nothing to compact: there is no earlier conversation to summarize yet.", nil
+		return "Nothing to compact: there is no earlier conversation to summarize yet, or nothing new since the last compaction.", nil
 	case errors.Is(err, ErrCompactionDisabled):
 		return "", err
 	case err != nil:
@@ -410,7 +560,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		// are. Nothing was compacted and nothing failed, so the turn ends.
 		text = "Nothing was compacted: " + strings.TrimPrefix(err.Error(), ErrCompactionModel.Error()+": ") + ". " + compactUsage
 	case errors.Is(err, ErrNothingToCompact):
-		text = "Nothing to compact: there is no earlier conversation to summarize yet."
+		text = "Nothing to compact: there is no earlier conversation to summarize yet, or nothing new since the last compaction."
 	case errors.Is(err, ErrCompactionDisabled):
 		text = "Compaction is disabled in the configuration (compaction.enable: false)."
 	case err != nil:
@@ -460,6 +610,26 @@ func (a *Agent) addUserCommandMessage(text string) {
 	})
 }
 
+// onlyCompactCommands reports a run of rows that holds nothing but /compact
+// commands, each followed by its one-line answer (runCompactCommand).
+func onlyCompactCommands(rows []llm.Message) bool {
+	if len(rows) == 0 {
+		return false
+	}
+	for i := 0; i < len(rows); i++ {
+		if rows[i].Role != llm.RoleUser {
+			return false
+		}
+		if _, ok := parseCompactCommand(rows[i].Content); !ok {
+			return false
+		}
+		if i+1 < len(rows) && rows[i+1].Role == llm.RoleAssistant && len(rows[i+1].ToolCalls) == 0 {
+			i++
+		}
+	}
+	return true
+}
+
 // maybeAutoCompact runs compaction when the estimated context usage reached
 // compaction.threshold_percent of the session's context window (contextWindow:
 // max_context_tokens, the provider's reported window, or the default - the
@@ -495,14 +665,26 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 		return false
 	}
 	res, err := a.CompactSession(ctx, CompactOptions{})
+	scale := a.providerScale()
+	if !a.inTurnFoldSpent && (errors.Is(err, ErrNothingToCompact) || errors.Is(err, errCompactionNoProgress)) {
+		// Even when the earlier turns are too short to save space, folding
+		// them together with the current turn's first steps can help.
+		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
+		if errors.Is(err, errCompactionNoProgress) {
+			a.inTurnFoldSpent = true
+		}
+	}
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrNothingToCompact):
-			// Over the threshold with only the prompt being answered in the
-			// window: said once per turn, not before every step of it.
+		case errors.Is(err, ErrNothingToCompact), errors.Is(err, errCompactionNoProgress):
+			// Explain the skip once per turn, even if every step is over the threshold.
 			if !a.autoCompactSkipLogged {
 				a.autoCompactSkipLogged = true
-				a.log.Info("auto-compaction skipped: no earlier turn to fold, the prompt being answered stays verbatim",
+				reason := "no earlier turn and no earlier step of this turn to fold, the prompt being answered and its latest step stay verbatim"
+				if a.inTurnFoldSpent {
+					reason = "the previous in-turn fold left the request over the threshold"
+				}
+				a.log.Info("auto-compaction skipped: "+reason,
 					"contextTokens", used,
 					"contextWindow", window,
 					"contextWindowSource", source,
@@ -514,6 +696,31 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 			a.log.Warn("auto-compaction failed; continuing uncompacted", "error", err)
 		}
 		return false
+	}
+	if res.InTurn {
+		after := a.inTurnRequestTokens(scale)
+		a.log.Info("auto-compacted the turn in progress",
+			"contextTokens", used,
+			"contextWindow", window,
+			"contextWindowSource", source,
+			"thresholdPercent", comp.EffectiveThresholdPercent(),
+			"keptSteps", res.KeptSteps,
+			"compactedMessages", res.CompactedMessages,
+			"keptMessages", res.KeptMessages,
+			"requestTokensAfter", after)
+		if after*100 >= comp.EffectiveThresholdPercent()*window {
+			// The fold could not bring the request under the threshold (what
+			// every request carries besides the conversation, or the latest
+			// step, is too large for the window): the next step would fold
+			// again, a summarizer call per step. The rest of the turn is left
+			// to the recovery from a refused request.
+			a.inTurnFoldSpent = true
+			a.log.Info("in-turn compaction left the request over the threshold; no more automatic folds this turn",
+				"requestTokensAfter", after,
+				"thresholdPercent", comp.EffectiveThresholdPercent(),
+				"contextWindow", window)
+		}
+		return true
 	}
 	a.log.Info("auto-compacted session context",
 		"contextTokens", used,
@@ -540,7 +747,7 @@ type compactionCandidate struct {
 // of room has left, and one bad entry must not be the end of it (issue #247).
 // The error is returned only when nothing in the chain resolves.
 func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandidate, error) {
-	sessionModel := a.state.EffectiveModelID(a.cfg)
+	sessionModel := a.requestModelID()
 	configured := strings.TrimSpace(a.cfg.Compaction.Model)
 	if configured == "" {
 		configured = sessionModel
@@ -628,6 +835,46 @@ func renderCompactionMessage(m llm.Message) string {
 	return b.String()
 }
 
+// earlierSummariesCutMarker stands in for the oldest summary rows the
+// summarizer's request has no room for; its one verb is how many were left out.
+const earlierSummariesCutMarker = "[%d earlier summaries left out of this request for room]"
+const earlierSummaryCutMarker = "\n[... %d characters omitted from this earlier summary to fit the request ...]\n"
+
+// renderEarlierSummaries is the text of the summary rows of the chain, oldest
+// first, as the summarizer reads them ahead of the transcript it folds, within
+// maxTokens: the newest rows in a row, as many as fit whole, the rest left out
+// (a later row may correct an earlier one, so none is skipped over), and a
+// newest row larger than maxTokens on its own cut in the middle. The chain
+// itself is not touched.
+func renderEarlierSummaries(rows []llm.Message, maxTokens int) string {
+	var parts []string
+	used, left := 0, 0
+	for i := len(rows) - 1; i >= 0; i-- {
+		s := strings.TrimSpace(rows[i].Content)
+		if s == "" {
+			continue
+		}
+		n := session.EstimateContextTokens(s)
+		switch {
+		case left > 0:
+			left++
+		case used+n <= maxTokens:
+			parts = append(parts, s)
+			used += n
+		case len(parts) == 0:
+			parts = append(parts, elideToTokensMarked(s, maxTokens, earlierSummaryCutMarker))
+			used = maxTokens
+		default:
+			left++
+		}
+	}
+	if left > 0 {
+		parts = append(parts, fmt.Sprintf(earlierSummariesCutMarker, left))
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "\n\n---\n\n")
+}
+
 // renderCompactionTranscript is the whole run of messages the summarizer reads
 // in one call.
 func renderCompactionTranscript(msgs []llm.Message) string {
@@ -641,7 +888,7 @@ func renderCompactionTranscript(msgs []llm.Message) string {
 // buildCompactionRequest flattens the head of the conversation into a single
 // summarization request.
 func buildCompactionRequest(head []llm.Message, instructions string) []llm.Message {
-	return compactionRequest("", renderCompactionTranscript(head), instructions)
+	return compactionRequest("", "", renderCompactionTranscript(head), instructions)
 }
 
 // compactionRequest is one summarization call: the summary of everything
@@ -649,8 +896,15 @@ func buildCompactionRequest(head []llm.Message, instructions string) []llm.Messa
 // multi-step one) followed by the next run of transcript. carry travels as
 // part of the same user message so a provider that caches by prefix is not
 // asked to keep a message that changes every pass.
-func compactionRequest(carry, body, instructions string) []llm.Message {
+func compactionRequest(earlier, carry, body, instructions string) []llm.Message {
 	var b strings.Builder
+	if strings.TrimSpace(earlier) != "" {
+		b.WriteString("The conversation was compacted before. The summaries written then stay in the context as they are, ")
+		b.WriteString("and the summary you write is read after them. They are here for reference only: do not repeat what they say, ")
+		b.WriteString("summarize only the transcript below, and refer to them where the transcript builds on them.\n\n<earlier-summaries>\n")
+		b.WriteString(earlier)
+		b.WriteString("\n</earlier-summaries>\n\n")
+	}
 	if strings.TrimSpace(carry) != "" {
 		b.WriteString("This conversation is being summarized in several passes because it does not fit one request. ")
 		b.WriteString("Below is the summary of everything before this point, then the next part of the transcript. ")

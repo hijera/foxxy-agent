@@ -91,9 +91,7 @@ func (s *stallRetry) spent() time.Duration { return s.waited }
 // It is only ever consulted once the caller has established that the turn context
 // is alive, the user did not stop the turn, and nothing reached the transcript -
 // so replaying is always *safe* by that point. This decides whether it is
-// *useful*, and the default leans towards trying again: a saturated gateway
-// fails in many shapes, and sitting out a pause costs far less than handing the
-// user an error they will retype "continue" at.
+// *useful*.
 func stallRetryableError(err error) bool {
 	if err == nil {
 		return false
@@ -110,14 +108,7 @@ func stallRetryableError(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	// A refused request stays refused. A bad key, an unknown model or a malformed
-	// payload will fail identically in five minutes, so those end the turn at once
-	// instead of burning the retry budget. 408 and 429 are timing, not refusal,
-	// and are already retryable above.
-	if code := llm.HTTPStatus(err); code >= 400 && code < 500 {
-		return false
-	}
-	return true
+	return llm.IsTransientProviderError(err)
 }
 
 // How many times one turn may be asked to carry on after the provider stopped

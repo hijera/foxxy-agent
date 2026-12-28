@@ -46,6 +46,8 @@ func cappedAgent(t *testing.T, maxTokens int) (*Agent, *session.State) {
 // indistinguishable from a finished answer. The turn has to say so.
 func TestMaxTokensTruncationIsReportedInTheTranscript(t *testing.T) {
 	ag, st := cappedAgent(t, 8192)
+	ag.cfg.Agent.LLMRetryMax = new(int)
+	ag.cfg.Agent.LLMContinueErrorDelaysMS = []int{1}
 
 	stop, err := ag.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: "write the plan"}})
 	if err != nil {
@@ -55,6 +57,9 @@ func TestMaxTokensTruncationIsReportedInTheTranscript(t *testing.T) {
 		t.Fatalf("stop reason = %q, want max_tokens", stop)
 	}
 
+	if got := st.TakeTurnStopNotice(); got != plainOutputLimitNotice {
+		t.Fatalf("notice = %q, want %q", got, plainOutputLimitNotice)
+	}
 	msgs := st.GetMessages()
 	last := msgs[len(msgs)-1]
 	if last.Role != llm.RoleAssistant {

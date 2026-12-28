@@ -19,7 +19,7 @@ import (
 // effectiveMaxTokens reports the output cap configured for the model this turn
 // runs on, or 0 when no cap is sent and the provider's own default applies.
 func (a *Agent) effectiveMaxTokens() int {
-	rm, err := a.cfg.ResolveLLM(a.state.EffectiveModelID(a.cfg))
+	rm, err := a.cfg.ResolveLLM(a.requestModelID())
 	if err != nil || rm == nil {
 		return 0
 	}
@@ -54,7 +54,7 @@ func (a *Agent) persistTruncationNotice(text string) {
 	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
-		Model:     a.state.EffectiveModelID(a.cfg),
+		Model:     a.requestModelID(),
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 }

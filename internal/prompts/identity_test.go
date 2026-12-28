@@ -86,7 +86,7 @@ func TestIdentityConstantCarriesTheMarker(t *testing.T) {
 // the assembled prompt (see internal/agent/system_prompt.go).
 func TestBuiltInTemplatesAreIdentifiedByWithIdentity(t *testing.T) {
 	for _, mode := range []string{"agent", "plan"} {
-		rendered, err := prompts.Render(mode, "", defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{
+		rendered, err := prompts.Render(mode, prompts.Templates{}, prompts.TemplateData{
 			CWD:    "/home/user/project",
 			UTCNow: fixtureUTC,
 		})
@@ -104,8 +104,8 @@ func TestBuiltInTemplatesAreIdentifiedByWithIdentity(t *testing.T) {
 // RenderChecked returns a generic stub when a custom template is broken;
 // that stub has no name of its own and depends on WithIdentity.
 func TestFallbackPromptIsIdentifiedByWithIdentity(t *testing.T) {
-	fallback, rendered := prompts.RenderChecked("agent", "/nonexistent-prompts-dir",
-		defaultAgentTplFile, defaultPlanTplFile, defaultDocsTplFile, defaultAskTplFile, prompts.TemplateData{CWD: "/tmp", UTCNow: fixtureUTC})
+	fallback, rendered := prompts.RenderChecked("agent", prompts.Templates{Dir: "/nonexistent-prompts-dir"},
+		prompts.TemplateData{CWD: "/tmp", UTCNow: fixtureUTC})
 	if rendered {
 		t.Fatal("a missing template reported as rendered")
 	}

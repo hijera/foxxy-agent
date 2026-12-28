@@ -1,0 +1,36 @@
+package tools
+
+import (
+	"sort"
+
+	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/svn"
+)
+
+// KnownToolNames lists every built-in tool name this build can offer, the
+// optional ones included (switch_model, which a configuration with nothing to
+// switch to leaves out, and the scheduler's tools in a build that has them):
+// the names toolsets[].tools and toolsets[].disallowed_tools may mean. MCP tools
+// are not in it, a server's tools being known only while it is connected.
+//
+// The config check cannot import this package (config sits below it), so
+// cmd/foxxycode hands this function down at start-up with config.RegisterToolCatalog.
+func KnownToolNames() []string {
+	r := NewRegistry()
+	registerSchedulerTools(r, &config.Config{Scheduler: config.SchedulerConfig{Enabled: true}})
+	registerBrowserTools(r, &config.Config{Browser: config.BrowserConfig{Enabled: true}})
+	seen := map[string]bool{ToolSwitchModel: true}
+	// The catalog must not depend on whether svn is installed on this host.
+	for _, name := range svn.ToolNames() {
+		seen[name] = true
+	}
+	for _, def := range r.AllToolDefinitions() {
+		seen[def.Name] = true
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}

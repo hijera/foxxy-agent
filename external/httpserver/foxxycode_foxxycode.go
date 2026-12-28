@@ -1880,6 +1880,9 @@ func (s *Server) foxxycodeSessionMessagesGet(w http.ResponseWriter, r *http.Requ
 			"userRowsBefore": page.UserRowsBefore,
 		},
 	}
+	if created := st.SessionCreatedAt(); created != "" {
+		out["sessionCreatedAt"] = created
+	}
 	// A child session is a read-only transcript: the SPA drops the composer
 	// and links back to the parent chat and to the task in its drawer, or to
 	// the job's runs for a scheduled run. The session of a scheduler job is

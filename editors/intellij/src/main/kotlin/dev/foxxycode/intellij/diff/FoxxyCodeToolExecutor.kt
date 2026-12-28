@@ -437,9 +437,8 @@ class FoxxyCodeToolExecutor(private val project: Project) {
     }
 
     /**
-     * `read` from the editor buffer: the document may hold unsaved changes the disk does
-     * not. Directories, pictures and files no editor document backs are left to the
-     * agent's own reader, which knows how to list and sniff them.
+     * Only unsaved text takes precedence over disk. Even a clean document can be stale
+     * after an external edit, and looking up the file in the VFS need not reload it.
      */
     private fun readFromDocument(ev: FoxxyCodeEditEvent) {
         val args = parseArgs(ev) ?: return respond(ev, notHandled())
@@ -451,17 +450,14 @@ class FoxxyCodeToolExecutor(private val project: Project) {
         // The event carries no file preview for read, so the path is the tool's
         // own - relative ones resolve against the session cwd the event brings.
         val vf = try {
-            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(resolveInProject(path, ev.cwd))
+            LocalFileSystem.getInstance().findFileByNioFile(resolveInProject(path, ev.cwd))
         } catch (e: Exception) {
             null
         }
         val docVf = vf?.takeIf { it.isValid && !it.isDirectory }
-        val doc = docVf?.let { FileDocumentManager.getInstance().getDocument(it) }
-        if (docVf == null || doc == null) {
-            respond(ev, notHandled())
-            return
-        }
-        if (!isUtf8Backed(docVf)) {
+        val manager = FileDocumentManager.getInstance()
+        val doc = docVf?.let { manager.getCachedDocument(it) }
+        if (docVf == null || doc == null || !manager.isDocumentUnsaved(doc) || !isUtf8Backed(docVf)) {
             respond(ev, notHandled())
             return
         }

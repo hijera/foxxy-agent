@@ -40,7 +40,7 @@ func (s *State) DeliveredRuleBodies() map[string]string {
 		var text string
 		switch {
 		case m.CompactionSummary:
-			text, _, _ = SplitInTurnSummary(m.Content)
+			text, _, _ = SplitInTurnSummary(m)
 		case m.Role == llm.RoleUser:
 			text = m.Content
 		case m.Role == llm.RoleTool:

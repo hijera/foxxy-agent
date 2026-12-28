@@ -336,6 +336,8 @@ type State struct {
 	// superseded stops a former writer when a resumed child takes over
 	// the bundle or the manager retires the state for deletion.
 	superseded atomic.Bool
+	// Bound with the directory under mu. Shared across unloads until deletion.
+	bundleDeleted *atomic.Bool
 	// bundleDeferred says the session's bundle waits for its first prompt
 	// (Manager.SetDeferNewSessionBundle): SessionDir is empty until then.
 	bundleDeferred atomic.Bool
@@ -466,10 +468,14 @@ func (s *State) SetCWD(dir string) {
 	s.touchPersist()
 }
 
-// setSessionDir records the bundle directory once it exists (child sessions
-// register before their bundle is laid out).
-func (s *State) setSessionDir(dir string) {
+// setSessionDir publishes the directory together with its deletion flag.
+// Deferred sessions and children are already live when their layout appears.
+// Keep the original flag across a failed first save and its retry.
+func (s *State) setSessionDir(store *FileStore, dir string) {
 	s.mu.Lock()
+	if s.bundleDeleted == nil && dir != "" {
+		s.bundleDeleted = store.bundleDeletion(dir)
+	}
 	s.SessionDir = dir
 	s.mu.Unlock()
 }
@@ -692,6 +698,12 @@ func (s *State) Subagent() *SubagentMeta {
 
 // supersede permanently withdraws this state's right to write the bundle.
 func (s *State) supersede() { s.superseded.Store(true) }
+
+func (s *State) writerRetired() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.superseded.Load() || (s.bundleDeleted != nil && s.bundleDeleted.Load())
+}
 
 // IsSubagentRun reports whether this session is a child spawned by another
 // session, and therefore a read-only transcript for everyone but its own run.

@@ -179,7 +179,7 @@ func TestSummaryReplayKeepsQuotedAssetBlocks(t *testing.T) {
 			t.Fatal(sender.ups)
 		}
 		chunk, ok := sender.ups[1].(acp.MessageChunkUpdate)
-		if !ok || chunk.Content.Text != SummaryReplayText(msg.Content) {
+		if !ok || chunk.Content.Text != SummaryReplayText(msg) {
 			t.Fatalf("summary changed: %+v", sender.ups)
 		}
 	}
