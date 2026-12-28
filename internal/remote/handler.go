@@ -16,6 +16,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -941,7 +942,7 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow) {
 			if row.CompactionSummary {
 				// Replayed from the preamble on when the row was written inside
 				// a turn: its request is already shown at its own place.
-				text = session.SummaryReplayText(text)
+				text = session.SummaryReplayText(llm.Message{Content: text})
 			}
 			if text = strings.TrimSpace(text); text != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{

@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from upstream_actions import (build_entry, ledger_path, read_batch_entries, record_entries, write_ledger)
 from upstream_ledger import OPEN_STATUSES, PortError, SHA, STATUSES, load_ledger
 from upstream_state import DEFAULT_STATE, load_state, public_state, validate_state
+from upstream_tags import exact_tag, tag_commit
+from upstream_wave import commit_log
 
 
 def read_json(path: Path) -> dict:
@@ -21,15 +23,6 @@ def read_json(path: Path) -> dict:
     if not isinstance(value, dict):
         raise ValueError(f"JSON report must be an object: {path}")
     return value
-
-
-def tag_commit(repo: Path, tag: str, git) -> str | None:
-    """The commit a tag names, or None when this checkout does not carry the tag."""
-    try:
-        return git(repo, "rev-parse", "--verify", "--end-of-options",
-                   f"refs/tags/{tag}^{{commit}}").strip()
-    except PortError:
-        return None
 
 
 def state_tag_warnings(repo: Path, state: dict, git) -> list[str]:
@@ -82,13 +75,7 @@ def load_manifest(repo: Path, args, git) -> tuple[dict, Path, Path]:
 
 
 def wave_commits(repo: Path, base: str, target: str, git) -> list[dict]:
-    shas = git(repo, "rev-list", "--reverse", "--topo-order", f"{base}..{target}").splitlines()
-    result = []
-    for sha in shas:
-        fields = git(repo, "rev-list", "--parents", "-n", "1", sha).split()
-        result.append({"sha": sha, "parents": fields[1:],
-                       "subject": git(repo, "show", "-s", "--format=%s", sha).strip()})
-    return result
+    return commit_log(repo, base, target, git)
 
 
 def redundant_constituents(repo: Path, item: dict, in_range: set[str], git) -> list[str]:
@@ -304,12 +291,11 @@ def close_wave(repo: Path, args, git, resolve) -> dict:
     if manifest["upstream_target"] == state["target"]["upstream_sha"]:
         tag = state["target"]["tag"]
     else:
-        try:
-            tag = git(repo, "describe", "--tags", "--exact-match", manifest["upstream_target"]).strip()
-        except PortError as exc:
+        tag = exact_tag(repo, manifest["upstream_target"], git)
+        if tag is None:
             raise ValueError("Wave target " + manifest["upstream_target"][:12] + " is not exactly"
                              " tagged; close waves at tagged checkpoints, or pin it as the state"
-                             " target.") from exc
+                             " target.")
     # The tag is about to be written into the checkpoint, so it is verified
     # against Git in both branches: the state's own tag included.
     tagged = tag_commit(repo, tag, git)

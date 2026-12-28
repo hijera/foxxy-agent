@@ -16,12 +16,12 @@ Feature: A subagent rides out a dropped provider connection
     Given a workspace with a subagent definition "reviewer" under .foxxycode/agents
     And a parent agent session in that workspace
     And the workspace definition "reviewer" is approved for that workspace
-    And the remote host forcibly closes the child's provider connection after "Reading the files" on its first call
-    When the parent model spawns "reviewer" in the foreground and the child answers "REPORT: two findings"
+    And the remote host forcibly closes the child's provider connection after "REPO" on its first call
+    When the parent model spawns "reviewer" in the foreground and the child answers "RT: two findings"
     Then the spawn_agent tool result contains "REPORT: two findings"
     And the spawn_agent tool result reports the status "succeeded"
     And the child's task log says the subagent is reconnecting to its provider
-    And the child session transcript keeps "Reading the files" and ends with "REPORT: two findings"
+    And the child session transcript keeps "REPO" and ends with "REPORT: two findings"
     And the parent session ran 1 subagent run on 1 child session
 
   Scenario: A subagent waits out more failed calls than an interactive turn does

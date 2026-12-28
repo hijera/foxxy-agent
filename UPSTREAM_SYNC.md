@@ -35,7 +35,7 @@ the chosen newer commit on the same line of history. Use the full hashes when
 tag names overlap with fork releases.
 
 ```bash
-git fetch upstream main
+python scripts/upstream.py fetch
 python scripts/upstream.py packages --upstream "$BASE" --export build/overlay-before
 python scripts/upstream.py sync-sources --from "$BASE" --to "$NEXT"
 python scripts/upstream.py pin-imports --to "$NEXT"
@@ -95,7 +95,7 @@ implementation is committed and the wave is closed with its verification evidenc
 python scripts/upstream.py state
 python scripts/upstream.py status
 python scripts/upstream.py wave --from <checkpoint> --to d20b67354531568777a1b759c83edf3a8195fa8b \
-  --fork-base HEAD --max-files 150 --max-divergences 4
+  --fork-base HEAD --max-files 150 --max-changed-lines 12000
 ```
 
 Use `upstream-policy.yaml` for guarded application, `equivalence` for upstream-first
@@ -142,11 +142,11 @@ use the actual source base described in [Package imports and source synchronizat
 Verify both revisions when a pending wave has already changed the fork.
 
 ```bash
-git fetch upstream --prune
+python scripts/upstream.py fetch
 base='<SHA from the Upstream checkpoint row>'
-target=$(git rev-parse upstream/main)
+target=$(git rev-parse refs/remotes/upstream/main)
 python scripts/upstream.py scan --from "$base" --to "$target"
-python scripts/upstream.py wave --from "$base" --to "$target"
+python scripts/upstream.py wave --from "$base" --to "$target" --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py overlap --from "$base" --to "$target" --fork-base HEAD
 ```
 

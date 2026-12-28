@@ -3,7 +3,10 @@ package session_test
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -266,5 +269,260 @@ func TestConfigReloadRepublishesTheToolsetChoice(t *testing.T) {
 	m.ReplaceConfig(settingsTestConfig())
 	if len(seen) != 2 || len(seen[1].ToolsetChoices) != 0 {
 		t.Fatalf("after removing them = %+v", seen)
+	}
+}
+
+func TestConfigReloadDefaultModelUpdatesToolset(t *testing.T) {
+	m := session.NewManager(toolsetTestConfig(), noopSender{}, noopRunner, slog.Default(), "", nil)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []acp.SessionSettings
+	remove := m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) { seen = append(seen, u.Settings) })
+	defer remove()
+	next := toolsetTestConfig()
+	next.Agent.Model = "nd/qwen3.8-27b"
+	m.ReplaceConfig(next)
+	if len(seen) != 1 || seen[0].SessionID != res.SessionID || seen[0].Toolset != "coding" {
+		t.Fatalf("model change published %+v", seen)
+	}
+}
+
+// A client keeps the highest version, even when reload and mode events arrive out of order.
+func TestToolsetReloadKeepsLatestSessionSettings(t *testing.T) {
+	a, b := settingsTestConfig(), toolsetTestConfig()
+	a.Paths.Home = t.TempDir()
+	b.Paths.Home = a.Paths.Home
+	m := session.NewManager(a, nil, noopRunner, slog.New(slog.DiscardHandler), "", nil)
+	ctx := context.Background()
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var last acp.SessionSettings
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		mu.Lock()
+		defer mu.Unlock()
+		if u.Settings.Version > last.Version {
+			last = u.Settings
+		}
+	})()
+	for i := 0; i < 200; i++ {
+		mode := "ask"
+		cfg := b
+		if i%2 != 0 {
+			mode = "agent"
+			cfg = a
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.ReplaceConfig(cfg)
+		}()
+		snap, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Mode: &mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if version := m.SessionByID(res.SessionID).PublishedSettingsVersion(); version != last.Version {
+			t.Fatalf("published version %d, highest event %d", version, last.Version)
+		}
+		if last.Mode != mode || (len(last.ToolsetChoices) > 0) != (cfg == b) {
+			t.Fatalf("round %d: applied %s at v%d, latest event v%d mode=%s toolsets=%v", i, mode, snap.Version, last.Version, last.Mode, last.ToolsetChoices)
+		}
+	}
+}
+
+func TestSessionReloadNotifiesEveryOpenSession(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOXXYCODE_HOME", dir)
+	path := filepath.Join(dir, "config.yaml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("agent: {max_turns: 8}\n")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	m := session.NewManager(cfg, noopSender{}, noopRunner, slog.Default(), dir, nil)
+	seen := make(map[string][]string)
+	for range 2 {
+		res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[res.SessionID] = nil
+	}
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		id := u.Settings.SessionID
+		seen[id] = append(seen[id], strings.Join(u.Settings.ToolsetChoices, ","))
+	})()
+	write("toolsets:\n  - name: coding\n    tools: [read]\n")
+	for id := range seen {
+		if _, err := m.ReloadConfigForSession(ctx, m.SessionByID(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, changes := range seen {
+		if len(changes) != 1 || changes[0] != "coding,default" {
+			t.Fatalf("session %s saw %v, want one update with coding,default", id, changes)
+		}
+	}
+}
+
+type optionSender struct {
+	noopSender
+	onOptions func([]acp.ConfigOption)
+}
+
+func (s *optionSender) SendSessionUpdate(_ string, update interface{}) error {
+	if u, ok := update.(acp.ConfigOptionUpdate); ok && s.onOptions != nil {
+		s.onOptions(u.ConfigOptions)
+	}
+	return nil
+}
+
+// Change mode while a reload's update is in flight. A sender can call
+// back into the manager, so holding a lock across delivery would deadlock.
+func TestConfigReloadDeliversNewestOptionsLast(t *testing.T) {
+	s := &optionSender{}
+	m := session.NewManager(settingsTestConfig(), s, noopRunner, slog.Default(), "", nil)
+	ctx := context.Background()
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var modes []string
+	changed := false
+	s.onOptions = func(opts []acp.ConfigOption) {
+		if !changed {
+			changed = true
+			mode := "ask"
+			if _, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Mode: &mode}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, opt := range opts {
+			if opt.ID == "mode" {
+				modes = append(modes, opt.CurrentValue)
+			}
+		}
+	}
+	m.ReplaceConfig(toolsetTestConfig())
+	if strings.Join(modes, ",") != "agent,ask" {
+		t.Fatalf("delivered modes %v, want agent then ask", modes)
+	}
+}
+
+func TestReloadPublishesEffectiveModelToolset(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FOXXYCODE_HOME", dir)
+	path := filepath.Join(dir, "config.yaml")
+	write := func(rule string) {
+		t.Helper()
+		body := `providers:
+  - name: local
+    type: openai
+models:
+  - model: local/qwen
+    toolset: coding
+agent:
+  model: local/qwen
+toolsets:
+  - name: coding
+    ` + rule + "\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tools: [read]")
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s := &optionSender{}
+	m := session.NewManager(cfg, s, noopRunner, slog.Default(), dir, nil)
+	res, err := m.HandleSessionNew(ctx, acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings, options []string
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		settings = append(settings, u.Settings.Toolset)
+	})()
+	s.onOptions = func(opts []acp.ConfigOption) {
+		for _, opt := range opts {
+			if opt.ID == "toolset" {
+				options = append(options, opt.CurrentValue)
+			}
+		}
+	}
+	for _, rule := range []string{"tools: []", "disallowed_tools: [read]", "tools: []"} {
+		write(rule)
+		if _, err := m.ReloadConfigForSession(ctx, m.SessionByID(res.SessionID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.ReplaceConfig(cfg)
+	const want = "default,coding,default,coding"
+	if strings.Join(settings, ",") != want || strings.Join(options, ",") != want {
+		t.Fatalf("settings %v, ACP %v, want %s", settings, options, want)
+	}
+}
+
+func TestReloadPublishesFallbackForRemovedModel(t *testing.T) {
+	a, b := toolsetTestConfig(), toolsetTestConfig()
+	for i, m := range b.Models {
+		if m.Model == "nd/qwen3.8-27b" {
+			b.Models[0], b.Models[i] = b.Models[i], b.Models[0]
+			break
+		}
+	}
+	root := t.TempDir()
+	store := &session.FileStore{Root: t.TempDir()}
+	orig := toolsetTestConfig()
+	orig.Models = append(orig.Models, config.ModelEntry{Model: "p1/retired"})
+	m := session.NewManager(orig, noopSender{}, noopRunner, slog.Default(), root, store)
+	res, err := m.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "p1/retired"
+	ctx := context.Background()
+	if _, err := m.ApplySessionSettings(ctx, res.SessionID, session.SettingsChange{Model: &id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(m.SessionByID(res.SessionID)); err != nil {
+		t.Fatal(err)
+	}
+	sender := &optionSender{}
+	m = session.NewManager(a, sender, noopRunner, slog.Default(), root, store)
+	if _, err := m.HandleSessionLoad(ctx, acp.SessionLoadParams{SessionID: res.SessionID, CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	if m.SessionByID(res.SessionID).GetSelectedModelID() != id {
+		t.Fatal("model lost")
+	}
+	var seen acp.SessionSettings
+	defer m.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) { seen = u.Settings })()
+	var toolset string
+	sender.onOptions = func(opts []acp.ConfigOption) {
+		for _, opt := range opts {
+			if opt.ID == "toolset" {
+				toolset = opt.CurrentValue
+			}
+		}
+	}
+	m.ReplaceConfig(b)
+	if seen.Model != b.Models[0].Model || seen.Toolset != "coding" || toolset != "coding" {
+		t.Fatalf("settings %s/%s, ACP toolset %q", seen.Model, seen.Toolset, toolset)
 	}
 }

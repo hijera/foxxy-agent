@@ -47,9 +47,9 @@
                 "type": "string"
               },
               "level": {
-                "description": "Severity for this component; empty inherits the parent level.",
+                "default": "info",
+                "description": "Select a severity for this component. Remove the row to inherit the parent level.",
                 "enum": [
-                  "",
                   "debug",
                   "info",
                   "warn",
@@ -60,6 +60,10 @@
                 "type": "string"
               }
             },
+            "required": [
+              "component",
+              "level"
+            ],
             "type": "object",
             "x-foxxycode-property-order": [
               "component",

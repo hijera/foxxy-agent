@@ -11,6 +11,15 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
+// Exercise a merge in isolation, without first adding a new block.
+func (a *Agent) mergeChain(ctx context.Context, chain []compactionCandidate, instructions string, limit int, progress compactionProgress) (int, error) {
+	merge, err := a.planChainMerge(ctx, a.state.GetMessages(), chain, instructions, limit, progress)
+	if merge.count > 0 {
+		a.state.InsertCompactionSummary(merge.index, merge.row)
+	}
+	return merge.count, err
+}
+
 // chainBlock is a block of the chain whose summary is about tokens estimate
 // tokens long and names itself.
 func chainBlock(name string, tokens int) llm.Message {
@@ -385,7 +394,7 @@ func TestAMergeOfTheTurnsRowsCountsItsPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k, err := ag.mergeChain(context.Background(), chain, "", nil)
+	k, err := ag.mergeChain(context.Background(), chain, "", 0, nil)
 	if err != nil || k == 0 {
 		t.Fatalf("merge = %d, %v; want a merge", k, err)
 	}
@@ -394,5 +403,209 @@ func TestAMergeOfTheTurnsRowsCountsItsPrompt(t *testing.T) {
 	}
 	if got := strings.Count(transcriptText(windowOf(st)), "AUDIT-REQUEST"); got != 1 {
 		t.Fatalf("the window holds the prompt %d times, want once", got)
+	}
+}
+
+type interruptedSummaryProvider struct{ compactCannedProvider }
+
+func (p *interruptedSummaryProvider) Complete(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error) {
+	return &llm.Response{Content: "The user asked to", StopReason: "max_tokens"}, nil
+}
+
+func TestMergeChainRejectsTruncatedSummary(t *testing.T) {
+	st := stateOf(t, []llm.Message{chainBlock("A", 1200), chainBlock("B", 1200), chainBlock("C", 1200)})
+	p := &interruptedSummaryProvider{}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+	before := transcriptText(windowOf(st))
+	n, err := ag.mergeChain(t.Context(), chain, "", 8192, nil)
+	if err == nil || n != 0 || transcriptText(windowOf(st)) != before {
+		t.Fatalf("interrupted merge changed the chain: merged=%d err=%v", n, err)
+	}
+	fallback := &compactCannedProvider{t: t, summary: "complete summary"}
+	chain = append(chain, compactionCandidate{provider: fallback, modelID: "fake/backup"})
+	n, err = ag.mergeChain(t.Context(), chain, "", 8192, nil)
+	row := windowOf(st)[0]
+	if err != nil || n != 2 || row.Model != "fake/backup" || !strings.Contains(row.Content, fallback.summary) {
+		t.Fatalf("fallback merge: merged=%d model=%s err=%v", n, row.Model, err)
+	}
+}
+
+func TestMergeChainRejectsGrowth(t *testing.T) {
+	st := stateOf(t, []llm.Message{chainBlock("A", 500), chainBlock("B", 500), chainBlock("C", 500)})
+	p := &compactCannedProvider{t: t, summary: strings.Repeat("x", 11000)}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+	before := transcriptText(windowOf(st))
+	n, err := ag.mergeChain(t.Context(), chain, "", 4096, nil)
+	if len(p.requests) != 1 || err == nil || n != 0 || len(st.GetMessages()) != 3 || transcriptText(windowOf(st)) != before {
+		t.Fatalf("oversized merge: calls=%d merged=%d stored=%d err=%v", len(p.requests), n, len(st.GetMessages()), err)
+	}
+}
+
+func TestAutoCompactKeepsShortExchangeWhenChainWouldGrow(t *testing.T) {
+	st := stateOf(t, []llm.Message{
+		chainBlock("A", 700), chainBlock("B", 700),
+		userText("old"), {Role: llm.RoleAssistant, Content: "old reply"},
+		userText(strings.Repeat("long task ", 600)),
+	})
+	keep := 1
+	p := &failSecondProvider{compactCannedProvider{t: t, summary: "short summary"}}
+	ag, logs := windowAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, p, 4096, 0, 3500)
+	before := ag.inTurnRequestTokens(1)
+	if ag.maybeAutoCompact(t.Context()) || len(p.requests) != 2 || len(st.GetMessages()) != 5 || ag.inTurnRequestTokens(1) != before {
+		t.Fatalf("unsuccessful merge should leave the shorter exchange in place: %s", logs)
+	}
+}
+
+func TestMergeRetriesWholeBlocksBelowMinimumChunkSize(t *testing.T) {
+	a, b := chainBlock("A", 120), chainBlock("B", 120)
+	a.Content += " KEEP_PRICES_IN_CENTS"
+	b.Content = "REPORT_TOTAL " + b.Content
+	st := stateOf(t, []llm.Message{a, b, chainBlock("C", 1150)})
+	p := &compactSizeRefusingProvider{
+		limit: 1500, summary: "merged",
+		refusal: func(int) error { return fmt.Errorf("400 Bad Request: this model's maximum context length is exceeded") },
+	}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+	if err != nil || n != 2 || p.refused != 1 || len(p.requests) != 3 {
+		t.Fatalf("merged=%d err=%v refusals=%d requests=%d", n, err, p.refused, len(p.requests))
+	}
+	// The failed batch is already smaller than the minimum chunk budget.
+	// Retry each complete row, carrying the first summary into the next pass.
+	for i, block := range []llm.Message{a, b} {
+		input := transcriptText(p.requests[i+1])
+		if !strings.Contains(input, block.Content) || (i == 1 && !strings.Contains(input, p.summary)) {
+			t.Errorf("pass %d did not receive its whole block and prior summary: %s", i+1, input)
+		}
+	}
+}
+
+func TestMergeChainPreservesRequirementsFromShortenedPrompt(t *testing.T) {
+	const constraint = "Leave every file in /migrations unchanged."
+	prompt := strings.Repeat("a", 6000) + constraint + strings.Repeat("b", 6000)
+	prefix := carriedPrompt([]llm.Message{userText(prompt)}, inTurnPromptPrefix(prompt, 30000))
+	if !prefix.Shortened || strings.Contains(prefix.Text, constraint) {
+		t.Fatal("the requirement must be visible only in the summary")
+	}
+	summary := strings.Repeat("work ", 580) + constraint + strings.Repeat("done ", 680) + "end"
+	for _, tc := range []struct {
+		name          string
+		window, limit int
+		wantRefusal   bool
+	}{
+		{"smaller window", 4096, 100000, false},
+		{"provider refusal", 30000, 5000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := stateOf(t, []llm.Message{
+				userText(prompt), prefix.SummaryMessage(summary, "m"),
+				chainBlock("B", 1200), chainBlock("C", 1200),
+			})
+			p := &compactSizeRefusingProvider{
+				limit: tc.limit, summary: constraint,
+				refusal: func(int) error { return fmt.Errorf("400 Bad Request: this model's maximum context length is exceeded") },
+			}
+			ag := inTurnAgent(t, st, config.Compaction{}, p)
+			ag.cfg.Models[0].MaxContextTokens = tc.window
+			n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+			if err != nil || n != 2 || (p.refused > 0) != tc.wantRefusal {
+				t.Fatalf("merged=%d err=%v refusals=%d", n, err, p.refused)
+			}
+			// A refused request and the summary carried between passes do
+			// not count as the provider having seen the original text.
+			var accepted strings.Builder
+			for _, req := range p.requests {
+				text := req[len(req)-1].Content
+				if len(text) <= p.limit {
+					_, body, _ := strings.Cut(text, "<transcript>\n")
+					body, _, _ = strings.Cut(body, "</transcript>")
+					accepted.WriteString(body)
+				}
+			}
+			if !strings.Contains(accepted.String(), summary) {
+				t.Fatal("the accepted passes did not cover the original summary in full")
+			}
+			if got, _, ok := session.SplitInTurnSummary(windowOf(st)[0]); !ok || got != prefix.Text {
+				t.Fatal("merge changed the opening prefix")
+			}
+		})
+	}
+}
+
+func TestInTurnMergeKeepsImageWhenPromptQuotesSummary(t *testing.T) {
+	prompt := session.NewCompactionSummaryMessage("the bug", "m").Content + "\n\nFix the issue in the screenshot."
+	u := userText(prompt)
+	u.ImageParts = []llm.ImagePart{{Name: "shot.png", DataURL: "data:image/png;base64,AAAA"}}
+	st := stateOf(t, []llm.Message{u}, steps("a", 5))
+	p := &compactCannedProvider{t: t, summary: "earlier steps"}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	if _, err := ag.CompactSession(t.Context(), CompactOptions{InTurn: true}); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		row := windowOf(st)[0]
+		got, _, ok := session.SplitInTurnSummary(row)
+		if !ok || got != prompt || len(row.ImageParts) != 1 || row.ImageParts[0].Name != "shot.png" {
+			t.Fatalf("prompt=%q ok=%v images=%d", got, ok, len(row.ImageParts))
+		}
+	}
+	check()
+	st.AddMessage(chainBlock("B", 1500))
+	st.AddMessage(chainBlock("C", 1500))
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 4096, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("merged=%d err=%v", n, err)
+	}
+	check()
+}
+
+func TestMergePreservesCompleteRowsAcrossRefusals(t *testing.T) {
+	broken := &compactCannedProvider{t: t, err: apiRefusal(t, 400, `{"message":"Invalid schema for response_format"}`)}
+	working := &compactCannedProvider{t: t, summary: "summary"}
+	chain := []compactionCandidate{{provider: broken, modelID: "fake/broken"}, {provider: working, modelID: "fake/model"}}
+	const marker = "KEEP_PRICES_IN_CENTS"
+	b := chainBlock("B", 350)
+	b.Content += " " + marker + " " + strings.Repeat("Y", 1050)
+	st := stateOf(t, []llm.Message{chainBlock("A", 600), b, chainBlock("C", 450)})
+	ag := inTurnAgent(t, st, config.Compaction{}, working)
+	if !strings.Contains(transcriptText(windowOf(st)), marker) {
+		t.Fatal("missing initial marker")
+	}
+	n, err := ag.mergeChain(t.Context(), chain, "", 4096, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	var sent strings.Builder
+	for _, req := range working.requests {
+		sent.WriteString(transcriptText(req))
+	}
+	if !strings.Contains(sent.String(), marker) {
+		t.Fatal("the fallback never saw the requirement in the middle of the second summary")
+	}
+}
+
+func TestAutoCompactSkipsUnproductiveBoundary(t *testing.T) {
+	st := stateOf(t, []llm.Message{
+		chainBlock("A", 100), userText("ok"), {Role: llm.RoleAssistant, Content: "yes"},
+		userText(strings.Repeat("continue ", 300)),
+	})
+	keep := 1
+	p := &compactCannedProvider{t: t, summary: "short summary"}
+	ag, logs := windowAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, p, 4096, 2300, 1040)
+	for i := 0; i < 2; i++ {
+		if ag.maybeAutoCompact(t.Context()) || len(p.requests) != 1 {
+			t.Fatalf("repeated the same unproductive fold at step %d: calls=%d", i, len(p.requests))
+		}
+		for _, m := range fixtureStep(fmt.Sprint(i), 1, 1200) {
+			st.AddMessage(m)
+		}
+		ag.refreshConversationContextUsage(false)
+	}
+	before := ag.inTurnRequestTokens(1)
+	if !ag.maybeAutoCompact(t.Context()) || ag.inTurnRequestTokens(1) >= before || len(p.requests) != 2 {
+		t.Fatalf("expected a smaller in-turn fold as soon as two steps were available: calls=%d, %s", len(p.requests), logs)
 	}
 }

@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -78,8 +79,20 @@ func goalChainBlock(g GoalState) string {
 	if path == "" {
 		return ""
 	}
+	base := " (relative to the workspace)"
+	if goalChainHomePath(path) {
+		// The write tool resolves relative paths against the workspace
+		// and does not expand a leading tilde.
+		resolved, err := goalChainPath("", path)
+		if err != nil {
+			return "The next task file could not be resolved. Do not write a follow-up task. Report this error: " + err.Error()
+		}
+		path, base = resolved, ""
+	} else if filepath.IsAbs(filepath.FromSlash(path)) {
+		base = ""
+	}
 	return "This goal is one link of a chain. When the supervisor finds it met, a new session starts with the text of `" + path +
-		"` (relative to the workspace) as its goal, and the file is renamed so that it runs once. If work remains after this goal, " +
+		"`" + base + " as its goal, and the file is renamed so that it runs once. If work remains after this goal, " +
 		"write the next task there before you finish: self-contained, as the objective of a session that has none of this conversation. " +
 		"If nothing remains, do not create the file."
 }

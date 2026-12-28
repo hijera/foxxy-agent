@@ -1,6 +1,7 @@
 package dev.foxxycode.intellij.clipboard
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -36,20 +37,24 @@ import java.nio.charset.StandardCharsets
 class FoxxyCodeCopyBufferService(private val project: Project) : Disposable {
     private val log = logger<FoxxyCodeCopyBufferService>()
 
-    private var connected = false
+    private var listener: Disposable? = null
 
     /** Subscribes to clipboard changes (idempotent). */
     fun startIfNeeded() {
-        if (connected) return
-        connected = true
+        if (listener != null) return
+        val owner = Disposer.newDisposable()
+        listener = owner
         CopyPasteManager.getInstance().addContentChangedListener(
             { _, newTransferable -> onClipboardChanged(newTransferable) },
-            this,
+            owner,
         )
     }
 
-    override fun dispose() {
-        // The listener is tied to this Disposable; nothing else to release.
+    override fun dispose() = stop()
+
+    fun stop() {
+        listener?.let { Disposer.dispose(it) }
+        listener = null
     }
 
     /** Runs on the EDT; capture the focus owner and clipboard text synchronously. */
@@ -106,7 +111,7 @@ class FoxxyCodeCopyBufferService(private val project: Project) : Disposable {
         generateSequence<Component>(c) { it.parent }.map { it.javaClass.name }.toList()
 
     private fun postAsync(body: String) {
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/ide/copy-buffer"
         ApplicationManager.getApplication().executeOnPooledThread { post(url, body) }
     }

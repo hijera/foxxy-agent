@@ -22,12 +22,19 @@ func TestCanvasSourcesDefaultToTheCDNs(t *testing.T) {
 }
 
 func TestCanvasRefusesASourceThatOpensEverything(t *testing.T) {
-	for _, bad := range []string{"https:", "*", "'unsafe-inline'", "https://a.example; script-src *", "data:"} {
+	for _, bad := range []string{"https:", "*", "'unsafe-inline'", "https://a.example; script-src *", "data:", "http://cdn.example.com", "https://cdn.example.com:0", "https://*.example.com:65536/assets", "https://cdn.example.com:99999"} {
 		tools := Tools{Canvas: ToolCanvas{AllowedSources: []string{bad}}}
 		err := tools.Validate()
 		if err == nil || !strings.Contains(err.Error(), "tools.canvas.allowed_sources[0]") {
 			t.Errorf("source %q: %v", bad, err)
 		}
+	}
+}
+
+func TestCanvasSourcePorts(t *testing.T) {
+	c := ToolCanvas{AllowedSources: []string{"https://example.com:1", "https://*.example.com:65535/assets/"}}
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
 	}
 }
 

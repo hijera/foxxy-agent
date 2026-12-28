@@ -15,16 +15,14 @@ import { permissionPromptDetail } from "./permissionPromptDisplay";
 import type { FoxxyCodePermissionPayload } from "./permissionTypes";
 import { permissionBodyText } from "./permissionTypes";
 import { parseLoadSkillName } from "./loadSkillDisplay";
-import {
-  parseMcpToolName,
-  toolDisplayName,
-} from "../messages/toolDisplayName";
+import { parseMcpToolName, toolDisplayName } from "../messages/toolDisplayName";
 
 export type PermissionToolCallContext = {
   title?: string | undefined;
   kind?: string | undefined;
   argsText?: string | undefined;
-  /** Final todo state captured when this tool call completed. */
+  status?: string | undefined;
+  /** Rows captured for this call, including removed or archived items. */
   todoPlan?: TodoPlanEntry[] | undefined;
 };
 
@@ -509,29 +507,55 @@ export function buildToolCallPreview(
     planSnapshot: context.todoPlan,
   });
   if (todoPreview) {
+    let header = t("todoPreview.header.plan");
+    let meta: string[];
+    if (todoPreview.variant === "item") {
+      const { position, fromPosition, total } = todoPreview;
+      switch (normalized) {
+        case "foxxycode_todo_item_add":
+          header = t("todoPreview.header.add");
+          break;
+        case "foxxycode_todo_item_remove":
+          header = t("todoPreview.header.remove");
+          break;
+        case "foxxycode_todo_item_move":
+          header =
+            fromPosition === position
+              ? t("todoPreview.header.unchanged")
+              : t("todoPreview.header.move");
+          break;
+        default:
+          header = t("todoPreview.header.item");
+      }
+      meta = [];
+      if (fromPosition && fromPosition !== position && !total) {
+        meta.push(String(fromPosition) + " → " + String(position));
+      } else if (position && todoPreview.entries[0]?.status !== "unknown") {
+        const label = total
+          ? t("todoPreview.meta.position", { position, total })
+          : t("todoPreview.meta.positionOnly", { position });
+        meta.push(
+          fromPosition && fromPosition !== position
+            ? String(fromPosition) + " → " + label
+            : label,
+        );
+      }
+    } else {
+      if (normalized === "foxxycode_todo_plan_archive")
+        header = t("todoPreview.header.archive");
+      meta = [
+        tp("todoPreview.meta.completed", todoPreview.completed),
+        tp("todoPreview.meta.items", todoPreview.total),
+      ];
+    }
     return {
       toolName,
       title,
       header:
-        todoPreview.variant === "item"
-          ? t("todoPreview.header.item")
-          : t("todoPreview.header.plan"),
-      meta:
-        todoPreview.variant === "item"
-          ? [
-              todoPreview.total > 0
-                ? t("todoPreview.meta.position", {
-                    position: todoPreview.position,
-                    total: todoPreview.total,
-                  })
-                : t("todoPreview.meta.positionOnly", {
-                    position: todoPreview.position,
-                  }),
-            ]
-          : [
-              tp("todoPreview.meta.completed", todoPreview.completed),
-              tp("todoPreview.meta.items", todoPreview.total),
-            ],
+        context.status !== undefined && context.status !== "completed"
+          ? toolDisplayName(toolName)
+          : header,
+      meta,
       copyText: "",
       kind: "todo",
       variant: todoPreview.variant,
@@ -543,7 +567,9 @@ export function buildToolCallPreview(
               ...entry,
               content: t("todoPreview.item.fallback", {
                 position:
-                  todoPreview.variant === "item" ? todoPreview.position : 0,
+                  todoPreview.variant === "item"
+                    ? (todoPreview.fromPosition ?? todoPreview.position)
+                    : 0,
               }),
             },
       ),
@@ -852,7 +878,7 @@ export function buildPermissionToolPreview(
   const toolName = permissionPromptToolName(payload, context);
   const argsText = context?.argsText || permissionBodyText(payload);
   return buildToolCallPreview(
-    { title: toolName, kind: context?.kind, argsText },
+    { title: toolName, kind: context?.kind, argsText, status: "pending" },
     permissionPromptDetail(payload),
   );
 }

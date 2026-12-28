@@ -4,7 +4,6 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/platform"
 	"github.com/hijera/foxxycode-agent/internal/tooling"
-	toolcanvas "github.com/hijera/foxxycode-agent/internal/tools/canvas"
 	toolfs "github.com/hijera/foxxycode-agent/internal/tools/fs"
 	"github.com/hijera/foxxycode-agent/internal/tools/preview"
 	"github.com/hijera/foxxycode-agent/internal/tools/shell"
@@ -50,10 +49,6 @@ func NewRegistryForEnvironment(cfg *config.Config, environment platform.Environm
 		if cfg == nil || cfg.Tools.PreviewServer.ResolvedEnabled() {
 			preview.RegisterBuiltins(r.Register)
 		}
-	}
-	// The canvas of the web UI: pages of the workspace as live frames.
-	if cfg == nil || cfg.Tools.Canvas.ResolvedEnabled() {
-		toolcanvas.RegisterBuiltins(r.Register)
 	}
 	r.Register(QuestionTool())
 	r.Register(ConfigGetTool())

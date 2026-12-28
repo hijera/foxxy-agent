@@ -150,7 +150,7 @@ func (a *Agent) buildSystemPromptParts(mode string, activeSkills []*skills.Skill
 	// The hint to call load_skill is printed only when the toolset offers the
 	// tool.
 	skillsMD := buildSkillsPromptMarkdown(a.state.GetSkills(), activeSkills,
-		a.cfg.Skills.AutoDiscoveryEnabled() && !a.toolsetHidesTool(loadSkillToolName))
+		a.cfg.Skills.AutoDiscoveryEnabled() && offersTool(toolDefs, loadSkillToolName))
 	toolsMD := tools.FormatDefinitionsForPrompt(toolDefs)
 	intellijContextMD := session.LoadIntelliJProjectContext(a.state.GetCWD())
 	vscodeContextMD := session.LoadVSCodeProjectContext(a.state.GetCWD())

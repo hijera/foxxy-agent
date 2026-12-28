@@ -1,7 +1,6 @@
 # Настройка релизов в GitHub
 
-Как выпускать сборки foxxyCode на `github.com/hijera/foxxy-agent`  -  тот же набор
-дистрибутивов, что и у upstream coddy, плюс foxxy-специфичный desktop `.exe`.
+Как выпускать сборки FoxxyCode на `github.com/hijera/foxxy-agent`. Для Windows x64 каждый новый релиз включает отдельные ZIP-архивы консоли и настольного приложения и общий установщик MSI.
 
 > У форка есть опубликованные релизы. Их фактические теги и файлы показывают команды `gh release list -R hijera/foxxy-agent` и `gh release view <tag> -R hijera/foxxy-agent`. Всегда указывай репозиторий: без `-R` `gh` может выбрать upstream `coddy-project/coddy-agent`.
 
@@ -16,9 +15,10 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
     но не ниже границы линии MIN_VERSION (сейчас 0.3.0)
   • пушит новый тег
   • через workflow_call запускает дочерние сборки:
-      ├─ Release binaries   → CLI-бинарники + desktop .exe + SHA256SUMS → GitHub Release
+      ├─ Release binaries   → CLI-бинарники + desktop ZIP + MSI + SHA256SUMS → GitHub Release
       ├─ Docker build&push  → образ в ghcr.io/hijera/foxxy-agent
       ├─ IntelliJ plugin    → zip плагина → GitHub Release
+      │                      + тот же ZIP → OpenIDE, если задан OPENIDE_PUBLISH_TOKEN
       │                      + updatePlugins.xml → docs/ в main и ассет релиза (раздел 5)
       ├─ VS Code extension  → universal .vsix → GitHub Release
       ├─ Release notes      → "What's Changed" в описание релиза  -  после Release binaries,
@@ -70,6 +70,14 @@ Tag release on merge (.github/workflows/tag-on-merge.yaml)
    как `0.4.0`. Тег руками для этого пушить не надо: на этом пути описание релиза
    и публикация Pages остаются отдельными ручными запусками.
    Нумерация форка не связана с нумерацией upstream.
+
+4. **OpenIDE (по желанию).** В [OpenIDE](https://plugins.openide.ru) выпустите токен публикации для плагина `dev.foxxycode.intellij`. В репозитории на GitHub откройте **Settings → Secrets and variables → Actions → New repository secret** и сохраните токен под именем `OPENIDE_PUBLISH_TOKEN`.
+
+   Для каждого нового тега `X.Y.Z` задание **IntelliJ plugin** отправляет в OpenIDE тот же ZIP для всех платформ, который приложен к релизу на GitHub. Workflow задаёт переменную окружения с токеном только для последнего шага **Publish plugin to OpenIDE**. На этом шаге Gradle получает доступ к токену уже при настройке проекта и загружает готовый ZIP без повторной сборки.
+
+   Перед сборкой нового релиза шаг **Verify release commit** сверяет коммит из checkout с коммитом, который запустил workflow. Если до checkout тег перенесли, задание IntelliJ остановится до запуска Gradle. При явной пересборке через `release_tag` из `main` задание пропускает эту проверку и загрузку в OpenIDE.
+
+   Без секрета шаг загрузки выводит уведомление и завершается успешно. При ошибке загрузки файлы релиза и манифест обновлений остаются на GitHub. Перенос существующего тега не запускает повторную загрузку в OpenIDE. Перед повторным запуском после ошибки проверьте, успел ли OpenIDE принять версию.
 
 ## 3. Как выпустить релиз  -  три способа
 
@@ -123,8 +131,9 @@ GitHub Release (`hijera/foxxy-agent/releases`) с ассетами:
 | `foxxycode_<ver>_windows_amd64.zip` | CLI Windows |
 | `foxxycode_<ver>_linux_amd64.deb` / `_linux_arm64.deb` и соответствующие `.rpm` | Пакеты Linux |
 | `foxxycode-desktop_<ver>_windows_amd64.zip` | **Desktop-приложение (WebView2)** |
+| `foxxycode-desktop_<ver>_windows_amd64.msi` | Установщик CLI и настольного приложения для текущего пользователя Windows x64 |
 | `foxxycode.rb` | Сгенерированный Homebrew cask |
-| `SHA256SUMS` | Контрольные суммы архивов CLI и desktop и пакетов Linux, но не ассетов плагинов редакторов |
+| `SHA256SUMS` | Контрольные суммы архивов CLI и настольного приложения, установщика MSI и пакетов Linux |
 | `*.vsix` | расширение VS Code (universal) |
 | `*.zip` (IntelliJ) | плагин JetBrains |
 | `updatePlugins.xml` | документ репозитория плагинов (см. раздел 5) |
@@ -224,4 +233,4 @@ gh run view <run-id> -R hijera/foxxy-agent         # детали + логи д�
 - Если `gh` показывает не тот репозиторий  -  добавляй `-R hijera/foxxy-agent`
   (по умолчанию он может резолвить upstream `coddy-project/coddy-agent`).
 
-<!-- docsgen:source sha256=3a04a7785d9b78be -->
+<!-- docsgen:source sha256=869a41c8807f26d9 -->

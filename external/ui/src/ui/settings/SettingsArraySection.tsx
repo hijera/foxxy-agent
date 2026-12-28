@@ -136,6 +136,9 @@ export function SettingsArraySection(props: {
   // to the list and takes the dead name out of the address. The row already
   // open under that name stays open, so a rename that made two rows share a
   // name does not jump to the other one.
+  // Only a named route needs to retry when rows arrive. Adding the first
+  // row locally must not replay the old list address before hashchange.
+  const waitingForRows = routeItem !== "" && arr.length === 0;
   const onRouteRef = useRef(props.onRouteItemChange);
   useEffect(() => {
     onRouteRef.current = props.onRouteItemChange;
@@ -155,7 +158,7 @@ export function SettingsArraySection(props: {
     const i = findByLabel(routeItem);
     if (i >= 0) {
       setView({ mode: "edit", index: i });
-    } else if (arr.length === 0) {
+    } else if (waitingForRows) {
       // Rows not there yet (a document still arriving): nothing to judge the
       // name against, so it stays in the address until they are.
       return;
@@ -166,7 +169,7 @@ export function SettingsArraySection(props: {
     // Only a change of the address drives this; the row's own edits are
     // reported by the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeItem, arr.length === 0]);
+  }, [routeItem, waitingForRows]);
 
   const editing = view.mode === "edit";
   const onEditingRef = useRef(props.onEditingChange);
@@ -227,7 +230,10 @@ export function SettingsArraySection(props: {
   if (view.mode === "edit") {
     const index = view.index;
     const item =
-      index >= 0 && index < arr.length && arr[index] !== null && typeof arr[index] === "object"
+      index >= 0 &&
+      index < arr.length &&
+      arr[index] !== null &&
+      typeof arr[index] === "object"
         ? (arr[index] as Record<string, unknown>)
         : (defaultForSchema(itemSchema) as Record<string, unknown>);
     return (
@@ -242,7 +248,10 @@ export function SettingsArraySection(props: {
               className="settings-back-link"
               data-testid="settings-detail-back"
               title={t("settings.backToList")}
-              onClick={() => { setPendingFocusPath(null); setView({ mode: "list" }); }}
+              onClick={() => {
+                setPendingFocusPath(null);
+                setView({ mode: "list" });
+              }}
             >
               <Chevron pointing="left" />
               <span>{props.backLabel ?? t("settings.backToList")}</span>

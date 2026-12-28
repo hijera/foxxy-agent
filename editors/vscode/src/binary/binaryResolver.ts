@@ -1,5 +1,6 @@
 import * as os from "os";
 import * as path from "path";
+import { BackendKind, detectBackendKind } from "../process/backendKind";
 
 /** Resolves the bundled foxxycode binary location for the running VS Code host platform.
  *  Mirrors `editors/intellij/.../binary/Platform.kt`. */
@@ -27,6 +28,15 @@ export interface BinaryValidation {
   ok: boolean;
   version: string | null;
   message: string;
+}
+
+export function supportsCoddyVersion(version: string): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return major > 1 || (major === 1 && (minor > 4 || (minor === 4 && patch >= 60)));
 }
 
 /** Resolve the foxxycode binary to use.
@@ -84,11 +94,26 @@ export async function validateBinary(
   } catch {
     return { ok: false, version, message: t("binary.error.executeHelp", binaryPath) };
   }
+  const kind = detectBackendKind(help);
+  if (kind === BackendKind.CODDY) {
+    if (!supportsCoddyVersion(version)) {
+      return { ok: false, version, message: t("binary.error.coddyVersion", version) };
+    }
+    try {
+      help = (await run(binaryPath, ["serve", "--help"])).stdout;
+    } catch {
+      return { ok: false, version, message: t("binary.error.executeHelp", binaryPath) };
+    }
+  }
   const text = help.toLowerCase();
   if (text.includes("not built") || text.includes("http support is not")) {
     return { ok: false, version, message: t("binary.error.leanBuild") };
   }
-  return { ok: true, version, message: t("binary.ok.fullBuild", version) };
+  return {
+    ok: true,
+    version,
+    message: t(kind === BackendKind.CODDY ? "binary.ok.fullBuildCoddy" : "binary.ok.fullBuild", version),
+  };
 }
 
 /** Host home directory fallback (used when `foxxycode.home` is empty). */

@@ -51,13 +51,20 @@ type reportKey struct{ session, frame string }
 type Reports struct {
 	mu      sync.Mutex
 	entries map[reportKey]Report
+	// At most one close of a different version per frame. A waiter for
+	// that exact stamp can finish without closing the current version.
+	closed  map[reportKey]Report
 	order   []reportKey
 	waiters map[reportKey][]chan struct{}
 }
 
 // NewReports returns an empty store.
 func NewReports() *Reports {
-	return &Reports{entries: map[reportKey]Report{}, waiters: map[reportKey][]chan struct{}{}}
+	return &Reports{
+		entries: make(map[reportKey]Report),
+		closed:  make(map[reportKey]Report),
+		waiters: make(map[reportKey][]chan struct{}),
+	}
 }
 
 var defaultReports = NewReports()
@@ -87,9 +94,24 @@ func (r *Reports) Put(rep Report) {
 	k := reportKey{rep.SessionID, rep.FrameID}
 	r.mu.Lock()
 	if prev, ok := r.entries[k]; ok && rep.Closed {
-		// A close says only that: what the page did stays readable.
-		prev.Closed, prev.At = true, rep.At
+		if rep.Stamp != "" && prev.Stamp != rep.Stamp {
+			if prior, found := r.closed[k]; found && prior.Stamp == rep.Stamp {
+				rep = mergeClose(prior, rep)
+			}
+			r.closed[k] = rep
+		} else {
+			// A close without a stamp puts away the whole frame.
+			prev = mergeClose(prev, rep)
+		}
 		rep = prev
+	} else {
+		// A new load can arrive before a waiter woken by the close has
+		// reacquired the lock. Preserve that close just like a late one.
+		if ok && prev.Closed && prev.Stamp != "" && prev.Stamp != rep.Stamp {
+			r.closed[k] = prev
+		} else if closed, found := r.closed[k]; found && rep.Stamp == closed.Stamp {
+			delete(r.closed, k)
+		}
 	}
 	if _, ok := r.entries[k]; !ok {
 		r.order = append(r.order, k)
@@ -97,6 +119,7 @@ func (r *Reports) Put(rep Report) {
 			old := r.order[0]
 			r.order = r.order[1:]
 			delete(r.entries, old)
+			delete(r.closed, old)
 		}
 	}
 	r.entries[k] = rep
@@ -122,6 +145,7 @@ func (r *Reports) Forget(session, frame string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.entries, k)
+	delete(r.closed, k)
 	for i, o := range r.order {
 		if o == k {
 			r.order = append(r.order[:i], r.order[i+1:]...)
@@ -149,6 +173,10 @@ func (r *Reports) Wait(ctx context.Context, session, frame, stamp string, d time
 		if ok && rep.Stamp == stamp {
 			r.mu.Unlock()
 			return rep, true
+		}
+		if closed, ok := r.closed[k]; ok && closed.Stamp == stamp {
+			r.mu.Unlock()
+			return closed, true
 		}
 		ch := make(chan struct{})
 		r.waiters[k] = append(r.waiters[k], ch)
@@ -196,4 +224,21 @@ func cut(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// A bare close keeps the last observation, including on repeated delivery.
+// The closing report may carry a final error or a newer console snapshot.
+func mergeClose(prev, closing Report) Report {
+	prev.Closed, prev.At = true, closing.At
+	if closing.Error != "" {
+		prev.Error = closing.Error
+	}
+	if closing.Title != "" {
+		prev.Title = closing.Title
+	}
+	if len(closing.Console) != 0 {
+		prev.Console = closing.Console
+	}
+	prev.Loaded = prev.Loaded || closing.Loaded
+	return prev
 }

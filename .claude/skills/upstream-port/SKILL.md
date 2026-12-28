@@ -18,17 +18,25 @@ target; the tracker holds the standing registry; use
 wave needs. If the state and tracker are absent, use the operator's
 explicit range and known port history; do not invent a synchronization checkpoint.
 
-Inspect `git status --short` and `git remote -v`. For an authorized sync, fetch
-the configured upstream explicitly. If adding a missing `upstream` remote, use
-`https://github.com/coddy-project/coddy-agent.git`; never replace an existing
-remote with a different URL silently. Resolve the requested release/ref to a
-full SHA so the wave does not change while work is in progress.
+Inspect `git status --short` and `git remote` before an authorized sync.
+
+Without state, use an agreed URL without passwords or tokens. Add a missing
+remote with `git remote add upstream <agreed-url>`. Run
+`python scripts/upstream.py check-remote <agreed-url>` to verify the effective
+address without printing it. Stop if the check fails.
+Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and pin the full SHA from
+`git rev-parse --verify "FETCH_HEAD^{commit}"`. Use explicit SHAs for the range.
+
+With state, the following commands use the pinned repository. The helper adds a
+missing `upstream`, checks its effective URL after Git rewrites and stores tags
+under `refs/upstream/tags/*` so same-named fork tags survive.
 
 ```bash
+python scripts/upstream.py fetch
 python scripts/upstream.py state
 python scripts/upstream.py status
 python scripts/upstream.py scan --from <upstream-base-sha> --to <target-sha> --fork-base HEAD
-python scripts/upstream.py wave --from <upstream-base-sha> --to <target-sha> --fork-base HEAD --max-files 150 --max-divergences 4
+python scripts/upstream.py wave --from <upstream-base-sha> --to <target-sha> --fork-base HEAD --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py overlap --from <upstream-base-sha> --to <target-sha> --fork-base HEAD
 ```
 

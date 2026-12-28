@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 plugins {
     id("java")
     id("org.jetbrains.kotlin.jvm") version "1.9.25"
@@ -22,8 +24,9 @@ val remoteRobotVersion = "0.11.23"
 // told that is allowed. See the comment on the UI testing task block.
 val remoteRobotJvmArgs = listOf("--add-opens", "java.base/java.lang=ALL-UNNAMED")
 
-// Where the sandbox IDE's throwaway project is materialised.
-val uiTestProjectDir = layout.buildDirectory.dir("uitest-project")
+// The first-run test gets its own project so the regular suite's restored tabs cannot interfere.
+val uiEmptyProfile = providers.gradleProperty("uiEmptyProfile").isPresent
+val uiTestProjectDir = layout.buildDirectory.dir(if (uiEmptyProfile) "uitest-first-project" else "uitest-project")
 
 // The port robot-server listens on inside the sandbox IDE. `uiConsole`, `uiTest` and the plain
 // `curl http://127.0.0.1:8580/` component-tree viewer all talk to it.
@@ -161,6 +164,16 @@ val hostTarget = binTargets.firstOrNull { it.goos == hostGoos && it.goarch == ho
 
 val foxxycodeBinRoot = layout.buildDirectory.dir("foxxycode-bin")
 
+val coddyFrontendExtension by tasks.registering(Zip::class) {
+    group = "foxxycode"
+    description = "Package the JCEF compatibility extension for Coddy's frontend."
+    from(layout.projectDirectory.dir("src/main/resources/coddy-ui-compat"))
+    archiveFileName.set("foxxycode-intellij.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("coddy-ui"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
 // On Windows `npm` is a batch file (npm.cmd); Gradle Exec needs the .cmd extension to launch it.
 val npmCmd = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
 
@@ -238,6 +251,8 @@ val foxxycodeVerifyBinaries by tasks.registering {
 // (PhpStorm / any IntelliJ-based IDE 2022.2.1+). Building against the floor makes the compiler
 // reject any accidental use of a 223+ API.
 intellij {
+    // Keep the welcome flag and IDEA's window layout out of the regular UI sandbox.
+    if (uiEmptyProfile) sandboxDir.set(layout.buildDirectory.dir("idea-sandbox-first").get().asFile.absolutePath)
     version.set("2022.2.1")
     type.set("IC")
     downloadSources.set(false)
@@ -358,6 +373,11 @@ val changeNotesHtml: String by lazy {
 }
 
 tasks {
+    publishPlugin {
+        host.set("https://plugins.openide.ru")
+        token.set(providers.environmentVariable("OPENIDE_PUBLISH_TOKEN"))
+    }
+
     patchPluginXml {
         sinceBuild.set("222")
         // Empty upper bound: keep the plugin compatible with newer IDE builds.
@@ -394,6 +414,10 @@ tasks {
         }
         from(foxxycodeBinRoot) {
             into("${intellij.pluginName.get()}/foxxycode-bin")
+        }
+        dependsOn(coddyFrontendExtension)
+        from(coddyFrontendExtension) {
+            into("${intellij.pluginName.get()}/coddy-ui")
         }
     }
     prepareSandbox(bundleFoxxycodeBinaries)
@@ -488,7 +512,7 @@ tasks {
 
         // FoxxyCodeToolWindowFactory opens FirstRunDialog whenever firstRunCompleted is false —
         // a modal that nothing behind it can be reached through, and a fresh sandbox always hits
-        // it. Seed the setting so the tool window opens straight into the panel.
+        // it. Only -PuiEmptyProfile exercises that dialog.
         //
         // foxxycodeHome points the backend at a throwaway config dir. Without it the sandboxed
         // backend reads the developer's real ~/.foxxycode/config.yaml — so tests would inherit
@@ -496,7 +520,7 @@ tasks {
         // real sessions, and write into their real history. `user.language=en` above only wins
         // while the backend config leaves the locale on auto, which a fresh home guarantees.
         //
-        // Only when the file is absent: if it exists the plugin has already persisted settings
+        // In the regular sandbox seed only absent files: the plugin may have persisted settings
         // here, so whatever a previous run or a test decided stays. (If the dialog still shows
         // up, delete the sandbox config dir — see the skill's troubleshooting section.)
         doFirst {
@@ -505,14 +529,23 @@ tasks {
             // the question on its own; this covers every other way out.
             seedNoExitConfirmation(configDir.get())?.let { logger.lifecycle(it) }
             val settings = File(configDir.get(), "options/foxxycode.xml")
-            val home = layout.buildDirectory.dir("uitest-foxxycode-home").get().asFile
+            val home = if (uiEmptyProfile) {
+                // A new home on every launch, even after a failed test. Never erase an existing profile.
+                val fresh = Files.createTempDirectory(
+                    layout.buildDirectory.get().asFile.toPath(), "uitest-first-home-",
+                ).toFile()
+                environment("FOXXYCODE_HOME", fresh.absolutePath)
+                environment("FOXXYCODE_NEURALDEEP_BASE_URL", "http://127.0.0.1:8582/v1")
+                environment.remove("FOXXYCODE_CONFIG")
+                environment.remove("NEURALDEEP_API_KEY")
+                fresh
+            } else layout.buildDirectory.dir("uitest-foxxycode-home").get().asFile
             // A backend home with no config.yaml puts the SPA on its "Choose a provider"
             // onboarding screen, which is a modal *inside* the browser: it covers the composer,
-            // and nothing on the Swing side can dismiss it. Seed a throwaway provider so the
-            // panel opens straight into the chat. The key is deliberately fake - no scripted
-            // check here talks to a model.
+            // and nothing on the Swing side can dismiss it. Only the regular suite needs a
+            // throwaway provider to open straight into the chat.
             val backendConfig = File(home, "config.yaml")
-            if (!backendConfig.exists()) {
+            if (!uiEmptyProfile && !backendConfig.exists()) {
                 home.mkdirs()
                 backendConfig.writeText(
                     """
@@ -528,20 +561,20 @@ tasks {
                 )
                 logger.lifecycle("Seeded ${backendConfig.absolutePath} so the panel skips onboarding.")
             }
-            if (!settings.exists()) {
+            if (uiEmptyProfile || !settings.exists()) {
                 home.mkdirs()
                 settings.parentFile.mkdirs()
                 settings.writeText(
                     """
                     <application>
                       <component name="FoxxyCodeSettings">
-                        <option name="firstRunCompleted" value="true" />
+                        <option name="firstRunCompleted" value="${!uiEmptyProfile}" />
                         <option name="foxxycodeHome" value="${home.absolutePath.replace('\\', '/')}" />
                       </component>
                     </application>
                     """.trimIndent()
                 )
-                logger.lifecycle("Seeded ${settings.absolutePath} to skip the first-run dialog.")
+                logger.lifecycle("Configured ${settings.absolutePath} with home ${home.absolutePath}.")
             }
         }
     }
@@ -576,6 +609,8 @@ tasks {
             "via runIdeForUiTests, and a real unlocked display."
         testClassesDirs = uiTest.output.classesDirs
         classpath = uiTest.runtimeClasspath
+        // Onboarding consumes the empty profile. It must run alone and before any other panel opens.
+        if (uiEmptyProfile) include("**/EmptyProfileUiTest.class") else exclude("**/EmptyProfileUiTest.class")
         useJUnit()
         systemProperty("robot-server.url", "http://127.0.0.1:$robotServerPort")
         systemProperty("foxxycode.cef.debug.url", "http://127.0.0.1:$cefDebugPort")

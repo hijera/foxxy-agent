@@ -11,7 +11,7 @@ export interface Shot {
   height: number;
 }
 
-export const DEMO_SURFACES: DemoSurface[] = ["intellij", "vscode", "desktop", "web"];
+export const DEMO_SURFACES: DemoSurface[] = ["desktop", "web", "vscode", "intellij"];
 
 export const shots = demos.shots as Record<DemoSurface, Shot[]>;
 

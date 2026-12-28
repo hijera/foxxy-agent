@@ -17,6 +17,8 @@ export interface EditorSelectionPayload {
 }
 
 export interface EditorStateSnapshot {
+  /** Canonical project owning this snapshot; required for prompt buffers. */
+  workspace?: string;
   /** Absolute paths of the open editor tabs, de-duplicated, focus first. */
   openFiles: string[];
   /** Absolute path of the focused editor, or "" when none. */
@@ -53,6 +55,7 @@ export function buildEditorStateSnapshot(
   rawOpenFiles: readonly (string | undefined | null)[],
   rawActiveFile: string | undefined | null,
   selection?: EditorSelectionPayload,
+  workspace?: string,
 ): EditorStateSnapshot {
   const activeFile = (rawActiveFile ?? "").trim();
   const seen = new Set<string>();
@@ -68,13 +71,14 @@ export function buildEditorStateSnapshot(
   for (const p of rawOpenFiles) {
     if (p) push(p);
   }
-  return { openFiles, activeFile, ...(selection ? { selection } : {}) };
+  return { openFiles, activeFile, ...(selection ? { selection } : {}), ...(workspace ? { workspace } : {}) };
 }
 
 /** Deep-equality check used to skip redundant POSTs when nothing changed.
  *  Selection changes fire constantly in VS Code, so the selection must take
  *  part here or the debounce cannot contain the POST rate. */
 export function sameSnapshot(a: EditorStateSnapshot, b: EditorStateSnapshot): boolean {
+  if (a.workspace !== b.workspace) return false;
   if (a.activeFile !== b.activeFile) return false;
   if (a.openFiles.length !== b.openFiles.length) return false;
   for (let i = 0; i < a.openFiles.length; i++) {
@@ -101,6 +105,7 @@ export function editorStateRequestBody(snap: EditorStateSnapshot): string {
   return JSON.stringify({
     openFiles: snap.openFiles,
     activeFile: snap.activeFile,
+    ...(snap.workspace ? { workspace: snap.workspace } : {}),
     ...(snap.selection ? { selection: snap.selection } : {}),
   });
 }

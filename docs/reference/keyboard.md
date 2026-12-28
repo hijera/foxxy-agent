@@ -1,10 +1,10 @@
 # Keyboard
 
-The keys of the console TUI and of the web UI composer, as the code binds them: the console table comes from `external/cli/app.go` and `external/cli/tui/editor.go`, the web UI table from `external/ui/src/ui/chat/Composer.tsx` and the components it opens. The console prints its own short version with `/hotkeys`.
+The console table follows `external/cli/app.go` and `editor.go` in the `github.com/EvilFreelancer/coddy-agent/external/cli/tui` package pinned in `go.mod`. The console prints a short version with `/hotkeys`. The web UI table follows `external/ui/src/ui/chat/Composer.tsx` and the components it opens.
 
 ## Console
 
-Keys are parsed into the `ctrl+x` / `shift+enter` / `alt+backspace` notation of `external/cli/tui/keys.go`. While a modal is open, only the modal sees the keyboard; while the suggestion menu of the editor is open, it takes the navigation keys first.
+Keys are parsed into the `ctrl+x` / `shift+enter` / `alt+backspace` notation defined in `keys.go` in the `tui` package. While a modal is open, only the modal sees the keyboard; while the suggestion menu of the editor is open, it takes the navigation keys first.
 
 | Key | Action |
 |---|---|
@@ -76,7 +76,7 @@ Menus, selectors and prompts:
 | space | question with `multiple: true` | toggle the highlighted option |
 | escape | custom answer editor of a question | back to the option list |
 
-Platform notes from the code: a lone Escape is resolved after 10 ms locally and 100 ms when `SSH_CONNECTION` or `SSH_TTY` is set (`external/cli/tui/terminal.go`); the backslash-and-enter newline exists for terminals that do not report shift+enter; `ctrl+c` on a non-empty editor clears it, so the exit needs an empty editor and a second press.
+Platform notes from the code: a lone Escape is resolved after 10 ms locally and 100 ms when `SSH_CONNECTION` or `SSH_TTY` is set (`terminal.go` in `tui`); the backslash-and-enter newline exists for terminals that do not report shift+enter; `ctrl+c` on a non-empty editor clears it, so the exit needs an empty editor and a second press.
 
 ## Web UI
 

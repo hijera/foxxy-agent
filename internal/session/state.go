@@ -277,6 +277,8 @@ type State struct {
 	// surfaceSystemPrompt is the block the surface running the current turn
 	// contributed to the system prompt; turn-scoped and never persisted.
 	surfaceSystemPrompt string
+	// ideSnapshotID binds the current turn to one pre-send editor snapshot.
+	ideSnapshotID string
 	// turnRestriction is what the surface running the current turn took away
 	// from it; turn-scoped and never persisted.
 	turnRestriction *TurnRestriction
@@ -317,18 +319,25 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// snapshotMu orders settings reads and version assignment across publishers and readers.
+	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.
 	publishedSettings atomic.Uint64
+	optionUpdates     struct {
+		mu               sync.Mutex
+		sending, pending bool
+	}
 
 	// childRun marks the state a run of the subagent runtime works on, from
 	// CreateSubagentSession to RetireSubagentSession, as opposed to a finished
 	// child's transcript a surface loaded to show it. Set before the state is
 	// published and never changed, so it is read without the lock.
 	childRun bool
-	// superseded is raised on a loaded copy of a child's transcript when a
-	// resumed run takes its live entry over: from then on the copy's persist
-	// hook writes nothing, since the run's state owns the bundle.
+	// superseded stops a former writer when a resumed child takes over
+	// the bundle or the manager retires the state for deletion.
 	superseded atomic.Bool
+	// Bound with the directory under mu. Shared across unloads until deletion.
+	bundleDeleted *atomic.Bool
 	// bundleDeferred says the session's bundle waits for its first prompt
 	// (Manager.SetDeferNewSessionBundle): SessionDir is empty until then.
 	bundleDeferred atomic.Bool
@@ -459,10 +468,14 @@ func (s *State) SetCWD(dir string) {
 	s.touchPersist()
 }
 
-// setSessionDir records the bundle directory once it exists (child sessions
-// register before their bundle is laid out).
-func (s *State) setSessionDir(dir string) {
+// setSessionDir publishes the directory together with its deletion flag.
+// Deferred sessions and children are already live when their layout appears.
+// Keep the original flag across a failed first save and its retry.
+func (s *State) setSessionDir(store *FileStore, dir string) {
 	s.mu.Lock()
+	if s.bundleDeleted == nil && dir != "" {
+		s.bundleDeleted = store.bundleDeletion(dir)
+	}
 	s.SessionDir = dir
 	s.mu.Unlock()
 }
@@ -683,9 +696,14 @@ func (s *State) Subagent() *SubagentMeta {
 	return &out
 }
 
-// supersede marks the state as replaced in the live map by another state of
-// the same session, which owns the bundle from now on.
+// supersede permanently withdraws this state's right to write the bundle.
 func (s *State) supersede() { s.superseded.Store(true) }
+
+func (s *State) writerRetired() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.superseded.Load() || (s.bundleDeleted != nil && s.bundleDeleted.Load())
+}
 
 // IsSubagentRun reports whether this session is a child spawned by another
 // session, and therefore a read-only transcript for everyone but its own run.
@@ -1736,6 +1754,20 @@ func (s *State) SetSurfaceSystemPrompt(block string) {
 	s.mu.Unlock()
 }
 
+// SetIDESnapshotID binds the current turn to one pre-send editor snapshot.
+func (s *State) SetIDESnapshotID(id string) {
+	s.mu.Lock()
+	s.ideSnapshotID = strings.TrimSpace(id)
+	s.mu.Unlock()
+}
+
+// GetIDESnapshotID returns the current turn's pre-send snapshot identifier.
+func (s *State) GetIDESnapshotID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ideSnapshotID
+}
+
 // SetTurnLang records the language of the surface running the current turn:
 // the documentation the turn's @foxxycode: mentions attach and the agent's
 // documentation tools read is in that language. Turn-scoped like
@@ -2037,22 +2069,15 @@ func (s *State) replaceMessagesWithoutPersist(msgs []llm.Message, rewriteID *str
 	s.mu.Unlock()
 }
 
-// RestoreMetaWithoutPersist restores mode, model/reasoning and memory from disk.
+// RestoreMetaWithoutPersist restores mode, model, reasoning, toolset and memory from disk.
 // The permission mode is restored separately by RestorePermissionModeWithoutPersist.
-func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, agentMemory string) {
+func (s *State) RestoreMetaWithoutPersist(mode Mode, selectedModelID, selectedReasoning, selectedToolset, agentMemory string) {
 	s.mu.Lock()
 	s.Mode = mode
 	s.SelectedModelID = selectedModelID
 	s.SelectedReasoning = selectedReasoning
+	s.SelectedToolset = selectedToolset
 	s.AgentMemory = agentMemory
-	s.mu.Unlock()
-}
-
-// RestoreToolsetWithoutPersist restores the session's pick of a toolset from
-// disk (no persistence callback).
-func (s *State) RestoreToolsetWithoutPersist(name string) {
-	s.mu.Lock()
-	s.SelectedToolset = name
 	s.mu.Unlock()
 }
 

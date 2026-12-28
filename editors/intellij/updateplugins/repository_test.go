@@ -24,7 +24,7 @@ func descriptorXML(id, name, version, sinceBuild, untilBuild string) string {
 	return `<idea-plugin>
   <id>` + id + `</id>
   <name>` + name + `</name>
-  <vendor email="hebopine981@gmail.com">FoxxyCode</vendor>
+  <vendor email="hi-jera@yandex.ru">FoxxyCode</vendor>
   <description><![CDATA[<p>Run the full <b>FoxxyCode</b> agent inside any JetBrains IDE.</p>]]></description>
   <change-notes><![CDATA[<h3>` + version + `</h3><ul><li>Things happened.</li></ul>]]></change-notes>
   <depends>com.intellij.modules.platform</depends>

@@ -84,10 +84,11 @@ describe("sameSnapshot", () => {
 
 describe("editorStateRequestBody", () => {
   it("serializes to the backend request shape", () => {
-    const snap = buildEditorStateSnapshot(["/ws/a.go"], "/ws/a.go");
+    const snap = buildEditorStateSnapshot(["/ws/a.go"], "/ws/a.go", undefined, "/ws");
     expect(JSON.parse(editorStateRequestBody(snap))).toEqual({
       openFiles: ["/ws/a.go"],
       activeFile: "/ws/a.go",
+      workspace: "/ws",
     });
   });
 

@@ -9,18 +9,28 @@
   font-size: 1.35rem;
 }
 
+.compare-overview {
+  container-type: inline-size;
+}
+
 .glance {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-@media (max-width: 860px) {
+@container (width > 420px) and (width >= 24rem) {
   .glance {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 49.5rem) {
+  .glance {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -29,11 +39,12 @@
   flex-direction: column;
   gap: 4px;
   padding: 16px 18px;
+  overflow-wrap: anywhere;
 }
 
 .glance strong {
   color: var(--accent-text);
-  font-size: 1.3rem;
+  font-size: min(1.3rem, 11vw);
 }
 
 .glance span {

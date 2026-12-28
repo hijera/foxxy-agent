@@ -25,6 +25,8 @@ import (
 // fold away before the keep-recent boundary.
 var ErrNothingToCompact = errors.New("nothing to compact")
 
+var errCompactionNoProgress = errors.New("compaction would not reduce the request")
+
 // ErrCompactionBlocked wraps the reason a PreCompact hook vetoed a compaction.
 var ErrCompactionBlocked = errors.New("compaction blocked by hook")
 
@@ -171,23 +173,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	viewOffset := tailStart - len(blocks)
 	var splitIdx int
 	var plan *inTurnPlan
-	// The projection the fold summarizes, built once and only when something
-	// needs it: an in-turn cut measures the kept tail on it, and the fold reads
-	// the head off it.
-	var projected []llm.Message
-	project := func() []llm.Message {
-		if projected == nil {
-			// Analyze the full visible window before selecting the compacted
-			// head: pins and writes in the kept tail can change whether an older
-			// result is useful or stale, even though the tail itself is not sent
-			// to the summarizer.
-			projected = a.prunedForSummary(visible)
-		}
-		return projected
-	}
 	if opts.InTurn {
 		var planErr error
-		if plan, planErr = a.planInTurn(opts, msgs, viewOffset, project()); planErr != nil {
+		if plan, planErr = a.planInTurn(opts, msgs, viewOffset, visible); planErr != nil {
 			return nil, planErr
 		}
 		splitIdx = plan.idx
@@ -223,6 +211,9 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		if !ok {
 			return nil, ErrNothingToCompact
 		}
+		if !force && idx > tailStart && idx == a.autoCompactStalledAt {
+			return nil, errCompactionNoProgress
+		}
 		splitIdx = idx
 	}
 	if opts.FromTool {
@@ -246,13 +237,6 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if splitIdx <= tailStart || onlyCompactCommands(msgs[tailStart:splitIdx]) {
 		return nil, ErrNothingToCompact
 	}
-	// What goes in front of the summary when an in-turn fold takes the turn's
-	// opening prompt out of the window.
-	prefix := ""
-	if plan != nil {
-		prefix = plan.prompt
-	}
-
 	// PreCompact hooks see the trigger and may veto: the manual command
 	// reports the veto, an automatic compaction is skipped for this check. An
 	// in-turn fold and the recovery from a refused request are automatic.
@@ -276,23 +260,34 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// that the request stays ahead of its summary: in front of it on the first
 	// fold of the turn, in the row of that fold on a later one.
 	if plan != nil && !plan.regular {
-		instructions = withInTurnSummaryInstructions(instructions)
+		instructions = withInTurnSummaryInstructions(instructions, plan.prompt.Shortened)
 	}
 
-	head := project()[len(blocks) : splitIdx-viewOffset]
+	// The summarizer can evict stale results even below the replay gate.
+	// Inspect the whole window for pins and writes before slicing the head.
+	head := a.prunedForSummary(visible)[len(blocks) : splitIdx-viewOffset]
 
 	chain, err := a.compactionChain(override, reasoning)
 	if err != nil {
 		return nil, fmt.Errorf("compaction model: %w", err)
 	}
 
+	// The middle omitted from the carried prompt must reach the summarizer
+	// in full, even if it repeats earlier lines or spans multiple passes.
+	opening := -1
+	if plan != nil && plan.prompt.Shortened && plan.prompt.Text != "" {
+		if i, ok := session.OpeningPromptIndex(msgs); ok && i >= tailStart && i < splitIdx {
+			opening = i - tailStart
+		}
+	}
+
 	// Lines the history already carried go before anything is measured: a
 	// session fills its window by repeating itself, and the repeats are what
 	// push a fold past the summarizer's window (compact_fold.go).
-	if deduped, dropped := dedupeCompactionHead(head); dropped > 0 {
+	head, dropped := dedupeCompactionHead(head, opening)
+	if dropped > 0 {
 		a.log.Info("compaction dropped repeated lines from the history it is folding",
 			"lines", dropped, "messages", len(head))
-		head = deduped
 	}
 
 	// The fold is sized against the summarizer's own window, not the session's:
@@ -311,7 +306,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	budget := compactionInputBudget(window, instructionTokens+session.EstimateContextTokens(earlier))
 
 	row := a.newCompactionRow()
-	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, earlier, head, instructions, budget, row.step)
+	summary, modelID, steps, err := a.foldCompactionHead(ctx, chain, earlier, head, opening, instructions, budget, row.step)
 	if err != nil {
 		row.failed(err)
 		return nil, err
@@ -321,17 +316,41 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// so the row that replaces them begins with it (the prompt's pictures stay
 	// in the transcript; they are not copied onto the row).
 	summaryRow := session.NewCompactionBlockMessage(summary, modelID, len(blocks) > 0)
-	if prefix != "" {
-		summaryRow = session.NewInTurnCompactionSummaryMessage(prefix, summary, modelID)
+	if plan != nil && plan.prompt.Text != "" {
+		summaryRow = plan.prompt.SummaryMessage(summary, modelID)
 		summaryRow.CompactionBlock = true
 	}
-	a.state.InsertCompactionSummary(splitIdx, summaryRow)
-	// The chain grows by a row per compaction; one that outgrew its share of the
-	// window has its earliest rows retold as one. A merge that fails leaves the
-	// chain as it was and the compaction done.
-	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, row.step)
+	// Plan both rows on the transcript snapshot. The newest block stays
+	// separate even when the earlier summaries merge.
+	pending := slices.Insert(slices.Clip(msgs), splitIdx, summaryRow)
+	merge, mergeErr := a.planChainMerge(ctx, pending, chain, mergeInstructions, opts.LimitTokens, func(step, total int) {
+		row.step(steps+step, steps+total)
+	})
 	if mergeErr != nil {
 		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
+	}
+	// Measure the proposed history with the same eviction policy as the
+	// next send. A recovery must shrink even below the automatic threshold.
+	if !force && (opts.InTurn || len(blocks) > 0) {
+		if merge.count > 0 {
+			pending = slices.Insert(pending, merge.index, merge.row)
+		}
+		after := a.projectedRequestTokens(a.prunedForLLM(session.MessagesForLLM(pending)))
+		limit, _ := a.contextWindow()
+		overThreshold := limit > 0 && after*100 >= a.cfg.Compaction.EffectiveThresholdPercent()*limit
+		before := a.projectedRequestTokens(a.prunedForLLM(visible))
+		if (opts.Recovery || overThreshold) && after >= before {
+			if !opts.InTurn {
+				a.autoCompactStalledAt = splitIdx
+			}
+			err := fmt.Errorf("%w: estimated %d tokens before, %d after", errCompactionNoProgress, before, after)
+			row.failed(err)
+			return nil, err
+		}
+	}
+	a.state.InsertCompactionSummary(splitIdx, summaryRow)
+	if merge.count > 0 {
+		a.state.InsertCompactionSummary(merge.index, merge.row)
 	}
 	// The history the provider had cached changes from the new block on, which
 	// makes this the moment to read the standing rules again: an AGENTS.md or
@@ -353,7 +372,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	if plan != nil && !plan.regular {
 		res.InTurn, res.KeptSteps = true, plan.keptSteps
 	}
-	res.MergedSummaries = merged
+	res.MergedSummaries = merge.count
 	if mergeErr != nil {
 		res.MergeError = mergeErr.Error()
 	}
@@ -553,7 +572,7 @@ func (a *Agent) runCompactCommand(ctx context.Context, args compactCommandArgs, 
 		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
 		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},
 	})
-	a.state.AddMessage(llm.Message{
+	a.addAssistantMessage(llm.Message{
 		Role:      llm.RoleAssistant,
 		Content:   text,
 		Model:     a.state.EffectiveModelID(a.cfg),
@@ -647,20 +666,25 @@ func (a *Agent) maybeAutoCompact(ctx context.Context) bool {
 	}
 	res, err := a.CompactSession(ctx, CompactOptions{})
 	scale := a.providerScale()
-	if errors.Is(err, ErrNothingToCompact) && !a.inTurnFoldSpent {
-		// No earlier turn to fold: the window holds the turn being answered and
-		// nothing else, so the turn's own earlier steps are what there is.
+	if !a.inTurnFoldSpent && (errors.Is(err, ErrNothingToCompact) || errors.Is(err, errCompactionNoProgress)) {
+		// Even when the earlier turns are too short to save space, folding
+		// them together with the current turn's first steps can help.
 		res, err = a.CompactSession(ctx, CompactOptions{InTurn: true})
+		if errors.Is(err, errCompactionNoProgress) {
+			a.inTurnFoldSpent = true
+		}
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrNothingToCompact):
-			// Over the threshold with only the prompt being answered and its
-			// latest step in the window: said once per turn, not before every
-			// step of it.
+		case errors.Is(err, ErrNothingToCompact), errors.Is(err, errCompactionNoProgress):
+			// Explain the skip once per turn, even if every step is over the threshold.
 			if !a.autoCompactSkipLogged {
 				a.autoCompactSkipLogged = true
-				a.log.Info("auto-compaction skipped: no earlier turn and no earlier step of this turn to fold, the prompt being answered and its latest step stay verbatim",
+				reason := "no earlier turn and no earlier step of this turn to fold, the prompt being answered and its latest step stay verbatim"
+				if a.inTurnFoldSpent {
+					reason = "the previous in-turn fold left the request over the threshold"
+				}
+				a.log.Info("auto-compaction skipped: "+reason,
 					"contextTokens", used,
 					"contextWindow", window,
 					"contextWindowSource", source,
@@ -723,7 +747,7 @@ type compactionCandidate struct {
 // of room has left, and one bad entry must not be the end of it (issue #247).
 // The error is returned only when nothing in the chain resolves.
 func (a *Agent) compactionChain(override, reasoning string) ([]compactionCandidate, error) {
-	sessionModel := a.state.EffectiveModelID(a.cfg)
+	sessionModel := a.requestModelID()
 	configured := strings.TrimSpace(a.cfg.Compaction.Model)
 	if configured == "" {
 		configured = sessionModel
@@ -814,6 +838,7 @@ func renderCompactionMessage(m llm.Message) string {
 // earlierSummariesCutMarker stands in for the oldest summary rows the
 // summarizer's request has no room for; its one verb is how many were left out.
 const earlierSummariesCutMarker = "[%d earlier summaries left out of this request for room]"
+const earlierSummaryCutMarker = "\n[... %d characters omitted from this earlier summary to fit the request ...]\n"
 
 // renderEarlierSummaries is the text of the summary rows of the chain, oldest
 // first, as the summarizer reads them ahead of the transcript it folds, within
@@ -837,7 +862,7 @@ func renderEarlierSummaries(rows []llm.Message, maxTokens int) string {
 			parts = append(parts, s)
 			used += n
 		case len(parts) == 0:
-			parts = append(parts, elideToTokens(s, maxTokens))
+			parts = append(parts, elideToTokensMarked(s, maxTokens, earlierSummaryCutMarker))
 			used = maxTokens
 		default:
 			left++

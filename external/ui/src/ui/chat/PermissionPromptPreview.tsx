@@ -111,11 +111,17 @@ function TodoPreview({
           <li
             key={`${index}-${entry.status}-${entry.content}`}
             className={`todo-tool-preview-row todo-tool-preview-row--${entry.status}`}
-            aria-label={`${status}: ${entry.content}`}
+            aria-label={
+              entry.status === "unknown"
+                ? entry.content
+                : status + ": " + entry.content
+            }
           >
-            <span className="todo-tool-preview-mark" aria-hidden="true">
-              {todoStatusMark(entry.status)}
-            </span>
+            {entry.status !== "unknown" && (
+              <span className="todo-tool-preview-mark" aria-hidden="true">
+                {todoStatusMark(entry.status)}
+              </span>
+            )}
             <span className="todo-tool-preview-content">{entry.content}</span>
             {entry.status === "in_progress" ? (
               <span className="todo-tool-preview-status">{status}</span>
@@ -414,7 +420,8 @@ export function PermissionToolPreview({
     <div
       className={
         "permission-preview" +
-        (preview.kind === "shell" ? " permission-preview--shell" : "")
+        (preview.kind === "shell" ? " permission-preview--shell" : "") +
+        (preview.kind === "todo" ? " permission-preview--todo" : "")
       }
     >
       {barHasContent ? (
@@ -434,7 +441,7 @@ export function PermissionToolPreview({
               type="button"
               className="permission-preview-location files-open-path"
               title={barHeader}
-                onClick={() => openWorkspaceFile(barHeader, preview.line)}
+              onClick={() => openWorkspaceFile(barHeader, preview.line)}
             >
               {barHeader}
             </button>

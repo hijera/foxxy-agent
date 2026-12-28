@@ -85,6 +85,7 @@ test("Remove deletes an item from the list", () => {
 // address names.
 function RoutedHarness(props: {
   initial: unknown[];
+  newItem?: () => unknown;
   route: string | null;
   onRoute: (item: string | null) => void;
 }) {
@@ -96,6 +97,7 @@ function RoutedHarness(props: {
       onChange={setVal}
       labelField="name"
       backLabel="LLM providers"
+      newItem={props.newItem}
       routeItem={props.route}
       onRouteItemChange={props.onRoute}
     />
@@ -182,6 +184,25 @@ test("renaming the open row renames it in the address", () => {
   expect(
     (screen.getByLabelText("Provider name") as HTMLInputElement).value,
   ).toBe("demo2");
+});
+
+test("adding the first named provider keeps its form open until the hash catches up", () => {
+  const routes: (string | null)[] = [];
+  const props = {
+    initial: [],
+    newItem: () => ({ name: "openai", type: "openai" }),
+    onRoute: (r: string | null) => routes.push(r),
+  };
+  const { rerender } = render(<RoutedHarness {...props} route={null} />);
+
+  fireEvent.click(screen.getByTestId("settings-master-add"));
+  // The app delivers hashchange in a microtask, after the form opens.
+  expect(routes).toEqual(["openai"]);
+  expect(screen.getByLabelText("Provider name")).toBeTruthy();
+
+  rerender(<RoutedHarness {...props} route="openai" />);
+  expect(screen.getByLabelText("Provider name")).toBeTruthy();
+  expect(routes).toEqual(["openai"]);
 });
 
 test("a new row without a name keeps the address on the list and its form open", () => {

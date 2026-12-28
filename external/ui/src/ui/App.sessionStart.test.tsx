@@ -144,6 +144,7 @@ const fetchMock = vi.fn(
     const raw = String(input);
     const url = new URL(raw, "http://foxxycode.test");
     if (raw === "/foxxycode/events") return heldStream();
+    if (raw === "/foxxycode/config") return json({ title: { enable: true } });
     if (raw === "/v1/models") return json({ data: [] });
     if (raw.startsWith("/foxxycode/sessions?")) {
       if (failSessionLists) {
@@ -475,6 +476,11 @@ test("a name that arrives after the folder failed adds no chat to History", asyn
   await startOnPickedFolder();
   const sid = await sendFirstMessage();
   expect(sid).toMatch(/^sess_/);
+  expect(
+    fetchMock.mock.calls.some(([u]) =>
+      String(u).startsWith("/foxxycode/describe"),
+    ),
+  ).toBe(true);
 
   failWorkspace();
   await waitFor(() =>

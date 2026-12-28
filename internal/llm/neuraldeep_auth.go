@@ -253,6 +253,13 @@ type NeuralDeepAuthStatus struct {
 	Hub       string
 }
 
+// MatchesHub checks whether the login belongs to the configured deployment.
+// Older credential files did not record the issuing hub.
+func (s NeuralDeepAuthStatus) MatchesHub(apiBase string) bool {
+	hub := strings.TrimSpace(s.Hub)
+	return hub == "" || strings.EqualFold(strings.TrimRight(hub, "/"), NeuralDeepHubFor(apiBase))
+}
+
 // InspectNeuralDeepAuth reads the credential file into a display-safe status.
 func InspectNeuralDeepAuth(path string) (NeuralDeepAuthStatus, error) {
 	f, err := loadNeuralDeepAuth(path)
@@ -870,12 +877,9 @@ func NeuralDeepAuthNotices(cfg *config.Config) []NeuralDeepAuthNotice {
 					Message: fmt.Sprintf("api_base %q is not a NeuralDeep endpoint; using %s", base, endpoint)})
 			}
 		}
-		if err == nil && st.Connected && st.Hub != "" {
-			// A key minted by one deployment is not honored by the other.
-			if want := NeuralDeepHubFor(prov.APIBase); !strings.EqualFold(strings.TrimRight(st.Hub, "/"), want) {
-				out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true,
-					Message: fmt.Sprintf("signed in via %s but requests go to %s; sign in again for this endpoint if they are rejected", st.Hub, endpoint)})
-			}
+		if err == nil && st.Connected && !st.MatchesHub(prov.APIBase) {
+			out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true,
+				Message: fmt.Sprintf("signed in via %s but requests go to %s; sign in again for this endpoint if they are rejected", st.Hub, endpoint)})
 		}
 		switch {
 		case err != nil:

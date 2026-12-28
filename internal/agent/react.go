@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/hooks"
+	"github.com/hijera/foxxycode-agent/internal/ideenv"
 	"github.com/hijera/foxxycode-agent/internal/idehost"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
@@ -33,6 +35,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/svn"
 	"github.com/hijera/foxxycode-agent/internal/tooling"
 	"github.com/hijera/foxxycode-agent/internal/tools"
+	toolcanvas "github.com/hijera/foxxycode-agent/internal/tools/canvas"
 	fstools "github.com/hijera/foxxycode-agent/internal/tools/fs"
 	"github.com/hijera/foxxycode-agent/internal/tools/todo"
 	toolweb "github.com/hijera/foxxycode-agent/internal/tools/web"
@@ -171,9 +174,18 @@ type Agent struct {
 	// turnHookContext is what UserPromptSubmit hooks handed over for this
 	// turn's system prompt (hooks.go).
 	turnHookContext string
+	// firstPromptContext is one-time session enrichment carried in the
+	// turn-scoped context block instead of the cached system prompt.
+	firstPromptContext []string
+	// turnEndAssistantText is the last non-empty answer produced by this Run.
+	// Unlike a transcript index it remains valid when compaction rewrites history.
+	turnEndAssistantText string
 	// autoCompactSkipLogged records that this turn already logged an
 	// automatic compaction with nothing to fold (compact.go).
 	autoCompactSkipLogged bool
+	// An automatic summary that failed to shrink this prefix should
+	// not be requested again as new steps arrive in the same turn.
+	autoCompactStalledAt int
 	// inTurnFoldSpent records that an automatic fold of this turn's steps left
 	// the request over the threshold, so the turn makes no more of them
 	// (maybeAutoCompact): each would be a summarizer call per step.
@@ -284,7 +296,7 @@ func (a *Agent) wireWorkspaceTool(env *tools.Env) {
 }
 
 // Run executes the ReAct loop and returns the stop reason.
-func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, error) {
+func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop string, turnErr error) {
 	if a.log != nil {
 		ctx = llm.WithDiagnostics(ctx, a.log.With("session", a.state.GetID()))
 		a.log.DebugContext(ctx, "agent.run.start", "session", a.state.GetID())
@@ -294,13 +306,25 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 		}()
 	}
 	mode := a.state.EffectiveMode()
+	// Hook definitions are re-read for every turn.
+	a.resetHooks()
+	hasTurnEnd := a.hooksFor(mode) != nil && a.hooksFor(mode).HasHandlers(hooks.EventTurnEnd)
+	a.turnEndAssistantText = ""
+	// TurnEnd: the turn is over and the agent waits for the user's next
+	// message - the notification source ("the agent is done"). Registered
+	// early so it fires on every way out of the turn. Without a handler there
+	// is no reason to copy the transcript at either boundary.
+	defer func() {
+		if hasTurnEnd {
+			a.runTurnEndUnlessPermissionHeld(context.WithoutCancel(ctx), mode, turnStop)
+		}
+	}()
 	// A new user turn starts its account of time spent on usage limits
 	// (limit_wait.go); the built-ins below never touch it.
 	a.limitLedger = &limitWaitLedger{}
-	// Hook definitions are re-read for every turn.
-	a.resetHooks()
 	a.hookStopReason = ""
 	a.turnHookContext = ""
+	a.firstPromptContext = nil
 
 	// Build the user message from prompt content blocks.
 	a.state.ClearMemoryCopilotBlock()
@@ -360,10 +384,46 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 	if note := filePathsNote(imageParts); note != "" {
 		messageContent = messageContent + "\n\n" + note
 	}
-	for _, note := range idehost.ContextNotes(a.state.GetCWD(), userText) {
+	cwd := a.state.GetCWD()
+	promptSnapshotID := ""
+	if state, ok := a.state.(interface{ GetIDESnapshotID() string }); ok {
+		promptSnapshotID = state.GetIDESnapshotID()
+	}
+	promptBuffers := ideenv.TakeBuffersForPrompt(cwd, promptSnapshotID)
+	editor := ideenv.Get()
+	if editor.Workspace != "" && !session.SameWorkspacePath(editor.Workspace, cwd) {
+		editor = ideenv.Snapshot{}
+	}
+	if len(promptBuffers) > 0 {
+		if editor.Workspace == "" {
+			editor.Workspace = cwd
+		}
+		editor.Buffers = promptBuffers
+	} else if promptSnapshotID != "" || editor.SnapshotID != "" {
+		// A prompt-bound snapshot belongs only to its exact submission. Legacy
+		// snapshots are used only when both sides predate that contract.
+		editor.Buffers = nil
+	}
+	// Unscoped legacy snapshots may carry tabs, but private buffer text requires
+	// a scoped snapshot. Every accepted buffer is restricted to the session cwd.
+	if editor.Workspace == "" {
+		editor.Buffers = nil
+	} else {
+		buffers := editor.Buffers[:0]
+		for _, buf := range editor.Buffers {
+			if session.CWDInScope(buf.Path, cwd) {
+				buffers = append(buffers, buf)
+			}
+		}
+		editor.Buffers = buffers
+	}
+	for _, note := range idehost.ContextNotesForSnapshot(cwd, userText, editor) {
 		if note != "" {
 			messageContent += "\n\n" + note
 		}
+	}
+	if promptSnapshotID == "" && editor.SnapshotID == "" && len(editor.Buffers) > 0 {
+		ideenv.ConsumeBuffers(editor.Workspace, editor.At)
 	}
 	// A turn finished background tasks started opens with the wake. The pool
 	// marks the tasks that woke the agent first, so a surface that reads its
@@ -561,38 +621,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
 
 	a.applySubagentEnv(toolEnv, mode)
 
-	stop, err := a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, true)
-	a.noteStopReason(stop, err, maxTurns)
-	return stop, err
-}
-
-// noteStopReason records why a turn that ended without error stopped before
-// its answer, for the session manager to hand to its caller.
-func (a *Agent) noteStopReason(stop string, err error, maxTurns int) {
-	if err != nil {
-		return
-	}
-	switch stop {
-	case string(acp.StopReasonMaxTurns):
-		if a.subagent != nil {
-			key := "agent.max_turns"
-			switch {
-			case a.subagent.MaxTurns > 0:
-				key = "the max_turns of the subagent definition"
-			case a.cfg.Subagents.MaxTurns > 0:
-				key = "subagents.max_turns"
-			}
-			a.state.SetTurnStopNotice(fmt.Sprintf(
-				"The subagent stopped after %d steps, the step limit set by %s. Its report may be incomplete: raise the limit or run it again.",
-				maxTurns, key))
-			return
-		}
-		a.state.SetTurnStopNotice(fmt.Sprintf(
-			"Stopped after %d steps, the step limit set by agent.max_turns. The task may be unfinished: send a message to let the agent continue, or raise the limit.",
-			maxTurns))
-	case string(acp.StopReasonMaxTokens):
-		a.state.SetTurnStopNotice(a.outputLimitNotice())
-	}
+	return a.runReActLoop(ctx, mode, sys, messages, toolDefs, transport, toolEnv, sd, userText, contextFiles, activeSkills, maxTurns, true)
 }
 
 // outputLimitNotice words the stop notice of a turn the model's output limit
@@ -770,6 +799,13 @@ func restoreRecoveries(msgs []llm.Message, standing []string) []llm.Message {
 	return emptyRecoveryProjection(msgs, standing...)
 }
 
+// These outcomes pair calls with results but never modify files. The
+// eviction pass recognizes them in stored transcripts as well as live turns.
+const (
+	toolCancelledBeforeRun  = "cancelled before the tool ran"
+	toolBlockedByHookPrefix = "blocked by hook:"
+)
+
 // Loop-guard nudges are injected into the LLM-facing message slice only (never
 // persisted to the transcript), the same way emptyAssistantContinuationNudge is.
 // The repeated passage itself is stripped from the assistant message before the
@@ -924,6 +960,14 @@ func (a *Agent) runReActLoop(
 	// standing is the ordered list of local-only recovery messages that stand at
 	// the end of the working history and must be restored after a rebuild.
 	var standing []string
+	// Only the latest tool batch can still be awaiting a complete answer.
+	// Keep its already budgeted frames in the live history across retries.
+	pendingShots := 0
+	rebuild := func() []llm.Message {
+		history := a.buildMessages(sys.Content)
+		history = restoreBrowserScreenshots(history, messages, pendingShots)
+		return restoreRecoveries(history, standing)
+	}
 	// Times the current step's request was refused as larger than the model's
 	// window and the turn was compacted and asked again.
 	var overflowRecoveries int
@@ -939,27 +983,15 @@ func (a *Agent) runReActLoop(
 		nextCallReason = reason
 	}
 	// mayAskAfterOutputLimit says whether a step the output limit cut off, at
-	// iteration turn, may be answered in words rather than end the turn, and
+	// step reactTurn, may be answered in words rather than end the turn, and
 	// takes the slot of agent.llm_retry_max the answer costs. The message needs
 	// one more iteration to be read in: on the last allowed step nothing is
 	// spent on it and the turn ends on the output limit, which is what cut it,
 	// rather than on the step limit. A Stop ends the turn; the model is not
 	// asked again behind the user's back.
-	mayAskAfterOutputLimit := func(turn int) bool {
-		return outputLimitRecoveries < maxOutputLimitRecoveries && turn+1 < maxTurns &&
+	mayAskAfterOutputLimit := func(reactTurn int) bool {
+		return outputLimitRecoveries < maxOutputLimitRecoveries && reactTurn+1 < maxTurns &&
 			ctx.Err() == nil && !a.state.IsUserCancelledTurn() && retryAllowance.TakeRetry()
-	}
-	// endOnOutputLimit is the end of a turn whose last step the output limit cut
-	// off and that may not be asked again: the turn stops on the limit with its
-	// notice. A turn the user stopped is a stop, whatever cut its last step.
-	endOnOutputLimit := func() (string, error) {
-		if ctx.Err() != nil || a.state.IsUserCancelledTurn() {
-			return string(acp.StopReasonCancelled), nil
-		}
-		// fork(stop-notice-transcript): the transcript keeps the detailed cap notice;
-		// noteStopReason hands the shared short notice to the caller's metadata.
-		a.persistTruncationNotice(maxTokensNotice(a.effectiveMaxTokens(), lastOutputTokens))
-		return string(acp.StopReasonMaxTokens), nil
 	}
 	// Tracks whether any visible answer text was streamed to the user during this
 	// turn, so an all-reasoning turn that never answers surfaces a notice instead
@@ -1026,6 +1058,49 @@ func (a *Agent) runReActLoop(
 	// a stall and after a provider failure alike: one budget,
 	// agent.llm_continue_max (fork(continue-budget)).
 	stallContinues := 0
+	var outputInterrupted bool
+	finishInterrupted := func() {
+		if st := sessionStatePtr(a.state); st != nil {
+			a.sendArtifactMarkers(a.state.GetID(), st.FinishInterruptedAnswer())
+		}
+	}
+	defer func() {
+		// A continuation may end on an error, a cancelled pause, or even
+		// an empty end_turn. Close the last fragment on every such exit.
+		if stallContinues > 0 || outputInterrupted {
+			finishInterrupted()
+		}
+	}()
+
+	pauseAfterOutputLimit := func() error {
+		pause := errorContinueDelay(&a.cfg.Agent, outputLimitRecoveries-1, nil)
+		_ = a.server.SendSessionUpdate(a.state.GetID(), acp.LLMRetryUpdate{
+			SessionUpdate: acp.UpdateTypeLLMRetry,
+			Phase:         acp.LLMRetryPhaseContinuing,
+			Attempt:       outputLimitRecoveries,
+			DelayMS:       pause.Milliseconds(),
+		})
+		return sleepCtx(ctx, pause)
+	}
+	endOnOutputLimit := func() (string, error) {
+		if a.state.IsUserCancelledTurn() || errors.Is(ctx.Err(), context.Canceled) {
+			return string(acp.StopReasonCancelled), nil
+		}
+		if err := ctx.Err(); err != nil {
+			return string(acp.StopReasonRefused), fmt.Errorf("output limit recovery interrupted: %w", err)
+		}
+		finishInterrupted()
+		// fork(stop-notice-transcript): the parent keeps the detailed cap notice.
+		// A child uses its metadata notice so subagentReport can remove the
+		// transcript copy before joining the answer fragments.
+		metadata := a.outputLimitNotice()
+		notice := metadata
+		if a.subagent == nil {
+			notice = maxTokensNotice(a.effectiveMaxTokens(), lastOutputTokens)
+		}
+		a.noteStopNotice(notice, metadata)
+		return string(acp.StopReasonMaxTokens), nil
+	}
 	// A notice belongs to the turn that set it.
 	a.state.SetTurnStopNotice("")
 	// Set when the client has been told the turn is parked behind a partial answer,
@@ -1059,6 +1134,22 @@ func (a *Agent) runReActLoop(
 			return string(acp.StopReasonCancelled), nil
 		}
 		reactTurn := turn - recoveryTurns
+
+		// Only a tool in this turn can change its mode. A concurrent client
+		// setting still applies to the next turn. Keep the whole batch that
+		// requested plan_exit under its original permissions.
+		if next := toolEnv.NextMode; next != "" {
+			toolEnv.NextMode = ""
+			if next != mode {
+				mode = next
+				a.applySubagentEnv(toolEnv, mode)
+				toolDefs = a.currentToolDefinitions(mode)
+				sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
+				if len(messages) > 0 && messages[0].Role == llm.RoleSystem {
+					messages[0].Content = sys.Content
+				}
+			}
+		}
 
 		// Tool definitions for this one request. They are normally the turn's set,
 		// but a model with nothing left but quarantined calls gets one tools-free
@@ -1101,6 +1192,7 @@ func (a *Agent) runReActLoop(
 		// takes effect from this request, never inside a stream. The first
 		// step compares too: a change can land between the build and it.
 		switched := false
+		modelChanged := false
 		if rev := a.state.SettingsRevision(); rev != transport.rev {
 			hadToolset := a.activeToolset() != nil
 			if key := a.transportKey(); key == transport.key {
@@ -1119,7 +1211,9 @@ func (a *Agent) runReActLoop(
 					a.log.Warn("settings changed mid-turn but the new model is unavailable; keeping the current one", "error", err)
 				} else {
 					a.log.Info("model settings changed mid-turn", "from", transport.key, "to", next.key)
+					previousModel := transport.model
 					transport, switched = next, true
+					modelChanged = next.model != previousModel
 				}
 			}
 			// The requests from here on are offered their tools by the toolset
@@ -1167,6 +1261,11 @@ func (a *Agent) runReActLoop(
 		}
 		turnCtx := a.buildTurnContext(sys)
 
+		if modelChanged {
+			a.inTurnFoldSpent = false
+			a.autoCompactStalledAt = 0
+		}
+
 		// Recheck context usage between rounds as tool results grow. The first
 		// check ran before the loop, but a model switch also needs a check
 		// against the new model's window before its first request.
@@ -1175,8 +1274,7 @@ func (a *Agent) runReActLoop(
 		compacted := (turn > 0 || switched) && a.maybeAutoCompact(ctx)
 		if compacted {
 			sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-			messages = a.buildMessages(sys.Content)
-			messages = restoreRecoveries(messages, standing)
+			messages = rebuild()
 			turnCtx = a.buildTurnContext(sys)
 			// Count the rebuilt block that the next request will send.
 			a.refreshContextBreakdown(sys, turnCtx)
@@ -1450,6 +1548,12 @@ func (a *Agent) runReActLoop(
 		// tool_call, so a call announced by name is not announced again when it
 		// completes: everything after the first is a tool_call_update.
 		announced := make(map[string]bool)
+		// A provisional tool call on a textless continuation can disappear
+		// on retry. Only publish its row and metadata if the call survives.
+		holdTools := false
+		if st := sessionStatePtr(a.state); (stallContinues > 0 || outputInterrupted) && st != nil {
+			holdTools = st.HasInterruptedAnswer()
+		}
 		response, streamErr = transport.provider.Stream(streamCtx, sendMessages, callDefs, func(chunk llm.StreamChunk) {
 			if streamCtx.Err() != nil {
 				return
@@ -1488,6 +1592,9 @@ func (a *Agent) runReActLoop(
 			} else if chunk.TextDelta != "" {
 				emitText(chunk.TextDelta, now, false)
 			}
+			if holdTools && len(announced) == 0 && len(inputProgress) == 0 && strings.TrimSpace(chunk.TextDelta) != "" {
+				holdTools = false
+			}
 			// A call the model has only named yet announces the same pending row:
 			// the arguments can take seconds to stream, and without the row the
 			// transcript stands still with nothing but a Stop button. The row is
@@ -1502,7 +1609,7 @@ func (a *Agent) runReActLoop(
 				}
 				p.add(tc.InputJSON)
 				a.progress.streamed(tc.InputJSON)
-				if u := p.update(tc.ID, now, false); u != nil {
+				if u := p.update(tc.ID, now, false); u != nil && !holdTools {
 					_ = a.server.SendSessionUpdate(sessionID, *u)
 				}
 			}
@@ -1518,7 +1625,7 @@ func (a *Agent) runReActLoop(
 						a.progress.streamedRunes(missing)
 					}
 					a.progress.streamed(tc.Name)
-					if u := p.update(tc.ID, now, true); u != nil {
+					if u := p.update(tc.ID, now, true); u != nil && !holdTools {
 						_ = a.server.SendSessionUpdate(sessionID, *u)
 					}
 				}
@@ -1528,7 +1635,7 @@ func (a *Agent) runReActLoop(
 				announce = chunk.ToolCallNamed
 			}
 			if announce != nil && announce.Name != "" {
-				if chunk.ToolCall == nil {
+				if chunk.ToolCall == nil && !holdTools {
 					namedMu.Lock()
 					namedOnly[announce.ID] = announce.Name
 					namedMu.Unlock()
@@ -1540,23 +1647,9 @@ func (a *Agent) runReActLoop(
 					return
 				}
 				announced[id] = true
-				if st := sessionStatePtr(a.state); st != nil {
-					if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
-						_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
-							ToolCallID: strings.TrimSpace(announce.ID),
-							Name:       announce.Name,
-							Kind:       session.ToolKind(announce.Name),
-							Status:     "pending",
-						})
-					}
+				if !holdTools {
+					a.announcePendingCall(sessionID, announce)
 				}
-				_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
-					SessionUpdate: acp.UpdateTypeToolCall,
-					ToolCallID:    announce.ID,
-					Title:         announce.Name, // plain name, no "Calling: " prefix
-					Kind:          session.ToolKind(announce.Name),
-					Status:        "pending",
-				})
 				noteProgress(now)
 			}
 		})
@@ -1572,6 +1665,33 @@ func (a *Agent) runReActLoop(
 			!errors.Is(streamErr, context.Canceled) && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
 			keptCutCalls = llm.WholeToolCalls(response.ToolCalls)
 			cutRunsWholeCalls = len(keptCutCalls) > 0
+		}
+		if holdTools {
+			// Use the final calls, not the names or partial JSON of abandoned
+			// attempts. Keep just the last progress snapshot for each call.
+			calls := keptCutCalls
+			if response != nil {
+				switch {
+				case streamErr == nil:
+					calls = response.ToolCalls
+				case errors.Is(streamErr, context.Canceled):
+					calls = stoppedToolCalls(response.ToolCalls)
+				}
+			}
+			if response != nil && len(calls) > 0 && strings.TrimSpace(answerBuf.String()) == "" && strings.TrimSpace(response.Content) == "" {
+				finishInterrupted()
+			}
+			for i := range calls {
+				tc := &calls[i]
+				a.announcePendingCall(sessionID, tc)
+				if p := inputProgress[tc.ID]; p != nil {
+					if u := p.update(tc.ID, time.Now(), true); u != nil {
+						_ = a.server.SendSessionUpdate(sessionID, *u)
+					}
+				}
+			}
+			// There are no visible rows for discarded calls to close.
+			inputProgress = nil
 		}
 		if streamErr != nil {
 			status := "failed"
@@ -1650,6 +1770,7 @@ func (a *Agent) runReActLoop(
 				return string(acp.StopReasonRefused), loopAbortError(loopAbort)
 			}
 			loopNudges++
+			pendingShots = 0
 			messages = a.buildMessages(sys.Content)
 			nudge := streamLoopNudge
 			if loopAbort == loopAbortReasoning {
@@ -1679,11 +1800,12 @@ func (a *Agent) runReActLoop(
 		// nothing to continue from, so it is handled as a silent call below and the
 		// identical request is replayed.
 		if stalled && loopAbort == loopAbortNone && ctx.Err() == nil && !a.state.IsUserCancelledTurn() {
-			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd) {
+			continueMax := a.continuationBudget()
+			canContinue := a.cfg.Agent.LLMContinueEnabled() && stallContinues < continueMax
+			if a.persistStalledMessage(response, &reasoningBuf, &segments, reasonClockStart, reasonClockEnd, canContinue) {
 				// fork(continue-path): the partial answer is kept either way; with
 				// agent.llm_continue off, or its budget at 0, the turn ends here and
 				// says why, which is what upstream 1.1.47 always does.
-				continueMax := a.continuationBudget()
 				if !a.cfg.Agent.LLMContinueEnabled() || continueMax == 0 {
 					return string(acp.StopReasonRefused), continueOffError(stallIdle)
 				}
@@ -1748,9 +1870,11 @@ func (a *Agent) runReActLoop(
 					}
 					return string(acp.StopReasonRefused), fmt.Errorf("%w (the pause before carrying on the answer was interrupted: %w)", stallAbortError(stallIdle, stallContinues-1, attemptRestarts), err)
 				}
-				messages = a.buildMessages(sys.Content)
-				// LLM-facing only; never persisted to the transcript.
-				messages = append(messages, llm.Message{Role: llm.RoleUser, Content: nudge})
+				if strings.TrimSpace(partialContent) != "" {
+					standing = nil
+				}
+				standing = append(standing, nudge)
+				messages = rebuild()
 				replaying = true
 				continue
 			}
@@ -1825,7 +1949,9 @@ func (a *Agent) runReActLoop(
 					// the limit it was waiting on and says what cut the wait.
 					return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w (the wait for the reset was interrupted: %w)", reset, err)
 				}
-				resetRetries("quota_reset_wait")
+				// The same unanswered request still owns its instructions
+				// and remaining retries, even after the quota resets.
+				nextCallReason = "quota_reset_wait"
 				turn--
 				replaying = true
 				continue
@@ -1839,8 +1965,9 @@ func (a *Agent) runReActLoop(
 			// and the limit wait's.
 			if hasAnyOutput && !stalled && ctx.Err() == nil && !a.state.IsUserCancelledTurn() &&
 				a.cfg.Agent.LLMContinueEnabled() && llm.IsTransientProviderError(streamErr) {
-				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd)
-				if stallContinues >= a.continuationBudget() {
+				canContinue := stallContinues < a.continuationBudget()
+				kept := a.keepInterruptedAnswer(transport.model, answerBuf.String(), reasoningBuf.String(), &segments, reasonClockStart, reasonClockEnd, canContinue)
+				if !canContinue {
 					return string(acp.StopReasonRefused), providerGaveUpError(streamErr, stallContinues)
 				}
 				seen, repeated := attemptRepeats.Observe(attemptFingerprint(reasoningBuf.String(), answerBuf.String(), nil))
@@ -1883,10 +2010,11 @@ func (a *Agent) runReActLoop(
 				case !kept:
 					nudge = stallNoTextNudge
 				}
-				standing = []string{nudge}
 				if kept {
+					standing = nil
 					messages = append(messages, keptAnswerOf(a.state.GetMessages()))
 				}
+				standing = append(standing, nudge)
 				// LLM-facing only; never persisted to the transcript.
 				messages = append(messages, llm.Message{Role: llm.RoleUser, Content: nudge})
 				replaying = true
@@ -1910,12 +2038,7 @@ func (a *Agent) runReActLoop(
 				// llm.WholeToolCalls above: a builder with no arguments yet is
 				// recorded and closed here, never executed, and its id still
 				// owes a result.
-				var completeCalls []llm.ToolCall
-				for _, call := range response.ToolCalls {
-					if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
-						completeCalls = append(completeCalls, call)
-					}
-				}
+				completeCalls := stoppedToolCalls(response.ToolCalls)
 				if hasText || reasonTrim != "" || len(completeCalls) > 0 {
 					var reasoningMs int64
 					if reasonTrim != "" && !reasonClockStart.IsZero() {
@@ -1943,7 +2066,7 @@ func (a *Agent) runReActLoop(
 						CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 					}
 					messages = append(messages, assistantMsg)
-					a.state.AddMessage(assistantMsg)
+					a.addAssistantMessage(assistantMsg)
 					if len(completeCalls) > 0 {
 						// The response never reached the execution loop, so every
 						// announced call is still unstarted. Keep the assistant
@@ -1986,16 +2109,18 @@ func (a *Agent) runReActLoop(
 			// do instead of passing the provider's refusal on as a bare error.
 			if llm.IsContextOverflow(streamErr) {
 				if !streamedAny && overflowRecoveries < maxOverflowRecoveries && ctx.Err() == nil &&
-					!a.state.IsUserCancelledTurn() && turn+1 < maxTurns &&
+					!a.state.IsUserCancelledTurn() && reactTurn+1 < maxTurns &&
 					a.cfg.Compaction.IsAutoEnabled() {
 					overflowRecoveries++
 					a.evictionForced = true
 					if a.recoverFromContextOverflow(ctx, streamErr, estimateAtSend) {
 						overflowCompacted = true
 						sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
-						messages = restoreRecoveries(a.buildMessages(sys.Content), standing)
+						messages = rebuild()
+						replaying = true
+						// Compaction has its own bound. No model step has
+						// succeeded to renew the request's retry allowance.
 						nextCallReason = "context_overflow_recovery"
-						retryAllowance = nil
 						continue
 					}
 					if ctx.Err() != nil {
@@ -2034,8 +2159,6 @@ func (a *Agent) runReActLoop(
 			}
 			return string(acp.StopReasonRefused), fmt.Errorf("LLM error: %w%s", streamErr, stallGaveUpSuffix(&stalls))
 		}
-
-		overflowRecoveries, overflowCompacted = 0, false
 
 		// What the provider served from its prompt cache. A long conversation
 		// only stays affordable while this is most of the input, which is what
@@ -2149,15 +2272,16 @@ func (a *Agent) runReActLoop(
 			Model:               transport.model,
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 		}
+		if assistantMsg.Truncated {
+			outputInterrupted = true
+		}
+		if len(response.ToolCalls) > 0 || (response.StopReason != "max_tokens" && strings.TrimSpace(response.Content) != "") {
+			pendingShots = 0
+		}
 		messages = append(messages, assistantMsg)
-		a.state.AddMessage(assistantMsg)
+		a.addAssistantMessage(assistantMsg)
 		if stored := a.state.GetMessages(); len(stored) > 0 {
-			if markers := session.ArtifactMarkers(stored[len(stored)-1].Artifacts); markers != "" {
-				_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
-					SessionUpdate: acp.UpdateTypeAgentMessageChunk,
-					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
-				})
-			}
+			a.sendArtifactMarkers(sessionID, session.ArtifactMarkers(stored[len(stored)-1].Artifacts))
 		}
 		a.refreshConversationContextUsage(true)
 
@@ -2174,6 +2298,8 @@ func (a *Agent) runReActLoop(
 		// A step that leaves text or a tool call in the history answers the
 		// messages recoveries sent before it: they no longer stand at its end.
 		if strings.TrimSpace(response.Content) != "" || len(response.ToolCalls) > 0 {
+			// A blank reply replays the same step, including its spent fold.
+			overflowRecoveries, overflowCompacted = 0, false
 			standing = nil
 		}
 
@@ -2216,7 +2342,7 @@ func (a *Agent) runReActLoop(
 				// nothing stays in the transcript and leaves the LLM-facing
 				// history, like the empty-answer recovery below; text stays in
 				// both, the user having read it.
-				if mayAskAfterOutputLimit(turn) {
+				if mayAskAfterOutputLimit(reactTurn) {
 					nudge := outputLimitStepNudge(response.Content, cutCall)
 					outputLimitRecoveries++
 					standing = append(standing, nudge)
@@ -2226,14 +2352,7 @@ func (a *Agent) runReActLoop(
 						"recovery", nextCallReason, "attempt", outputLimitRecoveries, "output_tokens", response.OutputTokens,
 						"visible_text", strings.TrimSpace(response.Content) != "", "cut_tool_call", cutCall != nil,
 						"retries_remaining", retryAllowance.Snapshot().Remaining)
-					pause := errorContinueDelay(&a.cfg.Agent, outputLimitRecoveries-1, nil)
-					_ = a.server.SendSessionUpdate(sessionID, acp.LLMRetryUpdate{
-						SessionUpdate: acp.UpdateTypeLLMRetry,
-						Phase:         acp.LLMRetryPhaseContinuing,
-						Attempt:       outputLimitRecoveries,
-						DelayMS:       pause.Milliseconds(),
-					})
-					if err := sleepCtx(ctx, pause); err != nil {
+					if err := pauseAfterOutputLimit(); err != nil {
 						return endOnOutputLimit()
 					}
 					continue
@@ -2306,6 +2425,7 @@ func (a *Agent) runReActLoop(
 				follow := llm.Message{
 					Role:      llm.RoleUser,
 					Content:   stopHookPrefix + followUp,
+					FollowUp:  true,
 					CreatedAt: time.Now().UTC().Format(time.RFC3339),
 				}
 				messages = append(messages, follow)
@@ -2439,6 +2559,13 @@ func (a *Agent) runReActLoop(
 			messages = append(messages, toolResultMsg)
 			a.state.AddMessage(toolResultMsg)
 			a.refreshConversationContextUsage(true)
+			// A ToolExecute hook answered continue:false. Close the rest of the
+			// batch without executing it, then end the turn with the hook's reason.
+			if reason := a.hookStopReason; reason != "" {
+				a.hookStopReason = ""
+				a.recordSkippedToolCalls(&messages, response.ToolCalls[i+1:], "not executed: a hook stopped the turn")
+				return string(acp.StopReasonRefused), fmt.Errorf("stopped by hook: %s", reason)
+			}
 			checkpoint.LastTool = tc.Name
 			observations = append(observations, session.ObservationHash(tc.Name, tc.InputJSON, toolResultMsg.Content))
 		}
@@ -2524,6 +2651,17 @@ func (a *Agent) runReActLoop(
 		} else {
 			blockedRounds = 0
 		}
+		// Inject any screenshots produced by browser tools this round as a user-role
+		// vision block so the model can see the page. This reuses the existing image
+		// path (RoleUser ImageParts) rather than extending the text-only tool-result
+		// contract. It is added to the live LLM message slice only (not persisted): the
+		// UI renders the screenshot from the tool-call result's saved path, and keeping
+		// it out of history avoids a spurious user bubble in the transcript and re-sending
+		// every screenshot on later turns.
+		shots := a.takeToolImages()
+		pendingShots = len(shots)
+		messages = addBrowserScreenshots(messages, shots)
+
 		// A step the output limit cut off inside its last tool call. The calls
 		// before that one have run and their results are in the history; the cut
 		// call is left out of it, so the model is told, after those results,
@@ -2538,7 +2676,7 @@ func (a *Agent) runReActLoop(
 			// is, and the request it asks for goes on with what is left of it.
 			fresh := llm.NewRetryAllowance(a.cfg.Agent.EffectiveLLMRetryMax())
 			retryAllowance = fresh
-			if mayAskAfterOutputLimit(turn) {
+			if mayAskAfterOutputLimit(reactTurn) {
 				nudge := cutOffToolCallNudge(cutCall.Name)
 				messages = append(messages, llm.Message{Role: llm.RoleUser, Content: nudge})
 				recoveries := outputLimitRecoveries + 1
@@ -2547,6 +2685,9 @@ func (a *Agent) runReActLoop(
 				a.log.Warn("model hit its output limit inside a tool call; asking it again in words",
 					"recovery", nextCallReason, "attempt", recoveries, "output_tokens", response.OutputTokens,
 					"tool", cutCall.Name, "calls_run", len(response.ToolCalls))
+				if err := pauseAfterOutputLimit(); err != nil {
+					return endOnOutputLimit()
+				}
 				continue
 			}
 			return endOnOutputLimit()
@@ -2559,21 +2700,12 @@ func (a *Agent) runReActLoop(
 		// follow the same rule: a lane that answered once earns a fresh one.
 		resetRetries("step")
 
-		// Inject any screenshots produced by browser tools this round as a user-role
-		// vision block so the model can see the page. This reuses the existing image
-		// path (RoleUser ImageParts) rather than extending the text-only tool-result
-		// contract. It is added to the live LLM message slice only (not persisted): the
-		// UI renders the screenshot from the tool-call result's saved path, and keeping
-		// it out of history avoids a spurious user bubble in the transcript and re-sending
-		// every screenshot on later turns.
-		if screenshots := a.takeToolImages(); len(screenshots) > 0 {
-			messages = addBrowserScreenshots(messages, screenshots)
-		}
 	}
 
 	// The step limit ends the turn like a finished answer would, so say it
 	// (upstream 1.2.9, issue #255).
-	a.noteStopNotice(a.maxTurnsNotice(maxTurns))
+	notice := a.maxTurnsNotice(maxTurns)
+	a.noteStopNotice(notice, notice)
 	return string(acp.StopReasonMaxTurns), nil
 }
 
@@ -2646,7 +2778,7 @@ func (a *Agent) persistLoopAbortedMessage(
 		Model:               model,
 		CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 	}
-	a.state.AddMessage(msg)
+	a.addAssistantMessage(msg)
 	if len(toolCalls) > 0 {
 		a.recordSkippedToolCalls(nil, toolCalls, toolCallInterruptedResult)
 	}
@@ -2687,6 +2819,38 @@ func (a *Agent) sendSkippedToolCallUpdates(calls []llm.ToolCall, reason string) 
 		})
 	}
 	a.refreshConversationContextUsage(true)
+}
+
+// stoppedToolCalls retains named calls with complete arguments, including
+// empty builders that need a cancellation result but must never execute.
+func stoppedToolCalls(calls []llm.ToolCall) []llm.ToolCall {
+	var completeCalls []llm.ToolCall
+	for _, call := range calls {
+		if strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != "" && (strings.TrimSpace(call.InputJSON) == "" || json.Valid([]byte(call.InputJSON))) {
+			completeCalls = append(completeCalls, call)
+		}
+	}
+	return completeCalls
+}
+
+func (a *Agent) announcePendingCall(sessionID string, announce *llm.ToolCall) {
+	if st := sessionStatePtr(a.state); st != nil {
+		if sd := strings.TrimSpace(st.GetPersistedSessionDir()); sd != "" && strings.TrimSpace(announce.ID) != "" {
+			_ = session.WriteToolCallMeta(sd, announce.ID, session.ToolCallMeta{
+				ToolCallID: strings.TrimSpace(announce.ID),
+				Name:       announce.Name,
+				Kind:       toolKind(announce.Name),
+				Status:     "pending",
+			})
+		}
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.ToolCallUpdate{
+		SessionUpdate: acp.UpdateTypeToolCall,
+		ToolCallID:    announce.ID,
+		Title:         announce.Name, // plain name, no "Calling: " prefix
+		Kind:          toolKind(announce.Name),
+		Status:        "pending",
+	})
 }
 
 // retractUnarrivedToolCalls closes the pending rows of calls that were announced
@@ -2828,7 +2992,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	if st := sessionStatePtr(a.state); st != nil {
 		if r := st.GetTurnRestriction(); r != nil {
 			if err := checkRestrictedCall(r, tc, env.CWD, a.cfg); err != nil {
-				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, err.Error(), nil, "cancelled", nil)
 				return err.Error(), nil
 			}
 		}
@@ -2841,7 +3005,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// as every other outcome, so the child's transcript records it as failed.
 	if a.subagent != nil && !a.subagentAllows(tc.Name) {
 		reason := fmt.Sprintf("tool %s is not available to this subagent", tc.Name)
-		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed")
+		a.finishToolCall(sessionDir, sessionID, tc, reason, nil, "failed", nil)
 		return "", fmt.Errorf("%s", reason)
 	}
 
@@ -2850,7 +3014,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	// the mode boundary holds at execution time too. The session's toolset is
 	// checked right after the mode, before any hook or permission prompt.
 	if refusal, refused := a.toolCallRefused(mode, tc.Name); refused {
-		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled")
+		a.finishToolCall(sessionDir, sessionID, tc, refusal, nil, "cancelled", nil)
 		return refusal, nil
 	}
 
@@ -2866,22 +3030,22 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		var ran bool
 		hookRes, ran = a.runPreToolUseHooks(ctx, &tc, mode)
 		if ran && hookRes.blocked {
-			result := "blocked by hook: " + hookRes.reason
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			result := toolBlockedByHookPrefix + " " + hookRes.reason
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// The turn was cancelled while a hook was running: the hooks answered
 		// nothing, and the call must not run on the strength of that silence.
 		if ran && ctx.Err() != nil {
-			result := "cancelled before the tool ran"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			result := toolCancelledBeforeRun
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && skipPermission && !sameToolArgs(tc.InputJSON, original) {
 			// The user approved the arguments the prompt showed; a hook that
 			// changes them again on the resume is not covered by that answer.
 			result := "cancelled: a hook changed the approved arguments after the approval; run the call again"
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if ran && !sameToolArgs(tc.InputJSON, original) {
@@ -2942,7 +3106,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				requiresPerm = env.PermissionMode != config.PermModeBypass && permission.RunCommandCWDOutside(env.CWD, tc.InputJSON)
 			case env.PermissionMode == config.PermModeBypass:
 				rejection := verdict.refusal()
-				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled")
+				a.finishToolCall(sessionDir, sessionID, tc, rejection, nil, "cancelled", nil)
 				return rejection, nil
 			default:
 				requiresPerm = true
@@ -2975,7 +3139,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 		if argsPersistErr != nil {
 			result := "cancelled: the arguments could not be persisted before the permission prompt: " + argsPersistErr.Error()
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		// Notification hooks learn that a prompt is about to wait for the
@@ -3038,7 +3202,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 				outcome = ""
 			}
 			result := permissionDeniedResult(permResult)
-			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
 			return result, nil
 		}
 		if st := sessionStatePtr(a.state); st != nil {
@@ -3051,9 +3215,83 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	var result string
 	var execErr error
 	started := time.Now()
-
-	// Check if it's an MCP tool (name contains __).
+	cancelled := false
+	select {
+	case <-ctx.Done():
+		cancelled = true
+	default:
+	}
+	if cancelled {
+		result := toolCancelledBeforeRun
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
+		return result, nil
+	}
 	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
+		serverName, toolName := tc.Name[:idx], tc.Name[idx+2:]
+		if allowed := a.state.GetMCPToolFilter(); !allowed(serverName, toolName) {
+			execErr = fmt.Errorf("MCP tool %s is disabled", tc.Name)
+			return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, "", execErr, time.Since(started), turn, nil)
+		}
+	}
+
+	complete := func(result string, err error, snapshot []acp.PlanEntry) (string, error) {
+		ranFor = time.Since(started)
+		outcome = ToolOutcomeOK
+		if err != nil {
+			outcome = ToolOutcomeError
+		}
+		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, err, ranFor, turn, snapshot)
+	}
+
+	previewPath, previewBefore, previewAfter, hasPreview, previewErr := fstools.EditPreview(tc.Name, tc.InputJSON, env.CWD, env.SessionDir)
+	var preview *acp.ToolEditPreview
+	if hasPreview && previewErr == nil {
+		preview = &acp.ToolEditPreview{Path: previewPath, Before: previewBefore, After: previewAfter}
+	}
+	if external, ran := a.runToolExecuteHooks(ctx, tc, mode); ran {
+		switch {
+		case external.Stop:
+			a.hookStopReason = stopReasonOr(external.StopReason)
+			result := "the turn was stopped by a hook: " + a.hookStopReason
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
+			return result, nil
+		case external.Blocked():
+			result := toolBlockedByHookPrefix + " " + reasonOr(external.Reason, "blocked by a hook")
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
+			return result, nil
+		case external.Handled:
+			if msg := strings.TrimSpace(external.ToolError); msg != "" {
+				execErr = tools.ApplyOutputLimitError(errors.New(msg), tc.Name, env)
+			} else {
+				result = tools.ApplyOutputLimit(external.ToolResult, tc.Name, env)
+				notifyExternalToolSuccess(env, tc, preview)
+			}
+			return complete(result, execErr, nil)
+		case ctx.Err() != nil:
+			result := toolCancelledBeforeRun
+			a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
+			return result, nil
+		}
+	}
+
+	// A connected IDE client gets the call after the generic external-execution
+	// hooks and before local dispatch. A declined call still runs locally.
+	var snapshot []acp.PlanEntry
+	var handled bool
+	if previewErr == nil {
+		handled, result, execErr = a.tryDelegateToolCall(ctx, tc, env, sessionID, preview)
+	}
+	if handled {
+		if execErr == nil {
+			result = tools.ApplyOutputLimit(result, tc.Name, env)
+		} else {
+			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
+		}
+	} else if ctx.Err() != nil {
+		result := toolCancelledBeforeRun
+		a.finishToolCall(sessionDir, sessionID, tc, result, nil, "cancelled", nil)
+		return result, nil
+	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
 		toolName := tc.Name[idx+2:]
 		result, execErr = a.callMCPTool(ctx, serverName, toolName, tc.InputJSON)
@@ -3065,21 +3303,40 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			execErr = tools.ApplyOutputLimitError(execErr, tc.Name, env)
 		}
 	} else {
-		// A question waits for the person for the whole of its run.
+		// Question hooks fire only when the local tool will actually ask it.
 		answered := func() {}
 		if tc.Name == "question" {
+			a.runQuestionHooks(ctx, mode, tc)
 			answered = waitingFor(&pendingQuestions)
 			defer answered()
 		}
+		// Removal and archiving discard the very rows the card needs.
+		if tc.Name == todo.ToolNameItemRemove || tc.Name == todo.ToolNamePlanArchive {
+			snapshot = a.state.GetPlan()
+		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)
 		answered()
+		if execErr != nil {
+			snapshot = nil
+		} else {
+			switch tc.Name {
+			case todo.ToolNamePlanArchive:
+				// Archive finalizes every entry before clearing the active plan.
+				for i := range snapshot {
+					snapshot[i].Status = "completed"
+				}
+			case todo.ToolNameItemAdd, todo.ToolNameItemUpdate, todo.ToolNameItemMove, todo.ToolNamePlanReplace, todo.ToolNamePlanRead:
+				snapshot = a.state.GetPlan()
+			}
+		}
 	}
-	ranFor = time.Since(started)
-	outcome = ToolOutcomeOK
-	if execErr != nil {
-		outcome = ToolOutcomeError
-	}
+	return complete(result, execErr, snapshot)
+}
 
+// completeToolCall closes one tool call: PostToolUse feedback and the
+// PreToolUse context travel with the result, then the outcome is persisted and
+// announced. Shared by a local run and a ToolExecute handler's external run.
+func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID string, tc llm.ToolCall, hookRes preToolUseOutcome, mode string, result string, execErr error, ranFor time.Duration, turn int, snapshot []acp.PlanEntry) (string, error) {
 	// PostToolUse (or PostToolUseFailure) feedback and the PreToolUse
 	// context travel with the result, so the model reads them next to the
 	// output they refer to.
@@ -3109,7 +3366,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		"status":       status,
 		"ok":           execErr == nil,
 	})
-	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status)
+	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status, snapshot)
 	return result, execErr
 }
 
@@ -3138,19 +3395,13 @@ func toolResultMessage(tc llm.ToolCall, result string, execErr error, callRules 
 // The plan snapshot is written before the call is marked finished: a transcript
 // reload that reads meta.json in between then sees an in_progress call that
 // already carries its plan rows, never a completed call without them.
-func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string) {
-	var todoPlanSnapshot []acp.PlanEntry
-	if status == "completed" {
-		todoPlanSnapshot = todoPlanSnapshotAfterToolCall(tc.Name, a.state, execErr)
-	}
-
+func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, result string, execErr error, status string, todoPlanSnapshot []acp.PlanEntry) {
 	if sessionDir != "" && strings.TrimSpace(tc.ID) != "" {
 		finalText := result
 		if execErr != nil {
 			finalText = fmt.Sprintf("error: %v", execErr)
 		}
 		_ = session.WriteToolCallResult(sessionDir, tc.ID, finalText)
-		_ = session.MarkToolCallFinished(sessionDir, tc.ID, tc.Name, session.ToolKind(tc.Name), status)
 		if len(todoPlanSnapshot) > 0 {
 			_ = session.WriteToolCallPlanSnapshot(sessionDir, tc.ID, todoPlanSnapshot)
 		}
@@ -3208,38 +3459,6 @@ func (a *Agent) finishToolCall(sessionDir, sessionID string, tc llm.ToolCall, re
 	})
 }
 
-func todoPlanSnapshotAfterToolCall(toolName string, state SessionState, execErr error) []acp.PlanEntry {
-	if execErr != nil || state == nil {
-		return nil
-	}
-	switch toolName {
-	case todo.ToolNameItemUpdate, todo.ToolNamePlanReplace:
-		entries := state.GetPlan()
-		if len(entries) == 0 {
-			return nil
-		}
-		return append([]acp.PlanEntry(nil), entries...)
-	default:
-		return nil
-	}
-}
-
-// mcpToolDefinitions converts the tools of connected MCP clients into LLM
-// tool definitions, hiding entries the filter disallows. Shared by the main
-// prompt path and the permission-resume path.
-func mcpToolDefinitions(clients []*mcp.Client, allowed func(server, tool string) bool) []llm.ToolDefinition {
-	var defs []llm.ToolDefinition
-	for _, client := range clients {
-		for _, t := range client.Tools() {
-			if !allowed(client.Name(), t.Name) {
-				continue
-			}
-			defs = append(defs, t.ToLLMToolDefinition(client.Name()))
-		}
-	}
-	return defs
-}
-
 // callMCPTool routes a tool call to the appropriate MCP client. Disabled
 // tools are rejected here too so stale history cannot invoke them.
 func (a *Agent) callMCPTool(ctx context.Context, serverName, toolName, argsJSON string) (string, error) {
@@ -3285,6 +3504,11 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		available = filtered
 	}
 	defs := FilterToolDefinitions(available, toolSet)
+	if _, registered := a.registry.Get(toolcanvas.ToolShow); registered && !toolcanvas.Available(a.state.GetPersistedSessionDir(), a.state.GetCWD(), a.subagentDepth()) {
+		defs = slices.DeleteFunc(defs, func(d llm.ToolDefinition) bool {
+			return d.Name == toolcanvas.ToolShow || d.Name == toolcanvas.ToolInspect
+		})
+	}
 	if a.workspaceSwitcher == nil || a.subagent != nil {
 		filtered := defs[:0]
 		for _, def := range defs {
@@ -3295,7 +3519,7 @@ func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 		defs = filtered
 	}
 	if modeOffersMCP(mode) {
-		defs = append(defs, mcpToolDefinitions(a.state.GetMCPClients(), a.state.GetMCPToolFilter())...)
+		defs = append(defs, a.mcpToolDefinitions()...)
 	}
 	if a.subagent != nil {
 		filtered := defs[:0]
@@ -3363,7 +3587,12 @@ func (a *Agent) buildMessages(systemPrompt string) []llm.Message {
 	for _, m := range history {
 		if isLLMHistoryMessage(m) {
 			if m.Role == llm.RoleAssistant {
-				m.Content = session.StripAssistantContent(m.Content, afterTruncated, m.Truncated)
+				if len(m.ToolCalls) != 0 && m.ReasoningSignature != "" {
+					// Keep the signed step byte-for-byte identical to its live prefix.
+					m.Content = session.WithoutArtifactMarkers(m.Content)
+				} else {
+					m.Content = session.StripAssistantContent(m.Content, afterTruncated, m.Truncated)
+				}
 				// A step that came back empty stays in the transcript, where the
 				// user watched it think, but says nothing the model could read
 				// back; replayed, it makes two assistant turns in a row, which chat
@@ -3954,20 +4183,7 @@ func isASCIILetter(c byte) bool {
 
 // toolKind maps a tool name to an ACP tool call kind.
 func toolKind(name string) string {
-	if policy, ok := svn.ToolPolicy(name); ok {
-		return policy.Kind
-	}
-	switch name {
-	case "read", "keep_result", "glob", "grep", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
-		return "read"
-	case "write", "edit", "apply_patch", "mkdir", "rmdir", "touch", "rm", "mv",
-		"config_commit", "config_rollback":
-		return "write"
-	case "run_command":
-		return "run_command"
-	default:
-		return "other"
-	}
+	return session.ToolKind(name)
 }
 
 func filesystemWriteTool(name string) bool {
@@ -4085,4 +4301,14 @@ func filePathsNote(parts []llm.ImagePart) string {
 	}
 	b.WriteString("</foxxycode_session_assets>")
 	return b.String()
+}
+
+func (a *Agent) sendArtifactMarkers(sessionID, markers string) {
+	if markers == "" {
+		return
+	}
+	_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+		SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+		Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: "\n\n" + markers},
+	})
 }

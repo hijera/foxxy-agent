@@ -30,8 +30,10 @@ func (p *retryCompactionProvider) Stream(_ context.Context, msgs []llm.Message, 
 		*p.compactEnabled = true
 	}
 	if p.calls <= 2 {
-		emit(llm.StreamChunk{ReasoningDelta: "signed reasoning"})
-		return &llm.Response{Reasoning: "signed reasoning", ReasoningSignature: "signature", StopReason: "end_turn"}, nil
+		// The first step must be large enough for an in-turn fold to save space.
+		reasoning := variedProse(100)
+		emit(llm.StreamChunk{ReasoningDelta: reasoning})
+		return &llm.Response{Reasoning: reasoning, ReasoningSignature: "signature", StopReason: "end_turn"}, nil
 	}
 	emit(llm.StreamChunk{TextDelta: "An answer."})
 	return &llm.Response{Content: "An answer.", StopReason: "end_turn"}, nil
@@ -67,11 +69,11 @@ func TestReActRetryBudgetRecoverySurvivesCompaction(t *testing.T) {
 			if len(rows) != p.summaries || len(rows) < 1 || len(rows) > 2 {
 				t.Fatalf("summaries=%d rows=%d: want the earlier turn folded once and at most one fold of the turn itself", p.summaries, len(rows))
 			}
-			if _, _, inTurn := session.SplitInTurnSummary(rows[0].Content); inTurn {
+			if _, _, inTurn := session.SplitInTurnSummary(rows[0]); inTurn {
 				t.Fatalf("the first compaction must fold the earlier turn, not the turn in progress: %q", rows[0].Content)
 			}
 			if len(rows) == 2 {
-				if _, _, inTurn := session.SplitInTurnSummary(rows[1].Content); !inTurn {
+				if _, _, inTurn := session.SplitInTurnSummary(rows[1]); !inTurn {
 					t.Fatalf("a second compaction must be the fold of the turn in progress: %q", rows[1].Content)
 				}
 			}

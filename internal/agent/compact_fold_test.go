@@ -137,7 +137,7 @@ func TestFoldRetriesASmallerPassWhenTheProviderRefuses(t *testing.T) {
 	// A budget that says both messages fit; the provider says otherwise, so the
 	// pass has to come down on its own.
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	summary, _, steps, err := ag.foldCompactionHead(context.Background(), chain, "", head, "", 100000, nil)
+	summary, _, steps, err := ag.foldCompactionHead(context.Background(), chain, "", head, -1, "", 100000, nil)
 	if err != nil {
 		t.Fatalf("fold: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestFoldGivesUpOnAnErrorThatShrinkingCannotFix(t *testing.T) {
 
 	head := []llm.Message{{Role: llm.RoleUser, Content: "short"}}
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	_, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", head, "", 100000, nil)
+	_, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", head, -1, "", 100000, nil)
 	if err == nil {
 		t.Fatal("expected the failure to surface")
 	}
@@ -253,7 +253,7 @@ func TestDedupeCompactionHeadDropsRepeatedLongLines(t *testing.T) {
 		{Role: llm.RoleUser, Content: "here is the build log:\n" + build},
 		{Role: llm.RoleAssistant, Content: "and again:\n" + build},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped < 90 {
 		t.Fatalf("dropped %d repeated lines, want nearly all 99 copies", dropped)
 	}
@@ -279,7 +279,7 @@ func TestDedupeCompactionHeadKeepsShortStructuralLines(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: code},
 		{Role: llm.RoleAssistant, Content: code},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped != 0 {
 		t.Fatalf("dropped %d short lines; braces and returns are structure, not repetition", dropped)
 	}
@@ -293,7 +293,7 @@ func TestDedupeCompactionHeadLeavesAHeadWithoutRepeatsAlone(t *testing.T) {
 		{Role: llm.RoleUser, Content: "a question long enough to be considered for deduplication"},
 		{Role: llm.RoleAssistant, Content: "an answer long enough to be considered for deduplication"},
 	}
-	out, dropped := dedupeCompactionHead(head)
+	out, dropped := dedupeCompactionHead(head, -1)
 	if dropped != 0 {
 		t.Fatalf("dropped %d lines from a head with no repeats", dropped)
 	}
@@ -469,7 +469,7 @@ func TestFoldFailsOverAtOnceOnARefusalThatIsNotAboutSize(t *testing.T) {
 		{provider: broken, modelID: "fake/broken"},
 		{provider: working, modelID: "fake/model"},
 	}
-	summary, used, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 2000), "", 100000, nil)
+	summary, used, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 2000), -1, "", 100000, nil)
 	if err != nil {
 		t.Fatalf("fold: %v", err)
 	}
@@ -535,8 +535,8 @@ func TestFoldShrinksAPassTheProviderFoundTooLarge(t *testing.T) {
 			if provider.refused != tc.wantRefusals {
 				t.Errorf("the provider refused %d times, want %d", provider.refused, tc.wantRefusals)
 			}
-			if covered != tc.wantCovered {
-				t.Errorf("the pass covered %d messages, want %d", covered, tc.wantCovered)
+			if covered.count != tc.wantCovered {
+				t.Errorf("the pass covered %d messages, want %d", covered.count, tc.wantCovered)
 			}
 		})
 	}
@@ -557,7 +557,7 @@ func TestFoldLogsTheEstimatedAndTheRefusedSize(t *testing.T) {
 	ag.log = slog.New(slog.NewTextHandler(&logs, nil))
 
 	chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-	if _, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 3000), "", 100000, nil); err != nil {
+	if _, _, _, err := ag.foldCompactionHead(context.Background(), chain, "", longHead(4, 3000), -1, "", 100000, nil); err != nil {
 		t.Fatalf("fold: %v", err)
 	}
 	if provider.refused == 0 {
@@ -576,27 +576,54 @@ func TestFoldLogsTheEstimatedAndTheRefusedSize(t *testing.T) {
 // once.
 func TestFoldShrinksOnceOnARefusalItCannotRecognise(t *testing.T) {
 	for _, status := range []int{400, 413} {
-		t.Run(fmt.Sprintf("status %d", status), func(t *testing.T) {
-			st := seededCompactState(t, 2)
-			keep := 1
-			provider := &compactSizeRefusingProvider{
-				limit: 4500, summary: "SUMMARY",
+		for _, earlier := range []string{"", "old summary"} {
+			t.Run(fmt.Sprintf("status %d/%q", status, earlier), func(t *testing.T) {
+				st := seededCompactState(t, 2)
+				keep := 1
+				provider := &compactSizeRefusingProvider{
+					limit: 4500, summary: "SUMMARY",
+					refusal: func(int) error { return apiRefusal(t, status, "") },
+				}
+				ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
+
+				rest := longHead(2, 3000)
+				chunk := nextCompactionChunk(rest, 100000)
+				chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
+				out, _, covered, err := ag.foldOnePass(context.Background(), chain, earlier, "", rest, chunk, "")
+				if err != nil {
+					t.Fatalf("a single-model chain did not recover after one cut: %v", err)
+				}
+				if out != "SUMMARY" || covered.count != 1 {
+					t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered.count)
+				}
+				if provider.refused != 1 {
+					t.Fatalf("the provider refused %d times, want once", provider.refused)
+				}
+			})
+		}
+	}
+}
+
+func TestFoldOmitsRefusedReferencesOnLaterPasses(t *testing.T) {
+	for _, status := range []int{400, 413} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			// Two rows fit together only without the optional earlier summaries.
+			p := &compactSizeRefusingProvider{
+				limit: 6900, summary: "running summary",
 				refusal: func(int) error { return apiRefusal(t, status, "") },
 			}
-			ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
-
-			rest := longHead(2, 3000)
-			chunk := nextCompactionChunk(rest, 100000)
-			chain := []compactionCandidate{{provider: provider, modelID: "fake/model"}}
-			out, _, covered, err := ag.foldOnePass(context.Background(), chain, "", "", rest, chunk, "")
-			if err != nil {
-				t.Fatalf("a single-model chain did not recover after one cut: %v", err)
+			ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{}, p)
+			chain := []compactionCandidate{{provider: p, modelID: "fake/model"}}
+			earlier := strings.Repeat("old ", 500)
+			_, _, steps, err := ag.foldCompactionHead(t.Context(), chain, earlier, longHead(7, 3000), -1, "", 2500, nil)
+			if err != nil || p.refused != 1 || steps != 4 {
+				t.Fatalf("refusals=%d steps=%d err=%v, want one retry and four passes", p.refused, steps, err)
 			}
-			if out != "SUMMARY" || covered != 1 {
-				t.Fatalf("summary %q covering %d messages, want SUMMARY covering the 1 that fits", out, covered)
-			}
-			if provider.refused != 1 {
-				t.Fatalf("the provider refused %d times, want once", provider.refused)
+			for i, req := range p.requests[2:] {
+				body := transcriptText(req)
+				if strings.Contains(body, earlier) || !strings.Contains(body, p.summary) {
+					t.Fatalf("pass %d should carry only the running summary alongside new history", i+2)
+				}
 			}
 		})
 	}
@@ -662,5 +689,20 @@ func TestElideToTokensCutsEvenWhenTheCorrectionRoundsToNothing(t *testing.T) {
 		if !strings.Contains(out, "characters omitted") {
 			t.Errorf("elideToTokens(%d) does not say what it cut: %q", tokens, out)
 		}
+	}
+}
+
+func TestFoldFallbackGetsOriginalRow(t *testing.T) {
+	broken := &compactCannedProvider{t: t, err: apiRefusal(t, 400, `{"message":"Invalid schema for response_format"}`)}
+	working := &compactCannedProvider{t: t, summary: "summary"}
+	ag := compactTestAgent(t, seededCompactState(t, 2), config.Compaction{}, working)
+	chain := []compactionCandidate{{provider: broken, modelID: "fake/broken"}, {provider: working, modelID: "fake/model"}}
+	text := strings.Repeat("X", 1000) + "MUST_KEEP_EUR" + strings.Repeat("Y", 1000)
+	_, _, n, err := ag.foldCompactionHead(t.Context(), chain, "", []llm.Message{userText(text)}, -1, "", 100000, nil)
+	if err != nil || len(working.requests) != 1 {
+		t.Fatalf("passes=%d err=%v", n, err)
+	}
+	if !strings.Contains(transcriptText(working.requests[0]), text) {
+		t.Fatal("fallback did not receive the original complete row")
 	}
 }

@@ -132,8 +132,8 @@ See [Rules and the prompt cache](../features/rules.md#rules-and-the-prompt-cache
 The built-in defaults omit **`UTCNow`** and **`TodoList`**, so the after-history block carries the
 clock and agent-mode checklist. A custom template under **`prompts.dir`** may print both, at the cost
 of that cache on every request. Its after-history block then suppresses both the clock and checklist,
-while still carrying the Git workspace, memory report and running background tasks when present; it
-is left out only when all three are absent.
+while still carrying the sections no template prints, including the Git workspace, memory report,
+running background tasks and one-time `FirstPrompt` enrichment; it is left out when none applies.
 
 ### The other half: read/grep eviction
 

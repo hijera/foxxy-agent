@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/hooks"
@@ -155,8 +156,7 @@ func tailTokens(msgs []llm.Message, idx int) int {
 func splitRequest(msgs []llm.Message, mod func(*inTurnSplitRequest)) inTurnSplitRequest {
 	r := inTurnSplitRequest{
 		msgs:       msgs,
-		viewOffset: 0,
-		projected:  msgs,
+		tailTokens: func(idx int) int { return tailTokens(msgs, idx) },
 		keepSteps:  inTurnKeepRecentSteps,
 		budget:     1 << 30,
 	}
@@ -289,7 +289,7 @@ func TestChooseInTurnSplit(t *testing.T) {
 		}
 	})
 
-	t.Run("the tail is measured on the projection the fold summarises", func(t *testing.T) {
+	t.Run("the tail is measured on the projection the model receives", func(t *testing.T) {
 		// Same shape, but every old result is a placeholder after eviction: the
 		// kept steps cost almost nothing, so a budget the raw messages would
 		// fail at keeps the cap.
@@ -304,7 +304,10 @@ func TestChooseInTurnSplit(t *testing.T) {
 		if tailTokens(turn, at(4)) <= budget {
 			t.Fatal("fixture: the raw tail should be larger than the projected one")
 		}
-		got, err := chooseInTurnSplit(splitRequest(turn, func(r *inTurnSplitRequest) { r.projected = projected; r.budget = budget }))
+		got, err := chooseInTurnSplit(splitRequest(turn, func(r *inTurnSplitRequest) {
+			r.tailTokens = func(idx int) int { return tailTokens(projected, idx) }
+			r.budget = budget
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,8 +325,7 @@ func TestChooseInTurnSplit(t *testing.T) {
 		msgs := concatMsgs(old, []llm.Message{row}, rest)
 		visibleStart := len(old)
 		got, err := chooseInTurnSplit(splitRequest(msgs, func(r *inTurnSplitRequest) {
-			r.viewOffset = visibleStart
-			r.projected = msgs[visibleStart:]
+			r.tailTokens = func(idx int) int { return tailTokens(msgs[visibleStart:], idx-visibleStart) }
 			r.keepSteps = 2
 		}))
 		if err != nil {
@@ -429,8 +431,8 @@ func TestInTurnTarget(t *testing.T) {
 	if got := inTurnTargetTokens(49152, 70); got != 17203 {
 		t.Fatalf("target = %d, want 17203: half of 70%% of the window", got)
 	}
-	if got := inTurnTargetTokens(100000, 80); got != 40000 {
-		t.Fatalf("target = %d, want 40000", got)
+	if got := inTurnTargetTokens(1_000_000, 80); got != 400_000 {
+		t.Fatalf("target = %d, want 400000", got)
 	}
 	if got := inTurnTargetTokens(0, 80); got != 0 {
 		t.Fatalf("target = %d for an unknown limit, want 0", got)
@@ -479,7 +481,7 @@ func TestInTurnPromptPrefix(t *testing.T) {
 // names no author: a goal turn's instruction or a woken turn's notice is not the
 // user's request, and the note must not call it so.
 func TestInTurnSummaryInstructions(t *testing.T) {
-	got := withInTurnSummaryInstructions("")
+	got := withInTurnSummaryInstructions("", false)
 	for _, want := range []string{"middle of the agent's work", "stays verbatim ahead of your summary", "what remains to be done"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("note %q does not say %q", got, want)
@@ -489,7 +491,7 @@ func TestInTurnSummaryInstructions(t *testing.T) {
 		t.Fatalf("the note calls the opening message the user's: %q", got)
 	}
 
-	got = withInTurnSummaryInstructions("keep the file paths")
+	got = withInTurnSummaryInstructions("keep the file paths", false)
 	if !strings.HasPrefix(got, "keep the file paths\n\n") || !strings.Contains(got, "stays verbatim") {
 		t.Fatalf("the operator's instructions must come first, then the note: %q", got)
 	}
@@ -651,6 +653,47 @@ func TestChainedInTurnFoldsKeepOnePromptCopy(t *testing.T) {
 	}
 }
 
+func TestInTurnPromptCapIncludesMarkerAndMixedScripts(t *testing.T) {
+	edge := strings.Repeat("ж", 1574)
+	got := inTurnPromptPrefix(edge+strings.Repeat("x", 40000)+edge, 30000)
+	if n := session.EstimateContextTokens(got); n > 3000 || !strings.Contains(got, "omitted") {
+		t.Fatalf("marked prefix is %d tokens, want at most 3000", n)
+	}
+}
+
+func TestInTurnFoldSendsTheEntireOpeningAcrossPassesAndRetries(t *testing.T) {
+	line := strings.Repeat("файл data ", 400) + "\n"
+	prompt := strings.Repeat(line, 5) + "Leave every file in /migrations unchanged." + strings.Repeat("界", 11000)
+	st := inTurnSession(t, prompt, 6)
+	p := &compactSizeRefusingProvider{
+		limit: 16000, summary: "work in progress",
+		refusal: func(int) error { return errors.New("400 Bad Request: this model's maximum context length is exceeded") },
+	}
+	ag, _ := windowAgent(t, st, config.Compaction{}, p, 30000, 4500, conversationTokens(windowOf(st), false))
+	if !ag.maybeAutoCompact(t.Context()) || p.refused == 0 {
+		t.Fatalf("expected automatic compaction with retries, refused %d of %d", p.refused, len(p.requests))
+	}
+	var accepted strings.Builder
+	for _, req := range p.requests {
+		text := req[len(req)-1].Content
+		if len(text) > p.limit {
+			continue
+		}
+		_, body, ok := strings.Cut(text, "<transcript>\n")
+		body, _, closed := strings.Cut(body, "</transcript>")
+		if !ok || !closed || !utf8.ValidString(body) {
+			t.Fatal("invalid transcript fragment")
+		}
+		accepted.WriteString(body)
+	}
+	if !strings.HasPrefix(accepted.String(), renderCompactionMessage(userText(prompt))) {
+		t.Fatal("accepted passes did not preserve the full opening request in order")
+	}
+	if st.GetMessages()[0].Content != prompt {
+		t.Fatal("the stored opening request changed")
+	}
+}
+
 func TestCompactSessionInTurnCapsAHugePromptAtItsShare(t *testing.T) {
 	prompt := "HEAD-OF-REQUEST " + strings.Repeat("pasted log line that goes on. ", 6000) + " TAIL-OF-REQUEST"
 	st := inTurnSession(t, prompt, 4)
@@ -799,7 +842,7 @@ const followUpPrompt = "Audit every module.\n\nReport each finding with its file
 //	0 opening, 1-4 two steps, 5 queued, 6-9 two steps, 10 Stop hook, 11-14 two steps,
 //	15-16 a step, 17 queued (tail), 18-19 a step
 //
-// marked says whether the queued ones carry the FollowUp marker, as they do since
+// marked says whether follow-ups carry the FollowUp marker, as they do since
 // readQueuedMessages sets it; a transcript written before the marker existed has
 // none.
 func followUpTurn(marked bool) []llm.Message {
@@ -811,7 +854,7 @@ func followUpTurn(marked bool) []llm.Message {
 	return concatMsgs(
 		[]llm.Message{userText(followUpPrompt)}, steps("a", 2),
 		[]llm.Message{queued("Also keep the tests green.")}, steps("b", 2),
-		[]llm.Message{userText(stopHookPrefix + "run the linter before you finish")}, steps("c", 2),
+		[]llm.Message{queued(stopHookPrefix + "run the linter before you finish")}, steps("c", 2),
 		steps("d", 1),
 		[]llm.Message{queued("And leave the docs alone.")}, steps("e", 1),
 	)
@@ -928,7 +971,7 @@ func TestOpeningPromptSurvivesARestart(t *testing.T) {
 }
 
 // Without the marker - a transcript written before it existed - the opening
-// prompt is the last user message that is not a Stop-hook follow-up.
+// prompt is the last unmarked user message.
 func TestInTurnPrefixFallsBackToTheLastUserMessageWithoutMarkers(t *testing.T) {
 	st := stateOf(t, followUpTurn(false))
 	ag := inTurnAgent(t, st, config.Compaction{}, &compactCannedProvider{t: t, summary: "unused"})
@@ -950,7 +993,7 @@ func TestInTurnPrefixFallsBackToTheLastUserMessageWithoutMarkers(t *testing.T) {
 func TestInTurnFoldSkipsStopHookFollowUpsWhenLookingForThePrompt(t *testing.T) {
 	turn := concatMsgs(
 		[]llm.Message{userText(followUpPrompt)}, steps("a", 3),
-		[]llm.Message{userText(stopHookPrefix + "run the linter")}, steps("b", 3),
+		[]llm.Message{{Role: llm.RoleUser, Content: stopHookPrefix + "run the linter", FollowUp: true}}, steps("b", 3),
 	)
 	st := stateOf(t, turn)
 	provider := &compactCannedProvider{t: t, summary: "summary"}
@@ -1318,6 +1361,9 @@ func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T
 	if len(provider.requests) != 1 {
 		t.Fatalf("the summarizer was asked %d times, want only the first fold", len(provider.requests))
 	}
+	if !strings.Contains(logs.String(), "auto-compaction skipped: the previous in-turn fold left the request over the threshold") {
+		t.Fatalf("the skip must explain the spent fold:\n%s", logs)
+	}
 	if got := strings.Count(logs.String(), "auto-compaction skipped"); got != 1 {
 		t.Fatalf("the skip was logged %d times, want once:\n%s", got, logs)
 	}
@@ -1331,6 +1377,113 @@ func TestInTurnFoldSpentStopsFurtherAutomaticFoldsButNotTheRecovery(t *testing.T
 	}
 	if !strings.HasPrefix(windowOf(st)[0].Content, "Audit every module and report.\n\n") {
 		t.Fatalf("the recovery's row must begin with the prompt: %q", firstChars(windowOf(st)[0].Content, 120))
+	}
+}
+
+func TestModelSwitchStartsAutomaticInTurnFoldsAfresh(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[1].MaxContextTokens = 2000
+	}, "fake/a", "fake/b")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.provider("a").steps = []scriptStep{
+		toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`}),
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		answerStep("summary from a"),
+		toolStep(llm.ToolCall{ID: "switch", Name: "switch_model", InputJSON: `{"model":"fake/b","scope":"turn"}`}),
+	}
+	h.provider("b").steps = []scriptStep{answerStep("summary from b"), answerStep("done on b")}
+
+	h.prompt(t, "read both files, then switch models")
+
+	if calls := h.provider("a").calls; calls != 4 {
+		t.Fatalf("model a served %d calls, want two steps, its summary and the switch", calls)
+	}
+	if calls := h.provider("b").calls; calls != 2 {
+		t.Fatalf("model b served %d calls, want a fresh automatic summary before its answer", calls)
+	}
+	if offered := h.provider("b").offered; len(offered) == 0 || len(offered[0]) != 0 {
+		t.Fatalf("model b's first call was not a summarization request: %v", offered)
+	}
+}
+
+func TestReasoningSwitchKeepsAutomaticInTurnFoldsSpent(t *testing.T) {
+	levels := []string{config.ReasoningLow, config.ReasoningHigh}
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[0].ReasoningLevels = &levels
+		cfg.Models[0].ReasoningDefault = config.ReasoningLow
+	}, "fake/a")
+	if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.provider("a").steps = []scriptStep{
+		toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`}),
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		answerStep("summary"),
+		toolStep(llm.ToolCall{ID: "reasoning", Name: "switch_model", InputJSON: `{"reasoning":"high","scope":"turn"}`}),
+	}
+
+	h.prompt(t, "read both files, then change reasoning")
+
+	if calls := h.provider("a").calls; calls != 5 {
+		t.Fatalf("model served %d calls, want two reads, one summary, the reasoning switch and the answer", calls)
+	}
+	summaries := 0
+	for _, offered := range h.provider("a").offered {
+		if len(offered) == 0 {
+			summaries++
+		}
+	}
+	if summaries != 1 {
+		t.Fatalf("reasoning-only switch caused %d summarization requests, want only the first one", summaries)
+	}
+}
+
+func TestModelSwitchRetriesRegularFoldAfterStall(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1000
+		cfg.Models[1].MaxContextTokens = 2000
+	}, "fake/a", "fake/b")
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.WriteFile(filepath.Join(h.mgr.Cfg().Paths.CWD, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := h.mgr.SessionByID(h.sessionID)
+	st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "earlier request"})
+	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "earlier answer"})
+	opening := len(st.GetMessages())
+	h.provider("a").steps = []scriptStep{
+		func(messages []llm.Message, defs []llm.ToolDefinition, onChunk func(llm.StreamChunk)) *llm.Response {
+			h.loop.autoCompactStalledAt = opening
+			h.loop.inTurnFoldSpent = true
+			return toolStep(llm.ToolCall{ID: "read_a", Name: "read", InputJSON: `{"path":"a.txt"}`})(messages, defs, onChunk)
+		},
+		toolStep(llm.ToolCall{ID: "read_b", Name: "read", InputJSON: `{"path":"b.txt"}`}),
+		toolStep(llm.ToolCall{ID: "switch", Name: "switch_model", InputJSON: `{"model":"fake/b","scope":"turn"}`}),
+	}
+	h.provider("b").steps = []scriptStep{answerStep("regular summary"), answerStep("done on b")}
+
+	h.prompt(t, "read both files, then switch models")
+
+	if calls := h.provider("b").calls; calls != 2 {
+		t.Fatalf("model b served %d calls, want a regular summary before its answer", calls)
+	}
+	if got := summaryRowsOf(st); got != 1 {
+		t.Fatalf("summary rows = %d, want the regular fold after the model switch", got)
+	}
+	for _, m := range windowOf(st) {
+		if _, _, inTurn := session.SplitInTurnSummary(m); m.CompactionSummary && inTurn {
+			t.Fatal("the regular fold stayed stalled and the in-turn fallback ran instead")
+		}
 	}
 }
 
@@ -1408,4 +1561,41 @@ func TestDeliveredRulesDoesNotCountABlockTheCapCutThrough(t *testing.T) {
 			t.Fatalf("delivered = %v: the block was whole and in the kept head", got)
 		}
 	})
+}
+
+func TestInTurnShortenedPromptPreservesInstructionsThroughMerge(t *testing.T) {
+	const constraint = "Leave every test file unchanged."
+	prompt := strings.Repeat("a", 6000) + constraint + strings.Repeat("b", 6000)
+	st := inTurnSession(t, prompt, 6)
+	p := &compactCannedProvider{t: t, summary: constraint}
+	ag := inTurnAgent(t, st, config.Compaction{}, p)
+	ag.cfg.Models[0].MaxContextTokens = 30000
+	if _, err := ag.CompactSession(t.Context(), CompactOptions{InTurn: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(transcriptText(p.requests[0]), constraint) {
+		t.Fatal("missing constraint in summarizer input")
+	}
+	check := func() {
+		t.Helper()
+		input := transcriptText(p.requests[len(p.requests)-1])
+		if strings.Contains(input, "stays verbatim") || !strings.Contains(input, "constraints and exact values from the omitted middle") {
+			t.Fatal("summarizer was not asked to preserve the omitted constraints")
+		}
+		row := windowOf(st)[0]
+		prefix, summary, ok := session.SplitInTurnSummary(row)
+		if !ok || strings.Contains(prefix, constraint) || summary != constraint || strings.Contains(row.Content, "verbatim") ||
+			!strings.Contains(session.SummaryReplayText(row), "middle was omitted") {
+			t.Fatal("shortened prompt or summary lost its boundary or label")
+		}
+	}
+	check()
+	for _, name := range []string{"B", "C"} {
+		st.InsertCompactionSummary(len(st.GetMessages()), chainBlock(name, 1200))
+	}
+	n, err := ag.mergeChain(t.Context(), []compactionCandidate{{provider: p, modelID: "fake/model"}}, "", 8192, nil)
+	if err != nil || n != 2 {
+		t.Fatalf("merge=%d err=%v", n, err)
+	}
+	check()
 }

@@ -2,8 +2,10 @@ package canvas
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -194,8 +196,12 @@ func TestChangesOfABoardAreWrittenBackToItsFile(t *testing.T) {
 		t.Fatal("a refused change of nodes wrote part of itself")
 	}
 
-	if _, err := Remove(ref, "fedcba9876543210"); err != nil {
+	removed, err := Remove(ref, "fedcba9876543210")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(removed.Edges) != 1 || removed.Edges[0].ID != "e2" {
+		t.Fatalf("edges returned after removal: %+v", removed.Edges)
 	}
 	d = readDoc(t, file)
 	if d.findNode("fedcba9876543210") >= 0 {
@@ -318,6 +324,161 @@ func TestAWriteLeavesTheNodesFoxxyCodeDidNotMoveAsTheyWere(t *testing.T) {
 	}
 }
 
+func TestCanvasPartialMovePreservesOtherFields(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[
+		{"id":"a","type":"file","file":"a.html","x":10.5,"y":0,"width":200,"height":100,"foxxycode":{"extra":true}},
+		{"id":"my node","type":"file","file":"a.html","x":10.5,"y":0,"width":200,"height":100},
+		{"id":"b","type":"text","x":10.5,"y":0,"width":200,"height":100}]}`)
+	y := 42
+	if _, err := UpdateNodes(ref, []NodeChange{{ID: "a", Y: &y}, {ID: "my node", Y: &y}, {ID: "b", Y: &y}}); err != nil {
+		t.Fatal(err)
+	}
+	doc := readDoc(t, filepath.Join(ref.Workspace, ref.File))
+	for _, n := range doc.nodes {
+		x, _ := n.get("x")
+		if string(x) != "10.5" || n.num("y") != y || n.num("width") != 200 || n.num("height") != 100 {
+			t.Errorf("partial move: %s", mustJSON(n))
+		}
+	}
+	if _, err := Show(ref, ShowRequest{FrameID: "a", Path: "a.html", Title: "new title"}); err != nil {
+		t.Fatal(err)
+	}
+	doc = readDoc(t, filepath.Join(ref.Workspace, ref.File))
+	n := doc.nodes[doc.findNode("a")]
+	if !strings.Contains(mustJSON(n), `"extra":true`) || n.ext().Title != "new title" {
+		t.Fatalf("updated extension: %s", mustJSON(n))
+	}
+}
+
+func TestCanvasShowHonorsOccupiedSlots(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i < MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"missing.html"}`, i))
+	}
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes, ",")+`]}`)
+	if _, err := Show(ref, ShowRequest{Path: "a.html"}); !errors.Is(err, ErrTooManyFrames) {
+		t.Fatalf("Show on a full board: %v", err)
+	}
+}
+
+func TestCanvasOversizedWriteKeepsOriginal(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	before := `{"key":"` + strings.Repeat("x", maxDocumentBytes-50) + `"}`
+	writeFile(t, ref.Workspace, ref.File, before)
+	if _, err := Show(ref, ShowRequest{Path: "a.html"}); err == nil {
+		t.Fatal("accepted a board too large to read")
+	}
+	if raw, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(raw) != before {
+		t.Fatalf("board changed on failure: %v", err)
+	}
+}
+
+func TestCanvasStateCommitFailureLeavesOriginalBoard(t *testing.T) {
+	ref, file := obsidianBoard(t)
+	statePath := filepath.Join(ref.Bundle, FileName)
+	var out Board
+	err := mutateFile(ref, func(b *Board) (string, error) {
+		// Make the state destination unavailable after Load succeeds.
+		if err := os.Mkdir(statePath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		b.Frames[0].Path = "site/about.html"
+		b.Frames[0].Gen++
+		b.dirty = true
+		return b.Frames[0].ID, nil
+	}, &Change{}, &out)
+	if err == nil {
+		t.Fatal("write unexpectedly succeeded")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != obsidianCanvas {
+		t.Fatalf("failed state write changed the board: %v", err)
+	}
+}
+
+func TestCanvasFailedBoardRenameRestoresState(t *testing.T) {
+	for _, exists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%v", exists), func(t *testing.T) {
+			dir := t.TempDir()
+			state := filepath.Join(dir, FileName)
+			const previous = `{"revision":7}`
+			if exists {
+				writeFile(t, dir, FileName, previous)
+			}
+			writeFile(t, dir, "next", `{"revision":8}`)
+			// A missing staged board fails only the final rename.
+			writeFile(t, dir, "a.canvas", "{}")
+			missing := stagedBoard{path: filepath.Join(dir, "missing"), source: sha256.Sum256([]byte("{}"))}
+			err := commitBoard(state, filepath.Join(dir, "next"), filepath.Join(dir, "a.canvas"), missing)
+			if err == nil {
+				t.Fatal("expected the board replacement to fail")
+			}
+			data, err := os.ReadFile(state)
+			if exists && (err != nil || string(data) != previous) || !exists && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state after rollback = %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestCanvasRootFollowsOnlyTheApprovedPage(t *testing.T) {
+	for _, path := range []string{"site/a.html", "./site/a.html"} {
+		t.Run(path, func(t *testing.T) { checkCanvasRoot(t, path) })
+	}
+}
+
+func checkCanvasRoot(t *testing.T, path string) {
+	ref := boardOn(t, "site/a.html", "other/b.html")
+	res, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileName := filepath.Join(ref.Workspace, ref.File)
+	initial, err := os.ReadFile(fileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, strings.Replace(string(initial), "site/a.html", path, 1))
+	page := filepath.Join(ref.Workspace, "site", "a.html")
+	if err := os.Rename(page, page+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(page+".bak", page); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		fr, err := FrameOf(ref, res.Frame.ID)
+		if err != nil || fr.Root != want {
+			t.Errorf("FrameOf root = %q, want %q, err=%v", fr.Root, want, err)
+		}
+		b, err := Load(ref)
+		if err != nil || len(b.Frames) != 1 || b.Frames[0].Root != want {
+			t.Errorf("Load frames = %+v, want root %q, err=%v", b.Frames, want, err)
+		}
+	}
+	check("")
+	if _, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(ref.Workspace, ref.File)
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, strings.Replace(string(raw), "site/a.html", "other/b.html", 1))
+	check("other")
+	if _, err := Open(ref); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, ref.Workspace, ref.File, string(raw))
+	check("site")
+}
+
 func TestAFileCannotWidenWhatItsPagesRead(t *testing.T) {
 	ws, bundle := workspace(t, "site/index.html")
 	doc := `{"nodes":[{"id":"aaaaaaaaaaaaaaaa","type":"file","file":"site/index.html","x":0,"y":0,"width":1280,"height":800,"foxxycode":{"root":"."}}]}`
@@ -429,8 +590,17 @@ func TestTwoChatsOfOneFileKeepEachOthersChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Items[findItem(t, c, "1111111111111111")].Y = 999
-	if err := writeBoardFile(&c); err != nil {
+	c.dirty = true
+	if err := saveBoard(refB.Bundle, &c); err == nil {
+		t.Fatal("committed stale state after a frame disappeared")
+	}
+	y := 999
+	updated, err := UpdateNodes(refB, []NodeChange{{ID: "1111111111111111", Y: &y}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(updated.Frames) != 0 || updated.Items[findItem(t, updated, "1111111111111111")].Y != y {
+		t.Fatalf("retry did not use the updated document: %+v", updated)
 	}
 	if readDoc(t, file).findNode("fedcba9876543210") >= 0 {
 		t.Fatal("a stale board brought back a node deleted in the file")
@@ -464,5 +634,205 @@ func TestFrameOfIsTheFrameLoadGives(t *testing.T) {
 		if _, err := FrameOf(ref, id); err == nil {
 			t.Errorf("FrameOf(%s) gave a frame", id)
 		}
+	}
+}
+
+func TestFrameExtensionConflictLeavesFileAlone(t *testing.T) {
+	ref := boardOn(t, "site/a.html")
+	const raw = `{"nodes":[{"id":"a","type":"file","file":"site/a.html","foxxycode":"other"}]}`
+	writeFile(t, ref.Workspace, ref.File, raw)
+	if _, err := Show(ref, ShowRequest{Path: "site/a.html", FrameID: "a", Title: "new"}); err == nil {
+		t.Fatal("reported success without saving a title")
+	}
+	if data, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(data) != raw {
+		t.Fatalf("changed incompatible document: %q %v", data, err)
+	}
+}
+
+func TestCanvasLateExternalEditCancelsSave(t *testing.T) {
+	ref, file := obsidianBoard(t)
+	b, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b.Items[0].X++
+	stage, e := stageBoardFile(&b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	state := filepath.Join(ref.Bundle, FileName)
+	next, e := stageFile(state, []byte("{}"), 0600)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(file, []byte(strings.Replace(obsidianCanvas, "Checkout", "NEW TEXT", 1)), 0644); e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = os.Remove(stage.path) }()
+	if e = commitBoard(state, next, file, stage); e == nil {
+		t.Fatal("expected a conflict")
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "NEW TEXT") {
+		t.Fatalf("external text lost, commit error = %v", e)
+	}
+}
+
+func TestCanvasGroupMoveRejectsMissingOrRetypedItems(t *testing.T) {
+	for _, change := range []string{"removed", "retyped"} {
+		t.Run(change, func(t *testing.T) {
+			ref, file := obsidianBoard(t)
+			b, err := Load(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Items[0].X++
+			b.Items[1].X++
+			b.dirty = true
+			doc := readDoc(t, file)
+			id := b.Items[1].ID
+			if change == "removed" {
+				doc.removeNode(id)
+			} else {
+				doc.nodes[doc.findNode(id)].set("type", NodeLink)
+			}
+			edited := doc.Marshal()
+			if err := os.WriteFile(file, edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := saveBoard(ref.Bundle, &b); err == nil {
+				t.Fatal("two-item move succeeded despite a changed item")
+			}
+			if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, edited) {
+				t.Fatalf("group move changed the file on conflict: %v", err)
+			}
+		})
+	}
+}
+
+func TestCanvasRechecksSlotsOnSave(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i < MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"missing.html"}`, i))
+	}
+	put := func(n int) { writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes[:n], ",")+`]}`) }
+	put(MaxFrames - 1)
+	b, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b.Frames = append(b.Frames, Frame{ID: "fresh", Path: "a.html", Width: 480, Height: 640, Gen: 1})
+	b.dirty = true
+	put(MaxFrames)
+	if e = saveBoard(ref.Bundle, &b); !errors.Is(e, ErrTooManyFrames) {
+		t.Fatalf("expected a frame limit error, got %v", e)
+	}
+}
+
+func TestCanvasRemovePromotesNextPageInReturnedBoard(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	var nodes []string
+	for i := 0; i <= MaxFrames; i++ {
+		nodes = append(nodes, fmt.Sprintf(`{"id":"f%d","type":"file","file":"a.html"}`, i))
+	}
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[`+strings.Join(nodes, ",")+`]}`)
+	b, e := Remove(ref, "f0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	current, e := Load(ref)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(b.Frames) != len(current.Frames) {
+		t.Fatalf("Remove returned %d frames, Load found %d", len(b.Frames), len(current.Frames))
+	}
+}
+
+func TestCanvasRejectsDuplicateNodeIDs(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, ref.File, `{"nodes":[{"id":"a","type":"file","file":"a.html"},{"id":"a","type":"file","file":"a.html"}]}`)
+	if _, _, err := Rotate(ref, "a"); err == nil {
+		t.Fatal("rotated a frame with an ambiguous ID")
+	}
+	if _, err := FrameOf(ref, "a"); err == nil {
+		t.Fatal("served a frame with an ambiguous ID")
+	}
+}
+
+func TestCanvasLimitsFormattedExtensionSizeAndDepth(t *testing.T) {
+	for _, tc := range []struct{ depth, count int }{{maxCanvasDepth, 1}, {120, 70000}} {
+		raw := "{\"extra\":" + strings.Repeat("[", tc.depth) + strings.Repeat("null,", tc.count-1) + "null" + strings.Repeat("]", tc.depth) + "}"
+		doc, err := ParseDocument(strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := doc.marshalChecked(); err == nil || data != nil {
+			t.Errorf("depth %d, count %d produced %d bytes, err = %v", tc.depth, tc.count, len(data), err)
+		}
+	}
+}
+
+func TestCanvasRejectsRepeatedKeysBeforeSaving(t *testing.T) {
+	for _, raw := range []string{
+		`{"nodes":[{"id":"a","type":"file","file":"a.html"}],"n\u006fdes":[]}`,
+		`{"nodes":[{"id":"a","type":"file","file":"a.html"}],"edges":[],"edges":[]}`,
+		`{"nodes":[{"id":"a","type":"file","file":"a.html","file":"b.html"}]}`,
+		`{"edges":[{"id":"a","id":"b"}]}`,
+	} {
+		ref := boardOn(t, "a.html")
+		writeFile(t, ref.Workspace, ref.File, raw)
+		if board, err := Load(ref); err != nil || !strings.Contains(board.Error, "duplicate canvas key") {
+			t.Fatalf("Load(%s): %s, %v", raw, board.Error, err)
+		}
+		if _, _, err := Rotate(ref, "a"); err == nil {
+			t.Errorf("Rotate(%s) = %v", raw, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(ref.Workspace, ref.File)); err != nil || string(data) != raw {
+			t.Fatalf("changed ambiguous file: %q, %v", data, err)
+		}
+	}
+}
+
+func TestCanvasRejectsAliasOfNonCanvasFile(t *testing.T) {
+	ref := boardOn(t, "a.html")
+	writeFile(t, ref.Workspace, "board.json", `{"nodes":[]}`)
+	ref.File = "alias.canvas"
+	if err := os.Symlink(filepath.Join(ref.Workspace, "board.json"), filepath.Join(ref.Workspace, ref.File)); err != nil {
+		t.Skip(err)
+	}
+	if _, err := Load(ref); err == nil {
+		t.Fatal("accepted a non-canvas target")
+	}
+}
+
+func TestCanvasMissingBundleIgnoresProcessDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(FileName, []byte(`{"revision":42,"current":"other.canvas"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bundle := range []string{"", "  "} {
+		st, err := LoadState(bundle)
+		if err != nil || st.Version != 1 || st.Revision != 0 || st.Current != "" {
+			t.Fatalf("LoadState(%q) = %+v, %v", bundle, st, err)
+		}
+	}
+}
+
+func TestShowPlacesNewFrameBeyondUnclampedPage(t *testing.T) {
+	_, ws := siteFrame(t)
+	ref := Ref{Bundle: t.TempDir(), Workspace: ws, File: "layout.canvas"}
+	writeFile(t, ws, "layout.canvas", `{"nodes":[{"id":"abc","type":"file","file":"site/index.html","x":0,"y":0,"width":5000,"height":600}],"edges":[]}`)
+	writeFile(t, ws, "site/next.html", "<html></html>")
+	r, err := Show(ref, ShowRequest{Path: "site/next.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Frame.X != 5000+frameGap {
+		t.Fatalf("new page starts at %d, want %d", r.Frame.X, 5000+frameGap)
 	}
 }

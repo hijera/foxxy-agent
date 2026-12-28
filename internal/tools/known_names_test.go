@@ -25,7 +25,7 @@ func TestKnownToolNamesCoverTheBuiltIns(t *testing.T) {
 	// while their switches are on: all of them are names a models[] row may
 	// mean.
 	for _, want := range []string{"read", "write", "edit", "apply_patch", "grep", "glob", "print_tree", "keep_result", "run_command",
-		"background_output", "background_wait", "background_stop", "compact_context", "spawn_agent", "load_skill", "switch_model", "websearch", "webfetch"} {
+		"background_output", "background_wait", "background_stop", "compact_context", "spawn_agent", "load_skill", "switch_model", "websearch", "webfetch", "svn_info"} {
 		if !have[want] {
 			t.Errorf("KnownToolNames lacks %q", want)
 		}

@@ -5,6 +5,10 @@ The moment an operator knows most about what the agent should do next is while i
 - **Steer** enters the running turn at its next ReAct step, between the tool calls the model just made and the request that follows them. The correction lands while the work is still happening.
 - **After turn** waits for the answer and then starts a prompt of its own. Several deferred messages run one at a time, in the order they were queued.
 
+In the web app and IDE panels, you can send a follow-up as soon as Stop appears. The composer waits for the server to accept the first message before submitting the follow-up to the queue. Messages go out in order even when one has an attachment. If the server refuses the first message, it and its pending follow-ups return to the original draft with their attachments. If you have switched chats, the draft will be there when you return.
+
+When the queue fills up, refused messages and attachments return in submission order, ahead of any newer draft. Two identical messages stay separate. When you reopen a chat, the app checks the session creation time if the server provides it. If another client reused the ID of a deleted session, the new chat does not inherit the old draft.
+
 The first time you send during a turn, the browser or the console asks which mode the primary queue action should use, and saves the answer as `agent.queue_mode` in `config.yaml`; you can change it later in **Settings → ReAct loop**. In the console **Enter** uses that saved mode and **Tab** the other one. In the browser the key configured by `ui.send_mode` uses the saved mode and **Tab** the other one, while the send button always uses `agent.queue_mode`, including when `ui.send_mode: off` leaves no keyboard send binding. Until the agent reads a message it is still yours: its mode can be switched, and taking it back returns the text and its images to the draft.
 
 ![First-use queue mode chooser in the browser](../assets/message-queue/message-queue-choice-dark-1280.png)

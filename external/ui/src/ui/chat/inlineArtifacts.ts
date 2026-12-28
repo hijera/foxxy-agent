@@ -17,13 +17,20 @@ export function artifactMarkersForAssistant(
   items: readonly TranscriptItem[],
   assistantIndex: number,
 ): Map<string, ToolArtifact> {
+  // A saved answer can reference a tool outside the loaded history page.
+  const answer = items[assistantIndex];
+  if (answer?.type === "assistant_message" && answer.artifacts?.length) {
+    return new Map(answer.artifacts.map((artifact) => [artifact.id, artifact]));
+  }
   const result = new Map<string, ToolArtifact>();
   for (let i = assistantIndex - 1; i >= 0; i--) {
     const item = items[i];
     if (!item) continue;
+    if (item.type === "user_message" && item.followUp) continue;
     if (opensTurn(item)) break;
     if (item.type !== "tool_call") continue;
-    for (const artifact of item.artifacts || []) result.set(artifact.id, artifact);
+    for (const artifact of item.artifacts || [])
+      result.set(artifact.id, artifact);
   }
   return result;
 }
@@ -86,10 +93,18 @@ export function groupAssistantArtifactTokens(
   return out;
 }
 
-export function artifactMarkerIds(content: string, artifacts: ReadonlyMap<string, ToolArtifact>): Set<string> {
+export function artifactMarkerIds(
+  content: string,
+  artifacts: ReadonlyMap<string, ToolArtifact>,
+): Set<string> {
   return new Set(
     tokenizeAssistantArtifacts(content, artifacts)
-      .filter((token): token is Extract<AssistantArtifactToken, { type: "artifact" }> => token.type === "artifact")
+      .filter(
+        (
+          token,
+        ): token is Extract<AssistantArtifactToken, { type: "artifact" }> =>
+          token.type === "artifact",
+      )
       .map((token) => token.artifact.id),
   );
 }

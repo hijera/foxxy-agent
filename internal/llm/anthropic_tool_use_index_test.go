@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -118,6 +119,142 @@ func collectToolCalls() (*streamedCalls, func(StreamChunk)) {
 		if c.ToolCall != nil {
 			s.completed = append(s.completed, *c.ToolCall)
 		}
+	}
+}
+
+func TestAnthropicStreamReplaysFragmentedBlocks(t *testing.T) {
+	text := slices.Insert(anthropicTextBlock(1, "read "), 2,
+		`{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"it"}}`)
+	thinking := slices.Insert(anthropicThinkingBlock(2, "step ", "B"), 2,
+		`{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"two"}}`,
+		`{"type":"content_block_delta","index":2,"delta":{"type":"signature_delta","signature":"sig"}}`)
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"), text, thinking,
+		anthropicToolUseBlock(3, "id", "read", "{}"), anthropicMessageEnd("tool_use"))
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []anthropicReplayBlock{
+		{Type: "thinking", Thinking: "plan", Signature: "sigA"},
+		{Type: "text", Text: "read it"},
+		{Type: "thinking", Thinking: "step two", Signature: "sigB"},
+		{Type: "tool_use", ID: "id"},
+	}
+	carrier, _ := decodeAnthropicThinking(resp.ReasoningSignature)
+	if resp.Content != "read it" || resp.Reasoning != "plan\n\nstep two" || carrier == nil || !reflect.DeepEqual(carrier.Blocks, want) {
+		t.Fatalf("content=%q, reasoning=%q, replay=%s", resp.Content, resp.Reasoning, resp.ReasoningSignature)
+	}
+}
+
+func TestAnthropicStreamBlockStartContent(t *testing.T) {
+	text := anthropicTextBlock(1, "it")
+	text[0] = `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"read "}}`
+	thinking := anthropicThinkingBlock(2, "two", "B")
+	thinking[0] = `{"type":"content_block_start","index":2,"content_block":{"type":"thinking","thinking":"step ","signature":"sig"}}`
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"), text, thinking, anthropicMessageEnd("end_turn"))
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	var content, reasoning strings.Builder
+	r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(c StreamChunk) {
+		content.WriteString(c.TextDelta)
+		reasoning.WriteString(c.ReasoningDelta)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Content != "read it" || r.Reasoning != "plan\n\nstep two" || content.String() != r.Content || reasoning.String() != r.Reasoning {
+		t.Fatalf("streamed %q/%q, returned %q/%q", content.String(), reasoning.String(), r.Content, r.Reasoning)
+	}
+	replayed := replayedAssistant(t, "claude-opus-5-5", "high", Message{
+		Role: RoleAssistant, Content: r.Content, Reasoning: r.Reasoning, ReasoningSignature: r.ReasoningSignature,
+	})
+	if got := replayedBlocks(replayed); !slices.Equal(got, []string{"thinking:plan:sigA", "text:read it", "thinking:step two:sigB"}) {
+		t.Fatalf("replayed %v", got)
+	}
+}
+
+func TestAnthropicStreamRetryBeforeContent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		events []string
+		retry  bool
+	}{
+		{"empty thinking", anthropicThinkingBlock(0, "", "")[:2], true},
+		{"empty text", anthropicTextBlock(0, "")[:2], true},
+		{"empty argument fragment", anthropicToolUseStart(0, "id", "status", ""), true},
+		{"real argument fragment", anthropicToolUseStart(0, "id", "status", "{"), false},
+		{"initial text", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"hello"}}`}, false},
+		{"initial thinking", []string{`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"plan","signature":""}}`}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, done := anthropicStreamStub(t, anthropicSSE(t, anthropicEvents(tc.events)...))
+			defer done()
+			_, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if !IsStreamTruncated(err) || isRetryableLLMError(err) != tc.retry {
+				t.Fatalf("err=%v, retry=%t", err, isRetryableLLMError(err))
+			}
+		})
+	}
+}
+
+func TestAnthropicStreamInitialArgumentsOnCut(t *testing.T) {
+	for _, tc := range []struct {
+		input   string
+		stopped bool
+	}{
+		{"{}", false},
+		{"{}", true},
+		{`{"path":"file"}`, true},
+	} {
+		events := anthropicToolUseStart(0, "id", "status")
+		events[0] = strings.Replace(events[0], "{}", tc.input, 1)
+		if tc.stopped {
+			events = append(events, `{"type":"content_block_stop","index":0}`)
+		}
+		p, done := anthropicStreamStub(t, anthropicSSE(t, anthropicEvents(events)...))
+		resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+		done()
+		if !IsStreamTruncated(err) {
+			t.Fatal(err)
+		}
+		if !tc.stopped {
+			if resp != nil && len(resp.ToolCalls) != 0 {
+				t.Fatal("an announcement is not a completed call")
+			}
+		} else if resp == nil || !slices.Equal(resp.ToolCalls, []ToolCall{{ID: "id", Name: "status", InputJSON: tc.input}}) {
+			t.Fatalf("lost completed call with input %s: %+v", tc.input, resp)
+		}
+	}
+}
+
+func TestAnthropicStreamUsageAfterStopReason(t *testing.T) {
+	end := slices.Insert(anthropicMessageEnd("end_turn"), 1, `{"type":"message_delta","delta":{},"usage":{"input_tokens":42}}`)
+	events := anthropicEvents(anthropicTextBlock(0, "done"), end)
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if err != nil || r.StopReason != "end_turn" || r.InputTokens != 42 || r.OutputTokens != 5 {
+		t.Fatalf("response=%+v, err=%v", r, err)
+	}
+}
+
+func TestAnthropicStreamDoesNotReplayCutSignature(t *testing.T) {
+	last := anthropicThinkingBlock(2, "unfinished", "sigB-prefix")
+	events := anthropicEvents(anthropicThinkingBlock(0, "plan", "sigA"),
+		anthropicToolUseBlock(1, "id", "read", "{}"), last[:len(last)-1])
+	p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+	defer done()
+	resp, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+	if !IsStreamTruncated(err) || resp == nil || resp.Reasoning != "plan\n\nunfinished" {
+		t.Fatalf("partial response = %+v, err = %v", resp, err)
+	}
+	content := replayedAssistant(t, "claude-opus-5-5", "high", Message{
+		Role: RoleAssistant, Reasoning: resp.Reasoning, ReasoningSignature: resp.ReasoningSignature, ToolCalls: resp.ToolCalls,
+	})
+	if got := replayedBlocks(content); !slices.Equal(got, []string{"thinking:plan:sigA", "tool_use:id"}) {
+		t.Fatalf("replayed %v, want only the completed thinking and tool use", got)
 	}
 }
 

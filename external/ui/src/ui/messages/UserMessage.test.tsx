@@ -206,6 +206,44 @@ test("image files with previewUrl render a thumbnail chip; others keep the icon"
   ).not.toHaveClass("msg-user-file-chip--image");
 });
 
+test("a saved file URL alone does not turn a document into a picture", () => {
+  const files = [
+    { name: "windows-1251.log", mimeType: "text/plain; charset=utf-8" },
+    { name: "notes.pdf", mimeType: "application/pdf" },
+    { name: "data.bin", mimeType: "application/octet-stream" },
+  ];
+  render(
+    <UserMessage
+      content="check these"
+      files={files.map((file) => ({
+        ...file,
+        url: `/foxxycode/sessions/s1/assets/${file.name}`,
+      }))}
+    />,
+  );
+  expect(screen.queryByTestId("msg-user-file-thumb")).toBeNull();
+  expect(screen.queryByTestId("msg-user-file-open")).toBeNull();
+  for (const { name } of files) {
+    expect(screen.getByText(name)).toBeInTheDocument();
+  }
+});
+
+test("a saved picture without a thumbnail still opens the original", () => {
+  const url = "/foxxycode/sessions/s1/assets/photo.png";
+  render(
+    <UserMessage
+      content="look"
+      files={[{ name: "photo.png", mimeType: "image/png", url }]}
+    />,
+  );
+  expect(screen.getByTestId("msg-user-file-thumb")).toHaveAttribute("src", url);
+  fireEvent.click(screen.getByLabelText("Open photo.png enlarged"));
+  expect(document.querySelector(".docs-lightbox-stage img")).toHaveAttribute(
+    "src",
+    url,
+  );
+});
+
 // The sent bubble shows the picture large enough to recognise, and a click
 // opens the original rather than the bounded thumbnail beside it.
 test("an image in the sent bubble opens the full-size asset enlarged", () => {

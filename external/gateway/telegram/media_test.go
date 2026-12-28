@@ -629,14 +629,16 @@ func TestCommandInACaptionIsACommand(t *testing.T) {
 // read, in the order the items were sent.
 func TestEveryCaptionOfAnAlbumIsRead(t *testing.T) {
 	b, runner, f := mediaBot(t, true, nil)
+	b.albumWait = time.Hour // Flush explicitly after all three fake API calls.
+	var sent [][]byte
 	for i, caption := range []string{"the old logo", "", "the new one"} {
 		in := tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: 9, UserID: 9}, Type: "photo", Data: solidPNG(4+i, 4, color.NRGBA{A: 255}), MediaGroupID: "album-3", Caption: caption}
-		b.dispatch(context.Background(), f.api, mustMedia(t, f, in))
+		sent = append(sent, in.Data)
+		b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
 	}
-	waitFor(t, "the album's turn", func() bool { return runner.turns() == 1 })
-	if want := "the old logo\n\nthe new one"; runner.prompts[0] != want {
-		t.Fatalf("prompt = %q, want %q", runner.prompts[0], want)
-	}
+	b.flushAlbumsBefore(t.Context(), f.api, f.userMessage(9, 9, "done"))
+	b.drain()
+	checkAlbumTurn(t, runner, "the old logo\n\nthe new one", sent)
 }
 
 func TestUnsupportedMediaNoteArticle(t *testing.T) {

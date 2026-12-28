@@ -3,6 +3,7 @@ package dev.foxxycode.intellij.editor
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.EditorFactory
@@ -21,7 +22,35 @@ import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.file.Path
 import java.nio.charset.StandardCharsets
+
+internal fun scopedEditorFile(root: Path, file: String): Boolean = try {
+    Path.of(file).toRealPath().startsWith(root)
+} catch (_: Exception) {
+    false
+}
+
+internal fun bufferPayload(path: String, text: String, dirty: Boolean): JsonObject {
+    val bytes = text.toByteArray(StandardCharsets.UTF_8)
+    var start = (bytes.size - 8192).coerceAtLeast(0)
+    while (start < bytes.size && (bytes[start].toInt() and 0xc0) == 0x80) start++
+    return JsonObject().apply {
+        addProperty("path", path)
+        addProperty("text", String(bytes, start, bytes.size - start, StandardCharsets.UTF_8))
+        addProperty("originalBytes", bytes.size)
+        addProperty("dirty", dirty)
+    }
+}
+
+internal const val MAX_EDITOR_STATE_BODY_BYTES = 120 * 1024
+
+internal fun trimEditorStateToBudget(payload: JsonObject) {
+    val buffers = payload.getAsJsonArray("buffers") ?: return
+    while (buffers.size() > 0 && payload.toString().toByteArray(StandardCharsets.UTF_8).size > MAX_EDITOR_STATE_BODY_BYTES) {
+        buffers.remove(buffers.size() - 1)
+    }
+}
 
 /**
  * Reports the set of open editor tabs and the focused file to the foxxycode backend
@@ -40,15 +69,17 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     // lands on the Swing thread and only the HTTP POST moves to the pool.
     private val alarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
 
-    private var connected = false
+    private var listeners: Disposable? = null
     private var lastPayload: String? = null
+    private val postLock = Object()
 
     /** Subscribes to editor changes (idempotent) and pushes an initial snapshot. */
     fun startIfNeeded() {
         lastPayload = null
-        if (!connected) {
-            connected = true
-            val conn = project.messageBus.connect(this)
+        if (listeners == null) {
+            val owner = Disposer.newDisposable()
+            listeners = owner
+            val conn = project.messageBus.connect(owner)
             conn.subscribe(
                 FileEditorManagerListener.FILE_EDITOR_MANAGER,
                 object : FileEditorManagerListener {
@@ -65,13 +96,17 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
                         if (e.editor.project === project) schedule()
                     }
                 },
-                this,
+                owner,
             )
         }
         schedule()
     }
 
-    override fun dispose() {
+    override fun dispose() = stop()
+
+    fun stop() {
+        listeners?.let { Disposer.dispose(it) }
+        listeners = null
         alarm.cancelAllRequests()
     }
 
@@ -81,11 +116,104 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
         alarm.addRequest({ report() }, DEBOUNCE_MS)
     }
 
+    /**
+     * Pushes a snapshot that also carries the open buffers' document text - the
+     * pre-send enrichment the SPA asks for through the browser panel's
+     * `window.foxxycodeBeforeSend` bridge. Runs off the EDT (a JCEF query
+     * thread), hops to the Swing thread for the editor reads, and POSTs
+     * synchronously so the caller can send its message on a fresh snapshot.
+     * The push carries paths and buffer contents, so it honours the same
+     * [FoxxyCodeSettings.State.trackOpenFiles] switch the periodic report does.
+     */
+    fun pushWithBuffers(snapshotId: String = "") {
+        if (project.isDisposed) return
+        if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
+        var payload: String? = null
+        val capture = {
+            if (!project.isDisposed) {
+                val fem = FileEditorManager.getInstance(project)
+                val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }
+                val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path ?: ""
+                val ordered = LinkedHashSet<String>()
+                if (active.isNotBlank()) ordered.add(active)
+                ordered.addAll(open)
+                val json = JsonObject().apply {
+                    add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
+                    addProperty("activeFile", active)
+                    addProperty("workspace", project.basePath.orEmpty())
+                    if (snapshotId.isNotBlank()) addProperty("snapshotId", snapshotId)
+                    currentSelection(fem)?.let { add("selection", it) }
+                    add("buffers", openBuffers(fem))
+                }
+                trimEditorStateToBudget(json)
+                payload = json.toString()
+            }
+        }
+        if (ApplicationManager.getApplication().isDispatchThread) capture()
+        else ApplicationManager.getApplication().invokeAndWait(capture)
+        val body = payload ?: return
+        val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/ide/editor-state"
+        post(url, body)
+    }
+
+    /** FirstPrompt context for Coddy, whose backend has no FoxxyCode editor-state route. */
+    fun firstPromptContext(cwd: String): String {
+        if (project.isDisposed || !FoxxyCodeSettings.getInstance().state.trackOpenFiles) return ""
+        val root = runCatching { Path.of(cwd).toRealPath() }.getOrNull() ?: return ""
+        val allowed = { path: String -> scopedEditorFile(root, path) }
+        var payload: JsonObject? = null
+        val capture = {
+            if (!project.isDisposed) {
+                val fem = FileEditorManager.getInstance(project)
+                val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }.filter(allowed)
+                val active = fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.path?.takeIf(allowed) ?: ""
+                val ordered = LinkedHashSet<String>()
+                if (active.isNotBlank()) ordered.add(active)
+                ordered.addAll(open)
+                payload = JsonObject().apply {
+                    add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
+                    addProperty("activeFile", active)
+                    addProperty("workspace", cwd)
+                    currentSelection(fem)?.takeIf { allowed(it.get("file").asString) }?.let { add("selection", it) }
+                    add("buffers", openBuffers(fem, allowed))
+                }
+            }
+        }
+        if (ApplicationManager.getApplication().isDispatchThread) capture() else ApplicationManager.getApplication().invokeAndWait(capture)
+        val body = payload ?: return ""
+        return "<foxxycode_ide_context>\n$body\n</foxxycode_ide_context>"
+    }
+
+    /**
+     * The document text of every open local buffer, the active one first; capped
+     * like the backend (8 KiB per buffer, 8 buffers) so the POST stays small.
+     */
+    private fun openBuffers(fem: FileEditorManager, allowed: (String) -> Boolean = { true }): JsonArray {
+        val arr = JsonArray()
+        var total = 0
+        val ordered = LinkedHashSet<com.intellij.openapi.vfs.VirtualFile>()
+        fem.selectedFiles.firstOrNull { it.fileSystem is LocalFileSystem }?.let { ordered.add(it) }
+        fem.openFiles.filterTo(ordered) { it.fileSystem is LocalFileSystem }
+        for (vf in ordered) {
+            if (arr.size() >= 8) break
+            if (!allowed(vf.path)) continue
+            val fdm = FileDocumentManager.getInstance()
+            val doc = fdm.getDocument(vf) ?: continue
+            val item = bufferPayload(vf.path, doc.immutableCharSequence.toString(), fdm.isDocumentUnsaved(doc))
+            val size = item.get("text").asString.toByteArray(StandardCharsets.UTF_8).size
+            if (total + size > 32 * 1024) continue
+            total += size
+            arr.add(item)
+        }
+        return arr
+    }
+
     /** Runs on the EDT (see [alarm]); snapshots the editor state and posts it off-thread. */
     private fun report() {
         if (project.isDisposed) return
         if (!FoxxyCodeSettings.getInstance().state.trackOpenFiles) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
 
         val fem = FileEditorManager.getInstance(project)
         val open = fem.openFiles.filter { it.fileSystem is LocalFileSystem }.map { it.path }
@@ -100,6 +228,7 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
         val body = JsonObject().apply {
             add("openFiles", JsonArray().apply { ordered.forEach { add(it) } })
             addProperty("activeFile", snapshot.activeFile)
+            addProperty("workspace", project.basePath.orEmpty())
             snapshot.selection?.let { add("selection", it) }
         }.toString()
         if (body == lastPayload) return
@@ -110,18 +239,20 @@ class FoxxyCodeEditorContextService(private val project: Project) : Disposable {
     }
 
     private fun post(url: String, body: String) {
-        try {
-            val conn = URI.create(url).toURL().openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 3000
-            conn.readTimeout = 5000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
-            conn.responseCode // trigger the request
-            conn.disconnect()
-        } catch (e: Exception) {
-            log.warn("editor-state POST failed: ${e.message}")
+        synchronized(postLock) {
+            try {
+                val conn = URI.create(url).toURL().openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 3000
+                conn.readTimeout = 5000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { it.write(body) }
+                conn.responseCode // trigger the request
+                conn.disconnect()
+            } catch (e: Exception) {
+                log.warn("editor-state POST failed: ${e.message}")
+            }
         }
     }
 

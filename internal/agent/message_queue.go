@@ -70,6 +70,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 		// the message in the transcript and is not replayed the frame on top of it.
 		_ = a.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 			SessionUpdate: acp.UpdateTypeUserMessageChunk,
+			FollowUp:      msg.FollowUp,
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: content},
 		})
 		a.state.AddMessage(msg)

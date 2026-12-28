@@ -192,6 +192,9 @@ func registeredToolCatalog() func() []string {
 
 // UnknownToolsetTool is an entry of a toolsets[] list that matches no tool.
 type UnknownToolsetTool struct {
+	// index locates the original YAML row even when the name looks numeric
+	// or was trimmed during normalization.
+	index int
 	// Toolset is the toolsets[].name the entry sits on.
 	Toolset string
 	// Key is the list the entry is in: tools or disallowed_tools.
@@ -235,7 +238,7 @@ func (c *Config) UnknownToolsetTools() []UnknownToolsetTool {
 		}{{"tools", t.Tools}, {"disallowed_tools", t.DisallowedTools}} {
 			for _, name := range list.names {
 				if name = strings.TrimSpace(name); name != "" && !toolPatternKnown(name, known) {
-					out = append(out, UnknownToolsetTool{Toolset: t.Name, Key: list.key, Name: name})
+					out = append(out, UnknownToolsetTool{index: i, Toolset: t.Name, Key: list.key, Name: name})
 				}
 			}
 		}

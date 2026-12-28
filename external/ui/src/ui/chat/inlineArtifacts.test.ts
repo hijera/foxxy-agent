@@ -5,6 +5,7 @@ import {
   groupAssistantArtifactTokens,
   tokenizeAssistantArtifacts,
 } from "./inlineArtifacts";
+import { queuedUserMessageItem } from "./queuedUserMessage";
 import type { TranscriptItem } from "./types";
 
 const artifact = {
@@ -31,14 +32,16 @@ test("only verified artifacts in the current turn turn foxxycode_file markers in
     {
       id: "answer",
       type: "assistant_message",
-      content: 'Done.\n\n<foxxycode_file id="artifact-1"/>\n\n<foxxycode_file id="invented"/>',
+      content:
+        'Done.\n\n<foxxycode_file id="artifact-1"/>\n\n<foxxycode_file id="invented"/>',
     },
   ];
 
   const markers = artifactMarkersForAssistant(items, 2);
   expect([...markers.keys()]).toEqual(["artifact-1"]);
   const answer = items[2]!;
-  if (answer.type !== "assistant_message") throw new Error("expected assistant answer");
+  if (answer.type !== "assistant_message")
+    throw new Error("expected assistant answer");
   expect(tokenizeAssistantArtifacts(answer.content, markers)).toEqual([
     { type: "markdown", text: "Done.\n\n" },
     { type: "artifact", artifact },
@@ -67,7 +70,9 @@ test("a share_file artifact remains a detached fallback until an answer actually
   };
 
   expect(artifactMarkersForAssistant([shared, plainAnswer], 1).size).toBe(1);
-  expect(artifactMarkersForAssistant([shared, markedAnswer], 1).has("artifact-1")).toBe(true);
+  expect(
+    artifactMarkersForAssistant([shared, markedAnswer], 1).has("artifact-1"),
+  ).toBe(true);
 });
 
 test("groups adjacent verified markers while preserving surrounding Markdown", () => {
@@ -95,4 +100,30 @@ test("adjacent repeated markers yield one card, not a duplicate React key in the
   expect(groupAssistantArtifactTokens(tokens)).toEqual([
     { type: "artifacts", artifacts: [artifact] },
   ]);
+});
+
+test("live markers can cross a steer but not a deferred prompt", () => {
+  for (const followUp of [true, false]) {
+    const frame = JSON.stringify({ content: { text: "more" }, followUp });
+    const user = queuedUserMessageItem(frame, "u", "2026-01-01T00:00:00Z")!;
+    const items: TranscriptItem[] = [
+      {
+        id: "tool",
+        type: "tool_call",
+        toolCallId: "share",
+        title: "share_file",
+        status: "completed",
+        artifacts: [artifact],
+      },
+      { ...user, queued: true },
+      {
+        id: "a",
+        type: "assistant_message",
+        content: '<foxxycode_file id="artifact-1"/>',
+      },
+    ];
+    expect(artifactMarkersForAssistant(items, 2).has(artifact.id)).toBe(
+      followUp,
+    );
+  }
 });

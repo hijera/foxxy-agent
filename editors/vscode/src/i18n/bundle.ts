@@ -34,6 +34,8 @@ const en = {
   // Process lifecycle
   "process.status.starting": "Starting FoxxyCode…",
   "process.status.restarting": "Restarting FoxxyCode…",
+  "process.warning.coddySubsystems": "Coddy serve also runs every gateway, scheduler and relay enabled in config.yaml. Restarting the backend or shutting down the extension stops those shared services too.",
+  "binary.error.coddyVersion": "Coddy {0} is unsupported. Choose Coddy 1.4.60 or newer.",
   "process.indicator.launching": "FoxxyCode: launching {0}:{1}…",
   "process.error.binaryNotFound": "Bundled foxxycode binary not found. Reinstall the FoxxyCode extension or set a custom binary path in Settings.",
   "process.error.exitedBeforeReady": "FoxxyCode process exited before becoming ready. Verify the binary is a full build and config.yaml has a valid provider API key.",
@@ -70,6 +72,7 @@ const en = {
   "binary.error.executeHelp": "Could not execute: {0} http --help",
   "binary.error.leanBuild": "This is a lean build without HTTP/UI support. Use a full release binary (built with tags: http, ui, scheduler, memory).",
   "binary.ok.fullBuild": "OK — foxxycode {0} (full build)",
+  "binary.ok.fullBuildCoddy": "OK — coddy {0} (full build)",
 
   // Native inline diffs
   "diff.notify.proposed.title": "FoxxyCode wants to edit {0}",
@@ -106,6 +109,8 @@ const ru: Record<MessageKey, string> = {
 
   "process.status.starting": "Запуск FoxxyCode…",
   "process.status.restarting": "Перезапуск FoxxyCode…",
+  "process.warning.coddySubsystems": "Coddy serve также запускает все gateway, scheduler и relay, включённые в config.yaml. Перезапуск backend или завершение расширения остановит и эти общие службы.",
+  "binary.error.coddyVersion": "Coddy {0} не поддерживается. Выберите Coddy 1.4.60 или новее.",
   "process.indicator.launching": "FoxxyCode: запуск {0}:{1}…",
   "process.error.binaryNotFound": "Встроенный бинарник foxxycode не найден. Переустановите расширение FoxxyCode или укажите путь к бинарнику в настройках.",
   "process.error.exitedBeforeReady": "Процесс FoxxyCode завершился до готовности. Убедитесь, что бинарник полной сборки и в config.yaml указан корректный API-ключ провайдера.",
@@ -138,6 +143,7 @@ const ru: Record<MessageKey, string> = {
   "binary.error.executeHelp": "Не удалось выполнить: {0} http --help",
   "binary.error.leanBuild": "Это lean-сборка без поддержки HTTP/UI. Используйте полный релизный бинарник (с тегами: http, ui, scheduler, memory).",
   "binary.ok.fullBuild": "OK — foxxycode {0} (полная сборка)",
+  "binary.ok.fullBuildCoddy": "OK — coddy {0} (полная сборка)",
 
   "diff.notify.proposed.title": "FoxxyCode хочет изменить {0}",
   "diff.notify.proposed.content": "Просмотрите inline-дифф и примите или отклоните изменение.",

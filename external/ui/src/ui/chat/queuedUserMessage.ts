@@ -17,8 +17,13 @@ export function queuedUserMessageItem(
   createdAtUtc: string,
 ): UserMessageItem | null {
   let text = "";
+  let followUp = false;
   try {
-    const raw = JSON.parse(data) as { content?: { text?: string } };
+    const raw = JSON.parse(data) as {
+      content?: { text?: string };
+      followUp?: boolean;
+    };
+    followUp = raw?.followUp === true;
     text = String(raw?.content?.text || "");
   } catch {
     return null;
@@ -30,6 +35,7 @@ export function queuedUserMessageItem(
     type: "user_message",
     content: text,
     createdAtUtc,
+    ...(followUp ? { followUp } : {}),
     ...(files.length > 0 ? { files } : {}),
   };
 }

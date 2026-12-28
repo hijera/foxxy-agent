@@ -158,7 +158,7 @@ func (a *Agent) prunedForSummary(msgs []llm.Message) []llm.Message {
 // the window the session works with (contextWindow: the model entry's
 // max_context_tokens, else the window its provider reports, else the default)
 // rather than the model entry alone. A model entry without max_context_tokens
-// evicts read and grep from the first result, as it always did; listings
+// evicts read and grep from the first result. Listings
 // collapsing from the first request too would rewrite the middle of the history
 // at nearly every step, which is the churn start_percent exists to prevent.
 func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
@@ -173,15 +173,7 @@ func (a *Agent) listingEvictionDue(msgs []llm.Message) bool {
 	if window <= 0 {
 		return true
 	}
-	// The send boundary prunes the request with its system message in front,
-	// and the overhead below already counts the system prompt: measured as it
-	// comes, the gate would open one system prompt early and rewrite requests
-	// that are still below start_percent.
-	if len(msgs) > 0 && msgs[0].Role == llm.RoleSystem {
-		msgs = msgs[1:]
-	}
-	total := a.requestOverhead() + conversationTokens(msgs, a.modelReadsImages())
-	return total*100 >= start*window
+	return a.projectedRequestTokens(msgs)*100 >= start*window
 }
 
 // dropUnansweredToolCalls removes announced tool calls that never got a result.
@@ -253,7 +245,7 @@ func dropUnansweredToolCalls(msgs []llm.Message) []llm.Message {
 // within a session: pruning cannot push the estimate back under the mark and
 // start the projection flapping between two shapes.
 func (a *Agent) evictionDue(msgs []llm.Message) bool {
-	ent := a.cfg.FindModelEntry(a.state.EffectiveModelID(a.cfg))
+	ent := a.cfg.FindModelEntry(a.requestModelID())
 	if ent == nil {
 		return a.evictionDueForWindow(msgs, 0)
 	}
@@ -280,12 +272,7 @@ func (a *Agent) evictionDueForWindow(msgs []llm.Message, window int) bool {
 		// window, since overflowing it is the worse failure.
 		return true
 	}
-	// Everything the request carries besides the conversation - the system
-	// message, the tool definitions, the rules - read off the last estimate.
-	// It does not move with eviction, so it cannot make this decision flap.
-	overhead := a.requestOverhead()
-	total := overhead + conversationTokens(msgs, a.modelReadsImages())
-	return total*100 >= start*window
+	return a.projectedRequestTokens(msgs)*100 >= start*window
 }
 
 // evReadResult is a read tool result eligible for eviction.
@@ -502,12 +489,14 @@ func resultBytes(m llm.Message) int {
 func writeResultSucceeded(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	switch trimmed {
-	case "", permissionDeniedByUser, toolLoopNudge, toolLoopSkippedResult, toolCycleNudge, toolCycleSkippedResult:
+	case "", permissionDeniedByUser, toolLoopNudge, toolCycleNudge, toolCancelledBeforeRun:
 		return false
 	}
-	// A gate refused for any other reason - a detached subagent's prompt that
-	// reached nobody - is still a write that never happened.
-	if strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
+	// A skipped call has a synthetic result to pair with the request,
+	// but it never reached the filesystem.
+	if strings.HasPrefix(trimmed, "not executed:") ||
+		strings.HasPrefix(trimmed, toolBlockedByHookPrefix) ||
+		strings.HasPrefix(trimmed, permissionNotGrantedPrefix) {
 		return false
 	}
 	return !strings.HasPrefix(trimmed, "error:")

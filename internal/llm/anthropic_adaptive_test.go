@@ -74,18 +74,53 @@ func TestAnthropicAdaptiveRequestJSON(t *testing.T) {
 	}
 }
 
-// TestAnthropicAdaptiveCallerTemperature pins that a temperature the caller
-// asked for still travels to an adaptive model, for the backend to answer, as
-// it does next to extended thinking.
-func TestAnthropicAdaptiveCallerTemperature(t *testing.T) {
-	p := newAnthropicProvider("claude-opus-5-5", "", "", nil, 8192, 0.2, "high")
-	p.tempSet = true
-	raw, err := json.Marshal(p.buildParams("", nil, nil))
-	if err != nil {
-		t.Fatal(err)
+func TestAnthropicAutocompleteThinking(t *testing.T) {
+	for _, tc := range []struct {
+		model, effort, want string
+	}{
+		{"claude-opus-5", "", "disabled"},
+		{"claude-haiku-5-5", "", "disabled"},
+		{"claude-opus-5-5", "", "adaptive"},
+		{"claude-opus-4-7", "", ""},
+		{"claude-opus-5", "high", "adaptive"},
+	} {
+		p := newAnthropicProvider(tc.model, "", "", nil, 128, 0, tc.effort).withTuning(ProviderInput{NoThinking: true})
+		raw, err := json.Marshal(p.buildParams("", nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gjson.GetBytes(raw, "thinking.type").String() != tc.want || p.thinkingEnabled() != (tc.want == "adaptive") {
+			t.Errorf("%s effort %q: want thinking %q and matching replay, got %s", tc.model, tc.effort, tc.want, raw)
+		}
 	}
-	if got := gjson.GetBytes(raw, "temperature"); !got.Exists() || got.Float() != 0.2 {
-		t.Errorf("temperature = %s, want the caller's 0.2", got.Raw)
+}
+
+func TestAnthropicAdaptiveCallerTemperature(t *testing.T) {
+	for _, tc := range []struct{ model, effort string }{
+		{"claude-opus-5-5", ""},
+		{"claude-opus-5-5", "high"},
+		{"claude-opus-5-5", "xhigh"},
+		{"claude-opus-4-7", ""},
+		{"claude-opus-5", "off"},
+	} {
+		temp := 0.2
+		opts := RequestOptions{Temperature: &temp, ReasoningEffort: tc.effort}
+		if err := opts.Validate("anthropic", tc.model); err == nil || !strings.Contains(err.Error(), "temperature") {
+			t.Errorf("%+v: expected temperature error, got %v", tc, err)
+		}
+		temp = 1
+		if err := opts.Validate("anthropic", tc.model); err != nil {
+			t.Errorf("%+v: default temperature: %v", tc, err)
+		}
+		p := newAnthropicProvider(tc.model, "", "", nil, 8192, temp, tc.effort)
+		p.tempSet = true
+		raw, err := json.Marshal(p.buildParams("", nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := gjson.GetBytes(raw, "temperature"); got.Exists() {
+			t.Errorf("%+v: temperature = %s, want omitted", tc, got.Raw)
+		}
 	}
 }
 
@@ -174,6 +209,17 @@ func TestAnthropicThinkingCarrierReplay(t *testing.T) {
 			},
 			msg:  Message{ToolCalls: []ToolCall{call}},
 			want: []string{"thinking::sigA", "tool_use:call_1"},
+		},
+		{
+			name: "a text block between calls after a single thinking block",
+			blocks: []anthropicReplayBlock{
+				{Type: "thinking", Thinking: "plan", Signature: "sigA"},
+				{Type: "tool_use", ID: "call_1"},
+				{Type: "text", Text: "Next."},
+				{Type: "tool_use", ID: "call_2"},
+			},
+			msg:  Message{Content: "Next.", Reasoning: "plan", ToolCalls: []ToolCall{call, {ID: "call_2", Name: "glob", InputJSON: "{}"}}},
+			want: []string{"thinking:plan:sigA", "tool_use:call_1", "text:Next.", "tool_use:call_2"},
 		},
 		{
 			name: "a progress note before the tool call",

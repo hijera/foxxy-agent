@@ -377,6 +377,6 @@ foxxycode hooks untrust <file> [--cwd DIR]
 
 ## Авторство
 
-Модель отрисовки TUI и визуальный дизайн перенесены из [`pi-mono`](https://github.com/badlogic/pi-mono), а именно из `packages/tui` и интерактивного режима `packages/coding-agent` (MIT License, Copyright (c) 2025 Mario Zechner), коммит `b1efcf7d7`. Реализация на Go в `external/cli/tui` написана заново и независимо по документированному поведению.
+Модель отрисовки TUI и визуальный дизайн перенесены из [`pi-mono`](https://github.com/badlogic/pi-mono), а именно из `packages/tui` и интерактивного режима `packages/coding-agent` (MIT License, Copyright (c) 2025 Mario Zechner), коммит `b1efcf7d7`. Реализация на Go в `github.com/EvilFreelancer/coddy-agent/external/cli/tui` написана заново и независимо по документированному поведению.
 
-<!-- docsgen:source sha256=2d5c6bffd7ea152f -->
+<!-- docsgen:source sha256=7a66127773813fc0 -->

@@ -3,11 +3,7 @@
 # Not installable as it stands: scripts/build-homebrew-cask.sh fills the version
 # and the two checksums from the macOS archives of a release and writes the
 # result to dist/foxxycode.rb. Run `make brew VERSION=X.Y.Z`.
-#
-# Current Homebrew loads a cask only out of a tap - a URL or a file path is
-# refused - so the release job publishes the rendered file to the tap
-# foxxycode-project/homebrew-foxxycode-agent (scripts/publish-homebrew-tap.sh), and
-# users run `brew install foxxycode-project/foxxycode-agent/foxxycode`.
+# Releases can publish the cask to a configured tap after uploading the archives.
 # scripts/check-homebrew-cask.sh installs it with a real brew on macOS.
 # docs/getting-started/homebrew.md has the whole route.
 #
@@ -39,10 +35,10 @@ cask "foxxycode" do
   sha256 arm:   "__SHA256_ARM64__",
          intel: "__SHA256_AMD64__"
 
-  url "https://github.com/hijera/foxxy-agent/releases/download/#{version}/foxxycode_#{version}_darwin_#{arch}.tar.gz"
+  url "https://github.com/__REPO__/releases/download/#{version}/foxxycode_#{version}_darwin_#{arch}.tar.gz"
   name "FoxxyCode Agent"
   desc "Coding agent with a console, an editor protocol and an HTTP gateway"
-  homepage "https://github.com/hijera/foxxy-agent"
+  homepage "https://github.com/__REPO__"
 
   livecheck do
     url :url

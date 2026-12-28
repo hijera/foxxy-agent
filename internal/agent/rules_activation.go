@@ -157,7 +157,7 @@ func deliveredRules(msgs []llm.Message) map[string]string {
 		var text string
 		switch {
 		case m.CompactionSummary:
-			text, _, _ = session.SplitInTurnSummary(m.Content)
+			text, _, _ = session.SplitInTurnSummary(m)
 		case m.Role == llm.RoleUser:
 			text = m.Content
 		case m.Role == llm.RoleTool:

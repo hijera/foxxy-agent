@@ -12,6 +12,22 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/ideenv"
 )
 
+func TestIdeEditorStatePrivateTail(t *testing.T) {
+	t.Cleanup(ideenv.Reset)
+	_, srv, _ := testHTTPServerPersist(t)
+	body := `{"workspace":"/ws","snapshotId":"s","buffers":[{"path":"/ws/a","text":"tail","originalBytes":9000}]}`
+	req := httptest.NewRequest(http.MethodPost, "/foxxycode/ide/editor-state", strings.NewReader(body))
+	res := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusNoContent || len(ideenv.Get().Buffers) != 0 {
+		t.Fatalf("status %d or private text exposed", res.Code)
+	}
+	got := ideenv.TakeBuffersForPrompt("/ws", "s")
+	if len(got) != 1 || got[0].OriginalBytes != 9000 || got[0].Text != "tail" {
+		t.Fatalf("unexpected private snapshot: %+v", got)
+	}
+}
+
 func TestFoxxyCodeIdeEditorStateStoresSnapshot(t *testing.T) {
 	t.Cleanup(ideenv.Reset)
 	_, srv, _ := testHTTPServerPersist(t)

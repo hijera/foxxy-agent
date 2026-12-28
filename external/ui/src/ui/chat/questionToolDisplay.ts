@@ -58,7 +58,7 @@ export function parseQuestionToolQuestionsFromArgs(
         question: q,
         options: parseOptions(row.options),
         multiple: row.multiple === true,
-        custom: row.custom === true,
+        custom: row.custom !== false,
       });
     }
     return out;

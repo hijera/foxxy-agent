@@ -804,3 +804,76 @@ func TestForcedEvictionOpensTheGateOnlyAfterARefusal(t *testing.T) {
 		}
 	})
 }
+
+func TestOverflowRecoveryRetainsUnreadQueuedImage(t *testing.T) {
+	p := &recoveryProvider{steps: readSteps(1)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	f.ag.cfg.Models[0].Multimodal = true
+	f.st.OpenMessageQueue()
+	defer f.st.CloseMessageQueue()
+	p.refuse = func(n int) error {
+		switch n {
+		case 0:
+			_, err := f.st.EnqueueMessageWithMode("inspect the new screenshot", session.QueueModeSteer, []acp.ImagePartRef{{Name: "shot.png", DataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/L9kAAAAASUVORK5CYII="}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		case 1:
+			return recoveryRefusalOf(8192, 9000)
+		}
+		return nil
+	}
+	stop, err := f.run(t, "Read notes")
+	if err != nil || len(p.refused) != 1 || len(p.seen) != 2 {
+		t.Fatalf("stop=%s err=%v refused=%d seen=%d", stop, err, len(p.refused), len(p.seen))
+	}
+	orig, _ := selectPictures(p.refused[0], true, nil)
+	retry, _ := selectPictures(p.seen[1], true, nil)
+	saved, _ := selectPictures(f.st.GetMessages(), true, nil)
+	if len(orig) != 1 || len(saved) != 1 || len(retry) != 1 {
+		t.Fatalf("images: saved=%d refused=%d replay=%d", len(saved), len(orig), len(retry))
+	}
+	if strings.Count(transcriptText(p.seen[1]), "inspect the new screenshot") != 1 {
+		t.Fatal("missing or duplicate queued instruction on replay")
+	}
+}
+
+func TestOverflowRecoveryRejectsGrowth(t *testing.T) {
+	for _, regular := range []bool{false, true} {
+		history := fixtureTurn("continue", 1, 1, 100)
+		if regular {
+			history = []llm.Message{userText("old"), {Role: llm.RoleAssistant, Content: "ok"}, userText("continue")}
+		}
+		st := stateOf(t, history)
+		p := &compactCannedProvider{t: t, summary: strings.Repeat("detail ", 400)}
+		ag, logs := windowAgent(t, st, config.Compaction{}, p, 4096, 2500, 100)
+		ag.evictionForced = true
+		before := ag.inTurnRequestTokens(1)
+		retry := ag.recoverFromContextOverflow(t.Context(), errRecoveryRefusal, before)
+		if retry || len(p.requests) != 1 || len(st.GetMessages()) != len(history) || ag.inTurnRequestTokens(1) != before {
+			t.Errorf("regular=%v: larger summary must not be stored or retried: %s", regular, logs)
+		}
+	}
+}
+
+func TestOverflowRecoverySkipsCommandOnlyHead(t *testing.T) {
+	p := &recoveryProvider{steps: readSteps(5), refuse: refuseCalls(4)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	if _, err := f.ag.runCompactCommand(t.Context(), compactCommandArgs{}, "/compact "+strings.Repeat("preserve details ", 2000)); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := f.run(t, recoveryPrompt)
+	if err != nil || stop != string(acp.StopReasonEndTurn) || p.summary != 1 {
+		t.Fatalf("stop=%q err=%v summaries=%d, want one fold and an answer", stop, err, p.summary)
+	}
+}
+
+func TestOverflowRecoveryKeepsBudgetAcrossEmptyReplay(t *testing.T) {
+	steps := append(readSteps(4)[:4], evStep{text: " "}, evStep{text: "done"})
+	p := &recoveryProvider{steps: steps, refuse: refuseCalls(4, 6)}
+	f := newRecoveryFixture(t, p, config.Compaction{})
+	stop, err := f.run(t, recoveryPrompt)
+	if stop != string(acp.StopReasonRefused) || !errors.Is(err, errRecoveryRefusal) || !strings.Contains(err.Error(), "compacted this turn and asked again") || p.summary != 1 || p.calls != 7 {
+		t.Fatalf("stop=%q err=%v summaries=%d calls=%d, want refusal after one fold and one empty replay", stop, err, p.summary, p.calls)
+	}
+}

@@ -57,6 +57,25 @@ func waitForReasoningCall(t *testing.T, b *blockedReasoningBackend) string {
 	}
 }
 
+func TestFooterIgnoresUnavailableReasoningDefault(t *testing.T) {
+	const model = "stub/claude-opus-5-5"
+	home := t.TempDir()
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home, CWD: home},
+		Providers: []config.ProviderConfig{{Name: "stub", Type: "anthropic"}},
+		Models: []config.ModelEntry{{
+			Model: model, AllowReasoningOff: true, ReasoningLevels: &[]string{"high", "off"}, ReasoningDefault: "off",
+		}},
+	}
+	mgr := session.NewManager(cfg, &lateBoundSender{}, nil, slog.New(slog.DiscardHandler), home, &session.FileStore{Root: filepath.Join(home, "sessions")})
+	a := &App{mgr: mgr, modelID: model, foot: &footer{}}
+	a.cfgAt.Store(cfg)
+	a.refreshFooterModel()
+	if got := a.foot.reasoning; got != "" {
+		t.Fatalf("footer shows %q for a model with no valid default", got)
+	}
+}
+
 func newReasoningApp(t *testing.T) *App {
 	t.Helper()
 	return newReasoningAppOver(t, nil)

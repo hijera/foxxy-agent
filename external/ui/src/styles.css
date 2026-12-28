@@ -12201,6 +12201,21 @@ html:not([data-theme="light"]) .context-usage-note--error {
 /* Todo tool previews use the active theme's accent for pending work and a
    theme-specific success token for completion. The marks stay semantic even
    when a theme's accent is not blue. */
+/* Plan positions and progress remain useful in narrow IDE panels. */
+.permission-preview--todo .permission-preview-bar {
+  /* Keep the position clear of the floating composer and jump controls. */
+  padding-right: 52px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.permission-preview--todo .permission-preview-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  color: var(--muted);
+}
+
 .todo-tool-preview-list {
   display: flex;
   flex-direction: column;

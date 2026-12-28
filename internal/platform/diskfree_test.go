@@ -2,6 +2,8 @@ package platform
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -17,6 +19,27 @@ func TestDiskFreeOfAnExistingFolder(t *testing.T) {
 	}
 	if available == 0 || available > size {
 		t.Fatalf("available = %d, size = %d; want 0 < available <= size", available, size)
+	}
+}
+
+func TestDiskFreeOfAnExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, size, err := DiskFree(dir)
+	if errors.Is(err, ErrDiskFreeUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err := DiskFree(path); err != nil || got != size {
+		t.Fatalf("DiskFree(file) size = %d, err = %v, want %d", got, err, size)
+	}
+	if _, _, err := DiskFree(filepath.Join(dir, "missing")); err == nil {
+		t.Error("DiskFree accepted a missing file")
 	}
 }
 

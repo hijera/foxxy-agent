@@ -66,7 +66,11 @@ test("item update without a snapshot renders the row from its arguments", () => 
   expect(
     buildTodoToolPreview({
       toolName: "foxxycode_todo_item_update",
-      argsText: JSON.stringify({ index: 0, content: "Renamed step", status: "completed" }),
+      argsText: JSON.stringify({
+        index: 0,
+        content: "Renamed step",
+        status: "completed",
+      }),
       planSnapshot: [],
     }),
   ).toEqual({
@@ -117,7 +121,8 @@ test("plan replacement without a snapshot renders the list from its markdown", (
     buildTodoToolPreview({
       toolName: "foxxycode_todo_plan_replace",
       argsText: JSON.stringify({
-        markdown: "# Plan\n- [x] Inspect cards\n- [ ] Render preview\n\nnotes\n* [X] Add tests\n",
+        markdown:
+          "# Plan\n- [x] Inspect cards\n- [ ] Render preview\n\nnotes\n* [X] Add tests\n",
       }),
     }),
   ).toEqual({
@@ -143,7 +148,11 @@ test("snapshot wins over the arguments when both are present", () => {
   expect(
     buildTodoToolPreview({
       toolName: "foxxycode_todo_item_update",
-      argsText: JSON.stringify({ index: 1, content: "argument text", status: "pending" }),
+      argsText: JSON.stringify({
+        index: 1,
+        content: "argument text",
+        status: "pending",
+      }),
       planSnapshot: plan,
     }),
   ).toEqual({
@@ -155,7 +164,11 @@ test("snapshot wins over the arguments when both are present", () => {
 });
 
 test("parsePlanMarkdown mirrors the backend checkbox rules", () => {
-  expect(parsePlanMarkdown("- [ ] a\n- [x] b\n- [X] c\n-[ ] not a list\n- plain\n* [x]\n")).toEqual([
+  expect(
+    parsePlanMarkdown(
+      "- [ ] a\n- [x] b\n- [X] c\n-[ ] not a list\n- plain\n* [x]\n",
+    ),
+  ).toEqual([
     { content: "a", status: "pending" },
     { content: "b", status: "completed" },
     { content: "c", status: "completed" },
@@ -163,3 +176,38 @@ test("parsePlanMarkdown mirrors the backend checkbox rules", () => {
   ]);
   expect(parsePlanMarkdown("")).toEqual([]);
 });
+
+test.each([
+  [undefined, 3],
+  [-1, 1],
+  [0, 2],
+] as const)(
+  "add after %s selects the inserted row",
+  (after_index, position) => {
+    const argsText = JSON.stringify({ content: "new", after_index });
+    expect(
+      buildTodoToolPreview({
+        toolName: "foxxycode_todo_item_add",
+        argsText,
+        planSnapshot: plan,
+      }),
+    ).toEqual({
+      variant: "item",
+      position,
+      total: 3,
+      entries: [plan[position - 1]],
+    });
+  },
+);
+test.each([-2, 2, 0.1, "0"])(
+  "invalid insertion after %s never selects a different row",
+  (after_index) => {
+    expect(
+      buildTodoToolPreview({
+        toolName: "foxxycode_todo_item_add",
+        argsText: JSON.stringify({ content: "new", after_index }),
+        planSnapshot: plan,
+      }),
+    ).toBeNull();
+  },
+);

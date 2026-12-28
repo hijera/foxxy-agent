@@ -1,7 +1,7 @@
 Feature: Plan mode keeps to its tool set when a call runs
-  Plan mode offers the model a fixed set of tools: the read tools, the shell,
-  the plan document tools and the tools of the connected MCP servers. A call
-  that names any other tool anyway - one echoed from history recorded in agent
+  Plan mode offers a restricted set of tools. Examples include read tools,
+  the shell, plan documents, question, spawn_agent and connected MCP tools.
+  A call that names a tool outside the set - one echoed from history recorded in agent
   mode, or one made by a provider that ignores the tool list it was given - is
   refused when it is about to run, so the boundary of plan mode holds even when
   the model does not respect the list. Running a saved plan is how the work

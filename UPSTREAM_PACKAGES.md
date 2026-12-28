@@ -1,5 +1,9 @@
 # Package audit
 
+This snapshot covers all nine parts of [#189](https://github.com/hijera/foxxy-agent/issues/189)
+at fork commit `9f8e24ebe`. To reproduce the counts from an earlier part, add
+`--fork-base 9f8e24ebe` to the export command below.
+
 Upstream `d20b67354531568777a1b759c83edf3a8195fa8b`. Paths use the FoxxyCode spelling. File counts include tests and all build tags.
 Dependencies list direct imports within the upstream module, excluding tests. A dependency on upstream internal types requires a local integration boundary.
 
@@ -125,11 +129,11 @@ Counts cover direct dependencies and development, peer and optional dependencies
 
 Go and UI sources after path and brand normalization. This includes tests. A patch is a textual difference and may include formatting changes.
 
-- Imported вЂ” 30
-- Unchanged вЂ” 1131
-- Patches вЂ” 1047
-- Extensions вЂ” 703
-- Omitted вЂ” 17
+- Imported — 30
+- Unchanged — 1131
+- Patches — 1047
+- Extensions — 703
+- Omitted — 17
 
 Run `python scripts/upstream.py packages --upstream d20b67354531568777a1b759c83edf3a8195fa8b --export build/overlay` for the per-file inventory, dependency names, fork sources and shared source diff.
 See [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md) for the update procedure.

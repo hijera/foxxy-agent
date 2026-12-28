@@ -27,6 +27,7 @@ func TestProviderModelsWebUIFeature(t *testing.T) {
 		"picking a provider and typing the id composes provider/id":                            {field, "picking a provider and typing the id composes provider/id"},
 		"an unset window shows the one the provider reports for the model":                     {window, "an unset window shows the one the provider reports for the model"},
 		"fetching the context window writes the provider's number into the model":              {window, "fetching the context window writes the provider's number into the model"},
+		"adding the first named provider keeps its form open":                                  {array, "adding the first named provider keeps its form open until the hash catches up"},
 		"opening a row puts its name in the address and going back takes it out":               {array, "opening a row puts its name in the address and going back takes it out"},
 		"the address opens the row it names":                                                   {array, "the address opens the row it names"},
 		"an address naming no row goes back to the list and clears the name":                   {array, "an address naming no row goes back to the list and clears the name"},

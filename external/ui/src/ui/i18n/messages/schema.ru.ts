@@ -62,8 +62,8 @@ export const schemaTextRu: Record<string, string> = {
   "Memory copilot": "Помощник памяти",
   "Show this provider's account usage (the usage section and banner in the web UI, the footer line and /usage in the console) and read the provider's usage endpoint for it. Turn off to hide the panel and stop those reads for this row; only providers with a usage source (NeuralDeep, Codex, Devin) are affected.":
     "Показывать лимиты аккаунта этого провайдера (раздел и баннер в веб-интерфейсе, строка футера и /usage в консоли) и обращаться ради них к его эндпоинту лимитов. Выключите, чтобы скрыть панель и прекратить эти запросы для данной строки; поддерживаются NeuralDeep, Codex и Devin.",
-  "Extra attempts shared by transport retries, empty-answer recovery, first-token re-issues and output-limit recovery (a step cut off at max_tokens) until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits.":
-    "Общий лимит повторов после ошибок соединения, пустых ответов, тайм-аута первого токена и упора в предел вывода (шаг оборвался по max_tokens). Сбрасывается после вызова инструмента или нового сообщения. 0 отключает эти повторы. Защита от циклов, Stop-хуки, резервные модели и ожидание квоты имеют отдельные лимиты.",
+  "Extra attempts shared by transport retries, empty-answer recovery and first-token re-issues until tool progress or a new follow-up. 0 disables these retries. Loop guards, Stop hooks, fallback models and quota-reset waits have separate limits. Interrupted-answer continuations keep their separate llm_continue_max budget and do not consume max_turns.":
+    "Общий лимит повторных запросов при сетевых ошибках, временных отказах сервера (например, HTTP 429 или 503), пустом ответе или отсутствии первого токена. Лимит обновляется после вызова инструмента или нового сообщения. 0 отключает эти повторы. Для защиты от циклов, хуков Stop, резервных моделей и ожидания сброса квоты действуют отдельные лимиты. Продолжения прерванного ответа учитываются в llm_continue_max и не расходуют max_turns.",
 
   "Address the server binds, without a port (default 127.0.0.1). Anything that is not loopback exposes the served directory.":
     "Адрес, на котором слушает сервер, без порта (по умолчанию 127.0.0.1). Любой адрес, кроме loopback, открывает отдаваемый каталог наружу.",
@@ -458,7 +458,7 @@ export const schemaTextRu: Record<string, string> = {
   "Threshold percent": "Порог, %",
   "Trigger at this percent of the model context window: its max_context_tokens, else the window its provider reports, else 128000. Default 80.":
     "Порог срабатывания в процентах от окна контекста модели. Размер окна берётся из max_context_tokens, из данных провайдера или равен 128000. По умолчанию 80 %.",
-  "Keep recent turns": "Сохранять последних шагов",
+  "Keep recent turns": "Сохранять последние ходы",
   "Most recent user turns preserved verbatim (default 2). With no more turns than that, automatic compaction keeps only the prompt being answered and the manual command keeps none.":
     "Сколько последних шагов пользователя сохраняется без изменений (по умолчанию 2). Если шагов не больше этого числа, автоматическое сжатие оставляет только текущий запрос, а ручная команда — ничего.",
   "Read/grep result eviction": "Вытеснение результатов read/grep",
@@ -846,8 +846,8 @@ export const schemaTextRu: Record<string, string> = {
   "Auto threshold (%)": "Порог авто-сжатия (%)",
   "Auto-compact when the estimated context reaches this percent of the model's context window (1..100, default 80): its max_context_tokens, else the window its provider reports, else 128000.":
     "Авто-сжатие, когда оценка контекста достигает этой доли от окна контекста модели (1..100, по умолчанию 80): её max_context_tokens, иначе окно, которое сообщает провайдер, иначе 128000.",
-  "How many most recent user turns stay verbatim after compaction (default 2; 0 summarizes everything). With no more turns than that, automatic compaction still folds the older ones and keeps the prompt being answered.":
-    "Сколько последних ходов пользователя остаются дословными после сжатия (по умолчанию 2; 0 — суммируется всё). Если ходов не больше, автоматическое сжатие всё равно сворачивает более ранние, а запрос, на который идёт ответ, оставляет дословным.",
+  "Number of recent user turns to keep verbatim (default 2). Short histories may retain fewer. At 0, manual compaction summarizes the whole window. Automatic compaction always keeps the current prompt.":
+    "Сколько последних ходов пользователя сохранять дословно (по умолчанию 2). В короткой истории их может остаться меньше. При значении 0 ручное сжатие сворачивает в сводку всё окно. Автоматическое сжатие всегда сохраняет текущий запрос.",
   "Summarizer model": "Модель суммаризации",
   "Optional models[].model for the summarization call; empty uses the session model.":
     "Необязательный models[].model для вызова суммаризации; пусто — модель сессии.",
@@ -953,8 +953,8 @@ export const schemaTextRu: Record<string, string> = {
   Component: "Компонент",
   "Dotted name, for example gateway.telegram.":
     "Имя через точку, например gateway.telegram.",
-  "Severity for this component; empty inherits the parent level.":
-    "Уровень для этого компонента; пусто - наследуется от родителя.",
+  "Select a severity for this component. Remove the row to inherit the parent level.":
+    "Выберите уровень для компонента. Чтобы унаследовать уровень родителя, удалите строку.",
 
   "Context compaction": "Сжатие контекста",
   "Summarize older conversation history so long sessions keep fitting the model context window.":
@@ -989,8 +989,8 @@ export const schemaTextRu: Record<string, string> = {
   "The toolset a session on this model is offered its tools by, unless the session picks another. Empty offers every tool the mode would. Spares a small-context local model the schemas of tools it never calls.":
     "Набор, из которого сессия на этой модели получает инструменты, если сама не выбрала другой. Пусто - все инструменты, которые даёт режим. Избавляет локальную модель с небольшим контекстом от схем инструментов, которые она не вызывает.",
   "Max chain sessions": "Сессий в цепочке",
-  "Sessions one goal chain (/goal --then-file) may open one after another. 0 turns goal chains off.":
-    "Сколько сессий одна цепочка целей (/goal --then-file) может открыть одну за другой. 0 отключает цепочки.",
+  "Maximum number of sessions in a goal chain. Set to 0 to disable goal chains.":
+    "Максимальное число сессий в цепочке целей. 0 отключает цепочки целей.",
   Canvas: "Холст",
   "The canvas of the web UI: a board of live frames beside a chat, each a page of the workspace running in a sandbox.":
     "Холст веб-интерфейса: доска с активными фреймами рядом с чатом, каждый фрейм запускает страницу рабочей папки в песочнице.",

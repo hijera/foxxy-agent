@@ -369,6 +369,9 @@ func TestGradleBuildConfig(t *testing.T) {
 		`JavaVersion.VERSION_17`,
 		`jvmTarget = "17"`,
 		`version.set("2022.2.1")`,
+		// The OpenIDE token must never go to the default JetBrains Marketplace host.
+		`host.set("https://plugins.openide.ru")`,
+		`token.set(providers.environmentVariable("OPENIDE_PUBLISH_TOKEN"))`,
 	} {
 		if !strings.Contains(gradle, want) {
 			t.Errorf("build.gradle.kts no longer contains %q", want)

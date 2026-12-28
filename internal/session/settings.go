@@ -105,12 +105,17 @@ func (m *Manager) SessionSettings(sessionID string) (acp.SessionSettings, error)
 	if st == nil {
 		return acp.SessionSettings{}, fmt.Errorf("session not found: %s", sessionID)
 	}
-	return m.settingsSnapshot(sessionID, st), nil
+	return m.settingsSnapshot(sessionID, st, false), nil
 }
 
-// settingsSnapshot reads the session's settings in one pass. The version is
-// taken last, so a snapshot never carries a version newer than its values.
-func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSettings {
+// settingsSnapshot serializes reads for this session so a config reload
+// cannot read the old mode and get a newer version than a concurrent mode
+// change (or vice versa for toolsets). Release the lock before notifying
+// observers, which may themselves read settings.
+func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) acp.SessionSettings {
+	st.snapshotMu.Lock()
+	defer st.snapshotMu.Unlock()
+
 	cfg := m.activeCfg()
 	out := acp.SessionSettings{
 		SessionID:                sessionID,
@@ -137,7 +142,19 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSetti
 	if out.PermissionMode == "" {
 		out.PermissionMode = out.ConfiguredPermissionMode
 	}
+	if publish {
+		// The session can be replaced while a reload is computing a
+		// snapshot. Reserve its version only while it owns this ID.
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		if m.sessions[sessionID] != st {
+			return acp.SessionSettings{}
+		}
+	}
 	out.Version = settingsVersionSeq.Add(1)
+	if publish {
+		st.publishedSettings.Store(out.Version)
+	}
 	return out
 }
 
@@ -146,14 +163,16 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State) acp.SessionSetti
 // turns), and every observer. notice says what the agent changed; empty for a
 // resend and for a change the operator made.
 func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, source string) acp.SessionSettings {
-	snap := m.settingsSnapshot(sessionID, st)
+	snap := m.settingsSnapshot(sessionID, st, true)
+	if snap.Version == 0 {
+		return acp.SessionSettings{}
+	}
 	update := acp.SessionSettingsUpdate{
 		SessionUpdate: acp.UpdateTypeSessionSettings,
 		Settings:      snap,
 		Notice:        notice,
 		Source:        source,
 	}
-	st.publishedSettings.Store(snap.Version)
 	m.readSettingsWindows(st, snap)
 	sender := st.TurnSender()
 	if sender == nil {
@@ -170,6 +189,9 @@ func (m *Manager) PublishSessionSettings(sessionID string, st *State, notice, so
 	}
 	o.mu.Unlock()
 	for _, fn := range fns {
+		if !m.ownsSettingsState(sessionID, st) {
+			break
+		}
 		fn(update)
 	}
 	return snap
@@ -220,7 +242,7 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 		return acp.SessionSettings{}, "", err
 	}
 	if ch.Empty() {
-		return m.settingsSnapshot(sessionID, st), "", nil
+		return m.settingsSnapshot(sessionID, st, false), "", nil
 	}
 	values, err := m.validateSettingsChange(st, ch)
 	if err != nil {
@@ -667,7 +689,7 @@ func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch Sett
 		return acp.SessionSettings{}, fmt.Errorf("session not found: %s", sessionID)
 	}
 	if ch.Empty() {
-		return m.settingsSnapshot(sessionID, st), nil
+		return m.settingsSnapshot(sessionID, st, false), nil
 	}
 	check := ch
 	check.Turns = 1

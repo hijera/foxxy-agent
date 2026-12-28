@@ -59,6 +59,10 @@ func TestDescribePickPhraseRejectsAnswerSentences(t *testing.T) {
 		"As an AI, I cannot view pictures",
 		"К сожалению, я не вижу изображения в сообщении",
 		"Я не могу посмотреть картинку",
+		"Вложенного лога в сообщении нет — пришлите текст лога",
+		"Вложения с логом нет — в запросе нет ни файла, ни текста",
+		"Вложения с логом не получил — в запросе нет ни файла, ни текста",
+		"Приложите файл с логом",
 	} {
 		if got := describePickPhraseFromLLM(reply, user); got != want {
 			t.Errorf("reply %q: title %q, want %q", reply, got, want)
@@ -73,6 +77,7 @@ func TestDescribePickPhraseRejectsAnswerSentences(t *testing.T) {
 		"Image upload not provided error",
 		"Fix sorry page layout",
 		"Inline images in the composer",
+		"Вложения с логами в истории чата",
 	} {
 		if got := describePickPhraseFromLLM(title, user); got != title {
 			t.Errorf("title %q was rejected as an answer (got %q)", title, got)

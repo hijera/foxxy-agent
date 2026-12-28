@@ -1,0 +1,28 @@
+html[data-coddy-engine="legacy"] body {
+  background: var(--bg, #1e1e1e);
+  color: var(--text, #d4d4d4);
+}
+
+html[data-coddy-engine="legacy"] [class*="glass"],
+html[data-coddy-engine="legacy"] [class*="composer"],
+html[data-coddy-engine="legacy"] [class*="panel"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-coddy-engine="legacy"] .appearance-swatch-preview,
+html[data-coddy-engine="legacy"] .appearance-swatch-label {
+  width: 100%;
+  align-self: stretch;
+  box-sizing: border-box;
+}
+
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] button[data-testid="composer-workspace-chip"] {
+  pointer-events: none;
+  cursor: default;
+}
+
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] .workspace-open-folder,
+html[data-coddy-engine="legacy"][data-foxxycode-intellij] .workspace-modal {
+  display: none !important;
+}

@@ -911,13 +911,8 @@ func TestProviderRecoveryPauseCutByADeadline(t *testing.T) {
 	}
 }
 
-// TestProviderRecoveryKeptAnswerIsNotTruncatedAndJoinsTheNextTurnWithABlankLine:
-// the answer a provider failure cut off is stored as any other assistant message
-// - trimmed, not marked truncated, since the step run again may start it over
-// instead of going on from its last character - and the history of the next turn
-// sends it and that step as one assistant message with a blank line between,
-// where the text the output limit cut off is joined with nothing between.
-func TestProviderRecoveryKeptAnswerIsNotTruncatedAndJoinsTheNextTurnWithABlankLine(t *testing.T) {
+// A provider interruption preserves whitespace on both sides of the join.
+func TestProviderRecoveryJoinsTheNextTurnAtTheInterruptedCharacter(t *testing.T) {
 	s := runTurnEnd(t, func(n int, w io.Writer) {
 		switch n {
 		case 1:
@@ -937,8 +932,8 @@ func TestProviderRecoveryKeptAnswerIsNotTruncatedAndJoinsTheNextTurnWithABlankLi
 			said = append(said, m)
 		}
 	}
-	if len(said) != 2 || said[0].Truncated || said[0].Content != "The project holds" || said[1].Truncated || said[1].Content != turnEndAnswer {
-		t.Fatalf("the transcript holds %+v, want the kept answer and the step run again, neither truncated, both trimmed", said)
+	if len(said) != 2 || !said[0].Truncated || said[0].Content != "The project holds " || said[1].Truncated || said[1].Content != " "+turnEndAnswer {
+		t.Fatalf("the transcript holds %+v, want the interrupted answer and its continuation with whitespace intact", said)
 	}
 
 	if err := s.userSendsAnotherPrompt(); err != nil {
@@ -964,7 +959,7 @@ func TestProviderRecoveryKeptAnswerIsNotTruncatedAndJoinsTheNextTurnWithABlankLi
 		}
 		sent = append(sent, fmt.Sprint(m.Content))
 	}
-	if want := "The project holds\n\n" + turnEndAnswer; len(sent) != 1 || sent[0] != want {
+	if want := "The project holds  " + turnEndAnswer; len(sent) != 1 || sent[0] != want {
 		t.Fatalf("the second turn carries the assistant messages %q, want one holding %q", sent, want)
 	}
 }

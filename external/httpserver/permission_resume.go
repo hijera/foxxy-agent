@@ -111,7 +111,7 @@ func (s *Server) runPermissionResume(ctx context.Context, sessionID, toolCallID 
 	rel := s.beginComposerRelay(sessionID)
 	defer s.endComposerRelay(sessionID, rel)
 	bridge := NewWakeRelaySender(s.activeCfg(), rel, st.GetMode())
-	bridge.SetSessionDir(strings.TrimSpace(st.GetPersistedSessionDir()))
+	wireBridgeSession(bridge, st)
 	defer func() { _ = bridge.FinishStream() }()
 	ag := agent.NewAgent(s.activeCfg(), st, bridge, s.log)
 	ag.SetWorkspaceSwitcher(func(ctx context.Context, dir string) error {

@@ -86,6 +86,8 @@ func TestBrowserScreenshotReplacementDescribesEachEvictedImageOnce(t *testing.T)
 				messages = addBrowserScreenshots(messages, []browserScreenshot{{part: part}})
 				a.fitBrowserScreenshots(t.Context(), transport, messages)
 			}
+			// Rebuilding a request must reuse descriptions from the first pass.
+			messages = restoreBrowserScreenshots(nil, messages, len(messages))
 			a.fitBrowserScreenshots(t.Context(), transport, messages)
 			if !reflect.DeepEqual(provider.names, tc.want) {
 				t.Fatalf("described images = %v, want %v", provider.names, tc.want)

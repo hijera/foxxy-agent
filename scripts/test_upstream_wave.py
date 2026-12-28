@@ -1,9 +1,12 @@
 """Waves cut an interleaved range into reviewable release-sized pieces."""
 
 import json
+import shutil
+import subprocess
+import unittest
 
 from test_upstream import GitRepoCase
-from upstream_wave import numstat_paths
+from upstream_wave import numstat_rows, plan_cost_cuts
 
 
 class WaveTests(GitRepoCase):
@@ -20,6 +23,27 @@ class WaveTests(GitRepoCase):
     def wave(self, *args, expected=0):
         return self.run_script("wave", "--from", self.base, "--to", "HEAD",
                                "--format", "json", *args, expected=expected)
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "SSH signing requires ssh-keygen")
+    def test_signed_commit_with_signature_display_enabled(self):
+        # Keep the temporary signing key out of the worktree and the user's keyring.
+        key = self.root / ".git" / "test-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        signers = key.parent / "allowed_signers"
+        signers.write_text("test@example.invalid " + key.with_suffix(".pub").read_text(encoding="utf-8"),
+                           encoding="utf-8", newline="\n")
+        self.git("config", "gpg.format", "ssh")
+        self.git("config", "user.signingkey", key.as_posix())
+        self.git("config", "gpg.ssh.allowedSignersFile", signers.as_posix())
+        self.git("commit", "-q", "--allow-empty", "-S", "-m", "signed release")
+        target = self.git("rev-parse", "HEAD").strip()
+        self.git("config", "log.showSignature", "true")
+        self.assertNotEqual(self.git("log", "-1", "--format=%H").strip(), target)
+        scan = json.loads(self.run_script("scan", "--from", self.base, "--to", "HEAD",
+                                          "--format", "json").stdout)
+        self.assertEqual([item["sha"] for item in scan["commits"]], [target])
+        wave = json.loads(self.wave().stdout)
+        self.assertEqual(wave["waves"][0]["shas"], [target])
 
     def test_wave_cuts_at_release_tag_boundaries(self):
         shas = self.tagged(3)
@@ -170,6 +194,66 @@ rules:
         self.assertTrue(wave["over_budget"])
         self.assertTrue(any("cannot be split" in warning for warning in report["warnings"]))
 
+    def test_wave_budgets_changed_lines_instead_of_guard_contact_count(self):
+        for number in range(1, 4):
+            self.write(f"file{number}.txt", "first\nsecond\nthird\n")
+            self.commit(f"change {number}")
+            self.git("tag", f"v{number}")
+        report = json.loads(self.wave("--max-tags", "100", "--max-changed-lines", "3").stdout)
+        self.assertEqual([item["commits"] for item in report["waves"]], [1, 1, 1])
+        self.assertEqual([item["cost"]["changed_lines"] for item in report["waves"]], [3, 3, 3])
+        self.assertEqual(report["budgets"]["changed_lines"], 3)
+
+    def test_wave_cost_is_measured_only_at_release_candidates(self):
+        ordered = [{"sha": "one", "parents": []}, {"sha": "two", "parents": []},
+                   {"sha": "three", "parents": []}]
+        calls = []
+
+        def cost(base, target):
+            calls.append((base, target))
+            return {"review_files": 1, "changed_lines": 1, "conflict_blocks": None, "divergences": []}
+
+        plan_cost_cuts(ordered, {"three": ["v3"]}, {"one", "two", "three"}, "base",
+                       60, 5, None, None, None, 1, cost)
+        self.assertEqual(calls, [("base", "three")])
+
+    def test_wave_splits_before_crossing_budget_including_untagged_tail(self):
+        for number in range(3):
+            self.write(f"part{number}", "line\n" * 6)
+            self.commit(f"change {number}")
+            if number < 2:
+                self.git("tag", f"v{number}")
+        report = json.loads(self.wave("--max-changed-lines", "10").stdout)
+        self.assertEqual([w["cost"]["changed_lines"] for w in report["waves"]], [6, 6, 6])
+        self.assertFalse(any(w["over_budget"] for w in report["waves"]))
+
+    def test_wave_respects_cost_exclusions_for_quoted_paths(self):
+        self.write("upstream-policy.yaml", """version: 1
+rules:
+  - action: manual
+    paths: ['docs/ru/**']
+    reason: Translations.
+    cost: false
+""")
+        self.commit("policy")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("config", "core.quotePath", "true")
+        self.write("docs/ru/тест.md", "one\ntwo\n")
+        self.commit("translation")
+        wave = json.loads(self.wave("--max-changed-lines", "1").stdout)["waves"][0]
+        self.assertEqual(wave["cost"]["review_files"], 0)
+        self.assertEqual(wave["cost"]["changed_lines"], 0)
+        self.assertFalse(wave["over_budget"])
+
+    def test_wave_reads_namespaced_upstream_tags_before_fork_tags(self):
+        shas = self.tagged(2, tag=False)
+        self.git("tag", "v1", self.base)
+        self.git("update-ref", "refs/upstream/tags/v1", shas[0])
+        self.git("update-ref", "refs/upstream/tags/v2", shas[1])
+        report = json.loads(self.wave("--max-tags", "1").stdout)
+        self.assertEqual([item["to"] for item in report["waves"]], shas)
+        self.assertEqual([item["tags"] for item in report["waves"]], [["v1"], ["v2"]])
+
     def test_wave_measures_conflicts_against_the_selected_fork_ref(self):
         self.write("internal/agent/old name.go", "upstream\n")
         self.commit("upstream change")
@@ -191,29 +275,14 @@ rules:
         self.wave("--max-conflict-blocks", "0", expected=2)
         self.wave("--max-divergences", "0", expected=2)
 
-    def test_numstat_paths_split_both_sides_of_a_rename(self):
-        self.assertEqual(numstat_paths("internal/agent/react.go"), ["internal/agent/react.go"])
-        self.assertEqual(numstat_paths("old.txt => new.txt"), ["old.txt", "new.txt"])
-        self.assertEqual(numstat_paths("dir/{a => b}/file.go"), ["dir/a/file.go", "dir/b/file.go"])
-        self.assertEqual(numstat_paths("docs/{ => assets}/img.png"),
-                         ["docs/img.png", "docs/assets/img.png"])
-
-    def test_numstat_paths_keeps_a_literal_arrow_name_whole(self):
-        # A committed file name may itself carry " => ". The unambiguous
-        # name-status listing of the same delta settles the reading: a rename
-        # is trusted only when both of its sides are known paths, and a field
-        # equal to one whole known path is never split.
-        literal = "notes/a => b.txt"
-        self.assertEqual(numstat_paths(literal, {literal, "keep.txt"}), [literal])
-        self.assertEqual(numstat_paths("old.txt => new.txt", {"old.txt", "new.txt"}),
-                         ["old.txt", "new.txt"])
-        self.assertEqual(numstat_paths("dir/{a => b}/file.go",
-                                       {"dir/a/file.go", "dir/b/file.go"}),
-                         ["dir/a/file.go", "dir/b/file.go"])
-        # A rename whose split sides are not both in the delta is a literal
-        # name; without `known` the heuristic alone decides, as before.
-        self.assertEqual(numstat_paths(literal, {"keep.txt"}), [literal])
-        self.assertEqual(numstat_paths(literal), ["notes/a", "b.txt"])
+    def test_numstat_rows_handle_renames_binary_files_and_literal_arrows(self):
+        stats = ("-\t-\t\0old.bin\0new.bin\0"
+                 "2\t3\t\0old/name\0new/name\0"
+                 "1\t0\tnotes/a => b.txt\0"
+                 "3\t1\tline\nbreak\tname\0")
+        self.assertEqual(list(numstat_rows(stats)), [
+            (5, ("old/name", "new/name")), (1, ("notes/a => b.txt",)),
+            (4, ("line\nbreak\tname",))])
 
     def test_wave_cost_excludes_a_renamed_generated_path(self):
         self.write("upstream-policy.yaml", """version: 1

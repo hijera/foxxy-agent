@@ -259,6 +259,22 @@ func TestToolsetCheckWarnsAboutAnUnknownName(t *testing.T) {
 	}
 }
 
+func TestToolsetWarningUsesTheOriginalRow(t *testing.T) {
+	withToolCatalog(t, "read", "write", "grep", "webfetch")
+	for _, name := range []string{`"1"`, `" coding "`} {
+		src := strings.ReplaceAll(withModeline(toolsetsYAML), "coding", name)
+		src = strings.Replace(src, "- grep", "- gerp", 1)
+		before, _, _ := strings.Cut(src, "gerp")
+		wantLine := strings.Count(before, "\n") + 1
+		wantPath := "toolsets[" + strings.Trim(name, `" `) + "].tools"
+		rep := checkYAML(t, src)
+		warnings := warningsOf(rep)
+		if !rep.Valid() || len(warnings) != 1 || warnings[0].Line != wantLine || warnings[0].Path != wantPath {
+			t.Errorf("preset %s: got %+v, want one warning at %s line %d", name, rep.Findings, wantPath, wantLine)
+		}
+	}
+}
+
 // The schema the check validates against accepts the keys and rejects a list of
 // the wrong shape and a key a preset does not have.
 func TestToolsetCheckValidatesTheShape(t *testing.T) {

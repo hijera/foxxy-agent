@@ -232,6 +232,7 @@ func TestOpenAIStreamUndecodableFrameFails(t *testing.T) {
 // reported inside the SSE stream retry like their pre-stream HTTP
 // equivalents: 5xx retryable, 4xx not.
 func TestOpenAIStreamedErrorRetryClassification(t *testing.T) {
+	const gatewayEOF = "data: " + `{"error":{"code":502,"message":"upstream: unexpected EOF"}}` + "\n\n"
 	const contentChunk = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n"
 	cases := []struct {
 		name         string
@@ -243,6 +244,9 @@ func TestOpenAIStreamedErrorRetryClassification(t *testing.T) {
 			"error: {\"code\":400,\"message\":\"the request exceeds the available context size\",\"type\":\"invalid_request_error\"}\n\n", 1, 0},
 		{"streamed 500 is retried once",
 			"error: {\"code\":500,\"message\":\"slot unavailable\",\"type\":\"server_error\"}\n\n", 2, 0},
+		{"gateway EOF before delivery is retried", gatewayEOF, 2, 0},
+		{"gateway EOF after text is final", contentChunk + gatewayEOF, 1, 1},
+		{"gateway EOF after reasoning is final", aggregatorChunk(`{"reasoning":"plan"}`) + gatewayEOF, 1, 1},
 		{"streamed 500 after emitted deltas is not retried",
 			contentChunk + "error: {\"code\":500,\"message\":\"slot unavailable\",\"type\":\"server_error\"}\n\n", 1, 1},
 		{"streamed 500 after deltas with status-like message text is not retried",
@@ -270,7 +274,7 @@ func TestOpenAIStreamedErrorRetryClassification(t *testing.T) {
 				t.Fatalf("NewProvider: %v", err)
 			}
 			_, err = prov.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(c StreamChunk) {
-				if c.TextDelta != "" {
+				if c.TextDelta != "" || c.ReasoningDelta != "" {
 					deltas.Add(1)
 				}
 			})
@@ -281,7 +285,7 @@ func TestOpenAIStreamedErrorRetryClassification(t *testing.T) {
 				t.Errorf("upstream requests = %d, want %d", got, tc.wantRequests)
 			}
 			if got := deltas.Load(); got != tc.wantDeltas {
-				t.Errorf("text deltas delivered = %d, want %d (retries must not replay deltas)", got, tc.wantDeltas)
+				t.Errorf("deltas delivered = %d, want %d (retries must not replay deltas)", got, tc.wantDeltas)
 			}
 		})
 	}
@@ -1023,5 +1027,36 @@ func TestFallbackChainOfOneIsTheProviderItself(t *testing.T) {
 	}
 	if got := NewFallbackChain(nil, nil); got != nil {
 		t.Fatalf("an empty chain must be nil, got %T", got)
+	}
+}
+
+func TestAnthropicStreamPartialOutputUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		firstDelta string
+		finalUsage string
+		want       int
+	}{
+		{"start only", "", `{"input_tokens":42}`, 3},
+		{"partial update", `{"output_tokens":16}`, `{"input_tokens":42}`, 16},
+		{"explicit zero", `{"output_tokens":16}`, `{"input_tokens":42,"output_tokens":0}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := anthropicEvents(anthropicTextBlock(0, "ok"))
+			events[0] = strings.Replace(events[0], `"output_tokens":0`, `"output_tokens":3`, 1)
+			if tc.firstDelta != "" {
+				events = append(events, `{"type":"message_delta","delta":{},"usage":`+tc.firstDelta+`}`)
+			}
+			events = append(events, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":`+tc.finalUsage+`}`, `{"type":"message_stop"}`)
+			p, done := anthropicStreamStub(t, anthropicSSE(t, events...))
+			defer done()
+			r, err := p.Stream(context.Background(), []Message{{Role: RoleUser, Content: "hi"}}, nil, func(StreamChunk) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.InputTokens != 42 || r.OutputTokens != tc.want {
+				t.Fatalf("usage = %d/%d, want 42/%d", r.InputTokens, r.OutputTokens, tc.want)
+			}
+		})
 	}
 }

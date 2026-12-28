@@ -24,7 +24,8 @@ Feature: The settings form takes the models and their windows from the provider
     And fetching the context window writes the provider's number into the model
 
   Scenario: The address names the provider that is open
-    Then opening a row puts its name in the address and going back takes it out
+    Then adding the first named provider keeps its form open
+    And opening a row puts its name in the address and going back takes it out
     And the address opens the row it names
     And an address naming no row goes back to the list and clears the name
     And renaming the open row renames it in the address

@@ -25,6 +25,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go"
+	"github.com/tidwall/gjson"
 )
 
 // contextOverflowCode is the machine-readable code OpenAI (and Azure, and the
@@ -40,9 +41,9 @@ var contextOverflowNeedles = []string{
 	contextOverflowCode,
 	// LiteLLM's name for it, in front of whatever the upstream said.
 	"contextwindowexceeded",
-	// OpenAI, Azure, OpenRouter, DeepSeek, Mistral, vLLM: "This model's
-	// maximum context length is N tokens. However, ...".
-	"maximum context length",
+	"maximum context length exceeded",
+	"maximum context length is exceeded",
+	"exceeds the maximum context length",
 	// OpenAI's newer wording: "Your input exceeds the context window of this
 	// model", and the other tenses of it.
 	"exceeds the context window",
@@ -63,12 +64,8 @@ var contextOverflowNeedles = []string{
 	"exceed context limit",
 	// Bedrock: "Input is too long for requested model."
 	"input is too long for requested model",
-	// xAI: "This model's maximum prompt length is N but the request contains M
-	// tokens."
-	"maximum prompt length",
-	// Gemini: "The input token count (N) exceeds the maximum number of tokens
-	// allowed (M)."
-	"exceeds the maximum number of tokens allowed",
+	"maximum prompt length exceeded",
+	"exceeds the maximum prompt length",
 	// Moonshot: "Your request exceeded model token limit: N".
 	"exceeded model token limit",
 	// A gateway in front of a local model: "Request too long: N input tokens
@@ -78,19 +75,34 @@ var contextOverflowNeedles = []string{
 	// tokens, which is not enough. Try to load the model with a larger context
 	// length, or provide a shorter input".
 	"load the model with a larger context length",
-	// A local backend that answers 404 for it: "Context limit is N tokens;
-	// prompt=M leaves 0 output tokens, below the minimum 16".
-	"context limit is",
+	"context limit exceeded",
 }
 
-// statusNeedles are phrases that mean the same only where a status says the
-// request was refused: a Codex rate limit is worded "too many tokens per min"
-// and arrives with none.
-var statusNeedles = []string{
-	// Cohere: "too many tokens: total number of tokens in the prompt exceeds
-	// the limit of N".
-	"too many tokens",
-}
+// A flattened error can include the model's limit while reporting an outage.
+// Match status phrases at a word boundary so "4500 tokens" stays a count.
+var modelUnavailable = regexp.MustCompile(`\b(?:429 too many requests|5\d\d (?:internal server error|bad gateway|service unavailable|gateway timeout)|failed to load (?:the )?model|model (?:is )?unavailable)\b`)
+
+// A configuration error can also name a limit ("context limit is not
+// configured"). Require a number when the message only states the limit.
+var contextLengthRefusal = regexp.MustCompile(`\b(?:(?:maximum (?:context|prompt) length|context limit) is \d+|too large for model with \d+ maximum context length)\b`)
+
+// Gemini names the input token count. The same wording about max_tokens
+// describes an output cap, which shortening the prompt cannot fix.
+var inputTokenRefusal = regexp.MustCompile(`\b(?:input(?: token count| length)?|prompt(?: token count)?|request)(?: \(\d+\))? exceeds the maximum number of tokens allowed\b`)
+
+// "Too many tokens" can describe a cap on the completion alone. Explicit
+// evidence that the combined request exceeded the window takes precedence.
+var outputTokenCap = regexp.MustCompile(`\b(?:max_(?:completion_|output_)?tokens|(?:for|in) (?:the )?(?:completion|output|response)|(?:completion|output) tokens?)\b`)
+
+// A numeric window size next to an output cap is ambiguous. These counts
+// show that the provider measured the prompt or the combined request too.
+var inputCount = regexp.MustCompile(`\b(?:prompt=\d+|\d+ (?:input tokens|in (?:the )?messages|of text input)|messages resulted in \d+ tokens)\b`)
+
+var outputExceedsWindow = regexp.MustCompile(`\bmax_(?:completion_|output_)?tokens\b[^a-z]*exceeds (?:the )?(?:maximum context length|context window)\b`)
+var combinedBudget = regexp.MustCompile(`\b(?:input|prompt)(?: tokens| length)?\s*(?:and|\+)\s*[^a-z]?max_(?:completion_|output_)?tokens\b`)
+
+// A quota can also arrive as HTTP 413, even when the prompt fits the model.
+var tokenRateLimit = regexp.MustCompile(`\b(?:rate[ _-]limit|tpm\b|tokens (?:per |in (?:the )?(?:last |past )?)(?:\d+ )?(?:sec|min|hour|day))`)
 
 // IsContextOverflow reports whether err is a provider's refusal of a request
 // that does not fit the model's context window - the prompt, or the prompt and
@@ -102,14 +114,24 @@ var statusNeedles = []string{
 // provider that flattens its answer to text) is judged by its words alone; one
 // with a status only when that is 400, 404, 413 or 422, and a typed
 // context_length_exceeded code is enough in any status. A phrase that also
-// words a rate limit (statusNeedles) counts only next to a status. A
+// words a rate limit counts only next to a status. A
 // cancellation or a deadline is never one, whatever it wraps.
 func IsContextOverflow(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	// A broken SSE frame quotes model output in its diagnostic. Those bytes
+	// cannot establish that the provider refused the request.
+	var undecodable *streamUndecodableError
+	if IsStreamTruncated(err) || errors.As(err, &undecodable) {
+		return false
+	}
 	var oai *openai.Error
 	if errors.As(err, &oai) && oai.Code == contextOverflowCode {
+		return true
+	}
+	var sse *streamServerError
+	if errors.As(err, &sse) && sse.providerCode == contextOverflowCode {
 		return true
 	}
 	status := UpstreamStatus(err)
@@ -119,20 +141,32 @@ func IsContextOverflow(err error) bool {
 		return false
 	}
 	text := strings.ToLower(overflowText(err))
+	if status == 0 && outageStatusFromText(text) != 0 {
+		return false
+	}
+	if modelUnavailable.MatchString(text) || tokenRateLimit.MatchString(text) {
+		return false
+	}
+	if inputTokenRefusal.MatchString(text) {
+		return true
+	}
+	// A provider may quote the context window while rejecting the output
+	// budget alone. Shortening history cannot make that budget valid.
+	if outputExceedsWindow.MatchString(text) && !combinedBudget.MatchString(text) {
+		return false
+	}
 	for _, needle := range contextOverflowNeedles {
 		if strings.Contains(text, needle) {
 			return true
 		}
 	}
-	if status == 0 {
-		return false
+	outputCap := outputTokenCap.MatchString(text) || (sse != nil && outputTokenCap.MatchString(sse.param)) ||
+		(oai != nil && outputTokenCap.MatchString(oai.Param))
+	if contextLengthRefusal.MatchString(text) {
+		return !outputCap || inputCount.MatchString(text) || combinedBudget.MatchString(text) || overflowSumPattern.MatchString(text)
 	}
-	for _, needle := range statusNeedles {
-		if strings.Contains(text, needle) {
-			return true
-		}
-	}
-	return false
+	// Cohere and similar providers may only say "too many tokens".
+	return status != 0 && strings.Contains(text, "too many tokens") && !outputCap
 }
 
 // overflowText is what the provider said, for the classifier to read.
@@ -156,23 +190,27 @@ func overflowText(err error) string {
 // has a body.
 func clientText(err error) string {
 	var oai *openai.Error
-	if errors.As(err, &oai) {
-		return firstNonEmpty(oai.RawJSON(), oai.Message, keptBody(oai.Response), errorText(err))
-	}
 	var ant *anthropic.Error
-	if errors.As(err, &ant) {
-		return firstNonEmpty(ant.RawJSON(), keptBody(ant.Response), errorText(err))
+	var resp *http.Response
+	switch {
+	case errors.As(err, &oai):
+		if raw := oai.RawJSON(); raw != "" {
+			return raw
+		}
+		if oai.Message != "" {
+			return oai.Message
+		}
+		resp = oai.Response
+	case errors.As(err, &ant):
+		if raw := ant.RawJSON(); raw != "" {
+			return raw
+		}
+		resp = ant.Response
+	}
+	if body := keptBody(resp); body != "" {
+		return body
 	}
 	return errorText(err)
-}
-
-func firstNonEmpty(texts ...string) string {
-	for _, t := range texts {
-		if t != "" {
-			return t
-		}
-	}
-	return ""
 }
 
 // errorText is err.Error() for an error built without the parts its message
@@ -210,8 +248,8 @@ func keptBody(resp *http.Response) string {
 	if resp.Body == nil || resp.Body == http.NoBody {
 		return ""
 	}
-	head, _ := io.ReadAll(io.LimitReader(resp.Body, keptBodyLimit))
-	if len(head) < keptBodyLimit {
+	head, err := io.ReadAll(io.LimitReader(resp.Body, keptBodyLimit))
+	if err == nil && len(head) < keptBodyLimit {
 		// All of it: an in-memory copy takes the place of the reader.
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(head))
@@ -243,6 +281,8 @@ var (
 	// is the number.
 	overflowLimitPatterns = mustCompileAll(
 		`maximum context length is (\d+)`,
+		`(\d+) maximum context length`,
+		`context window of (\d+)`,
 		`context limit is (\d+)`,
 		`"n_ctx":\s*(\d+)`,
 		`tokens > (\d+) maximum`,
@@ -256,6 +296,8 @@ var (
 	// The size of the request, likewise.
 	overflowPromptPatterns = mustCompileAll(
 		`prompt=(\d+)`,
+		`prompt contains (\d+) tokens`,
+		`input length (\d+) exceeds`,
 		`resulted in (\d+) tokens`,
 		`you requested (?:about )?(\d+) tokens`,
 		`your request has (\d+) input tokens`,
@@ -287,7 +329,18 @@ func OverflowDetailOf(err error) OverflowDetail {
 	if !IsContextOverflow(err) {
 		return OverflowDetail{}
 	}
-	text := strings.ToLower(overflowText(err))
+	text := overflowText(err)
+	// A JSON encoder can escape the comparison sign in "N + M > L".
+	// Read the decoded message alongside the original numeric fields.
+	if strings.Contains(text, `\`) {
+		for _, field := range []string{"error.message", "message"} {
+			if msg := gjson.Get(text, field); msg.Type == gjson.String {
+				text = msg.Str + "\n" + text
+				break
+			}
+		}
+	}
+	text = strings.ToLower(text)
 	var d OverflowDetail
 	if m := overflowSumPattern.FindStringSubmatch(text); m != nil {
 		input, asked, limit := atoiOrZero(m[1]), atoiOrZero(m[2]), atoiOrZero(m[3])

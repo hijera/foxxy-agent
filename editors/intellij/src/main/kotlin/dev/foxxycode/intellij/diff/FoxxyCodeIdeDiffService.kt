@@ -45,6 +45,8 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
 
     private var client: FoxxyCodeIdeEventClient? = null
     private var clientBase: String? = null
+    private var clientHandles: String? = null
+    private val toolExecutor = FoxxyCodeToolExecutor(project)
     private val inlineReview = FoxxyCodeInlineReview(project, this)
 
     private class HighlightSet(val model: MarkupModel, val markers: List<RangeHighlighter>)
@@ -57,12 +59,19 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
      * call repeatedly; a no-op when already connected to the current base URL.
      */
     fun startIfNeeded() {
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
-        if (client != null && clientBase == base) return
+        val manager = FoxxyCodeProcessManager.getInstance(project)
+        val base = manager.nativeBaseUrl ?: return stop()
+        val token = manager.executorToken
+        val handles = FoxxyCodeSettings.delegatedHandles(FoxxyCodeSettings.getInstance().state)
+        if (client?.executorToken == token && clientBase == base && clientHandles == handles) return
         stop()
-        val c = FoxxyCodeIdeEventClient(base) { ev -> onEvent(ev) }
+        // Declare exactly what the switches allow and which project this window owns.
+        val c = FoxxyCodeIdeEventClient(base, handles, project.basePath.orEmpty(), token) { ev ->
+            if (manager.nativeBaseUrl == base && manager.executorToken == token) onEvent(ev)
+        }
         client = c
         clientBase = base
+        clientHandles = handles
         c.start()
     }
 
@@ -70,6 +79,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
         val previous = client
         client = null
         clientBase = null
+        clientHandles = null
         val app = ApplicationManager.getApplication()
         if (app.isDispatchThread) inlineReview.clear() else app.invokeLater { inlineReview.clear() }
         // HttpURLConnection.disconnect can wait for a blocked stream reader; never do it on EDT.
@@ -77,6 +87,13 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
     }
 
     private fun onEvent(ev: FoxxyCodeEditEvent) {
+        // Delegated tool execution (tool_execute): the agent is waiting for a
+        // tool-result answer, so it runs before everything else and is not
+        // gated on the native-diff setting.
+        if (ev.isToolExecute) {
+            toolExecutor.execute(ev)
+            return
+        }
         // User-initiated open ("Show in IDE"): the plan file lives in the session bundle
         // outside the project, and it is not a diff — so it runs before the nativeDiffs
         // and in-project guards below.
@@ -103,6 +120,10 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
             }
             return
         }
+        queueReview(ev)
+    }
+
+    internal fun queueReview(ev: FoxxyCodeEditEvent) {
         if (!FoxxyCodeSettings.getInstance().state.nativeDiffs) return
         if (!isInProject(ev.path)) return
         ApplicationManager.getApplication().invokeLater {
@@ -278,7 +299,7 @@ class FoxxyCodeIdeDiffService(private val project: Project) : Disposable {
 
     private fun respondPermission(sessionId: String, toolCallId: String, optionId: String) {
         if (sessionId.isBlank() || toolCallId.isBlank()) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         val url = (if (base.endsWith("/")) base else "$base/") + "foxxycode/sessions/$sessionId/permission"
         val body = JsonObject().apply {
             addProperty("toolCallId", toolCallId)

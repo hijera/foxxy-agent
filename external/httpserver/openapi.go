@@ -24,7 +24,7 @@ func openAPISpec() map[string]interface{} {
 			"description": "OpenAI-compatible endpoints backed by FoxxyCode sessions and agents. **`GET /v1/models`** returns one list: **agent**, **plan**, **docs**, **ask**, and **debug** first (**`owned_by`**: **`foxxycode`**), then every configured **`models[].model`** row (**`id`** is the YAML selector, **`owned_by`** is the provider prefix). " +
 				"Classify POST **model** values: **agent** / **plan** / **docs** / **ask** / **debug** run the ReAct agent; a selector with **provider/rest** form (see config) that appears in **`models`** triggers a single direct LLM completion (no tools). " +
 				"**`metadata.model`** may appear only on agent/plan/docs/ask/debug requests to set the session **`SelectedModelID`**; it is **not** allowed on direct completion. " +
-				"**`metadata.reasoning`** (optional, agent/plan/docs/ask/debug only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`** (or null/empty to clear). Levels map to provider controls (**`reasoning_effort`**; **`qwen3*`** models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`** on). " +
+				"**`metadata.reasoning`** (optional, agent/plan/docs/ask/debug only) sets the reasoning level; it must be one of the effective model's **`reasoning_levels`** (or null/empty to clear). Levels map to provider controls (**`reasoning_effort`**; hybrid Qwen3 models on OpenAI-compatible providers also pin **`chat_template_kwargs.enable_thinking`** on). " +
 				"JSON and SSE responses include **`metadata`** with the effective YAML model selector (**`metadata.model`**); streamed runs over **`POST /v1/responses`** emit a final **`event: foxxycode_meta`** JSON payload with the same map before **`data: [DONE]`**, while **`POST /v1/chat/completions`** streams the plain OpenAI contract (see that operation). " +
 				"A superseded check of an interrupted goal turn adds the string-valued metadata fields **goal_interruption_stop_reason**, **goal_interruption_reason**, and **goal_interruption_queue_allowed**. The final **stop_reason** describes the last turn to run. For an agent turn, **`metadata.settingsVersion`** fences stale mode, model and reasoning selections from another tab. A prompt beginning with settings commands applies them before the turn; a command-only prompt produces a notice without running the model. " +
 				"Optional header **X-FoxxyCode-Session-ID** continues an existing session; omit it to create one according to project docs.",
@@ -70,11 +70,12 @@ func openAPISpec() map[string]interface{} {
 				"post": map[string]interface{}{
 					"summary": "Create chat completion",
 					"description": "Chat completion in OpenAI-compatible shape. **`model`** must match an **`id`** from **`GET /v1/models`**: **`agent`** / **`plan`** / **`docs`** / **`ask`** / **`debug`** (ReAct) or a configured **`models[].model`** YAML selector (single direct completion). " +
-						"A direct **`models[].model`** id sends the request's **`max_tokens`** (or **`max_completion_tokens`**), **`temperature`** and **`reasoning_effort`** for that one request in place of the configured values (the model's **`reasoning_default`** when no level is given), and refuses with **400**, before a session is created or the provider is contacted, a value its provider or model cannot take as asked; Anthropic thinking accepts only temperature 1. " +
+						"A direct **`models[].model`** id sends the request's **`max_tokens`** (or **`max_completion_tokens`**), **`temperature`** and **`reasoning_effort`** for that one request in place of the configured values (the model's **`reasoning_default`** when no level is given), and refuses with **400**, before a session is created or the provider is contacted, a value its provider or model cannot take as asked; Anthropic accepts only temperature 1 on adaptive models at any effort and on older models with thinking enabled. " +
 						"Optional **`metadata.model`** on agent/plan/docs/ask/debug only: it sets the backed LLM (**`models[].model`**); omit it or omit metadata to use session defaults. " +
 						"**`metadata`** must not carry **`model`** for direct-completion **`model`** values. Direct completion accepts and ignores **`metadata.lang`**; on a profile an omitted or unsupported locale leaves the documentation language to the prompt. " +
 						"When **stream** is true the response is **text/event-stream** in the strict OpenAI **`chat.completion.chunk`** contract a third-party client parses literally (VS Code Copilot, the openai SDKs): a first chunk with **`delta.role`** `assistant`, **`delta.content`**, **`delta.reasoning_content`** and **`delta.tool_calls`** deltas with **`finish_reason: null`**, a final chunk whose **`finish_reason`** is **`stop`** (**`length`** when the turn hit **`max_turns`** / **`max_tokens`**, **`tool_calls`** when a direct model called one of the client's tools, **`content_filter`** when the provider's content filter cut a direct answer short), a usage chunk with an empty **`choices`** array when **`stream_options.include_usage`** is true, then **`data: [DONE]`**. No named **`event:`** frame is sent here (each leaves an SSE comment in its place, so the connection stays busy through a tool phase); the FoxxyCode events (**`tool_call`**, **`token_usage`**, **`foxxycode_meta`**, ...) are the **`POST /v1/responses`** stream and the composer relay. Otherwise JSON. " +
 						"A non-streaming JSON completion includes **`usage`** with **`prompt_tokens`**, **`completion_tokens`** and **`total_tokens`** when the provider reported token counts, summing the model calls of a turn's own loop in any mode - agent, plan, ask, docs or debug (a spawned subagent, a compaction and the memory run are not counted); **`prompt_tokens_details.cached_tokens`** is included when positive. If no counts were reported, **`usage`** is omitted rather than invented as zero. " +
+						"For direct Claude tool results, reuse **`X-FoxxyCode-Session-ID`**, the same model and unchanged message history (including call IDs and argument strings) so FoxxyCode can restore signed thinking blocks. " +
 						"A direct **`models[].model`** id is FoxxyCode standing in for the provider: the client's **`tools`** are offered to the model as they are (**`tool_choice`** `none` withholds them, any other value leaves the choice to the model), a call the model makes comes back as **`delta.tool_calls`** chunks (streamed) or **`message.tool_calls`** (JSON) with **`finish_reason`** **`tool_calls`**, the client replays the assistant's **`tool_calls`** and answers with **`tool`** messages, which may end the request, and **`content`** parts of type **`image_url`** reach a model configured **`multimodal`** as images (dropped otherwise; an https address is handed to the provider, never fetched). Bounds: 128 tools, 256 KiB of **`parameters`** per tool, 16 images per message, 20 MiB per image URL string, else **400**. The **agent** / **plan** / **docs** / **ask** / **debug** profiles run FoxxyCode's own tools, never read the client's, and take no trailing **`tool`** message. " +
 						"**409** when **X-FoxxyCode-Session-ID** names a child session spawned by **spawn_agent**: those transcripts are read-only for every model kind, and the error names the parent session to prompt instead. " +
 						"A streamed response that has produced no frame for 15s sends an SSE comment keepalive, so an idle-timeout proxy does not drop a turn whose model is answering slowly. " +
@@ -460,6 +461,7 @@ func openAPISpec() map[string]interface{} {
 				"post": map[string]interface{}{
 					"summary": "Generate a short text description",
 					"description": "Accepts arbitrary text and returns a short phrase describing what it is about, plus the **tags** the model proposed for filing the conversation. " +
+						"If the model reports a missing attachment instead of suggesting a title, the server falls back to the user's words. " +
 						"The tags ride on the call that already names a new chat, so a session is filed without a second request to the model; a model that ignores the instruction answers the phrase alone and **tags** is empty. " +
 						"Every text is asked about, however short: a first message of two words is the one that needs the labels most, and echoing it back would leave the shortest conversations unfiled. " +
 						"A **/name** word that names a skill or a built-in action of the workspace is described to the model (the catalog row of that command), so a first message such as **/rpa-init** is named by what the command does; a phrase that is only a command name is not taken as the title, which falls back to the user's own words around the command, or to the command as typed when it was typed alone. " +
@@ -789,10 +791,20 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/foxxycode/onboarding/dismissed": map[string]interface{}{
+				"put": map[string]interface{}{
+					"summary":     "Remember dismissal of provider setup for this FoxxyCode home",
+					"operationId": "foxxycodeOnboardingDismiss",
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "Dismissal recorded or already present. Configuration is unchanged."},
+						"500": errorResponseRef(),
+					},
+				},
+			},
 			"/foxxycode/onboarding/status": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "First-run onboarding status",
-					"description": "Reports whether the SPA should show the provider picker modal (missing config, providers, or agent model).",
+					"description": "Reports whether any model has a configured provider. The SPA opens the picker automatically only when none does and the user has not already dismissed setup.",
 					"operationId": "foxxycodeOnboardingStatusGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -1390,7 +1402,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/config/reasoning-levels": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Reasoning levels a model id offers (UI)",
-					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. Detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, **`qwen3*`**, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/foxxycode/config`** routes use.",
+					"description": "Resolves the reasoning levels a logical model id would offer with **no** **`models[].reasoning_levels`** override configured, so the settings form can fill that field instead of relying on the operator knowing each family's tiers. Detection is model-id based (**`gpt-5*`** -> **`minimal,low,medium,high`**; OpenAI **`o`**-series, **`gpt-oss*`**, hybrid Qwen3 models, and Claude extended-thinking models -> **`low,medium,high`**). The provider type decides the Codex remap (**`minimal`** becomes **`none`**): **`provider_type`**, when sent, is the type currently chosen in the settings form and wins over the saved config, so an unsaved or just-retyped provider row is honoured; without it the **`model`** provider prefix is looked up in the active config. A model id with no reasoning support is **not** an error: it answers **`{\"ok\":true,\"levels\":[],\"detected\":false}`**. A malformed id (the form is mid-edit) answers **200** with **`ok:false`** and an **`error`** for inline display; only a missing **`model`** parameter is **400**, reported as the flat **`{\"ok\":false,\"error\":...}`** the other **`/foxxycode/config`** routes use.",
 					"operationId": "foxxycodeConfigReasoningLevelsGet",
 					"parameters": []interface{}{
 						map[string]interface{}{
@@ -2668,6 +2680,7 @@ func openAPISpec() map[string]interface{} {
 						"A **user** row that opened a turn nobody typed - finished background tasks the model started woke the agent (**notify_on_finish**, on by default) - carries **`background_wake`** **`{tasks: [{id, kind, label, agent, status, exit_code, duration_ms, error}]}`**; its **content** is the instruction the model read, and a UI does not render the row as a message from the user (the bundled UI shows nothing for it: the turn reads as the agent carrying on). A supervisor-started **user** row instead carries **`goal_turn`** **`{kind, index, limit, objective, reason, remaining}`** and renders as a one-line goal row. The answer also carries **goal** in the shape of **GET /foxxycode/sessions/{id}/goal**. " +
 						"A memory subagent run leaves nothing in this payload: its record is the **agent** task of kind agent with **`agent.system`** true under **GET /foxxycode/sessions/{id}/background-tasks**, and its transcript is the child session named there. " +
 						"**uiLog** (optional) lists UI-only rows such as persisted LLM/request errors keyed by **userTurnIndex**; these are not part of **messages** and are not sent to the model. " +
+						"**sessionCreatedAt** is the bundle creation timestamp (RFC3339 UTC), when known. A changed timestamp for the same ID identifies a new session. " +
 						"**messagesRev** is the revision of the history these **messages** were read at; pass it to **GET /foxxycode/sessions/{id}/composer-stream** as **`?since_rev=`** to be replayed only the frames of a running turn this transcript does not already hold. " +
 						"Immediately after **POST /foxxycode/sessions/{id}/cancel**, the returned **messages** list can briefly omit or shorten the in-progress **assistant** row compared to what was already streamed; UIs that keep a local shadow should merge when the server snapshot is a strict prefix of on-screen rows. " +
 						"For a child session spawned by **spawn_agent** the payload also carries **readOnly** **true** and **subagent** **`{parentSessionId, name, taskId}`**: the transcript is served from the live child while it runs and from its bundle afterwards, and no route accepts a prompt for it (**409**), so a UI replaces the composer with a notice linking to the parent chat. " +
@@ -2927,7 +2940,21 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/events": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Stream structured file-edit events for native editor clients",
-					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters.",
+					"description": "Server-Sent Events stream for native editors (e.g. the IntelliJ plugin) to render inline diffs. Emits **`event: edit_proposed`** when a **`write`**/**`edit`**/**`apply_patch`** tool is awaiting permission (gated mode) and **`event: edit_applied`** after a successful write. Each **`data`** payload is a JSON object **`{type, toolCallId, sessionId, path, before, after}`** where **`path`** is absolute and **`before`**/**`after`** hold full file content. Resolve a gated edit via **`POST /foxxycode/sessions/{id}/permission`**. Also emits **`event: open_file`** (only **`path`** and **`sessionId`** set) when the user picks **Show in IDE** on a plan card via **`POST /foxxycode/sessions/{id}/plans/{slug}/open-in-ide`**; that one is user-initiated and points outside the project, so clients must open it without their in-project / native-diff filters. **`event: tool_execute`** asks the client to execute a tool call itself — the plugin running **`write`**/**`edit`**/**`apply_patch`** through the editor's document model, for example — and answer on **`POST /foxxycode/ide/tool-result`**; executor registration requires a configured Bearer token or the IDE launch credential in **X-FoxxyCode-IDE-Token**, even on loopback. The agent offers the call only while a subscriber declared the tool via **`?handles=`** and its canonical project via **`?workspace=`**, and delivers the request and nonce to exactly one capable subscriber in that workspace. Other clients receive no execution request. If no capable subscriber can accept delivery, or the selected client answers **`not_handled`**, the call runs locally. It carries **`tool`** and **`args`** (a JSON-encoded string of effective arguments after PreToolUse rewrites), **`cwd`** (the session workspace relative paths resolve against), **`deadline`** (epoch ms after which the client must not start work; timeout or transport loss returns a handled unknown-outcome error rather than a local retry), a **`nonce`** the result must echo, and the resolved **`path`**/**`before`**/**`after`** diff for filesystem write tools. Edit notifications still reach every subscriber.",
+					"parameters": []map[string]interface{}{
+						{
+							"name":        "handles",
+							"in":          "query",
+							"description": "Comma-separated tool names this subscriber can execute through the editor (**`*`** means all of them, e.g. **`write,edit,apply_patch`**). A subscriber that sends none only watches events. Names match exactly as the model called the tool, so MCP names (**`server__tool`**) work.",
+							"schema":      map[string]string{"type": "string"},
+						},
+						{
+							"name":        "workspace",
+							"in":          "query",
+							"description": "Canonical absolute project path. Required before tool_execute calls can be routed to this subscriber; ordinary edit events do not need it.",
+							"schema":      map[string]string{"type": "string"},
+						},
+					},
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
 							"description": "SSE stream (text/event-stream) of edit events",
@@ -2938,6 +2965,35 @@ func openAPISpec() map[string]interface{} {
 							},
 						},
 						"500": errorResponseRef(),
+					},
+				},
+			},
+			"/foxxycode/ide/tool-result": map[string]interface{}{
+				"post": map[string]interface{}{
+					"summary":     "Answer a tool_execute event",
+					"description": "The IDE client's outcome for a **`tool_execute`** it received on **`GET /foxxycode/ide/events`**. Body **`{toolCallId, nonce, status, output?, error?}`**: **`status`** is **`handled`** (the client executed the call — **`output`** is the tool result, or **`error`** its failure text) or **`not_handled`** (declined; the agent runs the call itself). The **`nonce`** must echo the one delivered with the request, so a POST that never saw the request cannot forge a result for the agent's transcript. **`204`** when it resolved a pending call, **`400`** on invalid JSON, an unknown status, or a blank **`toolCallId`**/**`nonce`**, **`409`** when no call is pending under that id or the nonce does not match. Like the rest of **`/foxxycode/ide/*`**, open to a direct loopback client without a credential.",
+					"requestBody": map[string]interface{}{
+						"required": true,
+						"content": map[string]interface{}{
+							"application/json": map[string]interface{}{
+								"schema": map[string]interface{}{
+									"type": "object",
+									"properties": map[string]interface{}{
+										"toolCallId": map[string]interface{}{"type": "string", "description": "The tool call id from the tool_execute event."},
+										"nonce":      map[string]interface{}{"type": "string", "description": "The nonce echoed from the tool_execute event."},
+										"status":     map[string]interface{}{"type": "string", "enum": []string{"handled", "not_handled"}, "description": "handled = the client executed the call; not_handled = declined."},
+										"output":     map[string]interface{}{"type": "string", "description": "Tool result when status is handled and the call succeeded."},
+										"error":      map[string]interface{}{"type": "string", "description": "Failure text when status is handled and the call failed."},
+									},
+									"required": []string{"toolCallId", "nonce", "status"},
+								},
+							},
+						},
+					},
+					"responses": map[string]interface{}{
+						"204": map[string]interface{}{"description": "The pending tool call is resolved"},
+						"400": errorResponseRef(),
+						"409": errorResponseRef(),
 					},
 				},
 			},
@@ -3087,7 +3143,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/ide/editor-state": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Report the IDE's open tabs and active file",
-					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted.",
+					"description": "Native editor clients (VSCode extension, IntelliJ plugin) push the currently open editor tabs, the focused file, and optionally the current text selection here whenever the editor state changes. The latest snapshot is injected into subsequent agent turns as a **`<foxxycode_ide_context>`** block so the model knows which files the user is actively viewing. Paths are absolute; **`openFiles`** may be empty and **`activeFile`** / **`selection`** may be omitted. **`workspace`** is the canonical project required for buffer injection. **`snapshotId`** binds a pre-send snapshot to **`metadata.ideSnapshotId`** on the intended `/v1/responses` or `/v1/chat/completions` submission; only that exact prompt atomically consumes the buffers, and a background or concurrent turn cannot take them. **`buffers`** is the document text of open editor buffers, unsaved edits included, each kept as its tail, capped at 8 KiB per buffer, 8 buffers and 32 KiB in total; rendered as the **`# Open Buffers`** section of the context block.",
 					"requestBody": map[string]interface{}{
 						"required": true,
 						"content": map[string]interface{}{
@@ -3104,6 +3160,14 @@ func openAPISpec() map[string]interface{} {
 											"type":        "string",
 											"description": "Absolute path of the focused editor, if any.",
 										},
+										"workspace": map[string]interface{}{
+											"type":        "string",
+											"description": "Canonical absolute project path. Required for prompt-bound buffer injection.",
+										},
+										"snapshotId": map[string]interface{}{
+											"type":        "string",
+											"description": "Submission identifier to echo in metadata.ideSnapshotId; only that prompt consumes the buffers.",
+										},
 										"selection": map[string]interface{}{
 											"type":        "object",
 											"description": "Current text selection, if any. Injected as a `# Selection` section of the IDE context block and offered to the paste-to-chip copy ring.",
@@ -3112,6 +3176,19 @@ func openAPISpec() map[string]interface{} {
 												"startLine": map[string]interface{}{"type": "integer", "description": "1-based first selected line."},
 												"endLine":   map[string]interface{}{"type": "integer", "description": "1-based last selected line (inclusive)."},
 												"text":      map[string]interface{}{"type": "string", "description": "Selected text (server caps at 16 KiB)."},
+											},
+										},
+										"buffers": map[string]interface{}{
+											"type":        "array",
+											"description": "Open editor buffers with their document text (unsaved edits included, tail kept; server caps at 8 KiB per buffer, 8 buffers and 32 KiB total; blank-text buffers are dropped). Rendered as the `# Open Buffers` section of the IDE context block.",
+											"items": map[string]interface{}{
+												"type": "object",
+												"properties": map[string]interface{}{
+													"path":          map[string]interface{}{"type": "string", "description": "Absolute path of the buffer's file."},
+													"originalBytes": map[string]interface{}{"type": "integer", "minimum": 0, "description": "UTF-8 size of the document before the client truncated its text."},
+													"text":          map[string]interface{}{"type": "string", "description": "The document text, as the editor holds it."},
+													"dirty":         map[string]interface{}{"type": "boolean", "description": "True when the buffer has unsaved changes."},
+												},
 											},
 										},
 									},
@@ -4112,7 +4189,7 @@ func openAPISpec() map[string]interface{} {
 			"/foxxycode/providers/models-probe": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "List models for an unsaved provider (onboarding probe)",
-					"description": "Fetches the model list for a provider that is not saved in the config yet: API credentials arrive in the request body instead of being resolved by provider name (openai: **`GET {api_base}/models`**; anthropic: **`GET {api_base}/v1/models`**; empty `api_base` uses the provider type's default). For `type: codex`, `provider_name` is required and the server reads that name's managed OAuth credential; for `type: neuraldeep` with an empty `api_key`, `provider_name` is read the same way, so the tier catalog is listed through a stored hub login (the onboarding sign-in). Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too; no token enters the request body. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, blocking a simple cross-origin probe. A preflighted request can still proceed when CORS admits the origin and authentication succeeds. Malformed body, invalid Codex provider name, or unsupported `type` returns 400.",
+					"description": "Lists models before saving a provider. OpenAI uses **`GET {api_base}/models`** and Anthropic uses **`GET {api_base}/v1/models`**. Empty `api_base` uses the provider default. A malformed OpenAI or Anthropic address fails the probe. An explicit `api_key` takes precedence. With a name and no key, the server can use the provider's environment key for the matching built-in preset on its default route (including official NeuralDeep deployments) or for a saved provider with the same type, URL, proxy and no conflicting credential. A matching saved provider name takes precedence over a built-in preset. Codex and keyless NeuralDeep requests require `provider_name`. An explicit default URL is equivalent to an omitted one. Trailing slashes are ignored. NeuralDeep uses the named login only on its own hub when both the typed and environment keys are absent. If the route blocks the environment key, NeuralDeep returns HTTP 200 with `ok:false` and `error_code` set to `credential_route_mismatch`. OpenAI and Anthropic can still probe anonymously on a route that blocks the environment key. Shared CLI-login fallback follows the configured-provider catalog's row assignment, counting the unsaved row too. Returns **`{ok:true, models:[{id,name,vision,context_window}]}`** on success, or **`{ok:false, error, models:[]}`** with HTTP 200 when the upstream call fails so the UI can fall back to manual model entry. **`vision`** carries the same advisory image-input flag as **`GET /foxxycode/providers/{name}/models`**. The body must be **`application/json`**: any other content type (the kinds a cross-site page can send without a preflight) gets **`415`**, blocking a simple cross-origin probe. A preflighted request can still proceed when CORS admits the origin and authentication succeeds. Malformed body, missing or invalid required provider name, or unsupported `type` returns 400.",
 					"operationId": "probeProviderModels",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -4123,7 +4200,7 @@ func openAPISpec() map[string]interface{} {
 									"required": []string{"type"},
 									"properties": map[string]interface{}{
 										"type":          map[string]interface{}{"type": "string", "enum": []string{"openai", "anthropic", "neuraldeep", "codex", "devin"}},
-										"provider_name": map[string]interface{}{"type": "string", "description": "Provider name whose server-side managed credential is used. Required for type codex; for type neuraldeep it is read when api_key is empty, to list the catalog through the stored hub login; ignored otherwise."},
+										"provider_name": map[string]interface{}{"type": "string", "description": "Name for a managed login or an eligible environment key. A NeuralDeep login must match the selected hub. Required for Codex and for NeuralDeep without an API key."},
 										"api_base":      map[string]interface{}{"type": "string", "description": "Provider base URL (e.g. http://localhost:11434/v1). Empty uses the type default. Ignored for type codex. For neuraldeep, only https://api.neuraldeep.ru/v1 and https://api.neuraldeep.tech/v1 are accepted; any other value uses the default deployment."},
 										"api_key":       map[string]interface{}{"type": "string"},
 										"proxy":         map[string]interface{}{"type": "string", "description": "Optional proxy URL."},
@@ -4608,7 +4685,9 @@ func openAPISpec() map[string]interface{} {
 						"has_providers":         map[string]string{"type": "boolean"},
 						"has_models":            map[string]string{"type": "boolean"},
 						"has_agent_model":       map[string]string{"type": "boolean"},
-						"has_agent_credentials": map[string]string{"type": "boolean", "description": "The provider named by agent.model has a credential source (api_key, api_key_command, NAME_API_KEY, or a stored hub/ChatGPT login). The SPA opens the provider picker when this is false."},
+						"dismissed":             map[string]string{"type": "boolean", "description": "Setup was previously skipped or saved in this FoxxyCode home."},
+						"has_configured_model":  map[string]string{"type": "boolean", "description": "At least one model names a provider with a credential source or a custom HTTP(S) api_base for an OpenAI or Anthropic compatible server. The official API hosts require credentials. Stored NeuralDeep logins must match the selected hub when recorded. No connection is attempted."},
+						"has_agent_credentials": map[string]string{"type": "boolean", "description": "The provider named by agent.model has a credential source (api_key, api_key_command, NAME_API_KEY, or a stored NeuralDeep, ChatGPT or Devin login). Codex requires a ChatGPT login and ignores API keys."},
 						"missing_api_keys":      map[string]interface{}{"type": "array", "items": map[string]string{"type": "string"}, "description": "Providers with no credential source at all. Informational; the picker is not gated on it."},
 						"suggested_defaults":    map[string]interface{}{"type": "object"},
 					},
@@ -5028,7 +5107,7 @@ func openAPISpec() map[string]interface{} {
 							"format":      "float",
 							"minimum":     0,
 							"maximum":     2,
-							"description": "Temperature of this request for a direct `models[].model` id, replacing the model's configured `temperature`, `0` included; omitted, the configured value applies. **400** outside 0-2 (0-1 for an `anthropic` provider), when it differs from 1 with Anthropic thinking (including the model's `reasoning_default`), and on a `codex` model, whose backend takes no temperature. The agent/plan/ask profiles do not read it.",
+							"description": "Temperature of this request for a direct `models[].model` id, overriding the configured value even at `0`. OpenAI-compatible requests omit the configured temperature with `reasoning_effort` and retain a positive configured value with an aggregator's `reasoning` object. **400** outside 0-2 (0-1 for an `anthropic` provider), when it differs from 1 on an adaptive Anthropic model or with extended thinking enabled (including via `reasoning_default`), and on a `codex` model, whose backend takes no temperature. The agent/plan/ask profiles do not read it.",
 						},
 						"reasoning_effort": map[string]interface{}{
 							"type":        "string",

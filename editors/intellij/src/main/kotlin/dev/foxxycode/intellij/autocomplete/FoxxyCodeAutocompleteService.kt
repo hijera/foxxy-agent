@@ -78,10 +78,10 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
 
     private fun refreshConfig() {
         if (project.isDisposed || !configPollStarted) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl
         if (base != null) {
             CompletionClient.fetchConfig(base)?.let { fetched ->
-                if (!configPollStarted || FoxxyCodeProcessManager.getInstance(project).baseUrl != base) return@let
+                if (!configPollStarted || FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl != base) return@let
                 if (fetched != clientConfig) {
                     log.info("autocomplete config: enabled=${fetched.enabled} trigger=${fetched.trigger}")
                 }
@@ -137,7 +137,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
      */
     fun report(event: String) {
         if (project.isDisposed) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         ApplicationManager.getApplication().executeOnPooledThread {
             CompletionClient.sendFeedback(base, event)
         }
@@ -188,7 +188,7 @@ class FoxxyCodeAutocompleteService(private val project: Project) : Disposable {
 
     private fun fetch(editor: Editor, offset: Int) {
         if (project.isDisposed || editor.isDisposed) return
-        val base = FoxxyCodeProcessManager.getInstance(project).baseUrl ?: return
+        val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl ?: return
         val cfg = clientConfig
 
         val snapshot = ReadAction.compute<Snapshot?, RuntimeException> { snapshot(editor, offset, cfg) } ?: return

@@ -3,7 +3,10 @@
 from collections import Counter, defaultdict
 from difflib import unified_diff
 import json
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -65,24 +68,37 @@ def groups(files):
     return packages
 
 
-def classify(package, sources, local):
+def go_headers(sources):
+    """Parse production imports once per snapshot, without applying host build tags."""
+    files = {path: data.decode("utf-8") for path, data in sources.items()
+             if path.endswith(".go") and not path.endswith("_test.go") and "internal" not in path.split("/")}
+    if not files:
+        return {}
+    helper = Path(__file__).resolve().with_name("upstreamimports")
+    result = subprocess.run(["go", "run", "main.go"], cwd=helper, input=json.dumps(files).encode(),
+                            capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode("utf-8", "replace"))
+    return json.loads(result.stdout)
+
+
+def classify(package, sources, local, headers=None):
     """Include every platform's production sources. Test imports do not bind consumers."""
     if not sources:
         return "extension", "FoxxyCode only"
-    prod = [data for path, data in sources.items() if not path.endswith("_test.go")]
+    prod = [path for path in sources if not path.endswith("_test.go")]
     if not prod:
         return "tests", "Test files only"
-    if any(re.search(rb"(?m)^package\s+main\b", data) for data in prod):
-        return "command", "Executable"
     if "internal" in package.split("/"):
         return "internal", "Go internal visibility"
+    if headers is None:
+        headers = go_headers(sources)
+    if any(headers[path]["Package"] == "main" for path in prod):
+        return "command", "Executable"
     if package in ("docs", "external/ui"):
         return "embed", "Embeds branded assets"
-    # Count direct imports only, across all build constraints. The conservative
-    # rule admits no in-module dependencies, including unreviewed public ones.
-    refs = sorted(set(re.findall(r'(?m)^\s*(?:import\s+)?(?:[\w.]+\s+)?["\x60]' +
-                                 re.escape(MODULE) + r'/([^"\x60\n]+)["\x60]',
-                                 b"\n".join(prod).decode("utf-8"))))
+    refs = sorted({name.removeprefix(MODULE + "/") for path in prod for name in headers[path]["Imports"]
+                   if name == MODULE or name.startswith(MODULE + "/")})
     if package == "external/cli/markup/xwindow":
         return "branded", "FoxxyCode window title and WM_CLASS"
     if refs:
@@ -102,11 +118,12 @@ def audit(repo, upstream, fork, export=None):
     patches = sorted(p for p in shared if base[p] != local[p])
     extensions = sorted(local.keys() - base.keys())
     omitted = sorted(base.keys() - local.keys() - direct)
+    headers = go_headers(original)
     by_up, by_fork = groups(base), groups(local)
     rows = []
     for package in sorted(by_up.keys() | by_fork.keys()):
         files = by_up[package]
-        mode, detail = classify(package, {p: original[p] for p in files}, by_fork[package])
+        mode, detail = classify(package, {p: original[p] for p in files}, by_fork[package], headers)
         rows.append({"path": package, "mode": mode, "reason": detail,
                      "upstream": len(files), "local": len(by_fork[package]),
                      "patched": len(files.intersection(patches)),
@@ -157,7 +174,7 @@ def packages_markdown(report):
               "Go and UI sources after path and brand normalization. This includes tests. "
               "A patch is a textual difference and may include formatting changes.", ""]
     for key in ("imported", "unchanged", "patches", "extensions", "omitted"):
-        lines.append(f"- {key.capitalize()} вЂ” {len(report[key])}")
+        lines.append(f"- {key.capitalize()} — {len(report[key])}")
     lines += ["", "Run " + q + "python scripts/upstream.py packages --upstream " + report["upstream"] +
               " --export build/overlay" + q + " for the per-file inventory, dependency names, fork sources and shared source diff.",
               "See [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md) for the update procedure."]
@@ -166,11 +183,14 @@ def packages_markdown(report):
 
 def pin_imports(repo, target, git, write=False):
     """Resolve the exact upstream revision without running code from its tree."""
-    import os
-    import subprocess
-    import tempfile
-
     entries = tree(repo, target)
+    # Go excludes nested modules from the parent module's download.
+    for package in PACKAGES:
+        directory = package
+        while directory:
+            if directory + "/go.mod" in entries:
+                raise ValueError(f"{package} belongs to a nested module at {directory}/go.mod. Review imports first.")
+            directory = directory.rpartition("/")[0]
     selected = {p: obj for p, obj in entries.items()
                 if (p == "go.mod" or (source_file(p) and p.rpartition("/")[0] in PACKAGES))
                 and obj["kind"] == "blob"}
@@ -178,9 +198,10 @@ def pin_imports(repo, target, git, write=False):
     files = {path: blobs[obj["oid"]] for path, obj in selected.items()}
     if not re.search(rb"(?m)^module\s+" + re.escape(MODULE.encode()) + rb"\s*$", files.get("go.mod", b"")):
         raise ValueError("Upstream module identity changed. Review imports first.")
+    headers = go_headers(files)
     for package in PACKAGES:
         sources = {p: data for p, data in files.items() if p.rpartition("/")[0] == package}
-        if classify(package, sources, set())[0] != "import":
+        if classify(package, sources, set(), headers)[0] != "import":
             raise ValueError(f"{package} is missing or no longer independent. Review imports first.")
     paths = [repo / name for name in ("go.mod", "go.sum")]
     if any(p.is_symlink() or not p.is_file() for p in paths):
@@ -197,18 +218,33 @@ def pin_imports(repo, target, git, write=False):
     after = updated_pin(*before, target, metadata)
     changed = before != after
     if write and changed:
-        if git(repo, "status", "--porcelain", "--", "go.mod", "go.sum") or before != [p.read_bytes() for p in paths]:
-            raise ValueError("Commit or move edits to go.mod and go.sum before updating imports.")
-        try:
-            for path, data in zip(paths, after):
-                path.write_bytes(data)
-        except OSError:
-            for path, old, new in zip(paths, before, after):
-                if path.read_bytes() == new:
-                    path.write_bytes(old)
-            raise
+        write_pin(paths, before, after, git)
     return {"command": "pin-imports", "target": target, "version": metadata["Version"],
             "changed": changed, "written": write and changed}
+
+
+def write_pin(paths, before, after, git):
+    """Stage both files on the same filesystem and reserve a rollback copy before replacing either."""
+    mod, sums = paths
+    with tempfile.TemporaryDirectory(dir=mod.parent, prefix=".pin-imports-") as directory:
+        stage = Path(directory)
+        for path, data in zip(paths, after):
+            pending = stage / path.name
+            pending.write_bytes(data)
+            pending.chmod(path.stat().st_mode)
+        backup = stage / "go.mod.old"
+        backup.write_bytes(before[0])
+        backup.chmod(mod.stat().st_mode)
+        if (git(mod.parent, "status", "--porcelain", "--", "go.mod", "go.sum")
+                or any(p.is_symlink() or p.read_bytes() != old for p, old in zip(paths, before))):
+            raise ValueError("Commit or move edits to go.mod and go.sum before updating imports.")
+        os.replace(stage / mod.name, mod)
+        try:
+            os.replace(stage / sums.name, sums)
+        except OSError:
+            if not mod.is_symlink() and mod.read_bytes() == after[0]:
+                os.replace(backup, mod)
+            raise
 
 
 def updated_pin(mod, sums, target, metadata):
@@ -218,8 +254,9 @@ def updated_pin(mod, sums, target, metadata):
     if (metadata.get("Path") != REPOSITORY or not re.fullmatch(r"v[\w.+-]+", version)
             or (commit != target if commit else not version.endswith("-" + target[:12]))):
         raise ValueError("Go resolved a different module or revision.")
-    require = re.compile(r"(?m)^([ \t]*(?:require )?" + re.escape(MODULE) + r" )(v[\w.+-]+)(?=\r?$)")
-    replace = re.compile(r"(?m)^(replace " + re.escape(MODULE + " => " + REPOSITORY) + r" )(v[\w.+-]+)(?=\r?$)")
+    version_field = r" (v[\w.+-]+)(?=[ \t]*(?://[^\r\n]*)?\r?$)"
+    require = re.compile(r"(?m)^([ \t]*(?:require )?" + re.escape(MODULE) + ")" + version_field)
+    replace = re.compile(r"(?m)^(replace " + re.escape(MODULE + " => " + REPOSITORY) + ")" + version_field)
     text = mod.decode()
     matches = require.findall(text)
     replacements = replace.findall(text)
@@ -227,7 +264,7 @@ def updated_pin(mod, sums, target, metadata):
         raise ValueError("Expected one matching Coddy require and replace pair.")
     old = matches[0][1]
     for pattern in (require, replace):
-        text = pattern.sub(lambda m: m[1] + version, text)
+        text = pattern.sub(lambda m: m[1] + " " + version, text)
     lines = sums.decode().splitlines()
     for suffix, key in (("", "Sum"), ("/go.mod", "GoModSum")):
         checksum = metadata.get(key, "")

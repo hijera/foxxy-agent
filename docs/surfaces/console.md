@@ -1031,7 +1031,7 @@ The TUI rendering model and visual design are ported from
 [`pi-mono`](https://github.com/badlogic/pi-mono) `packages/tui` and
 `packages/coding-agent` interactive mode (MIT License, Copyright (c) 2025
 Mario Zechner), commit `b1efcf7d7`. The Go implementation in
-`external/cli/tui` is an independent rewrite of the documented behavior.
+`github.com/EvilFreelancer/coddy-agent/external/cli/tui` is an independent rewrite of the documented behavior.
 
 The streamed draft has regression coverage in `external/cli/tool_progress_test.go` and `features/tool_input_progress.feature`. The live terminal capture recipe is `examples/cli/capture_tool_progress.py`; it requires a Unix pty and the dependencies in `examples/cli/requirements.txt`.
 

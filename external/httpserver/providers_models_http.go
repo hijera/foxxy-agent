@@ -161,13 +161,66 @@ func (s *Server) writeProviderModels(w http.ResponseWriter, ctx context.Context,
 	writeProviderModelsResult(w, models, err)
 }
 
-// foxxycodeProviderModelsProbe fetches the model list for a provider that is not
-// saved in the config yet (onboarding): API credentials arrive in the request
-// body instead of being resolved by provider name. Codex is the exception:
-// provider_name resolves its server-side OAuth file, so the browser never handles
-// the token. Response shape matches the GET variant:
-// {"ok":true,"models":[...]} or {"ok":false,"error":...,"models":[]} with HTTP
-// 200 on upstream failure so the UI can fall back to manual entry.
+// Compare the endpoint used for model listing. Keep the hub identity even
+// when a test stand overrides both NeuralDeep deployments with one server.
+func probeEndpoint(kind, base string) string {
+	base = strings.TrimSpace(base)
+	if kind == "neuraldeep" {
+		if base == "" {
+			return llm.NeuralDeepDefaultAPIBase()
+		}
+		canonical, _ := llm.NormalizeNeuralDeepAPIBase(base)
+		return canonical
+	}
+	return strings.TrimRight(llm.ProviderEndpoint(kind, base), "/")
+}
+
+// Only a matching saved route or a built-in preset on its default route
+// may receive an environment key. Never inherit a saved key or run a command.
+func trustedProbeRoute(c *config.Config, name, kind, base, proxy, key string) bool {
+	if c == nil {
+		return false
+	}
+	endpoint := probeEndpoint(kind, base)
+	if endpoint == "" {
+		return false
+	}
+	proxy = strings.TrimSpace(proxy)
+	if saved := c.FindProvider(name); saved != nil {
+		savedKey := strings.TrimSpace(saved.APIKey)
+		return saved.Type == kind && probeEndpoint(kind, saved.APIBase) == endpoint &&
+			strings.TrimSpace(saved.Proxy) == proxy && strings.TrimSpace(saved.APIKeyCommand) == "" &&
+			(savedKey == "" || savedKey == key)
+	}
+	if name != kind || proxy != "" {
+		return false
+	}
+	switch kind {
+	case "openai", "anthropic":
+		return endpoint == probeEndpoint(kind, "")
+	case "neuraldeep":
+		return true // probeEndpoint accepted one of the pinned deployments.
+	default:
+		return false
+	}
+}
+
+// Distinguish an absent key from one that cannot be sent on this route.
+// A blocked environment key must not silently switch to a different login.
+func probeEnvironmentKey(c *config.Config, name, kind, base, proxy string) (key string, blocked bool) {
+	if name == "" {
+		return "", false
+	}
+	env := config.ProviderConfig{Name: name, Type: kind}
+	key = env.EffectiveAPIKey()
+	if key != "" && !trustedProbeRoute(c, name, kind, base, proxy, key) {
+		return "", true
+	}
+	return key, false
+}
+
+// foxxycodeProviderModelsProbe fetches the catalog for onboarding. A typed
+// key wins, followed by a trusted environment key and managed sign-in.
 func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Request) {
 	// The body names an api_base the server then contacts, so this route starts
 	// work on the server exactly as the sign-in ones do (see requireJSONRequest).
@@ -196,12 +249,24 @@ func (s *Server) foxxycodeProviderModelsProbe(w http.ResponseWriter, r *http.Req
 		BaseURL:  in.APIBase,
 		ProxyURL: in.Proxy,
 	}
+	if strings.TrimSpace(in.APIKey) == "" && in.Type != "codex" {
+		key, blocked := probeEnvironmentKey(s.activeCfg(), strings.TrimSpace(in.ProviderName), in.Type, in.APIBase, in.Proxy)
+		if blocked && in.Type == "neuraldeep" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": false, "models": []llm.ModelEntry{}, "error_code": "credential_route_mismatch",
+				"error": "The environment key cannot be used for this endpoint or proxy. Enter a key to test it.",
+			})
+			return
+		}
+		providerInput.APIKey = key
+	}
 	// Both managed-credential types are probed before the provider exists in
 	// config.yaml: onboarding signs in first and lists models second, so the
 	// catalog has to be readable from the stored credential alone. A neuraldeep
 	// probe that carries its own api_key needs no stored login, and therefore no
 	// provider name either - the explicit key wins in NewProvider as well.
-	if in.Type == "codex" || (in.Type == "neuraldeep" && strings.TrimSpace(in.APIKey) == "") {
+	if in.Type == "codex" || (in.Type == "neuraldeep" && providerInput.APIKey == "") {
 		probe := config.ProviderConfig{Name: strings.TrimSpace(in.ProviderName), Type: in.Type}
 		probe.Normalize()
 		if err := probe.Validate(); err != nil {

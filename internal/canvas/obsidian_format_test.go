@@ -226,3 +226,14 @@ func TestAGroupFoxxyCodeMovesKeepsItsLabelAfterTheGeometry(t *testing.T) {
 		t.Fatalf("the group reads\n%s\nObsidian writes\n\t\t%s", got, want)
 	}
 }
+
+func TestExtensionPreservesUnpairedSurrogates(t *testing.T) {
+	raw := `{"nodes":[{"id":"a","type":"text","text":"ok","plugin":"\ud800value\udc00"}],"edges":[]}`
+	d, err := ParseDocument(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := d.Marshal(); !bytes.Contains(out, []byte(`"plugin":"\ud800value\udc00"`)) {
+		t.Fatalf("extension changed: %s", out)
+	}
+}

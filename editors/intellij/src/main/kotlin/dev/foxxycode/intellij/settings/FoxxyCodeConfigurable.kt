@@ -3,6 +3,7 @@ package dev.foxxycode.intellij.settings
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBCheckBox
@@ -11,6 +12,8 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
 import dev.foxxycode.intellij.FoxxyCodeBundle
 import dev.foxxycode.intellij.binary.FoxxyCodeBinaryResolver
+import dev.foxxycode.intellij.diff.FoxxyCodeIdeDiffService
+import dev.foxxycode.intellij.process.FoxxyCodeProcessManager
 import java.io.File
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -31,6 +34,14 @@ class FoxxyCodeConfigurable : Configurable {
     private val stopOnTabCloseCheckBox = JBCheckBox()
     private val nativeDiffsCheckBox = JBCheckBox()
     private val autoApproveCheckBox = JBCheckBox()
+    private val ideToolExecutionCheckBox = JBCheckBox()
+    private val ideExecTerminalCheckBox = JBCheckBox()
+    private val ideExecReadCheckBox = JBCheckBox()
+    private val ideExecPlanWriteCheckBox = JBCheckBox()
+    private val ideExecMkdirCheckBox = JBCheckBox()
+    private val ideExecRmCheckBox = JBCheckBox()
+    private val ideExecMvCheckBox = JBCheckBox()
+    private val ideExecTouchCheckBox = JBCheckBox()
     private val trackOpenFilesCheckBox = JBCheckBox()
     private val trackTerminalsCheckBox = JBCheckBox()
     private val planNoSelfRunCheckBox = JBCheckBox()
@@ -64,7 +75,7 @@ class FoxxyCodeConfigurable : Configurable {
                 pathField
             )
             .addComponent(
-                JBLabel(FoxxyCodeBundle.message("settings.hint.binaryPath"))
+                WrappingHint.create(FoxxyCodeBundle.message("settings.hint.binaryPath"))
             )
             .addComponent(actions)
             .addComponent(statusLabel)
@@ -79,6 +90,14 @@ class FoxxyCodeConfigurable : Configurable {
             .addSeparator()
             .addComponent(nativeDiffsCheckBox)
             .addComponent(autoApproveCheckBox)
+            .addComponent(ideToolExecutionCheckBox)
+            .addComponent(ideExecTerminalCheckBox)
+            .addComponent(ideExecReadCheckBox)
+            .addComponent(ideExecPlanWriteCheckBox)
+            .addComponent(ideExecMkdirCheckBox)
+            .addComponent(ideExecRmCheckBox)
+            .addComponent(ideExecMvCheckBox)
+            .addComponent(ideExecTouchCheckBox)
             .addSeparator()
             .addComponent(trackOpenFilesCheckBox)
             .addComponent(trackTerminalsCheckBox)
@@ -120,6 +139,14 @@ class FoxxyCodeConfigurable : Configurable {
             stopOnTabCloseCheckBox.isSelected != s.stopOnTabClose ||
             nativeDiffsCheckBox.isSelected != s.nativeDiffs ||
             autoApproveCheckBox.isSelected != s.autoApproveEdits ||
+            ideToolExecutionCheckBox.isSelected != s.ideToolExecution ||
+            ideExecTerminalCheckBox.isSelected != s.ideExecTerminal ||
+            ideExecReadCheckBox.isSelected != s.ideExecRead ||
+            ideExecPlanWriteCheckBox.isSelected != s.ideExecPlanWrite ||
+            ideExecMkdirCheckBox.isSelected != s.ideExecMkdir ||
+            ideExecRmCheckBox.isSelected != s.ideExecRm ||
+            ideExecMvCheckBox.isSelected != s.ideExecMv ||
+            ideExecTouchCheckBox.isSelected != s.ideExecTouch ||
             trackOpenFilesCheckBox.isSelected != s.trackOpenFiles ||
             trackTerminalsCheckBox.isSelected != s.trackTerminals ||
             planNoSelfRunCheckBox.isSelected != s.planNoSelfRun
@@ -136,10 +163,23 @@ class FoxxyCodeConfigurable : Configurable {
         s.stopOnTabClose = stopOnTabCloseCheckBox.isSelected
         s.nativeDiffs = nativeDiffsCheckBox.isSelected
         s.autoApproveEdits = autoApproveCheckBox.isSelected
+        s.ideToolExecution = ideToolExecutionCheckBox.isSelected
+        s.ideExecTerminal = ideExecTerminalCheckBox.isSelected
+        s.ideExecRead = ideExecReadCheckBox.isSelected
+        s.ideExecPlanWrite = ideExecPlanWriteCheckBox.isSelected
+        s.ideExecMkdir = ideExecMkdirCheckBox.isSelected
+        s.ideExecRm = ideExecRmCheckBox.isSelected
+        s.ideExecMv = ideExecMvCheckBox.isSelected
+        s.ideExecTouch = ideExecTouchCheckBox.isSelected
         s.trackOpenFiles = trackOpenFilesCheckBox.isSelected
         s.trackTerminals = trackTerminalsCheckBox.isSelected
         s.planNoSelfRun = planNoSelfRunCheckBox.isSelected
         s.firstRunCompleted = true
+        ProjectManager.getInstance().openProjects.forEach { project ->
+            val process = project.getServiceIfCreated(FoxxyCodeProcessManager::class.java) ?: return@forEach
+            if (process.backendKind.hasNativeIdeApi) FoxxyCodeIdeDiffService.getInstance(project).startIfNeeded()
+            else process.refreshCoddyHooks()
+        }
         reset()
     }
 
@@ -155,6 +195,14 @@ class FoxxyCodeConfigurable : Configurable {
         stopOnTabCloseCheckBox.toolTipText = FoxxyCodeBundle.message("settings.hint.stopOnTabClose")
         nativeDiffsCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.nativeDiffs")
         autoApproveCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.autoApprove")
+        ideToolExecutionCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideToolExecution")
+        ideExecTerminalCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecTerminal")
+        ideExecReadCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecRead")
+        ideExecPlanWriteCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecPlanWrite")
+        ideExecMkdirCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecMkdir")
+        ideExecRmCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecRm")
+        ideExecMvCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecMv")
+        ideExecTouchCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.ideExecTouch")
         trackOpenFilesCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.trackOpenFiles")
         trackTerminalsCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.trackTerminals")
         planNoSelfRunCheckBox.text = FoxxyCodeBundle.message("settings.checkbox.planNoSelfRun")
@@ -162,6 +210,14 @@ class FoxxyCodeConfigurable : Configurable {
         stopOnTabCloseCheckBox.isSelected = s.stopOnTabClose
         nativeDiffsCheckBox.isSelected = s.nativeDiffs
         autoApproveCheckBox.isSelected = s.autoApproveEdits
+        ideToolExecutionCheckBox.isSelected = s.ideToolExecution
+        ideExecTerminalCheckBox.isSelected = s.ideExecTerminal
+        ideExecReadCheckBox.isSelected = s.ideExecRead
+        ideExecPlanWriteCheckBox.isSelected = s.ideExecPlanWrite
+        ideExecMkdirCheckBox.isSelected = s.ideExecMkdir
+        ideExecRmCheckBox.isSelected = s.ideExecRm
+        ideExecMvCheckBox.isSelected = s.ideExecMv
+        ideExecTouchCheckBox.isSelected = s.ideExecTouch
         trackOpenFilesCheckBox.isSelected = s.trackOpenFiles
         trackTerminalsCheckBox.isSelected = s.trackTerminals
         planNoSelfRunCheckBox.isSelected = s.planNoSelfRun

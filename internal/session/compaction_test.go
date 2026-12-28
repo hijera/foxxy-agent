@@ -361,3 +361,55 @@ func TestSessionDigestOfALongChainKeepsTheTurnsRequest(t *testing.T) {
 		t.Fatalf("the earlier conversation lost the turn's request or the newest row:\n%.400s", earlier)
 	}
 }
+
+func TestSessionDigestKeepsEachRequestWithItsSummary(t *testing.T) {
+	for _, long := range []bool{false, true} {
+		t.Run(fmt.Sprintf("long=%t", long), func(t *testing.T) {
+			st := &State{ID: "sess_digest_mixed", CWD: t.TempDir()}
+			st.AddMessage(userMsg("first"))
+			st.AddMessage(NewCompactionSummaryMessage("FIRST-SUMMARY", "m"))
+			for _, name := range []string{"SECOND", "THIRD"} {
+				request := name + "-REQUEST"
+				summary := name + "-SUMMARY"
+				if long && name == "THIRD" {
+					summary = strings.Repeat("x", sessionDigestBytes) + summary
+				}
+				st.AddMessage(userMsg(request))
+				st.AddMessage(assistantMsg("step"))
+				row := NewInTurnCompactionSummaryMessage(request, summary, "m")
+				row.CompactionBlock = true
+				st.AddMessage(row)
+			}
+			r := &mentionResolver{store: &FileStore{Root: t.TempDir()}, live: func(string) *State { return st }}
+			digest, _, err := r.sessionDigest(st.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, earlier, _ := strings.Cut(digest, "Summary of its earlier conversation:\n")
+			want := []string{"FIRST-SUMMARY", "SECOND-REQUEST", inTurnSummaryPreamble, "SECOND-SUMMARY", "THIRD-REQUEST", inTurnSummaryPreamble, "THIRD-SUMMARY"}
+			if long {
+				if strings.Contains(earlier, "SECOND-REQUEST") || len(digest) > sessionDigestBytes {
+					t.Fatalf("older request retained or digest too long (%d bytes)", len(digest))
+				}
+				want = want[4:]
+			}
+			for _, part := range want {
+				var ok bool
+				_, earlier, ok = strings.Cut(earlier, part)
+				if !ok {
+					t.Fatalf("missing or misplaced %q in %.600s", part, digest)
+				}
+			}
+		})
+	}
+}
+
+func TestSessionDigestClipMarkers(t *testing.T) {
+	// The byte limit falls inside the middle rune in both directions.
+	if got := clipText("абв", 3); got != "а […]" {
+		t.Fatalf("clipped end: %q", got)
+	}
+	if got := clipTextFront("абв", 3); got != "[…] в" {
+		t.Fatalf("clipped beginning: %q", got)
+	}
+}

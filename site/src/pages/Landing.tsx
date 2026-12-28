@@ -1,4 +1,7 @@
 import { useState, type ReactNode } from "react";
+import officeDark from "../foxxy-office.webp";
+import officeLight from "../foxxy-office-light.webp";
+import { Wordmark } from "../components/Header";
 import { usePrefs } from "../app/prefs";
 import { format, formatSize, links, pages, release, repoFile, type DownloadKind } from "../app/data";
 import { DEMO_SURFACES, pickShot, shots, shotUrl, type DemoSurface } from "../app/demos";
@@ -8,8 +11,9 @@ import {
   ArrowIcon,
   DownloadIcon,
   ExternalIcon,
-  PlugIcon,
-  PuzzleIcon,
+  ForkIcon,
+  JetBrainsIcon,
+  VSCodeIcon,
   TerminalIcon,
   WindowIcon,
 } from "../components/Icons";
@@ -51,54 +55,60 @@ function SectionHead({ eyebrow, title, lead }: { eyebrow?: string; title: string
 }
 
 function Hero() {
-  const { m } = usePrefs();
+  const { m, theme } = usePrefs();
   return (
     <section className="hero" id="top">
       <div className="container hero-inner">
-        <h1>
-          {m.hero.title}
-          <span className="hero-accent">{m.hero.titleAccent}</span>
-        </h1>
-        <p className="hero-lead">{m.hero.lead}</p>
-        <ul className="chips">
-          {m.hero.chips.map((chip) => (
-            <li key={chip} className="chip">
-              {chip}
-            </li>
-          ))}
-        </ul>
-        <div className="hero-actions">
-          <a className="btn btn-primary" href="#install">
-            <DownloadIcon />
-            {m.hero.primary}
+        <div>
+          <a className="hero-license" href={links.license} target="_blank" rel="noopener noreferrer">
+            {m.hero.license}
           </a>
-          <a className="btn btn-ghost" href="#features">
-            {m.hero.secondary}
-            <ArrowIcon />
-          </a>
+          <h1>
+            <Wordmark />
+          </h1>
+          <p className="hero-subtitle">{m.hero.subtitle}</p>
+          <p className="hero-lead">{m.hero.lead}</p>
+          <div className="hero-actions">
+            <a className="btn btn-primary" href="#install">
+              <DownloadIcon />
+              {m.hero.primary}
+            </a>
+            <a className="btn btn-ghost" href="#demos">
+              {m.hero.secondary}
+              <ArrowIcon />
+            </a>
+          </div>
+          <p className="hero-based">
+            <ForkIcon /> <Text>{m.hero.basedOn}</Text>
+          </p>
         </div>
-        <p className="hero-based">
-          <Text>{m.hero.basedOn}</Text>
-        </p>
+        <img
+          className="hero-office"
+          src={theme === "light" ? officeLight : officeDark}
+          width="1536"
+          height="1024"
+          alt={m.hero.office}
+          fetchPriority="high"
+        />
       </div>
     </section>
   );
 }
 
 const CARD_ICONS: Record<DownloadKind, ReactNode> = {
-  vscode: <PuzzleIcon />,
-  intellij: <PlugIcon />,
+  vscode: <VSCodeIcon />,
+  intellij: <JetBrainsIcon />,
   desktop: <WindowIcon />,
   cliWindows: <TerminalIcon />,
 };
 
-const CARD_ORDER: DownloadKind[] = ["vscode", "intellij", "desktop", "cliWindows"];
+const CARD_ORDER: DownloadKind[] = ["desktop", "vscode", "intellij", "cliWindows"];
 
 function Install() {
   const { m, lang } = usePrefs();
   return (
     <Section id="install" className="section-install">
-      <SectionHead eyebrow={m.install.eyebrow} title={m.install.title} lead={m.install.lead} />
+      <SectionHead eyebrow={m.install.eyebrow} title={m.install.title} />
       <div className="install-grid">
         {CARD_ORDER.map((kind) => {
           const card = m.install.cards[kind];
@@ -109,26 +119,16 @@ function Install() {
                 <span className="install-icon">{CARD_ICONS[kind]}</span>
                 <div>
                   <h3>{card.title}</h3>
-                  <span className="tag">{card.tag}</span>
+                  <span className="install-format">{card.tag}</span>
                 </div>
               </header>
               <p className="install-text">
                 <Text>{card.text}</Text>
               </p>
-              <ol className="steps">
-                {card.steps.map((step) => (
-                  <li key={step}>
-                    <Text>{step}</Text>
-                  </li>
-                ))}
-              </ol>
-              {kind === "intellij" ? (
-                <CopyField value={release.intellijRepositoryUrl} label={m.install.cards.intellij.repository} />
-              ) : null}
               <div className="install-foot">
                 {download ? (
                   <>
-                    <a className="btn btn-primary btn-block" href={download.url}>
+                    <a className="btn btn-ghost" href={download.url}>
                       <DownloadIcon />
                       {m.install.download}
                     </a>
@@ -138,7 +138,7 @@ function Install() {
                   </>
                 ) : (
                   <a
-                    className="btn btn-ghost btn-block"
+                    className="btn btn-ghost"
                     href={links.releases}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -147,6 +147,19 @@ function Install() {
                   </a>
                 )}
               </div>
+              <details className="install-guide">
+                <summary>{m.install.guide}</summary>
+                <ol className="steps">
+                  {card.steps.map((step) => (
+                    <li key={step}>
+                      <Text>{step}</Text>
+                    </li>
+                  ))}
+                </ol>
+                {kind === "intellij" ? (
+                  <CopyField value={release.intellijRepositoryUrl} label={m.install.cards.intellij.repository} />
+                ) : null}
+              </details>
             </article>
           );
         })}

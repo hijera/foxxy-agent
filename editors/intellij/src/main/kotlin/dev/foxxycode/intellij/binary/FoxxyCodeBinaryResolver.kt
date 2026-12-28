@@ -9,6 +9,7 @@ import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import dev.foxxycode.intellij.FoxxyCodeBundle
+import dev.foxxycode.intellij.process.BackendKind
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import java.io.File
 import java.io.IOException
@@ -115,6 +116,26 @@ object FoxxyCodeBinaryResolver {
 
     data class Validation(val ok: Boolean, val version: String?, val message: String)
 
+    /** Identifies Coddy from its own `http --help` usage line. */
+    @RequiresBackgroundThread
+    fun detect(binary: File): BackendKind =
+        BackendKind.detect(runCapture(binary, listOf("http", "--help")).orEmpty())
+
+    /** Coddy 1.4.60 added startup packages for embeddings such as this plugin. */
+    @RequiresBackgroundThread
+    fun supportsFrontendExtensions(binary: File): Boolean =
+        runCapture(binary, listOf("serve", "--help"))?.let(::supportsFrontendExtensionsHelp) == true
+
+    fun supportsFrontendExtensionsHelp(help: String): Boolean = help.contains("-add-extension")
+
+    fun supportsCoddyVersion(version: String, minimumPatch: Int = 60): Boolean {
+        val parts = Regex("""(\d+)\.(\d+)\.(\d+)""").find(version)?.groupValues ?: return false
+        val major = parts[1].toIntOrNull() ?: return false
+        val minor = parts[2].toIntOrNull() ?: return false
+        val patch = parts[3].toIntOrNull() ?: return false
+        return major > 1 || (major == 1 && (minor > 4 || (minor == 4 && patch >= minimumPatch)))
+    }
+
     /**
      * Confirms the binary runs and is a full-feature build that supports `foxxycode http`.
      * A lean build prints "http support is not built in" (see cmd/foxxycode/http_stub.go).
@@ -127,8 +148,16 @@ object FoxxyCodeBinaryResolver {
         val version = runCapture(binary, listOf("-v"))?.trim()
             ?: return Validation(false, null, FoxxyCodeBundle.message("binary.error.executeVersion", binary.path))
 
-        val help = runCapture(binary, listOf("http", "--help"))
+        var help = runCapture(binary, listOf("http", "--help"))
             ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
+        val kind = BackendKind.detect(help)
+        if (kind == BackendKind.CODDY) {
+            if (!supportsCoddyVersion(version)) {
+                return Validation(false, version, FoxxyCodeBundle.message("binary.error.coddyVersion", version))
+            }
+            help = runCapture(binary, listOf("serve", "--help"))
+                ?: return Validation(false, version, FoxxyCodeBundle.message("binary.error.executeHelp", binary.path))
+        }
 
         if (help.contains("not built", ignoreCase = true) ||
             help.contains("http support is not", ignoreCase = true)
@@ -138,7 +167,8 @@ object FoxxyCodeBinaryResolver {
                 FoxxyCodeBundle.message("binary.error.leanBuild")
             )
         }
-        return Validation(true, version, FoxxyCodeBundle.message("binary.ok.fullBuild", version))
+        val messageKey = if (kind == BackendKind.CODDY) "binary.ok.fullBuildCoddy" else "binary.ok.fullBuild"
+        return Validation(true, version, FoxxyCodeBundle.message(messageKey, version))
     }
 
     /** Runs the binary, merging stderr into stdout; returns combined output or null on failure. */
@@ -147,9 +177,14 @@ object FoxxyCodeBinaryResolver {
             val proc = ProcessBuilder(listOf(binary.absolutePath) + args)
                 .redirectErrorStream(true)
                 .start()
-            val out = proc.inputStream.bufferedReader().readText()
-            proc.waitFor()
-            out
+            val output = java.util.concurrent.CompletableFuture.supplyAsync {
+                proc.inputStream.bufferedReader().use { it.readText() }
+            }
+            if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                return null
+            }
+            output.get(1, java.util.concurrent.TimeUnit.SECONDS)
         } catch (e: Exception) {
             null
         }

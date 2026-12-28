@@ -12,6 +12,13 @@ The Go source is the **repo root** (this extension lives at `editors/vscode/`); 
 copy. Functionally it is the full peer of the [IntelliJ plugin](../intellij), including native
 inline diffs (Accept / Reject / Revert / Show diff) driven by the foxxycode IDE event stream.
 
+**Coddy alternative.** Set `foxxycode.binaryPath` to a full **Coddy 1.4.60+** executable to run
+`coddy serve` instead. The extension registers its own `ToolExecute` hooks in the selected Coddy
+home and applies `write` / `edit` / `apply_patch` through VS Code documents and `WorkspaceEdit`,
+with undo and save. It preserves user hooks and removes only its own handlers on deactivate.
+Unsaved buffers are never overwritten; non-UTF-8 files, subagent calls and paths outside the
+workspace stay with Coddy's own tools. `foxxycode.ideToolExecution` controls this interception.
+
 In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
 
 
@@ -221,7 +228,13 @@ src/
   binary/binaryResolver.ts        OS/arch → bundled foxxycode binary path; validateBinary()
   binary/execCapture.ts           run the binary, merged stdout+stderr (Verify Binary)
   process/portUtil.ts             free-port picker + fixed-port availability wait
-  process/processManager.ts       per-workspace process lifecycle + readiness polling
+  process/processManager.ts       foxxycode/coddy process lifecycle + readiness polling
+  process/backendKind.ts          binary detection and API dialect
+  hooks/hookService.ts            loopback Coddy hook server and lifecycle
+  hooks/definitionInstaller.ts    preserve/prune managed entries in Coddy hooks.json
+  hooks/hookProcess.ts            standalone Electron-as-Node hook transport
+  hooks/toolExecutor.ts           write/edit/apply_patch through VS Code documents
+  hooks/editTransform.ts          content transforms shared by the hook executor
   ide/projectRelativePaths.ts     workspace-relative POSIX paths for Add to FoxxyCode (pure)
   ide/editorStatePayload.ts       open tabs / selection payload (pure)
   ide/editorStateService.ts       POST /foxxycode/ide/editor-state

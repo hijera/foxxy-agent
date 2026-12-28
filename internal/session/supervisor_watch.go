@@ -61,6 +61,13 @@ func activity(update interface{}) bool {
 	return true
 }
 
+func (w *turnWatch) ExecuteToolCall(ctx context.Context, req acp.ToolExecutionRequest) (acp.ToolExecutionResult, error) {
+	if executor, ok := w.UpdateSender.(acp.ToolExecutor); ok {
+		return executor.ExecuteToolCall(ctx, req)
+	}
+	return acp.ToolExecutionResult{Status: acp.ToolExecNotHandled}, nil
+}
+
 func (w *turnWatch) SendSessionUpdate(sessionID string, update interface{}) error {
 	var op string
 	if event, ok := update.(acp.ToolCallStatusUpdate); ok && (event.Status == "completed" || event.Status == "failed") {

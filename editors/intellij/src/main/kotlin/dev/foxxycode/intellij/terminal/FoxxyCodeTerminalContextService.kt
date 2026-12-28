@@ -49,12 +49,15 @@ class FoxxyCodeTerminalContextService(private val project: Project) : Disposable
         }
     }
 
-    override fun dispose() {
+    override fun dispose() = stop()
+
+    fun stop() {
+        started = false
         alarm.cancelAllRequests()
     }
 
     private fun schedule() {
-        if (project.isDisposed) return
+        if (!started || project.isDisposed) return
         alarm.cancelAllRequests()
         alarm.addRequest({ poll() }, POLL_MS)
     }
@@ -64,7 +67,7 @@ class FoxxyCodeTerminalContextService(private val project: Project) : Disposable
         if (project.isDisposed) return
         try {
             if (FoxxyCodeSettings.getInstance().state.trackTerminals) {
-                val base = FoxxyCodeProcessManager.getInstance(project).baseUrl
+                val base = FoxxyCodeProcessManager.getInstance(project).nativeBaseUrl
                 if (base != null) {
                     val body = buildBody(collect())
                     if (body != lastPayload) {

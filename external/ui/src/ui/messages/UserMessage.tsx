@@ -203,10 +203,13 @@ export const UserMessage = memo(function UserMessage(props: {
               f.sizeBytes != null
                 ? `${f.name}\n${label} · ${fmtBytes(f.sizeBytes, t)}`
                 : `${f.name}\n${label}`;
-            // The card shows the bounded thumbnail and opens the original;
-            // a message that predates the full-size route opens its preview
-            // rather than losing the click.
-            const thumbSrc = f.previewUrl || f.url;
+            // All saved files can have a URL. Only pictures can use the
+            // original as a thumbnail. Older messages have just a preview.
+            const thumbSrc =
+              f.previewUrl ||
+              (f.mimeType.toLowerCase().startsWith("image/")
+                ? f.url
+                : undefined);
             const fullSrc = f.url || f.previewUrl;
             if (thumbSrc && fullSrc) {
               return (

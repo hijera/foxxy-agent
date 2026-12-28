@@ -11,6 +11,20 @@ foxxycode SPA, so nothing is re-implemented natively.
 The `foxxycode` binary is **built from source and bundled with the plugin** — no download step. The Go
 source is the **repo root** (this plugin lives at `editors/intellij/`); there is no nested copy.
 
+**Coddy alternative.** Select a full **Coddy 1.4.60+** executable under **Settings | Tools |
+FoxxyCode | Binary path**. The first window starts `coddy serve -d` on the configured port (12345
+when the port setting is 0). With Coddy 1.4.95 or later, the embedded panels can share a verified
+local dispatcher when the home, host, port, binary and plugin extension match and neither window
+uses extra launch arguments. New chats use the project of their own window. Other configurations
+require a separate home and port per project. Closing a window leaves the daemon running. The plugin
+reports a port already occupied by a non-Coddy listener. It executes file
+operations through Coddy's synchronous `ToolExecute` hook and supplies open-buffer context through
+`FirstPrompt`. It also bundles `coddy-ui-compat`, a small Coddy frontend extension with JCEF
+polyfills and legacy CSS, and installs it through `serve --add-extension`. On every attachment it
+compares the bundled version and SHA-256 with the installed extension and updates it through
+Coddy's API. Older Coddy builds without that flag still run, but do not receive the compatibility
+frontend.
+
 In a local chat, open Edits from the Git or Subversion counts above the composer and select a text file to review it in the source editor. **Settings → Appearance → Show changes** can put a card of changed files below the transcript.
 
 
@@ -93,6 +107,7 @@ The build runs these foxxycode-related Gradle tasks:
 - `foxxycodeNpmInstall` — `npm install` in `external/ui`.
 - `foxxycodeUiBuild` — `npm run build:go` (vite build + Chromium 104 compat check + sync to `go:embed`).
 - `foxxycodeGoBuild_<os>_<arch>` — `GOOS/GOARCH go build -tags "http ui scheduler memory"` per target.
+- `coddyFrontendExtension` — the `coddy-ui/foxxycode-intellij.zip` compatibility package for Coddy.
 
 Binaries are placed under `<plugin>/foxxycode-bin/<os>-<arch>/foxxycode[.exe]` inside the plugin distribution
 and resolved at runtime by `FoxxyCodeBinaryResolver` for the running IDE's platform. Without
@@ -104,6 +119,21 @@ build, prefer the plugin repository above — it keeps updating itself).
 > **Gradle distribution.** The first build downloads Gradle 8.10.2 and the IntelliJ IDEA 2022.2.1 SDK,
 > then caches both. Easiest alternative: open `editors/intellij/` in IntelliJ IDEA as a Gradle
 > project — the IDE provides Gradle and a JDK.
+
+### First-run UI regression
+
+Use an unlocked desktop with ports 8580–8582 free. From this directory, start
+`./gradlew runIdeForUiTests -PuiEmptyProfile`. Once the project opens, leave the panel
+untouched and run `./gradlew uiTest -PuiEmptyProfile` in a second terminal.
+On Windows use `.\gradlew.bat` for both commands.
+
+The test closes the welcome dialog, adds NeuralDeep through the provider picker,
+sends a message, restarts the server from the toolbar and sends a second message.
+A local HTTP server checks the fake key and serves the catalog and both replies.
+No provider account is needed. The regular UI suite keeps its preconfigured provider.
+
+Close the sandbox with `./gradlew uiConsole "-PuiScript=uitest-scripts/exit.uiscript"`.
+Start a new sandbox for each run to get a fresh home under `build/`.
 
 ## Using the plugin
 

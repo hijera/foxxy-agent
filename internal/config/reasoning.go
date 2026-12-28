@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Reasoning level names exchanged between the UI, config, and providers.
 // Providers map these to their own controls (OpenAI reasoning_effort, Anthropic thinking budget).
@@ -148,14 +151,17 @@ func (c *Config) DefaultReasoningLevelFor(ent *ModelEntry) string {
 	if ent == nil {
 		return ""
 	}
-	def := ent.DefaultReasoningLevel()
-	if def == "" || c == nil || !c.providerTypeFor(ent) {
+	def := strings.TrimSpace(ent.ReasoningDefault)
+	if def == "" {
+		return ""
+	}
+	if def == ReasoningMinimal && c != nil && c.providerTypeFor(ent) {
+		def = ReasoningNone
+	}
+	if slices.Contains(c.ReasoningChoicesFor(ent), def) {
 		return def
 	}
-	if def == ReasoningMinimal {
-		return ReasoningNone
-	}
-	return def
+	return ""
 }
 
 // providerTypeFor reports whether this entry is served by a codex provider.
@@ -188,10 +194,7 @@ func remapMinimalToNone(levels []string) []string {
 // openai/o3-mini) is not part of the model's name, and the levels follow the
 // model behind it (issue #258).
 func detectReasoningLevels(apiModel string) []string {
-	id := strings.ToLower(strings.TrimSpace(apiModel))
-	if i := strings.LastIndex(id, "/"); i >= 0 {
-		id = id[i+1:]
-	}
+	id := modelIDTail(apiModel)
 	switch {
 	case strings.HasPrefix(id, "gpt-5"), strings.HasPrefix(id, "gpt-6"):
 		return append([]string(nil), reasoningWithMinimal...)
@@ -199,7 +202,7 @@ func detectReasoningLevels(apiModel string) []string {
 		return append([]string(nil), reasoningStandard...)
 	case isAnthropicThinking(id):
 		return append([]string(nil), reasoningStandard...)
-	case isQwenThinking(id):
+	case IsQwenThinking(id):
 		return append([]string(nil), reasoningStandard...)
 	case isKimiThinking(id):
 		return append([]string(nil), reasoningStandard...)
@@ -249,10 +252,7 @@ type ClaudeThinking struct {
 // (claude-opus-5-5, or a gateway's anthropic/claude-opus-5-5). Ids it does not
 // know, older Claude models and non-Claude models get the zero value.
 func ClaudeThinkingFor(apiModel string) ClaudeThinking {
-	id := strings.ToLower(strings.TrimSpace(apiModel))
-	if i := strings.LastIndex(id, "/"); i >= 0 {
-		id = id[i+1:]
-	}
+	id := modelIDTail(apiModel)
 	hasPrefix := func(prefixes ...string) bool {
 		for _, p := range prefixes {
 			if strings.HasPrefix(id, p) {
@@ -276,10 +276,19 @@ func ClaudeThinkingFor(apiModel string) ClaudeThinking {
 	}
 }
 
-// isQwenThinking matches Qwen3-family hybrid thinking models (qwen3, qwen3.5,
-// qwen3.6, qwen3.8, qwen3-vl, ...). Qwen2.5 has no thinking mode.
-func isQwenThinking(id string) bool {
-	return strings.HasPrefix(id, "qwen3")
+func modelIDTail(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	return id[strings.LastIndexByte(id, '/')+1:]
+}
+
+// IsQwenThinking keeps automatic level detection and the chat template
+// switch in sync. The dedicated Instruct releases have no thinking mode.
+func IsQwenThinking(apiModel string) bool {
+	id := modelIDTail(apiModel)
+	if strings.HasPrefix(id, "qwen3-coder-") && strings.Contains(id, "-instruct") {
+		return false
+	}
+	return strings.HasPrefix(id, "qwen3") && !strings.Contains(id, "-instruct-2507")
 }
 
 // isKimiThinking matches thinking-capable Moonshot Kimi models. Detection covers

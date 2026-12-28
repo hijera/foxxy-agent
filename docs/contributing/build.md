@@ -263,11 +263,39 @@ it cannot drift from the Makefile. Locally, reach for a single combination inste
 console through a real pty (`examples/cli/cli_e2e_startup.py`), `gateway` runs the Telegram bot
 against the pinned release of tgfake (`examples/gateway/tg_e2e_offline.sh`; see [Integration tests with tgfake](tgfake.md)).
 
+A draft pull request runs Go tests for each tag combination. After building any embedded
+UI, `scripts/ci_go_tests.py` selects buildable packages with changed Go sources or
+`go:embed` inputs and follows their importers, including test imports. It also
+tests importers when a dependency disappears after a deletion or build tag change.
+If a test uses `go:embed`, any change under its package directory selects that
+package's tests. This also covers external tests and deleted resources.
+CI tests all Go packages for that tag combination when a change touches `go.mod`,
+`go.sum`, `go.work`, `go.work.sum`, `testdata/`, a `.feature` scenario or native
+sources and headers. The same applies to shared build inputs, including
+`Dockerfile`, `Makefile`, files under `packaging/` or `.github/workflows/`, shell and
+PowerShell scripts under `scripts/` and non-Go files under `editors/`.
+
+For files read directly by specific Go tests, `TEST_INPUTS` in `scripts/ci_go_tests.py`
+maps paths to the packages that read them. For example, changing `.dockerignore`
+selects `internal/update`, and changing `docs/config.schema.json` selects
+`internal/config`. Changes to login handlers select the proxy check in `internal/llm`
+even without the `http` build tag. Changes under `docs/assets/` or
+`external/ui/public/` select the asset check in `internal/brand`.
+These test inputs alone do not trigger tests of the packages'
+importers. Add a mapping when a test starts reading another repository file directly.
+
+Drafts also run the SPA, website, formatting, documentation, VS Code extension unit
+and upstream-helper checks where applicable. The `ready_for_review` event starts the
+full suite, including integration, platform, race, packaging, Docker, lint and plugin
+builds. New pushes cancel stale PR test and plugin runs. Release builds of the two
+plugins run independently. Only scans for the same PR can cancel each other.
+Security scans on `main`, scheduled scans and manual runs each have their own group.
+
 The **Docker image** job builds the `linux/amd64` and `linux/arm64` release variants.
 It checks each variant's binary with **`make check-image`**. See
 [Checking the platforms of the image](../getting-started/docker.md#checking-the-platforms-of-the-image).
 
-**`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
+**`make test-race`** runs the race detector over the non-UI Go tag set in one pass. CI runs it on non-draft pull requests; the UI tag only embeds the already built SPA. The browser package's unit tests run under the detector. Tests that launch Chrome are skipped in this target because browser startup and profile cleanup can time out on a CI runner. The matrix runs the Chrome integration tests without the detector, and `go test -race -tags=browser ./internal/tools/browser` still covers it on a machine with a working Chrome.
 
 The Linux CI jobs with the **`browser`** tag, including the race detector, verify
 that the runner's packaged Google Chrome starts with its sandbox. They then
@@ -306,6 +334,43 @@ $env:FOXXYCODE_HOME = $smokeHome
 & build\foxxycode-desktop.exe
 # The onboarding modal stays closed. Remove only $smokeHome afterwards.
 ```
+
+### Desktop MSI
+
+On Windows, **`make msi`** builds the WebView2 desktop app and the full CLI, then creates
+**`dist/foxxycode-desktop_<version>_windows_amd64.msi`**. The per-user package installs
+**`foxxycode.exe`** and **`foxxycode-desktop.exe`** under **`%LOCALAPPDATA%\Programs\foxxycode`**, adds that directory
+to the user's **`Path`**, and creates a Start menu shortcut for the desktop binary. No administrator rights are
+required, and uninstall leaves **`~/.foxxycode`** intact.
+Run GNU Make from Git Bash or MSYS2 with **`env`** and Windows PowerShell on **`PATH`**.
+
+```bash
+make msi
+make msi DIST_DIR=dist VERSION=0.2.63
+```
+
+**`packaging/windows/product.wxs`** defines the package. Concurrent **`make msi`** commands in one checkout
+take turns building the UI and embedding it into both executables. Each build passes its own private
+copies to WiX v3. If another build is already writing the same MSI, **`scripts/build-msi.ps1`** stops
+with an error. A leftover lock file alone does not block a rebuild. Choose a different **`DIST_DIR`**
+to keep both packages.
+
+WiX writes the MSI to a temporary directory inside **`DIST_DIR`**. The script publishes it only after
+WiX validation and SHA-256 calculation succeed. If either step fails, the previous MSI stays in place.
+
+After creating the MSI, the script updates the standalone executables in **`BUILD_DIR`**. If one is
+in use, the script warns you and keeps the previous pair. The new MSI is ready to use.
+
+Set **`WIX`** to the installation root or the directory containing
+**`candle.exe`** and **`light.exe`**. With **`WIX`** unset, the script searches **`PATH`** for both tools.
+If it cannot find them there, the script downloads portable WiX 3.14.1, verifies the archive's pinned
+SHA-256 and caches the tools in **`build/tools/wix-3.14.1`**. Concurrent builds share one download.
+If an executable or a required runtime file is missing or empty, the script prepares a verified replacement and
+saves the old directory as **`build/tools/wix-3.14.1.incomplete-<id>`**.
+
+The MSI version is the leading **`X.Y.Z`** of **`VERSION`** (or **`0.0.0`** for a non-SemVer development build).
+The artifact name keeps the full version string. Windows Installer accepts replacements with the same three numbers.
+For example, installing **`1.2.3-rc1`** over **`1.2.3`** replaces the release with the preview.
 
 ## Distribution packages
 
@@ -367,22 +432,20 @@ make brew VERSION=0.2.63
 ```
 
 **`scripts/build-homebrew-cask.sh`** fills **`packaging/homebrew/foxxycode.rb.tmpl`** with the version
-and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It takes those archives from
-**`DIST_DIR`** when they are there (which is the case in the release job, right after the
-cross-compile) and downloads them from the GitHub release otherwise - a cask pins checksums, so it
-can only be rendered for a version whose archives exist.
+and the SHA-256 of both macOS archives, writing **`dist/foxxycode.rb`**. It hashes local archives in **`DIST_DIR`** or reads
+**`SHA256SUMS`** from the release.
 
-Install the rendered file to try it:
+On macOS, test the installation through a temporary tap. The check removes the cask and tap afterwards.
 
 ```bash
-brew install --cask dist/foxxycode.rb
+make brew-cask-check
 ```
 
 The cask links **`foxxycode`**, **`foxxycode.1`** and both completion scripts, which is why the release
 **`darwin`** and **`linux`** archives carry those files beside the binary. It recommends **`tmux`**
 in its **`caveats`** rather than declaring it: a cask's **`depends_on`** has no optional form, and
 FoxxyCode runs without tmux, so the cask names it and installs nothing. Each release publishes
-**`foxxycode.rb`** as an asset, and **`brew install --cask <url>`** installs from it.
+**`foxxycode.rb`** as an asset. See [Homebrew](../getting-started/homebrew.md) for tap publication settings.
 
 ### Homebrew formula
 
@@ -424,13 +487,18 @@ detected shell, so it does not require Unix `touch` on Windows. The MCP reload
 test allows five seconds for each subprocess response while still checking that
 the connection survives cancellation of the reload context.
 
-For a fresh Go run without reusing test results, use:
+From a clean checkout, `make test-go` runs Go tests with the release tags by default.
+It installs the UI dependencies and builds the embedded SPA before Go loads the packages
+whenever the selected tags include `ui`. Use `TEST_ARGS` to select tests and packages.
 
 ```bash
-go test -count=1 "-tags=http,ui,scheduler,memory,cli,browser,gateway,swarm" ./...
+make test-go TEST_ARGS="-count=1 ./..."
+make test-go TAGS="http ui" TEST_ARGS="-run TestEmbeddedUI -count=1 ./external/httpserver"
+make test-go TAGS=cli TEST_ARGS="./external/cli/..."
 ```
 
-Build the embedded SPA first (`make ui-build`); `make test` also runs the UI suite.
+For a direct `go test` with `ui`, run `make ui-build` first. Go resolves `//go:embed`
+before any test code can run. `make test` also runs the SPA suite.
 
 ## Preparing an upstream port
 
@@ -441,6 +509,7 @@ changes from coddy-agent before a manual port into FoxxyCode. It needs Python
 root; use `--repo <checkout>` before the subcommand to inspect another checkout.
 
 ```bash
+python scripts/upstream.py fetch
 python scripts/upstream.py state
 python scripts/upstream.py status
 python scripts/upstream.py scan --from <upstream-base-sha> --to <upstream-target-sha> --fork-base HEAD
@@ -458,13 +527,41 @@ python scripts/upstream.py --repo <fork-worktree> close-wave --draft reviewed.js
 python scripts/upstream.py ledger-check
 ```
 
-Fetch upstream explicitly before scanning a remote ref. `state`, `status`, `scan`,
-`wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`, `resume` and
-`ledger-check` are read-only apart from an optional output report. `preview` can also
-write an explicitly requested artifact bundle, `apply` writes the working tree,
+With a state file, run `python scripts/upstream.py fetch` before scanning a remote ref.
+It adds a missing `upstream` and checks the effective URL after Git applies
+`url.*.insteadOf`. It accepts SSH and HTTPS URLs for the same GitHub repository. Other
+addresses and local paths must match exactly. It refuses to replace a different
+remote. Reports and fetch errors omit URL credentials, queries and fragments.
+They hide the entire address for Git transport helpers (`<transport>::<address>`)
+and network URLs with a malformed scheme separator, missing host or invalid port.
+For SCP-style addresses, they omit the user and any query or fragment.
+For invalid YAML or unknown top-level fields in the state file or ledger, the
+error gives the file path and, when available, the line and column. It omits
+the source text and field names.
+
+Without a state file, use an agreed URL without passwords or tokens. Add a
+missing remote with `git remote add upstream <agreed-url>`. Run
+`python scripts/upstream.py check-remote <agreed-url>` to check the effective
+address after Git rewrites it. This command uses the same comparison as
+`fetch`, prints only the result and leaves the repository unchanged. Stop if
+the check fails. Run `git fetch --no-tags --no-prune --no-prune-tags --refmap= upstream <ref>` and record the full SHA from
+`git rev-parse --verify "FETCH_HEAD^{commit}"`.
+
+`fetch` updates `refs/remotes/upstream/main` and mirrors tags under `refs/upstream/tags/*`.
+Pruning this mirror leaves all local tags intact. For a short upstream release name,
+the helper looks for an exact match in the mirror first. If that tag exists but does
+not resolve to a commit, the helper reports an error. When several tags point at
+the same commit, `close-wave` prefers a mirrored tag for the checkpoint. Git resolves
+expressions such as `HEAD~1` and fork arguments such as `--fork-base` as usual.
+The helper also requests missing `selective_ports` commits by SHA.
+If the server refuses a request, fetch the branch containing that commit explicitly.
+
+`state`, `status`, `scan`, `wave`, `overlap`, `equivalence`, `check`, `rebrand-check`, `verify`,
+`resume` and `ledger-check` are read-only apart from an optional output report. `preview`
+can also write an explicitly requested artifact bundle, `apply` writes the working tree,
 `verify --run` and `verify-wave --run` execute their plans, and `close-wave` writes its
 ledger/state after verification. `close-wave --draft` writes only a new JSON draft.
-The helper never fetches, stages, commits or pushes. `scan`
+Only `fetch` contacts the remote; the helper never stages, commits or pushes. `scan`
 requires an explicit ancestor range and records full commit IDs. Its candidate
 list includes merge commits (first-parent diffs), so related entries can overlap.
 It retains paths touched by intermediate commits even if a later commit reverts
@@ -526,6 +623,8 @@ Completed/skipped records have `remaining: []`. Update a record when its status
 changes; duplicate upstream SHAs, duplicate YAML keys and unknown fields are
 errors. Optional top-level `notes` holds text about ledger coverage.
 
+`scan` and `wave` read the same commit IDs regardless of the Git setting
+`log.showSignature`. The reports do not verify signatures.
 `scan` retains all commits for review and adds their `port` status. JSON also
 exposes `pending_commits` (unreviewed/partial/deferred SHAs in the range) and
 `backlog` (all partial/deferred entries outside it, whose relevance to the target
@@ -558,9 +657,8 @@ commit belongs to the selected fork history. `status` additionally reads the led
 lists unreviewed/open commits in the target range and reports open backlog outside it.
 Its `complete` flag requires the target checkpoint and no open or unreviewed work. Both
 commands are read-only and execute no tests. When a pinned upstream commit is not in the
-checkout, the error names the upstream the state pins and the fetch that brings it in
-(`git remote add upstream <url>; git fetch upstream --tags`), rather than leaving a bare
-`Cannot resolve` to decode.
+checkout, the error names the upstream the state pins and `python scripts/upstream.py fetch`,
+rather than leaving a bare `Cannot resolve` to decode.
 
 `status --worktree <fork-worktree>` adds the wave section built from the worktree's
 recorded manifest. `--manifest <path>` replaces that file with a manifest of the
@@ -653,7 +751,7 @@ or prove that a fork policy survived.
 
 ```bash
 python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-commits 60 --max-tags 5
-python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-files 150 --max-divergences 4
+python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-files 150 --max-changed-lines 12000
 python scripts/upstream.py wave --from 1.2.27 --to 1.3.0 --fork-base HEAD --max-conflict-blocks 100
 ```
 
@@ -673,17 +771,21 @@ reviewed yet. `pull_requests` groups `Merge pull request #N` commits with their
 constituent commits and recognizes a squash commit ending in `(#N)` as one PR. This
 makes the overlap between a merge and its branch explicit: do not port both.
 
-`--max-files`, `--max-conflict-blocks` and `--max-divergences` add cost-based cuts at
-safe release checkpoints. File and line costs use the net range and exclude paths that
-`upstream-policy.yaml` marks `cost: false`, plus recognized media. Conflict blocks are
-measured by the same normalized three-way merge as `preview`, so requesting that budget
-is more expensive and requires a committed fork base. A single oversized PR is not split
-artificially: it receives `over_budget: true` and a warning. The two readings of a budget
-differ on purpose: a cut is taken once a wave *reaches* the budget (so a wave cut that way
-sits at the budget and stays closable), while `over_budget` flags only a wave that actually
-*exceeds* it, which can only be one that has no other safe checkpoint to split at. Without these options the
-planner retains its commit/tag behavior and does not run merge previews. The plan is a
-scheduling aid only; it does not fetch, apply, record or verify anything.
+`--max-files`, `--max-changed-lines`, `--max-conflict-blocks` and `--max-divergences`
+add cost-based cuts at safe release checkpoints. File and line costs use the net range and
+exclude paths that `upstream-policy.yaml` marks `cost: false`, plus recognized media. The
+standing recommendation is 150 files and 12,000 changed lines. Use `--max-divergences`
+only for a deliberately small guard-review budget: shared files can contact many registered
+behaviors in one small release, so it is not a useful default. Conflict blocks are measured
+by the same normalized three-way merge as `preview`, so requesting that budget is more
+expensive and requires a committed fork base. The planner measures costs at candidate
+release tags and wave endpoints, caching committed diffs and blobs within a run.
+A wave closes when it reaches a budget exactly. If the next release or the final
+untagged range would exceed a budget, the wave ends at the previous safe release tag
+and the planner recalculates the remaining cost from there. A range that still exceeds
+the budget without an intermediate safe tag receives `over_budget: true` and a warning.
+Without these options the planner retains its commit/tag behavior and does not run merge
+previews. The plan is a scheduling aid only; it does not fetch, apply, record or verify anything.
 
 ### Compare against the fork
 
@@ -722,6 +824,11 @@ different content prevents that recommendation. Editorial files are reported sep
 and do not decide code identity. The report suggests `ported` only for this case and
 `adapted` otherwise. It never writes the ledger, retires a divergence or replaces the
 required behavioral tests.
+
+For a directly imported package, `equivalence` always recommends `adapt_upstream`.
+A file marked `already_absent` in the fork may still exist in the module pinned in
+`go.mod`. Check that revision manually, preview any change with `pin-imports` and
+run `make test-imports` before recording the result.
 
 ### Apply clean merges
 
@@ -829,11 +936,19 @@ python scripts/upstream.py --repo <fork-worktree> verify-wave --level full --run
 ```
 
 - `guards` runs registry integrity and the contacted behavioral guards.
-- `affected` adds the touched Go packages with shipped build tags, SPA tests and rebuild,
-  documentation, schema, Windows, editor and upstream-helper checks as applicable.
+- `affected` builds the SPA before testing touched Go packages with the release tags,
+  even for Go-only changes. UI changes also run the SPA suite. Documentation, schema,
+  Windows, editor and upstream-helper checks run as applicable.
+  If the wave touches a directly imported Go package, it runs `make test-imports` once
+  for all packages at the pinned revision. This command sets `GOWORK=off` for its Go
+  tests so a local `go.work` cannot override the pin. Local subpackages keep their own Go tests.
 - `full` uses the standard `make test`, `make lint` and `make docs-check` gates, retains
   the named guards and adds the applicable profile checks. Only a passed `full` report
   can close a wave.
+
+For `make test` and the affected Go package suite, packages marked `[no test files]`
+can appear alongside a passing or cached Go test result. If every package lacks tests,
+the check reports `no_tests`. Named guards still require their tests to run.
 
 The default guard commands are inferred from registry test names. The versioned
 `upstream-guards.yaml` can replace an individual inferred command when its real runner,
@@ -1009,9 +1124,11 @@ Prompt-cache regressions run separately with `make test-cache`; context and timi
 
 ## Release binaries (CI)
 
-On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives to the matching **GitHub Release**:
+On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binaries**](../../.github/workflows/release-binaries.yaml) workflow (separate from Docker CI) uploads archives and packages to the matching **GitHub Release**.
 
-| Archive | Platform |
+The Windows runner extracts both executables from the release ZIPs and packages them in the MSI. Rebuilding an older tag without MSI sources still produces both ZIPs.
+
+| Asset | Platform |
 |---------|----------|
 | **`foxxycode_X.Y.Z_linux_amd64.tar.gz`** | Linux x86_64 |
 | **`foxxycode_X.Y.Z_linux_arm64.tar.gz`** | Linux arm64 |
@@ -1022,7 +1139,8 @@ On each SemVer git tag **`X.Y.Z`** that is on **`main`**, the [**Release binarie
 | **`foxxycode_X.Y.Z_darwin_arm64.tar.gz`** | macOS Apple Silicon |
 | **`foxxycode.rb`** | Homebrew cask rendered from the macOS archives |
 | **`foxxycode-desktop_X.Y.Z_windows_amd64.zip`** | Windows WebView2 desktop shell |
-| **`SHA256SUMS`** | Checksums for the CLI and desktop archives and Linux packages above, not the editor plugin assets; the cask pins the macOS checksums itself |
+| **`foxxycode-desktop_X.Y.Z_windows_amd64.msi`** | Per-user installer for the CLI and desktop app on Windows x64 |
+| **`SHA256SUMS`** | Checksums for the CLI and desktop archives, MSI and Linux packages. The cask pins the macOS checksums separately |
 
 Tags match the full feature set: **`http`**, **`ui`**, **`scheduler`**, **`memory`**, **`cli`**, **`browser`**, **`gateway`**, **`swarm`**. Manual run after a tag exists:
 
@@ -1041,10 +1159,12 @@ pull requests. **`make sec-report`** scans without failing on findings. Reports
 land in **`dist/security/`**. Runner, gate knobs and triage:
 [AppSec scanning](security-scanning.md).
 
-## **`go install` from upstream**
+## **`go install` from a checkout**
+
+Run this command from the root of a clone. Versioned installation with `@latest` is incompatible with the `replace` directive in `go.mod`.
 
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
-That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), clone the repo and use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).
+That compiles whatever the module default is **without** your local **`TAGS`**. For a known set of features (HTTP, UI, scheduler, memory), use **`make build TAGS="http ui scheduler memory cli browser gateway swarm"`** (or **`go build -tags=...`** as above).

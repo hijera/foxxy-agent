@@ -25,6 +25,17 @@ const (
 )
 
 type pagesWorkflow struct {
+	On struct {
+		WorkflowCall struct {
+			Inputs map[string]struct {
+				Type    string `yaml:"type"`
+				Default any    `yaml:"default"`
+			} `yaml:"inputs"`
+			Secrets map[string]struct {
+				Required bool `yaml:"required"`
+			} `yaml:"secrets"`
+		} `yaml:"workflow_call"`
+	} `yaml:"on"`
 	Jobs map[string]pagesJob `yaml:"jobs"`
 }
 
@@ -32,18 +43,22 @@ type pagesJob struct {
 	Needs       pagesNeeds        `yaml:"needs"`
 	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
+	With        map[string]any    `yaml:"with"`
+	Secrets     any               `yaml:"secrets"` // A mapping or the scalar "inherit".
 	Permissions map[string]string `yaml:"permissions"`
 	Environment any               `yaml:"environment"`
 	Steps       []pagesStep       `yaml:"steps"`
 }
 
 type pagesStep struct {
-	Name string         `yaml:"name"`
-	ID   string         `yaml:"id"`
-	If   string         `yaml:"if"`
-	Uses string         `yaml:"uses"`
-	Run  string         `yaml:"run"`
-	With map[string]any `yaml:"with"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Name             string            `yaml:"name"`
+	ID               string            `yaml:"id"`
+	If               string            `yaml:"if"`
+	Env              map[string]string `yaml:"env"`
+	Uses             string            `yaml:"uses"`
+	Run              string            `yaml:"run"`
+	With             map[string]any    `yaml:"with"`
 }
 
 // pagesNeeds is a job's needs:, a single id or a list.

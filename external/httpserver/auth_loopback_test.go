@@ -271,3 +271,34 @@ func TestIDERoutesAreOpenToADirectLoopbackClientOnly(t *testing.T) {
 		t.Fatal("an open server refused an IDE route")
 	}
 }
+
+func TestIDEExecutorRegistrationRequiresCredential(t *testing.T) {
+	previous := ideExecutorToken
+	ideExecutorToken = "launch"
+	t.Cleanup(func() { ideExecutorToken = previous })
+	for _, tc := range []struct {
+		name, configured, query, bearer, launch string
+		want                                    int
+	}{
+		{"observer", "configured", "", "", "", http.StatusOK},
+		{"open server", "", "?handles=write", "", "", http.StatusUnauthorized},
+		{"missing", "configured", "?handles=*", "", "", http.StatusUnauthorized},
+		{"wrong", "configured", "?handles=*", "wrong", "wrong", http.StatusUnauthorized},
+		{"bearer", "configured", "?handles=edit", "configured", "", http.StatusOK},
+		{"launch", "configured", "?handles=read", "", "launch", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := authTestServer(t, cfgWithAuth(tc.configured))
+			req := loopbackRequest(http.MethodGet, "/foxxycode/ide/events"+tc.query, "")
+			if tc.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			req.Header.Set("X-FoxxyCode-IDE-Token", tc.launch)
+			ctx, cancel := context.WithCancel(req.Context())
+			cancel() // End an accepted stream immediately after its initial flush.
+			if got := serveStatus(srv, req.WithContext(ctx)); got != tc.want {
+				t.Fatalf("status = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

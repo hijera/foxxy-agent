@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -104,8 +105,12 @@ func (d DotHiddenFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.IsDir() {
-		return f, err
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.IsDir() {
+		return f, nil
 	}
 	if dir, ok := f.(fs.ReadDirFile); ok {
 		return dotHiddenDir{File: f, dir: dir}, nil
@@ -125,30 +130,33 @@ type dotHiddenDir struct {
 func (d dotHiddenDir) ReadDir(count int) ([]fs.DirEntry, error) {
 	for {
 		entries, err := d.dir.ReadDir(count)
-		if err != nil {
-			return entries, err
-		}
 		kept := entries[:0]
 		for _, e := range entries {
 			if !strings.HasPrefix(e.Name(), ".") {
 				kept = append(kept, e)
 			}
 		}
-		if len(kept) > 0 || count <= 0 {
-			return kept, nil
+		if err != nil || len(kept) > 0 || count <= 0 {
+			return kept, err
 		}
 	}
 }
 
-var cspSourceRe = regexp.MustCompile(`^https?://(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$`)
+var cspSourceRe = regexp.MustCompile(`^https://(?:\*\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::([0-9]{1,5}))?(?:/[A-Za-z0-9._~/-]*)?$`)
 
 // ValidateCSPSource checks one source a served page may load from: a scheme
 // and host (a leading *. allowed), an optional port and path. A bare scheme,
 // keywords, wildcards and anything that could end the directive are refused:
 // each entry names the hosts it opens.
 func ValidateCSPSource(s string) error {
-	if !cspSourceRe.MatchString(s) {
+	match := cspSourceRe.FindStringSubmatch(s)
+	if match == nil {
 		return fmt.Errorf("%q is not a source a page may load from; write https://host or https://*.host", s)
+	}
+	if match[1] != "" {
+		if port, err := strconv.ParseUint(match[1], 10, 16); err != nil || port == 0 {
+			return fmt.Errorf("%q must use a port between 1 and 65535", s)
+		}
 	}
 	return nil
 }

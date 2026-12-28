@@ -85,15 +85,9 @@ type Message struct {
 	// the provider kept the reasoning text to itself too; zero when it reported
 	// nothing, which Anthropic and Devin never break out of the output.
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
-	// Truncated marks an assistant message that stops partway through its text:
-	// the model's output limit cut it off, and the assistant message after it,
-	// when there is one, goes on from its last character, the model having been
-	// asked to. The two are stored exactly as they were streamed at the join,
-	// with the whitespace there left alone, and a history built from them, like
-	// a reloaded transcript, joins them with nothing between. An answer of its
-	// own a provider failure cut off is not marked, since the step run again
-	// may start it over; a part of a continued answer a provider failure cut
-	// off is, the step run again being asked to go on from it.
+	// Truncated marks text the next assistant message continues after an
+	// output limit, a stalled stream or a provider failure. Preserve whitespace
+	// at the join and concatenate the messages without inserting a separator.
 	Truncated  bool       `json:"truncated,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
@@ -123,6 +117,9 @@ type Message struct {
 	// session.LLMWindow). A summary row without it starts the chain, which is
 	// what every row written before the chain existed does.
 	CompactionBlock bool `json:"compaction_block,omitempty"`
+	// CompactionPromptBytes locates the end of the opening request in an
+	// in-turn summary, even when that request quotes another summary.
+	CompactionPromptBytes int `json:"compaction_prompt_bytes,omitempty"`
 	// Queued marks a user message the operator wrote while a turn was running, which that
 	// turn read later (the message queue). It is sent to the model like any user message; a
 	// client re-attaching to the turn uses it to tell the prompt the turn started from apart
@@ -138,11 +135,52 @@ type Message struct {
 	// or failed turn. Surfaces show a one-line row instead of the text, which
 	// the model reads like any other user message.
 	GoalTurn *GoalTurn `json:"goal_turn,omitempty"`
-	// FollowUp marks a user-role message the user queued while a turn ran: it
+	// FollowUp marks a steer or Stop hook message added during a turn. It
 	// belongs to that turn and does not open one of its own, so a compaction
 	// never takes it for the prompt being answered (session.OpeningPromptIndex).
 	// Persisted with the transcript, so the distinction survives a restart.
 	FollowUp bool `json:"follow_up,omitempty"`
+}
+
+// FoldSplitAnswers rejoins assistant fragments for replay. Signed steps
+// must stay intact until the destination provider is known.
+func FoldSplitAnswers(msgs []Message) []Message {
+	return foldSplitAnswers(msgs, true)
+}
+
+func foldSplitAnswers(msgs []Message, keepSigned bool) []Message {
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		if n := len(out); n > 0 && foldsInto(out[n-1], m, keepSigned) {
+			out[n-1] = joinAnswers(out[n-1], m)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func foldsInto(prev, next Message, keepSigned bool) bool {
+	return prev.Role == RoleAssistant && next.Role == RoleAssistant &&
+		len(prev.ToolCalls) == 0 &&
+		(!keepSigned || (prev.ReasoningSignature == "" && next.ReasoningSignature == "")) &&
+		prev.PlanDocument == nil && next.PlanDocument == nil &&
+		len(prev.ImageParts) == 0 && len(next.ImageParts) == 0
+}
+
+func joinAnswers(prev, next Message) Message {
+	joined := next
+	switch {
+	case prev.Truncated:
+		joined.Content = prev.Content + next.Content
+	case strings.TrimSpace(next.Content) == "":
+		joined.Content = prev.Content
+	case strings.TrimSpace(prev.Content) == "":
+		joined.Content = next.Content
+	default:
+		joined.Content = prev.Content + "\n\n" + next.Content
+	}
+	return joined
 }
 
 type Artifact struct {

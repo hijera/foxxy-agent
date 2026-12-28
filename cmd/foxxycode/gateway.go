@@ -74,6 +74,7 @@ func runGateway(args []string) error {
 	llm.SetDebugLogger(log)
 	llm.ApplyDebugConfig(cfg.Debug)
 	netx.LogSystemProxy(log)
+	cfg.LogUnknownToolsetTools(log)
 	defer func() { _ = logCloser.Close() }()
 
 	log.Info("starting gateway", "version", version.Get())

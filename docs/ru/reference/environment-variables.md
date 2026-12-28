@@ -79,7 +79,7 @@ MCP-серверы, запущенные через stdio, получают ок
 | `LC_ALL`, `LC_MESSAGES`, `LANG` | `internal/docs/lang.go` (`LangFromEnv`) | Локаль терминала, читается в этом порядке, если `FOXXYCODE_LANG` не задана: первая заданная выбирает язык справки по F1 и `foxxycode docs` (`ru_RU.UTF-8` - русский; `C`, язык без перевода или ничего - английский). Ход консоли несёт этот язык только при наличии перевода, а иначе возвращается к языку промпта. | [Встроенная документация](../features/built-in-docs.md#языки) |
 | `COLORFGBG` | `external/cli/run.go` | При `--theme auto` фон `7` или `15` выбирает светлую тему, любое другое значение - тёмную. | [Консоль](../surfaces/console.md#флаги) |
 | `COLORTERM` | `external/cli/theme.go` | `truecolor` или `24bit` переключают палитру консоли на 24-битный цвет. | [Консоль](../surfaces/console.md) |
-| `SSH_CONNECTION`, `SSH_TTY` | `external/cli/tui/terminal.go` | Одиночное нажатие Escape распознаётся через 100 мс по SSH и через 10 мс локально. | [Клавиатура](keyboard.md) |
+| `SSH_CONNECTION`, `SSH_TTY` | `terminal.go` из `github.com/EvilFreelancer/coddy-agent/external/cli/tui` | Одиночное нажатие Escape распознаётся через 100 мс по SSH и через 10 мс локально. | [Клавиатура](keyboard.md) |
 | `COLUMNS` | `internal/skills/commands.go` | Ширина таблицы `foxxycode skills list`; по умолчанию 100, значения меньше 40 игнорируются. | [Скилы](../features/skills.md) |
 
 ## Android (Termux)
@@ -131,4 +131,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=3aa39bb86b212934 -->
+<!-- docsgen:source sha256=2e8e209f43760eb7 -->

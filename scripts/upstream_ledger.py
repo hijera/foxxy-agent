@@ -6,6 +6,7 @@ import re
 
 STATUSES = {"ported", "adapted", "partial", "deferred", "skipped"}
 OPEN_STATUSES = {"partial", "deferred"}
+LEDGER_FIELDS = {"version", "upstream", "notes", "ports"}
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
@@ -13,14 +14,28 @@ class PortError(Exception):
     """An actionable input or repository error."""
 
 
-def load_yaml(text: str, source: str):
+def load_yaml(text: str, source: str, *, fields: set[str] | None = None, kind: str = "document"):
     try:
         import yaml
     except ImportError as exc:
         raise ValueError("Reading upstream YAML requires: python -m pip install -r scripts/requirements-upstream.txt") from exc
 
+    def location(mark):
+        return f"{source}:{mark.line + 1}:{mark.column + 1}" if mark is not None else source
+
     class UniqueLoader(yaml.SafeLoader):
-        pass
+        def construct_document(self, node):
+            self.root = node
+            return super().construct_document(node)
+
+        def construct_object(self, node, deep=False):
+            try:
+                return super().construct_object(node, deep=deep)
+            except (ValueError, KeyError, IndexError, OverflowError, AttributeError):
+                # Explicit scalar tags can raise conversion errors containing the input.
+                if not isinstance(node, yaml.ScalarNode):
+                    raise
+                raise ValueError(f"Invalid YAML scalar at {location(node.start_mark)}") from None
 
     def unique_mapping(loader, node):
         result = {}
@@ -28,8 +43,11 @@ def load_yaml(text: str, source: str):
             key = loader.construct_object(key_node, deep=True)
             if not isinstance(key, str):
                 raise ValueError("YAML mapping keys must be strings")
+            # A misplaced remote URL can itself be a valid YAML key.
+            if node is loader.root and fields is not None and key not in fields:
+                raise ValueError(f"Unknown {kind} fields at {location(key_node.start_mark)}")
             if key in result:
-                raise ValueError(f"Duplicate YAML key: {key}")
+                raise ValueError(f"Duplicate YAML key at {location(key_node.start_mark)}")
             result[key] = loader.construct_object(value_node, deep=True)
         return result
 
@@ -37,11 +55,13 @@ def load_yaml(text: str, source: str):
     try:
         return yaml.load(text, Loader=UniqueLoader)
     except yaml.YAMLError as exc:
-        raise ValueError(f"Invalid YAML in {source}: {exc}") from exc
+        # PyYAML's formatted error includes source lines, possibly a remote URL with credentials.
+        mark = getattr(exc, "problem_mark", None) or getattr(exc, "context_mark", None)
+        raise ValueError(f"Invalid YAML in {location(mark)}") from None
 
 
 def ledger_from_text(text: str, source: str) -> dict:
-    document = load_yaml(text, source)
+    document = load_yaml(text, source, fields=LEDGER_FIELDS, kind="ledger")
     validate_ledger(document)
     return {"path": source, "present": True, **document}
 
@@ -56,9 +76,8 @@ def validate_ledger(document: dict) -> None:
     """Validate the same schema for loaded and newly recorded decisions."""
     if not isinstance(document, dict):
         raise ValueError("Ledger must be a mapping")
-    allowed = {"version", "upstream", "notes", "ports"}
-    if set(document) - allowed:
-        raise ValueError("Unknown ledger fields: " + ", ".join(sorted(set(document) - allowed)))
+    if set(document) - LEDGER_FIELDS:
+        raise ValueError("Unknown ledger fields")
     if type(document.get("version")) is not int or document["version"] != 1:
         raise ValueError("Ledger version must be 1")
     if not isinstance(document.get("upstream"), str) or not document["upstream"].strip():

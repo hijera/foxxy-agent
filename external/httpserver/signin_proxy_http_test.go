@@ -42,6 +42,9 @@ func signInTestServer(t *testing.T, home string, provider config.ProviderConfig,
 	}
 	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), t.TempDir(), nil)
 	srv := New(cfg, mgr, slog.Default(), t.TempDir())
+	// Device start returns before the login finishes writing to the test home.
+	// Join those workers before TempDir removes the provider directory.
+	t.Cleanup(srv.bgWG.Wait)
 	if issuer != "" {
 		srv.codexAuthIssuer = issuer
 	}

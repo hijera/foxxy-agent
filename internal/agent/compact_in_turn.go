@@ -40,6 +40,9 @@ const (
 	// turn has room for its next steps (and for the summary, which the budget
 	// does not count) before the trigger fires again.
 	inTurnAimPercent = 50
+	// Leave room for the new summary when deciding whether earlier turns
+	// alone will suffice. The actual summary is checked before replay.
+	recoverySummarySharePercent = 10
 	// inTurnPromptSharePercent is the most of the window, in estimate tokens, the
 	// prompt at the start of the summary row may take. A prompt that is a pasted
 	// log must not be the thing that fills the window the fold exists to clear.
@@ -57,18 +60,14 @@ const inTurnPromptCutMarker = "\n[... %d characters omitted from the middle of t
 type inTurnSplitRequest struct {
 	// msgs is the whole transcript. Every index is absolute.
 	msgs []llm.Message
-	// viewOffset maps the tail after the last summary row into projected:
-	// msgs[i] is projected[i-viewOffset] for every index of the tail.
-	viewOffset int
-	// projected is the window as the fold summarizes it and as the next request
-	// replays it (result eviction applied): the summary rows of the chain, then
-	// the tail. The kept tail is measured on it.
-	projected []llm.Message
+	// tailTokens measures a candidate from an absolute transcript index.
+	// The projection can drop rows without changing the boundary.
+	tailTokens func(int) int
 	// keepSteps is the most steps kept (inTurnKeepRecentSteps).
 	keepSteps int
 	// recovery marks a request the provider refused: the floor is no step kept
-	// instead of one (the steps of an answer the model is asked to go on from
-	// stay all the same, continuedAnswerSteps), and a regular split is preferred
+	// instead of one (all fragments of an interrupted answer
+	// stay together as one step), and a regular split is preferred
 	// while the turn in progress fits.
 	recovery bool
 	// budget is how many tokens the kept steps may take: the target less the
@@ -79,7 +78,6 @@ type inTurnSplitRequest struct {
 	// regularBudget is the same for a regular split, which writes no prompt in
 	// front of the summary.
 	regularBudget int
-	readsImages   bool
 }
 
 // inTurnSplit is where a fold cuts.
@@ -98,8 +96,8 @@ type inTurnSplit struct {
 // chooseInTurnSplit picks the boundary of an in-turn fold. The candidates are
 // the step boundaries from the cap down to the floor - one kept step for the
 // automatic trigger, none for a recovery unless the turn ends on an answer the
-// model is asked to go on from (continuedAnswerSteps); the first (the most
-// steps) whose kept tail fits the budget wins, and when none fits the floor does.
+// model is asked to continue. Keep the most steps that fit, or the floor if
+// even that many steps exceed the budget.
 //
 // A recovery looks at the regular split first: when earlier turns can be folded
 // and the turn in progress, from its prompt on, fits what is left, folding them
@@ -107,9 +105,6 @@ type inTurnSplit struct {
 // step at all (its first request was the refused one) has nothing else to fold.
 // ErrNothingToCompact is the answer when there is no boundary to cut at.
 func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
-	tail := func(idx int) int {
-		return conversationTokens(r.projected[idx-r.viewOffset:], r.readsImages)
-	}
 	steps := session.TurnStepCount(r.msgs)
 	hasSteps := steps > 0
 
@@ -121,7 +116,12 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 			last = open
 		}
 		if idx, ok := session.CompactionSplitIndexUpTo(r.msgs, 1, last); ok {
-			if !hasSteps || tail(idx) <= r.regularBudget {
+			// CompactSession rejects a head made up entirely of /compact
+			// exchanges. Try the tool steps instead of spending the recovery
+			// attempt on a boundary that cannot produce a summary.
+			_, start := session.LLMWindow(r.msgs)
+			if idx > start && !onlyCompactCommands(r.msgs[start:idx]) &&
+				(!hasSteps || r.tailTokens(idx) <= r.regularBudget) {
 				return inTurnSplit{idx: idx, regular: true}, nil
 			}
 		}
@@ -131,8 +131,8 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 	}
 
 	floor := 1
-	if r.recovery {
-		floor = continuedAnswerSteps(r.msgs)
+	if r.recovery && !session.FollowsTruncated(r.msgs) {
+		floor = 0
 	}
 	var last inTurnSplit
 	found := false
@@ -144,7 +144,7 @@ func chooseInTurnSplit(r inTurnSplitRequest) (inTurnSplit, error) {
 			continue
 		}
 		last, found = inTurnSplit{idx: idx, keptSteps: k}, true
-		if tail(idx) <= r.budget {
+		if r.tailTokens(idx) <= r.budget {
 			return last, nil
 		}
 	}
@@ -163,7 +163,8 @@ func inTurnTargetTokens(limit, thresholdPercent int) int {
 	if limit <= 0 {
 		return 0
 	}
-	return limit * thresholdPercent * inTurnAimPercent / 10000
+	// Million-token windows can overflow a 32-bit intermediate product.
+	return int(int64(limit) * int64(thresholdPercent) * inTurnAimPercent / 10000)
 }
 
 // inTurnPromptPrefix is what goes in front of the summary: the opening prompt,
@@ -193,7 +194,7 @@ func (a *Agent) promptShareLimit(limitTokens int) int {
 
 // inTurnPrefix is the prefix of the summary row of an in-turn fold that cuts at
 // split, and ok says whether the row has one: it has when the turn's opening
-// prompt lies in the tail before the split and carries text. A prompt before
+// prompt lies in the tail before the split and carries text or images. A prompt before
 // the tail was folded already, and an earlier in-turn row of the chain carries
 // it in front of its own summary, so the model reads it there once.
 func (a *Agent) inTurnPrefix(msgs []llm.Message, split, limit int) (prefix string, ok bool) {
@@ -201,19 +202,34 @@ func (a *Agent) inTurnPrefix(msgs []llm.Message, split, limit int) (prefix strin
 	if _, tailStart := session.LLMWindow(msgs); open < tailStart {
 		found = false
 	}
-	if !found || open >= split || strings.TrimSpace(msgs[open].Content) == "" {
+	if !found || open >= split {
+		return "", false
+	}
+	if strings.TrimSpace(msgs[open].Content) == "" {
+		if len(msgs[open].ImageParts) > 0 {
+			return "[Image attachment]", true
+		}
 		return "", false
 	}
 	return inTurnPromptPrefix(msgs[open].Content, limit), true
 }
 
-// withInTurnSummaryInstructions tells the summarizer the transcript it reads
-// stops in the middle of the work, and that the message the turn answers is
-// kept verbatim ahead of its summary.
-func withInTurnSummaryInstructions(instructions string) string {
+// Compare with the stored request rather than guessing from marker text
+// the user could have typed. A picture-only request uses a synthetic label.
+func carriedPrompt(msgs []llm.Message, text string) session.InTurnPrompt {
+	open, ok := session.OpeningPromptIndex(msgs)
+	shortened := ok && text != "" && strings.TrimSpace(msgs[open].Content) != "" && text != msgs[open].Content
+	return session.InTurnPrompt{Text: text, Shortened: shortened}
+}
+
+func withInTurnSummaryInstructions(instructions string, shortened bool) string {
+	promptNote := "That message stays verbatim ahead of your summary, so do not repeat it. "
+	if shortened {
+		promptNote = "Only the beginning and end of the opening message stay ahead of your summary. " +
+			"Preserve all requirements, constraints and exact values from the omitted middle, including any already captured in earlier summaries. "
+	}
 	note := "The transcript ends in the middle of the agent's work on the message this turn started with. " +
-		"That message stays verbatim ahead of your summary, so do not repeat it. " +
-		"Summarize what was done for it so far, what it found, the files touched, and what remains to be done."
+		promptNote + "Summarize what was done for it so far, what it found, the files touched, and what remains to be done."
 	if instructions == "" {
 		return note
 	}
@@ -226,7 +242,7 @@ func withInTurnSummaryInstructions(instructions string) string {
 func (a *Agent) requestOverhead() int {
 	if rs, ok := a.state.(rulesState); ok {
 		if b := rs.GetLastContextBreakdown(); b != nil && b.EstimatedTotal > b.Conversation {
-			return b.EstimatedTotal - b.Conversation
+			return max(0, b.EstimatedTotal-b.Conversation-b.Summary)
 		}
 	}
 	return 0
@@ -257,13 +273,13 @@ type inTurnPlan struct {
 	inTurnSplit
 	// prompt is the text that begins the summary row of a step boundary, already
 	// capped; empty for a regular boundary and for a history with no prompt.
-	prompt string
+	prompt session.InTurnPrompt
 }
 
 // planInTurn decides where an in-turn compaction cuts, and the prompt that goes
 // in front of its summary. opts.LimitTokens is the limit the next request has to
 // fit under; unset, it is the session's window.
-func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset int, projected []llm.Message) (*inTurnPlan, error) {
+func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset int, visible []llm.Message) (*inTurnPlan, error) {
 	comp := &a.cfg.Compaction
 	limit := a.promptShareLimit(opts.LimitTokens)
 	target := inTurnTargetTokens(limit, comp.EffectiveThresholdPercent())
@@ -279,33 +295,46 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 	overhead := a.requestOverhead()
 
 	prefixTokens := 0
+	var prompt session.InTurnPrompt
 	if prefix, ok := a.inTurnPrefix(msgs, len(msgs), limit); ok {
-		prefixTokens = session.EstimateContextTokens(session.NewInTurnCompactionSummaryMessage(prefix, "", "").Content)
+		prompt = carriedPrompt(msgs, prefix)
+		prefixTokens = session.EstimateContextTokens(prompt.SummaryMessage("", "").Content)
+		open, _ := session.OpeningPromptIndex(msgs)
+		kept, _ := selectPictures(msgs[open:open+1], a.modelReadsImages(), nil)
+		prefixTokens += len(kept) * imageTokensEach
 	}
 	regularPreamble := session.EstimateContextTokens(session.NewCompactionSummaryMessage("", "").Content)
 	// The summary rows of the chain stay in every request after the fold, in
 	// front of what it keeps, so they come off both budgets. A merge after the
 	// fold can only make them smaller.
-	_, tailStart := session.LLMWindow(msgs)
-	chain := projected[:tailStart-viewOffset]
+	blocks, tailStart := session.LLMWindow(msgs)
+	chain := visible[:tailStart-viewOffset]
 	chainTokens := conversationTokens(chain, a.modelReadsImages()) + session.EstimateContextTokens(compactionSummaryText(chain))
 
 	choice, err := chooseInTurnSplit(inTurnSplitRequest{
-		msgs:          msgs,
-		viewOffset:    viewOffset,
-		projected:     projected,
+		msgs: msgs,
+		tailTokens: func(idx int) int {
+			// Removing the head can close the result-eviction gate. Measure
+			// the candidate by itself, before adding the unknown new summary.
+			tail := a.prunedForLLM(visible[idx-viewOffset:])
+			return conversationTokens(tail, a.modelReadsImages())
+		},
 		keepSteps:     inTurnKeepRecentSteps,
 		recovery:      opts.Recovery,
 		budget:        target - overhead - chainTokens - prefixTokens,
-		regularBudget: limit - overhead - chainTokens - regularPreamble,
-		readsImages:   a.modelReadsImages(),
+		regularBudget: limit - overhead - chainTokens - regularPreamble - limit*recoverySummarySharePercent/100,
 	})
 	if err != nil {
 		return nil, err
 	}
 	plan := &inTurnPlan{inTurnSplit: choice}
 	if !choice.regular {
-		plan.prompt, _ = a.inTurnPrefix(msgs, choice.idx, limit)
+		plan.prompt = prompt
+		if prompt.Text == "" {
+			// Later folds keep the first block's prefix where it is.
+			_, prior, _ := turnPromptRow(msgs, blocks)
+			plan.prompt.Shortened = carriedPrompt(msgs, prior).Shortened
+		}
 	}
 	return plan, nil
 }
@@ -316,37 +345,16 @@ func (a *Agent) planInTurn(opts CompactOptions, msgs []llm.Message, viewOffset i
 // providerScale read before the fold, since a compaction clears it).
 func (a *Agent) inTurnRequestTokens(scale float64) int {
 	window := session.MessagesForLLM(a.state.GetMessages())
-	n := a.requestOverhead() + conversationTokens(a.prunedForLLM(window), a.modelReadsImages())
+	n := a.projectedRequestTokens(a.prunedForLLM(window))
 	return int(float64(n) * scale)
 }
 
-// continuedAnswerSteps is how many steps at the end of a turn belong to an answer
-// the output limit cut off that the model is asked to go on from: every part of
-// it (session.ContinuedAnswer) and the empty steps between and after them
-// (session.FollowsTruncated). A fold keeps them verbatim, the way a page of the
-// history never splits them: the model goes on from the last word of the text,
-// and the answer a turn hands over joins the parts, which a summary row between
-// them would cut. When the turn holds nothing else, nothing can be folded and
-// the refusal stands. 0 when the turn does not end on such a text.
-func continuedAnswerSteps(msgs []llm.Message) int {
-	n, end := 0, len(msgs)
-	for end > 0 && session.FollowsTruncated(msgs[:end]) {
-		for {
-			end--
-			if !isPlanDocumentRow(msgs[end]) {
-				n++
-			}
-			if msgs[end].Truncated {
-				break
-			}
-		}
+// projectedRequestTokens measures the current summary chain once. The last
+// breakdown may describe an older chain and already includes the system prompt.
+func (a *Agent) projectedRequestTokens(msgs []llm.Message) int {
+	if len(msgs) > 0 && msgs[0].Role == llm.RoleSystem {
+		msgs = msgs[1:]
 	}
-	return n
-}
-
-// isPlanDocumentRow is the plan document snapshot an assistant-role row with no
-// text, no call and no reasoning carries: the UI shows it, and it is no step of
-// the turn (session.TurnStepSplitIndex).
-func isPlanDocumentRow(m llm.Message) bool {
-	return m.PlanDocument != nil && strings.TrimSpace(m.Content) == "" && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Reasoning) == ""
+	return a.requestOverhead() + conversationTokens(msgs, a.modelReadsImages()) +
+		session.EstimateContextTokens(compactionSummaryText(msgs))
 }

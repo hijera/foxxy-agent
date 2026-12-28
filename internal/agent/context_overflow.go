@@ -121,8 +121,27 @@ func recoveryLimitTokens(window int, detail llm.OverflowDetail, estimateAtSend i
 func (a *Agent) compactForOverflow(ctx context.Context, streamErr error, estimateAtSend int) (*CompactionResult, int, error) {
 	window, _ := a.contextWindow()
 	limit := recoveryLimitTokens(window, llm.OverflowDetailOf(streamErr), estimateAtSend)
-	res, err := a.CompactSession(ctx, CompactOptions{InTurn: true, Recovery: true, LimitTokens: limit})
-	return res, limit, err
+	opts := CompactOptions{InTurn: true, Recovery: true, LimitTokens: limit}
+	res, err := a.CompactSession(ctx, opts)
+	if err != nil || limit <= 0 || res.InTurn || a.inTurnRequestTokens(1) <= limit {
+		return res, limit, err
+	}
+	// The summary of earlier turns exceeded its reserve. With the actual
+	// summary now in the chain, fold the current turn once before spending
+	// the single retry. Never cut the protected answer or opening prompt.
+	if session.TurnStepCount(a.state.GetMessages()) == 0 {
+		return res, limit, nil
+	}
+	next, err := a.CompactSession(ctx, opts)
+	if errors.Is(err, ErrNothingToCompact) {
+		return res, limit, nil
+	}
+	if err != nil {
+		return nil, limit, err
+	}
+	next.CompactedMessages += res.CompactedMessages
+	next.Steps += res.Steps
+	return next, limit, nil
 }
 
 // recoverFromContextOverflow runs the compaction a refused request asks for and
@@ -142,6 +161,13 @@ func (a *Agent) recoverFromContextOverflow(ctx context.Context, streamErr error,
 			a.log.Warn("provider refused the request as larger than the context window; compacting the turn did not work",
 				"estimatedTokens", estimateAtSend, "providerTokens", detail.Prompt, "providerLimit", detail.Limit, "error", err)
 		}
+		return false
+	}
+	// Check the final projection against the request actually refused.
+	// Forced eviction can change the baseline used to plan a fold.
+	if after := a.inTurnRequestTokens(1); estimateAtSend > 0 && after >= estimateAtSend {
+		a.log.Warn("compaction did not reduce the refused request; skipping retry",
+			"estimatedTokens", estimateAtSend, "requestTokensAfter", after, "limitTokens", limit)
 		return false
 	}
 	a.log.Warn("provider refused the request as larger than the context window; compacted the turn and asking again",

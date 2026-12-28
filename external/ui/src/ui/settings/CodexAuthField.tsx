@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FieldLabel } from "./FieldHint";
 import { useT } from "../i18n/I18nProvider";
 
@@ -34,17 +34,26 @@ async function responseError(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-export function CodexAuthField(props: { providerName: string; proxy?: string }) {
+export function CodexAuthField(props: {
+  providerName: string;
+  proxy?: string;
+  onCredentialsChange?: () => void;
+  onSigningOutChange?: (pending: boolean) => void;
+  disabled?: boolean;
+}) {
   const { t } = useT();
   const providerName = props.providerName.trim();
   const endpoint = `/foxxycode/providers/${encodeURIComponent(providerName)}/codex-auth`;
   const [status, setStatus] = useState<AuthStatus>({ connected: false });
+  const { onCredentialsChange, onSigningOutChange } = props;
+  const signOutRequest = useRef<AbortController | null>(null);
   const [login, setLogin] = useState<DeviceLogin | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     setLogin(null);
+    setLoading(false);
     setError("");
     if (!providerName) {
       setStatus({ connected: false });
@@ -91,6 +100,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
         setLogin((current) => ({ ...current, ...next }));
         if (next.status === "completed") {
           setStatus({ connected: true, source: "foxxycode" });
+          onCredentialsChange?.();
           setLoading(false);
           return;
         }
@@ -112,7 +122,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [endpoint, login?.login_id, login?.status, t]);
+  }, [endpoint, login?.login_id, login?.status, onCredentialsChange, t]);
 
   const signIn = async () => {
     if (!providerName) return;
@@ -144,20 +154,46 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
     }
   };
 
+  useEffect(
+    () => () => {
+      // A late response must not clear a different provider's catalog.
+      if (signOutRequest.current) {
+        signOutRequest.current.abort();
+        signOutRequest.current = null;
+        onSigningOutChange?.(false);
+      }
+    },
+    [endpoint, onSigningOutChange],
+  );
+
   const signOut = async () => {
+    const controller = new AbortController();
+    signOutRequest.current = controller;
+    onSigningOutChange?.(true);
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(endpoint, { method: "DELETE" });
+      const response = await fetch(endpoint, {
+        method: "DELETE",
+        signal: controller.signal,
+      });
       if (!response.ok) {
         throw new Error(await responseError(response));
       }
-      setStatus((await response.json()) as AuthStatus);
+      const next = (await response.json()) as AuthStatus;
+      if (controller.signal.aborted) return;
+      setStatus(next);
       setLogin(null);
+      onCredentialsChange?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!controller.signal.aborted)
+        setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        signOutRequest.current = null;
+        setLoading(false);
+        onSigningOutChange?.(false);
+      }
     }
   };
 
@@ -209,7 +245,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
           <button
             type="button"
             className="settings-btn settings-btn-danger"
-            disabled={loading}
+            disabled={props.disabled || loading}
             onClick={() => void signOut()}
           >
             {loading
@@ -221,7 +257,7 @@ export function CodexAuthField(props: { providerName: string; proxy?: string }) 
             type="button"
             className="settings-btn settings-btn-primary"
             data-testid="codex-auth-sign-in"
-            disabled={!providerName || loading}
+            disabled={props.disabled || !providerName || loading}
             onClick={() => void signIn()}
           >
             {loading

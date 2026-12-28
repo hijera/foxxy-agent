@@ -505,6 +505,11 @@
           "default": false,
           "description": "%cfg.autoApproveEdits.description%"
         },
+        "foxxycode.ideToolExecution": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.ideToolExecution.description%"
+        },
         "foxxycode.trackOpenFiles": {
           "type": "boolean",
           "default": true,
@@ -531,7 +536,7 @@
   "scripts": {
     "prepare-binary": "node scripts/prepare-binary.mjs",
     "prepare-binary:target": "node scripts/prepare-binary.mjs --target",
-    "compile": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js --sourcemap",
+    "compile": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js --sourcemap && esbuild src/hooks/hookProcess.ts --bundle --platform=node --format=cjs --outfile=out/hooks/hookProcess.js --sourcemap",
     "build": "npm run prepare-binary && npm run compile",
     "build:target": "node scripts/prepare-binary.mjs --target",
     "package": "npm run prepare-binary && npm run compile && vsce package",

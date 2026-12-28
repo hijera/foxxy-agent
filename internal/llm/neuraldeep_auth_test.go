@@ -397,6 +397,7 @@ func TestNewProviderNeuralDeepFallsBackToAuthFile(t *testing.T) {
 }
 
 func TestListModelsNeuralDeepFallsBackToAuthFile(t *testing.T) {
+	t.Setenv(EnvNeuralDeepHubURL, "https://hub.example")
 	var gotAuth string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/models" {
@@ -418,7 +419,7 @@ func TestListModelsNeuralDeepFallsBackToAuthFile(t *testing.T) {
 		t.Fatalf("ListModels: %v", err)
 	}
 	if len(models) != 2 || gotAuth != "Bearer sk-file" {
-		t.Fatalf("models=%v auth=%q, want 2 models fetched with the file key", models, gotAuth)
+		t.Fatal("expected 2 models fetched with the stored login")
 	}
 }
 

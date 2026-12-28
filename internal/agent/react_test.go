@@ -160,6 +160,9 @@ func TestToolKind(t *testing.T) {
 		name, want string
 	}{
 		{"read", "read"},
+		{"print_tree", "read"},
+		{"svn_add", "write"},
+		{"svn_status", "other"},
 		{"glob", "read"},
 		{"grep", "read"},
 		{"foxxycode_docs_search", "read"},
@@ -3037,11 +3040,12 @@ func TestSessionBypassFromTheDialogCoversTheRestOfTheBatch(t *testing.T) {
 type settingsHarness struct {
 	mgr       *session.Manager
 	sessionID string
+	loop      *Agent
 	mu        sync.Mutex
 	providers map[string]*scriptedProvider
 	// onBuild, when set, runs whenever the agent builds a provider for an
 	// API model id, before the provider is handed back.
-	onBuild func(apiModel string)
+	onBuild func(apiModel string) error
 }
 
 func newSettingsHarness(t *testing.T, models ...string) *settingsHarness {
@@ -3076,13 +3080,18 @@ func newSettingsHarnessWith(t *testing.T, tune func(*config.Config), models ...s
 	h := &settingsHarness{providers: map[string]*scriptedProvider{}}
 	runner := func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, snd acp.UpdateSender) (string, error) {
 		loop := NewAgent(cfg, st, snd, slog.Default())
+		h.mu.Lock()
+		h.loop = loop
+		h.mu.Unlock()
 		loop.SetSubagentRuntime(h.mgr)
 		loop.SetProviderFactory(func(in llm.ProviderInput) (llm.Provider, error) {
 			h.mu.Lock()
 			onBuild := h.onBuild
 			h.mu.Unlock()
 			if onBuild != nil {
-				onBuild(in.Model)
+				if err := onBuild(in.Model); err != nil {
+					return nil, err
+				}
 			}
 			return h.provider(in.Model), nil
 		})
@@ -3236,9 +3245,9 @@ func TestSwitchBeforeTheFirstRequestReachesIt(t *testing.T) {
 func TestSwitchDuringTheRebuildReachesTheRequest(t *testing.T) {
 	h := newSettingsHarness(t, "fake/a", "fake/b", "fake/c")
 	var once sync.Once
-	h.onBuild = func(apiModel string) {
+	h.onBuild = func(apiModel string) error {
 		if apiModel != "b" {
-			return
+			return nil
 		}
 		once.Do(func() {
 			c := "fake/c"
@@ -3246,12 +3255,35 @@ func TestSwitchDuringTheRebuildReachesTheRequest(t *testing.T) {
 				t.Errorf("switch the model: %v", err)
 			}
 		})
+		return nil
 	}
 	h.provider("a").steps = []scriptStep{switchModelDuring(t, h, "fake/b", "written by a")}
 	h.provider("c").steps = []scriptStep{answerStep("written by c")}
 	h.prompt(t, "go")
 	if a, b, c := h.provider("a").calls, h.provider("b").calls, h.provider("c").calls; a != 1 || b != 0 || c != 1 {
 		t.Fatalf("requests served: a=%d b=%d c=%d, want the step after the switches on c", a, b, c)
+	}
+}
+
+func TestFailedSwitchKeepsTheServingModelsWindow(t *testing.T) {
+	h := newSettingsHarnessWith(t, func(cfg *config.Config) {
+		cfg.Models[0].MaxContextTokens = 1_000_000
+		cfg.Models[1].MaxContextTokens = 50
+		cfg.Compaction.Model = "fake/a"
+	}, "fake/a", "fake/b")
+	h.seedExchanges(4, "fake/a")
+	var attempts atomic.Int32
+	h.onBuild = func(model string) error {
+		if model == "b" {
+			attempts.Add(1)
+			return fmt.Errorf("model b unavailable")
+		}
+		return nil
+	}
+	h.provider("a").steps = []scriptStep{switchModelDuring(t, h, "fake/b", "first"), answerStep("done")}
+	h.prompt(t, "go")
+	if attempts.Load() == 0 || h.provider("a").calls != 2 || h.compacted() {
+		t.Fatalf("switch attempts=%d calls on a=%d compacted=%v, want both requests on a without compaction", attempts.Load(), h.provider("a").calls, h.compacted())
 	}
 }
 
@@ -3684,5 +3716,51 @@ func TestRestrictedTurnIsConfinedAndIgnoresGrants(t *testing.T) {
 	}
 	if len(snd.asked) != 1 {
 		t.Fatalf("the surface was asked %d times, want once for run_command", len(snd.asked))
+	}
+}
+
+func TestTodoCardSnapshotsSurvivePlanChanges(t *testing.T) {
+	dir := t.TempDir()
+	st := &session.State{ID: "sess_todo_cards", CWD: dir, Mode: session.ModeAgent, SessionDir: dir}
+	sender := &todoSnapshotSender{}
+	ag := NewAgent(&config.Config{}, st, sender, nil)
+	mode := string(session.ModeAgent)
+	for _, step := range []struct {
+		name, input, first, status string
+		count                      int
+	}{
+		{todo.ToolNamePlanReplace, `{"markdown":"- A"}`, "A", "pending", 1},
+		{todo.ToolNameItemAdd, `{"content":"B"}`, "A", "pending", 2},
+		{todo.ToolNameItemMove, `{"from_index":1,"to_index":0}`, "B", "pending", 2},
+		{todo.ToolNameItemRemove, `{"index":0}`, "B", "pending", 2},
+		{todo.ToolNamePlanRead, `{}`, "A", "pending", 1},
+		{todo.ToolNamePlanArchive, `{}`, "A", "completed", 1},
+	} {
+		sender.updates = nil
+		_, err := ag.executeToolCall(context.Background(), llm.ToolCall{ID: step.name, Name: step.name, InputJSON: step.input}, ag.buildToolEnv(mode, dir), mode, st.ID, false, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		meta, err := session.ReadToolCallMeta(dir, step.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := meta.PlanSnapshot
+		if len(rows) != step.count || rows[0].Content != step.first || rows[0].Status != step.status {
+			t.Fatalf("%s snapshot = %+v", step.name, rows)
+		}
+		var sent []acp.PlanEntry
+		for _, update := range sender.updates {
+			if event, ok := update.(acp.ToolCallStatusUpdate); ok && event.Status == "completed" {
+				data, _ := event.Meta["foxxycode"].(map[string]interface{})
+				sent, _ = data["todoPlan"].([]acp.PlanEntry)
+			}
+		}
+		if !reflect.DeepEqual(sent, rows) {
+			t.Fatalf("%s SSE = %+v, persisted = %+v", step.name, sent, rows)
+		}
+	}
+	if len(st.GetPlan()) != 0 {
+		t.Fatal("archive left an active plan")
 	}
 }

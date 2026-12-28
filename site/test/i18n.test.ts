@@ -9,7 +9,7 @@ type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 const repo = resolve(__dirname, "../..");
 const CYRILLIC = /[Ѐ-ӿ]/;
 // Keys whose values are identifiers or shared names, the same in both languages.
-const SHARED_KEYS = new Set(["chips", "id", "doc", "github", "site", "coddySite", "title"]);
+const SHARED_KEYS = new Set(["id", "doc", "github", "site", "coddySite", "title"]);
 
 function shape(value: Json): Json {
   if (Array.isArray(value)) return value.map(shape);

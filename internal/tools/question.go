@@ -111,31 +111,41 @@ func decodeQuestionPrompts(raw json.RawMessage, depth int) ([]acp.QuestionPrompt
 	return nil, fmt.Errorf("parse args: questions must be an array of question objects")
 }
 
-func executeQuestion(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
+// NormalizeQuestionPrompts decodes and validates the exact questions the local
+// tool will show, including the model's tolerated object and string encodings.
+func NormalizeQuestionPrompts(argsJSON string) ([]acp.QuestionPrompt, error) {
 	args, err := tooling.ParseArgs[questionArgs](argsJSON)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	questions, err := decodeQuestionPrompts(args.Questions, 0)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if len(questions) == 0 {
-		return "", fmt.Errorf("questions must be non-empty")
+		return nil, fmt.Errorf("questions must be non-empty")
 	}
 	for i := range questions {
 		q := &questions[i]
 		if strings.TrimSpace(q.Question) == "" {
-			return "", fmt.Errorf("question %d: question text is required", i)
+			return nil, fmt.Errorf("question %d: question text is required", i)
 		}
 		if len(q.Options) == 0 {
-			return "", fmt.Errorf("question %d: at least one option is required", i)
+			return nil, fmt.Errorf("question %d: at least one option is required", i)
 		}
 		for j, o := range q.Options {
 			if strings.TrimSpace(o.Label) == "" {
-				return "", fmt.Errorf("question %d option %d: label is required", i, j)
+				return nil, fmt.Errorf("question %d option %d: label is required", i, j)
 			}
 		}
+	}
+	return questions, nil
+}
+
+func executeQuestion(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
+	questions, err := NormalizeQuestionPrompts(argsJSON)
+	if err != nil {
+		return "", err
 	}
 	if env.Sender == nil {
 		return "", fmt.Errorf("question requires a connected client")

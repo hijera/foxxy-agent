@@ -91,6 +91,7 @@ function heldStream() {
 // What the server lists: a session is there from its first send, under the
 // title derived from its first message until describe names it.
 const serverSessions: SessionRow[] = [];
+let titleEnabled: boolean | undefined;
 let releaseDescribe: (body: unknown) => void = () => {};
 const describeCalls: Array<{ url: string; sid: string | null }> = [];
 
@@ -100,6 +101,9 @@ const fetchMock = vi.fn(
     const url = new URL(raw, "http://foxxycode.test");
     const sid = new Headers(init?.headers).get("X-FoxxyCode-Session-ID");
     if (raw === "/foxxycode/events") return heldStream();
+    if (url.pathname === "/foxxycode/config") {
+      return json({ title: { enable: titleEnabled } });
+    }
     if (raw === "/v1/models") return json({ data: [] });
     if (raw.startsWith("/foxxycode/sessions?")) {
       return json({ sessions: serverSessions });
@@ -144,6 +148,7 @@ beforeEach(() => {
   localStorage.clear();
   history.replaceState(null, "", "/");
   describeCalls.length = 0;
+  titleEnabled = undefined;
   serverSessions.length = 0;
   releaseDescribe = () => {};
   fetchMock.mockClear();
@@ -154,6 +159,24 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
+});
+
+test("title.enable=false sends the prompt without requesting a title", async () => {
+  titleEnabled = false;
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([u]) => u === "/foxxycode/config")).toBe(
+      true,
+    ),
+  );
+  fireEvent.click(screen.getByTestId("send"));
+  await waitFor(() => expect(serverSessions).toHaveLength(1));
+  expect(describeCalls).toHaveLength(0);
+  expect(screen.getByTestId("title-pending").textContent).toBe("named");
 });
 
 test("a new chat shows a placeholder for its name until describe answers", async () => {

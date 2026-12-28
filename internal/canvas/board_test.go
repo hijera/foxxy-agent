@@ -36,7 +36,7 @@ func workspace(t *testing.T, files ...string) (ws, bundle string) {
 func boardOn(t *testing.T, files ...string) Ref {
 	t.Helper()
 	ws, bundle := workspace(t, files...)
-	if err := createCanvasFile(ws, "design/board.canvas"); err != nil {
+	if _, err := createCanvasFile(ws, "design/board.canvas"); err != nil {
 		t.Fatal(err)
 	}
 	return Ref{Bundle: bundle, Workspace: ws, File: "design/board.canvas"}
@@ -80,7 +80,7 @@ func TestShowWithoutAFileMakesOneNamedAfterThePagesFolder(t *testing.T) {
 
 func TestANewBoardTakesTheNextFreeName(t *testing.T) {
 	ws, bundle := workspace(t, "site/index.html")
-	if err := createCanvasFile(ws, "canvas/site.canvas"); err != nil {
+	if _, err := createCanvasFile(ws, "canvas/site.canvas"); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Show(Ref{Bundle: bundle, Workspace: ws}, ShowRequest{Path: "site/index.html"})
@@ -422,7 +422,7 @@ func TestRotateMovesTheFrameToANewGeneration(t *testing.T) {
 
 func TestOpenMakesAFileTheOneTheAgentShowsOn(t *testing.T) {
 	ref := boardOn(t, "site/index.html")
-	if err := createCanvasFile(ref.Workspace, "plans/flow.canvas"); err != nil {
+	if _, err := createCanvasFile(ref.Workspace, "plans/flow.canvas"); err != nil {
 		t.Fatal(err)
 	}
 	other := ref
@@ -461,7 +461,7 @@ func TestTheBookkeepingOfAnotherWorkspaceDoesNotApply(t *testing.T) {
 	}
 	// The chat moved to a worktree with the same files.
 	other, _ := workspace(t, "site/index.html")
-	if err := createCanvasFile(other, ref.File); err != nil {
+	if _, err := createCanvasFile(other, ref.File); err != nil {
 		t.Fatal(err)
 	}
 	if cur, _ := Current(ref.Bundle, other); cur != "" {
@@ -473,5 +473,245 @@ func TestTheBookkeepingOfAnotherWorkspaceDoesNotApply(t *testing.T) {
 	}
 	if got := st.in(other); got.Roots != nil || got.Current != "" {
 		t.Fatalf("the roots of another workspace apply: %+v", got)
+	}
+}
+
+func TestNewBoardRollbackKeepsOtherSessionsWrite(t *testing.T) {
+	ws, bundle := workspace(t, "site/a.html")
+	ref := Ref{Workspace: ws, Bundle: bundle}
+	other := Ref{Workspace: ws, Bundle: t.TempDir()}
+	var first string
+	pick := func(st State) (string, bool, error) {
+		name, fresh, err := currentOrNew(ws, st, "site/a.html")
+		if first == "" {
+			first = name
+			// A second session wins this candidate before the first can create it.
+			if _, err := Show(other, ShowRequest{Path: "site/a.html"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return name, fresh, err
+	}
+	var out Board
+	err := mutate(ref, pick, func(b *Board) (string, error) {
+		if b.File == first {
+			t.Fatal("the losing session acquired the winner's file")
+		}
+		if fileLockFor(ws, b.File).TryLock() {
+			t.Fatal("the new board was published without holding its lock")
+		}
+		return "", ErrFrameNotFound
+	}, func() string { return ReasonUpdated }, &out, nil)
+	if !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("failed show: %v", err)
+	}
+	other.File = first
+	if got, err := Load(other); err != nil || len(got.Frames) != 1 {
+		t.Fatalf("lost the other session's board: %+v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "canvas", "site-2.canvas")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("left a failed board behind: %v", err)
+	}
+}
+
+func TestNewBoardRollbackPreservesExternalEdit(t *testing.T) {
+	ws, bundle := workspace(t, "a.html")
+	ref := Ref{Workspace: ws, Bundle: bundle, File: "a.canvas"}
+	var out Board
+	const edit = `{"nodes":[],"metadata":true}`
+	err := createAndMutate(ref, func(*Board) (string, error) {
+		writeFile(t, ws, ref.File, edit)
+		return "", ErrFrameNotFound
+	}, &Change{}, &out)
+	if !errors.Is(err, ErrFrameNotFound) {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(ws, ref.File)); err != nil || string(raw) != edit {
+		t.Fatalf("lost external edit: %q %v", raw, err)
+	}
+}
+
+func TestConcurrentFirstShowGetsDistinctFiles(t *testing.T) {
+	ws, _ := workspace(t, "site/a.html")
+	start := make(chan struct{})
+	files := make(chan string, 8)
+	for i := 0; i < cap(files); i++ {
+		ref := Ref{Workspace: ws, Bundle: t.TempDir()}
+		go func() {
+			<-start
+			r, err := Show(ref, ShowRequest{Path: "site/a.html"})
+			if err != nil || !r.Created {
+				t.Errorf("first show: created=%v err=%v", r.Created, err)
+			}
+			files <- r.Board.File
+		}()
+	}
+	close(start)
+	seen := map[string]bool{}
+	for i := 0; i < cap(files); i++ {
+		name := <-files
+		if seen[name] {
+			t.Errorf("duplicate board %q", name)
+		}
+		seen[name] = true
+	}
+}
+
+func TestFrameRootSurvivesRenameAndOtherBoardWithSharedPrefix(t *testing.T) {
+	ref := boardOn(t, "site/a.html", "site/b.html")
+	for _, name := range []string{"a.canvas", "a.canvas#x.canvas"} {
+		ref.File = name
+		if err := Ensure(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Show(ref, ShowRequest{Path: "site/a.html", Root: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := ref
+	other.File = "a.canvas"
+	if _, err := Open(other); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := FrameOf(ref, r.Frame.ID); err != nil || f.Root != "" {
+		t.Fatalf("other board changed root: %+v %v", f, err)
+	}
+	req := ShowRequest{Path: "site/a.html", FrameID: r.Frame.ID, Title: "new"}
+	if got, err := Show(ref, req); err != nil || got.Frame.Root != "" {
+		t.Fatalf("rename changed root: %+v %v", got.Frame, err)
+	}
+	req.Path = "site/b.html"
+	if got, err := Show(ref, req); err != nil || got.Frame.Root != "site" {
+		t.Fatalf("replacement inherited root: %+v %v", got.Frame, err)
+	}
+}
+
+func TestNodeSizeWithDeviceField(t *testing.T) {
+	b := Board{Frames: []Frame{{ID: "a"}}}
+	device, w, h := "", 800, 600
+	change := NodeChange{ID: "a", Device: &device, Width: &w, Height: &h}
+	if err := applyNodeChange(&b, change); err != nil || b.Frames[0].Width != w || b.Frames[0].Height != h {
+		t.Fatalf("custom size: %+v %v", b.Frames[0], err)
+	}
+	device = DevicePhone
+	if err := applyNodeChange(&b, change); err == nil {
+		t.Fatal("accepted both a device and a size")
+	}
+}
+
+func TestEmptyBoardBundleCannotUseCurrentDirectory(t *testing.T) {
+	ws, _ := workspace(t, "page.html")
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(sessionMetaFile, []byte(`{"cwd":"other"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "  "} {
+		bundle := BoardBundle(dir)
+		if bundle != "" || SessionIDOfBundle(dir) != "" || ChatWorkspace(bundle) != "" {
+			t.Errorf("unexpected bundle %q, id %q, workspace %q", bundle, SessionIDOfBundle(dir), ChatWorkspace(bundle))
+		}
+		if _, err := Show(Ref{Bundle: bundle, Workspace: ws}, ShowRequest{Path: "page.html"}); err == nil {
+			t.Error("Show accepted missing bundle")
+		}
+	}
+	if _, err := os.Stat(FileName); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected canvas state: %v", err)
+	}
+}
+
+func TestShowInfersDeviceForPresetDimensions(t *testing.T) {
+	ref := boardOn(t, "page.html")
+	res, err := Show(ref, ShowRequest{Path: "page.html", Width: 390, Height: 844})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Frame.Device != DevicePhone || len(res.Board.Frames) != 1 || res.Board.Frames[0].Device != res.Frame.Device {
+		t.Fatalf("frame=%+v board=%+v", res.Frame, res.Board.Frames)
+	}
+}
+
+func TestLoadMatchesFrameToRevisionDuringShow(t *testing.T) {
+	ref := boardOn(t, "site/a.html", "site/b.html")
+	res, err := Show(ref, ShowRequest{Path: "site/a.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	defer func() { close(done); wg.Wait() }()
+	for j := 0; j < 3; j++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				b, e := Load(ref)
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				fr, ok := b.Frame(res.Frame.ID)
+				if !ok {
+					t.Errorf("missing frame at revision %d", b.Revision)
+					return
+				}
+				if (fr.Path == "site/a.html") != (b.Revision%2 == 1) {
+					t.Errorf("torn read: rev=%d gen=%d path=%s", b.Revision, fr.Gen, fr.Path)
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < 20 && !t.Failed(); i++ {
+		r, e := Show(ref, ShowRequest{Path: []string{"site/b.html", "site/a.html"}[i%2], FrameID: res.Frame.ID})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if r.Board.Revision != int64(i+2) {
+			t.Fatal("unexpected revision")
+		}
+	}
+}
+
+func TestChangeListenerCanLoadCommittedBoard(t *testing.T) {
+	ref := boardOn(t, "index.html")
+	var revision int64
+	defer OnChange(func(c Change) {
+		if c.SessionID != filepath.Base(ref.Bundle) || c.File != ref.File {
+			return
+		}
+		b, err := Load(ref)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		revision = b.Revision
+	})()
+	res, err := Show(ref, ShowRequest{Path: "index.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision != res.Board.Revision {
+		t.Fatalf("listener read revision %d, want %d", revision, res.Board.Revision)
+	}
+}
+
+func TestOpenLeavesNewerBookkeepingUntouched(t *testing.T) {
+	ref := boardOn(t, "site/page.html")
+	path := filepath.Join(ref.Bundle, FileName)
+	const raw = `{"version":2,"future":true}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ref); err == nil {
+		t.Fatal("opened unsupported state")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != raw {
+		t.Fatalf("state changed: %q, %v", got, err)
 	}
 }

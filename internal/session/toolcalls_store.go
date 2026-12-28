@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/svn"
 )
 
 const toolCallMetaVersion = 1
@@ -146,7 +147,7 @@ func WriteToolCallMeta(sessionDir, toolCallID string, meta ToolCallMeta) error {
 	return writeJSONAtomic(filepath.Join(dir, "meta.json"), meta)
 }
 
-// WriteToolCallPlanSnapshot stores the final todo state that a mutating tool call produced.
+// WriteToolCallPlanSnapshot stores the rows shown for this call, including removed or archived rows.
 // It lets historical tool cards render their original rows after later plan mutations.
 // A call whose meta.json does not exist yet gets a fresh one, so the snapshot may be
 // written before the call is marked started or finished.
@@ -313,6 +314,9 @@ func writeTextAtomic(path, text string) error {
 // call shows the same in both. A tool that only looks belongs in the "read"
 // case: a name left out is announced as "other" live and on replay alike.
 func ToolKind(name string) string {
+	if policy, ok := svn.ToolPolicy(name); ok {
+		return policy.Kind
+	}
 	switch name {
 	case "read", "keep_result", "glob", "grep", "print_tree", "websearch", "webfetch", "config_get", "config_changes", "foxxycode_docs_search", "foxxycode_docs_read":
 		return "read"

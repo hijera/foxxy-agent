@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -10,6 +11,7 @@ import (
 
 func TestBrowserToolsRegisteredWhenEnabled(t *testing.T) {
 	r := NewRegistryFor(&config.Config{Browser: config.BrowserConfig{Enabled: true}})
+	catalog := KnownToolNames()
 	for _, name := range []string{
 		"foxxycode_browser_navigate",
 		"foxxycode_browser_navigate_back",
@@ -30,6 +32,9 @@ func TestBrowserToolsRegisteredWhenEnabled(t *testing.T) {
 		"foxxycode_browser_screenshot",
 		"foxxycode_browser_close",
 	} {
+		if !slices.Contains(catalog, name) {
+			t.Errorf("known tools omit %q", name)
+		}
 		if _, ok := r.Get(name); !ok {
 			t.Errorf("tool %q not registered when browser is enabled", name)
 		}

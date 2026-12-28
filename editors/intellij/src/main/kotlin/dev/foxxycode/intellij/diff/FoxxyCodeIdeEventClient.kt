@@ -6,15 +6,24 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
  * Reads the foxxycode `GET /foxxycode/ide/events` Server-Sent-Events stream on a background daemon
  * thread and delivers parsed [FoxxyCodeEditEvent]s to [onEvent]. Reconnects with backoff until
  * [stop] is called. Pure `HttpURLConnection` (no extra deps), matching FoxxyCodeProcessManager.
+ *
+ * [handles] names the tools this client can execute through the IDE (the `?handles=` query
+ * parameter). The agent offers a call only while some subscriber declared it, but the
+ * `tool_execute` event is delivered to only one capable client. If that client
+ * answers `not_handled`, the agent runs the call locally.
  */
 class FoxxyCodeIdeEventClient(
     private val baseUrl: String,
+    private val handles: String = "write,edit,apply_patch,read,plan_write,mkdir,rm,mv,touch",
+    private val workspace: String = "",
+    val executorToken: String = "",
     private val onEvent: (FoxxyCodeEditEvent) -> Unit,
 ) {
     private val log = logger<FoxxyCodeIdeEventClient>()
@@ -45,7 +54,11 @@ class FoxxyCodeIdeEventClient(
 
     private fun eventsUrl(): String {
         val base = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
-        return base + "foxxycode/ide/events"
+        val params = mutableListOf<String>()
+        if (handles.isNotBlank()) params.add("handles=" + URLEncoder.encode(handles.trim(), StandardCharsets.UTF_8.name()))
+        if (workspace.isNotBlank()) params.add("workspace=" + URLEncoder.encode(workspace.trim(), StandardCharsets.UTF_8.name()))
+        val suffix = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+        return base + "foxxycode/ide/events" + suffix
     }
 
     private fun loop() {
@@ -66,6 +79,10 @@ class FoxxyCodeIdeEventClient(
 
     private fun readStream() {
         val conn = URI.create(eventsUrl()).toURL().openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        if (executorToken.isNotEmpty() && handles.isNotBlank()) {
+            conn.setRequestProperty("X-FoxxyCode-IDE-Token", executorToken)
+        }
         conn.connectTimeout = 3000
         conn.readTimeout = 0 // stream stays open
         conn.requestMethod = "GET"
@@ -108,6 +125,8 @@ class FoxxyCodeIdeEventClient(
         return try {
             val o = JsonParser.parseString(payload).asJsonObject
             fun str(key: String) = if (o.has(key) && !o.get(key).isJsonNull) o.get(key).asString else ""
+            fun num(key: String) =
+                if (o.has(key) && o.get(key).isJsonPrimitive) o.get(key).asLong else 0L
             val type = str("type")
             if (type.isEmpty()) return null
             FoxxyCodeEditEvent(
@@ -117,6 +136,11 @@ class FoxxyCodeIdeEventClient(
                 path = str("path"),
                 before = str("before"),
                 after = str("after"),
+                tool = str("tool"),
+                args = str("args"),
+                nonce = str("nonce"),
+                deadline = num("deadline"),
+                cwd = str("cwd"),
             )
         } catch (e: Exception) {
             log.warn("failed to parse ide event: ${e.message}")

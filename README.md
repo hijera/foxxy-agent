@@ -136,8 +136,10 @@ sudo apt-get install ./foxxycode_0.2.63_linux_amd64.deb   # или: sudo dnf ins
 
 **macOS** — Homebrew-каск из того же релиза:
 
+Если издатель настроил tap, замените **`owner/name`** его именем. Для установки без tap скачайте архив macOS из [релизов](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
 Можно также скачать архив для своей платформы из **[GitHub Releases](https://github.com/hijera/foxxy-agent/releases)** и добавить исполняемый файл **`foxxycode`** в **`PATH`**. Подробнее обо всех способах — **[`docs/getting-started/install.md`](docs/getting-started/install.md)**.
@@ -164,8 +166,10 @@ brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/downlo
 
 **Установка через Go (минимальный модуль без тегов `http` / `ui`)**
 
+Выполните команду в корне клона. Установка по версии через `@latest` несовместима с директивой `replace` в `go.mod`.
+
 ```bash
-go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest
+go install ./cmd/foxxycode
 ```
 
 Примечание: `go install` называет исполняемый файл по каталогу пакета (**`foxxycode`**). Чтобы получить **`foxxycode http`**, встроенный SPA, планировщик и память, используйте **архив релиза** или **соберите проект из исходников** (см. [Установку](#установка)).
@@ -716,14 +720,14 @@ echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":
 
 | Сборка | Где взять | Что внутри | Кому подходит |
 |--------|-----------|------------|---------------|
-| **Настольное приложение** | `foxxycode-desktop_<версия>_windows_amd64.zip` в [Releases](https://github.com/hijera/foxxy-agent/releases) | полный набор + `desktop` (окно WebView2, без консоли) | Тем, кому нужно обычное приложение с окном: чат, настройки, уведомления и звуковой сигнал, пошаговое знакомство при первом запуске. **Только Windows x64** |
+| **Настольное приложение** | `foxxycode-desktop_<версия>_windows_amd64.zip` или `foxxycode-desktop_<версия>_windows_amd64.msi` (с CLI) в [Releases](https://github.com/hijera/foxxy-agent/releases) | полный набор + `desktop` (окно WebView2, без консоли) | Тем, кому нужно обычное приложение с окном: чат, настройки, уведомления и звуковой сигнал, пошаговое знакомство при первом запуске. **Только Windows x64** |
 | **Релизный архив CLI** | `foxxycode_<версия>_<ос>_<арх>.{tar.gz,zip}` в [Releases](https://github.com/hijera/foxxy-agent/releases) | `http ui scheduler memory cli browser gateway` | **Вариант по умолчанию для большинства.** Консоль в терминале (`foxxycode`), веб-интерфейс (`foxxycode http` → `http://127.0.0.1:12345/`), планировщик, память, браузерный инструмент, шлюз мессенджеров (`foxxycode gateway`). Linux, Windows, macOS (Intel и Apple Silicon) |
 | **Плагин IDE** | zip для IntelliJ и `.vsix` для VS Code приложены к тому же GitHub Release. Для IntelliJ есть [репозиторий плагинов](docs/contributing/release-setup.md#5-intellij-plugin-repository-automatic-updates) с автообновлением: добавьте `https://hijera.github.io/foxxy-agent/updatePlugins.xml` в **Settings → Plugins → ⚙ → Manage Plugin Repositories** | тот же полный набор, без `cli` и `gateway` | Тем, кто работает внутри редактора: панель чата, контекст открытых файлов, `@terminal`, перетаскивание файлов, нативные inline-diff в IntelliJ. Исполняемый файл уже внутри плагина — ставить отдельно не нужно |
 | **Docker-образ** | `ghcr.io/hijera/foxxy-agent` (`latest`, `X.Y.Z`; linux/amd64 и linux/arm64) | `http scheduler ui memory cli browser` | Серверу, команде и CI: один общий экземпляр с веб-интерфейсом, рабочий каталог монтируется томом. **Chrome в образе нет** — для браузерного инструмента соберите производный образ; тега `gateway` тоже нет |
 | **Полная сборка из исходников** | `make build TAGS="http ui scheduler memory cli browser gateway"` | то же, что в релизном архиве | Тем, кто правит код форка или собирает под платформу, которой нет в релизах |
 | **Лёгкая сборка, только ACP** | `make build` (без тегов) | ACP-сервер, сессии, промпты, инструменты | Встраиванию в редактор или скрипт по ACP и минимальным контейнерам (`scratch`, distroless, ФС только для чтения): нет HTTP, SPA, планировщика и памяти — самый маленький исполняемый файл |
 | **Шлюз мессенджеров** | уже в релизном архиве CLI и настольном приложении; лёгкая своя сборка: `make build TAGS="http ui scheduler memory gateway.telegram"` либо `docker-compose.dev.yml` | подкоманда `foxxycode gateway` | Телеграм-боту с изолированными сессиями пользователей. Тега `gateway` нет только в публикуемом Docker-образе — для него соберите свой образ |
-| **`go install`** | `go install github.com/hijera/foxxycode-agent/cmd/foxxycode@latest` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
+| **`go install`** | `go install ./cmd/foxxycode` | без опциональных тегов | Быстрой пробе, когда нужен только ACP. Ни `foxxycode http`, ни SPA, ни планировщика в такой сборке не будет — для них берите релизный архив |
 
 Собрать нестандартный набор помогает мастер **`python scripts/build.py`** (русскоязычное меню,
 пресеты тегов и выбор целевых платформ) — см. **[docs/contributing/build.md](docs/contributing/build.md#interactive-build-wizard)**.

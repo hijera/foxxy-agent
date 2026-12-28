@@ -56,9 +56,7 @@ func TestCapabilityRefusals(t *testing.T) {
 	}
 }
 
-func TestCapabilityKeyIsNotTheMediaKey(t *testing.T) {
-	// The HTTP server derives this key from the same secret as the media key;
-	// the derivation is domain-separated so one token never passes for the other.
+func TestCapabilityKeyDerivationIsDeterministic(t *testing.T) {
 	if a, b := string(DeriveKey([]byte("secret"))), string(DeriveKey([]byte("secret"))); a != b {
 		t.Fatal("key derivation is not deterministic")
 	}

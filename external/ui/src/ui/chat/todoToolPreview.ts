@@ -8,8 +8,9 @@ export type TodoPlanEntry = {
 export type TodoToolPreview =
   | {
       variant: "item";
-      /** 1-based position of the updated row. */
+      /** 1-based position, or 0 for an append without a snapshot. */
       position: number;
+      fromPosition?: number;
       /** Plan length; 0 when the row was rebuilt from the call arguments alone. */
       total: number;
       /** A row with empty content was rebuilt from the arguments: the caller labels it. */
@@ -48,11 +49,10 @@ function objectArgs(text: string | undefined): Record<string, unknown> | null {
   }
 }
 
-function itemIndex(args: Record<string, unknown> | null): number | null {
-  const index = args?.index;
-  return typeof index === "number" && Number.isInteger(index) && index >= 0
-    ? index
-    : null;
+function validIndex(value: unknown, min = 0): value is number {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= min
+  );
 }
 
 /** Validates untyped HTTP/SSE data before it enters the transcript state. */
@@ -103,10 +103,8 @@ export function parsePlanMarkdown(markdown: string): TodoPlanEntry[] {
 }
 
 export function isTodoPreviewTool(toolName: string): boolean {
-  const name = toolName.trim().toLowerCase();
-  return (
-    name === "foxxycode_todo_item_update" ||
-    name === "foxxycode_todo_plan_replace"
+  return /^foxxycode_todo_(item_(add|update|remove|move)|plan_(read|replace|archive))$/.test(
+    toolName.trim().toLowerCase(),
   );
 }
 
@@ -120,40 +118,54 @@ export function buildTodoToolPreview(
   input: TodoToolPreviewInput,
 ): TodoToolPreview | null {
   const toolName = input.toolName.trim().toLowerCase();
+  if (!isTodoPreviewTool(toolName)) return null;
   const entries = normalizeTodoPlanSnapshot(input.planSnapshot);
   const args = objectArgs(input.argsText);
 
-  if (toolName === "foxxycode_todo_item_update") {
-    const index = itemIndex(args);
-    if (index === null) return null;
-    if (entries && entries.length > 0) {
-      if (index >= entries.length) return null;
-      return {
-        variant: "item",
-        position: index + 1,
-        total: entries.length,
-        entries: [entries[index]!],
-      };
+  if (toolName.startsWith("foxxycode_todo_item_")) {
+    if (!args) return null;
+    const total = entries?.length ?? 0;
+    const content = typeof args.content === "string" ? args.content.trim() : "";
+    let index: number;
+    let from: number | undefined;
+    if (toolName === "foxxycode_todo_item_add") {
+      if (!content) return null;
+      const after = args.after_index;
+      if (after != null && !validIndex(after, -1)) return null;
+      index = after == null ? total - 1 : after + 1;
+    } else if (toolName === "foxxycode_todo_item_move") {
+      if (!validIndex(args.from_index) || !validIndex(args.to_index))
+        return null;
+      from = args.from_index;
+      index = args.to_index;
+    } else {
+      if (!validIndex(args.index)) return null;
+      index = args.index;
     }
-    const content =
-      typeof args?.content === "string" ? args.content.trim() : "";
+    if (total && (index >= total || (from !== undefined && from >= total)))
+      return null;
     const status =
-      typeof args?.status === "string" && todoStatuses.has(args.status.trim())
-        ? args.status.trim()
-        : "pending";
+      from !== undefined || toolName === "foxxycode_todo_item_remove"
+        ? "unknown"
+        : typeof args.status === "string" &&
+            todoStatuses.has(args.status.trim())
+          ? args.status.trim()
+          : "pending";
     return {
       variant: "item",
       position: index + 1,
-      total: 0,
-      entries: [{ content, status }],
+      ...(from === undefined ? {} : { fromPosition: from + 1 }),
+      total,
+      entries: [entries?.[index] ?? { content, status }],
     };
   }
 
-  if (toolName === "foxxycode_todo_plan_replace") {
+  if (toolName.startsWith("foxxycode_todo_plan_")) {
     const rows =
       entries && entries.length > 0
         ? entries
-        : typeof args?.markdown === "string"
+        : toolName === "foxxycode_todo_plan_replace" &&
+            typeof args?.markdown === "string"
           ? parsePlanMarkdown(args.markdown)
           : [];
     if (rows.length === 0) return null;
@@ -169,4 +181,45 @@ export function buildTodoToolPreview(
   }
 
   return null;
+}
+
+// Only suppress the complete native response. A hook can replace the result
+// or append feedback even on success. Keep those responses and archive paths.
+export function isTodoBoilerplate(
+  name: string,
+  result: string,
+  rows: readonly TodoPlanEntry[],
+): boolean {
+  const text = result.trim();
+  switch (name) {
+    case "foxxycode_todo_item_add":
+      return /^added plan item \(\d+ rows total\)$/.test(text);
+    case "foxxycode_todo_item_remove":
+      return /^removed item at index \d+ \(\d+ items remaining\)$/.test(text);
+    case "foxxycode_todo_item_update":
+      return /^updated item \d+$/.test(text);
+    case "foxxycode_todo_item_move":
+      return /^(?:moved item from index \d+ to index \d+|item \d+ unchanged \(from_index equals to_index\))$/.test(
+        text,
+      );
+    case "foxxycode_todo_plan_replace":
+      return /^replaced todo plan with \d+ items$/.test(text);
+    case "foxxycode_todo_plan_read":
+      // Mirror FormatPlanMarkdown so an extra line is never discarded.
+      return (
+        text ===
+        rows
+          .map(({ status, content }) => {
+            const mark = status === "completed" ? "[x]" : "[ ]";
+            const detail =
+              status === "pending" || status === "completed"
+                ? ""
+                : " `" + status + "`";
+            return "- " + mark + " " + content + detail;
+          })
+          .join("\n")
+      );
+    default:
+      return false;
+  }
 }

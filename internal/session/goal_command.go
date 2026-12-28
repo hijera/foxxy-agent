@@ -73,11 +73,10 @@ func ParseGoalCommand(text string) GoalCommand {
 	arg = parseGoalOptions(arg, &cmd)
 	word, tail := cutGoalWord(arg)
 	if strings.EqualFold(word, "resume") && isGoalOption(tail) {
-		cmd.Kind = GoalCommandResume
 		if remaining := parseGoalOptions(tail, &cmd); remaining != "" && cmd.Err == "" {
 			cmd.Err = "unexpected text after /goal resume options"
 		}
-		return cmd
+		arg = word
 	}
 	word = strings.ToLower(arg)
 	switch {

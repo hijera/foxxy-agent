@@ -31,7 +31,11 @@ import { refusedSpawnAgentName } from "../chat/spawnAgentApproval";
 import type { TranscriptFile } from "../chat/types";
 import type { ToolArtifact } from "../chat/toolArtifacts";
 import { parseSpawnAgentArgs } from "../chat/spawnAgentDisplay";
-import type { TodoPlanEntry } from "../chat/todoToolPreview";
+import {
+  isTodoBoilerplate,
+  isTodoPreviewTool,
+  type TodoPlanEntry,
+} from "../chat/todoToolPreview";
 import {
   agentTaskName,
   agentTranscriptSessionId,
@@ -259,7 +263,7 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
   resultText?: string | undefined;
   fullResultText?: string | undefined;
   resultWasTruncated?: boolean | undefined;
-  /** Final todo state saved with this call, used by structured todo previews. */
+  /** Todo rows saved with this call, used by structured todo previews. */
   todoPlan?: TodoPlanEntry[] | undefined;
   /** Pictures the call showed the model (`read` on an image file), previewed
    *  under the row. */
@@ -309,10 +313,11 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
           kind: props.kind,
           argsText: props.argsText,
           todoPlan: props.todoPlan,
+          status: (props.status || "").toLowerCase(),
         },
         props.argsText || "",
       ),
-    [props.argsText, props.kind, props.title, props.todoPlan],
+    [props.argsText, props.kind, props.title, props.todoPlan, props.status],
   );
   const status = (props.status || "").toLowerCase();
   const pendingLike = status === "pending" || status === "in_progress";
@@ -339,8 +344,10 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
 
   const rawNameLower = rawName.toLowerCase();
   const kindLower = (props.kind || "").trim().toLowerCase();
+  const isTodoTool = isTodoPreviewTool(rawNameLower);
   const isLoadSkillTool = rawNameLower === "load_skill";
-  const isShareFileTool = rawNameLower === "share_file" || kindLower === "share_file";
+  const isShareFileTool =
+    rawNameLower === "share_file" || kindLower === "share_file";
   const isWebSearchTool = rawNameLower === "websearch";
   const isWebFetchTool = rawNameLower === "webfetch";
   const isSchedulerToolCall = isSchedulerTool(rawNameLower);
@@ -549,7 +556,12 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
     const needsFullArgs =
       (isPatchTool && !patchContent) ||
       (isSpawnAgentTool && !spawnAgent && !pendingLike) ||
-      ((isWriteTool || isEditTool || isShellTool || isBrowserTool || isSvnTool) &&
+      ((isWriteTool ||
+        isEditTool ||
+        isShellTool ||
+        isBrowserTool ||
+        isSvnTool ||
+        isTodoTool) &&
         !!props.argsText &&
         !argsTextIsCompleteJSON);
     if (!needsFullArgs || !fetchFn || fetchAttemptedRef.current) return;
@@ -567,6 +579,7 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
     spawnAgent,
     pendingLike,
     isSvnTool,
+    isTodoTool,
     patchContent,
     props.argsText,
     props.toolCallId,
@@ -753,10 +766,18 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
     (!schedulerCard || searchLoading) &&
     !(
       status === "completed" &&
-      (toolPreview.kind === "todo" || toolPreview.kind === "plan_exit")
+      ((toolPreview.kind === "todo" &&
+        !props.resultWasTruncated &&
+        isTodoBoilerplate(
+          rawNameLower,
+          full || resultBody || "",
+          toolPreview.entries,
+        )) ||
+        toolPreview.kind === "plan_exit")
     ) &&
     !!(resultBody && resultBody.length > 0);
-  const hasConnectedResult = (showToolPreview || !!spawnAgent) && (showPatchResult || showResult);
+  const hasConnectedResult =
+    (showToolPreview || !!spawnAgent) && (showPatchResult || showResult);
   const backgroundTask = props.backgroundTask;
   // Present only for a spawn_agent row whose child session exists: the
   // parent transcript shows the wait, the child's own transcript shows the
@@ -887,7 +908,14 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
             <span className="thinking-head">
               {isBrowserTool && <BrowserIcon />}
               {isSvnTool && <SvnIcon />}
-              <span className={isShellTool ? "thinking-label thinking-label--shell" : "thinking-label"} title={displayLabel}>
+              <span
+                className={
+                  isShellTool
+                    ? "thinking-label thinking-label--shell"
+                    : "thinking-label"
+                }
+                title={displayLabel}
+              >
                 {displayLabel}
               </span>
               {trailElements.length > 0 ? (
@@ -986,8 +1014,11 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
                 {...(props.backgroundTask
                   ? { backgroundTask: props.backgroundTask }
                   : {})}
-                {...((props.onOpenSession || props.onOpenSubagentTranscript)
-                  ? { onOpenSession: props.onOpenSession || props.onOpenSubagentTranscript }
+                {...(props.onOpenSession || props.onOpenSubagentTranscript
+                  ? {
+                      onOpenSession:
+                        props.onOpenSession || props.onOpenSubagentTranscript,
+                    }
                   : {})}
               />
             ) : null}
@@ -1075,7 +1106,12 @@ export const ToolCallMessage = memo(function ToolCallMessage(props: {
       isShareFileTool &&
       props.artifacts &&
       props.artifacts.length > 0 ? (
-        <ToolArtifactCards artifacts={props.artifacts} {...(props.onMentionArtifact ? { onMention: props.onMentionArtifact } : {})} />
+        <ToolArtifactCards
+          artifacts={props.artifacts}
+          {...(props.onMentionArtifact
+            ? { onMention: props.onMentionArtifact }
+            : {})}
+        />
       ) : null}
     </div>
   );

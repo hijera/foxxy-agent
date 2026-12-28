@@ -129,6 +129,37 @@ func TestUISchemaModelHasReasoningFields(t *testing.T) {
 	}
 }
 
+func TestUISchemaLoggerComponentCanBeSaved(t *testing.T) {
+	props := config.UISchemaMap()["properties"].(map[string]any)
+	logger := props["logger"].(map[string]any)["properties"].(map[string]any)
+	row := logger["levels"].(map[string]any)["items"].(map[string]any)
+	level := row["properties"].(map[string]any)["level"].(map[string]any)
+	choices := level["enum"].([]string)
+	for _, value := range choices {
+		if value == "" {
+			t.Error("the form offers an empty component level")
+		}
+	}
+	// SchemaForm seeds a new row from the default, then the first enum value.
+	seed, ok := level["default"].(string)
+	if !ok {
+		seed = choices[0]
+	}
+	dto := config.ConfigToJSONDTO(&config.Config{})
+	dto.Logger.Levels = []config.LoggerComponentLevel{{Component: "gateway", Level: seed}}
+	data, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.ParseAndValidateConfigJSON(data, config.Paths{Home: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.Logger.Levels, dto.Logger.Levels) {
+		t.Fatalf("saved levels = %+v, want %+v", saved.Logger.Levels, dto.Logger.Levels)
+	}
+}
+
 func TestConfigJSONRoundTripAndYAML(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvFOXXYCODEHome, home)
@@ -291,6 +322,9 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 	doc := config.UISchemaMap()
 	compaction := doc["properties"].(map[string]interface{})["compaction"].(map[string]interface{})
 	props := compaction["properties"].(map[string]interface{})
+	if props["enable"].(map[string]interface{})["title"] == props["auto_enable"].(map[string]interface{})["title"] {
+		t.Error("manual and automatic compaction switches need distinct labels")
+	}
 
 	order := func(node map[string]interface{}) []string {
 		var got []string
@@ -310,6 +344,17 @@ func TestUISchemaCompactionOffersNoInTurnSection(t *testing.T) {
 
 	re := props["result_eviction"].(map[string]interface{})
 	reFields := re["properties"].(map[string]interface{})
+	var eviction config.ResultEviction
+	for field, expected := range map[string]any{
+		"enable":           eviction.IsEnabled(),
+		"keep_recent":      float64(eviction.EffectiveKeepRecent()),
+		"min_result_bytes": float64(eviction.EffectiveMinResultBytes()),
+		"start_percent":    float64(eviction.EffectiveStartPercent()),
+	} {
+		if got := reFields[field].(map[string]interface{})["default"]; got != expected {
+			t.Errorf("result_eviction.%s default = %v, want %v", field, got, expected)
+		}
+	}
 	want := []string{"enable", "keep_recent", "min_result_bytes", "start_percent"}
 	if got := order(re); !reflect.DeepEqual(got, want) || len(reFields) != len(want) {
 		t.Fatalf("result_eviction fields %v (order %v), want %v", reFields, got, want)
@@ -407,6 +452,7 @@ var updateTestdata = flag.Bool("update", false, "rewrite the agent and relay UI 
 // edit that leaves them behind fails here. Regenerate them with
 //
 //	go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update
+//	cd external/ui && npx prettier --write src/ui/i18n/__fixtures__/ui-schema.json
 func TestUISchemaTestdataIsCurrent(t *testing.T) {
 	for _, tc := range []struct {
 		path  string
@@ -435,8 +481,13 @@ func TestUISchemaTestdataIsCurrent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\nregenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", err)
 			}
-			got := strings.ReplaceAll(string(raw), "\r\n", "\n")
-			if got != pretty.String() {
+			// Prettier wraps short arrays in the SPA fixture differently from
+			// Go. Normalize whitespace only, preserving key order and values.
+			var got bytes.Buffer
+			if err := json.Indent(&got, bytes.TrimSpace(raw), "", "  "); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Bytes(), bytes.TrimSpace(pretty.Bytes())) {
 				t.Fatalf("%s is stale; regenerate with: go test ./internal/config -run '^TestUISchemaTestdataIsCurrent$' -update", tc.path)
 			}
 		})

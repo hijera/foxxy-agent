@@ -5,14 +5,14 @@ from pathlib import Path
 from upstream_ledger import SHA, load_yaml
 
 DEFAULT_STATE = "upstream-state.yaml"
+STATE_FIELDS = {"version", "upstream", "checkpoint", "target", "selective_ports"}
 
 
 def validate_state(document: dict) -> None:
     if not isinstance(document, dict):
         raise ValueError("State must be a mapping")
-    allowed = {"version", "upstream", "checkpoint", "target", "selective_ports"}
-    if set(document) - allowed:
-        raise ValueError("Unknown state fields: " + ", ".join(sorted(set(document) - allowed)))
+    if set(document) - STATE_FIELDS:
+        raise ValueError("Unknown state fields")
     if type(document.get("version")) is not int or document["version"] != 1:
         raise ValueError("State version must be 1")
     if not isinstance(document.get("upstream"), str) or not document["upstream"].strip():
@@ -49,7 +49,7 @@ def validate_state(document: dict) -> None:
 
 
 def state_from_text(text: str, source: str) -> dict:
-    document = load_yaml(text, source)
+    document = load_yaml(text, source, fields=STATE_FIELDS, kind="state")
     validate_state(document)
     return {"path": source, "present": True, **document}
 

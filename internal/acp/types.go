@@ -634,7 +634,8 @@ type PlanEntry struct {
 
 // MessageChunkUpdate sends a text chunk from agent or user.
 type MessageChunkUpdate struct {
-	SessionUpdate string       `json:"sessionUpdate"` // "agent_message_chunk" or "user_message_chunk"
+	FollowUp      bool         `json:"followUp,omitempty"` // A queued user chunk continuing the current turn.
+	SessionUpdate string       `json:"sessionUpdate"`      // "agent_message_chunk" or "user_message_chunk"
 	Content       ContentBlock `json:"content"`
 }
 

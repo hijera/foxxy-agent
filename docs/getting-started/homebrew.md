@@ -26,19 +26,32 @@ shape for that job; it is only the wrong shape for Homebrew's own repository.
 
 ## Installing today
 
+If the publisher provides a tap, replace **`owner/name`** with its name. Otherwise download the macOS archive from [Releases](https://github.com/hijera/foxxy-agent/releases).
+
 ```bash
-brew install --cask https://github.com/hijera/foxxy-agent/releases/latest/download/foxxycode.rb
+brew install owner/name/foxxycode
 ```
 
-Every release publishes **`foxxycode.rb`** beside the archives, rendered with the checksums of the two
-macOS archives of that same tag. This installs and upgrades by hand: Homebrew cannot see new
-versions of a cask it did not get from a tap, so a new release means running the command again.
+Each release publishes **`foxxycode.rb`** with checksums for both macOS archives.
+To test the cask from a checkout, run **`make brew VERSION=X.Y.Z`** and **`make brew-cask-check`**.
+To check a published tap, run **`make brew-cask-check BREW_TAP=owner/name`**. The check
+recognizes the `homebrew-` and `linuxbrew-` repository prefixes and keeps existing taps connected.
+The optional `--version X.Y.Z` flag of `scripts/check-homebrew-cask.sh` sets a minimum.
+Both versions must have three numeric components. The renderer accepts `SHA256SUMS`
+with LF or CRLF line endings. On a repository without releases, the Homebrew workflow
+warns and skips the local cask installation.
 
-A tap would let **`brew upgrade`** track releases on its own, and is also the documented home for
-anything Homebrew's official repositories decline
-([Package Acceptance Policy](https://docs.brew.sh/Package-Acceptance-Policy#scope-and-third-party-taps)).
-This fork deliberately has none: a tap is a second repository to keep current, and the release
-asset above already installs and upgrades with one command.
+For automatic publication, create **`owner/homebrew-name`** with a **`main`** branch.
+In the source repository's GitHub Actions settings, set the **`HOMEBREW_TAP`** variable to
+**`owner/name`** and the **`HOMEBREW_TAP_DEPLOY_KEY`** secret to an SSH private key with write access to that tap.
+After uploading release assets the workflow updates the cask and checks installation on macOS.
+The publisher keeps a newer release in the tap. It accepts a trailing comment on the
+`version "X.Y.Z"` line and stops without writing if the version is missing, ambiguous or unsupported.
+It also stops if `Casks` or `Casks/foxxycode.rb` is a symbolic link.
+When rebuilding an older tag that lacks `scripts/publish-homebrew-tap.sh`, the workflow
+uploads the release files, warns and skips the tap update and installation check.
+Leaving the variable unset limits publication to GitHub Releases.
+Run **`brew upgrade --cask foxxycode`** to upgrade from the tap.
 
 ## The formula
 

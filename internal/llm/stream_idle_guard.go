@@ -49,7 +49,14 @@ func (g *streamIdleGuard) Complete(ctx context.Context, messages []Message, tool
 	return g.inner.Complete(ctx, messages, tools)
 }
 
+// The guard needs its own callback even when the caller supplied none.
+// Let the inner retry wrapper distinguish progress from delivery.
+type idleGuardOnlyKey struct{}
+
 func (g *streamIdleGuard) Stream(ctx context.Context, messages []Message, tools []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
+	if onChunk == nil {
+		ctx = context.WithValue(ctx, idleGuardOnlyKey{}, true)
+	}
 	gctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 

@@ -201,11 +201,12 @@ func (s *inTurnFeatureState) providerRefusesAboveWhatItServes() error {
 // parallel at each of steps steps and then answers, on a window of window tokens
 // that a provider refusing above refuseAt tokens (0: never) serves.
 type inTurnLongTurn struct {
-	window   int
-	steps    int
-	fanOut   int
-	refuseAt int
-	evictOff bool
+	afterCompact bool
+	window       int
+	steps        int
+	fanOut       int
+	refuseAt     int
+	evictOff     bool
 	// followUp, when set, is queued as the model starts step followUpAt, the way
 	// a user types into a running turn.
 	followUp   string
@@ -287,6 +288,11 @@ func (d inTurnLongTurn) run(tempDir func() (string, error)) (*inTurnWorld, error
 	if d.goalTurn != nil {
 		w.st.SetTurnGoal(d.goalTurn)
 	}
+	if d.afterCompact {
+		if _, err := w.ag.runCompactCommand(context.Background(), compactCommandArgs{}, "/compact"); err != nil {
+			return nil, err
+		}
+	}
 	w.stop, w.runErr = w.ag.Run(context.Background(), []acp.ContentBlock{{Type: "text", Text: inTurnPrompt}})
 	return w, nil
 }
@@ -296,9 +302,10 @@ func (s *inTurnFeatureState) promptIsAGoalContinuation() error {
 	return nil
 }
 
-func (s *inTurnFeatureState) userSendsOnePrompt() error {
+func (s *inTurnFeatureState) sendPrompt(afterCompact bool) error {
 	w, err := inTurnLongTurn{
-		window: s.window, steps: s.steps, fanOut: s.fanOut, refuseAt: s.refuseAt, evictOff: s.evictOff,
+		afterCompact: afterCompact,
+		window:       s.window, steps: s.steps, fanOut: s.fanOut, refuseAt: s.refuseAt, evictOff: s.evictOff,
 		followUp: s.followUp, followUpAt: s.followUpAt, goalTurn: s.goalTurn,
 	}.run(s.tempDir)
 	if err != nil {
@@ -431,7 +438,7 @@ func (s *inTurnFeatureState) firstSummaryRowStartsWithThePromptNotTheFollowUp() 
 // the prompt in front.
 func firstRowCarriesThePromptOnly(rows []llm.Message) error {
 	for i, m := range rows {
-		prompt, _, ok := session.SplitInTurnSummary(m.Content)
+		prompt, _, ok := session.SplitInTurnSummary(m)
 		if i == 0 && (!ok || prompt != inTurnPrompt) {
 			return fmt.Errorf("summary row 1 does not begin with the prompt: %q", firstChars(m.Content, 120))
 		}
@@ -532,7 +539,7 @@ func (s *inTurnFeatureState) everySummaryRowStartsWithTheSupervisorsInstruction(
 		return err
 	}
 	for i, m := range rows {
-		prompt, _, _ := session.SplitInTurnSummary(m.Content)
+		prompt, _, _ := session.SplitInTurnSummary(m)
 		if strings.Contains(m.Content, "the user's request") {
 			return fmt.Errorf("summary row %d calls the supervisor's instruction the user's request: %q", i+1, firstChars(m.Content[len(prompt):], 200))
 		}
@@ -558,7 +565,8 @@ func initializeInTurnScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the provider refuses any request larger than the window$`, s.providerRefusesAboveWindow)
 	sc.Step(`^the provider refuses any request larger than what it serves$`, s.providerRefusesAboveWhatItServes)
 	sc.Step(`^the prompt is a goal continuation the supervisor started$`, s.promptIsAGoalContinuation)
-	sc.Step(`^the user sends one prompt$`, s.userSendsOnePrompt)
+	sc.Step(`^the user sends one prompt$`, func() error { return s.sendPrompt(false) })
+	sc.Step(`^the user sends one prompt after a /compact command$`, func() error { return s.sendPrompt(true) })
 	sc.Step(`^the first summary row starts with the supervisor's instruction, the later ones do not repeat it, and none calls it the user's request$`, s.everySummaryRowStartsWithTheSupervisorsInstruction)
 	sc.Step(`^no request was refused$`, s.noRequestWasRefused)
 	sc.Step(`^the turn ended with the model's answer$`, s.turnEndedWithAnswer)

@@ -338,6 +338,7 @@ func runServeCommand(command string, args []string) error {
 	llm.SetDebugLogger(log)
 	llm.ApplyDebugConfig(cfg.Debug)
 	netx.LogSystemProxy(log)
+	cfg.LogUnknownToolsetTools(log)
 
 	log.Info("starting foxxycode "+command, "version", version.Get(), "config", paths.ConfigPath, "workspace", paths.CWD)
 	printServeBanner(cfg, enabled, httpAddr, swarmAddr, len(httpTokens) > 0, outOfBandLogin().IsSet())

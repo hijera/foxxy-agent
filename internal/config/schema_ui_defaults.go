@@ -162,6 +162,12 @@ func SchemaExampleConfigJSON() *ConfigJSON {
 			Model:            "",
 			ThresholdPercent: CompactionDefaultThresholdCoddy,
 			KeepRecentTurns:  &compactionKeepRecent,
+			ResultEviction: ResultEvictionJSON{
+				Enabled:        boolPtr(true),
+				KeepRecent:     intPtr(ResultEvictionDefaultKeepRecent),
+				MinResultBytes: intPtr(ResultEvictionDefaultMinResultBytes),
+				StartPercent:   intPtr(ResultEvictionDefaultStartPercent),
+			},
 		},
 		Title: TitleJSON{
 			Enabled:   &titleEnabled,

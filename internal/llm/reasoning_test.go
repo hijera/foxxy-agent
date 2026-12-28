@@ -261,6 +261,29 @@ func TestOpenAIReplaysReasoningOnAPlainAssistantMessage(t *testing.T) {
 	}
 }
 
+func TestPromptCacheOpenAIJoinsSignedContinuationAfterProviderSwitch(t *testing.T) {
+	p := newOpenAIProvider("test", "", "", nil, 1024, 0, "")
+	for _, streaming := range []bool{false, true} {
+		msgs := []Message{
+			{Role: RoleUser, Content: "read it"},
+			{Role: RoleAssistant, Content: "I will ", Truncated: true, Reasoning: "first", ReasoningSignature: "sig"},
+			{Role: RoleAssistant, Content: "read.", Reasoning: "second", ToolCalls: []ToolCall{{ID: "r1", Name: "read", InputJSON: "{}"}}},
+			{Role: RoleTool, ToolCallID: "r1", Content: "done"},
+		}
+		wire := p.buildParams(msgs, nil, streaming).Messages
+		if len(wire) != 3 || wire[1].OfAssistant == nil || wire[2].OfTool == nil {
+			t.Fatalf("expected user, assistant, tool after switching providers, got %d messages", len(wire))
+		}
+		m := wire[1].OfAssistant
+		if m.Content.OfString.Value != "I will read." || len(m.ToolCalls) != 1 || m.ToolCalls[0].ID != "r1" || wire[2].OfTool.ToolCallID != "r1" {
+			t.Fatalf("content or tool pairing lost: %+v", wire)
+		}
+		if msgs[1].Content != "I will " || msgs[1].ReasoningSignature != "sig" || msgs[2].Content != "read." {
+			t.Fatal("preparing the request changed the signed history")
+		}
+	}
+}
+
 // TestBuildParamsSendsARequestedZeroTemperature pins the difference between a
 // configured temperature, where zero means "not configured", and one a caller
 // asked for, where zero is a value like any other.

@@ -16,7 +16,16 @@ on:
       - "external/cli/tui/*.go"
       - "external/cli/xutil/*.go"
       - "external/gateway/replyquote/*.go"
+      - "scripts/ci_go_tests.py"
+      - ".claude/skills/upstream-port/SKILL.md"
+      - "docs/contributing/build.md"
+      - "docs/ru/contributing/build.md"
+      - ".github/workflows/intellij-plugin.yaml"
+      - ".github/workflows/security.yaml"
+      - ".github/workflows/vscode-plugin.yaml"
       - "scripts/upstream*.py"
+      - "scripts/upstreamimports/**"
+      - ".github/workflows/tests-on-pr.yaml"
       - "scripts/test_upstream*.py"
       - "scripts/requirements-upstream.txt"
       - "upstream-state.yaml"
@@ -24,6 +33,10 @@ on:
       - "upstream-guards.yaml"
       - ".github/workflows/upstream-helper.yaml"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -40,6 +53,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
 
       - name: Set up Python
         uses: actions/setup-python@v5

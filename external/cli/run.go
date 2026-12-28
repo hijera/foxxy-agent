@@ -595,6 +595,7 @@ func isolatedLogger(cfg *config.Config, home, level, file string) (*slog.Logger,
 	llm.SetDebugLogger(log)
 	llm.ApplyDebugConfig(cfg.Debug)
 	netx.LogSystemProxy(log)
+	cfg.LogUnknownToolsetTools(log)
 	return log, closer, nil
 }
 

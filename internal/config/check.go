@@ -322,7 +322,7 @@ func unknownToolsetToolFindings(cfg *Config, body *yaml.Node) []Finding {
 			Message:  u.Message(),
 			Fix:      "correct the spelling, or remove it from this toolset; tool names are listed in docs/reference/tools.md, and a name containing __ addresses an MCP server's tool",
 		}
-		if n := locateListEntry(body, "toolsets["+u.Toolset+"]", u.Key, u.Name); n != nil {
+		if n := locateListEntry(body, "toolsets["+strconv.Itoa(u.index)+"]", u.Key, u.Name); n != nil {
 			f.Line, f.Column = n.Line, n.Column
 		}
 		f.Path = u.Path()
@@ -337,7 +337,7 @@ func unknownToolsetToolFindings(cfg *Config, body *yaml.Node) []Finding {
 }
 
 // locateListEntry finds the scalar naming a tool inside one list of the
-// sequence entry at path (toolsets[coding]), falling back to the list's key
+// sequence entry at path (toolsets[0]), falling back to the list's key
 // and then to the entry.
 func locateListEntry(body *yaml.Node, path, key, name string) *yaml.Node {
 	row := locatePath(body, path, false)
