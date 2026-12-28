@@ -120,6 +120,21 @@ build, prefer the plugin repository above — it keeps updating itself).
 > then caches both. Easiest alternative: open `editors/intellij/` in IntelliJ IDEA as a Gradle
 > project — the IDE provides Gradle and a JDK.
 
+### First-run UI regression
+
+Use an unlocked desktop with ports 8580–8582 free. From this directory, start
+`./gradlew runIdeForUiTests -PuiEmptyProfile`. Once the project opens, leave the panel
+untouched and run `./gradlew uiTest -PuiEmptyProfile` in a second terminal.
+On Windows use `.\gradlew.bat` for both commands.
+
+The test closes the welcome dialog, adds NeuralDeep through the provider picker,
+sends a message, restarts the server from the toolbar and sends a second message.
+A local HTTP server checks the fake key and serves the catalog and both replies.
+No provider account is needed. The regular UI suite keeps its preconfigured provider.
+
+Close the sandbox with `./gradlew uiConsole "-PuiScript=uitest-scripts/exit.uiscript"`.
+Start a new sandbox for each run to get a fresh home under `build/`.
+
 ## Using the plugin
 
 ### Onboarding

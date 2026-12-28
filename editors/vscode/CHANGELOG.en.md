@@ -8,20 +8,22 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-27
+## Unreleased — 2026-12-28
 
-**Full message queues.**
-Refused messages and attachments return to the draft in submission order. A new chat that reuses a deleted chat's ID no longer inherits its draft. The agent keeps file listings when a hook blocks a write or the write is cancelled before it starts.
+**Continuing a long task.**
+When a single turn fills the model’s context window, the agent can summarize earlier steps and continue working. This also helps when the request still exceeds the limit after `/compact`. An empty reply no longer triggers another summary of the same step.
 
-**Message order and context recovery.**
-Messages with attachments keep their place in the queue. If the server refuses the first message, you will find it and its pending follow-ups in the draft when you return to that chat. If the selected branch is unavailable, the start screen keeps the draft and branch selection for a retry.
+**Tools in Ask, Plan and Docs.**
+Before running a tool, the agent checks whether the current mode allows it. A tool used in a previous mode can no longer bypass that check.
 
-After `/compact`, the agent can summarize completed steps if the request exceeds the model window. An empty reply no longer triggers another summary of the same step. Deleting a chat while it loads prevents that old copy from overwriting the title of a new chat with the same ID.
+**Sending messages while the agent is busy.**
+You can send a follow-up as soon as the Stop button appears. In Steer mode the agent can answer several follow-ups together. Choose After turn to run each message separately in the order you sent it. Press Tab to use the other mode for one message.
 
-**Sending two messages in quick succession.**
-A follow-up sent immediately after the first message now waits for the turn to start and joins the queue. You no longer need to press Enter again.
+**Recovering drafts.**
+If the server refuses a message or the queue is full, messages and attachments return to the original draft in order, ahead of any newer text. A new chat that reuses a deleted chat’s ID no longer inherits its draft or title. If a branch is unavailable, the start screen keeps your draft and branch selection for a retry.
 
 **Checking files outside the open tabs.**
+The agent keeps the current file list if a hook blocks a write or the write is cancelled before it starts.
 The agent now gets a reminder that other files can exist in the project and should check the requested path before reporting a missing file.
 
 ## 0.3.79 — 2026-12-26
