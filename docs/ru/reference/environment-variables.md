@@ -42,6 +42,7 @@
 
 | Переменная | Кто читает | Значение | Где описано |
 |---|---|---|---|
+| `FOXXYCODE_IDE_LIFECYCLE` | `cmd/foxxycode/serve.go` | Плагин IntelliJ задаёт `1` для своего процесса `foxxycode http`. IDE проверяет наличие активных задач через стандартный ввод и закрывает канал для остановки сервера. При ручном запуске оставьте переменную незаданной. | [Редакторы](../surfaces/editors.md) |
 | `FOXXYCODE_HTTP_TOKEN` | `cmd/foxxycode/serve.go` | Bearer-токен, который `foxxycode serve` требует на `/v1/*` и `/foxxycode/*`, если не задан `--auth-token`; `httpserver.auth_token` идёт после обоих. Токен из флага или окружения переживает горячую перезагрузку и в файл не записывается. | [Удалённый режим](../operate/remote.md#токен), [HTTP API](http-api.md#аутентификация-необязательно) |
 | `FOXXYCODE_HTTP_USER` | `external/httpserver/serve.go` | Имя учётной записи для формы входа веб-интерфейса. Вместе с `FOXXYCODE_HTTP_PASSWORD` она сама включает форму, так же как `FOXXYCODE_HTTP_TOKEN` включает проверку bearer-токена, и перекрывает `httpserver.login.user` из файла. Явный `httpserver.login.enable: false` всё равно выключает форму. `foxxycode http` тоже читает эту переменную. | [Удалённый режим](../operate/remote.md#форма-входа), [HTTP API](http-api.md#вход-в-веб-интерфейс-необязательно) |
 | `FOXXYCODE_HTTP_PASSWORD` | `external/httpserver/serve.go` | Пароль к `FOXXYCODE_HTTP_USER` открытым текстом. Сервер хеширует его argon2id при запуске и никогда не записывает в `config.yaml`, поэтому естественное место для него - `$FOXXYCODE_HOME/.env`. Флага для него нет, потому что пароль в командной строке виден в `ps`. | [Удалённый режим](../operate/remote.md#форма-входа), [HTTP API](http-api.md#вход-в-веб-интерфейс-необязательно) |
@@ -131,4 +132,4 @@ MCP-серверы, запущенные через stdio, получают ок
 | `SEC_SCANNERS`, `SEC_FAIL_TRIVY`, `SEC_FAIL_SEMGREP`, `SEC_FAIL_GOVULNCHECK`, `GOVULNCHECK_TAGS`, `SEC_DOCKER`, `SEMGREP_CONFIGS` | `scripts/security-scan.sh` | Какие сканеры AppSec запускает `make security`, где проходит порог (`CRITICAL` для находок trivy об уязвимостях и секретах, выключен для semgrep, вызов уязвимой функции для govulncheck), с какими тегами сборки govulncheck загружает код, разрешён ли закреплённый запасной вариант через docker и какие наборы правил из реестра загружает semgrep. | [Сканирование AppSec](../contributing/security-scanning.md) |
 | `SEMGREP_APP_TOKEN` | `scripts/security-scan.sh`, передаётся semgrep | Необязательный токен реестра Semgrep. Снимает ограничения частоты для анонимных запросов и включает правила Pro. Пул-реквестам из форков он недоступен. | [Сканирование AppSec](../contributing/security-scanning.md) |
 
-<!-- docsgen:source sha256=2e8e209f43760eb7 -->
+<!-- docsgen:source sha256=6a5b1739e09c8a76 -->

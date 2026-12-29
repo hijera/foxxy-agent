@@ -260,9 +260,12 @@ func runServeCommand(command string, args []string) error {
 	httpTokens := outOfBandTokens(*authToken, httpserver.TokenEnvVar)
 	var editor *httpserver.LocalEditorOptions
 	if httpAlias {
+		const key = "FOXXYCODE_IDE_LIFECYCLE"
 		editor = &httpserver.LocalEditorOptions{
-			ExplicitCWD: cli.CWD != "" || strings.TrimSpace(os.Getenv(config.EnvFOXXYCODECWD)) != "",
+			ParentControlled: os.Getenv(key) == "1" && !*daemon && !serve.Supervised(),
+			ExplicitCWD:      cli.CWD != "" || strings.TrimSpace(os.Getenv(config.EnvFOXXYCODECWD)) != "",
 		}
+		_ = os.Unsetenv(key)
 	}
 
 	rt := &serve.Runtime{}
@@ -358,6 +361,9 @@ func runServeCommand(command string, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if editor != nil && editor.ParentControlled && rt.Mgr != nil {
+		go watchIDEParent(os.Stdin, os.Stdout, rt.Mgr, bgtask.Default(), stop)
+	}
 
 	reloads := make(chan *config.Config, 1)
 	// Every reload path - the settings screen, the agent's config_commit tool,

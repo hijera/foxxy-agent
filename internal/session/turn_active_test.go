@@ -1,9 +1,23 @@
 package session
 
 import (
+	"context"
 	"testing"
 	"time"
 )
+
+func TestCancelLocalTurnsLeavesInactiveSessionsAlone(t *testing.T) {
+	active, idle := &State{}, &State{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	active.SetCancel(cancel)
+	m := &Manager{sessions: map[string]*State{"busy": active, "idle": idle}}
+	defer m.MarkTurnActive("busy")()
+	m.CancelLocalTurns()
+	if ctx.Err() == nil || !active.IsUserCancelledTurn() || idle.IsUserCancelledTurn() {
+		t.Fatal("only the active turn should be interrupted")
+	}
+}
 
 func TestMarkTurnActiveNestedReleaseKeepsOuterTurn(t *testing.T) {
 	m := &Manager{}

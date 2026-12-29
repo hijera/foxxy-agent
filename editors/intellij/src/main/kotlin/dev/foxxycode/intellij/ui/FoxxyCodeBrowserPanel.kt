@@ -22,6 +22,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
@@ -43,6 +44,7 @@ import dev.foxxycode.intellij.diff.FoxxyCodeIdeDiffService
 import dev.foxxycode.intellij.clipboard.FoxxyCodeCopyBufferService
 import dev.foxxycode.intellij.editor.FoxxyCodeEditorContextService
 import dev.foxxycode.intellij.process.FoxxyCodeProcessManager
+import dev.foxxycode.intellij.process.BackendActivity
 import dev.foxxycode.intellij.terminal.FoxxyCodeTerminalContextService
 import dev.foxxycode.intellij.settings.FoxxyCodeSettings
 import org.cef.browser.CefBrowser
@@ -81,6 +83,7 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         shouldStop = { FoxxyCodeSettings.getInstance().state.stopOnTabClose },
         start = { start() },
         stop = { stopBackend() },
+        confirm = ::confirmStop,
     )
 
     /**
@@ -194,6 +197,31 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
         FoxxyCodeCopyBufferService.getInstance(project).stop()
         FoxxyCodeAutocompleteService.getInstance(project).stop()
         FoxxyCodeIdeDiffService.getInstance(project).stop()
+    }
+
+    private fun confirmStop(restart: Boolean, current: () -> Boolean, reply: (Boolean) -> Unit) {
+        val process = FoxxyCodeProcessManager.getInstance(project)
+        process.checkActivity { activity, sameProcess ->
+            fun valid() = current() && sameProcess() &&
+                (!disposed || panelsByProject[project] == null) &&
+                (restart || FoxxyCodeSettings.getInstance().state.stopOnTabClose)
+            if (!valid()) {
+                reply(false)
+                return@checkActivity
+            }
+            val accepted = activity == BackendActivity.IDLE || Messages.showDialog(
+                project,
+                FoxxyCodeBundle.message(if (activity == BackendActivity.BUSY) "stop.busy" else "stop.unknown"),
+                FoxxyCodeBundle.message(if (restart) "stop.restartTitle" else "stop.closeTitle"),
+                arrayOf(
+                    FoxxyCodeBundle.message("stop.keep"),
+                    FoxxyCodeBundle.message(if (restart) "stop.restart" else "stop.confirm"),
+                ),
+                0,
+                Messages.getWarningIcon(),
+            ) == 1
+            reply(accepted && valid())
+        }
     }
 
     private fun stopBackend() {
@@ -740,6 +768,10 @@ class FoxxyCodeBrowserPanel(private val project: Project, toolWindow: ToolWindow
                 e.presentation.description = FoxxyCodeBundle.message("toolbar.action.restart.desc")
             }
             override fun actionPerformed(e: AnActionEvent) {
+                backendLifecycle.restart { restartBackend() }
+            }
+
+            private fun restartBackend() {
                 val process = FoxxyCodeProcessManager.getInstance(project)
                 showStatusMessage(process.backendKind.messageKey("process.status.restarting"))
                 stopNativeServices()

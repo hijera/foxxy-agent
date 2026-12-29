@@ -148,6 +148,18 @@ func (m *Manager) MarkTurnActive(sessionID string) func() {
 	return m.markTurnActive(sessionID)
 }
 
+// CancelLocalTurns interrupts work owned by this process at shutdown. Unlike
+// HandleSessionCancel it never writes a cancellation request to another process
+// sharing the same session directory.
+func (m *Manager) CancelLocalTurns() {
+	for _, id := range m.ActiveTurnSessionIDs() {
+		if st := m.getSession(id); st != nil {
+			st.SetUserCancelledTurn()
+			st.Cancel()
+		}
+	}
+}
+
 // ActiveTurnSessionIDs lists the sessions running a turn in this process.
 //
 // A client attaching to the event stream needs the turns already in flight as well as the

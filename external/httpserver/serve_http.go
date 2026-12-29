@@ -106,6 +106,11 @@ func Serve(ctx context.Context, opts Options) error {
 	defer stopSwarm()
 
 	srv := httpx.NewServer(opts.ListenAddr, s.Handler())
+	if opts.LocalEditor != nil && opts.LocalEditor.ParentControlled {
+		// The panel may still have SSE readers open. Let those handlers return
+		// before Shutdown waits for them and the IDE reaches its kill deadline.
+		srv.BaseContext = func(net.Listener) context.Context { return ctx }
+	}
 	errs := make(chan error, 1)
 	go func() {
 		log.Info("listening", "addr", opts.ListenAddr, "auth", authOn)
