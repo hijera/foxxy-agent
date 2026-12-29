@@ -290,7 +290,7 @@ func ImagesRefused(err error) bool {
 	if errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
 		return true
 	}
-	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" ||
+	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "model_changed" ||
 		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
 }
 

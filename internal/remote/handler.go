@@ -508,6 +508,13 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 // browser's.
 func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.SessionSetConfigOptionParams) (*acp.SessionSetConfigOptionResult, error) {
 	st := h.session(params.SessionID)
+	var seq uint64
+	if params.ConfigID == "model" || params.ConfigID == "reasoning" {
+		h.mu.Lock()
+		st.writeSeq++
+		seq = st.writeSeq
+		h.mu.Unlock()
+	}
 	switch params.ConfigID {
 	case "mode":
 		if err := h.HandleSessionSetMode(ctx, acp.SessionSetModeParams{SessionID: params.SessionID, ModeID: params.Value}); err != nil {
@@ -535,8 +542,13 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 			return nil, err
 		}
 		h.mu.Lock()
+		ch := session.SettingsChange{Model: &params.Value}
+		if st.recordWrite(seq, ch)[session.SettingModel] {
+			h.mu.Unlock()
+			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		}
 		st.modelID = params.Value
-		st.supersedePending(session.SettingsChange{Model: &params.Value})
+		st.supersedePending(ch)
 		if isNotFound(err) {
 			st.pendingModel = params.Value
 		}
@@ -591,8 +603,13 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 			return nil, err
 		}
 		h.mu.Lock()
+		ch := session.SettingsChange{Reasoning: &value}
+		if st.recordWrite(seq, ch)[session.SettingReasoning] {
+			h.mu.Unlock()
+			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		}
 		st.reasoning = value
-		st.supersedePending(session.SettingsChange{Reasoning: &value})
+		st.supersedePending(ch)
 		if isNotFound(err) {
 			st.pendingReasoning = value
 		}
@@ -797,14 +814,17 @@ func (h *Handler) modeState(st *sessionState) *acp.ModeState {
 // pinned yet as the mode the server is configured with; before any snapshot
 // the answer is the server's alone.
 func (h *Handler) configOptions(st *sessionState) []acp.ConfigOption {
-	out := h.modelConfigOptions(st)
 	h.mu.Lock()
-	permission := st.permissionMode
+	snap := h.localSettingsLocked("", st)
+	choices, choicesModel := st.reasoningChoices, st.choicesModel
+	models := h.models
+	permission := snap.PermissionMode
 	if permission == "" {
 		permission = h.serverPermission
 	}
-	toolset, toolsetChoices := h.toolsetLocked(st)
+	toolset, toolsetChoices := snap.Toolset, snap.ToolsetChoices
 	h.mu.Unlock()
+	out := h.modelConfigOptions(snap, models, choices, choicesModel)
 	if len(toolsetChoices) > 0 {
 		opts := make([]acp.ConfigOptionValue, 0, len(toolsetChoices))
 		for _, c := range toolsetChoices {
@@ -852,17 +872,8 @@ func (h *Handler) toolsetLocked(st *sessionState) (string, []string) {
 
 // modelConfigOptions is the mode, the model and the reasoning option of a
 // session over the remote model catalog.
-func (h *Handler) modelConfigOptions(st *sessionState) []acp.ConfigOption {
-	h.mu.Lock()
-	mode := st.mode
-	current := st.modelID
-	reasoning := st.reasoning
-	choices, choicesModel := st.reasoningChoices, st.choicesModel
-	models := h.models
-	if current == "" {
-		current = h.defModel
-	}
-	h.mu.Unlock()
+func (h *Handler) modelConfigOptions(snap acp.SessionSettings, models []remoteModel, choices []string, choicesModel string) []acp.ConfigOption {
+	mode, current, reasoning := snap.Mode, snap.Model, snap.Reasoning
 	if mode == "" {
 		mode = "agent"
 	}

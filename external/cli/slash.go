@@ -148,8 +148,30 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 // footer follows the change too.
 func (a *App) applySettings(changes ...session.SettingsChange) {
 	sessionID := a.sessionID
-	// A worker, like the turn: the setter writes the session bundle, and
-	// JoinWorkers lets that write finish before the process exits.
+	a.orderSettings(sessionID, func() bool {
+		for _, ch := range changes {
+			ch.Source = "console"
+			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
+			if err != nil {
+				_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
+				return false
+			}
+			_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
+		}
+		return true
+	})
+}
+
+// A later selection must not overtake an Enter or Tab waiting on the UI
+// loop. Replay that selection in input order once the submission has
+// registered its own work, without blocking a worker on the UI.
+func (a *App) orderSettings(sessionID string, apply func() bool) {
+	if prev := a.settingsTail[sessionID]; prev != nil && len(prev.waiting) > 0 {
+		prev.waiting = append(prev.waiting, func(bool) { a.orderSettings(sessionID, apply) })
+		return
+	}
+	sends := a.imageSends[sessionID]
+	delete(a.imageSends, sessionID)
 	if a.settingsTail == nil {
 		a.settingsTail = make(map[string]*settingsWrite)
 	}
@@ -163,29 +185,18 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 		if prev != nil {
 			<-prev.done
 		}
-		success := false
-		defer func() {
-			// Run after the snapshots above have reached the UI. Only the
-			// UI loop accesses the callbacks and the session map.
-			_ = a.Sender().SendSessionUpdate(sessionID, uiCall(func() {
-				if a.settingsTail[sessionID] == write {
-					delete(a.settingsTail, sessionID)
-				}
-				for _, resume := range write.waiting {
-					resume(success)
-				}
-			}))
-		}()
-		for _, ch := range changes {
-			ch.Source = "console"
-			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
-			if err != nil {
-				_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
-				return
-			}
-			_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
+		if sends != nil {
+			sends.Wait()
 		}
-		success = true
+		success := apply()
+		a.postUI(func() {
+			if a.settingsTail[sessionID] == write {
+				delete(a.settingsTail, sessionID)
+			}
+			for _, resume := range write.waiting {
+				resume(success)
+			}
+		})
 	}()
 }
 
@@ -424,8 +435,7 @@ func (a *App) switchTheme(name string) {
 	}
 	a.refreshFooterModel()
 	a.foot.SetSession("", a.modeID)
-	a.editor = tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)
-	a.editor.OnChange = a.onEditorChange
+	a.editor = a.newDraftEditor()
 	a.editor.SetAutocomplete(a.newCompletion(), selectListTheme(a.theme), tui.SelectListLayout{MinPrimaryColumnWidth: 12, MaxPrimaryColumnWidth: 40}, a.screen.RequestRender)
 
 	root := a.screen.Root

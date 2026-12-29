@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -231,8 +232,21 @@ func (m *Manager) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return snap, err
 }
 
-// applySessionSettings is ApplySessionSettings returning the notice too.
+// ErrSettingsChanged means a prompt was prepared against superseded settings.
+var ErrSettingsChanged = errors.New("session settings changed during prompt preparation")
+
+// ApplySessionSettingsIfCurrent commits metadata only if the settings used
+// to validate this prompt still hold. Even an empty change checks the revision.
+func (m *Manager) ApplySessionSettingsIfCurrent(sessionID string, ch SettingsChange, revision uint64) error {
+	_, _, err := m.commitSessionSettings(sessionID, ch, &revision)
+	return err
+}
+
 func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
+	return m.commitSessionSettings(sessionID, ch, nil)
+}
+
+func (m *Manager) commitSessionSettings(sessionID string, ch SettingsChange, revision *uint64) (acp.SessionSettings, string, error) {
 	st := m.getSession(strings.TrimSpace(sessionID))
 	if st == nil {
 		return acp.SessionSettings{}, "", fmt.Errorf("session not found: %s", sessionID)
@@ -242,14 +256,27 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 	if err := readOnlyRefusal(st, sessionID); err != nil {
 		return acp.SessionSettings{}, "", err
 	}
+	// Serialize only the check and write. Uploads and observer callbacks
+	// must not block other writers.
+	st.settingsWriteMu.Lock()
+	if revision != nil && *revision != st.SettingsRevision() {
+		st.settingsWriteMu.Unlock()
+		return acp.SessionSettings{}, "", ErrSettingsChanged
+	}
 	if ch.Empty() {
+		st.settingsWriteMu.Unlock()
+		if revision != nil {
+			return acp.SessionSettings{}, "", nil
+		}
 		return m.settingsSnapshot(sessionID, st, false), "", nil
 	}
 	values, err := m.validateSettingsChange(st, ch)
 	if err != nil {
+		st.settingsWriteMu.Unlock()
 		return acp.SessionSettings{}, "", err
 	}
 	notice, modeChanged := m.writeSettings(st, ch, values)
+	st.settingsWriteMu.Unlock()
 	return m.publishSettingsChange(sessionID, st, ch, notice, modeChanged), notice, nil
 }
 

@@ -104,6 +104,8 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 	}
 	var modeChanged bool
 	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() {
+		st.settingsWriteMu.Lock()
+		defer st.settingsWriteMu.Unlock()
 		notice, modeChanged = m.writeSettings(st, ch, values)
 	})
 	if err == nil {

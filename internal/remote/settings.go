@@ -154,17 +154,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	// A reply includes the entire snapshot. A newer write may have
 	// completed while this request was in flight, even if one of the
 	// PATCHes raced the creation of the session and returned 404.
-	var superseded map[string]bool
-	for i, field := range settingNames {
-		if st.lastWrite[i] > seq {
-			if superseded == nil {
-				superseded = make(map[string]bool)
-			}
-			superseded[field] = true
-		} else if settingValue(ch, field) != nil {
-			st.lastWrite[i] = seq
-		}
-	}
+	superseded := st.recordWrite(seq, ch)
 	if len(superseded) > 0 {
 		remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
 		if len(remaining) == 0 {
@@ -210,8 +200,26 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	}
 	st.supersedePending(ch)
 	h.mirrorSettingsLocked(st, out.Settings)
+	st.overlayDefaults(&out.Settings)
 	h.mu.Unlock()
 	return out.Settings, nil
+}
+
+// recordWrite orders both PATCH paths by the selection that started them.
+// Only successful writes (including a first-prompt fallback) claim a field.
+func (st *sessionState) recordWrite(seq uint64, ch session.SettingsChange) map[string]bool {
+	var superseded map[string]bool
+	for i, field := range settingNames {
+		if st.lastWrite[i] > seq {
+			if superseded == nil {
+				superseded = make(map[string]bool)
+			}
+			superseded[field] = true
+		} else if settingValue(ch, field) != nil {
+			st.lastWrite[i] = seq
+		}
+	}
+	return superseded
 }
 
 func (st *sessionState) keepNewerSettings(snap *acp.SessionSettings, fields map[string]bool) {
@@ -599,6 +607,38 @@ func (h *Handler) SessionSettings(sessionID string) (acp.SessionSettings, error)
 	return snap, nil
 }
 
+// overlayDefaults keeps the server snapshot intact for comparisons with
+// later events. A first snapshot can describe defaults that a retry will
+// replace with the persistent choices still held by this client.
+func (p *pendingPromptSettings) overlayDefaults(snap *acp.SessionSettings) {
+	if p.pendingModel != "" {
+		snap.Model = p.pendingModel
+	}
+	if p.pendingReasoning != "" {
+		snap.Reasoning = p.pendingReasoning
+	}
+	for _, ch := range p.pendingSettings {
+		if ch.Turns != 0 {
+			continue
+		}
+		if ch.Model != nil {
+			snap.Model = *ch.Model
+		}
+		if ch.Reasoning != nil {
+			snap.Reasoning = *ch.Reasoning
+		}
+		if ch.Mode != nil {
+			snap.Mode = *ch.Mode
+		}
+		if ch.PermissionMode != nil {
+			snap.PermissionMode = *ch.PermissionMode
+		}
+		if ch.Toolset != nil {
+			snap.Toolset = *ch.Toolset
+		}
+	}
+}
+
 // localSettingsLocked builds a snapshot from what this client holds, for a
 // session the server does not have yet. h.mu is held.
 func (h *Handler) localSettingsLocked(sessionID string, st *sessionState) acp.SessionSettings {
@@ -614,8 +654,9 @@ func (h *Handler) localSettingsLocked(sessionID string, st *sessionState) acp.Se
 		PermissionMode: st.permissionMode,
 	}
 	snap.Toolset, snap.ToolsetChoices = h.toolsetLocked(st)
+	st.overlayDefaults(&snap)
 	for _, m := range h.models {
-		if m.ID == model {
+		if m.ID == snap.Model {
 			snap.ReasoningChoices = append([]string(nil), m.ReasoningLevels...)
 		}
 	}
@@ -685,6 +726,7 @@ func (h *Handler) applySettingsEvent(data string) {
 		st.settingsVersion = 0
 	}
 	h.mirrorSettingsLocked(st, payload.Settings)
+	st.overlayDefaults(&payload.Settings)
 	h.mu.Unlock()
 	if reset {
 		if controls, ok := h.currentSender().(controlUpdateSender); ok {

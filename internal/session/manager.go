@@ -2171,6 +2171,13 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		goalCmd = goalCommandOf(params.Prompt)
 	}
 
+	if len(parts) > 0 && opts != nil && opts.RequirePictures {
+		cfg := m.activeCfg()
+		if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
+			return nil, &FileModelError{Model: model}
+		}
+	}
+
 	// A restricted turn (a messenger user who is not the bot's admin) does not
 	// run a plan: running one switches the session's mode, which is the
 	// admins' to change. Its text goes to the model as an ordinary prompt.
@@ -2178,14 +2185,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
 		}
-		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
-	}
-
-	if len(parts) > 0 && opts != nil && opts.RequirePictures {
-		cfg := m.activeCfg()
-		if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
-			return nil, &FileModelError{Model: model}
-		}
+		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, parts)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())
@@ -2198,7 +2198,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted && goalCmd.Kind == GoalCommandNone {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
-			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
+			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, parts)
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into

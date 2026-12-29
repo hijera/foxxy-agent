@@ -319,6 +319,8 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// settingsWriteMu orders conditional prompt metadata with PATCH and queue writes.
+	settingsWriteMu sync.Mutex
 	// snapshotMu orders settings reads and version assignment across publishers and readers.
 	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.

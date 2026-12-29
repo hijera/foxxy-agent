@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/plans"
 )
 
@@ -37,7 +38,7 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 		return nil, err
 	}
 	defer finish()
-	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender)
+	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender, nil)
 }
 
 // refuseAskModePlanRun fails closed for a read-only ask session: a plan run
@@ -55,7 +56,7 @@ func refuseAskModePlanRun(state *State, slug string) error {
 
 // runPlanAdmitted is the body of RunPlan for a turn that beginTurn already
 // admitted; ctx is that turn's context.
-func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender) (result *acp.SessionPromptResult, err error) {
+func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender, parts []llm.ImagePart) (result *acp.SessionPromptResult, err error) {
 	if sender == nil {
 		sender = m.currentSender()
 	}
@@ -114,6 +115,7 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		return nil, err
 	}
 	MarkTurnRan(ctx)
+	state.SetPendingImageParts(parts)
 	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{}, "")
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

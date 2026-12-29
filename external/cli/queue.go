@@ -276,7 +276,9 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 	preferred := a.queuePreference
 	_, independent := submittedDraft(body, images)
 	a.holdPromptImages(body, independent, 1)
+	finishSend := a.beginImageSend(sessionID, images)
 	a.runQueueRequest(sessionID, func() queueResult {
+		defer finishSend()
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
 				if err := writer.SetQueueModePreference(preferred); err != nil {
@@ -557,8 +559,10 @@ func (a *App) restoreHeldReturn() {
 	if len(a.heldReturns) == 0 || !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.queueChoicePending() || a.imageBusy {
 		return
 	}
+	// The row is already charged to the global budget. Moving it to the
+	// editor transfers ownership without reserving the same files twice.
 	row := a.heldReturns[0]
-	if !a.reserveImageRoom(imageCost(row.ImageParts), row.ID) {
+	if !a.reserveImageRoom(imageBudget{}, row.ID) {
 		return
 	}
 	a.heldReturns[0] = session.QueuedMessage{}

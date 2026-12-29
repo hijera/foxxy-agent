@@ -498,3 +498,84 @@ func TestOldPatchPreservesNewerToolset(t *testing.T) {
 		t.Fatalf("newer /toolset default lost before next prompt, held %q", got)
 	}
 }
+
+func TestLateSelectorReplyPreservesNewerChoice(t *testing.T) {
+	for _, field := range []string{"model", "reasoning"} {
+		t.Run(field, func(t *testing.T) {
+			start, release := make(chan struct{}), make(chan struct{})
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "PATCH" {
+					select {
+					case <-start:
+					default:
+						close(start)
+						<-release
+					}
+				}
+				http.NotFound(w, r)
+			}))
+			defer ts.Close()
+			h, err := NewHandler(Options{BaseURL: ts.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			h.models = []remoteModel{{ID: "first", ReasoningLevels: []string{"first", "second"}}, {ID: "second"}}
+			h.defModel = "first"
+			call := func(v string) error {
+				_, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: "sess_new", ConfigID: field, Value: v})
+				return err
+			}
+			done := make(chan error, 1)
+			go func() { done <- call("first") }()
+			select {
+			case <-start:
+			case err := <-done:
+				t.Fatal(err)
+			case <-time.After(4 * time.Second):
+				close(release)
+				t.Fatal("no PATCH")
+			}
+			last := call("second")
+			close(release)
+			if err := <-done; err != nil || last != nil {
+				t.Fatal(err, last)
+			}
+			p := h.takePendingSettings(h.session("sess_new"))
+			got := p.pendingModel
+			if field == "reasoning" {
+				got = p.pendingReasoning
+			}
+			if got != "second" {
+				t.Fatalf("first prompt will use %s=%s, expected second", field, got)
+			}
+		})
+	}
+}
+
+func TestFirstSnapshotKeepsRefusedDefaultsVisible(t *testing.T) {
+	h, err := NewHandler(Options{BaseURL: "http://example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	st := h.session("fresh")
+	preset := "lean"
+	st.pendingSettings = []session.SettingsChange{{Toolset: &preset}}
+	held := h.takePendingSettings(st)
+	h.restorePendingSettings(st, held)
+	for i, choice := range []string{"default", "narrow"} {
+		h.mirrorSettings("fresh", acp.SessionSettings{Version: uint64(i + 1), Toolset: choice, ToolsetChoices: []string{"default", "lean", "narrow"}})
+		snap, err := h.SessionSettings("fresh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"lean", "narrow"}[i]
+		if snap.Toolset != want {
+			t.Fatalf("snapshot %d showed %q, want %q", i+1, snap.Toolset, want)
+		}
+	}
+	if got := session.FormatSettingsCommands(h.takePendingSettings(st).pendingSettings); got != "" {
+		t.Fatalf("retry would override newer selection: %q", got)
+	}
+}

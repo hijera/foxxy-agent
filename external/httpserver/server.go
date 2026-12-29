@@ -1352,6 +1352,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	}
 
 	var profileChange session.SettingsChange
+	var profileRevision uint64
 	if httpModelIsFoxxyCodeProfile(model) {
 		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
 		if lockErr != nil {
@@ -1373,6 +1374,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		var err error
+		profileRevision = st.SettingsRevision()
 		profileChange, err = profileSettingsChange(s.mgr, st, model, body.Metadata)
 		if err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
@@ -1440,8 +1442,17 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
-		if !profileChange.Empty() {
-			if _, err := s.mgr.ApplySessionSettings(ctx, sid, profileChange); err != nil {
+		if !profileChange.Empty() || len(inlineFiles) > 0 {
+			err := s.mgr.ApplySessionSettingsIfCurrent(sid, profileChange, profileRevision)
+			if errors.Is(err, session.ErrSettingsChanged) {
+				// A newer choice wins. Never redirect an upload to a different
+				// model, even if both models accept pictures.
+				current := session.PromptModelID(effectiveYAMLModel(s.activeCfg(), st), st.TurnOverrides(), body.Input)
+				if len(inlineFiles) > 0 && current != effectiveModel {
+					s.queueError(w, http.StatusConflict, "model_changed", errors.New("model changed during upload; check the selection and retry"))
+					return
+				}
+			} else if err != nil {
 				http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 				return
 			}

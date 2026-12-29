@@ -401,7 +401,16 @@ func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
 	}
 	// Inactive requests still own their independent files. Marker-bound
 	// pictures already count in the shared paste cache.
+	addHeld := func(rows []session.QueuedMessage) {
+		for _, row := range rows {
+			held := imageCost(row.ImageParts)
+			cost.count += held.count
+			cost.bytes += held.bytes
+		}
+	}
+	addHeld(a.heldReturns)
 	for _, r := range a.otherReturns {
+		addHeld(r.heldReturns)
 		cost.count += r.sendingImages.count + r.returningImages.count
 		cost.bytes += r.sendingImages.bytes + r.returningImages.bytes
 	}

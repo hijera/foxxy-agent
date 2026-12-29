@@ -1109,3 +1109,138 @@ func TestAcrossSessionsShareAttachmentBudget(t *testing.T) {
 		t.Fatalf("%d files awaiting admission plus %d pictures in next session exceed %d", pending, len(a.pasted), maxPastedImages)
 	}
 }
+
+type orderedModelBackend struct {
+	*attachmentTabBackend
+	entered, release chan struct{}
+	model            string
+	sent             chan string
+}
+
+func (*orderedModelBackend) SessionByID(string) *session.State { return nil }
+func (b *orderedModelBackend) ApplySessionSettings(_ context.Context, _ string, ch session.SettingsChange) (acp.SessionSettings, error) {
+	if *ch.Model == "trusted" {
+		close(b.entered)
+		<-b.release
+	}
+	b.model = *ch.Model
+	return acp.SessionSettings{Model: b.model}, nil
+}
+func (b *orderedModelBackend) HandleSessionPromptWithSender(_ context.Context, p acp.SessionPromptParams, _ acp.UpdateSender, _ *session.PromptRunOpts) (*acp.SessionPromptResult, error) {
+	b.sent <- fmt.Sprintf("%s (%d files)", b.model, len(p.ImageParts))
+	return nil, nil
+}
+func (b *orderedModelBackend) HandleSessionSetConfigOption(ctx context.Context, p acp.SessionSetConfigOptionParams) (*acp.SessionSetConfigOptionResult, error) {
+	_, err := b.ApplySessionSettings(ctx, p.SessionID, session.SettingsChange{Model: &p.Value})
+	return &acp.SessionSetConfigOptionResult{}, err
+}
+
+func TestAttachmentBetweenModelSelections(t *testing.T) {
+	for _, picker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("picker=%t", picker), func(t *testing.T) {
+			a := multimodalApp(t)
+			a.sessionID = "active"
+			a.remoteURL = "http://example.invalid"
+			a.tasksReading = true
+			a.config().Paths.Home = t.TempDir()
+			b := &orderedModelBackend{
+				attachmentTabBackend: &attachmentTabBackend{&dropBackend{}},
+				entered:              make(chan struct{}), release: make(chan struct{}),
+				sent: make(chan string, 1), model: "previous",
+			}
+			a.mgr = b
+			defer a.Close()
+			defer a.stopSpinner()
+			if picker {
+				a.setModel("trusted")
+			} else {
+				a.onSubmit("/model trusted")
+			}
+			select {
+			case <-b.entered:
+			case <-time.After(5 * time.Second):
+				close(b.release)
+				t.Fatal("model selection did not start")
+			}
+			a.attachImage([]byte("private"), "image/png", "private.png")
+			body := a.editor.PendingText()
+			a.editor.SetText("")
+			a.onSubmit(body)
+			a.onSubmit("/model later")
+			close(b.release)
+			a.workers.Wait()
+			for a.settingsTail[a.sessionID] != nil {
+				applyNextQueueReply(t, a)
+			}
+			a.workers.Wait()
+			select {
+			case sent := <-b.sent:
+				if sent != "trusted (1 files)" || b.model != "later" {
+					t.Fatalf("file routed to %s, final model %s", sent, b.model)
+				}
+			default:
+				t.Fatal("attachment was not sent")
+			}
+		})
+	}
+}
+
+func TestInactiveReturnsCountAgainstPasteBudget(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "A"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	files := make([]acp.ImagePartRef, 20)
+	for i := range files {
+		files[i] = acp.ImagePartRef{Name: fmt.Sprintf("%02d.png", i), DataURL: "data:image/png;base64,QQ=="}
+	}
+	row := session.QueuedMessage{ID: "q1", Text: "keep", ImageParts: files}
+	a.mgr = &dropBackend{rows: []session.QueuedMessage{row}, taken: row}
+	a.dispatchQueueCommand("drop 1")
+	a.switchSession("B")
+	applyNextQueueReply(t, a)
+	a.workers.Wait()
+	applyNextQueueReply(t, a)
+	for i := 0; i <= maxPastedImages-len(files); i++ {
+		a.attachImage([]byte("B"), "image/png", "B.png")
+	}
+	held := len(a.otherReturns["A"].heldReturns[0].ImageParts)
+	if len(a.pasted)+held > maxPastedImages {
+		t.Fatalf("%d files from an ordinary take-back in A plus %d in B exceed %d", held, len(a.pasted), maxPastedImages)
+	}
+}
+
+func TestHistoryRecallRetiresPendingPaste(t *testing.T) {
+	a := multimodalApp(t)
+	a.editor.AddToHistory("other")
+	a.editor.SetText("first")
+	release := make(chan struct{})
+	a.imgIO = imageIO{read: func(ctx context.Context) (clipimage.Image, error) { <-release; return copiedPicture() }}
+	a.pasteImage()
+	a.editor.HandleInput([]byte{1})
+	a.editor.HandleInput([]byte("\x1b[A"))
+	pending := a.editor.PendingText()
+	close(release)
+	settle(t, a)
+	if pending != "other" {
+		t.Fatalf("history not recalled: %q", pending)
+	}
+	if len(a.imagePartsFor(a.editor.PendingText())) > 0 {
+		t.Fatalf("paste followed history replacement to %q", a.editor.PendingText())
+	}
+}
+
+func TestTypingDuringPasteKeepsOriginalDraft(t *testing.T) {
+	a := multimodalApp(t)
+	a.editor.SetText("first")
+	release := make(chan struct{})
+	a.imgIO = imageIO{read: func(context.Context) (clipimage.Image, error) { <-release; return copiedPicture() }}
+	a.pasteImage()
+	a.editor.HandleInput([]byte("!"))
+	close(release)
+	settle(t, a)
+	text := a.editor.PendingText()
+	if !strings.HasPrefix(text, "first!") || len(a.imagePartsFor(text)) != 1 {
+		t.Fatalf("paste lost while editing the same draft: %q", text)
+	}
+}

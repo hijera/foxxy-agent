@@ -17,6 +17,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/plans"
 	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -253,5 +254,50 @@ func TestSaveFailurePreservesOnce(t *testing.T) {
 	}
 	if got := <-runs; got != lean {
 		t.Fatalf("retry after failed save used toolset %q instead of lean", got)
+	}
+}
+
+func TestRemotePlanMentionReceivesRequiredAttachment(t *testing.T) {
+	received := make(chan int, 5)
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(s *session.State) { received <- len(s.TakePendingImageParts()) })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	send := func() {
+		t.Helper()
+		if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	<-received
+	dir := mgr.SessionByID(sid).GetPersistedSessionDir()
+	if _, err := plans.Write(dir, "preview", plans.DefaultContent("preview", "Preview")); err != nil {
+		t.Fatal(err)
+	}
+	p.ImageParts = []acp.ImagePartRef{{Name: "diagram.png", DataURL: queueFeatureImage}}
+	p.Prompt[0].Text = "Implement @plans/preview.plan.md using the diagram [image #1]"
+	send()
+	if count := <-received; count != 1 {
+		t.Fatalf("successful plan run got %d pictures instead of 1", count)
+	}
+}
+
+func TestPromptSettingsPreparedBeforePatch(t *testing.T) {
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	revision := st.SettingsRevision()
+	metadata, err := profileSettingsChange(mgr, st, "agent", json.RawMessage(`{"toolset":"lean"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := "narrow"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &newer}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.ApplySessionSettingsIfCurrent(sid, metadata, revision); err != session.ErrSettingsChanged || st.GetSelectedToolset() != newer {
+		t.Fatalf("stale upload commit returned %v, toolset %s", err, st.GetSelectedToolset())
 	}
 }

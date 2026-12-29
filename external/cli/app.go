@@ -114,7 +114,7 @@ type App struct {
 	// the transcript once the operator answers or dismisses it.
 	queueChoiceLine *statusLine
 	editorWrap      *tui.Container
-	editor          *tui.Editor
+	editor          *draftEditor
 	foot            *footer
 
 	// Local shell state (the `!!` prefix): the running command, its block, and
@@ -184,12 +184,9 @@ type App struct {
 
 	// wakesHeld remembers the wakes of other sessions the operator has been
 	// told about (background.go), so a held wake is announced once.
-	wakesHeld map[string]bool
-	reasoning string
-	// reasoningMu serializes backend updates without blocking the UI goroutine
-	// while an earlier update is in flight.
-	reasoningMu   sync.Mutex
-	reasoningTail chan struct{}
+	wakesHeld  map[string]bool
+	reasoning  string
+	imageSends map[string]*sync.WaitGroup // attachment requests preceding the next selection
 
 	// Provider usage on the status bar (usage.go): the reset timer, the
 	// notices already shown, the follow-up armed after a passed reset, and
@@ -319,22 +316,7 @@ func (a *App) buildTree() {
 	a.plan = newPlanWidget(a.theme)
 	a.queue = newQueueWidget(a.theme)
 	a.queuePreference = session.QueueMode(a.config().Agent.QueueMode)
-	a.editor = tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)
-	a.editor.OnSubmit = a.onSubmit
-	// The editor clears the input *after* accepting Tab, but *before*
-	// calling OnSubmit for Enter. Submit both from the cleared buffer so
-	// synchronous refusals can put the draft back.
-	a.editor.OnAlternateSubmit = func(text string) bool {
-		if (text == "" && len(a.draftImages) == 0) || (!a.turnActive && !a.remoteTurnActive) {
-			return false
-		}
-		a.alternateSubmit = &text
-		return true
-	}
-	a.editor.OnChange = func(text string) {
-		a.onEditorChange(text)
-		a.finishAlternateSubmit()
-	}
+	a.editor = a.newDraftEditor()
 	a.editorWrap = &tui.Container{}
 	a.editorWrap.AddChild(a.editor)
 	a.foot = newFooter(a.theme, a.config().Paths.CWD)
@@ -1043,6 +1025,24 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
+// beginImageSend registers an attachment request on the UI loop. A later
+// selection waits for the backend to finish handling the request. Detach
+// the group at each selection so no later submission joins an earlier wait.
+func (a *App) beginImageSend(id string, files []acp.ImagePartRef) func() {
+	if len(files) == 0 {
+		return func() {}
+	}
+	if a.imageSends == nil {
+		a.imageSends = make(map[string]*sync.WaitGroup)
+	}
+	if a.imageSends[id] == nil {
+		a.imageSends[id] = new(sync.WaitGroup)
+	}
+	group := a.imageSends[id]
+	group.Add(1)
+	return group.Done
+}
+
 // startTurnWorker runs one prompt on the manager and posts turnDone when it
 // returns. The caller has already rendered whatever announces the turn; this
 // owns the shared turn state, which is why it runs on the UI goroutine.
@@ -1064,9 +1064,11 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.turnSessionID = sessionID
 	result.sessionID = sessionID
 	result.woken = opts != nil && opts.BackgroundWake != nil
+	finishSend := a.beginImageSend(sessionID, params.ImageParts)
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
+		defer finishSend()
 		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, a.Sender(), opts)
 		if res != nil {
 			result.stop = string(res.StopReason)
@@ -1168,28 +1170,28 @@ func (a *App) setModel(id string) {
 	// Remember the pick immediately: the next /new may arrive before the
 	// worker below finishes, so the console-state file must already say it.
 	a.rememberModel(id)
-	// A worker: the change is written to session.json, and JoinWorkers lets
-	// that write finish before the process exits.
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
+	a.orderSettings(sessionID, func() bool {
 		if _, err := a.mgr.HandleSessionSetConfigOption(context.Background(), acp.SessionSetConfigOptionParams{
 			SessionID: sessionID, ConfigID: "model", Value: id,
 		}); err != nil {
 			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: "model: " + err.Error()})
-			return
+			return false
 		}
 		// The new model may belong to another provider: the footer line
 		// follows it without waiting for the next turn. The backend answers
 		// from its cache when warm, so this costs no request most of the time.
 		if provider := usageProviderOf(id); provider != "" {
-			ctx, cancel := context.WithTimeout(a.workCtx, 30*time.Second)
-			defer cancel()
-			if u, err := a.mgr.ProviderUsageForSession(ctx, sessionID, provider, false); err == nil && u != nil {
-				_ = a.Sender().SendSessionUpdate(sessionID, *u)
-			}
+			// A quota lookup must not delay the next prompt.
+			a.workers.Go(func() {
+				ctx, cancel := context.WithTimeout(a.workCtx, 30*time.Second)
+				defer cancel()
+				if u, err := a.mgr.ProviderUsageForSession(ctx, sessionID, provider, false); err == nil && u != nil {
+					_ = a.Sender().SendSessionUpdate(sessionID, *u)
+				}
+			})
 		}
-	}()
+		return true
+	})
 }
 
 // statusErr is an internal update rendered as an error status line. Errors
@@ -1358,18 +1360,7 @@ func (a *App) setReasoning(level string) {
 	}
 	sessionID := a.sessionID
 	levels := append([]string(nil), a.reasoningLevels()...)
-	a.reasoningMu.Lock()
-	previous := a.reasoningTail
-	done := make(chan struct{})
-	a.reasoningTail = done
-	a.reasoningMu.Unlock()
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
-		if previous != nil {
-			<-previous
-		}
-		defer close(done)
+	a.orderSettings(sessionID, func() bool {
 		if _, err := a.mgr.HandleSessionSetConfigOption(context.Background(), acp.SessionSetConfigOptionParams{
 			SessionID: sessionID, ConfigID: "reasoning", Value: level,
 		}); err != nil {
@@ -1378,8 +1369,10 @@ func (a *App) setReasoning(level string) {
 				message += "; Valid levels: " + strings.Join(levels, ", ")
 			}
 			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: message})
+			return false
 		}
-	}()
+		return true
+	})
 }
 
 func (a *App) toggleExpanded() {
@@ -1558,12 +1551,56 @@ func (a *App) loadSession(ctx context.Context, id string) error {
 	}
 }
 
+// The upstream editor uses the same OnChange for ordinary typing and a
+// history replacement. Only navigation that replaces the draft retires
+// the pending paste. Cursor movement and autocomplete keep it alive.
+type draftEditor struct {
+	*tui.Editor
+	replacing bool
+}
+
+func (a *App) newDraftEditor() *draftEditor {
+	e := &draftEditor{Editor: tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)}
+	e.OnSubmit = a.onSubmit
+	// The editor clears the input *after* accepting Tab, but *before*
+	// calling OnSubmit for Enter. Submit both from the cleared buffer so
+	// synchronous refusals can put the draft back.
+	e.OnAlternateSubmit = func(text string) bool {
+		if (text == "" && len(a.draftImages) == 0) || (!a.turnActive && !a.remoteTurnActive) {
+			return false
+		}
+		a.alternateSubmit = &text
+		return true
+	}
+	e.OnChange = func(text string) {
+		a.onEditorChange(text)
+		a.finishAlternateSubmit()
+	}
+	return e
+}
+
+func (e *draftEditor) HandleInput(data []byte) {
+	if key, ok := tui.ParseKey(data); ok && (key.String() == "up" || key.String() == "down") {
+		// History alone fires OnChange during vertical navigation, even
+		// when the recalled message happens to contain identical text.
+		e.replacing = true
+		defer func() { e.replacing = false }()
+	}
+	e.Editor.HandleInput(data)
+}
+
+func (e *draftEditor) SetText(text string) {
+	e.replacing = true
+	defer func() { e.replacing = false }()
+	e.Editor.SetText(text)
+}
+
 // onEditorChange tints the editor borders while the buffer holds a `!!`
 // command, so it is visible before enter that the text runs locally instead
 // of reaching the model (pi's bash-mode border).
 func (a *App) onEditorChange(string) {
 	// Clearing or replacing a draft also retires any paste begun for it.
-	if a.imageBusy && a.editor.IsEmpty() {
+	if a.imageBusy && (a.editor.IsEmpty() || a.editor.replacing) {
 		a.cancelImagePaste()
 	}
 	// Read the buffer the way submit will deliver it - trimmed, with paste
