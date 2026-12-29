@@ -545,3 +545,14 @@ func TestLastTemporaryChoiceWinsAcrossDurations(t *testing.T) {
 		t.Fatalf("unexpected override: %+v", ch)
 	}
 }
+
+func TestLaterDefaultWinsOverTemporaryModel(t *testing.T) {
+	input := "/model vision --once /model plain inspect"
+	line, err := session.ParseSettingsCommands(input)
+	if err != nil || line.Session.Model == nil || *line.Session.Model != "plain" || line.Rest != "inspect" {
+		t.Fatalf("fixture %+v %v", line, err)
+	}
+	if got := session.PromptModelID("start", nil, input); got != "plain" {
+		t.Fatalf("last model plain, attachment preflight selected %q with %d temporary overrides", got, len(line.Turns))
+	}
+}

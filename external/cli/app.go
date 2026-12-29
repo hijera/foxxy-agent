@@ -61,6 +61,7 @@ type App struct {
 	mgr   backend
 	// settingsVersion is the version of the last settings snapshot shown.
 	settingsVersion uint64
+	settingsTail    chan struct{} // preserve console input order across asynchronous writes
 	// The session goal (goal.go): the snapshot on screen and its version; the
 	// versions whose notice was handled already, so the copy of an update that
 	// arrives down a second stream is not printed twice; whether the running
@@ -101,12 +102,12 @@ type App struct {
 	queuePreference       session.QueueMode
 	pendingQueueText      string
 	pendingQueueAlternate bool
+	alternateSubmit       *string
 	// pendingQueueImages ride with the message the first-use question is
 	// holding; draftImages wait with the editor for the next message to take
 	// them (queue.go).
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
-	sendingImages      imageBudget // independent files until admission is confirmed
 	queueReturns
 	otherReturns map[string]queueReturns // outstanding take-backs in other sessions
 	// queueChoiceLine is the open question about the queue mode, removed from
@@ -232,7 +233,6 @@ type App struct {
 	imageBusy       bool
 	imageCancel     context.CancelFunc
 	imageGeneration uint64
-	imagePins       map[string]int
 	pasted          map[int]pastedImage
 	pastedSeq       int
 
@@ -302,6 +302,13 @@ func (a *App) applyTheme(name string) {
 	a.mdTheme = markdownTheme(a.theme, !a.plain)
 }
 
+func (a *App) finishAlternateSubmit() {
+	if text := a.alternateSubmit; text != nil && a.editor.IsEmpty() {
+		a.alternateSubmit = nil
+		a.submitQueueChoice(*text, true)
+	}
+}
+
 func (a *App) buildTree() {
 	a.screen = tui.NewMainScreen(a.term)
 	a.screen.SetClearOnShrink(false)
@@ -317,21 +324,16 @@ func (a *App) buildTree() {
 	// The editor clears the input *after* accepting Tab, but *before*
 	// calling OnSubmit for Enter. Submit both from the cleared buffer so
 	// synchronous refusals can put the draft back.
-	var alternate string
 	a.editor.OnAlternateSubmit = func(text string) bool {
-		if text == "" || (!a.turnActive && !a.remoteTurnActive) {
+		if (text == "" && len(a.draftImages) == 0) || (!a.turnActive && !a.remoteTurnActive) {
 			return false
 		}
-		alternate = text
+		a.alternateSubmit = &text
 		return true
 	}
 	a.editor.OnChange = func(text string) {
 		a.onEditorChange(text)
-		if alternate != "" && a.editor.IsEmpty() {
-			body := alternate
-			alternate = ""
-			a.submitQueueChoice(body, true)
-		}
+		a.finishAlternateSubmit()
 	}
 	a.editorWrap = &tui.Container{}
 	a.editorWrap.AddChild(a.editor)
@@ -470,7 +472,8 @@ func (a *App) switchSession(id string) {
 	}
 	a.cancelImagePaste()
 	a.draftImages, a.pendingQueueImages = nil, nil
-	a.sendingImages = imageBudget{}
+	a.configOpts = nil
+	a.settingsVersion = 0
 	a.saveReturns(a.sessionID, a.queueReturns)
 	a.queueReturns = queueReturns{}
 	if a.sessionID != "" && a.editor != nil {
@@ -479,7 +482,6 @@ func (a *App) switchSession(id string) {
 	a.foot.SetSettings("", nil)
 	a.foot.SetToolset("")
 	a.pendingQueueText, a.pendingQueueAlternate = "", false
-	a.imagePins = nil
 	a.dismissQueueChoice()
 	a.remoteTurnActive, a.remoteActivityRevision = false, 0
 	a.queue.Reset()
@@ -906,6 +908,9 @@ func (a *App) dispatchInput(data []byte) {
 		// Enter and Tab clear the editor before the submit callback finishes.
 		// Only restore after the whole key has been handled.
 		h.HandleInput(data)
+		// An attachment-only Tab clears an already empty editor, which
+		// need not fire OnChange. Finish the submission after the key.
+		a.finishAlternateSubmit()
 		a.restoreHeldReturn()
 	}
 }

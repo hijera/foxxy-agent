@@ -106,6 +106,10 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 			}
 		}
 	}
+	h.mu.Lock()
+	st.writeSeq++
+	seq := st.writeSeq
+	h.mu.Unlock()
 	body := map[string]interface{}{}
 	if ch.Model != nil {
 		body["selectedModelId"] = *ch.Model
@@ -147,7 +151,30 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		}
 	}
 	h.mu.Lock()
+	var superseded map[string]bool
+	for i, field := range settingNames {
+		if settingValue(ch, field) == nil {
+			continue
+		}
+		if st.lastWrite[i] > seq {
+			if superseded == nil {
+				superseded = make(map[string]bool)
+			}
+			superseded[field] = true
+		} else {
+			st.lastWrite[i] = seq
+		}
+	}
 	if isNotFound(err) {
+		if len(superseded) > 0 {
+			remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
+			if len(remaining) == 0 {
+				snap := h.localSettingsLocked(sid, st)
+				h.mu.Unlock()
+				return snap, nil
+			}
+			ch = remaining[0]
+		}
 		if ch.Turns == 0 {
 			st.supersedePending(ch)
 			if ch.Model != nil {
@@ -272,6 +299,7 @@ func (h *Handler) mirrorSettingsLocked(st *sessionState, snap acp.SessionSetting
 	if snap.Version != 0 && snap.Version < st.settingsVersion {
 		return
 	}
+	st.awaitingSettings = false
 	// The first snapshot may just describe the defaults of a newly created
 	// session. Only a change between ordered snapshots supersedes a choice
 	// held for the first prompt (including one still awaiting a response).
@@ -624,7 +652,19 @@ func (h *Handler) applySettingsEvent(data string) {
 	if json.Unmarshal([]byte(data), &payload) != nil || payload.SessionID == "" {
 		return
 	}
-	h.mirrorSettings(payload.SessionID, payload.Settings)
+	st := h.session(payload.SessionID)
+	h.mu.Lock()
+	reset := st.awaitingSettings
+	if reset {
+		st.settingsVersion = 0
+	}
+	h.mirrorSettingsLocked(st, payload.Settings)
+	h.mu.Unlock()
+	if reset {
+		if controls, ok := h.currentSender().(controlUpdateSender); ok {
+			_ = controls.SendControlUpdate(payload.SessionID, SettingsRefresh{})
+		}
+	}
 	if sender := h.currentSender(); sender != nil {
 		_ = sender.SendSessionUpdate(payload.SessionID, acp.SessionSettingsUpdate{
 			SessionUpdate: acp.UpdateTypeSessionSettings,

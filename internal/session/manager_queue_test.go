@@ -788,3 +788,71 @@ func TestFailedQueuedSaveKeepsOriginal(t *testing.T) {
 		t.Fatalf("take-back lost the draft: %+v, %v", got, err)
 	}
 }
+
+func TestQueueCapacityReturnsWhenPromptIsRead(t *testing.T) {
+	run := 0
+	mgr, sid := newQueueManagerWith(t, func(_ context.Context, st *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		run++
+		if run == 2 {
+			for i := 1; i < session.MaxQueuedMessages; i++ {
+				if _, err := st.EnqueueMessage("next"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.EnqueueMessage("too early"); !errors.Is(err, session.ErrQueueFull) {
+				t.Fatalf("before reading the prompt: %v", err)
+			}
+		}
+		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "read"})
+		if run == 1 {
+			if _, err := st.EnqueueMessageWithMode("follow up", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := st.EnqueueMessage("last"); err != nil {
+				t.Fatalf("after reading the prompt: %v", err)
+			}
+			st.ClearQueuedMessages()
+		}
+		return string(acp.StopReasonEndTurn), nil
+	})
+	_, err := mgr.HandleSessionPrompt(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: promptText("start")})
+	if err != nil || run != 2 {
+		t.Fatalf("runs=%d, err=%v", run, err)
+	}
+}
+
+func TestRejectedPicturesLeaveLocalSettingsAlone(t *testing.T) {
+	r := &imageProbeRunner{}
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	mgr := session.NewManager(cfg, noopSender{}, r.run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(res.SessionID)
+	mode := st.GetMode()
+	files := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+	for i := range files {
+		files[i] = acp.ImagePartRef{Name: "shot.png", DataURL: "data:image/png;base64,AAAA"}
+	}
+	_, err = mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: res.SessionID, Prompt: promptText("/ask\ninspect"), ImageParts: files}, noopSender{}, &session.PromptRunOpts{RequirePictures: true})
+	if !errors.Is(err, session.ErrPictureBudget) {
+		t.Fatalf("refusal: %v", err)
+	}
+	if prompts, _ := r.seen(); len(prompts) != 0 || st.GetMode() != mode {
+		t.Fatalf("runs=%d, mode=%s", len(prompts), st.GetMode())
+	}
+	// A new session already has an empty thumbnails directory.
+	err = filepath.WalkDir(session.AssetsPath(st.GetPersistedSessionDir()), func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			t.Errorf("refused upload wrote %s", path)
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}

@@ -504,6 +504,11 @@ func TestLargePhotoDocumentKeepsOriginalAndSendsPicture(t *testing.T) {
 }
 
 func TestModelChangedDuringPhotoDownload(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkModelChangedDuringDownload(t, 0) })
+	t.Run("once", func(t *testing.T) { checkModelChangedDuringDownload(t, 1) })
+}
+
+func checkModelChangedDuringDownload(t *testing.T, turns int) {
 	w := &inboundWorld{}
 	if err := w.reset(); err != nil {
 		t.Fatal(err)
@@ -521,11 +526,11 @@ func TestModelChangedDuringPhotoDownload(t *testing.T) {
 	w.fake.api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/file/") {
 			id := w.bot.store.Peek(privateKey(inboundUserID))
-			snap, e := mgr.ApplySessionSettings(t.Context(), id, session.SettingsChange{Model: &textOnly, Source: "web"})
+			snap, e := mgr.ApplySessionSettings(t.Context(), id, session.SettingsChange{Model: &textOnly, Turns: turns, Source: "web"})
 			if e != nil {
 				t.Errorf("select: %v", e)
 			} else {
-				updated.Store(snap.Model == textOnly)
+				updated.Store(snap.Model == textOnly || (turns == 1 && len(snap.Overrides) == 1 && snap.Overrides[0].Value == textOnly))
 			}
 		}
 		return original.Do(r)
@@ -540,5 +545,8 @@ func TestModelChangedDuringPhotoDownload(t *testing.T) {
 
 	if got := len(w.requests.all()); got != 0 {
 		t.Errorf("provider got %d calls after switching to a text model", got)
+	}
+	if chat := w.fake.fake.Chat(inboundChatID).Text(); !strings.Contains(chat, textOnly) {
+		t.Fatalf("refusal for %q named a different model: %s", textOnly, chat)
 	}
 }

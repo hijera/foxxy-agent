@@ -1367,7 +1367,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		defer unlock()
 		if !session.SameWorkspacePath(hydratedCWD, st.GetCWD()) {
-			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
+			http.Error(w, `{"error":{"code":"workspace_changed","message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
 			return
 		}
 		var err error

@@ -1473,6 +1473,13 @@ func (r *TurnRestriction) Allows(name string) bool {
 // admission no longer accepts attachments required by the client.
 var ErrModelRefusesFiles = errors.New("the active model does not accept attachments")
 
+// FileModelError identifies the model that refused the files, even after
+// a temporary choice has expired and the session default is visible again.
+type FileModelError struct{ Model string }
+
+func (e *FileModelError) Error() string { return ErrModelRefusesFiles.Error() }
+func (e *FileModelError) Unwrap() error { return ErrModelRefusesFiles }
+
 // PromptRunOpts configures HandleSessionPromptWithSender for HTTP paths that acquire the
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
@@ -1931,6 +1938,47 @@ func (m *Manager) BeginSessionWork(ctx context.Context, sessionID string) (conte
 	return m.beginTurn(ctx, sessionID, state, turnAdmission{publishUsage: true, noQueue: true})
 }
 
+// Check required files before applying commands or writing assets. HTTP has
+// already done this before applying metadata. The model is checked again
+// under the turn lock in case another client has changed it in the meantime.
+func (m *Manager) preparePromptPictures(state *State, params acp.SessionPromptParams, opts *PromptRunOpts, operatorTurn bool) (*PreparedPictures, error) {
+	if opts == nil || len(params.ImageParts) == 0 {
+		return nil, nil
+	}
+	if opts.PreparedPictures != nil || !opts.RequirePictures {
+		return opts.PreparedPictures, nil
+	}
+	for _, file := range params.ImageParts {
+		if err := ValidateInlineFile(file.DataURL); err != nil {
+			return nil, err
+		}
+	}
+	if operatorTurn {
+		cfg := m.activeCfg()
+		var text string
+		if !opts.SettingsTaken {
+			for _, block := range params.Prompt {
+				if block.Type == acp.ContentTypeText {
+					text = block.Text
+					break
+				}
+			}
+		}
+		model := PromptModelID(state.SessionModelID(cfg), state.TurnOverrides(), text)
+		if opts.SettingsTaken {
+			for _, ch := range opts.TurnSettings {
+				if ch.Model != nil {
+					model = *ch.Model
+				}
+			}
+		}
+		if !cfg.ModelMultimodal(model) {
+			return nil, &FileModelError{Model: model}
+		}
+	}
+	return PreparePictures(inlineImageParts(params.ImageParts))
+}
+
 // HandleSessionPromptWithSender runs a prompt turn using sender for agent updates (e.g. SSE over HTTP).
 func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.SessionPromptParams, sender acp.UpdateSender, opts *PromptRunOpts) (*acp.SessionPromptResult, error) {
 	started := time.Now()
@@ -1952,15 +2000,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	// Stage timings for the turn. A panel that sits on "waiting for the model" cannot tell a
 	// slow model from a turn stuck before the model was ever called; these numbers can.
-	// The HTTP surface preflights required files before applying metadata.
-	// Local callers must do so here before consuming any settings commands.
-	if opts != nil && opts.RequirePictures && opts.PreparedPictures == nil {
-		for _, file := range params.ImageParts {
-			if err := ValidateInlineFile(file.DataURL); err != nil {
-				return nil, err
-			}
-		}
-	}
 	turnStart := time.Now()
 	var lockWait, mcpWait time.Duration
 
@@ -1971,6 +2010,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// not a chain's kickoff. Only such a turn reads settings commands and
 	// consumes the settings armed for the next turns (settings.go).
 	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil && !chainKickoff)
+	prepared, err := m.preparePromptPictures(state, params, opts, operatorTurn)
+	if err != nil {
+		return nil, err
+	}
 	var turnSettings []SettingsChange
 	if operatorTurn {
 		if opts != nil && opts.SettingsTaken {
@@ -2119,8 +2162,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if len(params.ImageParts) > 0 {
 		if opts != nil && opts.RequirePictures {
 			cfg := m.activeCfg()
-			if entry := cfg.FindModelEntry(state.EffectiveModelID(cfg)); entry == nil || !entry.Multimodal {
-				return nil, ErrModelRefusesFiles
+			if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
+				return nil, &FileModelError{Model: model}
 			}
 		}
 		parts = inlineImageParts(params.ImageParts)
@@ -2128,13 +2171,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			m.log.Warn("save uploaded files to assets", "error", err)
 			return nil, ErrAttachmentSave
 		}
-		if opts != nil && opts.PreparedPictures != nil {
-			opts.PreparedPictures.Apply(parts)
-		} else if opts != nil && opts.RequirePictures {
-			if err := fitPromptPictures(parts); err != nil {
-				return nil, err
-			}
-		}
+		prepared.Apply(parts)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())
@@ -2230,7 +2267,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	var queuedAnswered bool
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
 	for run.allowsQueue() && turnCtx.Err() == nil {
-		queued, more := state.TakeQueuedMessagesOrClose()
+		queued, more := state.takeQueuedMessagesOrClose(true)
 		if !more {
 			break
 		}
@@ -2250,7 +2287,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			followUps++
 		}
 		if over {
-			state.ReturnQueuedMessages(queued)
+			state.returnQueuedMessages(queued, len(queued))
 			left := state.CloseMessageQueue()
 			switch {
 			case len(left) > 0:
@@ -2280,7 +2317,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			state.SetPendingImageParts(images)
 		}
 		rev := state.MessagesRev()
-		state.MarkNextPromptQueued()
+		state.markNextPromptQueued(len(queued))
 		// The capped answer and its notice are already in the transcript. A
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
@@ -2335,13 +2372,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if run.interruption != nil {
 			interruption = run.interruption
 		}
-		state.ClearNextPromptQueued()
+		reserved := state.ClearNextPromptQueued()
 		// The run ended before its prompt entered the conversation - a Stop that
 		// landed first, a hook that refused the text - and the check is the
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
 		unread := !run.handledGoal && state.MessagesRev() == rev
 		if !unread {
+			state.CommitQueuedMessages(reserved)
 			queuedAnswered = true
 		}
 		if unread {
@@ -2350,7 +2388,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			// prompt. Unread steer messages were written for a turn that is now
 			// over and go the way Stop drops them - said so, not silently.
 			kept := keepAfterTurn(queued)
-			state.ReturnQueuedMessages(kept)
+			state.returnQueuedMessages(kept, reserved)
 			if dropped := len(queued) - len(kept); dropped > 0 {
 				m.log.Warn("message queue follow-up ended before it was read; unread steer messages dropped",
 					"session_id", params.SessionID, "dropped", dropped)

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"image"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/hijera/foxxycode-agent/external/cli/markup/xwindow"
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -784,5 +787,155 @@ func TestDropDuringSessionSwitch(t *testing.T) {
 	a.switchSession("first")
 	if parts := a.imagePartsFor(a.editor.PendingText()); b.takenID != row.ID || !strings.Contains(a.editor.PendingText(), "private") || len(parts) != 1 || parts[0].DataURL != p.DataURL {
 		t.Fatalf("removed %q, no draft and no copy of its attachment on return", b.takenID)
+	}
+}
+
+func TestRejectedAfterSessionChange(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	b := &delayedQueueBackend{&dropBackend{}, make(chan struct{}), make(chan struct{})}
+	a.mgr = b
+	a.attachImage([]byte("A"), "image/png", "A.png")
+	first := "private " + a.editor.PendingText()
+	a.editor.SetText("")
+	a.enqueuePromptWithMode(first, session.QueueModeSteer, false)
+	a.switchSession("other")
+	close(b.reject)
+	applyNextQueueReply(t, a)
+	a.workers.Wait()
+	if !a.editor.IsEmpty() || len(a.draftImages) != 0 {
+		t.Fatal("cross-session delivery")
+	}
+	a.switchSession("active")
+	if s := a.editor.PendingText(); !strings.Contains(s, "private") || len(a.imagePartsFor(s)) != 1 {
+		t.Fatalf("queue rejected; recovered %q and %d files", s, len(a.imagePartsFor(s)))
+	}
+}
+func TestLiveDraftMeetsDrop(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.editor.SetText("unrelated [image #1]")
+	if len(a.imagePartsFor(a.editor.PendingText())) > 0 {
+		t.Fatal("prebound")
+	}
+	f := acp.ImagePartRef{Name: "other.png", Marker: 7, DataURL: "data:image/png;base64,QQ=="}
+	a.applyQueueResult(queueResult{action: "drop", text: "other [image #7]", images: []acp.ImagePartRef{f}})
+	text := a.editor.PendingText()
+	_, rest, ok := strings.Cut(text, "\n")
+	if !ok {
+		t.Fatalf("bad fixture %q", text)
+	}
+	a.editor.SetText("")
+	b := &dropBackend{}
+	a.mgr = b
+	a.enqueuePromptWithMode(rest, session.QueueModeSteer, false)
+	if len(b.queued) > 0 {
+		t.Fatalf("took back %q, removed returned line, sent %q with %q", text, rest, b.queued[0].Name)
+	}
+}
+
+func TestRejectedAfterRoundTrip(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	b := &delayedQueueBackend{&dropBackend{}, make(chan struct{}), make(chan struct{})}
+	a.mgr = b
+	a.attachImage([]byte("A"), "image/png", "A.png")
+	first := "private " + a.editor.PendingText()
+	a.editor.SetText("")
+	a.enqueuePromptWithMode(first, session.QueueModeSteer, false)
+	a.switchSession("other")
+	for i := 0; i < maxPastedImages; i++ {
+		a.attachImage([]byte("B"), "image/png", "B.png")
+		a.editor.SetText("")
+	}
+	a.switchSession("active")
+	close(b.reject)
+	applyNextQueueReply(t, a)
+	a.workers.Wait()
+	text := a.editor.PendingText()
+	files := append(a.imagePartsFor(text), a.draftImages...)
+	if len(files) != 1 || files[0].Name != "A.png" {
+		t.Fatalf("recovered %q with %d files", text, len(files))
+	}
+}
+
+type attachmentTabBackend struct{ *dropBackend }
+
+func (*attachmentTabBackend) SearchMentions(context.Context, session.MentionSearch) (session.MentionSearchResult, error) {
+	return session.MentionSearchResult{}, nil
+}
+func TestTabFileOnly(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.queuePreference = session.QueueModeSteer
+	a.remoteTurnActive = true
+	b := &attachmentTabBackend{&dropBackend{}}
+	a.mgr = b
+	f := acp.ImagePartRef{Name: "other.png", DataURL: "data:image/png;base64,AAAA"}
+	a.applyQueueResult(queueResult{action: "drop", images: []acp.ImagePartRef{f}})
+	if len(a.draftImages) != 1 || !a.editor.IsEmpty() {
+		t.Fatal("fixture")
+	}
+	a.dispatchInput([]byte{9})
+	if len(b.queued) != 1 || b.queued[0].Name != f.Name {
+		t.Fatalf("Tab queued %d files, left %d in editor", len(b.queued), len(a.draftImages))
+	}
+}
+
+func TestStaleToolset(t *testing.T) {
+	a := multimodalApp(t)
+	h, err := remote.NewHandler(remote.Options{BaseURL: "http://example.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	a.mgr = h
+	a.tasksReading = true
+	a.sessionID = "active"
+	a.configOpts = []acp.ConfigOption{{ID: "toolset", CurrentValue: "old-lean"}}
+	a.switchSession("other")
+	a.applyLoopMessage(updateMsg{sessionID: "other", update: statusErr{msg: "load failed", always: true}})
+	if opt := a.toolsetOption(); opt != nil && opt.CurrentValue == "old-lean" {
+		t.Fatalf("after load failure, /toolset still reports %q", opt.CurrentValue)
+	}
+}
+
+func TestRejectedBeforeTurn(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/foxxycode/info":
+			_, _ = w.Write([]byte(`{"requireInlineFiles":true}`))
+		case "/v1/responses":
+			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	a.mgr = h
+	a.remoteURL = ts.URL
+	files := []acp.ImagePartRef{{Name: "other.png", DataURL: "data:image/png;base64,AAAA"}}
+	text := "look"
+	_, refusal := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: a.sessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: text}}, ImageParts: files}, noopUpdateSender{}, nil)
+	if refusal == nil || !strings.Contains(refusal.Error(), "retry the request") {
+		t.Fatalf("fixture %v", refusal)
+	}
+	a.holdPromptImages(text, files, 1)
+	row := newUserMessage(a.theme, inertImageMarkers(text))
+	a.chat.AddChild(row)
+	a.applyLoopMessage(updateMsg{sessionID: a.sessionID, update: turnDone{sessionID: a.sessionID, text: text, row: row, images: files, err: refusal}})
+	if a.editor.PendingText() != text || len(a.draftImages) != 1 || a.draftImages[0] != files[0] {
+		t.Fatalf("pre-turn 409, recovered %q and %d files", a.editor.PendingText(), len(a.draftImages))
 	}
 }

@@ -324,7 +324,7 @@ func (a *App) imagePartsFor(text string) []acp.ImagePartRef {
 
 // Held markers stay in pasted. Independent files leave the draft on submit,
 // but may come back on refusal, so reserve their slots and bytes as well.
-func (a *App) holdPromptImages(text string, independent []acp.ImagePartRef, delta int) {
+func (a *queueReturns) holdPromptImages(text string, independent []acp.ImagePartRef, delta int) {
 	cost := imageCost(independent)
 	a.sendingImages.count = max(0, a.sendingImages.count+delta*cost.count)
 	a.sendingImages.bytes = max(0, a.sendingImages.bytes+delta*cost.bytes)
@@ -471,11 +471,26 @@ func (a *App) restoreQueueImages(text string, images []acp.ImagePartRef) (string
 	if a.pasted == nil {
 		a.pasted = make(map[int]pastedImage)
 	}
+	reserved := make(map[int]bool)
+	for _, draft := range []string{a.editor.PendingText(), a.pendingQueueText} {
+		for _, match := range imageMarkerRE.FindAllStringSubmatch(draft, -1) {
+			if id, err := strconv.Atoi(match[1]); err == nil {
+				reserved[id] = true
+			}
+		}
+	}
 	bind := func(p acp.ImagePartRef) string {
 		id := p.Marker
 		if old, ok := a.pasted[id]; !ok || old.sessionID != a.sessionID || old.name != p.Name || old.dataURL != p.DataURL {
-			a.pastedSeq++
-			id = a.pastedSeq
+			// A literal marker in the other draft must not acquire this
+			// file when we prepend the returned message.
+			for {
+				a.pastedSeq++
+				id = a.pastedSeq
+				if !reserved[id] {
+					break
+				}
+			}
 			a.pasted[id] = pastedImage{sessionID: a.sessionID, dataURL: p.DataURL, name: p.Name}
 		}
 		return fmt.Sprintf("[image #%d]", id)

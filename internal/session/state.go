@@ -378,9 +378,10 @@ type State struct {
 	// queue holds the follow-ups written while the current turn runs, read by
 	// the ReAct loop at its next step (turn_queue.go). queueOpen gates admission;
 	// after_turn messages can remain after Stop, but none survives a restart.
-	queueMu   sync.Mutex
-	queue     []QueuedMessage
-	queueOpen bool
+	queueMu       sync.Mutex
+	queue         []QueuedMessage
+	queueOpen     bool
+	queueReserved int // slots for unread batches that may have to be returned
 	// queueVersion counts the changes, so a client told about the queue down
 	// two different connections can tell which answer is the newer one.
 	queueVersion uint64
@@ -395,6 +396,7 @@ type State struct {
 	// follow-up: set by the manager for a run its turn boundary starts from the
 	// queue (MarkNextPromptQueued). Turn-scoped, never persisted.
 	nextPromptQueued bool
+	nextPromptSlots  int // reserved until AddMessage records this prompt
 
 	// turnSender is where the current turn publishes its updates, kept so a
 	// queue change made from outside the turn's goroutine reaches the clients
@@ -1263,15 +1265,20 @@ func normalizeModelID(cfg *config.Config, id string) string {
 
 // AddMessage appends a message to the conversation history.
 func (s *State) AddMessage(msg llm.Message) {
+	var slots int
 	s.mu.Lock()
 	if msg.Role == llm.RoleUser && s.nextPromptQueued {
 		msg.Queued = true
 		s.nextPromptQueued = false
+		slots, s.nextPromptSlots = s.nextPromptSlots, 0
 	}
 	placePendingArtifacts(s.Messages, &msg)
 	s.Messages = append(s.Messages, msg)
 	s.markMessagesAppended()
 	s.mu.Unlock()
+	if slots != 0 {
+		s.CommitQueuedMessages(slots)
+	}
 	s.touchPersist()
 }
 
@@ -1849,7 +1856,12 @@ func (s *State) SetTurnSender(sender acp.UpdateSender) {
 // any run does; the marker makes it read in the transcript like a follow-up
 // the loop picked up between two steps (Queued).
 func (s *State) MarkNextPromptQueued() {
+	s.markNextPromptQueued(0)
+}
+
+func (s *State) markNextPromptQueued(slots int) {
 	s.mu.Lock()
+	s.nextPromptSlots = slots
 	s.nextPromptQueued = true
 	s.mu.Unlock()
 }
@@ -1857,10 +1869,14 @@ func (s *State) MarkNextPromptQueued() {
 // ClearNextPromptQueued withdraws the marker when the run recorded no message,
 // for instance a prompt a UserPromptSubmit hook refused, so it cannot land on
 // the prompt of a later turn.
-func (s *State) ClearNextPromptQueued() {
+// It returns the number of unconsumed queue slots still held by the caller.
+func (s *State) ClearNextPromptQueued() int {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.nextPromptQueued = false
-	s.mu.Unlock()
+	slots := s.nextPromptSlots
+	s.nextPromptSlots = 0
+	return slots
 }
 
 // TurnSender returns that sender, or nil when no turn is running.

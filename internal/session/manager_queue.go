@@ -88,6 +88,11 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 			return QueuedMessage{}, false, "", ErrNoActiveTurn
 		}
 	}
+	// Check the files before a leading command changes the live session.
+	pictures, err := PreparePictures(inlineImageParts(parts))
+	if err != nil {
+		return QueuedMessage{}, false, "", err
+	}
 	taken, err := m.TakeSettingsCommands(ctx, sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source)
 	if err != nil {
 		return QueuedMessage{}, false, "", err
@@ -98,7 +103,10 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 	if taken.Handled && len(parts) == 0 {
 		return QueuedMessage{}, false, taken.Notice, nil
 	}
-	msg, _, err = m.enqueueTurnMessage(sessionID, line.Rest, mode, parts, lang)
+	if ParseGoalCommand(rest).Kind != GoalCommandNone {
+		mode = QueueModeAfterTurn
+	}
+	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures)
 	return msg, err == nil, taken.Notice, err
 }
 

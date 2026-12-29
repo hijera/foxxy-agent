@@ -400,3 +400,50 @@ func TestPendingCommandsFollowNewerServerChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestLateToolsetLookupPreservesNewerChoice(t *testing.T) {
+	lookup, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/foxxycode/info" {
+			http.NotFound(w, r)
+			return
+		}
+		close(lookup)
+		select {
+		case <-release:
+			_, _ = w.Write([]byte(`{"toolsets":["lean"]}`))
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	lean, later := "lean", "default"
+	h.serverToolsets = []string{lean}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.ApplySessionSettings(t.Context(), "sess_x", session.SettingsChange{Toolset: &lean})
+		done <- err
+	}()
+	select {
+	case <-lookup:
+	case err := <-done:
+		t.Fatalf("expected a pending toolset lookup, got %v", err)
+	case <-t.Context().Done():
+		t.Fatal("lookup timed out")
+	}
+	_, err = h.ApplySessionSettings(t.Context(), "sess_x", session.SettingsChange{Toolset: &later})
+	close(release)
+	if first := <-done; first != nil || err != nil {
+		t.Fatalf("requests: %v, %v", first, err)
+	}
+	if snap, err := h.SessionSettings("sess_x"); err != nil || snap.Toolset != later {
+		t.Fatalf("late lookup reset the toolset: %+v, %v", snap, err)
+	}
+	if got := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); got != "/toolset default" {
+		t.Fatalf("next prompt would send %q", got)
+	}
+}

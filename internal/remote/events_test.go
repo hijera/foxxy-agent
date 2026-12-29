@@ -290,7 +290,20 @@ func TestMissedSettingsOnReconnect(t *testing.T) {
 	t.Fatalf("after ready catalog contains vision, server uses vision/new, but client has %q/%q v%d", snap.Model, snap.Toolset, snap.Version)
 }
 
+// Drive the reconnect read synchronously to control the order of its
+// response and live events in tests.
+func (h *Handler) refreshSessionSettings(id string) {
+	if refresh := h.prepareSettingsRefresh(id); refresh != nil {
+		refresh()
+	}
+}
+
 func TestReconnectSettingsDoNotOverwriteLiveChoice(t *testing.T) {
+	t.Run("same process", func(t *testing.T) { checkSettingsRefresh(t, 11) })
+	t.Run("restart", func(t *testing.T) { checkSettingsRefresh(t, 2) })
+}
+
+func checkSettingsRefresh(t *testing.T, version uint64) {
 	started, release := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/foxxycode/sessions/sess_x/messages" || r.URL.Query().Get("limit") != "1" {
@@ -320,10 +333,10 @@ func TestReconnectSettingsDoNotOverwriteLiveChoice(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for settings")
 	}
-	h.mirrorSettings("sess_x", acp.SessionSettings{SessionID: "sess_x", Version: 11, Model: "new", Toolset: "lean"})
+	h.applySettingsEvent(fmt.Sprintf(`{"sessionId":"sess_x","settings":{"sessionId":"sess_x","version":%d,"model":"new","toolset":"lean"}}`, version))
 	close(release)
 	<-done
-	if got, err := h.SessionSettings("sess_x"); err != nil || got.Version != 11 || got.Model != "new" || got.Toolset != "lean" {
+	if got, err := h.SessionSettings("sess_x"); err != nil || got.Version != version || got.Model != "new" || got.Toolset != "lean" {
 		t.Fatalf("late reconnect replaced live settings: %+v %v", got, err)
 	}
 }

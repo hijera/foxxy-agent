@@ -328,7 +328,6 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 }
 
 func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, err error) {
-	lang, _ = docs.KnownLang(lang)
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -340,6 +339,11 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if err != nil {
 		return QueuedMessage{}, err
 	}
+	return s.enqueuePrepared(body, mode, parts, lang, pictures)
+}
+
+func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures) (msg QueuedMessage, err error) {
+	lang, _ = docs.KnownLang(lang)
 	s.queueMu.Lock()
 	queued := false
 	defer func() {
@@ -351,7 +355,7 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if !s.queueOpen {
 		return QueuedMessage{}, ErrNoActiveTurn
 	}
-	if len(s.queue) >= MaxQueuedMessages {
+	if len(s.queue)+s.queueReserved >= MaxQueuedMessages {
 		return QueuedMessage{}, ErrQueueFull
 	}
 	msg = QueuedMessage{
@@ -468,9 +472,32 @@ func (s *State) ClearQueuedMessages() []QueuedMessage {
 // a follow-up land between the tool calls the model just made and the request
 // that follows them.
 func (s *State) TakeQueuedMessages() []QueuedMessage {
+	return s.takeQueuedMessages(false)
+}
+
+// ReserveQueuedMessages keeps the batch's slots until each message has
+// entered the conversation or the unread suffix is deferred on failure.
+func (s *State) ReserveQueuedMessages() []QueuedMessage {
+	return s.takeQueuedMessages(true)
+}
+
+// CommitQueuedMessages releases slots once the reserved messages are read.
+func (s *State) CommitQueuedMessages(n int) {
+	if n == 0 {
+		return
+	}
+	s.queueMu.Lock()
+	s.queueReserved -= n
+	s.queueMu.Unlock()
+}
+
+func (s *State) takeQueuedMessages(reserve bool) []QueuedMessage {
 	s.queueMu.Lock()
 	taken, remaining := takeSteerBatch(s.queue)
 	s.queue = remaining
+	if reserve {
+		s.queueReserved += len(taken)
+	}
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
 	// The read is a change like any other: the composer holding those cards
@@ -497,6 +524,10 @@ func (s *State) TakeQueuedMessages() []QueuedMessage {
 // the same lock means a row switched from one mode to the other a moment ago
 // is taken as what it is now, never skipped.
 func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
+	return s.takeQueuedMessagesOrClose(false)
+}
+
+func (s *State) takeQueuedMessagesOrClose(reserve bool) ([]QueuedMessage, bool) {
 	s.queueMu.Lock()
 	taken, remaining := takeSteerBatch(s.queue)
 	switch {
@@ -512,6 +543,9 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 		s.queueMu.Unlock()
 		return nil, false
 	}
+	if reserve {
+		s.queueReserved += len(taken)
+	}
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
 	s.notifyQueue()
@@ -525,6 +559,7 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 func (s *State) DeferUnreadMessages(unread []QueuedMessage) {
 	s.queueMu.Lock()
 	s.queueOpen = false
+	s.queueReserved = max(0, s.queueReserved-len(unread))
 	s.queue = append(append([]QueuedMessage(nil), unread...), s.queue...)
 	for i := range s.queue {
 		s.queue[i].Mode = QueueModeAfterTurn
@@ -541,10 +576,16 @@ func (s *State) DeferUnreadMessages(unread []QueuedMessage) {
 // losing it. The queue may already be closed; a retained message waits there
 // the same way.
 func (s *State) ReturnQueuedMessages(msgs []QueuedMessage) {
+	s.returnQueuedMessages(msgs, 0)
+}
+
+func (s *State) returnQueuedMessages(msgs []QueuedMessage, reserved int) {
 	if len(msgs) == 0 {
+		s.CommitQueuedMessages(reserved)
 		return
 	}
 	s.queueMu.Lock()
+	s.queueReserved -= reserved
 	s.queue = append(append([]QueuedMessage(nil), msgs...), s.queue...)
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()

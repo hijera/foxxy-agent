@@ -72,6 +72,11 @@ func (h *Handler) remoteError(res *http.Response, body []byte) error {
 	}
 	var env errorEnvelope
 	if json.Unmarshal(body, &env) == nil && strings.TrimSpace(env.Error.Message) != "" {
+		// Servers predating the structured code used this exact pre-turn
+		// refusal. Other 409s can mean busy or a failed plan command.
+		if res.StatusCode == http.StatusConflict && env.Error.Code == "" && env.Error.Message == "session workspace changed during attachment hydration; retry the request" {
+			env.Error.Code = "workspace_changed"
+		}
 		return &apiError{status: res.StatusCode, code: strings.TrimSpace(env.Error.Code), message: "remote foxxycode: " + env.Error.Message}
 	}
 	msg := strings.TrimSpace(string(body))
@@ -286,7 +291,7 @@ func ImagesRefused(err error) bool {
 		return true
 	}
 	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" ||
-		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed")
+		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
 }
 
 // ensureModels fetches the remote model catalog once. It doubles as the

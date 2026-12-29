@@ -90,7 +90,7 @@ var (
 // decode. A file need not be a picture (it can be a PDF, for example).
 func ValidateInlineFile(dataURL string) error {
 	header, payload, ok := strings.Cut(dataURL, ",")
-	media, base64Header := strings.CutSuffix(strings.ToLower(header), ";base64")
+	media, base64Header := strings.CutSuffix(header, ";base64")
 	media, data := strings.CutPrefix(media, "data:")
 	if !ok || !data || !base64Header || payload == "" {
 		return ErrInvalidInlineFile

@@ -108,6 +108,8 @@ func TestQueueHTTPRefusesAnInlineFileThatIsNotAFileDataURL(t *testing.T) {
 	for _, dataURL := range []string{
 		"https://example.com/pixel.png",
 		"data:image/png,not-base64",
+		"DATA:image/png;base64,QQ==",
+		"data:image/png;BASE64,QQ==",
 		"data:image/png;base64,",
 		"data:;base64,YQ==",
 	} {
@@ -366,5 +368,21 @@ func TestRequiredFilesRefusedBeforeStartingStreamOrQueue(t *testing.T) {
 	}, &recordingClientSender{}, nil)
 	if !remote.ImagesRefused(err) {
 		t.Fatalf("expected a refusal before the stream so the console can restore its draft, got %v", err)
+	}
+}
+
+func TestRejectedChangesMode(t *testing.T) {
+	s := runningQueueStand(t, false)
+	before := s.srv.mgr.SessionByID(s.sessionID).GetMode()
+	var pics []string
+	for i := 0; i <= llm.MaxRequestPictures; i++ {
+		pics = append(pics, `{"name":"a.png","data_url":"`+queueFeatureImage+`"}`)
+	}
+	status, out := postQueue(t, s, `{"text":"/ask\ninspect","require_inline_files":true,"inline_files":[`+strings.Join(pics, ",")+`]}`)
+	if status != 400 || out["error"].(map[string]any)["code"] != "picture_budget_exceeded" {
+		t.Fatalf("fixture %d %v", status, out)
+	}
+	if after := s.srv.mgr.SessionByID(s.sessionID).GetMode(); before != after {
+		t.Fatalf("rejected 21 pictures, mode switched from %s to %s", before, after)
 	}
 }

@@ -377,6 +377,8 @@ func (a *App) refreshRemoteControls() {
 // A successful DELETE reply may be the only copy of a message. Keep the
 // reservation and any unclaimed replies with their originating session.
 type queueReturns struct {
+	imagePins       map[string]int
+	sendingImages   imageBudget // independent files until admission is confirmed
 	returningImages imageBudget
 	heldReturns     []session.QueuedMessage
 }
@@ -387,7 +389,7 @@ func (r *queueReturns) finishDrop(cost imageBudget) {
 }
 
 func (a *App) saveReturns(id string, r queueReturns) {
-	if len(r.heldReturns) == 0 && r.returningImages == (imageBudget{}) {
+	if len(r.heldReturns) == 0 && r.returningImages == (imageBudget{}) && r.sendingImages == (imageBudget{}) && len(r.imagePins) == 0 {
 		delete(a.otherReturns, id)
 		return
 	}
@@ -428,8 +430,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	}
 	if u.err != nil {
 		if u.action == "enqueue" && u.menuAttempt == 0 {
-			a.restoreDraft(draft)
-			a.restoreDraftImages(independent)
+			a.restoreRefusedDraft(draft, u.images, independent)
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
@@ -485,6 +486,52 @@ func (a *App) applyQueueResult(u queueResult) {
 		}
 		a.restoreTakenMessage(u.text, u.images)
 	}
+}
+
+// After a round trip through another session even a pinned image can
+// have left the paste cache. The request still owns the original bytes.
+func (a *App) restoreRefusedDraft(draft string, files, independent []acp.ImagePartRef) {
+	for _, file := range files {
+		if file.Marker == 0 {
+			continue
+		}
+		if img, ok := a.pasted[file.Marker]; ok && img.sessionID == a.sessionID && img.dataURL == file.DataURL && img.name == file.Name {
+			continue
+		}
+		if !a.reserveImageRoom(imageCost(files), "") {
+			a.holdReturn(queueResult{text: draft, images: files})
+			a.appendStatus(roleWarning, "Send or clear the current draft to recover the refused message.")
+			return
+		}
+		draft, independent = a.restoreQueueImages(draft, files)
+		break
+	}
+	a.restoreDraft(draft)
+	a.restoreDraftImages(independent)
+}
+
+// Preserve replies that arrive while another session is on screen.
+func (a *App) inactiveQueueResult(id string, u queueResult) {
+	r := a.otherReturns[id]
+	switch u.action {
+	case "drop":
+		r.finishDrop(u.reserved)
+		if u.err == nil {
+			r.holdReturn(u)
+		}
+	case "enqueue", "settings":
+		draft, independent := submittedDraft(u.text, u.images)
+		r.holdPromptImages(u.text, independent, -1)
+		if u.err != nil && u.menuAttempt == 0 {
+			u.text = draft
+			r.holdReturn(u)
+		} else if u.action == "settings" && len(independent) > 0 {
+			r.holdReturn(queueResult{images: independent})
+		}
+	default:
+		return
+	}
+	a.saveReturns(id, r)
 }
 
 func (a *App) restoreTakenMessage(body string, files []acp.ImagePartRef) {

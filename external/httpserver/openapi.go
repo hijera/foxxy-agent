@@ -5254,7 +5254,7 @@ func openAPISpec() map[string]interface{} {
 						},
 						"data_url": map[string]string{
 							"type":        "string",
-							"description": "Data URI: `data:<mime>;base64,<bytes>` or an HTTPS image URL.",
+							"description": "Use `data:<mime>;base64,<bytes>` with lowercase `data:` and `;base64`. An HTTPS image URL is allowed only when `require_inline_files` is false.",
 						},
 					},
 					"required": []string{"data_url"},

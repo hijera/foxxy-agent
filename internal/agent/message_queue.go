@@ -23,7 +23,7 @@ import (
 // installed, so every client of a shared session hears about it with the same
 // payload and the same version - not only whoever is reading this turn.
 func (a *Agent) readQueuedMessages(messages *[]llm.Message) (bool, error) {
-	queued := a.state.TakeQueuedMessages()
+	queued := a.state.ReserveQueuedMessages()
 	if len(queued) == 0 {
 		return false, nil
 	}
@@ -69,6 +69,7 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) (bool, error) {
 			Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: content},
 		})
 		a.state.AddMessage(msg)
+		a.state.CommitQueuedMessages(1)
 	}
 	a.log.Info("read queued messages", "session_id", sessionID, "messages", len(queued))
 	a.refreshConversationContextUsage(true)

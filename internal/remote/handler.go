@@ -87,6 +87,10 @@ type Handler struct {
 }
 
 type sessionState struct {
+	// PATCHes for an uncreated session have no server version. Order
+	// their fallback writes independently for each settings field.
+	writeSeq  uint64
+	lastWrite [len(settingNames)]uint64
 	// createOrigin is the origin the server is asked to record when the first
 	// prompt creates this session (X-FoxxyCode-Session-Origin); empty for a
 	// session that exists on the server already.
@@ -98,6 +102,7 @@ type sessionState struct {
 	// settingsVersion the last settings snapshot adopted (settings.go).
 	permissionMode   string
 	settingsVersion  uint64
+	awaitingSettings bool
 	settingsRevision uint64 // fences reads on reconnect against newer snapshots
 	hasSettings      bool
 	// Only explicit choices the server could not yet save go on the wire.

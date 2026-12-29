@@ -285,15 +285,15 @@ func parseCommandWords(text string, pos int, cmd Command) (next int, value strin
 func (l *CommandLine) add(cmd Command, value string, turns int, sessionOnly bool) {
 	l.Names = append(l.Names, cmd.Name)
 	target := &l.Session
-	if turns > 0 {
-		// A later override replaces the same field even if it moves to
-		// a different duration. Leave unrelated settings in their groups.
-		for i := range l.Turns {
-			if l.Turns[i].Turns != turns {
-				l.Turns[i].setCommandValue(cmd.Setting, nil, false)
-			}
+	// A later command for the same field supersedes earlier temporary
+	// choices, including when it sets a new session default.
+	for i := range l.Turns {
+		if l.Turns[i].Turns != turns {
+			l.Turns[i].setCommandValue(cmd.Setting, nil, false)
 		}
-		l.Turns = slices.DeleteFunc(l.Turns, SettingsChange.Empty)
+	}
+	l.Turns = slices.DeleteFunc(l.Turns, SettingsChange.Empty)
+	if turns > 0 {
 		target = nil
 		for i := range l.Turns {
 			if l.Turns[i].Turns == turns {

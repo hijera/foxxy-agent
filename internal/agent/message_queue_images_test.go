@@ -129,3 +129,38 @@ func TestReadQueuedMessagesDefersUnreadOnSaveFailure(t *testing.T) {
 		t.Fatalf("unread rows were not preserved: %+v", rows)
 	}
 }
+
+func TestFailedSaveReservesQueueCapacity(t *testing.T) {
+	a, st := readQueuedHarness(t, true)
+	st.SessionDir = t.TempDir()
+	if err := os.WriteFile(session.AssetsPath(st.SessionDir), []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := []acp.ImagePartRef{{Name: "shot.png", DataURL: queuedImageURL}}
+	for range session.MaxQueuedMessages {
+		if _, err := st.EnqueueMessageWithMode("first", session.QueueModeSteer, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accepted := 0
+	st.SetQueueNotifier(func() {
+		st.SetQueueNotifier(nil)
+		for range session.MaxQueuedMessages {
+			_, err := st.EnqueueMessageWithMode("during", session.QueueModeSteer, files)
+			if errors.Is(err, session.ErrQueueFull) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted++
+		}
+	})
+	var m []llm.Message
+	if _, err := a.readQueuedMessages(&m); !errors.Is(err, session.ErrQueuedAttachmentSave) {
+		t.Fatalf("fixture %v", err)
+	}
+	if n := len(st.QueuedMessages()); n > session.MaxQueuedMessages {
+		t.Fatalf("accepted %d more, now %d queued (maximum %d)", accepted, n, session.MaxQueuedMessages)
+	}
+}

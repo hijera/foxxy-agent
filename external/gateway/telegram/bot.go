@@ -755,8 +755,9 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	if result != nil {
 		stopReason = string(result.StopReason)
 	}
-	if errors.Is(err, session.ErrModelRefusesFiles) {
-		b.reply(bot, chatID, msg.MessageID, multimodalNote(st.SessionModelID(b.runner.Cfg())))
+	var refusal *session.FileModelError
+	if errors.As(err, &refusal) {
+		b.reply(bot, chatID, msg.MessageID, multimodalNote(refusal.Model))
 		return
 	}
 	if errors.Is(err, session.ErrPictureBudget) {

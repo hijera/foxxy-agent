@@ -60,18 +60,25 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				fn()
 			}
 		}
+		refused := remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
+			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile)
 		if u.sessionID != a.sessionID {
+			r := a.otherReturns[u.sessionID]
+			draft, independent := submittedDraft(u.text, u.images)
+			r.holdPromptImages(u.text, independent, -1)
+			if refused {
+				r.holdReturn(queueResult{text: draft, images: u.images})
+			}
+			a.saveReturns(u.sessionID, r)
 			return
 		}
 		a.curAssistant = nil
 		defer a.restoreHeldReturn()
 		draft, independent := submittedDraft(u.text, u.images)
 		a.holdPromptImages(u.text, independent, -1)
-		if remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
-			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile) {
+		if refused {
 			a.chat.RemoveChild(u.row)
-			a.restoreDraft(draft)
-			a.restoreDraftImages(independent)
+			a.restoreRefusedDraft(draft, u.images, independent)
 		}
 		if errors.Is(u.err, remote.ErrSessionBusy) {
 			// The server answered 409 session_busy: a turn this console had not
@@ -208,16 +215,9 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		return
 	}
 
-	// A take-back has already removed the message on the server. Save
-	// late replies for the original session without updating this one.
 	if msg.sessionID != "" && msg.sessionID != a.sessionID {
-		if u, ok := msg.update.(queueResult); ok && u.action == "drop" {
-			r := a.otherReturns[msg.sessionID]
-			r.finishDrop(u.reserved)
-			if u.err == nil {
-				r.holdReturn(u)
-			}
-			a.saveReturns(msg.sessionID, r)
+		if u, ok := msg.update.(queueResult); ok {
+			a.inactiveQueueResult(msg.sessionID, u)
 			return
 		}
 		if a.sessionID != "" {

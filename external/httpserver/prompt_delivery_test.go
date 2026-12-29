@@ -88,7 +88,7 @@ func TestRequiredInvalidFileBeforeSessionChanges(t *testing.T) {
 			t.Fatalf("malformed required file queued, status=%d rows=%d, want 400 and an empty queue", status, len(rows))
 		}
 	})
-	for _, bad := range []string{"", "data:image/png;base64,%%%", "data:text/plain;base64,%%%"} {
+	for _, bad := range []string{"", "data:image/png;base64,%%%", "data:text/plain;base64,%%%", "DATA:image/png;base64,QQ=="} {
 		t.Run(bad, func(t *testing.T) {
 			ran := make(chan bool, 1)
 			ts, mgr, _, sid := newPromptDeliveryServer(t, func(*session.State) { ran <- true })

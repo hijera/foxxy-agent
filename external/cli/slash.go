@@ -150,9 +150,15 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 	sessionID := a.sessionID
 	// A worker, like the turn: the setter writes the session bundle, and
 	// JoinWorkers lets that write finish before the process exits.
+	prev, done := a.settingsTail, make(chan struct{})
+	a.settingsTail = done
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
 		for _, ch := range changes {
 			ch.Source = "console"
 			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)

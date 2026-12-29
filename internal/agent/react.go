@@ -98,7 +98,8 @@ type SessionState interface {
 	SetTitleAuto(text string)
 	// TakeQueuedMessages drains the follow-ups written while this turn runs
 	// (session/turn_queue.go). The loop reads them between its own steps.
-	TakeQueuedMessages() []session.QueuedMessage
+	ReserveQueuedMessages() []session.QueuedMessage
+	CommitQueuedMessages(int)
 	DeferUnreadMessages([]session.QueuedMessage)
 	// QueuedMessages is what is still waiting after that drain: a message may
 	// have been written while the batch was being read in.
