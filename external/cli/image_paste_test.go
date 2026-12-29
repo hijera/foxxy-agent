@@ -334,23 +334,19 @@ func TestTakeBackSecondClientRebindsImageNumber(t *testing.T) {
 	a.sessionID = "same"
 	a.attachImage([]byte("local"), "image/png", "local.png")
 	a.editor.SetText("")
-	foreign := acp.ImagePartRef{Name: "remote.png", DataURL: "data:image/png;base64,AAAA"}
+	foreign := acp.ImagePartRef{Marker: 1, Name: "remote.png", DataURL: "data:image/png;base64,AAAA"}
 	mgr := &dropBackend{rows: []session.QueuedMessage{{ID: "q1", Text: "inspect [image #1]"}}, taken: session.QueuedMessage{ID: "q1", Text: "inspect [image #1]", ImageParts: []acp.ImagePartRef{foreign}}}
 	a.mgr = mgr
-	u := runQueueCommand(mgr, "same", "drop 1")
-	if u.err != nil {
-		t.Fatal(u.err)
-	}
-	a.applyQueueResult(u)
+	a.dispatchQueueCommand("drop 1")
 	if a.editor.PendingText() != "inspect [image #2]" {
 		t.Fatalf("marker was not rebound: %q", a.editor.PendingText())
 	}
 	a.enqueuePromptWithMode(a.editor.PendingText(), session.QueueModeSteer, false)
-	if len(mgr.queued) != 1 || mgr.queued[0] != foreign {
+	if len(mgr.queued) != 1 || mgr.queued[0].Name != foreign.Name || mgr.queued[0].DataURL != foreign.DataURL || mgr.queued[0].Marker != 2 {
 		t.Fatalf("retrieved remote.png, resubmission: %+v", mgr.queued)
 	}
 	a.editor.SetText("")
-	a.applyQueueResult(u)
+	a.dispatchQueueCommand("drop 1")
 	a.enqueuePromptWithMode("removed", session.QueueModeSteer, false)
 	if len(mgr.queued) > 0 {
 		t.Fatal("removed foreign picture stayed attached")
@@ -406,5 +402,116 @@ func TestLateEditFailure(t *testing.T) {
 	settle(t, a)
 	if parts := a.imagePartsFor(a.editor.Text()); len(parts) > 0 {
 		t.Errorf("original attachment after edit error: %+v", parts)
+	}
+}
+
+func TestQueueTabRejectedAttachment(t *testing.T) {
+	a := multimodalApp(t)
+	a.config().Models = append(a.config().Models, config.ModelEntry{Model: "stub/text"})
+	a.queuePreference = session.QueueModeSteer
+	a.turnActive = true
+	mgr := &dropBackend{}
+	a.mgr = mgr
+	a.editor.SetText("screenshot")
+	a.attachImage([]byte("one"), "image/png", "1.png")
+	old := a.editor.PendingText()
+	a.modelID = "stub/text"
+	a.editor.HandleInput([]byte("\t"))
+	if a.editor.PendingText() != old || len(mgr.queued) > 0 {
+		t.Errorf("Before Tab %q, after %q, queued=%d", old, a.editor.PendingText(), len(mgr.queued))
+	}
+}
+
+func TestQueueDeadPlusLiveMarker(t *testing.T) {
+	a := multimodalApp(t)
+	a.attachImage([]byte("one"), "image/png", "1.png")
+	txt := "old [image #437] alias [image #01] see " + a.editor.PendingText()
+	imgs := a.imagePartsFor(txt)
+	a.editor.SetText("")
+	mgr := &dropBackend{}
+	a.mgr = mgr
+	a.applyQueueResult(queueResult{action: "drop", text: txt, images: imgs})
+	if got := a.editor.PendingText(); got != "old [image 437] alias [image #1] see [image #1]" || len(a.draftImages) != 0 {
+		t.Fatalf("restored %q with %d hidden pictures", got, len(a.draftImages))
+	}
+	a.editor.SetText("all markers removed")
+	a.enqueuePromptWithMode(a.editor.PendingText(), session.QueueModeSteer, false)
+	if len(mgr.queued) != 0 {
+		t.Errorf("removed markers, sent %q", mgr.queued[0].Name)
+	}
+}
+
+func TestReplayedPictureCannotRecallLocalClipboard(t *testing.T) {
+	a := multimodalApp(t)
+	a.attachImage([]byte("one"), "image/png", "local.png")
+	for _, text := range []string{"different client", "explicit [image #1]"} {
+		display := session.UserMessageText(text + "\n\n<foxxycode_session_assets>\n- /tmp/their.png\n</foxxycode_session_assets>")
+		if len(a.imagePartsFor(display)) != 0 {
+			t.Errorf("replayed text %q attaches a local picture", display)
+		}
+	}
+}
+
+func TestQueueLegacyMarkersAreNotGuessed(t *testing.T) {
+	a := multimodalApp(t)
+	a.attachImage([]byte("one"), "image/png", "local.png")
+	a.editor.SetText("")
+	a.applyQueueResult(queueResult{action: "drop", text: "stale [image #1]", images: []acp.ImagePartRef{{Name: "other.png", DataURL: "data:image/png;base64,AAAA"}}})
+	text := a.editor.PendingText()
+	parts := a.imagePartsFor(text)
+	if len(parts) != 1 || parts[0].Name != "other.png" || len(a.draftImages) != 0 || !strings.Contains(text, "[image 1]") {
+		t.Fatalf("legacy return %q, files %+v", text, parts)
+	}
+}
+
+func TestQueueDropReservesDraftAndPendingImagesBeforeDelete(t *testing.T) {
+	for _, size := range []int{32, maxPastedBytes} {
+		a := multimodalApp(t)
+		part := acp.ImagePartRef{Name: "other.png", EncodedBytes: size}
+		mgr := &dropBackend{rows: []session.QueuedMessage{{ID: "q", ImageParts: []acp.ImagePartRef{part}}}}
+		a.mgr = mgr
+		a.pendingQueueImages = []acp.ImagePartRef{{DataURL: "data:image/png;base64,AAAA"}}
+		a.draftImages = []acp.ImagePartRef{{DataURL: "data:image/png;base64,AAAA"}}
+		if size == 32 {
+			for i := 0; i < maxPastedImages-2; i++ {
+				a.attachImage([]byte("one"), "image/png", "1.png")
+			}
+		}
+		a.dispatchQueueCommand("drop 1")
+		if mgr.takenID != "" || len(a.draftImages) != 1 || len(a.pendingQueueImages) != 1 {
+			t.Fatalf("deleted %q with no room for %d bytes", mgr.takenID, size)
+		}
+	}
+}
+
+func TestResumeClearsReturnedFilesAndCancelsPaste(t *testing.T) {
+	a := newReasoningAppOver(t, func(base backend) backend { return base })
+	orig := a.sessionID
+	dest, err := a.mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: a.config().Paths.CWD})
+	if err != nil || dest.SessionID == orig {
+		t.Fatalf("new session: %v", err)
+	}
+	a.applyQueueResult(queueResult{action: "drop", images: []acp.ImagePartRef{{Name: "private.png", DataURL: "data:image/png;base64,AAAA"}}})
+	if len(a.draftImages) != 1 {
+		t.Fatal("missing initial draft")
+	}
+	a.onSubmit("/resume")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.imageBusy, a.imageCancel = true, cancel
+	a.resumeInto(dest.SessionID)
+	for a.switching {
+		select {
+		case m := <-a.updatesCh:
+			a.applyLoopMessage(m)
+		case <-time.After(4 * time.Second):
+			t.Fatal("waiting for session")
+		}
+	}
+	if a.sessionID != dest.SessionID {
+		t.Fatal("wrong session")
+	}
+	if a.imageBusy || ctx.Err() == nil || len(a.takeDraftImages()) != 0 {
+		t.Fatal("resumed session inherited a file or a clipboard operation")
 	}
 }

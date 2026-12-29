@@ -1341,6 +1341,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	var profileChange session.SettingsChange
 	if httpModelIsFoxxyCodeProfile(model) {
 		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
 		if lockErr != nil {
@@ -1361,7 +1362,9 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
 			return
 		}
-		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
+		var err error
+		profileChange, err = profileSettingsChange(s.mgr, st, model, body.Metadata)
+		if err != nil {
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
 				return
@@ -1389,7 +1392,12 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	if httpModelIsFoxxyCodeProfile(model) {
 		effectiveModel = effectiveYAMLModel(s.activeCfg(), st)
 		if len(inlineFiles) > 0 {
-			effectiveModel = session.PromptModelID(effectiveModel, st.TurnOverrides(), body.Input)
+			overrides := st.TurnOverrides()
+			if profileChange.Model != nil {
+				// Applying a new session model disarms its previous override.
+				effectiveModel, overrides = *profileChange.Model, nil
+			}
+			effectiveModel = session.PromptModelID(effectiveModel, overrides, body.Input)
 		}
 	}
 	if !configuredModelMultimodal(s.activeCfg(), effectiveModel) {
@@ -1402,6 +1410,12 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
+		if !profileChange.Empty() {
+			if _, err := s.mgr.ApplySessionSettings(ctx, sid, profileChange); err != nil {
+				http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
+				return
+			}
+		}
 		// See the same block in handleChatCompletions: the relay is opened for every profile
 		// turn after locked admission and any profile settings change.
 		var bridge *Sender

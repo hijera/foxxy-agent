@@ -245,10 +245,14 @@ func TestRemoteTakeBackLargePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	part := acp.ImagePartRef{Name: "big.png", DataURL: "data:image/png;base64," + strings.Repeat("AAAA", (1<<20)+1)}
+	part := acp.ImagePartRef{Marker: 1, Name: "big.png", DataURL: "data:image/png;base64," + strings.Repeat("AAAA", (1<<20)+1)}
 	msg, queued, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, "inspect [image #1]", "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
 	if err != nil || !queued {
 		t.Fatalf("queue: %v %v", queued, err)
+	}
+	rows, err := h.QueuedTurnMessages(s.sessionID)
+	if err != nil || len(rows) != 1 || len(rows[0].ImageParts) != 1 || rows[0].ImageParts[0].EncodedBytes != len(part.DataURL) || rows[0].ImageParts[0].DataURL != "" {
+		t.Fatalf("missing encoded length in queue listing: %v", err)
 	}
 	// A client with a smaller budget must leave the entire message in place.
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, s.queueURL("/"+msg.ID)+"?max_response_bytes=4194304", nil)
@@ -286,5 +290,20 @@ func TestQueueTakeBackRejectsStaleSnapshot(t *testing.T) {
 	}
 	if rows := st.QueuedMessages(); len(rows) != 2 || rows[0].ID != msg.ID {
 		t.Fatalf("queue changed: %+v", rows)
+	}
+}
+
+func TestRemoteQueueAcknowledgesLargeText(t *testing.T) {
+	s := runningQueueStand(t, false)
+	h, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	part := acp.ImagePartRef{Name: "chart.png", DataURL: queueFeatureImage}
+	text := strings.Repeat("a", 2<<20) + " [image #1]"
+	msg, ok, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, text, "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
+	if err != nil || !ok || msg.ID == "" || msg.Text != text {
+		t.Fatalf("queue receipt: id=%q queued=%t err=%v", msg.ID, ok, err)
 	}
 }

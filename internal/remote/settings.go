@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -90,6 +92,20 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if sid == "" {
 		return acp.SessionSettings{}, fmt.Errorf("remote: settings need a session id")
 	}
+	st := h.session(sid)
+	// A refused first prompt may have created the session. Commit a held
+	// default before arming a newer override, never on a later retry that
+	// would silently disarm it.
+	if ch.Turns > 0 {
+		h.mu.Lock()
+		base := st.pendingDefaultsFor(ch)
+		h.mu.Unlock()
+		if !base.Empty() {
+			if _, err := h.ApplySessionSettings(ctx, sid, base); err != nil {
+				return acp.SessionSettings{}, err
+			}
+		}
+	}
 	body := map[string]interface{}{}
 	if ch.Model != nil {
 		body["selectedModelId"] = *ch.Model
@@ -114,15 +130,26 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		Settings acp.SessionSettings `json:"settings"`
 	}
 	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
-	st := h.session(sid)
 	if err != nil && !isNotFound(err) {
 		return acp.SessionSettings{}, err
 	}
+	// A new session cannot validate a PATCH. Check the current server
+	// catalog before acknowledging a named preset, even during a reload.
+	if isNotFound(err) && ch.Toolset != nil && *ch.Toolset != config.ToolsetDefault {
+		var info struct {
+			Toolsets []string `json:"toolsets"`
+		}
+		if err := h.getJSON(ctx, "/foxxycode/info", &info); err != nil {
+			return acp.SessionSettings{}, fmt.Errorf("check remote toolsets: %w", err)
+		}
+		if !slices.Contains(info.Toolsets, *ch.Toolset) {
+			return acp.SessionSettings{}, fmt.Errorf("unknown toolset %q", *ch.Toolset)
+		}
+	}
 	h.mu.Lock()
-	st.supersedePending(ch)
 	if isNotFound(err) {
-		st.pendingSettings = append(st.pendingSettings, ch)
 		if ch.Turns == 0 {
+			st.supersedePending(ch)
 			if ch.Model != nil {
 				st.modelID = *ch.Model
 			}
@@ -139,6 +166,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 				st.permissionMode = *ch.PermissionMode
 			}
 		}
+		st.pendingSettings = append(st.pendingSettings, ch)
 		snap := h.localSettingsLocked(sid, st)
 		h.mu.Unlock()
 		if sender := h.currentSender(); sender != nil {
@@ -150,6 +178,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		}
 		return snap, nil
 	}
+	st.supersedePending(ch)
 	h.mu.Unlock()
 	h.mirrorSettings(sid, out.Settings)
 	return out.Settings, nil
@@ -179,6 +208,9 @@ func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, 
 		Notice        string `json:"notice"`
 	}
 	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts, "require_inline_files": len(parts) > 0, "lang": lang}, &out); err != nil {
+		if errors.Is(err, errQueueReceipt) {
+			return session.QueuedMessage{Text: text, Mode: mode}, true, err.Error(), nil
+		}
 		return session.QueuedMessage{}, false, "", translateQueueError(err)
 	}
 	h.publishQueue(sessionID, out.queueResponse, fence)
@@ -196,13 +228,17 @@ func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, 
 type pendingPromptSettings struct {
 	pendingSettings                []session.SettingsChange
 	pendingModel, pendingReasoning string
+	// Only the fields changed by another successful setter while the
+	// request was in flight must be skipped on restoration.
+	versions    [len(settingNames)]uint64
+	unconfirmed bool
 }
 
 func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	pending := st.pendingPromptSettings
-	st.pendingPromptSettings = pendingPromptSettings{}
+	st.pendingPromptSettings = pendingPromptSettings{versions: pending.versions}
 	return pending
 }
 
@@ -211,6 +247,12 @@ func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
 func (h *Handler) restorePendingSettings(st *sessionState, pending pendingPromptSettings) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	changed := make(map[string]bool)
+	for i, name := range settingNames {
+		changed[name] = st.versions[i] != pending.versions[i]
+	}
+	pending.remove(changed)
+	st.unconfirmed = st.unconfirmed || pending.unconfirmed
 	if st.pendingModel == "" {
 		st.pendingModel = pending.pendingModel
 	}
@@ -271,23 +313,98 @@ func dropPendingArmedBy(pending []session.SettingsChange, snap []acp.TurnOverrid
 // A refused first request can still create the session. A later successful
 // PATCH must take precedence over the pending command on retry. h.mu is held.
 func (p *pendingPromptSettings) supersedePending(ch session.SettingsChange) {
-	if ch.Turns != 0 {
-		return
+	changed := make(map[string]bool)
+	for i, name := range settingNames {
+		if settingValue(ch, name) != nil {
+			p.versions[i]++
+			changed[name] = true
+		}
 	}
-	if ch.Model != nil {
+	p.remove(changed)
+}
+
+func (p *pendingPromptSettings) remove(changed map[string]bool) {
+	if changed[session.SettingModel] {
 		p.pendingModel = ""
 	}
-	if ch.Reasoning != nil {
+	if changed[session.SettingReasoning] {
 		p.pendingReasoning = ""
 	}
-	if len(p.pendingSettings) == 0 {
-		return
-	}
-	changed := make(map[string]bool)
-	for _, name := range settingNames {
-		changed[name] = settingValue(ch, name) != nil
-	}
 	p.pendingSettings = withoutPending(p.pendingSettings, changed, false)
+}
+
+func (p *pendingPromptSettings) pendingDefaultsFor(ch session.SettingsChange) session.SettingsChange {
+	base := session.SettingsChange{Source: ch.Source}
+	if ch.Model != nil && p.pendingModel != "" {
+		v := p.pendingModel
+		base.Model = &v
+	}
+	if ch.Reasoning != nil && p.pendingReasoning != "" {
+		v := p.pendingReasoning
+		base.Reasoning = &v
+	}
+	for _, held := range p.pendingSettings {
+		if held.Turns > 0 {
+			continue
+		}
+		if ch.Model != nil && held.Model != nil {
+			base.Model = held.Model
+		}
+		if ch.Reasoning != nil && held.Reasoning != nil {
+			base.Reasoning = held.Reasoning
+		}
+		if ch.Toolset != nil && held.Toolset != nil {
+			base.Toolset = held.Toolset
+		}
+		if ch.Mode != nil && held.Mode != nil {
+			base.Mode = held.Mode
+		}
+		if ch.PermissionMode != nil && held.PermissionMode != nil {
+			base.PermissionMode = held.PermissionMode
+			base.SessionOnly = held.SessionOnly
+		}
+	}
+	return base
+}
+
+// A lost response is not evidence that a one-turn setting is still unused.
+// Only persistent choices are candidates for reconciliation.
+func (p *pendingPromptSettings) keepDefaults() {
+	p.pendingSettings = slices.DeleteFunc(p.pendingSettings, func(c session.SettingsChange) bool { return c.Turns > 0 })
+	p.unconfirmed = p.pendingModel != "" || p.pendingReasoning != "" || len(p.pendingSettings) > 0
+}
+
+func (h *Handler) reconcileDefaults(ctx context.Context, sid string, p *pendingPromptSettings) error {
+	var res messagesResponse
+	err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &res)
+	if err != nil && !isNotFound(err) {
+		return fmt.Errorf("check remote settings before retry: %w", err)
+	}
+	p.unconfirmed = false
+	if res.Settings == nil {
+		return nil
+	}
+	snap := *res.Settings
+	h.mirrorSettings(sid, snap)
+	confirmed := armedSettings(snap.Overrides)
+	if confirmed == nil {
+		confirmed = make(map[string]bool)
+	}
+	if p.pendingModel == snap.Model {
+		p.pendingModel = ""
+	}
+	if p.pendingReasoning == snap.Reasoning {
+		p.pendingReasoning = ""
+	}
+	for _, c := range p.pendingSettings {
+		for name, value := range map[string]string{session.SettingModel: snap.Model, session.SettingReasoning: snap.Reasoning, session.SettingToolset: snap.Toolset, session.SettingMode: snap.Mode, session.SettingPermissionMode: snap.PermissionMode} {
+			if v := settingValue(c, name); v != nil && *v == value {
+				confirmed[name] = true
+			}
+		}
+	}
+	p.remove(confirmed)
+	return nil
 }
 
 func withoutPending(pending []session.SettingsChange, changed map[string]bool, turnsOnly bool) []session.SettingsChange {
@@ -423,7 +540,7 @@ func (h *Handler) localSettingsLocked(sessionID string, st *sessionState) acp.Se
 
 // settingNames are the settings an override can name, in the order they are
 // listed in (the session package's settingOrder).
-var settingNames = []string{
+var settingNames = [...]string{
 	session.SettingModel, session.SettingReasoning, session.SettingToolset, session.SettingMode, session.SettingPermissionMode,
 }
 

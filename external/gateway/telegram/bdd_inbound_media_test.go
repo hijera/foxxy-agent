@@ -18,12 +18,14 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -455,5 +457,88 @@ func TestCompactNeverForwardsPicturesToTheNextPrompt(t *testing.T) {
 	p, ok := promptOf(asks[len(asks)-1], "What is on this picture?")
 	if !ok || len(p.pictures) > 0 {
 		t.Fatalf("new text-only message carried %d previous files, prompt found=%v", len(p.pictures), ok)
+	}
+}
+
+func TestLargePhotoDocumentKeepsOriginalAndSendsPicture(t *testing.T) {
+	w := &inboundWorld{}
+	if err := w.reset(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if err := w.chatWhoseModelReadsImages(); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 1024, 1024))
+	_, _ = rand.New(rand.NewSource(11)).Read(img.Pix)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.send(tgfake.IncomingMedia{Type: "document", FileName: "photo.png", Data: buf.Bytes(), Caption: "What is on this picture?"}); err != nil {
+		t.Fatal(err)
+	}
+	w.bot.drain()
+	assets, readErr := w.assetFiles()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	saved := false
+	for _, data := range assets {
+		if bytes.Equal(data, buf.Bytes()) {
+			saved = true
+		}
+	}
+	if !saved {
+		t.Fatal("image not saved")
+	}
+	if len(w.requests.all()) != 1 {
+		t.Fatal("did not get provider request")
+	}
+	for _, q := range w.requests.all() {
+		p, ok := promptOf(q, "What is on this picture?")
+		if !ok || len(p.pictures) != 1 {
+			t.Error("accepted valid PNG, but no image sent to multimodal model")
+		}
+	}
+}
+
+func TestModelChangedDuringPhotoDownload(t *testing.T) {
+	w := &inboundWorld{}
+	if err := w.reset(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	if err := w.chatWhoseModelReadsImages(); err != nil {
+		t.Fatal(err)
+	}
+	mgr := w.bot.runner.(*session.Manager)
+	cfg := mgr.Cfg()
+	textOnly := "stub/text-only"
+	cfg.Models = append(cfg.Models, config.ModelEntry{Model: textOnly, MaxContextTokens: 131072, Multimodal: false})
+	original := w.fake.api.Client
+	var updated atomic.Bool
+	w.fake.api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasPrefix(r.URL.Path, "/file/") {
+			id := w.bot.store.Peek(privateKey(inboundUserID))
+			snap, e := mgr.ApplySessionSettings(t.Context(), id, session.SettingsChange{Model: &textOnly, Source: "web"})
+			if e != nil {
+				t.Errorf("select: %v", e)
+			} else {
+				updated.Store(snap.Model == textOnly)
+			}
+		}
+		return original.Do(r)
+	})}
+	if err := w.personSendsPhoto("What is on this picture?"); err != nil {
+		t.Fatal(err)
+	}
+	w.bot.drain()
+	if !updated.Load() {
+		t.Fatal("did not update")
+	}
+
+	if got := len(w.requests.all()); got != 0 {
+		t.Errorf("provider got %d calls after switching to a text model", got)
 	}
 }

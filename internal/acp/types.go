@@ -248,6 +248,11 @@ type ImagePartRef struct {
 	DataURL string `json:"data_url"`
 	// Name is the original file name (informational).
 	Name string `json:"name,omitempty"`
+	// Marker binds a queued file to a numbered console placeholder. It is
+	// local to this message, never an index into the receiving clipboard.
+	Marker int `json:"marker,omitempty"`
+	// Queue listings carry only the data URL length, for take-back limits.
+	EncodedBytes int `json:"encodedBytes,omitempty"`
 }
 
 // SessionPromptResult is the response to session/prompt.
@@ -578,9 +583,10 @@ type QueuedMessage struct {
 // every client of the session, so the bytes stay on the server until the agent
 // reads the message or the operator takes it back.
 type QueuedImage struct {
-	Name      string `json:"name,omitempty"`
-	MimeType  string `json:"mimeType,omitempty"`
-	SizeBytes int    `json:"sizeBytes,omitempty"`
+	Name         string `json:"name,omitempty"`
+	MimeType     string `json:"mimeType,omitempty"`
+	SizeBytes    int    `json:"sizeBytes,omitempty"`
+	EncodedBytes int    `json:"encodedBytes,omitempty"`
 }
 
 // MessageQueueUpdate publishes what the session's message queue holds now.

@@ -106,6 +106,7 @@ type App struct {
 	// them (queue.go).
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
+	returningImages    imageBudget
 	// queueChoiceLine is the open question about the queue mode, removed from
 	// the transcript once the operator answers or dismisses it.
 	queueChoiceLine *statusLine
@@ -311,15 +312,25 @@ func (a *App) buildTree() {
 	a.queuePreference = session.QueueMode(a.config().Agent.QueueMode)
 	a.editor = tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)
 	a.editor.OnSubmit = a.onSubmit
+	// The editor clears the input *after* accepting Tab, but *before*
+	// calling OnSubmit for Enter. Submit both from the cleared buffer so
+	// synchronous refusals can put the draft back.
+	var alternate string
 	a.editor.OnAlternateSubmit = func(text string) bool {
 		if text == "" || (!a.turnActive && !a.remoteTurnActive) {
 			return false
 		}
-		a.cancelImagePaste()
-		a.submitQueueChoice(text, true)
+		alternate = text
 		return true
 	}
-	a.editor.OnChange = a.onEditorChange
+	a.editor.OnChange = func(text string) {
+		a.onEditorChange(text)
+		if alternate != "" && a.editor.IsEmpty() {
+			body := alternate
+			alternate = ""
+			a.submitQueueChoice(body, true)
+		}
+	}
 	a.editorWrap = &tui.Container{}
 	a.editorWrap.AddChild(a.editor)
 	a.foot = newFooter(a.theme, a.config().Paths.CWD)
@@ -449,27 +460,33 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 	return nil
 }
 
-func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
-	switched := id != a.sessionID
-	if switched {
-		a.cancelImagePaste()
-		a.draftImages, a.pendingQueueImages = nil, nil
-		a.pendingQueueText, a.pendingQueueAlternate = "", false
-		a.imagePins = nil
-		a.dismissQueueChoice()
-		a.remoteTurnActive, a.remoteActivityRevision = false, 0
-		a.queue.Reset()
-		a.resetGoal()
+// switchSession runs at the first change of id, including the early
+// switch before /resume starts replaying updates for the destination.
+func (a *App) switchSession(id string) {
+	if id == a.sessionID {
+		return
 	}
+	a.cancelImagePaste()
+	a.draftImages, a.pendingQueueImages = nil, nil
+	a.returningImages = imageBudget{}
+	a.foot.SetSettings("", nil)
+	a.pendingQueueText, a.pendingQueueAlternate = "", false
+	a.imagePins = nil
+	a.dismissQueueChoice()
+	a.remoteTurnActive, a.remoteActivityRevision = false, 0
+	a.queue.Reset()
+	a.resetGoal()
 	a.sessionID = id
-	if switched {
-		// The tasks on screen were the other session's, and so were the turn's clock
-		// and tokens. The next turn_progress the console hears restores both from the
-		// server's figures (applyTurnProgress), so nothing is lost by dropping them,
-		// and the line never pairs one session's clock with another's tokens.
-		a.resetTasks()
-		a.turnStartedAt, a.turnTokens = time.Time{}, 0
-	}
+	// The tasks on screen were the other session's, and so were the turn's clock
+	// and tokens. The next turn_progress the console hears restores both from the
+	// server's figures (applyTurnProgress), so nothing is lost by dropping them,
+	// and the line never pairs one session's clock with another's tokens.
+	a.resetTasks()
+	a.turnStartedAt, a.turnTokens = time.Time{}, 0
+}
+
+func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
+	a.switchSession(id)
 	a.reasoning = ""
 	if modes != nil {
 		a.modeID = modes.CurrentModeID
@@ -495,10 +512,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	// The footer names the permission mode of the session on screen, never
 	// the one of the session the console left (#362). What a session entered
 	// has changed for its next turns arrives with its next snapshot.
-	switch {
-	case switched:
-		a.foot.SetSettings(permission, nil)
-	case permission != "":
+	if permission != "" {
 		a.foot.SetPermission(permission)
 	}
 	if a.modelID == "" {
@@ -1455,7 +1469,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 // the background because replay is synchronous).
 func (a *App) loadSession(ctx context.Context, id string) error {
 	a.resetTranscript()
-	a.sessionID = id
+	a.switchSession(id)
 	type loadResult struct {
 		err  error
 		mode string

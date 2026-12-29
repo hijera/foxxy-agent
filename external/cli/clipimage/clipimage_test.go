@@ -376,3 +376,31 @@ func TestWindowsPathOutputEncoding(t *testing.T) {
 		t.Fatalf("path %q, err=%v", raw, err)
 	}
 }
+
+func TestWindowsFileListChecksLocalPathsAndSkipsOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shot.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if _, err := parseWindows("FILE:shot.png"); !errors.Is(err, ErrNoImage) {
+		t.Errorf("relative path: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if _, err := parseWindows("FILE:\\\\?\\" + path); !errors.Is(err, ErrNoImage) {
+			t.Errorf("device path: %v", err)
+		}
+	}
+	img, err := parseWindows("FILE:" + filepath.Join(dir, "readme.txt") + "\r\n" + path)
+	if err != nil || img.Name != "shot.png" {
+		t.Fatalf("file list: %q, %v", img.Name, err)
+	}
+}
+
+func TestWaylandListFailureIsNotAnEmptyClipboard(t *testing.T) {
+	_, err := readWayland(t.Context(), func(context.Context, string, ...string) ([]byte, error) { return nil, errOutputTooLarge })
+	if !errors.Is(err, errOutputTooLarge) {
+		t.Fatalf("list types: %v", err)
+	}
+}

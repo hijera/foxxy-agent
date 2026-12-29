@@ -1469,10 +1469,18 @@ func (r *TurnRestriction) Allows(name string) bool {
 	return false
 }
 
+// ErrModelRefusesFiles is returned when the model selected at turn
+// admission no longer accepts attachments required by the client.
+var ErrModelRefusesFiles = errors.New("the active model does not accept attachments")
+
 // PromptRunOpts configures HandleSessionPromptWithSender for HTTP paths that acquire the
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// RequirePictures guarantees the current prompt fits the model's
+	// picture budget and rejects a switch to a text-only model.
+	RequirePictures bool
+
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
 	// numbers set it: foxxycode -p, the messenger gateway, the background wake.
@@ -2098,6 +2106,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	var parts []llm.ImagePart
 	if len(params.ImageParts) > 0 {
+		if opts != nil && opts.RequirePictures {
+			cfg := m.activeCfg()
+			if entry := cfg.FindModelEntry(state.EffectiveModelID(cfg)); entry == nil || !entry.Multimodal {
+				return nil, ErrModelRefusesFiles
+			}
+		}
 		parts = make([]llm.ImagePart, len(params.ImageParts))
 		for i, p := range params.ImageParts {
 			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
@@ -2105,6 +2119,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
 			m.log.Warn("save uploaded files to assets", "error", err)
 			return nil, errors.New("could not save the attachments in the session")
+		}
+		if opts != nil && opts.RequirePictures {
+			if err := fitPromptPictures(parts); err != nil {
+				return nil, err
+			}
 		}
 	}
 

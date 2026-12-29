@@ -239,9 +239,6 @@ func fromURIList(list string) (Image, error) {
 				path = path[1:]
 			}
 		}
-		if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") {
-			continue
-		}
 		if img, err := fromFile(path); err == nil {
 			return img, nil
 		} else if firstErr == nil && !errors.Is(err, ErrNoImage) {
@@ -256,6 +253,11 @@ func fromURIList(list string) (Image, error) {
 
 // fromFile reads a picture file.
 func fromFile(path string) (Image, error) {
+	// All sources, including native file lists, must pass this check before
+	// even a stat. UNC and device paths may contact a network share.
+	if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") {
+		return Image{}, ErrNoImage
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff":
 	default:

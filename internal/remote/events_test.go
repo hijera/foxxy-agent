@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,5 +128,70 @@ func TestSetServerDoesNotStartTheEventsSubscription(t *testing.T) {
 	case <-connects:
 		t.Fatal("SetServer opened an events subscription by itself")
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+func TestEventsRefreshModelCapabilities(t *testing.T) {
+	var enabled atomic.Bool
+	reload := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = fmt.Fprintf(w, `{"data":[{"id":"test","multimodal":%t}]}`, enabled.Load())
+		case "/foxxycode/info":
+			_, _ = fmt.Fprint(w, "{}")
+		case "/foxxycode/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-reload:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = fmt.Fprint(w, "event: config_reloaded\ndata: {}\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.StartEvents()
+	wait := func(want bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			if got, known := h.ModelMultimodal("test"); known && got == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("catalog did not refresh to multimodal=%t", want)
+	}
+	wait(false)
+	enabled.Store(true)
+	close(reload)
+	wait(true)
+}
+
+func TestCreatedQueueMessageSurvivesTruncatedReceipt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{"message":`)
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	_, queued, notice, err := h.EnqueueFollowUp(t.Context(), "sess_test", "keep once", "console")
+	if err != nil || !queued || notice == "" {
+		t.Fatalf("queued=%t notice=%q err=%v", queued, notice, err)
 	}
 }

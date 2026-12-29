@@ -49,13 +49,15 @@ type Handler struct {
 	preferred string
 	// nextOrigin is the origin the next HandleSessionNew asks the server to
 	// record on a session it creates (SetNextSessionOrigin).
-	nextOrigin  string
-	models      []remoteModel
-	profiles    []string
-	defModel    string
-	controlCtx  context.Context
-	controlStop context.CancelFunc
-	activitySeq uint64
+	nextOrigin      string
+	models          []remoteModel
+	catalogRevision uint64
+	catalogStale    bool
+	profiles        []string
+	defModel        string
+	controlCtx      context.Context
+	controlStop     context.CancelFunc
+	activitySeq     uint64
 	// serverToolsets are the presets GET /foxxycode/info named with the catalog.
 	serverToolsets []string
 
@@ -261,7 +263,7 @@ func (h *Handler) HandleInitialize(_ context.Context, params acp.InitializeParam
 // (console --session-id / -c) that already exists remotely is reopened: its
 // transcript replays once the surface signals readiness.
 func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewParams) (*acp.SessionNewResult, error) {
-	if err := h.ensureModels(ctx); err != nil {
+	if err := h.refreshModels(ctx); err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
@@ -318,7 +320,7 @@ func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 
 // HandleSessionLoad replays a remote session transcript to the sender.
 func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadParams) (*acp.SessionLoadResult, error) {
-	if err := h.ensureModels(ctx); err != nil {
+	if err := h.refreshModels(ctx); err != nil {
 		return nil, err
 	}
 	id := strings.TrimSpace(params.SessionID)
@@ -480,6 +482,7 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 	st := h.session(params.SessionID)
 	h.mu.Lock()
 	st.mode = params.ModeID
+	st.supersedePending(session.SettingsChange{Mode: &params.ModeID})
 	h.mu.Unlock()
 	if sender := h.currentSender(); sender != nil {
 		_ = sender.SendSessionUpdate(params.SessionID, acp.ModeUpdate{

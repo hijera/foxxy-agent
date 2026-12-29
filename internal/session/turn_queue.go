@@ -98,7 +98,10 @@ func (q QueuedMessage) Wire() acp.QueuedMessage {
 // queuedImage describes an image part without its bytes: the type from the
 // data URI's header, the size its base64 payload decodes to.
 func queuedImage(p acp.ImagePartRef) acp.QueuedImage {
-	img := acp.QueuedImage{Name: p.Name}
+	img := acp.QueuedImage{Name: p.Name, EncodedBytes: len(p.DataURL)}
+	if p.DataURL == "" {
+		img.EncodedBytes = p.EncodedBytes
+	}
 	header, payload, ok := strings.Cut(p.DataURL, ",")
 	if !ok || !strings.HasPrefix(strings.ToLower(header), "data:") {
 		return img

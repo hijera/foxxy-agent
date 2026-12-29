@@ -3,6 +3,7 @@
 package xwindow
 
 import (
+	"io"
 	"unicode"
 
 	"github.com/jezek/xgb"
@@ -29,6 +30,9 @@ func loadKeymap(c *xutil.Conn) (*keymap, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r == nil {
+		return nil, io.ErrUnexpectedEOF
+	}
 	return &keymap{min: minK, per: int(r.KeysymsPerKeycode), syms: r.Keysyms}, nil
 }
 
@@ -37,7 +41,7 @@ func loadKeymap(c *xutil.Conn) (*keymap, error) {
 // is all there is.
 func useXKB(c *xutil.Conn) {
 	ext, err := xproto.QueryExtension(c.Conn, uint16(len("XKEYBOARD")), "XKEYBOARD").Reply()
-	if err != nil || !ext.Present {
+	if err != nil || ext == nil || !ext.Present {
 		return
 	}
 	// XkbUseExtension: major opcode, minor 0, length 2, wanted version 1.0.

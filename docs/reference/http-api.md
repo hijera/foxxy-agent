@@ -300,7 +300,7 @@ browser-wide limit if it is present.
 | DELETE | **`/foxxycode/sessions/{id}/goal`** | Clears the goal. The current turn finishes its step without a supervisor continuation. Clearing a session without a goal still answers like **GET** with **`goal: null`**. Changing a child session answers **`409 session_read_only`** and a missing session answers **`404`**. |
 
 A `session_goal` event answered by a queued pause or clear command includes `queueMessageId` on the prompt stream and on `GET /foxxycode/events`. The ID matches the receipt returned when that command was queued.
-| GET | **`/foxxycode/sessions/{id}/queue`** | Waiting rows carry **`id`**, **`text`**, **`mode`** (`steer` or `after_turn`), optional **`imageParts`** (each image's **`name`**, **`mimeType`** and **`sizeBytes`**, never its bytes), and **`createdAt`**, plus the queue **`version`**. After-turn rows remain visible after Stop while the session is idle. See [Message queue](../features/message-queue.md). |
+| GET | **`/foxxycode/sessions/{id}/queue`** | Waiting rows carry **`id`**, **`text`**, **`mode`** (`steer` or `after_turn`), optional **`imageParts`** (each image's **`name`**, **`mimeType`**, **`sizeBytes`** and **`encodedBytes`**, never its bytes), and **`createdAt`**, plus the queue **`version`**. After-turn rows remain visible after Stop while the session is idle. See [Message queue](../features/message-queue.md). |
 | POST | **`/foxxycode/sessions/{id}/queue`** | Queue **`{"text":"...","mode":"steer","inline_files":[{"name":"image.png","data_url":"data:image/png;base64,..."}]}`**. Mode defaults to `steer`; `after_turn` runs after the current answer or a model output-token cap. A `/goal` command always waits in `after_turn`, with any attached images. An output cap delivers unread steer rows before after-turn rows; provider errors, context overflow, step limits, refusals and Stop leave after-turn rows waiting. Text may be empty when an image is supplied. Each **`data_url`** must be a base64 **`data:image/...`** URI, or the answer is **`400 invalid_request`**; for a session model without **`multimodal: true`** the images are left out, as **`POST /v1/responses`** leaves them out of a prompt. **`201`** returns the stored message and queue. No active turn answers **`409 no_active_turn`**, a full queue **`409 queue_full`**, and a child session **`409 subagent_read_only`**. Settings commands at the start apply immediately; a command-only request without images returns **`200`**, and one with images queues the images. Turn-scoped commands followed by a prompt answer **`409 turn_scoped_follow_up`**. Stop drops unread steer rows and retains after-turn rows without starting them. |
 | DELETE | **`/foxxycode/sessions/{id}/queue/{message_id}`** | Takes one queued message back and answers with the rest, plus **`message`**: the message taken back, with its images in full under **`inline_files`** (**`[{name, data_url}]`**, the shape POST takes) so a client can put it back into its draft. **`404`** with code **`not_found`** when the agent read it first - losing that race is ordinary, and the message is already in the conversation. |
 | PATCH | **`/foxxycode/sessions/{id}/queue/{message_id}`** | Change a waiting row's mode with **`{"mode":"steer"}`** or **`{"mode":"after_turn"}`** and answer with the queue. **`400 invalid_request`** for another mode or for moving a `/goal` command to `steer`, **`404 not_found`** if the agent already read it. |
@@ -467,6 +467,13 @@ By default the server can keep the text alone. The queue response reports
 how many files it omitted in `images_dropped`.
 
 The queue accepts requests up to 16 MiB including JSON and base64 files.
+An optional positive `marker` in an `inline_files` entry binds the file to
+`[image #N]` in that message. DELETE returns the binding with the file.
+GET reports `encodedBytes`, the length of the full data URL in bytes, so a
+client can check its available space before taking the message back.
+HTTP `201` confirms insertion even if the snapshot arrives incomplete.
+Refresh the queue with GET before considering another POST.
+
 On `DELETE /foxxycode/sessions/{id}/queue/{message_id}`, the optional query
 parameter `max_response_bytes` covers the files, remaining rows and room for
 a 20-digit version. The console requests 32 MiB. If the response would exceed

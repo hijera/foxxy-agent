@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/external/cli/internal/xdisplay"
 	"github.com/jezek/xgb"
@@ -37,6 +38,16 @@ var mapped func(win xproto.Window, l markup.Layout)
 // ok false when they click Cancel, press escape, close the window or ctx
 // ends. Errors after the window opens never wrap ErrOpen.
 func Edit(ctx context.Context, display string, img image.Image) (png []byte, ok bool, err error) {
+	return edit(ctx, display, img, 10*time.Second)
+}
+
+func edit(ctx context.Context, display string, img image.Image, timeout time.Duration) ([]byte, bool, error) {
+	// Bound XKB, atom lookup and window mapping as well as the connection.
+	// Keep cancellation wired to the socket throughout the editing session.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
 	c, closeDisplay, err := xdisplay.Open(ctx, display)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrOpen, err)
@@ -45,6 +56,9 @@ func Edit(ctx context.Context, display string, img image.Image) (png []byte, ok 
 	w, err := newWindow(c, img)
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrOpen, err)
+	}
+	if !timer.Stop() {
+		return nil, false, fmt.Errorf("%w: %w", ErrOpen, context.DeadlineExceeded)
 	}
 	defer w.destroy()
 	return w.run(ctx)
@@ -112,7 +126,9 @@ func newWindow(c *xutil.Conn, img image.Image) (*window, error) {
 	}
 	xproto.CreateGC(c.Conn, gc, xproto.Drawable(id), 0, nil)
 	w.gc = gc
-	xproto.MapWindow(c.Conn, id)
+	if err := xproto.MapWindowChecked(c.Conn, id).Check(); err != nil {
+		return nil, err
+	}
 	return w, nil
 }
 

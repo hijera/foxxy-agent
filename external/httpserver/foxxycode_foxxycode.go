@@ -1985,6 +1985,13 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validated before anything is written, so a rejected mode cannot leave the
 	// other keys of the same patch half-applied.
+	t := session.NormalizeTitle(body.Title)
+	if length, tooLong := session.TitleTooLong(t); t != "" && tooLong {
+		http.Error(w, fmt.Sprintf(
+			`{"error":{"message":"title is %d characters long, keep it under %d"}}`,
+			length, session.MaxSessionTitleRunes), http.StatusBadRequest)
+		return
+	}
 	patchMode := ""
 	if body.Mode != nil {
 		patchMode = strings.TrimSpace(*body.Mode)
@@ -2081,14 +2088,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// The same folding and the same limit the agent's session_describe writes
 	// through: a title is a row of a list whichever surface typed it, and two
 	// vocabularies for one field is how they drift apart.
-	t := session.NormalizeTitle(body.Title)
 	if t != "" {
-		if length, tooLong := session.TitleTooLong(t); tooLong {
-			http.Error(w, fmt.Sprintf(
-				`{"error":{"message":"title is %d characters long, keep it under %d"}}`,
-				length, session.MaxSessionTitleRunes), http.StatusBadRequest)
-			return
-		}
 		if body.TitleIfUnpinned {
 			// A suggestion, not a rename: it lands only while the session has
 			// no name of its own, and the check and the write are one step so

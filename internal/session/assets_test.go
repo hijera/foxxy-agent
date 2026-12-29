@@ -236,3 +236,41 @@ func TestUniqueAssetNameRequiresConfirmedAbsence(t *testing.T) {
 		}
 	}
 }
+
+func TestFitPromptPicturesAlbumBudget(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	// Trailing bytes make the original files large without generating
+	// multiple huge images. Each fits alone, but not all six together.
+	picture := makeDataURL("image/png", raw.String()+strings.Repeat("x", 3<<20))
+	parts := []llm.ImagePart{{DataURL: makeDataURL("text/plain", "hi")}}
+	for i := 0; i < 6; i++ {
+		parts = append(parts, llm.ImagePart{DataURL: picture, FilePath: "original.png"})
+	}
+	if err := fitPromptPictures(parts); err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for _, p := range parts[1:] {
+		size += len(p.DataURL)
+		data, err := decodeDataURLBytes(p.DataURL)
+		if err != nil || p.FilePath != "original.png" {
+			t.Fatalf("picture: %s %v", p.FilePath, err)
+		}
+		if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size > llm.MaxRequestPictureBytes || parts[0].DataURL != makeDataURL("text/plain", "hi") {
+		t.Fatal("album exceeds request limit or changed its document")
+	}
+}
+
+func TestFitPromptPicturesRejectsUnusableOversizedImage(t *testing.T) {
+	parts := []llm.ImagePart{{DataURL: "data:image/png;base64," + strings.Repeat("A", llm.MaxPicturePayloadBytes+4)}}
+	if err := fitPromptPictures(parts); err != ErrPictureBudget {
+		t.Fatalf("expected size refusal, got %v", err)
+	}
+}

@@ -73,8 +73,10 @@ func exitCode(err error) int {
 func readWayland(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error)) (Image, error) {
 	types, err := run(ctx, "wl-paste", "--list-types")
 	if err != nil {
-		// wl-paste exits non-zero on an empty clipboard.
-		return Image{}, ErrNoImage
+		if exitCode(err) == 1 {
+			return Image{}, ErrNoImage
+		}
+		return Image{}, err
 	}
 	t := pickType(strings.Split(string(types), "\n"))
 	if t == "" {
@@ -138,14 +140,14 @@ func parseAppleData(s string) ([]byte, bool) {
 }
 
 // windowsScript prints the clipboard picture as base64 PNG, or "FILE:" and
-// the first copied file, or exits 3 when there is neither.
+// the copied paths on separate lines, or exits 3 when there is neither.
 const windowsScript = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $img = [System.Windows.Forms.Clipboard]::GetImage()
 if ($img -eq $null) {
   $files = [System.Windows.Forms.Clipboard]::GetFileDropList()
-  if ($files.Count -gt 0) { [Console]::Out.Write('FILE:' + $files[0]); exit 0 }
+  if ($files.Count -gt 0) { [Console]::Out.Write('FILE:' + ($files -join [char]10)); exit 0 }
   exit 3
 }
 $ms = New-Object System.IO.MemoryStream
@@ -166,7 +168,7 @@ func readWindows(ctx context.Context, run func(context.Context, string, ...strin
 func parseWindows(out string) (Image, error) {
 	out = strings.TrimSpace(out)
 	if path, ok := strings.CutPrefix(out, "FILE:"); ok {
-		return fromFile(path)
+		return fromURIList(path)
 	}
 	data, err := base64.StdEncoding.DecodeString(out)
 	if err != nil || len(data) == 0 {

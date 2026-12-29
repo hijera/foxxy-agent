@@ -309,7 +309,7 @@ func (s *cliImageState) sessionKeepsThePicture() error {
 				if _, err := png.Decode(bytes.NewReader(thumb)); err != nil {
 					return fmt.Errorf("the thumbnail is not a PNG: %v", err)
 				}
-				if got := session.UserMessageText(m.Content); got != "[image #1] what is on it?" {
+				if got := session.UserMessageText(m.Content); got != "[image 1] what is on it?" {
 					return fmt.Errorf("the console shows the prompt as %q", got)
 				}
 				return nil

@@ -3,12 +3,14 @@ package session
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,6 +77,55 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 	return nil
 }
 
+// ErrPictureBudget lets a client refuse a prompt instead of quietly
+// answering a question about a picture the provider would never see.
+var ErrPictureBudget = errors.New("the pictures could not be fitted into the model request")
+
+// fitPromptPictures runs after saving the originals. Change only the inline
+// copy. Reserve an equal share for each member of an oversized album.
+func fitPromptPictures(parts []llm.ImagePart) error {
+	count, total := 0, 0
+	for _, p := range parts {
+		if llm.IsPicture(p) {
+			count++
+			total += len(p.DataURL)
+		}
+	}
+	if count > llm.MaxRequestPictures {
+		return ErrPictureBudget
+	}
+	if count == 0 {
+		return nil
+	}
+	share := llm.MaxRequestPictureBytes
+	if total > share {
+		share /= count
+	}
+	const prefix = "data:image/png;base64,"
+	for i, p := range parts {
+		if !llm.IsPicture(p) {
+			continue
+		}
+		_, payload, _ := strings.Cut(p.DataURL, ",")
+		if len(payload) <= llm.MaxPicturePayloadBytes && len(p.DataURL) <= share {
+			continue
+		}
+		data, err := decodeDataURLBytes(p.DataURL)
+		if err != nil {
+			return ErrPictureBudget
+		}
+		// Four bytes per pixel, with headroom for PNG framing and filters.
+		limit := min(llm.MaxPicturePayloadBytes, share-len(prefix))
+		edge := int(math.Sqrt(float64(base64.StdEncoding.DecodedLen(limit)) * 0.95 / 4))
+		small, ok := scaledPNG(data, assetThumbnailMaxPixels, edge)
+		if !ok || base64.StdEncoding.EncodedLen(len(small)) > limit {
+			return ErrPictureBudget
+		}
+		parts[i].DataURL = prefix + base64.StdEncoding.EncodeToString(small)
+	}
+	return nil
+}
+
 // makeImageThumbnail returns a PNG bounded to assetThumbnailMaxEdge while
 // preserving aspect ratio. Unsupported or unreasonably large images keep their
 // original asset but do not get a transcript preview.
@@ -85,6 +136,10 @@ func makeImageThumbnail(data []byte) ([]byte, bool) {
 // makeImageThumbnailWithin is makeImageThumbnail for pictures of at most
 // maxPixels: the whole picture is decoded to make the preview.
 func makeImageThumbnailWithin(data []byte, maxPixels int64) ([]byte, bool) {
+	return scaledPNG(data, maxPixels, assetThumbnailMaxEdge)
+}
+
+func scaledPNG(data []byte, maxPixels int64, edge int) ([]byte, bool) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return nil, false
@@ -100,13 +155,13 @@ func makeImageThumbnailWithin(data []byte, maxPixels int64) ([]byte, bool) {
 	srcBounds := src.Bounds()
 	srcW, srcH := srcBounds.Dx(), srcBounds.Dy()
 	dstW, dstH := srcW, srcH
-	if srcW > assetThumbnailMaxEdge || srcH > assetThumbnailMaxEdge {
+	if srcW > edge || srcH > edge {
 		if srcW >= srcH {
-			dstW = assetThumbnailMaxEdge
-			dstH = max(1, srcH*assetThumbnailMaxEdge/srcW)
+			dstW = edge
+			dstH = max(1, srcH*edge/srcW)
 		} else {
-			dstH = assetThumbnailMaxEdge
-			dstW = max(1, srcW*assetThumbnailMaxEdge/srcH)
+			dstH = edge
+			dstW = max(1, srcW*edge/srcH)
 		}
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))

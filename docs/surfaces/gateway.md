@@ -589,6 +589,13 @@ two turns with attachments at once. It downloads files directly from the
 configured Bot API server. Redirects and paths on that server's local disk
 are unsupported.
 
+The bot checks the model again when the turn starts. If it can no longer
+read pictures, the bot asks you to choose another model. The session keeps
+the original files. The model can receive up to 20 pictures, with a limit of
+5 MiB of base64 per picture and 20 MiB in total including data URL headers.
+The bot sends smaller PNG copies when needed. If it cannot prepare a copy,
+it asks you to send fewer or smaller pictures.
+
 ### Group chats
 
 A group is where many people talk, so the bot **only responds** when explicitly addressed:

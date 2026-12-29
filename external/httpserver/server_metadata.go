@@ -62,10 +62,21 @@ func addPromptStopMetadata(meta map[string]string, res *acp.SessionPromptResult)
 // it yet, and its values would undo that change: they are ignored and the
 // session's own settings stand. An empty mode leaves the mode alone.
 func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session.State, sessionID, mode string, raw json.RawMessage) error {
+	change, err := profileSettingsChange(mgr, st, mode, raw)
+	if err != nil || change.Empty() {
+		return err
+	}
+	_, err = mgr.ApplySessionSettings(ctx, sessionID, change)
+	return err
+}
+
+// profileSettingsChange computes the effective change without publishing it.
+// A rejected attachment must leave persistent picks and one-turn overrides alone.
+func profileSettingsChange(mgr *session.Manager, st *session.State, mode string, raw json.RawMessage) (ch session.SettingsChange, err error) {
 	var m map[string]json.RawMessage
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &m); err != nil {
-			return err
+			return ch, err
 		}
 	}
 	if v, ok := m["settingsVersion"]; ok && len(v) > 0 && string(v) != "null" {
@@ -73,37 +84,37 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 		if err := json.Unmarshal(v, &version); err != nil {
 			var s string
 			if json.Unmarshal(v, &s) != nil {
-				return fmt.Errorf("invalid metadata.settingsVersion")
+				return ch, fmt.Errorf("invalid metadata.settingsVersion")
 			}
 			version, err = strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 			if err != nil {
-				return fmt.Errorf("invalid metadata.settingsVersion")
+				return ch, fmt.Errorf("invalid metadata.settingsVersion")
 			}
 		}
 		if version > 0 && version < st.PublishedSettingsVersion() {
-			return nil
+			return ch, nil
 		}
 	}
 	cfg := mgr.Cfg()
-	ch := session.SettingsChange{Source: "web"}
+	ch.Source = "web"
 	if mode = strings.TrimSpace(mode); mode != "" && mode != st.GetMode() {
 		ch.Mode = &mode
 	}
 	model := st.SessionModelID(cfg)
 	if v, ok := m["model"]; ok {
 		if string(v) == "null" {
-			return ErrInvalidMetadataModel
+			return ch, ErrInvalidMetadataModel
 		}
 		var id string
 		if err := json.Unmarshal(v, &id); err != nil {
-			return err
+			return ch, err
 		}
 		id = strings.TrimSpace(id)
 		if id == "" {
-			return ErrInvalidMetadataModel
+			return ch, ErrInvalidMetadataModel
 		}
 		if cfg == nil || cfg.FindModelEntry(id) == nil {
-			return ErrUnknownMetadataModel
+			return ch, ErrUnknownMetadataModel
 		}
 		if id != strings.TrimSpace(st.GetSelectedModelID()) {
 			ch.Model = &id
@@ -115,12 +126,12 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 		level := ""
 		if string(v) != "null" {
 			if err := json.Unmarshal(v, &level); err != nil {
-				return err
+				return ch, err
 			}
 		}
 		level = strings.TrimSpace(level)
 		if level != "" && (cfg == nil || !reasoningLevelOffered(cfg, cfg.FindModelEntry(model), level)) {
-			return ErrUnknownReasoningLevel
+			return ch, ErrUnknownReasoningLevel
 		}
 		if level != strings.TrimSpace(st.GetSelectedReasoning()) {
 			ch.Reasoning = &level
@@ -131,17 +142,13 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 	if v, ok := m["toolset"]; ok && string(v) != "null" {
 		var name string
 		if err := json.Unmarshal(v, &name); err != nil {
-			return err
+			return ch, err
 		}
 		if name = strings.TrimSpace(name); name != "" && name != st.GetSelectedToolset() {
 			ch.Toolset = &name
 		}
 	}
-	if ch.Empty() {
-		return nil
-	}
-	_, err := mgr.ApplySessionSettings(ctx, sessionID, ch)
-	return err
+	return ch, nil
 }
 
 // applySessionReasoning checks a reasoning level for a PATCH before it goes

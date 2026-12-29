@@ -487,7 +487,7 @@ func (a *App) resumeInto(id string) {
 
 func (a *App) startResumeWorker(old, id string) {
 	a.resetTranscript()
-	a.sessionID = id
+	a.switchSession(id)
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()

@@ -91,6 +91,7 @@ func takenBack(q session.QueuedMessage) takenBackMessage {
 // URL to fetch.
 func queueInlineFiles(files []acp.ImagePartRef) ([]acp.ImagePartRef, error) {
 	for i, f := range files {
+		files[i].EncodedBytes = 0 // calculated from the stored data URL on GET
 		header, payload, ok := strings.Cut(f.DataURL, ",")
 		h := strings.ToLower(header)
 		media, isBase64 := strings.CutSuffix(h, ";base64")

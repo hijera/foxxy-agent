@@ -211,13 +211,13 @@ const (
 	// every request, and a provider refuses a request past its limits: the
 	// Anthropic API takes 32 MB in all, and pictures of at most 2000 pixels a
 	// side once a request holds more than 20 of them.
-	toolImagesMaxCount = 20
-	toolImagesMaxBytes = 20 << 20
+	toolImagesMaxCount = llm.MaxRequestPictures
+	toolImagesMaxBytes = llm.MaxRequestPictureBytes
 	// toolImagesMaxPictureBytes is the largest picture a request carries, on
 	// the encoded bytes partBytes measures: the 5 MiB per-image limit of the
 	// provider, which read_image's 3.75 MiB of raw data fills exactly. Prompt
 	// attachments are held to it too.
-	toolImagesMaxPictureBytes = 5 << 20
+	toolImagesMaxPictureBytes = llm.MaxPicturePayloadBytes
 )
 
 // pictureKey addresses a part of the history: the message, the part.

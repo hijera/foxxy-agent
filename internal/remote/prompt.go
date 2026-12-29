@@ -118,12 +118,20 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}
 	pending := h.takePendingSettings(st)
-	restore := true
+	restore, uncertain := true, false
 	defer func() {
-		if restore {
+		if uncertain {
+			pending.keepDefaults()
+		}
+		if restore || uncertain {
 			h.restorePendingSettings(st, pending)
 		}
 	}()
+	if pending.unconfirmed {
+		if err := h.reconcileDefaults(streamCtx, sid, &pending); err != nil {
+			return nil, err
+		}
+	}
 	selected, reasoning := pending.pendingModel, pending.pendingReasoning
 	input, attachments := promptInput(params.Prompt)
 	// Settings asked for before the server had this session travel as the
@@ -183,7 +191,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	// A transport error or a broken stream does not tell us whether the
 	// server applied the commands. Never replay a possibly spent override.
-	restore = false
+	restore, uncertain = false, true
 	res, err := h.hc.Do(req)
 	if err != nil {
 		if h.endTurn(st, owned) || ctx.Err() != nil {
@@ -195,6 +203,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	if res.StatusCode != http.StatusOK {
 		restore = res.StatusCode >= 400 && res.StatusCode < 500
+		uncertain = !restore
 		payload, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		if res.StatusCode == http.StatusConflict && sessionBusyPayload(payload) {
 			return nil, fmt.Errorf("remote foxxycode: %w", ErrSessionBusy)
@@ -202,6 +211,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, h.remoteError(res, payload)
 	}
 
+	uncertain = false
 	close(streamReady)
 	turn := &turnStream{h: h, ctx: turnCtx, sessionID: sid, sender: sender}
 	streamErr := readSSE(res.Body, turn.onFrame)

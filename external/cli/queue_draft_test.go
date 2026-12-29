@@ -17,6 +17,7 @@ type dropBackend struct {
 	backend
 	rows     []session.QueuedMessage
 	taken    session.QueuedMessage
+	takenID  string
 	queued   []acp.ImagePartRef
 	queuedTo string
 }
@@ -26,6 +27,7 @@ func (d *dropBackend) QueuedTurnMessages(string) ([]session.QueuedMessage, error
 }
 
 func (d *dropBackend) TakeBackQueuedTurnMessage(_, messageID string) (session.QueuedMessage, []session.QueuedMessage, error) {
+	d.takenID = messageID
 	if d.taken.ID != messageID {
 		return session.QueuedMessage{}, d.rows, session.ErrQueuedMessageNotFound
 	}
@@ -97,17 +99,9 @@ func TestQueueDropRestoresImagesWithTheText(t *testing.T) {
 		rows:  []session.QueuedMessage{{ID: "q_1", Text: "look"}},
 		taken: session.QueuedMessage{ID: "q_1", Text: "look", ImageParts: []acp.ImagePartRef{img}},
 	}
-	res := runQueueCommand(mgr, "sess", "drop 1")
-	if res.err != nil {
-		t.Fatal(res.err)
-	}
-	if res.text != "look" || len(res.images) != 1 || res.images[0].DataURL != img.DataURL {
-		t.Fatalf("drop answered %+v, want the text with its image", res)
-	}
-
 	a := multimodalApp(t)
 	a.mgr = mgr
-	a.applyQueueResult(res)
+	a.dispatchQueueCommand("drop 1")
 	if got := a.editor.PendingText(); got != "look" {
 		t.Fatalf("the input holds %q, want the taken-back text", got)
 	}

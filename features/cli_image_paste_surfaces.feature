@@ -24,4 +24,4 @@ Feature: A pasted picture on every surface
     And the session holds a prompt "describe it" sent from the web UI with a picture
     And the operator starts a new session
     And the operator resumes the session before
-    Then the screen shows "[image #1] describe it"
+    Then the screen shows "[image 1] describe it"

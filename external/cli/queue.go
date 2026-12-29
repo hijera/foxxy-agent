@@ -345,9 +345,10 @@ type queueResult struct {
 	messageID string
 	// images are the attachments of the message the action is about: what it
 	// brought, or what comes back to the draft with its text.
-	images []acp.ImagePartRef
-	rows   []session.QueuedMessage
-	err    error
+	images   []acp.ImagePartRef
+	reserved imageBudget
+	rows     []session.QueuedMessage
+	err      error
 	// menuAttempt is zero for a typed prompt.
 	menuAttempt int
 }
@@ -373,6 +374,10 @@ func (a *App) refreshRemoteControls() {
 }
 
 func (a *App) applyQueueResult(u queueResult) {
+	if u.action == "drop" {
+		a.returningImages.count = max(0, a.returningImages.count-u.reserved.count)
+		a.returningImages.bytes = max(0, a.returningImages.bytes-u.reserved.bytes)
+	}
 	if u.action == "enqueue" || u.action == "settings" {
 		a.pinImages(u.text, -1)
 	}
@@ -407,6 +412,10 @@ func (a *App) applyQueueResult(u queueResult) {
 		a.draftImages = append(u.images, a.draftImages...)
 		return
 	}
+	if u.action == "prepareDrop" {
+		a.startQueueDrop(u.rows[0])
+		return
+	}
 	if a.remoteURL == "" && u.action != "list" {
 		a.setQueueRows(session.QueuedMessagesWire(u.rows))
 	}
@@ -436,6 +445,10 @@ func (a *App) applyQueueResult(u queueResult) {
 		// the way the browser's cross gives it back - taking a message back is
 		// how it gets edited. Its images wait with the draft for the next
 		// message, named on screen because a terminal shows no chips.
+		if !a.reserveImageRoom(imageCost(u.images), u.messageID) {
+			a.appendStatus(roleWarning, "The returned files exceed the clipboard limit. The server returned more data than announced.")
+			return
+		}
 		text, independent := a.restoreQueueImages(u.text, u.images)
 		a.restoreDraft(text)
 		a.restoreDraftImages(independent)
@@ -502,6 +515,26 @@ func takeBackQueuedTurnMessage(mgr backend, sessionID string, row session.Queued
 	return row, left, err
 }
 
+// Reserve room on the UI goroutine between listing the queue and removing
+// the row. Other drops and pastes must respect it until DELETE answers.
+func (a *App) startQueueDrop(row session.QueuedMessage) {
+	cost := imageCost(row.ImageParts)
+	if !a.reserveImageRoom(cost, row.ID) {
+		a.appendStatus(roleWarning, "Message still queued. Taking it back would exceed 32 pictures or 96 MiB. Send or clear the current draft first.")
+		return
+	}
+	a.returningImages.count += cost.count
+	a.returningImages.bytes += cost.bytes
+	sid, mgr := a.sessionID, a.mgr
+	a.runQueueRequest(sid, func() queueResult {
+		taken, left, err := takeBackQueuedTurnMessage(mgr, sid, row)
+		if err != nil {
+			err = fmt.Errorf("could not drop that message: %w", err)
+		}
+		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID, reserved: cost, err: err}
+	})
+}
+
 func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 	switch {
 	case arg == "" || arg == "list":
@@ -525,11 +558,7 @@ func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 		if _, err := fmt.Sscanf(rest, "%d", &idx); err != nil || idx < 1 || idx > len(rows) {
 			return queueResult{err: fmt.Errorf("Usage: /queue drop <1..%d>", len(rows))}
 		}
-		taken, left, err := takeBackQueuedTurnMessage(mgr, sessionID, rows[idx-1])
-		if err != nil {
-			return queueResult{err: fmt.Errorf("could not drop that message: %w", err)}
-		}
-		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID}
+		return queueResult{action: "prepareDrop", rows: rows[idx-1 : idx]}
 	case queueVerb(arg) == "mode":
 		var idx int
 		var rawMode string

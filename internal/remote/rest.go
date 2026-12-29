@@ -129,14 +129,29 @@ func (h *Handler) postJSON(ctx context.Context, path string, in interface{}, out
 		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	limit := int64(4 << 20)
+	queued := res.StatusCode == http.StatusCreated && strings.HasSuffix(path, "/queue")
+	if queued {
+		// The receipt includes both the new message and the queue snapshot.
+		limit = QueueResponseLimit
+	}
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if queued && (readErr != nil || len(body) == 0 || int64(len(body)) > limit) {
+		return errQueueReceipt
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return h.remoteError(res, body)
 	}
 	if out == nil || len(body) == 0 {
 		return nil
 	}
-	return json.Unmarshal(body, out)
+	if err := json.Unmarshal(body, out); err != nil {
+		if queued {
+			return errQueueReceipt
+		}
+		return err
+	}
+	return nil
 }
 
 // deleteJSON performs DELETE path and decodes the answer into out (may be nil).
@@ -228,6 +243,9 @@ type modelsResponse struct {
 func (h *Handler) ModelMultimodal(id string) (bool, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.catalogStale {
+		return false, false
+	}
 	if id == "" {
 		id = h.defModel
 	}
@@ -266,11 +284,18 @@ func ImagesRefused(err error) bool {
 // connectivity and authentication probe.
 func (h *Handler) ensureModels(ctx context.Context) error {
 	h.mu.Lock()
-	loaded := len(h.models) > 0
+	loaded := len(h.models) > 0 && !h.catalogStale
 	h.mu.Unlock()
 	if loaded {
 		return nil
 	}
+	return h.refreshModels(ctx)
+}
+
+func (h *Handler) refreshModels(ctx context.Context) error {
+	h.mu.Lock()
+	revision := h.catalogRevision
+	h.mu.Unlock()
 	var res modelsResponse
 	if err := h.getJSON(ctx, "/v1/models", &res); err != nil {
 		return err
@@ -304,11 +329,16 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 	var info struct {
 		Toolsets []string `json:"toolsets"`
 	}
-	if err := h.getJSON(ctx, "/foxxycode/info", &info); err != nil {
-		info.Toolsets = nil
-	}
+	infoErr := h.getJSON(ctx, "/foxxycode/info", &info)
 	h.mu.Lock()
-	h.serverToolsets = info.Toolsets
+	if revision != h.catalogRevision {
+		h.mu.Unlock()
+		return nil
+	}
+	h.catalogStale = false
+	if infoErr == nil {
+		h.serverToolsets = info.Toolsets
+	}
 	h.profiles = profiles
 	h.models = models
 	// A server that marks no row (agent.model empty, or an older server)

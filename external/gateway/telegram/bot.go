@@ -744,6 +744,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		ImageParts: parts,
 	}, mirrored, &session.PromptRunOpts{
 		SkipUsagePublish:    true,
+		RequirePictures:     len(parts) != 0,
 		SurfaceSystemPrompt: surfaceSystemPrompt(rich),
 		Restriction:         restriction,
 		Lang:                lang,
@@ -753,6 +754,14 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	stopReason := ""
 	if result != nil {
 		stopReason = string(result.StopReason)
+	}
+	if errors.Is(err, session.ErrModelRefusesFiles) {
+		b.reply(bot, chatID, msg.MessageID, multimodalNote(st.SessionModelID(b.runner.Cfg())))
+		return
+	}
+	if errors.Is(err, session.ErrPictureBudget) {
+		b.reply(bot, chatID, msg.MessageID, "I could not prepare these pictures for the model. Please send fewer or smaller pictures as PNG or JPEG.")
+		return
 	}
 	if err != nil {
 		b.log.Warn("telegram: agent error",

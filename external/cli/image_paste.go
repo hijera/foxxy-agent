@@ -22,6 +22,7 @@ import (
 	"github.com/hijera/foxxycode-agent/external/cli/clipimage"
 	"github.com/hijera/foxxycode-agent/external/cli/markup/xwindow"
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -315,7 +316,7 @@ func (a *App) imagePartsFor(text string) []acp.ImagePartRef {
 		}
 		seen[id] = true
 		if img, ok := a.pasted[id]; ok && img.sessionID == a.sessionID {
-			parts = append(parts, acp.ImagePartRef{DataURL: img.dataURL, Name: img.name})
+			parts = append(parts, acp.ImagePartRef{DataURL: img.dataURL, Name: img.name, Marker: id})
 		}
 	}
 	return parts
@@ -341,8 +342,38 @@ func (a *App) makeImageRoom(size int) bool {
 	return a.makeRoomForImages(1, size)
 }
 
+type imageBudget struct{ count, bytes int }
+
+func imageCost(images []acp.ImagePartRef) imageBudget {
+	cost := imageBudget{count: len(images)}
+	for _, file := range images {
+		if cost.count > maxPastedImages || cost.bytes > maxPastedBytes || file.EncodedBytes > maxPastedBytes {
+			return imageBudget{count: cost.count, bytes: maxPastedBytes + 1}
+		}
+		switch {
+		case file.DataURL != "":
+			cost.bytes += len(file.DataURL)
+		case file.EncodedBytes > 0:
+			cost.bytes += file.EncodedBytes
+		default:
+			// A server from before encodedBytes can return at most one
+			// bounded take-back response for the entire row.
+			cost.bytes = max(cost.bytes, remote.QueueResponseLimit)
+		}
+	}
+	return cost
+}
+
 func (a *App) makeRoomForImages(count, size int) bool {
-	total := size
+	return a.reserveImageRoom(imageBudget{count, size}, "")
+}
+
+func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
+	for _, extra := range []imageBudget{imageCost(a.draftImages), imageCost(a.pendingQueueImages), a.returningImages} {
+		cost.count += extra.count
+		cost.bytes += extra.bytes
+	}
+	count, total := cost.count, cost.bytes
 	for _, p := range a.pasted {
 		total += len(p.dataURL)
 	}
@@ -362,7 +393,9 @@ func (a *App) makeRoomForImages(count, size int) bool {
 		protect(text)
 	}
 	for _, row := range a.queue.Rows() {
-		protect(row.Text)
+		if droppingID == "" || row.ID != droppingID {
+			protect(row.Text)
+		}
 	}
 	var ids []int
 	for id := range a.pasted {
@@ -395,46 +428,60 @@ func (a *App) independentImages(text string, images []acp.ImagePartRef) []acp.Im
 	return images
 }
 
-// A marker number is local to the console that wrote the message. Bind a
-// returned suffix to fresh numbers if any marker is missing or collides.
-// Never let a foreign marker recover an unrelated file from local history.
+func inertImageMarkers(text string) string {
+	return imageMarkerRE.ReplaceAllString(text, "[image $1]")
+}
+
+// A number has meaning only within the queued message. Resolve it to the
+// returned bytes, never to an unrelated local image that has the same id.
 func (a *App) restoreQueueImages(text string, images []acp.ImagePartRef) (string, []acp.ImagePartRef) {
-	markers := imageMarkerRE.FindAllString(text, -1)
+	markers := imageMarkerRE.FindAllStringSubmatch(text, -1)
 	if len(markers) == 0 {
 		return text, images
 	}
-	indices := make(map[string]int)
-	for _, marker := range markers {
-		if _, ok := indices[marker]; !ok {
-			indices[marker] = len(indices)
+	present := make(map[int]bool)
+	for _, m := range markers {
+		if id, err := strconv.Atoi(m[1]); err == nil {
+			present[id] = true
 		}
 	}
-	n := len(images) - len(indices)
-	if n >= 0 {
-		marked := images[n:]
-		if slices.Equal(marked, a.imagePartsFor(text)) {
-			return text, images[:n:n]
+	if a.pasted == nil {
+		a.pasted = make(map[int]pastedImage)
+	}
+	bind := func(p acp.ImagePartRef) string {
+		id := p.Marker
+		if old, ok := a.pasted[id]; !ok || old.sessionID != a.sessionID || old.name != p.Name || old.dataURL != p.DataURL {
+			a.pastedSeq++
+			id = a.pastedSeq
+			a.pasted[id] = pastedImage{sessionID: a.sessionID, dataURL: p.DataURL, name: p.Name}
 		}
-		size := 0
-		for _, p := range marked {
-			size += len(p.DataURL)
-		}
-		if a.makeRoomForImages(len(marked), size) {
-			if a.pasted == nil {
-				a.pasted = make(map[int]pastedImage)
-			}
-			first := a.pastedSeq + 1
-			for _, p := range marked {
-				a.pastedSeq++
-				a.pasted[a.pastedSeq] = pastedImage{sessionID: a.sessionID, dataURL: p.DataURL, name: p.Name}
-			}
-			text = imageMarkerRE.ReplaceAllStringFunc(text, func(marker string) string {
-				return fmt.Sprintf("[image #%d]", first+indices[marker])
-			})
-			return text, images[:n:n]
+		return fmt.Sprintf("[image #%d]", id)
+	}
+	link := make(map[int]string)
+	var independent []acp.ImagePartRef
+	for _, p := range images {
+		if p.Marker > 0 && present[p.Marker] && link[p.Marker] == "" {
+			link[p.Marker] = bind(p)
+		} else {
+			p.Marker = 0
+			independent = append(independent, p)
 		}
 	}
-	// Incomplete marker lists and files beyond the paste budget are
-	// displayed as independent attachments. The numbers remain inert text.
-	return imageMarkerRE.ReplaceAllString(text, "[image $1]"), images
+	if len(link) == 0 {
+		// Old clients didn't send bindings. Give every file its own
+		// removable marker instead of guessing from the order or count.
+		var marks []string
+		for _, p := range independent {
+			marks = append(marks, bind(p))
+		}
+		return strings.TrimSpace(strings.Join(marks, " ") + " " + inertImageMarkers(text)), nil
+	}
+	text = imageMarkerRE.ReplaceAllStringFunc(text, func(marker string) string {
+		id, err := strconv.Atoi(marker[len("[image #") : len(marker)-1])
+		if err == nil && link[id] != "" {
+			return link[id]
+		}
+		return inertImageMarkers(marker)
+	})
+	return text, independent
 }
