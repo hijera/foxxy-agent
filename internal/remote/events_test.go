@@ -195,3 +195,52 @@ func TestCreatedQueueMessageSurvivesTruncatedReceipt(t *testing.T) {
 		t.Fatalf("queued=%t notice=%q err=%v", queued, notice, err)
 	}
 }
+
+// The initial ready frame can invalidate the catalog while session/new
+// is fetching it. The event worker might not have run by the time the
+// first reply arrives. The caller still needs a populated model selector.
+func TestNewSessionWaitsForCurrentCatalog(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			_, _ = fmt.Fprint(w, "{}")
+			return
+		}
+		model := "remote/current"
+		if calls.Add(1) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			model = "remote/previous"
+		}
+		_, _ = fmt.Fprintf(w, `{"data":[{"id":%q,"default":true}]}`, model)
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	go func() {
+		select {
+		case <-started:
+			h.invalidateCatalog()
+			close(release)
+		case <-t.Context().Done():
+		}
+	}()
+	res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range res.ConfigOptions {
+		if opt.ID == "model" && opt.CurrentValue == "remote/current" {
+			return
+		}
+	}
+	t.Fatalf("new session did not receive the current model: %+v", res.ConfigOptions)
+}

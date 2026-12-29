@@ -292,13 +292,31 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 	return h.refreshModels(ctx)
 }
 
+func (h *Handler) invalidateCatalog() {
+	h.mu.Lock()
+	h.catalogRevision++
+	h.catalogStale = true
+	h.mu.Unlock()
+}
+
+// The initial ready event can arrive during session/new. Never return
+// success for a discarded reply while the replacement is still pending.
 func (h *Handler) refreshModels(ctx context.Context) error {
+	for {
+		current, err := h.loadCatalog(ctx)
+		if current || err != nil {
+			return err
+		}
+	}
+}
+
+func (h *Handler) loadCatalog(ctx context.Context) (bool, error) {
 	h.mu.Lock()
 	revision := h.catalogRevision
 	h.mu.Unlock()
 	var res modelsResponse
 	if err := h.getJSON(ctx, "/v1/models", &res); err != nil {
-		return err
+		return false, err
 	}
 	var models []remoteModel
 	var profiles []string
@@ -332,8 +350,10 @@ func (h *Handler) refreshModels(ctx context.Context) error {
 	infoErr := h.getJSON(ctx, "/foxxycode/info", &info)
 	h.mu.Lock()
 	if revision != h.catalogRevision {
+		// A concurrent refresh may already have published the new catalog.
+		current := !h.catalogStale
 		h.mu.Unlock()
-		return nil
+		return current, nil
 	}
 	h.catalogStale = false
 	if infoErr == nil {
@@ -348,7 +368,7 @@ func (h *Handler) refreshModels(ctx context.Context) error {
 		h.defModel = models[0].ID
 	}
 	h.mu.Unlock()
-	return nil
+	return true, nil
 }
 
 // ---- sessions ----

@@ -125,10 +125,7 @@ func (h *Handler) readEventsOnce(ctx context.Context) error {
 			return errStopStream
 		}
 		if f.event == "ready" || f.event == "config_reloaded" {
-			h.mu.Lock()
-			h.catalogRevision++
-			h.catalogStale = true
-			h.mu.Unlock()
+			h.invalidateCatalog()
 			select {
 			case refresh <- struct{}{}:
 			default:
