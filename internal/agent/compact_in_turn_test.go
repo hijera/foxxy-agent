@@ -1024,7 +1024,7 @@ func TestReadQueuedMessagesMarksEveryMessageAsAFollowUp(t *testing.T) {
 	ag := inTurnAgent(t, st, config.Compaction{}, &compactCannedProvider{t: t, summary: "unused"})
 
 	var outgoing []llm.Message
-	if !ag.readQueuedMessages(&outgoing) {
+	if read, err := ag.readQueuedMessages(&outgoing); err != nil || !read {
 		t.Fatal("the queued messages were not read")
 	}
 	if len(outgoing) != 2 {

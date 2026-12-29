@@ -241,7 +241,7 @@ func TestRemoteQueueReportsDroppedFilesDespiteRequiredDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ok, notice, err := h.EnqueueFollowUpWithLocale(t.Context(), "sess_x", "inspect", "console", session.QueueModeSteer, []acp.ImagePartRef{{Name: "x.png"}}, "")
+	_, ok, notice, err := h.EnqueueFollowUpWithLocale(t.Context(), "sess_x", "inspect", "console", session.QueueModeSteer, []acp.ImagePartRef{{Name: "x.png", DataURL: "data:image/png;base64,AAAA"}}, "")
 	if err != nil || !ok || !strings.Contains(notice, "dropped 1") {
 		t.Fatalf("queue: %t %q %v", ok, notice, err)
 	}

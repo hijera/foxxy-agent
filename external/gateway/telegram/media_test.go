@@ -1011,3 +1011,17 @@ func TestInterleavedAlbumsKeepBothCaptionsAndAllPhotos(t *testing.T) {
 		t.Fatalf("interleaved albums: %v, %d media turns", r.prompts, len(r.images))
 	}
 }
+
+func TestPrivateCaptionWithPath(t *testing.T) {
+	b, run, f := mediaBot(t, true, nil)
+	for _, caption := range []string{"Please check /src/@team/index.ts", "/src/@team/index.ts please check this"} {
+		msg := mustMedia(t, f, tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: 9, UserID: 9}, Type: "photo", Data: solidPNG(8, 8, color.NRGBA{A: 255}), Caption: caption})
+		// Supply the same plain caption without a bot_command entity.
+		msg.CaptionEntities = nil
+		before := run.turns()
+		b.processMessage(t.Context(), f.api, msg, privateKey(9))
+		if run.turns() != before+1 {
+			t.Fatalf("photo lost for %q, total turns=%d", caption, run.turns())
+		}
+	}
+}

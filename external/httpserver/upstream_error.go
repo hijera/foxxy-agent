@@ -34,6 +34,10 @@ type errorReply struct {
 func replyForError(err error) errorReply {
 	e := map[string]any{"message": err.Error()}
 	reply := errorReply{status: http.StatusInternalServerError, body: map[string]any{"error": e}}
+	if errors.Is(err, session.ErrAttachmentSave) {
+		e["code"] = "attachment_save_failed"
+		return reply
+	}
 	if errors.Is(err, session.ErrSessionGone) {
 		reply.status = http.StatusNotFound
 		e["message"] = "session not found"

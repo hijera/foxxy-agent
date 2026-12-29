@@ -165,6 +165,8 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 			if ch.PermissionMode != nil {
 				st.permissionMode = *ch.PermissionMode
 			}
+		} else {
+			st.pendingSettings = withoutPending(st.pendingSettings, changedFields(ch), true)
 		}
 		st.pendingSettings = append(st.pendingSettings, ch)
 		snap := h.localSettingsLocked(sid, st)
@@ -197,7 +199,7 @@ func (h *Handler) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 
 func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef, lang string) (session.QueuedMessage, bool, string, error) {
 	if len(parts) > 0 {
-		if err := h.checkInlineFiles(h.controlCtx); err != nil {
+		if err := h.checkInlineFiles(h.controlCtx, parts); err != nil {
 			return session.QueuedMessage{}, false, "", err
 		}
 	}
@@ -263,6 +265,10 @@ func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 	st := h.session(sessionID)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.mirrorSettingsLocked(st, snap)
+}
+
+func (h *Handler) mirrorSettingsLocked(st *sessionState, snap acp.SessionSettings) {
 	if snap.Version != 0 && snap.Version < st.settingsVersion {
 		return
 	}
@@ -290,6 +296,7 @@ func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 			st.supersedePending(changed)
 		}
 	}
+	st.settingsRevision++
 	st.hasSettings = true
 	st.settingsVersion = snap.Version
 	if snap.Model != "" {
@@ -333,14 +340,23 @@ func dropPendingArmedBy(pending []session.SettingsChange, snap []acp.TurnOverrid
 // A refused first request can still create the session. A later successful
 // PATCH must take precedence over the pending command on retry. h.mu is held.
 func (p *pendingPromptSettings) supersedePending(ch session.SettingsChange) {
-	changed := make(map[string]bool)
+	changed := changedFields(ch)
 	for i, name := range settingNames {
-		if settingValue(ch, name) != nil {
+		if changed[name] {
 			p.versions[i]++
-			changed[name] = true
 		}
 	}
 	p.remove(changed)
+}
+
+func changedFields(ch session.SettingsChange) map[string]bool {
+	changed := make(map[string]bool)
+	for _, name := range settingNames {
+		if settingValue(ch, name) != nil {
+			changed[name] = true
+		}
+	}
+	return changed
 }
 
 // Called with h.mu held, after network I/O during which other clients

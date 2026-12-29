@@ -113,6 +113,9 @@ func Read(ctx context.Context, env Env) (Image, error) {
 	var bad, firstErr error
 	empty := false
 	for _, s := range sources {
+		if err := ctx.Err(); err != nil {
+			return Image{}, err
+		}
 		img, err := s.read(ctx)
 		if ctx.Err() != nil {
 			return Image{}, ctx.Err()
@@ -198,12 +201,15 @@ func pickType(offered []string) string {
 
 // fromBytes checks that data is a picture and converts what a model does not
 // take to PNG.
-func fromBytes(data []byte, name string) (Image, error) {
+func fromBytes(ctx context.Context, data []byte, name string) (Image, error) {
 	if len(data) == 0 {
 		return Image{}, ErrNoImage
 	}
 	if len(data) > MaxBytes {
 		return Image{}, tooLarge()
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -212,6 +218,9 @@ func fromBytes(data []byte, name string) (Image, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
 		return Image{}, badImage("the clipboard image is %dx%d, larger than %d megapixels", cfg.Width, cfg.Height, MaxPixels/1_000_000)
 	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
+	}
 	pic, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Image{}, badImage("the clipboard image cannot be read: %w", err)
@@ -219,6 +228,9 @@ func fromBytes(data []byte, name string) (Image, error) {
 	switch format {
 	case "png", "jpeg", "gif", "webp":
 		return Image{Data: data, MIME: "image/" + format, Name: name, Picture: pic}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
 	}
 	encoded := cappedBuffer{max: MaxBytes}
 	if err := png.Encode(&encoded, pic); err != nil {
@@ -231,13 +243,16 @@ func fromBytes(data []byte, name string) (Image, error) {
 }
 
 // fromURIList reads the first picture file a copied file list names.
-func fromURIList(list string) (Image, error) {
+func fromURIList(ctx context.Context, list string) (Image, error) {
 	if len(list) > maxListBytes {
 		return Image{}, errListTooLarge
 	}
 	var firstErr error
 	entries := 0
 	for line := range strings.Lines(list) {
+		if err := ctx.Err(); err != nil {
+			return Image{}, err
+		}
 		entries++
 		if entries > maxFileEntries {
 			return Image{}, errListTooLarge
@@ -259,8 +274,10 @@ func fromURIList(list string) (Image, error) {
 				path = path[1:]
 			}
 		}
-		if img, err := fromFile(path); err == nil {
+		if img, err := fromFile(ctx, path); err == nil {
 			return img, nil
+		} else if ctx.Err() != nil {
+			return Image{}, ctx.Err()
 		} else if firstErr == nil && !errors.Is(err, ErrNoImage) {
 			firstErr = err
 		}
@@ -272,7 +289,7 @@ func fromURIList(list string) (Image, error) {
 }
 
 // fromFile reads a picture file.
-func fromFile(path string) (Image, error) {
+func fromFile(ctx context.Context, path string) (Image, error) {
 	// All sources, including native file lists, must pass this check before
 	// even a stat. UNC and device paths may contact a network share.
 	if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") {
@@ -283,12 +300,18 @@ func fromFile(path string) (Image, error) {
 	default:
 		return Image{}, ErrNoImage
 	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
+	}
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return Image{}, ErrNoImage
 	}
 	if st.Size() > MaxBytes {
 		return Image{}, badImage("%s is larger than %d MB", filepath.Base(path), MaxBytes>>20)
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -302,5 +325,5 @@ func fromFile(path string) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	return fromBytes(data, filepath.Base(path))
+	return fromBytes(ctx, data, filepath.Base(path))
 }

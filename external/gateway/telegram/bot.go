@@ -812,6 +812,10 @@ func replyContext(msg *tgbotapi.Message) (author, text string) {
 	return author, text
 }
 
+// Only a complete command token names a bot. A path can also start
+// with a slash and contain an @ in one of its components.
+var telegramCommand = regexp.MustCompile(`^/([A-Za-z0-9_]+)(?:@([A-Za-z0-9_]+))?$`)
+
 func forAnotherBot(msg *tgbotapi.Message, botName string) bool {
 	if msg.IsCommand() {
 		if _, target, ok := strings.Cut(msg.CommandWithAt(), "@"); ok {
@@ -821,8 +825,8 @@ func forAnotherBot(msg *tgbotapi.Message, botName string) bool {
 	// A command after a mention is not a bot_command entity.
 	text := strings.TrimSpace(stripMention(msg.Text, botName))
 	if strings.HasPrefix(text, "/") {
-		_, target, ok := strings.Cut(strings.Fields(text)[0], "@")
-		return ok && !strings.EqualFold(target, botName)
+		match := telegramCommand.FindStringSubmatch(strings.Fields(text)[0])
+		return match != nil && match[2] != "" && !strings.EqualFold(match[2], botName)
 	}
 	return false
 }
@@ -909,18 +913,11 @@ func leadingCommand(text, botName string) string {
 	if !strings.HasPrefix(text, "/") {
 		return ""
 	}
-	word := strings.Fields(text[1:])
-	if len(word) == 0 {
+	match := telegramCommand.FindStringSubmatch(strings.Fields(text)[0])
+	if match == nil || (match[2] != "" && !strings.EqualFold(match[2], botName)) {
 		return ""
 	}
-	cmd := strings.ToLower(word[0])
-	if at := strings.IndexByte(cmd, '@'); at >= 0 {
-		if !strings.EqualFold(cmd[at+1:], botName) {
-			return ""
-		}
-		cmd = cmd[:at]
-	}
-	return cmd
+	return strings.ToLower(match[1])
 }
 
 // commandChangesSettings is changesSettings for a command word.

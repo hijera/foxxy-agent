@@ -119,7 +119,7 @@ func TestReadAsksEverySourceUntilOneHasAPicture(t *testing.T) {
 	f := &fakeRun{fail: map[string]error{"wl-paste --list-types": exitErr(1)}}
 	e.Run = f.run
 	x11Asked := false
-	e.X11 = func(context.Context, string) (Image, error) { x11Asked = true; return fromBytes(want, "") }
+	e.X11 = func(context.Context, string) (Image, error) { x11Asked = true; return fromBytes(t.Context(), want, "") }
 	img, err := Read(context.Background(), e)
 	if err != nil || !x11Asked || !bytes.Equal(img.Data, want) {
 		t.Fatalf("a failing wl-paste kept X from answering: err %v, x11 asked %v", err, x11Asked)
@@ -131,7 +131,9 @@ func TestReadAsksEverySourceUntilOneHasAPicture(t *testing.T) {
 	}
 	// One empty and one holding a picture it cannot take: the person hears
 	// why, not that the clipboard is empty.
-	e.X11 = func(context.Context, string) (Image, error) { return fromBytes([]byte("not a picture"), "") }
+	e.X11 = func(context.Context, string) (Image, error) {
+		return fromBytes(t.Context(), []byte("not a picture"), "")
+	}
 	_, err = Read(context.Background(), e)
 	var bad *BadImageError
 	if !errors.As(err, &bad) || !strings.Contains(err.Error(), "cannot be read") {
@@ -157,7 +159,7 @@ func TestAPictureDeclaringTooManyPixelsIsRefusedBeforeDecoding(t *testing.T) {
 	binary.BigEndian.PutUint32(ihdr[8:], 12000)
 	binary.BigEndian.PutUint32(ihdr[12:], 12000)
 	binary.BigEndian.PutUint32(ihdr[8+13:], crc32.ChecksumIEEE(ihdr[4:8+13]))
-	_, err := fromBytes(data, "")
+	_, err := fromBytes(t.Context(), data, "")
 	if err == nil || !strings.Contains(err.Error(), "12000x12000") {
 		t.Fatalf("a 144-megapixel picture: %v", err)
 	}
@@ -225,7 +227,7 @@ func TestACopiedFileIsReadFromItsPath(t *testing.T) {
 	if filepath.Separator != '/' {
 		// A file URI of a drive path does not round-trip through url.Parse
 		// the same way; the Windows reader names its file directly.
-		img, err = parseWindows("FILE:" + path)
+		img, err = parseWindows(t.Context(), "FILE:"+path)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +260,7 @@ func TestMacReaderParsesAppleScriptData(t *testing.T) {
 
 func TestWindowsReader(t *testing.T) {
 	data := pngBytes(t, 2, 3)
-	img, err := parseWindows(base64.StdEncoding.EncodeToString(data) + "\r\n")
+	img, err := parseWindows(t.Context(), base64.StdEncoding.EncodeToString(data)+"\r\n")
 	if err != nil || img.Picture.Bounds().Dy() != 3 {
 		t.Fatalf("base64 PNG: %v", err)
 	}
@@ -276,7 +278,7 @@ func TestFormatsAModelDoesNotTakeBecomePNG(t *testing.T) {
 	if err := bmp.Encode(&buf, src); err != nil {
 		t.Fatal(err)
 	}
-	img, err := fromBytes(buf.Bytes(), "pic.bmp")
+	img, err := fromBytes(t.Context(), buf.Bytes(), "pic.bmp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,10 +288,10 @@ func TestFormatsAModelDoesNotTakeBecomePNG(t *testing.T) {
 	if _, err := png.Decode(bytes.NewReader(img.Data)); err != nil {
 		t.Fatalf("the converted data is not PNG: %v", err)
 	}
-	if _, err := fromBytes([]byte("not a picture"), ""); err == nil || errors.Is(err, ErrNoImage) {
+	if _, err := fromBytes(t.Context(), []byte("not a picture"), ""); err == nil || errors.Is(err, ErrNoImage) {
 		t.Fatalf("garbage: %v", err)
 	}
-	if _, err := fromBytes(nil, ""); !errors.Is(err, ErrNoImage) {
+	if _, err := fromBytes(t.Context(), nil, ""); !errors.Is(err, ErrNoImage) {
 		t.Fatalf("empty: %v", err)
 	}
 }
@@ -316,16 +318,16 @@ func TestURIListOnlyLocalFilesAndImageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bad *BadImageError
-	if _, err := fromURIList(path + "\nnotes.txt"); !errors.As(err, &bad) {
+	if _, err := fromURIList(t.Context(), path+"\nnotes.txt"); !errors.As(err, &bad) {
 		t.Fatalf("lost error: %v", err)
 	}
 	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fromURIList("file://remote/" + strings.TrimPrefix(filepath.ToSlash(path), "/")); !errors.Is(err, ErrNoImage) {
+	if _, err := fromURIList(t.Context(), "file://remote/"+strings.TrimPrefix(filepath.ToSlash(path), "/")); !errors.Is(err, ErrNoImage) {
 		t.Fatalf("remote URI: %v", err)
 	}
-	if _, err := fromURIList("file://localhost/" + strings.TrimPrefix(filepath.ToSlash(path), "/")); err != nil {
+	if _, err := fromURIList(t.Context(), "file://localhost/"+strings.TrimPrefix(filepath.ToSlash(path), "/")); err != nil {
 		t.Fatalf("localhost URI: %v", err)
 	}
 }
@@ -391,15 +393,15 @@ func TestWindowsFileListChecksLocalPathsAndSkipsOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	if _, err := parseWindows("FILE:shot.png"); !errors.Is(err, ErrNoImage) {
+	if _, err := parseWindows(t.Context(), "FILE:shot.png"); !errors.Is(err, ErrNoImage) {
 		t.Errorf("relative path: %v", err)
 	}
 	if runtime.GOOS == "windows" {
-		if _, err := parseWindows("FILE:\\\\?\\" + path); !errors.Is(err, ErrNoImage) {
+		if _, err := parseWindows(t.Context(), "FILE:\\\\?\\"+path); !errors.Is(err, ErrNoImage) {
 			t.Errorf("device path: %v", err)
 		}
 	}
-	img, err := parseWindows("FILE:" + filepath.Join(dir, "readme.txt") + "\r\n" + path)
+	img, err := parseWindows(t.Context(), "FILE:"+filepath.Join(dir, "readme.txt")+"\r\n"+path)
 	if err != nil || img.Name != "shot.png" {
 		t.Fatalf("file list: %q, %v", img.Name, err)
 	}
@@ -420,7 +422,7 @@ func TestCopiedPathKeepsSpace(t *testing.T) {
 	// The requested file is absent. Its name ends in a space, before the
 	// line break added by osascript. A distinct file without the space exists.
 	requested := path + " "
-	if _, err := fromFile(requested); err == nil {
+	if _, err := fromFile(t.Context(), requested); err == nil {
 		t.Fatal("test requires distinct path handling")
 	}
 	got, err := readMac(t.Context(), func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -440,15 +442,15 @@ func TestClipboardListsPreservePathAndLimitMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{path + " ", " " + path} {
-		if _, err := fromURIList(line + "\r\n"); err == nil {
+		if _, err := fromURIList(t.Context(), line+"\r\n"); err == nil {
 			t.Errorf("unexpected URI match %q", line)
 		}
-		if _, err := parseWindows("FILE:" + line); err == nil {
+		if _, err := parseWindows(t.Context(), "FILE:"+line); err == nil {
 			t.Errorf("unexpected file match %q", line)
 		}
 	}
 	for _, prefix := range []string{strings.Repeat("#\n", 4096), strings.Repeat("#", 1<<20) + "\n"} {
-		if _, err := fromURIList(prefix + path); err == nil {
+		if _, err := fromURIList(t.Context(), prefix+path); err == nil {
 			t.Error("accepted oversized metadata")
 		}
 	}
@@ -459,5 +461,45 @@ func TestClipboardListsPreservePathAndLimitMetadata(t *testing.T) {
 	})
 	if err == nil || calls != 1 {
 		t.Fatalf("unbounded format list: %v, %d calls", err, calls)
+	}
+}
+
+func TestCancelledClipboardListStopsBeforeOpeningNextFile(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := readWayland(ctx, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "--list-types" {
+			return []byte("text/uri-list"), nil
+		}
+		cancel()
+		return []byte(strings.Repeat("relative.png\n", maxFileEntries+1)), nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled list was still scanned: %v", err)
+	}
+}
+
+func TestWindowsImageBoundsBeforeEncoding(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows PowerShell")
+	}
+	capture := func(image string) ([]byte, error) {
+		script := strings.Replace(windowsScript, "[System.Windows.Forms.Clipboard]::GetImage()", image, 1)
+		return RunProgram(t.Context(), "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", script)
+	}
+	_, err := capture("[PSCustomObject]@{Width=65536; Height=65536}")
+	if exitCode(err) != 5 {
+		t.Fatalf("pixel limit should stop before calling Save: %v", err)
+	}
+	out, err := capture("[System.Drawing.Bitmap]::new(8, 4)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.StdEncoding.DecodeString(string(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 8 || cfg.Height != 4 {
+		t.Fatalf("invalid capture %v %v", cfg, err)
 	}
 }

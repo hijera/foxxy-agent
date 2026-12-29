@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"log/slog"
 	"math"
+	"mime"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -74,6 +75,32 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 			continue
 		}
 		p.ThumbnailPath = thumbPath
+	}
+	return nil
+}
+
+// Distinguish a refusal before generation from an error after the model
+// may have consumed the prompt. Only the former can restore a sent draft.
+var (
+	ErrInvalidInlineFile = errors.New("data_url must be a non-empty base64 data URI (data:<media type>;base64,...)")
+	ErrAttachmentSave    = errors.New("could not save the attachments in the session")
+)
+
+// ValidateInlineFile checks the same base64 that SavePartsToAssets will
+// decode. A file need not be a picture (it can be a PDF, for example).
+func ValidateInlineFile(dataURL string) error {
+	header, payload, ok := strings.Cut(dataURL, ",")
+	media, base64Header := strings.CutSuffix(strings.ToLower(header), ";base64")
+	media, data := strings.CutPrefix(media, "data:")
+	if !ok || !data || !base64Header || payload == "" {
+		return ErrInvalidInlineFile
+	}
+	kind, _, err := mime.ParseMediaType(media)
+	if err != nil || !strings.Contains(kind, "/") {
+		return ErrInvalidInlineFile
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(payload); err != nil || len(decoded) == 0 {
+		return ErrInvalidInlineFile
 	}
 	return nil
 }
@@ -235,7 +262,7 @@ func decodeDataURLBytes(dataURL string) ([]byte, error) {
 	}
 	header := dataURL[:comma]
 	payload := dataURL[comma+1:]
-	if strings.Contains(header, ";base64") {
+	if strings.Contains(strings.ToLower(header), ";base64") {
 		return base64.StdEncoding.DecodeString(payload)
 	}
 	return []byte(payload), nil

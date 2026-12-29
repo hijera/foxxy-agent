@@ -2,8 +2,11 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -738,5 +741,50 @@ func TestQueueObserversSeeEveryChangeOfAnyClient(t *testing.T) {
 	}
 	if !sawDrain {
 		t.Fatalf("observers never saw the queue emptied after it was read: %+v", seen)
+	}
+}
+
+func TestFailedQueuedSaveKeepsOriginal(t *testing.T) {
+	r := &imageProbeRunner{}
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	file := acp.ImagePartRef{Name: "shot.png", Marker: 7, DataURL: "data:image/png;base64,AAAA"}
+	mgr := session.NewManager(cfg, noopSender{}, r.run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := res.SessionID
+	r.onRun = func(idx int) {
+		if idx != 0 {
+			return
+		}
+		home := mgr.SessionByID(sid).GetPersistedSessionDir()
+		if err := os.Rename(session.AssetsPath(home), filepath.Join(home, "assets-original")); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.WriteFile(session.AssetsPath(home), []byte("file instead of assets directory"), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _, err := mgr.EnqueueTurnMessageWithMode(sid, "inspect [image #7]", session.QueueModeAfterTurn, []acp.ImagePartRef{file})
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	_, err = mgr.HandleSessionPrompt(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "begin"}}})
+	if !errors.Is(err, session.ErrQueuedAttachmentSave) {
+		t.Fatalf("turn returned %v", err)
+	}
+	prompts, files := r.seen()
+	rows, err := mgr.QueuedTurnMessages(sid)
+	if err != nil || len(prompts) != 1 || len(files) != 0 || len(rows) != 1 || rows[0].Mode != session.QueueModeAfterTurn {
+		t.Fatalf("prompts=%v, sent=%d, queued=%+v, err=%v", prompts, len(files), rows, err)
+	}
+	got, left, err := mgr.TakeBackQueuedTurnMessage(sid, rows[0].ID)
+	if err != nil || len(left) != 0 || got.Text != "inspect [image #7]" || len(got.ImageParts) != 1 || got.ImageParts[0] != file {
+		t.Fatalf("take-back lost the draft: %+v, %v", got, err)
 	}
 }

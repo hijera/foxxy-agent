@@ -22,19 +22,21 @@ import (
 // other, and the session announces it through the notifier the manager
 // installed, so every client of a shared session hears about it with the same
 // payload and the same version - not only whoever is reading this turn.
-func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
+func (a *Agent) readQueuedMessages(messages *[]llm.Message) (bool, error) {
 	queued := a.state.TakeQueuedMessages()
 	if len(queued) == 0 {
-		return false
+		return false, nil
 	}
 	sessionID := a.state.GetID()
-	for _, q := range queued {
+	for i, q := range queued {
 		images, droppedNote, saveErr := session.PrepareQueuedFiles(a.cfg, a.state.EffectiveModelID(a.cfg), a.state.GetPersistedSessionDir(), q)
 		if droppedNote != "" {
 			a.log.Warn("queued images dropped for a model that takes none", "session_id", sessionID, "images", len(q.ImageParts))
 		}
 		if saveErr != nil {
 			a.log.Warn("save queued files to assets", "error", saveErr)
+			a.state.DeferUnreadMessages(queued[i:])
+			return false, session.ErrQueuedAttachmentSave
 		}
 		content := a.resolveQueuedMessage(q.Text, q.Lang)
 		if note := filePathsNote(images); note != "" {
@@ -70,5 +72,5 @@ func (a *Agent) readQueuedMessages(messages *[]llm.Message) bool {
 	}
 	a.log.Info("read queued messages", "session_id", sessionID, "messages", len(queued))
 	a.refreshConversationContextUsage(true)
-	return true
+	return true, nil
 }

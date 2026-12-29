@@ -1952,6 +1952,15 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	// Stage timings for the turn. A panel that sits on "waiting for the model" cannot tell a
 	// slow model from a turn stuck before the model was ever called; these numbers can.
+	// The HTTP surface preflights required files before applying metadata.
+	// Local callers must do so here before consuming any settings commands.
+	if opts != nil && opts.RequirePictures && opts.PreparedPictures == nil {
+		for _, file := range params.ImageParts {
+			if err := ValidateInlineFile(file.DataURL); err != nil {
+				return nil, err
+			}
+		}
+	}
 	turnStart := time.Now()
 	var lockWait, mcpWait time.Duration
 
@@ -2117,7 +2126,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		parts = inlineImageParts(params.ImageParts)
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
 			m.log.Warn("save uploaded files to assets", "error", err)
-			return nil, errors.New("could not save the attachments in the session")
+			return nil, ErrAttachmentSave
 		}
 		if opts != nil && opts.PreparedPictures != nil {
 			opts.PreparedPictures.Apply(parts)
@@ -2262,6 +2271,10 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 		if saveErr != nil {
 			m.log.Warn("save queued files to assets", "error", saveErr)
+			state.DeferUnreadMessages(queued)
+			outcome = ActivityOutcomeFailure
+			state.AppendUILogError(CountUserTurns(state.GetMessages()), ErrQueuedAttachmentSave.Error())
+			return nil, ErrQueuedAttachmentSave
 		}
 		if len(images) > 0 {
 			state.SetPendingImageParts(images)

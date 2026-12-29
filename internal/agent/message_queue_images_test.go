@@ -7,6 +7,8 @@ package agent
 // moment a message is written and the moment the turn reads it.
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -40,7 +42,7 @@ func readOneQueuedMessage(t *testing.T, a *Agent, st *session.State) llm.Message
 		t.Fatalf("enqueue: %v", err)
 	}
 	var msgs []llm.Message
-	if !a.readQueuedMessages(&msgs) {
+	if read, err := a.readQueuedMessages(&msgs); err != nil || !read {
 		t.Fatal("the read found nothing queued")
 	}
 	if len(msgs) != 1 {
@@ -90,11 +92,40 @@ func TestReadQueuedSteerKeepsPendingFilesInTheTurn(t *testing.T) {
 		t.Fatal(e)
 	}
 	msgs := st.GetMessages()
-	if !a.readQueuedMessages(&msgs) {
+	if read, err := a.readQueuedMessages(&msgs); err != nil || !read {
 		t.Fatal("empty queue")
 	}
 	st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "done"})
 	if i, _ := session.OpeningPromptIndex(msgs); i != 0 || len(st.GetMessages()[4].Artifacts) != 1 {
 		t.Fatalf("opening index=%d, Queued=%v FollowUp=%v, artifacts=%d", i, msgs[3].Queued, msgs[3].FollowUp, len(st.GetMessages()[4].Artifacts))
+	}
+}
+
+func TestReadQueuedMessagesDefersUnreadOnSaveFailure(t *testing.T) {
+	a, st := readQueuedHarness(t, true)
+	st.SessionDir = t.TempDir()
+	if err := os.WriteFile(session.AssetsPath(st.SessionDir), []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"read", "failed", "later"} {
+		var files []acp.ImagePartRef
+		if text == "failed" {
+			files = []acp.ImagePartRef{{Name: "shot.png", DataURL: queuedImageURL}}
+		}
+		if _, err := st.EnqueueMessageWithMode(text, session.QueueModeSteer, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var msgs []llm.Message
+	if _, err := a.readQueuedMessages(&msgs); !errors.Is(err, session.ErrQueuedAttachmentSave) {
+		t.Fatalf("read returned %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].Content != "read" || st.MessageQueueOpen() {
+		t.Fatalf("unexpected messages or intake still open: %+v", msgs)
+	}
+	st.CloseMessageQueue()
+	rows := st.QueuedMessages()
+	if len(rows) != 2 || rows[0].Text != "failed" || rows[1].Text != "later" || len(rows[0].ImageParts) != 1 || rows[0].ImageParts[0].DataURL != queuedImageURL {
+		t.Fatalf("unread rows were not preserved: %+v", rows)
 	}
 }

@@ -99,6 +99,7 @@ type SessionState interface {
 	// TakeQueuedMessages drains the follow-ups written while this turn runs
 	// (session/turn_queue.go). The loop reads them between its own steps.
 	TakeQueuedMessages() []session.QueuedMessage
+	DeferUnreadMessages([]session.QueuedMessage)
 	// QueuedMessages is what is still waiting after that drain: a message may
 	// have been written while the batch was being read in.
 	QueuedMessages() []session.QueuedMessage
@@ -1183,7 +1184,11 @@ func (a *Agent) runReActLoop(
 		// from its own continuation. The follow-up waits one step - the next real
 		// one, the end-of-turn read below, or the manager's boundary.
 		if !replaying {
-			if a.readQueuedMessages(&messages) {
+			read, err := a.readQueuedMessages(&messages)
+			if err != nil {
+				return "", err
+			}
+			if read {
 				resetRetries("queued_followup")
 			}
 		}
@@ -2446,9 +2451,15 @@ func (a *Agent) runReActLoop(
 			//
 			// The last one is counted in the model's own steps: iterations spent
 			// recovering from a provider do not shrink max_turns (see recoveryTurns).
-			if reactTurn+1 < maxTurns && a.readQueuedMessages(&messages) {
-				resetRetries("queued_followup")
-				continue
+			if reactTurn+1 < maxTurns {
+				read, err := a.readQueuedMessages(&messages)
+				if err != nil {
+					return "", err
+				}
+				if read {
+					resetRetries("queued_followup")
+					continue
+				}
 			}
 			return string(acp.StopReasonEndTurn), nil
 		}

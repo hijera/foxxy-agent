@@ -244,3 +244,86 @@ func TestNewSessionWaitsForCurrentCatalog(t *testing.T) {
 	}
 	t.Fatalf("new session did not receive the current model: %+v", res.ConfigOptions)
 }
+
+func TestMissedSettingsOnReconnect(t *testing.T) {
+	// A server restart changed the session and reset the version counter.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/foxxycode/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/v1/models":
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"text","multimodal":false},{"id":"vision","multimodal":true,"default":true}]}`)
+		case "/foxxycode/info":
+			_, _ = fmt.Fprint(w, `{"toolsets":["new"]}`)
+		case "/foxxycode/sessions/sess_x/activity":
+			_, _ = fmt.Fprint(w, `{"sessionId":"sess_x","turnActive":false}`)
+		case "/foxxycode/sessions/sess_x/queue":
+			_, _ = fmt.Fprint(w, `{"sessionId":"sess_x","version":8,"messages":[]}`)
+		case "/foxxycode/sessions/sess_x/messages":
+			_, _ = fmt.Fprint(w, `{"settings":{"sessionId":"sess_x","version":2,"model":"vision","toolset":"new","toolsetChoices":["new","default"]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.mirrorSettings("sess_x", acp.SessionSettings{SessionID: "sess_x", Version: 91, Model: "text", Toolset: "old", ToolsetChoices: []string{"old", "default"}})
+	h.StartEvents()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		snap, _ := h.SessionSettings("sess_x")
+		if snap.Model == "vision" && snap.Toolset == "new" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap, _ := h.SessionSettings("sess_x")
+	if yes, known := h.ModelMultimodal("vision"); !yes || !known {
+		t.Fatal("did not reload catalog")
+	}
+	t.Fatalf("after ready catalog contains vision, server uses vision/new, but client has %q/%q v%d", snap.Model, snap.Toolset, snap.Version)
+}
+
+func TestReconnectSettingsDoNotOverwriteLiveChoice(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/foxxycode/sessions/sess_x/messages" || r.URL.Query().Get("limit") != "1" {
+			http.NotFound(w, r)
+			return
+		}
+		close(started)
+		select {
+		case <-release:
+			_, _ = fmt.Fprint(w, `{"settings":{"sessionId":"sess_x","version":1,"model":"stale","toolset":"stale"}}`)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.mirrorSettings("sess_x", acp.SessionSettings{SessionID: "sess_x", Version: 10, Model: "old"})
+	done := make(chan struct{})
+	go func() { defer close(done); h.refreshSessionSettings("sess_x") }()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("no settings request")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for settings")
+	}
+	h.mirrorSettings("sess_x", acp.SessionSettings{SessionID: "sess_x", Version: 11, Model: "new", Toolset: "lean"})
+	close(release)
+	<-done
+	if got, err := h.SessionSettings("sess_x"); err != nil || got.Version != 11 || got.Model != "new" || got.Toolset != "lean" {
+		t.Fatalf("late reconnect replaced live settings: %+v %v", got, err)
+	}
+}

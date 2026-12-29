@@ -83,7 +83,6 @@ func newWindow(c *xutil.Conn, img image.Image) (*window, error) {
 	if !trueColor24(c) {
 		return nil, ErrUnsupportedVisual
 	}
-	useXKB(c)
 	keys, err := loadKeymap(c)
 	if err != nil {
 		return nil, fmt.Errorf("read the keyboard mapping: %w", err)

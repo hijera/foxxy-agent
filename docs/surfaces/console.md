@@ -284,7 +284,10 @@ and 96 MiB of encoded data, including files in the draft and messages waiting
 for a queue mode or confirmation of delivery. If a message would exceed either limit, `/queue drop` leaves
 it in the queue. Send or clear the draft first. If a server returns more data
 than it announced, the console holds that reply separately until the input
-is free. Send the current draft or clear it with Ctrl+C before switching sessions.
+is free. Send the current draft or clear the input. If you switch sessions
+while waiting for the reply, the console returns the message when you reopen
+the original session. If the server cannot save the initial attachments,
+the console restores the text and files so you can retry.
 With `--remote`, each request to
 queue a message is limited to 16 MiB including text, JSON fields and base64
 files. If the server cannot confirm support for `require_inline_files`, the

@@ -106,9 +106,9 @@ type App struct {
 	// them (queue.go).
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
-	returningImages    imageBudget
-	sendingImages      imageBudget             // independent files until admission is confirmed
-	heldReturns        []session.QueuedMessage // DELETE replies larger than their reservations
+	sendingImages      imageBudget // independent files until admission is confirmed
+	queueReturns
+	otherReturns map[string]queueReturns // outstanding take-backs in other sessions
 	// queueChoiceLine is the open question about the queue mode, removed from
 	// the transcript once the operator answers or dismisses it.
 	queueChoiceLine *statusLine
@@ -470,12 +470,14 @@ func (a *App) switchSession(id string) {
 	}
 	a.cancelImagePaste()
 	a.draftImages, a.pendingQueueImages = nil, nil
-	a.returningImages, a.sendingImages = imageBudget{}, imageBudget{}
-	a.heldReturns = nil
+	a.sendingImages = imageBudget{}
+	a.saveReturns(a.sessionID, a.queueReturns)
+	a.queueReturns = queueReturns{}
 	if a.sessionID != "" && a.editor != nil {
 		a.editor.SetText("")
 	}
 	a.foot.SetSettings("", nil)
+	a.foot.SetToolset("")
 	a.pendingQueueText, a.pendingQueueAlternate = "", false
 	a.imagePins = nil
 	a.dismissQueueChoice()
@@ -483,6 +485,9 @@ func (a *App) switchSession(id string) {
 	a.queue.Reset()
 	a.resetGoal()
 	a.sessionID = id
+	a.queueReturns = a.otherReturns[id]
+	delete(a.otherReturns, id)
+	a.restoreHeldReturn()
 	// The tasks on screen were the other session's, and so were the turn's clock
 	// and tokens. The next turn_progress the console hears restores both from the
 	// server's figures (applyTurnProgress), so nothing is lost by dropping them,
@@ -840,7 +845,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		}
 		return false
 	case "ctrl+c":
-		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy {
+		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy || len(a.heldReturns) > 0 {
 			a.cancelImagePaste()
 			a.editor.SetText("")
 			a.draftImages = nil
@@ -898,7 +903,10 @@ func (a *App) dispatchInput(data []byte) {
 	// The loop renders right after dispatch, so route to the focused
 	// component directly instead of the renderer's render-on-input helper.
 	if h, ok := a.screen.Focused().(tui.InputHandler); ok {
+		// Enter and Tab clear the editor before the submit callback finishes.
+		// Only restore after the whole key has been handled.
 		h.HandleInput(data)
+		a.restoreHeldReturn()
 	}
 }
 

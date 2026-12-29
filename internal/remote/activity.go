@@ -196,5 +196,45 @@ func (h *Handler) refreshKnownSessions() {
 	h.mu.Unlock()
 	for _, id := range ids {
 		h.RefreshSessionState(id)
+		go h.refreshSessionSettings(id)
+	}
+}
+
+// SettingsRefresh asks the console to read the latest local snapshot. Its
+// server version can be lower than the one before a server restart.
+type SettingsRefresh struct{}
+
+// The event stream does not replay missed settings. Fence a small history
+// read against live events, local choices and subsequent connections.
+func (h *Handler) refreshSessionSettings(id string) {
+	h.mu.Lock()
+	st := h.sessions[id]
+	if st == nil || h.controlCtx.Err() != nil || (!st.hasSettings && !st.historyLoaded) {
+		h.mu.Unlock()
+		return
+	}
+	st.settingsRevision++
+	revision, versions := st.settingsRevision, st.versions
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(h.controlCtx, restTimeout)
+	defer cancel()
+	var res messagesResponse
+	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id)+"/messages?limit=1", &res); err != nil || res.Settings == nil {
+		return
+	}
+	snap := *res.Settings
+	h.mu.Lock()
+	if ctx.Err() != nil || h.sessions[id] != st || st.settingsRevision != revision || st.versions != versions ||
+		st.pendingModel != "" || st.pendingReasoning != "" || len(st.pendingSettings) != 0 {
+		h.mu.Unlock()
+		return
+	}
+	// Versions are process-local. Only a fresh read that no other
+	// update has overtaken can establish a new baseline.
+	st.settingsVersion = 0
+	h.mirrorSettingsLocked(st, snap)
+	h.mu.Unlock()
+	if sender, ok := h.currentSender().(controlUpdateSender); ok {
+		_ = sender.SendControlUpdate(id, SettingsRefresh{})
 	}
 }

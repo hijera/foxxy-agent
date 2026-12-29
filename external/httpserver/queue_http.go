@@ -104,11 +104,8 @@ func queueInlineFiles(files []queueFile) ([]acp.ImagePartRef, error) {
 				return nil, fmt.Errorf("inline_files[%d]: marker must be a positive integer", i)
 			}
 		}
-		header, payload, ok := strings.Cut(f.DataURL, ",")
-		h := strings.ToLower(header)
-		media, isBase64 := strings.CutSuffix(h, ";base64")
-		if !ok || !isBase64 || !strings.HasPrefix(media, "data:") || len(media) == len("data:") || payload == "" {
-			return nil, fmt.Errorf("inline_files[%d]: data_url must be a base64 data URI of the file (data:<media type>;base64,...)", i)
+		if err := session.ValidateInlineFile(f.DataURL); err != nil {
+			return nil, fmt.Errorf("inline_files[%d]: %w", i, err)
 		}
 		parts = append(parts, part)
 	}

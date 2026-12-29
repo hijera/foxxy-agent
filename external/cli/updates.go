@@ -65,11 +65,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		}
 		a.curAssistant = nil
 		defer a.restoreHeldReturn()
-		independent := a.independentImages(u.text, u.images)
+		draft, independent := submittedDraft(u.text, u.images)
 		a.holdPromptImages(u.text, independent, -1)
-		if remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) {
+		if remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
+			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile) {
 			a.chat.RemoveChild(u.row)
-			a.restoreDraft(u.text)
+			a.restoreDraft(draft)
 			a.restoreDraftImages(independent)
 		}
 		if errors.Is(u.err, remote.ErrSessionBusy) {
@@ -207,14 +208,30 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		return
 	}
 
-	// Stale updates from abandoned sessions are dropped.
-	if msg.sessionID != "" && a.sessionID != "" && msg.sessionID != a.sessionID {
-		return
+	// A take-back has already removed the message on the server. Save
+	// late replies for the original session without updating this one.
+	if msg.sessionID != "" && msg.sessionID != a.sessionID {
+		if u, ok := msg.update.(queueResult); ok && u.action == "drop" {
+			r := a.otherReturns[msg.sessionID]
+			r.finishDrop(u.reserved)
+			if u.err == nil {
+				r.holdReturn(u)
+			}
+			a.saveReturns(msg.sessionID, r)
+			return
+		}
+		if a.sessionID != "" {
+			return
+		}
 	}
 
 	switch u := msg.update.(type) {
 	case remote.QueueControlUpdate:
 		a.queue.ApplyControl(u)
+	case remote.SettingsRefresh:
+		if snap, err := a.mgr.SessionSettings(a.sessionID); err == nil {
+			a.adoptSettingsSnapshot(snap)
+		}
 	case remote.ActivityUpdate:
 		if u.Revision >= a.remoteActivityRevision {
 			a.remoteActivityRevision = u.Revision

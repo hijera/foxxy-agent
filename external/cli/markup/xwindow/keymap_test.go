@@ -5,6 +5,7 @@ package xwindow
 import (
 	"testing"
 
+	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/markup"
@@ -66,6 +67,43 @@ func TestKeysymRune(t *testing.T) {
 	} {
 		if got := keysymRune(sym); got != want {
 			t.Errorf("keysym %#x = %q, want %q", sym, got, want)
+		}
+	}
+}
+
+// Model a two-group GetMap reply. Only the second group has a third
+// and fourth level, selected with Mod3 here instead of the usual Mod5.
+func TestLevelThreeFollowsModifierMap(t *testing.T) {
+	reply := make([]byte, 40)
+	xgb.Put16(reply[12:], 3)
+	reply[15], reply[17], reply[20] = 2, 10, 1
+	xgb.Put16(reply[18:], 8)
+	const altGr = xproto.ModMask3
+	const shifted = altGr | xproto.ModMaskShift
+	reply = append(reply,
+		1, 1, 0, 0, 2, 0, 0, 0,
+		shifted, shifted, 0, 0, 4, 2, 1, 0,
+		1, altGr, 2, altGr, 0, 0, 0, 0,
+		1, shifted, 3, shifted, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, // preserve masks
+		0, 1, 0, 0, 2, 4, 0, 0, // two groups, four levels each
+	)
+	xgb.Put16(reply[len(reply)-2:], 8)
+	for _, sym := range []uint32{'q', 'Q', 0, 0, 'q', 'Q', '@', '#'} {
+		var b [4]byte
+		xgb.Put32(b[:], sym)
+		reply = append(reply, b[:]...)
+	}
+	for i := range reply {
+		if parseXKBMap(reply[:i]) != nil {
+			t.Fatalf("accepted truncated reply of %d bytes", i)
+		}
+	}
+	k := parseXKBMap(reply)
+	const group2 = 1 << 13
+	for state, want := range map[uint16]rune{altGr: 'q', group2 | xproto.ModMask5: 'q', group2 | altGr: '@', group2 | shifted: '#'} {
+		if got, ok := k.key(10, state); !ok || got.Rune != want {
+			t.Errorf("state %d typed %q, want %q", state, got.Rune, want)
 		}
 	}
 }

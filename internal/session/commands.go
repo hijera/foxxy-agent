@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -285,6 +286,14 @@ func (l *CommandLine) add(cmd Command, value string, turns int, sessionOnly bool
 	l.Names = append(l.Names, cmd.Name)
 	target := &l.Session
 	if turns > 0 {
+		// A later override replaces the same field even if it moves to
+		// a different duration. Leave unrelated settings in their groups.
+		for i := range l.Turns {
+			if l.Turns[i].Turns != turns {
+				l.Turns[i].setCommandValue(cmd.Setting, nil, false)
+			}
+		}
+		l.Turns = slices.DeleteFunc(l.Turns, SettingsChange.Empty)
 		target = nil
 		for i := range l.Turns {
 			if l.Turns[i].Turns == turns {
@@ -297,18 +306,21 @@ func (l *CommandLine) add(cmd Command, value string, turns int, sessionOnly bool
 			target = &l.Turns[len(l.Turns)-1]
 		}
 	}
-	v := value
-	switch cmd.Setting {
+	target.setCommandValue(cmd.Setting, &value, sessionOnly)
+}
+
+func (target *SettingsChange) setCommandValue(setting string, value *string, sessionOnly bool) {
+	switch setting {
 	case SettingModel:
-		target.Model = &v
+		target.Model = value
 	case SettingReasoning:
-		target.Reasoning = &v
+		target.Reasoning = value
 	case SettingToolset:
-		target.Toolset = &v
+		target.Toolset = value
 	case SettingMode:
-		target.Mode = &v
+		target.Mode = value
 	case SettingPermissionMode:
-		target.PermissionMode = &v
+		target.PermissionMode = value
 		target.SessionOnly = sessionOnly
 	}
 }

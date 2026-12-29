@@ -81,9 +81,9 @@ func ReadX11(ctx context.Context, display string) (Image, error) {
 		return Image{}, err
 	}
 	if t == "text/uri-list" {
-		return fromURIList(string(data))
+		return fromURIList(ctx, string(data))
 	}
-	return fromBytes(data, "")
+	return fromBytes(ctx, data, "")
 }
 
 type xevent struct {

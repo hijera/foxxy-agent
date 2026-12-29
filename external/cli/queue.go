@@ -266,7 +266,8 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
-	a.holdPromptImages(body, a.independentImages(body, images), 1)
+	_, independent := submittedDraft(body, images)
+	a.holdPromptImages(body, independent, 1)
 	a.runQueueRequest(sessionID, func() queueResult {
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
@@ -373,14 +374,43 @@ func (a *App) refreshRemoteControls() {
 	}
 }
 
+// A successful DELETE reply may be the only copy of a message. Keep the
+// reservation and any unclaimed replies with their originating session.
+type queueReturns struct {
+	returningImages imageBudget
+	heldReturns     []session.QueuedMessage
+}
+
+func (r *queueReturns) finishDrop(cost imageBudget) {
+	r.returningImages.count = max(0, r.returningImages.count-cost.count)
+	r.returningImages.bytes = max(0, r.returningImages.bytes-cost.bytes)
+}
+
+func (a *App) saveReturns(id string, r queueReturns) {
+	if len(r.heldReturns) == 0 && r.returningImages == (imageBudget{}) {
+		delete(a.otherReturns, id)
+		return
+	}
+	if a.otherReturns == nil {
+		a.otherReturns = make(map[string]queueReturns)
+	}
+	a.otherReturns[id] = r
+}
+
+func (r *queueReturns) holdReturn(u queueResult) {
+	r.heldReturns = append(r.heldReturns, session.QueuedMessage{ID: u.messageID, Text: u.text, ImageParts: u.images})
+}
+
 func (a *App) applyQueueResult(u queueResult) {
 	defer a.restoreHeldReturn()
 	if u.action == "drop" {
-		a.returningImages.count = max(0, a.returningImages.count-u.reserved.count)
-		a.returningImages.bytes = max(0, a.returningImages.bytes-u.reserved.bytes)
+		a.finishDrop(u.reserved)
 	}
+	var draft string
+	var independent []acp.ImagePartRef
 	if u.action == "enqueue" || u.action == "settings" {
-		a.holdPromptImages(u.text, a.independentImages(u.text, u.images), -1)
+		draft, independent = submittedDraft(u.text, u.images)
+		a.holdPromptImages(u.text, independent, -1)
 	}
 	if u.notice != "" && a.remoteURL != "" {
 		a.appendStatus(roleWarning, u.notice)
@@ -398,8 +428,8 @@ func (a *App) applyQueueResult(u queueResult) {
 	}
 	if u.err != nil {
 		if u.action == "enqueue" && u.menuAttempt == 0 {
-			a.restoreDraft(u.text)
-			a.restoreDraftImages(a.independentImages(u.text, u.images))
+			a.restoreDraft(draft)
+			a.restoreDraftImages(independent)
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
@@ -410,7 +440,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	// A text that was only settings commands queued nothing: the notice
 	// arrives as a session_settings update, and the queue is what it was.
 	if u.action == "settings" {
-		a.draftImages = append(a.independentImages(u.text, u.images), a.draftImages...)
+		a.draftImages = append(independent, a.draftImages...)
 		return
 	}
 	if u.action == "prepareDrop" {
@@ -449,8 +479,8 @@ func (a *App) applyQueueResult(u queueResult) {
 		if !a.reserveImageRoom(imageCost(u.images), u.messageID) {
 			// DELETE already committed. Keep the unbound reply separate from
 			// the editor until it fits, without evicting the operator's draft.
-			a.heldReturns = append(a.heldReturns, session.QueuedMessage{ID: u.messageID, Text: u.text, ImageParts: u.images})
-			a.appendStatus(roleWarning, "The server returned more files than announced. Send or clear the draft to recover the message before switching sessions.")
+			a.holdReturn(u)
+			a.appendStatus(roleWarning, "The server returned more files than announced. Send or clear the draft to recover the message in this session.")
 			return
 		}
 		a.restoreTakenMessage(u.text, u.images)

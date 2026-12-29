@@ -261,7 +261,12 @@ var errInlineFilesUnsupported = errors.New("remote server cannot confirm require
 
 // Check the server that will receive the files, including after a restart.
 // Older servers ignore require_inline_files and may silently run text alone.
-func (h *Handler) checkInlineFiles(ctx context.Context) error {
+func (h *Handler) checkInlineFiles(ctx context.Context, parts []acp.ImagePartRef) error {
+	for _, part := range parts {
+		if err := session.ValidateInlineFile(part.DataURL); err != nil {
+			return err
+		}
+	}
 	var info struct {
 		RequireInlineFiles bool `json:"requireInlineFiles"`
 	}
@@ -277,7 +282,11 @@ func (h *Handler) checkInlineFiles(ctx context.Context) error {
 // ImagesRefused identifies an attachment request rejected before generation.
 func ImagesRefused(err error) bool {
 	var ae *apiError
-	return errors.Is(err, errInlineFilesUnsupported) || (errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "picture_budget_exceeded"))
+	if errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
+		return true
+	}
+	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" ||
+		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed")
 }
 
 // ensureModels fetches the remote model catalog once. It doubles as the

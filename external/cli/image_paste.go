@@ -420,16 +420,31 @@ func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
 	return false
 }
 
-// A resolved prompt always has independent files first, followed by one
-// file per distinct live marker. Only that suffix is owned by the text.
-// Identical independent files must survive removing the marker.
-func (a *App) independentImages(text string, images []acp.ImagePartRef) []acp.ImagePartRef {
-	marked := a.imagePartsFor(text)
-	n := len(images) - len(marked)
-	if n >= 0 && slices.Equal(images[n:], marked) {
-		return images[:n:n]
+// A submitted prompt carries the bindings it had when it left the editor.
+// A paste made while the server is deciding can give a previously unbound
+// number a meaning in the new draft, but never in the refused one.
+func submittedDraft(text string, files []acp.ImagePartRef) (string, []acp.ImagePartRef) {
+	if !strings.Contains(text, "[image #") {
+		return text, files
 	}
-	return images
+	bound := make(map[int]bool)
+	var independent []acp.ImagePartRef
+	for _, file := range files {
+		if file.Marker > 0 && !bound[file.Marker] {
+			bound[file.Marker] = true
+			continue
+		}
+		file.Marker = 0
+		independent = append(independent, file)
+	}
+	text = imageMarkerRE.ReplaceAllStringFunc(text, func(marker string) string {
+		id, _ := strconv.Atoi(marker[len("[image #") : len(marker)-1])
+		if bound[id] {
+			return marker
+		}
+		return inertImageMarkers(marker)
+	})
+	return text, independent
 }
 
 func inertImageMarkers(text string) string {
@@ -441,6 +456,10 @@ func inertImageMarkers(text string) string {
 func (a *App) restoreQueueImages(text string, images []acp.ImagePartRef) (string, []acp.ImagePartRef) {
 	markers := imageMarkerRE.FindAllStringSubmatch(text, -1)
 	if len(markers) == 0 {
+		images = slices.Clone(images)
+		for i := range images {
+			images[i].Marker = 0
+		}
 		return text, images
 	}
 	present := make(map[int]bool)

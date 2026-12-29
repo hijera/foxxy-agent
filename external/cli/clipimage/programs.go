@@ -109,9 +109,9 @@ func readWayland(ctx context.Context, run func(context.Context, string, ...strin
 		if len(data) > maxListBytes {
 			return Image{}, errListTooLarge
 		}
-		return fromURIList(string(data))
+		return fromURIList(ctx, string(data))
 	}
-	return fromBytes(data, "")
+	return fromBytes(ctx, data, "")
 }
 
 // The AppleScript coercions of the macOS reader: a PNG, else a TIFF (what
@@ -132,7 +132,7 @@ func readMac(ctx context.Context, run func(context.Context, string, ...string) (
 			continue
 		}
 		if data, ok := parseAppleData(string(out)); ok {
-			return fromBytes(data, "")
+			return fromBytes(ctx, data, "")
 		}
 	}
 	out, err := run(ctx, "osascript", "-e", macFile)
@@ -143,7 +143,7 @@ func readMac(ctx context.Context, run func(context.Context, string, ...string) (
 		return Image{}, ErrNoImage
 	}
 	// osascript appends one newline. All other whitespace belongs to the path.
-	return fromFile(strings.TrimSuffix(string(out), "\n"))
+	return fromFile(ctx, strings.TrimSuffix(string(out), "\n"))
 }
 
 // parseAppleData reads the «data XXXX0123ABCD…» form osascript prints for
@@ -181,9 +181,26 @@ if ($img -eq $null) {
   [Console]::Out.Write('FILE:' + ($files -join [char]10))
   exit 0
 }
-$ms = New-Object System.IO.MemoryStream
-$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))`, maxFileEntries, maxListBytes)
+$pixels = [long]$img.Width * [long]$img.Height
+if ($pixels -le 0 -or $pixels -gt %d) { exit 5 }
+# A stream over an existing array cannot grow. Reserve space for PNG
+# framing and filters without allocating the full limit for a small paste.
+$limit = %d
+$capacity = [int][Math]::Min([long]$limit, 65536L + 8L * $pixels + 32L * $img.Height)
+$buffer = [byte[]]::new($capacity)
+$ms = [System.IO.MemoryStream]::new($buffer)
+try {
+  $ms.SetLength(0)
+  $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  if ($ms.Length -gt $limit -or $ms.Length -eq 0) { exit 5 }
+  [Console]::Out.Write([Convert]::ToBase64String($buffer, 0, [int]$ms.Length))
+} catch {
+  if ($capacity -eq $limit) { exit 5 }
+  throw
+} finally {
+  $ms.Dispose()
+  $img.Dispose()
+}`, maxFileEntries, maxListBytes, MaxPixels, MaxBytes)
 
 func readWindows(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error)) (Image, error) {
 	out, err := run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", windowsScript)
@@ -193,19 +210,24 @@ func readWindows(ctx context.Context, run func(context.Context, string, ...strin
 			return Image{}, ErrNoImage
 		case 4:
 			return Image{}, errListTooLarge
+		case 5:
+			return Image{}, tooLarge()
 		}
 		return Image{}, err
 	}
-	return parseWindows(string(out))
+	return parseWindows(ctx, string(out))
 }
 
-func parseWindows(out string) (Image, error) {
+func parseWindows(ctx context.Context, out string) (Image, error) {
+	if err := ctx.Err(); err != nil {
+		return Image{}, err
+	}
 	if path, ok := strings.CutPrefix(out, "FILE:"); ok {
-		return fromURIList(path)
+		return fromURIList(ctx, path)
 	}
 	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
 	if err != nil || len(data) == 0 {
 		return Image{}, ErrNoImage
 	}
-	return fromBytes(data, "")
+	return fromBytes(ctx, data, "")
 }

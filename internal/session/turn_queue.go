@@ -34,6 +34,10 @@ var (
 	// change mode or be cancelled before delivery, so no turn can be selected.
 	ErrTurnScopedFollowUp = errors.New("a --once or --count command with a queued message has no stable target turn: send the message after the turn, or send the command on its own")
 
+	// ErrQueuedAttachmentSave is distinct from a refusal of the initial
+	// prompt: the current turn may already have produced an answer.
+	ErrQueuedAttachmentSave = errors.New("could not save queued attachments in the session. Unread messages were kept in the after_turn queue")
+
 	// ErrQueueFull is returned when the session already holds MaxQueuedMessages.
 	ErrQueueFull = fmt.Errorf("the message queue is full (%d messages)", MaxQueuedMessages)
 
@@ -161,14 +165,16 @@ func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedM
 	if len(images) == 0 {
 		return nil, note, nil
 	}
-	err := SavePartsToAssets(images, dir)
+	if err := SavePartsToAssets(images, dir); err != nil {
+		return nil, "", err
+	}
 	offset := 0
 	for _, row := range rows {
 		end := offset + len(row.ImageParts)
 		row.pictures.Apply(images[offset:end])
 		offset = end
 	}
-	return images, note, err
+	return images, note, nil
 }
 
 // QueuedImagesForModel converts the images of a queued message for delivery to
@@ -510,6 +516,22 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 	s.queueMu.Unlock()
 	s.notifyQueue()
 	return taken, true
+}
+
+// DeferUnreadMessages stops intake on a storage failure. Preserve both
+// the unread part of the batch and anything queued while the write ran.
+// Closing the turn would otherwise discard steer rows, and immediately
+// draining the failed batch again could loop on the same error.
+func (s *State) DeferUnreadMessages(unread []QueuedMessage) {
+	s.queueMu.Lock()
+	s.queueOpen = false
+	s.queue = append(append([]QueuedMessage(nil), unread...), s.queue...)
+	for i := range s.queue {
+		s.queue[i].Mode = QueueModeAfterTurn
+	}
+	s.bumpQueueLocked()
+	s.queueMu.Unlock()
+	s.notifyQueue()
 }
 
 // ReturnQueuedMessages puts messages the boundary took back at the head of the

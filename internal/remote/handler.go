@@ -96,9 +96,10 @@ type sessionState struct {
 	reasoning    string
 	// permissionMode mirrors the server session's permission mode, and
 	// settingsVersion the last settings snapshot adopted (settings.go).
-	permissionMode  string
-	settingsVersion uint64
-	hasSettings     bool
+	permissionMode   string
+	settingsVersion  uint64
+	settingsRevision uint64 // fences reads on reconnect against newer snapshots
+	hasSettings      bool
 	// Only explicit choices the server could not yet save go on the wire.
 	// A snapshot includes defaults, which must not disarm --once.
 	pendingPromptSettings

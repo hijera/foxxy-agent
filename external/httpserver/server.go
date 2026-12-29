@@ -1267,6 +1267,14 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 		return
 	}
+	if body.RequireInlineFiles {
+		for i, file := range body.InlineFiles {
+			if err := session.ValidateInlineFile(file.DataURL); err != nil {
+				s.queueError(w, http.StatusBadRequest, "invalid_request", fmt.Errorf("inline_files[%d]: %w", i, err))
+				return
+			}
+		}
+	}
 	ctx := r.Context()
 	st, sid, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
@@ -1514,7 +1522,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	imageParts := inlineFilesToImageParts(inlineFiles)
 	if err := session.SavePartsToAssets(imageParts, st.GetPersistedSessionDir()); err != nil {
 		s.log.Error("responses direct completion assets", "error", err)
-		http.Error(w, `{"error":{"message":"save inline files failed"}}`, http.StatusInternalServerError)
+		writeErrorReply(w, session.ErrAttachmentSave)
 		return
 	}
 	prepared.Apply(imageParts)

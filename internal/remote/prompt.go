@@ -45,6 +45,7 @@ type chunkFrame struct {
 		} `json:"delta"`
 	} `json:"choices"`
 	Error *struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
 }
@@ -77,17 +78,6 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, fmt.Errorf("remote: prompt needs a session id")
 	}
 	st := h.session(sid)
-	h.mu.Lock()
-	mode := st.mode
-	defaultModel := st.modelID
-	if defaultModel == "" {
-		defaultModel = h.defModel
-	}
-	models := h.models
-	h.mu.Unlock()
-	if mode == "" {
-		mode = "agent"
-	}
 
 	// Stop closes any local permission or question immediately after the
 	// server acknowledges it. An open stream has a short window to deliver
@@ -113,7 +103,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	defer h.endTurn(st, owned)
 
 	if len(params.ImageParts) > 0 {
-		if err := h.checkInlineFiles(streamCtx); err != nil {
+		if err := h.checkInlineFiles(streamCtx, params.ImageParts); err != nil {
 			return nil, err
 		}
 	}
@@ -134,6 +124,17 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		h.mu.Lock()
 		pending.discardSuperseded(st)
 		h.mu.Unlock()
+	}
+	h.mu.Lock()
+	mode := st.mode
+	defaultModel := st.modelID
+	if defaultModel == "" {
+		defaultModel = h.defModel
+	}
+	models := h.models
+	h.mu.Unlock()
+	if mode == "" {
+		mode = "agent"
 	}
 	selected, reasoning := pending.pendingModel, pending.pendingReasoning
 	input, attachments := promptInput(params.Prompt)
@@ -169,9 +170,6 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		body.Metadata["runPlanSlug"] = slug
 	}
 	for _, part := range params.ImageParts {
-		if strings.TrimSpace(part.DataURL) == "" {
-			continue
-		}
 		body.InlineFiles = append(body.InlineFiles, inlineFile{Name: part.Name, DataURL: part.DataURL})
 	}
 
@@ -228,8 +226,8 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 
 	switch {
-	case turn.turnErr != "":
-		return nil, fmt.Errorf("remote foxxycode: %s", turn.turnErr)
+	case turn.turnErr != nil:
+		return nil, turn.turnErr
 	case turn.done || cancelled:
 		uncertain = !turn.done
 		stop := acp.StopReasonEndTurn
@@ -273,7 +271,7 @@ type turnStream struct {
 	sessionID  string
 	sender     acp.UpdateSender
 	done       bool
-	turnErr    string
+	turnErr    error
 	stopReason string
 	// stopNotice is why the turn stopped before its answer (foxxycode_meta stop_notice).
 	stopNotice       string
@@ -424,7 +422,7 @@ func (t *turnStream) onFrame(f sseFrame) error {
 	case "error":
 		var env errorEnvelope
 		if json.Unmarshal([]byte(f.data), &env) == nil && env.Error.Message != "" {
-			t.turnErr = env.Error.Message
+			t.turnErr = &apiError{code: env.Error.Code, message: "remote foxxycode: " + env.Error.Message}
 		}
 	}
 	return nil
@@ -441,7 +439,7 @@ func (t *turnStream) onDataFrame(data string) error {
 		return nil // unknown frame shapes are skipped, not fatal
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
-		t.turnErr = chunk.Error.Message
+		t.turnErr = &apiError{code: chunk.Error.Code, message: "remote foxxycode: " + chunk.Error.Message}
 		return nil
 	}
 	for _, c := range chunk.Choices {
