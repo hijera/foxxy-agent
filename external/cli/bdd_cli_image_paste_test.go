@@ -40,7 +40,8 @@ type cliImageState struct {
 	shown  image.Point
 	io     imageIO
 	// model is the scripted model of a console over the real agent.
-	model *recordingModel
+	model      *recordingModel
+	sentPrompt string
 }
 
 func pngOf(w, h int, c color.RGBA) []byte {
@@ -70,6 +71,22 @@ func (s *cliImageState) clipboardHolds(w, h int) error {
 		return clipimage.Image{Data: s.copied, MIME: "image/png", Picture: pic}, nil
 	}
 	return s.install()
+}
+
+func (s *cliImageState) largeClipboardPicture() error {
+	if err := s.clipboardHolds(1, 1); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1200, 1200))); err != nil {
+		return err
+	}
+	s.copied = buf.Bytes()
+	if base64.StdEncoding.EncodedLen(len(s.copied)) <= llm.MaxPicturePayloadBytes {
+		return fmt.Errorf("test image too small")
+	}
+	return nil
 }
 
 func (s *cliImageState) markupClicksDone() error {
@@ -242,6 +259,7 @@ func (s *cliImageState) modelAnswers() error {
 // modelWasSentThePicture finds the user message of the completion request
 // that carries the prompt, and the copied picture next to it as an image part.
 func (s *cliImageState) modelWasSentThePicture(prompt string) error {
+	s.sentPrompt = prompt
 	want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(s.copied)
 	for _, body := range s.model.calls() {
 		var req struct {
@@ -267,7 +285,16 @@ func (s *cliImageState) modelWasSentThePicture(prompt string) error {
 			text, picture := false, false
 			for _, p := range parts {
 				text = text || strings.Contains(p.Text, prompt)
-				picture = picture || (p.Type == "image_url" && p.ImageURL.URL == want)
+				if p.Type == "image_url" {
+					if base64.StdEncoding.EncodedLen(len(s.copied)) > llm.MaxPicturePayloadBytes {
+						payload, ok := strings.CutPrefix(p.ImageURL.URL, "data:image/png;base64,")
+						if _, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload))); ok && err == nil && len(payload) <= llm.MaxPicturePayloadBytes {
+							picture = true
+						}
+					} else {
+						picture = picture || p.ImageURL.URL == want
+					}
+				}
 			}
 			if text && picture {
 				return nil
@@ -309,7 +336,7 @@ func (s *cliImageState) sessionKeepsThePicture() error {
 				if _, err := png.Decode(bytes.NewReader(thumb)); err != nil {
 					return fmt.Errorf("the thumbnail is not a PNG: %v", err)
 				}
-				if got := session.UserMessageText(m.Content); got != "[image 1] what is on it?" {
+				if got := session.UserMessageText(m.Content); got != inertImageMarkers(s.sentPrompt) {
 					return fmt.Errorf("the console shows the prompt as %q", got)
 				}
 				return nil
@@ -367,6 +394,7 @@ func initializeCLIImagePasteScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the configured models take pictures$`, s.modelsTakePictures)
 	sc.Step(`^the clipboard holds a (\d+)x(\d+) picture$`, s.clipboardHolds)
 	sc.Step(`^the markup window marks the picture up and clicks Done$`, s.markupClicksDone)
+	sc.Step(`^the clipboard holds a picture larger than the model allows$`, s.largeClipboardPicture)
 	sc.Step(`^the markup window is cancelled$`, s.markupCancelled)
 	sc.Step(`^there is no display for the markup window$`, s.noDisplay)
 	sc.Step(`^the console app starts$`, s.theConsoleAppStarts)

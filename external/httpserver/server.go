@@ -1407,6 +1407,15 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		inlineFiles = nil
 	}
+	// Check required files before applying settings or committing HTTP 200.
+	var prepared *session.PreparedPictures
+	if body.RequireInlineFiles && len(inlineFiles) > 0 {
+		prepared, err = session.PreparePictures(inlineFilesToImageParts(inlineFiles))
+		if err != nil {
+			s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", err)
+			return
+		}
+	}
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
@@ -1437,6 +1446,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			Meta:      sessionPromptMetaFromHTTP(body.Metadata),
 		}
 		if len(inlineFiles) > 0 {
+			promptOpts.RequirePictures = body.RequireInlineFiles
+			promptOpts.PreparedPictures = prepared
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}
@@ -1506,6 +1517,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		http.Error(w, `{"error":{"message":"save inline files failed"}}`, http.StatusInternalServerError)
 		return
 	}
+	prepared.Apply(imageParts)
 
 	if body.Stream {
 		writeSSEHeaders(w)

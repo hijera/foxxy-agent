@@ -58,6 +58,8 @@ type QueuedMessage struct {
 	Lang       string             `json:"-"`
 	// CreatedAt is when it was queued (RFC3339 UTC).
 	CreatedAt string `json:"createdAt"`
+
+	pictures *PreparedPictures // model-sized copies, never sent on the wire
 }
 
 type QueueMode string
@@ -139,6 +141,36 @@ func base64DecodedLen(payload string) int {
 	return size
 }
 
+func inlineImageParts(parts []acp.ImagePartRef) []llm.ImagePart {
+	out := make([]llm.ImagePart, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, llm.ImagePart{DataURL: p.DataURL, Name: p.Name})
+	}
+	return out
+}
+
+// PrepareQueuedFiles is shared by the mid-step and turn-boundary readers.
+// Save the originals together so that files with the same name stay distinct,
+// then substitute the copies prepared for each row when it was queued.
+func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedMessage) ([]llm.ImagePart, string, error) {
+	var refs []acp.ImagePartRef
+	for _, row := range rows {
+		refs = append(refs, row.ImageParts...)
+	}
+	images, note := QueuedImagesForModel(cfg, modelID, refs)
+	if len(images) == 0 {
+		return nil, note, nil
+	}
+	err := SavePartsToAssets(images, dir)
+	offset := 0
+	for _, row := range rows {
+		end := offset + len(row.ImageParts)
+		row.pictures.Apply(images[offset:end])
+		offset = end
+	}
+	return images, note, err
+}
+
 // QueuedImagesForModel converts the images of a queued message for delivery to
 // the session's model, and reports the note naming whatever it had to drop.
 //
@@ -150,10 +182,7 @@ func base64DecodedLen(payload string) int {
 // never a failed turn over pictures queued while a multimodal model was
 // selected.
 func QueuedImagesForModel(cfg *config.Config, modelID string, parts []acp.ImagePartRef) (kept []llm.ImagePart, note string) {
-	kept = make([]llm.ImagePart, 0, len(parts))
-	for _, p := range parts {
-		kept = append(kept, llm.ImagePart{DataURL: p.DataURL, Name: p.Name})
-	}
+	kept = inlineImageParts(parts)
 	if len(kept) == 0 || cfg.ModelMultimodal(modelID) {
 		return kept, ""
 	}
@@ -301,6 +330,10 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if body == "" && len(parts) == 0 {
 		return QueuedMessage{}, fmt.Errorf("queued message is empty")
 	}
+	pictures, err := PreparePictures(inlineImageParts(parts))
+	if err != nil {
+		return QueuedMessage{}, err
+	}
 	s.queueMu.Lock()
 	queued := false
 	defer func() {
@@ -320,6 +353,7 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 		Text:       body,
 		Mode:       mode,
 		ImageParts: append([]acp.ImagePartRef(nil), parts...),
+		pictures:   pictures,
 		Lang:       lang,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
@@ -423,14 +457,14 @@ func (s *State) ClearQueuedMessages() []QueuedMessage {
 	return dropped
 }
 
-// TakeQueuedMessages drains the queue for the step that is about to run and
+// TakeQueuedMessages takes a batch of steer messages for the next step and
 // leaves it open for the next one. This is the mid-turn read: it is what makes
 // a follow-up land between the tool calls the model just made and the request
 // that follows them.
 func (s *State) TakeQueuedMessages() []QueuedMessage {
 	s.queueMu.Lock()
-	taken := takeSteer(s.queue)
-	s.queue = keepAfterTurn(s.queue)
+	taken, remaining := takeSteerBatch(s.queue)
+	s.queue = remaining
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
 	// The read is a change like any other: the composer holding those cards
@@ -443,8 +477,8 @@ func (s *State) TakeQueuedMessages() []QueuedMessage {
 
 // TakeQueuedMessagesOrClose is the turn boundary, and it is one atomic step on
 // purpose. It hands back, in this order of preference:
-//   - every steer message still waiting, as one batch: they were written for
-//     the turn that is ending, so one more run of it answers them together;
+//   - the oldest steer messages that fit one model request together.
+//     The next batch waits for the following step or follow-up turn;
 //   - otherwise the oldest after_turn message on its own: a deferred prompt
 //     gets a run of its own, one at a time, in the order they were queued;
 //
@@ -458,10 +492,10 @@ func (s *State) TakeQueuedMessages() []QueuedMessage {
 // is taken as what it is now, never skipped.
 func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 	s.queueMu.Lock()
-	taken := takeSteer(s.queue)
+	taken, remaining := takeSteerBatch(s.queue)
 	switch {
 	case len(taken) > 0:
-		s.queue = keepAfterTurn(s.queue)
+		s.queue = remaining
 	case len(s.queue) > 0:
 		// Only after_turn rows are left, oldest first.
 		taken = []QueuedMessage{s.queue[0]}
@@ -513,6 +547,27 @@ func withPromptEcho(ctx context.Context, sessionID string) context.Context {
 func PromptEcho(ctx context.Context, sessionID string) bool {
 	id, _ := ctx.Value(promptEchoKey{}).(string)
 	return id != "" && id == sessionID
+}
+
+// A step can read several steer messages together. Keep the rest in order
+// for the next step once another row would displace a picture from this one.
+func takeSteerBatch(rows []QueuedMessage) (taken, remaining []QueuedMessage) {
+	var count, size int
+	for i, row := range rows {
+		if row.Mode == QueueModeAfterTurn {
+			remaining = append(remaining, row)
+			continue
+		}
+		if p := row.pictures; p != nil {
+			count += p.count
+			size += p.bytes
+			if count > llm.MaxRequestPictures || size > llm.MaxRequestPictureBytes {
+				return taken, append(remaining, rows[i:]...)
+			}
+		}
+		taken = append(taken, row)
+	}
+	return taken, remaining
 }
 
 func takeSteer(rows []QueuedMessage) []QueuedMessage {

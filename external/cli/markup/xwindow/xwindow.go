@@ -60,7 +60,8 @@ func edit(ctx context.Context, display string, img image.Image, timeout time.Dur
 	if !timer.Stop() {
 		return nil, false, fmt.Errorf("%w: %w", ErrOpen, context.DeadlineExceeded)
 	}
-	defer w.destroy()
+	// This connection owns only the editor. Closing it releases the window
+	// and GC without a final round trip to a possibly unresponsive display.
 	return w.run(ctx)
 }
 
@@ -178,14 +179,6 @@ func (w *window) setSizeHints(at, size, minSize image.Point) {
 	xproto.ChangeProperty(w.c.Conn, xproto.PropModeReplace, w.id, xproto.AtomWmNormalHints, xproto.AtomWmSizeHints, 32, 18, hints)
 }
 
-func (w *window) destroy() {
-	xproto.DestroyWindow(w.c.Conn, w.id)
-	xproto.FreeGC(w.c.Conn, w.gc)
-	// A round trip makes sure the window is gone before the connection
-	// closes under it.
-	_, _ = xproto.GetInputFocus(w.c.Conn).Reply()
-}
-
 type xevent struct {
 	ev  xgb.Event
 	err xgb.Error
@@ -249,6 +242,10 @@ func (w *window) run(ctx context.Context) ([]byte, bool, error) {
 // whether the frame changed.
 func (w *window) handle(ev xgb.Event) (markup.Result, bool) {
 	switch e := ev.(type) {
+	case xproto.DestroyNotifyEvent:
+		if e.Window == w.id {
+			return markup.Cancel, false
+		}
 	case xproto.ExposeEvent:
 		return markup.Continue, e.Count == 0
 	case xproto.MapNotifyEvent:

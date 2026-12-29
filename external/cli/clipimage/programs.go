@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -44,13 +45,21 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 // child holding them does not hang the read.
 func RunProgram(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	out := &cappedBuffer{max: maxProgramOutput}
+	limit := maxProgramOutput
+	if (name == "wl-paste" && len(args) > 0 && (args[0] == "--list-types" || args[len(args)-1] == "text/uri-list")) ||
+		(name == "osascript" && len(args) > 0 && args[len(args)-1] == macFile) {
+		limit = maxListBytes
+	}
+	out := &cappedBuffer{max: limit}
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
 	platform.HideConsoleWindow(cmd)
 	platform.AdaptCommand(cmd)
 	if err := cmd.Run(); err != nil {
 		if out.over || errors.Is(err, errOutputTooLarge) {
+			if limit == maxListBytes {
+				return nil, errListTooLarge
+			}
 			return nil, errOutputTooLarge
 		}
 		return out.buf.Bytes(), err
@@ -78,7 +87,17 @@ func readWayland(ctx context.Context, run func(context.Context, string, ...strin
 		}
 		return Image{}, err
 	}
-	t := pickType(strings.Split(string(types), "\n"))
+	if len(types) > maxListBytes {
+		return Image{}, errListTooLarge
+	}
+	var offered []string
+	for line := range strings.Lines(string(types)) {
+		if len(offered) >= maxFormats {
+			return Image{}, errListTooLarge
+		}
+		offered = append(offered, line)
+	}
+	t := pickType(offered)
 	if t == "" {
 		return Image{}, ErrNoImage
 	}
@@ -87,6 +106,9 @@ func readWayland(ctx context.Context, run func(context.Context, string, ...strin
 		return Image{}, err // errOutputTooLarge says the picture is too large
 	}
 	if t == "text/uri-list" {
+		if len(data) > maxListBytes {
+			return Image{}, errListTooLarge
+		}
 		return fromURIList(string(data))
 	}
 	return fromBytes(data, "")
@@ -114,10 +136,14 @@ func readMac(ctx context.Context, run func(context.Context, string, ...string) (
 		}
 	}
 	out, err := run(ctx, "osascript", "-e", macFile)
+	if errors.Is(err, errListTooLarge) || len(out) > maxListBytes {
+		return Image{}, errListTooLarge
+	}
 	if err != nil {
 		return Image{}, ErrNoImage
 	}
-	return fromFile(strings.TrimSpace(string(out)))
+	// osascript appends one newline. All other whitespace belongs to the path.
+	return fromFile(strings.TrimSuffix(string(out), "\n"))
 }
 
 // parseAppleData reads the «data XXXX0123ABCD…» form osascript prints for
@@ -141,24 +167,32 @@ func parseAppleData(s string) ([]byte, bool) {
 
 // windowsScript prints the clipboard picture as base64 PNG, or "FILE:" and
 // the copied paths on separate lines, or exits 3 when there is neither.
-const windowsScript = `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+var windowsScript = fmt.Sprintf(`[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $img = [System.Windows.Forms.Clipboard]::GetImage()
 if ($img -eq $null) {
   $files = [System.Windows.Forms.Clipboard]::GetFileDropList()
-  if ($files.Count -gt 0) { [Console]::Out.Write('FILE:' + ($files -join [char]10)); exit 0 }
-  exit 3
+  if ($files.Count -eq 0) { exit 3 }
+  if ($files.Count -gt %d) { exit 4 }
+  $size = 0
+  foreach ($path in $files) { $size += [Console]::OutputEncoding.GetByteCount($path) + 1 }
+  if ($size -gt %d) { exit 4 }
+  [Console]::Out.Write('FILE:' + ($files -join [char]10))
+  exit 0
 }
 $ms = New-Object System.IO.MemoryStream
 $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))`
+[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))`, maxFileEntries, maxListBytes)
 
 func readWindows(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error)) (Image, error) {
 	out, err := run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", windowsScript)
 	if err != nil {
-		if exitCode(err) == 3 {
+		switch exitCode(err) {
+		case 3:
 			return Image{}, ErrNoImage
+		case 4:
+			return Image{}, errListTooLarge
 		}
 		return Image{}, err
 	}
@@ -166,11 +200,10 @@ func readWindows(ctx context.Context, run func(context.Context, string, ...strin
 }
 
 func parseWindows(out string) (Image, error) {
-	out = strings.TrimSpace(out)
 	if path, ok := strings.CutPrefix(out, "FILE:"); ok {
 		return fromURIList(path)
 	}
-	data, err := base64.StdEncoding.DecodeString(out)
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
 	if err != nil || len(data) == 0 {
 		return Image{}, ErrNoImage
 	}

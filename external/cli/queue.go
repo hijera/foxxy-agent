@@ -111,7 +111,7 @@ func (q *queueWidget) Rows() []acp.QueuedMessage {
 const queuePreviewLimit = 96
 
 func queuePreview(text string) string {
-	one := strings.Join(strings.Fields(text), " ")
+	one := strings.Join(strings.Fields(inertImageMarkers(text)), " ")
 	if len([]rune(one)) <= queuePreviewLimit {
 		return one
 	}
@@ -266,7 +266,7 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
-	a.pinImages(body, 1)
+	a.holdPromptImages(body, a.independentImages(body, images), 1)
 	a.runQueueRequest(sessionID, func() queueResult {
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
@@ -306,7 +306,7 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 		if local {
 			rows, _ = mgr.QueuedTurnMessages(sessionID)
 		}
-		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows, notice: notice}
+		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows, notice: notice, images: images}
 	})
 }
 
@@ -374,12 +374,13 @@ func (a *App) refreshRemoteControls() {
 }
 
 func (a *App) applyQueueResult(u queueResult) {
+	defer a.restoreHeldReturn()
 	if u.action == "drop" {
 		a.returningImages.count = max(0, a.returningImages.count-u.reserved.count)
 		a.returningImages.bytes = max(0, a.returningImages.bytes-u.reserved.bytes)
 	}
 	if u.action == "enqueue" || u.action == "settings" {
-		a.pinImages(u.text, -1)
+		a.holdPromptImages(u.text, a.independentImages(u.text, u.images), -1)
 	}
 	if u.notice != "" && a.remoteURL != "" {
 		a.appendStatus(roleWarning, u.notice)
@@ -409,7 +410,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	// A text that was only settings commands queued nothing: the notice
 	// arrives as a session_settings update, and the queue is what it was.
 	if u.action == "settings" {
-		a.draftImages = append(u.images, a.draftImages...)
+		a.draftImages = append(a.independentImages(u.text, u.images), a.draftImages...)
 		return
 	}
 	if u.action == "prepareDrop" {
@@ -446,14 +447,35 @@ func (a *App) applyQueueResult(u queueResult) {
 		// how it gets edited. Its images wait with the draft for the next
 		// message, named on screen because a terminal shows no chips.
 		if !a.reserveImageRoom(imageCost(u.images), u.messageID) {
-			a.appendStatus(roleWarning, "The returned files exceed the clipboard limit. The server returned more data than announced.")
+			// DELETE already committed. Keep the unbound reply separate from
+			// the editor until it fits, without evicting the operator's draft.
+			a.heldReturns = append(a.heldReturns, session.QueuedMessage{ID: u.messageID, Text: u.text, ImageParts: u.images})
+			a.appendStatus(roleWarning, "The server returned more files than announced. Send or clear the draft to recover the message before switching sessions.")
 			return
 		}
-		text, independent := a.restoreQueueImages(u.text, u.images)
-		a.restoreDraft(text)
-		a.restoreDraftImages(independent)
-		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(text))
+		a.restoreTakenMessage(u.text, u.images)
 	}
+}
+
+func (a *App) restoreTakenMessage(body string, files []acp.ImagePartRef) {
+	text, independent := a.restoreQueueImages(body, files)
+	a.restoreDraft(text)
+	a.restoreDraftImages(independent)
+	a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(text))
+}
+
+// A late reply must never attach its files to a different draft.
+func (a *App) restoreHeldReturn() {
+	if len(a.heldReturns) == 0 || !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.queueChoicePending() || a.imageBusy {
+		return
+	}
+	row := a.heldReturns[0]
+	if !a.reserveImageRoom(imageCost(row.ImageParts), row.ID) {
+		return
+	}
+	a.heldReturns[0] = session.QueuedMessage{}
+	a.heldReturns = a.heldReturns[1:]
+	a.restoreTakenMessage(row.Text, row.ImageParts)
 }
 
 // restoreDraftImages holds the images of a taken-back message for the next
@@ -519,7 +541,7 @@ func takeBackQueuedTurnMessage(mgr backend, sessionID string, row session.Queued
 // the row. Other drops and pastes must respect it until DELETE answers.
 func (a *App) startQueueDrop(row session.QueuedMessage) {
 	cost := imageCost(row.ImageParts)
-	if !a.reserveImageRoom(cost, row.ID) {
+	if len(a.heldReturns) > 0 || !a.reserveImageRoom(cost, row.ID) {
 		a.appendStatus(roleWarning, "Message still queued. Taking it back would exceed 32 pictures or 96 MiB. Send or clear the current draft first.")
 		return
 	}

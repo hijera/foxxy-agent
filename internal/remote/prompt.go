@@ -131,6 +131,9 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := h.reconcileDefaults(streamCtx, sid, &pending); err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
+		pending.discardSuperseded(st)
+		h.mu.Unlock()
 	}
 	selected, reasoning := pending.pendingModel, pending.pendingReasoning
 	input, attachments := promptInput(params.Prompt)
@@ -211,7 +214,8 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, h.remoteError(res, payload)
 	}
 
-	uncertain = false
+	// The HTTP headers can precede command parsing. A failed or truncated
+	// stream needs the same reconciliation as a lost HTTP response.
 	close(streamReady)
 	turn := &turnStream{h: h, ctx: turnCtx, sessionID: sid, sender: sender}
 	streamErr := readSSE(res.Body, turn.onFrame)
@@ -227,6 +231,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	case turn.turnErr != "":
 		return nil, fmt.Errorf("remote foxxycode: %s", turn.turnErr)
 	case turn.done || cancelled:
+		uncertain = !turn.done
 		stop := acp.StopReasonEndTurn
 		if cancelled {
 			stop = acp.StopReasonCancelled

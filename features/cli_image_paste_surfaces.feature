@@ -1,5 +1,5 @@
 Feature: A pasted picture on every surface
-  The console has no pictures: it names a picture as text, [image #N]. The
+  The console shows a sent picture as inactive text, [image N]. The
   web UI shows the same picture, because the session keeps every picture a
   prompt carried with its assets, next to a thumbnail. A picture attached in
   the web UI is named the same way when the console shows that prompt.
@@ -25,3 +25,15 @@ Feature: A pasted picture on every surface
     And the operator starts a new session
     And the operator resumes the session before
     Then the screen shows "[image 1] describe it"
+
+  Scenario: A large paste reaches the model as a smaller copy
+    Given a foxxycode console app over the agent and a scripted model that takes pictures
+    And the clipboard holds a picture larger than the model allows
+    And there is no display for the markup window
+    When the console app starts
+    And the operator presses ctrl+v
+    Then the editor shows "[image #1]"
+    When the operator submits the prompt "inspect this screenshot"
+    Then the model answers
+    And the model was sent the picture with the prompt "[image #1] inspect this screenshot"
+    And the session keeps the picture with a thumbnail the web UI shows

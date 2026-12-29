@@ -290,3 +290,113 @@ func TestRefusedPendingSettingsYieldToNewerChoices(t *testing.T) {
 		t.Fatalf("unexpected commands on retry: %q", got)
 	}
 }
+
+func TestInterruptedSSEReconcilesDefault(t *testing.T) {
+	const sid = "sess_0123456789abcdef01234567"
+	for _, outcome := range []string{"http502", "interruptedSSE", "settingsRejectedInSSE"} {
+		t.Run(outcome, func(t *testing.T) {
+			attempts := make(chan responsesRequest, 2)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "PATCH" && r.URL.Path == "/foxxycode/sessions/"+sid:
+					http.Error(w, `{"error":{"message":"session not found"}}`, 404)
+				case r.URL.Path == "/foxxycode/info":
+					_, _ = w.Write([]byte(`{"requireInlineFiles":true,"toolsets":["lean","review"]}`))
+				case r.URL.Path == "/foxxycode/sessions/"+sid+"/messages":
+					// The server created the session but never installed the persistent
+					// toolset. A later client did not change it, nor is any override armed.
+					_, _ = w.Write([]byte(`{"settings":{"sessionId":"` + sid + `","mode":"agent","toolset":"default","version":1,"toolsetChoices":["lean","review","default"]}}`))
+				case r.URL.Path == "/v1/responses":
+					var req responsesRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+					}
+					attempts <- req
+					if strings.Contains(req.Input, "first") {
+						if outcome == "http502" {
+							http.Error(w, "upstream disconnected", http.StatusBadGateway)
+							return
+						}
+						w.Header().Set("Content-Type", "text/event-stream")
+						if outcome == "interruptedSSE" {
+							_, _ = w.Write([]byte(": keepalive\n\n"))
+							return
+						}
+						_, _ = w.Write([]byte("event: error\ndata: {\"error\":{\"message\":\"/model needs a value\"}}\n\ndata: [DONE]\n\n"))
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("data: [DONE]\n\n"))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			h, err := NewHandler(Options{BaseURL: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			preset, once := "lean", "plan"
+			for _, ch := range []session.SettingsChange{{Toolset: &preset, Source: "console"}, {Mode: &once, Turns: 1, Source: "console"}} {
+				if _, err = h.ApplySessionSettings(t.Context(), sid, ch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prompt := func(text string) error {
+				_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: text}}}, &collectSender{}, nil)
+				return err
+			}
+			user := "first"
+			if outcome == "settingsRejectedInSSE" {
+				user = "/model\nfirst"
+			}
+			if err = prompt(user); err == nil {
+				t.Fatal("expected first request to fail")
+			}
+			initial := <-attempts
+			if !strings.Contains(initial.Input, "/toolset lean") || !strings.Contains(initial.Input, "/plan --count=1") {
+				t.Fatalf("missing initial choices: %q", initial.Input)
+			}
+			if err = prompt("retry"); err != nil {
+				t.Fatal(err)
+			}
+			retry := <-attempts
+			if !strings.Contains(retry.Input, "/toolset lean") || strings.Contains(retry.Input, "/plan --count=1") {
+				t.Fatalf("retry sent %q, expected the persistent toolset alone", retry.Input)
+			}
+		})
+	}
+}
+
+func TestPendingCommandsFollowNewerServerChanges(t *testing.T) {
+	for _, when := range []string{"before refusal", "after refusal"} {
+		t.Run(when, func(t *testing.T) {
+			h, err := NewHandler(Options{BaseURL: "http://example.invalid"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			st := h.session("fresh")
+			preset, model, reasoning := "lean", "stub/text", "low"
+			st.pendingSettings = []session.SettingsChange{{Toolset: &preset, Model: &model, Reasoning: &reasoning}}
+			held := h.takePendingSettings(st)
+			if when == "after refusal" {
+				h.restorePendingSettings(st, held)
+			}
+			for _, e := range []string{
+				`{"sessionId":"fresh","source":"web","settings":{"version":1,"model":"stub/text","toolset":"default"}}`,
+				`{"sessionId":"fresh","source":"web","settings":{"version":2,"model":"stub/vision","toolset":"review"}}`,
+				`{"sessionId":"fresh","source":"web","settings":{"version":1,"model":"stub/text","toolset":"lean","reasoning":"other"}}`,
+			} {
+				h.applySettingsEvent(e)
+			}
+			if when == "before refusal" {
+				h.restorePendingSettings(st, held)
+			}
+			if got := session.FormatSettingsCommands(h.takePendingSettings(st).pendingSettings); got != "/reasoning low" {
+				t.Fatalf("expected only the untouched setting on retry, got %q", got)
+			}
+		})
+	}
+}

@@ -273,10 +273,19 @@ cannot attach a local picture. Switching sessions cancels an unfinished paste
 and clears files taken back into the old draft. If the current model refuses
 pictures, both Enter and Tab leave the message in the editor.
 
+One model request can carry up to 20 pictures and 20 MiB in total, with
+at most 5 MiB of base64 per picture. When necessary the model receives
+a smaller copy. The session keeps the original. If the pictures cannot fit,
+the console returns the text and files to the editor. The queue delivers
+steer messages in order over more than one step when needed.
+
 A clipboard file can be up to 50 MiB. The console keeps up to 32 pictures
 and 96 MiB of encoded data, including files in the draft and messages waiting
-for a queue mode. If a message would exceed either limit, `/queue drop` leaves
-it in the queue. Send or clear the draft first. With `--remote`, each request to
+for a queue mode or confirmation of delivery. If a message would exceed either limit, `/queue drop` leaves
+it in the queue. Send or clear the draft first. If a server returns more data
+than it announced, the console holds that reply separately until the input
+is free. Send the current draft or clear it with Ctrl+C before switching sessions.
+With `--remote`, each request to
 queue a message is limited to 16 MiB including text, JSON fields and base64
 files. If the server cannot confirm support for `require_inline_files`, the
 console keeps the draft. Update the server or remove the files before retrying.

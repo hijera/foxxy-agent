@@ -107,6 +107,8 @@ type App struct {
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
 	returningImages    imageBudget
+	sendingImages      imageBudget             // independent files until admission is confirmed
+	heldReturns        []session.QueuedMessage // DELETE replies larger than their reservations
 	// queueChoiceLine is the open question about the queue mode, removed from
 	// the transcript once the operator answers or dismisses it.
 	queueChoiceLine *statusLine
@@ -468,7 +470,11 @@ func (a *App) switchSession(id string) {
 	}
 	a.cancelImagePaste()
 	a.draftImages, a.pendingQueueImages = nil, nil
-	a.returningImages = imageBudget{}
+	a.returningImages, a.sendingImages = imageBudget{}, imageBudget{}
+	a.heldReturns = nil
+	if a.sessionID != "" && a.editor != nil {
+		a.editor.SetText("")
+	}
 	a.foot.SetSettings("", nil)
 	a.pendingQueueText, a.pendingQueueAlternate = "", false
 	a.imagePins = nil
@@ -838,6 +844,7 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			a.cancelImagePaste()
 			a.editor.SetText("")
 			a.draftImages = nil
+			a.restoreHeldReturn()
 			return true
 		}
 		if time.Since(a.lastCtrlC) < 2*time.Second {
@@ -993,9 +1000,9 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 	if a.rejectImages(text, images, false) {
 		return
 	}
+	a.holdPromptImages(text, images, 1)
 	images = append(images, a.imagePartsFor(text)...)
-	a.pinImages(text, 1)
-	row := newUserMessage(a.theme, text)
+	row := newUserMessage(a.theme, inertImageMarkers(text))
 	a.chat.AddChild(row)
 	// A goal command answers for itself in its turn (goal.go), so the notice
 	// of the change it makes is not printed a second time.
@@ -1008,7 +1015,7 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv)}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
+	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it

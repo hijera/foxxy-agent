@@ -247,11 +247,7 @@ func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
 func (h *Handler) restorePendingSettings(st *sessionState, pending pendingPromptSettings) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := make(map[string]bool)
-	for i, name := range settingNames {
-		changed[name] = st.versions[i] != pending.versions[i]
-	}
-	pending.remove(changed)
+	pending.discardSuperseded(st)
 	st.unconfirmed = st.unconfirmed || pending.unconfirmed
 	if st.pendingModel == "" {
 		st.pendingModel = pending.pendingModel
@@ -269,6 +265,30 @@ func (h *Handler) mirrorSettings(sessionID string, snap acp.SessionSettings) {
 	defer h.mu.Unlock()
 	if snap.Version != 0 && snap.Version < st.settingsVersion {
 		return
+	}
+	// The first snapshot may just describe the defaults of a newly created
+	// session. Only a change between ordered snapshots supersedes a choice
+	// held for the first prompt (including one still awaiting a response).
+	if st.hasSettings && snap.Version > st.settingsVersion {
+		var changed session.SettingsChange
+		if snap.Model != "" && snap.Model != st.modelID {
+			changed.Model = &snap.Model
+		}
+		if snap.Mode != "" && snap.Mode != st.mode {
+			changed.Mode = &snap.Mode
+		}
+		if snap.Reasoning != st.reasoning {
+			changed.Reasoning = &snap.Reasoning
+		}
+		if snap.Toolset != st.toolset {
+			changed.Toolset = &snap.Toolset
+		}
+		if snap.PermissionMode != st.permissionMode {
+			changed.PermissionMode = &snap.PermissionMode
+		}
+		if !changed.Empty() {
+			st.supersedePending(changed)
+		}
 	}
 	st.hasSettings = true
 	st.settingsVersion = snap.Version
@@ -321,6 +341,20 @@ func (p *pendingPromptSettings) supersedePending(ch session.SettingsChange) {
 		}
 	}
 	p.remove(changed)
+}
+
+// Called with h.mu held, after network I/O during which other clients
+// could have selected new values for some of the pending fields.
+func (p *pendingPromptSettings) discardSuperseded(st *sessionState) {
+	changed := make(map[string]bool)
+	for i, name := range settingNames {
+		if st.versions[i] != p.versions[i] {
+			changed[name] = true
+		}
+	}
+	if len(changed) > 0 {
+		p.remove(changed)
+	}
 }
 
 func (p *pendingPromptSettings) remove(changed map[string]bool) {

@@ -53,13 +53,16 @@ func ReadX11(ctx context.Context, display string) (Image, error) {
 	if owner.Owner == xproto.WindowNone {
 		return Image{}, ErrNoImage
 	}
-	raw, err := r.convert(ctx, atoms["TARGETS"])
+	raw, err := r.convert(ctx, atoms["TARGETS"], maxFormats*4)
 	if err != nil {
 		return Image{}, err
 	}
 	offered := make([]string, 0, len(raw)/4)
 	byName := map[string]xproto.Atom{}
 	for i := 0; i+4 <= len(raw); i += 4 {
+		if err := ctx.Err(); err != nil {
+			return Image{}, err
+		}
 		a := xproto.Atom(xgb.Get32(raw[i:]))
 		name := strings.ToLower(c.AtomName(a))
 		offered = append(offered, name)
@@ -69,7 +72,11 @@ func ReadX11(ctx context.Context, display string) (Image, error) {
 	if t == "" {
 		return Image{}, ErrNoImage
 	}
-	data, err := r.convert(ctx, byName[t])
+	limit := MaxBytes
+	if t == "text/uri-list" {
+		limit = maxListBytes
+	}
+	data, err := r.convert(ctx, byName[t], limit)
 	if err != nil {
 		return Image{}, err
 	}
@@ -115,7 +122,7 @@ type selReader struct {
 }
 
 // convert asks the owner for the selection as target and reads the answer.
-func (r *selReader) convert(ctx context.Context, target xproto.Atom) ([]byte, error) {
+func (r *selReader) convert(ctx context.Context, target xproto.Atom, limit int) ([]byte, error) {
 	xproto.ConvertSelection(r.c.Conn, r.win, r.clipboard, target, r.prop, xproto.TimeCurrentTime)
 	ev, err := r.wait(ctx, func(ev xgb.Event) bool {
 		n, ok := ev.(xproto.SelectionNotifyEvent)
@@ -127,9 +134,15 @@ func (r *selReader) convert(ctx context.Context, target xproto.Atom) ([]byte, er
 	if ev.(xproto.SelectionNotifyEvent).Property == xproto.AtomNone {
 		return nil, ErrNoImage
 	}
-	value, typ, _, err := r.c.ReadProperty(r.win, r.prop, true, MaxBytes)
+	overflow := func() error {
+		if limit != MaxBytes {
+			return errListTooLarge
+		}
+		return tooLarge()
+	}
+	value, typ, _, err := r.c.ReadProperty(r.win, r.prop, true, limit)
 	if errors.Is(err, xutil.ErrPropertyTooLarge) {
-		return nil, tooLarge()
+		return nil, overflow()
 	}
 	if err != nil {
 		return nil, err
@@ -148,9 +161,9 @@ func (r *selReader) convert(ctx context.Context, target xproto.Atom) ([]byte, er
 		}); err != nil {
 			return nil, err
 		}
-		piece, _, _, err := r.c.ReadProperty(r.win, r.prop, true, MaxBytes)
+		piece, _, _, err := r.c.ReadProperty(r.win, r.prop, true, max(1, limit-len(out)))
 		if errors.Is(err, xutil.ErrPropertyTooLarge) {
-			return nil, tooLarge()
+			return nil, overflow()
 		}
 		if err != nil {
 			return nil, err
@@ -158,10 +171,10 @@ func (r *selReader) convert(ctx context.Context, target xproto.Atom) ([]byte, er
 		if len(piece) == 0 {
 			return out, nil
 		}
-		out = append(out, piece...)
-		if len(out) > MaxBytes {
-			return nil, tooLarge()
+		if len(piece) > limit-len(out) {
+			return nil, overflow()
 		}
+		out = append(out, piece...)
 	}
 }
 

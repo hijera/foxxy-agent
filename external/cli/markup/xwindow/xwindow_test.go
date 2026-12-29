@@ -189,3 +189,13 @@ func TestPackFrameKeepsARGBWindowOpaque(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkupDestroyNotify(t *testing.T) {
+	w := &window{id: 17}
+	if result, _ := w.handle(xproto.DestroyNotifyEvent{Event: 18, Window: 18}); result != markup.Continue {
+		t.Fatal("unrelated window cancelled edit")
+	}
+	if result, _ := w.handle(xproto.DestroyNotifyEvent{Event: 17, Window: 17}); result != markup.Cancel {
+		t.Fatalf("window destroyed, expected cancel, continue=%t", result == markup.Continue)
+	}
+}

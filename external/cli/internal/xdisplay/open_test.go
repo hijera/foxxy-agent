@@ -62,3 +62,32 @@ func TestCookieMatchesPeerAddressFamilyAndDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopbackPeerChoice(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records bytes.Buffer
+	add := func(family uint16, address, data string) {
+		records.Write(binary.BigEndian.AppendUint16(nil, family))
+		for _, field := range []string{address, "0", "MIT-MAGIC-COOKIE-1", data} {
+			records.Write(binary.BigEndian.AppendUint16(nil, uint16(len(field))))
+			records.WriteString(field)
+		}
+	}
+	unix, tcp := "local-synthetic!", "tcp-synthetic!!!"
+	add(256, host, unix)
+	add(0, string(net.ParseIP("127.0.0.1").To4()), tcp)
+	p := filepath.Join(t.TempDir(), "authority")
+	if err := os.WriteFile(p, records.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XAUTHORITY", p)
+	if cookie("", "0") != hex.EncodeToString([]byte(unix)) {
+		t.Fatal("wrong local choice")
+	}
+	if cookie("127.0.0.1", "0") != hex.EncodeToString([]byte(tcp)) {
+		t.Fatalf("exact loopback record ignored, local selected=%t", cookie("127.0.0.1", "0") == hex.EncodeToString([]byte(unix)))
+	}
+}

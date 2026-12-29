@@ -322,8 +322,12 @@ func (a *App) imagePartsFor(text string) []acp.ImagePartRef {
 	return parts
 }
 
-// pinImages keeps an in-flight prompt editable until a receipt arrives.
-func (a *App) pinImages(text string, delta int) {
+// Held markers stay in pasted. Independent files leave the draft on submit,
+// but may come back on refusal, so reserve their slots and bytes as well.
+func (a *App) holdPromptImages(text string, independent []acp.ImagePartRef, delta int) {
+	cost := imageCost(independent)
+	a.sendingImages.count = max(0, a.sendingImages.count+delta*cost.count)
+	a.sendingImages.bytes = max(0, a.sendingImages.bytes+delta*cost.bytes)
 	if !imageMarkerRE.MatchString(text) {
 		return
 	}
@@ -369,7 +373,7 @@ func (a *App) makeRoomForImages(count, size int) bool {
 }
 
 func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
-	for _, extra := range []imageBudget{imageCost(a.draftImages), imageCost(a.pendingQueueImages), a.returningImages} {
+	for _, extra := range []imageBudget{imageCost(a.draftImages), imageCost(a.pendingQueueImages), a.returningImages, a.sendingImages} {
 		cost.count += extra.count
 		cost.bytes += extra.bytes
 	}

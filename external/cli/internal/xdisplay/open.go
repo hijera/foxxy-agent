@@ -95,7 +95,7 @@ func Open(ctx context.Context, display string) (*xutil.Conn, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	return &xutil.Conn{Conn: c, Setup: setup, Screen: &setup.Roots[screen]}, func() { stop(); c.Close() }, nil
+	return &xutil.Conn{Conn: c, Setup: setup, Screen: &setup.Roots[screen]}, cleanup, nil
 }
 
 // cookie reads length-prefixed Xauthority records. A display without a
@@ -119,33 +119,45 @@ func cookie(host, display string) string {
 	}
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(f)
+	var fallback string
+	var localMatch bool
 	for {
 		var family uint16
 		if binary.Read(r, binary.BigEndian, &family) != nil {
-			return ""
+			return fallback
 		}
 		var fields [4][]byte
 		for i := range fields {
 			var size uint16
 			if binary.Read(r, binary.BigEndian, &size) != nil {
-				return ""
+				return fallback
 			}
 			fields[i] = make([]byte, size)
 			if _, err := io.ReadFull(r, fields[i]); err != nil {
-				return ""
+				return fallback
 			}
 		}
 		const internet, internet6, local, wild = 0, 6, 256, 65535
-		match := family == wild || family == local && (ip == nil || ip.IsLoopback()) && string(fields[0]) == host
-		if ip != nil {
-			addr := net.IP(fields[0])
-			match = match || (family == internet && len(addr) == net.IPv4len && addr.Equal(ip)) ||
-				(family == internet6 && len(addr) == net.IPv6len && ip.To4() == nil && addr.Equal(ip))
+		if (len(fields[1]) != 0 && string(fields[1]) != display) ||
+			string(fields[2]) != "MIT-MAGIC-COOKIE-1" || len(fields[3]) != 16 {
+			continue
 		}
-		if match &&
-			(len(fields[1]) == 0 || string(fields[1]) == display) &&
-			string(fields[2]) == "MIT-MAGIC-COOKIE-1" && len(fields[3]) == 16 {
+		addr := net.IP(fields[0])
+		switch {
+		case ip != nil && addr.Equal(ip) && ((family == internet && len(addr) == net.IPv4len) ||
+			(family == internet6 && len(addr) == net.IPv6len && ip.To4() == nil)):
 			return hex.EncodeToString(fields[3])
+		case family == local && (ip == nil || ip.IsLoopback()) && string(fields[0]) == host:
+			if ip == nil {
+				return hex.EncodeToString(fields[3])
+			}
+			// Loopback can use the local cookie if no exact TCP entry follows.
+			if !localMatch {
+				fallback = hex.EncodeToString(fields[3])
+				localMatch = true
+			}
+		case family == wild && fallback == "":
+			fallback = hex.EncodeToString(fields[3])
 		}
 	}
 }

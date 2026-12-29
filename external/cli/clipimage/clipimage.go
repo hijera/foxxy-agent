@@ -60,6 +60,16 @@ func tooLarge() error {
 // this would not reach a model anyway.
 const MaxBytes = 50 << 20
 
+// Paths and advertised formats are metadata, not image payloads. Bound
+// both the read and the number of filesystem or display lookups.
+const (
+	maxListBytes   = 1 << 20
+	maxFileEntries = 1024
+	maxFormats     = 256
+)
+
+var errListTooLarge = errors.New("the clipboard file or format list is too large")
+
 // MaxPixels bounds the size a picture may declare: a small file can claim a
 // huge canvas, and decoding it, then editing it, holds four bytes a pixel
 // several times over. 40 megapixels is past an 8K screenshot.
@@ -222,9 +232,19 @@ func fromBytes(data []byte, name string) (Image, error) {
 
 // fromURIList reads the first picture file a copied file list names.
 func fromURIList(list string) (Image, error) {
+	if len(list) > maxListBytes {
+		return Image{}, errListTooLarge
+	}
 	var firstErr error
-	for _, line := range strings.Split(list, "\n") {
-		line = strings.TrimSpace(line)
+	entries := 0
+	for line := range strings.Lines(list) {
+		entries++
+		if entries > maxFileEntries {
+			return Image{}, errListTooLarge
+		}
+		if s, ok := strings.CutSuffix(line, "\n"); ok {
+			line = strings.TrimSuffix(s, "\r")
+		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

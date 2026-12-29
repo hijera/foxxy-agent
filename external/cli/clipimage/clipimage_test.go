@@ -366,6 +366,13 @@ func TestXHandshakeHonorsCancellation(t *testing.T) {
 	}
 }
 
+func TestWindowsFileListOverflow(t *testing.T) {
+	_, err := readWindows(t.Context(), func(context.Context, string, ...string) ([]byte, error) { return nil, exitErr(4) })
+	if !errors.Is(err, errListTooLarge) {
+		t.Fatalf("oversized list: %v", err)
+	}
+}
+
 func TestWindowsPathOutputEncoding(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows PowerShell")
@@ -402,5 +409,55 @@ func TestWaylandListFailureIsNotAnEmptyClipboard(t *testing.T) {
 	_, err := readWayland(t.Context(), func(context.Context, string, ...string) ([]byte, error) { return nil, errOutputTooLarge })
 	if !errors.Is(err, errOutputTooLarge) {
 		t.Fatalf("list types: %v", err)
+	}
+}
+
+func TestCopiedPathKeepsSpace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "other.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The requested file is absent. Its name ends in a space, before the
+	// line break added by osascript. A distinct file without the space exists.
+	requested := path + " "
+	if _, err := fromFile(requested); err == nil {
+		t.Fatal("test requires distinct path handling")
+	}
+	got, err := readMac(t.Context(), func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[len(args)-1] == macFile {
+			return []byte(requested + "\n"), nil
+		}
+		return nil, errors.New("no clipboard bitmap")
+	})
+	if err == nil {
+		t.Fatalf("copied only the name with a trailing space, attached %q", got.Name)
+	}
+}
+
+func TestClipboardListsPreservePathAndLimitMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "other.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{path + " ", " " + path} {
+		if _, err := fromURIList(line + "\r\n"); err == nil {
+			t.Errorf("unexpected URI match %q", line)
+		}
+		if _, err := parseWindows("FILE:" + line); err == nil {
+			t.Errorf("unexpected file match %q", line)
+		}
+	}
+	for _, prefix := range []string{strings.Repeat("#\n", 4096), strings.Repeat("#", 1<<20) + "\n"} {
+		if _, err := fromURIList(prefix + path); err == nil {
+			t.Error("accepted oversized metadata")
+		}
+	}
+	calls := 0
+	_, err := readWayland(t.Context(), func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls++
+		return []byte(strings.Repeat("text/plain\n", 4096) + "image/png"), nil
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("unbounded format list: %v, %d calls", err, calls)
 	}
 }

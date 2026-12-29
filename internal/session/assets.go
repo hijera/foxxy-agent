@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -81,8 +82,54 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 // answering a question about a picture the provider would never see.
 var ErrPictureBudget = errors.New("the pictures could not be fitted into the model request")
 
-// fitPromptPictures runs after saving the originals. Change only the inline
-// copy. Reserve an equal share for each member of an oversized album.
+// PreparedPictures holds only the substitutions needed to send this set of
+// pictures. The original data URLs still belong to the draft, queue and assets.
+type PreparedPictures struct {
+	copies       map[string]string
+	count, bytes int
+}
+
+// PreparePictures checks delivery before acknowledging a queue entry or
+// opening an HTTP stream. Do the expensive encoding once, outside queue locks.
+func PreparePictures(parts []llm.ImagePart) (*PreparedPictures, error) {
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	fitted := slices.Clone(parts)
+	if err := fitPromptPictures(fitted); err != nil {
+		return nil, err
+	}
+	p := &PreparedPictures{}
+	for i, part := range fitted {
+		if !llm.IsPicture(part) {
+			continue
+		}
+		p.count++
+		p.bytes += len(part.DataURL)
+		if original := parts[i].DataURL; original != part.DataURL {
+			if p.copies == nil {
+				p.copies = make(map[string]string)
+			}
+			p.copies[original] = part.DataURL
+		}
+	}
+	return p, nil
+}
+
+// Apply replaces the inline bytes only after the originals have been saved.
+func (p *PreparedPictures) Apply(parts []llm.ImagePart) {
+	if p == nil || len(p.copies) == 0 {
+		return
+	}
+	for i := range parts {
+		if small, ok := p.copies[parts[i].DataURL]; ok {
+			parts[i].DataURL = small
+		}
+	}
+}
+
+// fitPromptPictures changes only the inline copy, reserving an equal share
+// for each member of an oversized album.
 func fitPromptPictures(parts []llm.ImagePart) error {
 	count, total := 0, 0
 	for _, p := range parts {

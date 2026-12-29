@@ -9,6 +9,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
 // A queue that was never opened belongs to no turn, so it refuses rather than
@@ -639,5 +640,36 @@ func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
 	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
 	if len(out) != 1 || out[0].Resource.Text != prefixed.Resource.Text {
 		t.Fatalf("successful text with the old marker prefix was replaced: %+v", out)
+	}
+}
+
+func TestSteerBatchesRespectModelPictureBudget(t *testing.T) {
+	for _, midTurn := range []bool{false, true} {
+		st := &State{}
+		st.OpenMessageQueue()
+		pictures := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+		for i := range pictures {
+			pictures[i].DataURL = "data:image/png;base64,AAAA"
+		}
+		if _, err := st.EnqueueMessageWithMode("too many", QueueModeSteer, pictures); !errors.Is(err, ErrPictureBudget) || len(st.QueuedMessages()) != 0 {
+			t.Fatalf("oversized message admitted: %v", err)
+		}
+		for _, files := range [][]acp.ImagePartRef{pictures[1:], pictures[:1]} {
+			if _, err := st.EnqueueMessageWithMode("batch", QueueModeSteer, files); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var first []QueuedMessage
+		if midTurn {
+			first = st.TakeQueuedMessages()
+		} else {
+			first, _ = st.TakeQueuedMessagesOrClose()
+		}
+		if len(first) != 1 || len(first[0].ImageParts) != llm.MaxRequestPictures || len(st.QueuedMessages()) != 1 {
+			t.Fatal("steer consumed more than one request's pictures")
+		}
+		if next := st.TakeQueuedMessages(); len(next) != 1 || len(next[0].ImageParts) != 1 {
+			t.Fatal("lost the next batch")
+		}
 	}
 }

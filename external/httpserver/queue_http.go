@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -30,11 +31,11 @@ func (s *Server) registerQueueRoutes() {
 
 // queueBody is what a client posts to add a follow-up.
 type queueBody struct {
-	Text               string             `json:"text"`
-	Lang               string             `json:"lang,omitempty"`
-	Mode               session.QueueMode  `json:"mode,omitempty"`
-	RequireInlineFiles bool               `json:"require_inline_files,omitempty"`
-	InlineFiles        []acp.ImagePartRef `json:"inline_files,omitempty"`
+	Text               string            `json:"text"`
+	Lang               string            `json:"lang,omitempty"`
+	Mode               session.QueueMode `json:"mode,omitempty"`
+	RequireInlineFiles bool              `json:"require_inline_files,omitempty"`
+	InlineFiles        []queueFile       `json:"inline_files,omitempty"`
 }
 
 // writeQueue answers with the queue as it now stands.
@@ -89,17 +90,29 @@ func takenBack(q session.QueuedMessage) takenBackMessage {
 // is taken: a base64 data URI of its media type - an image or a document, the
 // same set POST /v1/responses forwards from the composer's picker - never a
 // URL to fetch.
-func queueInlineFiles(files []acp.ImagePartRef) ([]acp.ImagePartRef, error) {
+type queueFile struct {
+	inlineFileJSON
+	Marker json.RawMessage `json:"marker,omitempty"`
+}
+
+func queueInlineFiles(files []queueFile) ([]acp.ImagePartRef, error) {
+	var parts []acp.ImagePartRef
 	for i, f := range files {
-		files[i].EncodedBytes = 0 // calculated from the stored data URL on GET
+		part := acp.ImagePartRef{Name: f.Name, DataURL: f.DataURL}
+		if f.Marker != nil {
+			if err := json.Unmarshal(f.Marker, &part.Marker); err != nil || part.Marker < 1 {
+				return nil, fmt.Errorf("inline_files[%d]: marker must be a positive integer", i)
+			}
+		}
 		header, payload, ok := strings.Cut(f.DataURL, ",")
 		h := strings.ToLower(header)
 		media, isBase64 := strings.CutSuffix(h, ";base64")
 		if !ok || !isBase64 || !strings.HasPrefix(media, "data:") || len(media) == len("data:") || payload == "" {
 			return nil, fmt.Errorf("inline_files[%d]: data_url must be a base64 data URI of the file (data:<media type>;base64,...)", i)
 		}
+		parts = append(parts, part)
 	}
-	return files, nil
+	return parts, nil
 }
 
 // queueSession resolves the session a queue route names, loading a persisted
@@ -162,6 +175,9 @@ func (s *Server) foxxycodeQueuePost(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, queued, notice, err := s.mgr.EnqueueFollowUpWithLocale(r.Context(), id, body.Text, "web", body.Mode, files, body.Lang)
 	switch {
+	case errors.Is(err, session.ErrPictureBudget):
+		s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", err)
+		return
 	case errors.Is(err, session.ErrTurnScopedFollowUp):
 		s.queueError(w, http.StatusConflict, "turn_scoped_follow_up", err)
 		return
@@ -243,9 +259,14 @@ func (s *Server) foxxycodeQueueDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	messageID := strings.TrimSpace(r.PathValue("message_id"))
-	if limit := r.URL.Query().Get("max_response_bytes"); limit != "" {
-		n, err := strconv.ParseInt(limit, 10, 64)
-		if err != nil || n < 1 {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		s.queueError(w, http.StatusBadRequest, "invalid_request", errors.New("invalid queue query"))
+		return
+	}
+	if values, ok := query["max_response_bytes"]; ok {
+		n, err := strconv.ParseInt(query.Get("max_response_bytes"), 10, 64)
+		if len(values) != 1 || err != nil || n < 1 {
 			s.queueError(w, http.StatusBadRequest, "invalid_request", errors.New("invalid max_response_bytes"))
 			return
 		}

@@ -64,11 +64,13 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			return
 		}
 		a.curAssistant = nil
-		a.pinImages(u.text, -1)
-		if remote.ImagesRefused(u.err) {
+		defer a.restoreHeldReturn()
+		independent := a.independentImages(u.text, u.images)
+		a.holdPromptImages(u.text, independent, -1)
+		if remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) {
 			a.chat.RemoveChild(u.row)
 			a.restoreDraft(u.text)
-			a.restoreDraftImages(a.independentImages(u.text, u.images))
+			a.restoreDraftImages(independent)
 		}
 		if errors.Is(u.err, remote.ErrSessionBusy) {
 			// The server answered 409 session_busy: a turn this console had not

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
@@ -305,5 +306,65 @@ func TestRemoteQueueAcknowledgesLargeText(t *testing.T) {
 	msg, ok, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, text, "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
 	if err != nil || !ok || msg.ID == "" || msg.Text != text {
 		t.Fatalf("queue receipt: id=%q queued=%t err=%v", msg.ID, ok, err)
+	}
+}
+
+func TestEmptyTakebackBudget(t *testing.T) {
+	s := runningQueueStand(t, false)
+	status, _ := postQueue(t, s, `{"text":"inspect","mode":"after_turn","inline_files":[{"name":"pixel.png","data_url":"`+queueFeatureImage+`"}]}`)
+	rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil || status != http.StatusCreated || len(rows) != 1 {
+		t.Fatalf("queue: %d %d %v", status, len(rows), err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, s.queueURL("/"+rows[0].ID)+"?max_response_bytes=", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	left, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusBadRequest || len(left) != 1 {
+		t.Fatalf("empty budget: HTTP %d, %d rows left, expected HTTP 400 and 1 row", res.StatusCode, len(left))
+	}
+}
+
+func TestQueueHTTPRejectsInvalidMarkerBeforeEnqueue(t *testing.T) {
+	s := runningQueueStand(t, false)
+	for _, v := range []string{"-1", "0", "null", "1.5"} {
+		status, _ := postQueue(t, s, `{"text":"inspect","inline_files":[{"data_url":"`+queueFeatureImage+`","marker":`+v+`}]}`)
+		rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+		if err != nil || status != http.StatusBadRequest || len(rows) != 0 {
+			t.Fatalf("marker %s: HTTP %d, rows=%d, err=%v", v, status, len(rows), err)
+		}
+	}
+}
+
+func TestRequiredFilesRefusedBeforeStartingStreamOrQueue(t *testing.T) {
+	s := runningQueueStand(t, false)
+	files := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+	for i := range files {
+		files[i].DataURL = queueFeatureImage
+	}
+	client, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, _, _, err := client.EnqueueFollowUpWithMode(t.Context(), s.sessionID, "look", "console", session.QueueModeSteer, files); err == nil {
+		t.Fatal("oversized batch queued")
+	}
+	s.release()
+	<-s.turnDone
+	_, err = client.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+		SessionID: s.sessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "look"}}, ImageParts: files,
+	}, &recordingClientSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("expected a refusal before the stream so the console can restore its draft, got %v", err)
 	}
 }

@@ -19,7 +19,7 @@ Feature: Pasting a picture into the console prompt
     When the operator submits the prompt "what is circled here?"
     Then the stub turn received 1 picture
     And the picture the stub turn received is the marked-up one
-    And the screen shows "[image #1] what is circled here?"
+    And the screen shows "[image 1] what is circled here?"
 
   Scenario: Without a display the picture is attached as copied
     Given there is no display for the markup window

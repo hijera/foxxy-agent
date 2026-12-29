@@ -1480,6 +1480,8 @@ type PromptRunOpts struct {
 	// RequirePictures guarantees the current prompt fits the model's
 	// picture budget and rejects a switch to a text-only model.
 	RequirePictures bool
+	// PreparedPictures is set when delivery was checked before opening a stream.
+	PreparedPictures *PreparedPictures
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
@@ -2112,15 +2114,14 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 				return nil, ErrModelRefusesFiles
 			}
 		}
-		parts = make([]llm.ImagePart, len(params.ImageParts))
-		for i, p := range params.ImageParts {
-			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
-		}
+		parts = inlineImageParts(params.ImageParts)
 		if err := SavePartsToAssets(parts, sessionDir); err != nil {
 			m.log.Warn("save uploaded files to assets", "error", err)
 			return nil, errors.New("could not save the attachments in the session")
 		}
-		if opts != nil && opts.RequirePictures {
+		if opts != nil && opts.PreparedPictures != nil {
+			opts.PreparedPictures.Apply(parts)
+		} else if opts != nil && opts.RequirePictures {
 			if err := fitPromptPictures(parts); err != nil {
 				return nil, err
 			}
@@ -2254,28 +2255,17 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 			break
 		}
-		var refs []acp.ImagePartRef
-		for _, q := range queued {
-			refs = append(refs, q.ImageParts...)
-		}
-		// The same rule the mid-turn read applies (QueuedImagesForModel): a
-		// message queued while the model took images is delivered without them,
-		// and names what it lost in the prompt, if the model has since been
-		// switched to one that takes none. Never a failed run over pictures.
 		cfg := m.activeCfg()
-		images, droppedNote := QueuedImagesForModel(cfg, state.EffectiveModelID(cfg), refs)
+		images, droppedNote, saveErr := PrepareQueuedFiles(cfg, state.EffectiveModelID(cfg), sessionDir, queued...)
 		if droppedNote != "" {
-			m.log.Warn("queued images dropped for a model that takes none",
-				"session_id", params.SessionID, "images", len(refs))
+			m.log.Warn("queued images dropped for a model that takes none", "session_id", params.SessionID, "messages", len(queued))
+		}
+		if saveErr != nil {
+			m.log.Warn("save queued files to assets", "error", saveErr)
 		}
 		if len(images) > 0 {
-			if saveErr := SavePartsToAssets(images, sessionDir); saveErr != nil {
-				m.log.Warn("save queued files to assets", "error", saveErr)
-			}
 			state.SetPendingImageParts(images)
 		}
-		// No client typed this prompt into its view of the turn, so the run
-		// announces it (PromptEcho) before it answers it.
 		rev := state.MessagesRev()
 		state.MarkNextPromptQueued()
 		// The capped answer and its notice are already in the transcript. A

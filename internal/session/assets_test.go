@@ -12,6 +12,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -272,5 +274,41 @@ func TestFitPromptPicturesRejectsUnusableOversizedImage(t *testing.T) {
 	parts := []llm.ImagePart{{DataURL: "data:image/png;base64," + strings.Repeat("A", llm.MaxPicturePayloadBytes+4)}}
 	if err := fitPromptPictures(parts); err != ErrPictureBudget {
 		t.Fatalf("expected size refusal, got %v", err)
+	}
+}
+
+func TestQueuedPictureKeepsOriginalAndDeliversSmallerCopy(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	original := raw.String() + strings.Repeat("x", 4<<20)
+	file := acp.ImagePartRef{Name: "screen.png", DataURL: makeDataURL("image/png", original), Marker: 7}
+	st := &State{}
+	st.OpenMessageQueue()
+	row, err := st.EnqueueMessageWithMode("[image #7]", QueueModeAfterTurn, []acp.ImagePartRef{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := st.TakeBackQueuedMessage(row.ID); !ok || len(got.ImageParts) != 1 || got.ImageParts[0] != file {
+		t.Fatal("take-back did not return the original file and marker")
+	}
+	st.ReturnQueuedMessages([]QueuedMessage{row})
+	batch, _ := st.TakeQueuedMessagesOrClose()
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}}
+	delivered, note, err := PrepareQueuedFiles(cfg, "stub/vision", t.TempDir(), batch...)
+	if err != nil || note != "" || len(delivered) != 1 {
+		t.Fatalf("deliver %d files: %v %s", len(delivered), err, note)
+	}
+	saved, err := os.ReadFile(delivered[0].FilePath)
+	if err != nil || string(saved) != original {
+		t.Fatalf("original changed: %v", err)
+	}
+	data, err := decodeDataURLBytes(delivered[0].DataURL)
+	if err != nil || len(delivered[0].DataURL) > llm.MaxPicturePayloadBytes {
+		t.Fatalf("inline bytes: %d, err=%v", len(data), err)
+	}
+	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
 	}
 }

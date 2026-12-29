@@ -277,7 +277,7 @@ func (h *Handler) checkInlineFiles(ctx context.Context) error {
 // ImagesRefused identifies an attachment request rejected before generation.
 func ImagesRefused(err error) bool {
 	var ae *apiError
-	return errors.Is(err, errInlineFilesUnsupported) || (errors.As(err, &ae) && ae.code == "model_not_multimodal")
+	return errors.Is(err, errInlineFilesUnsupported) || (errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "picture_budget_exceeded"))
 }
 
 // ensureModels fetches the remote model catalog once. It doubles as the

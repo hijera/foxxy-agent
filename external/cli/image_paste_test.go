@@ -515,3 +515,135 @@ func TestResumeClearsReturnedFilesAndCancelsPaste(t *testing.T) {
 		t.Fatal("resumed session inherited a file or a clipboard operation")
 	}
 }
+
+func TestResumeDuringQueueReturn(t *testing.T) {
+	a := newReasoningAppOver(t, func(base backend) backend { return base })
+	orig := a.sessionID
+	dest, err := a.mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: a.config().Paths.CWD})
+	if err != nil || dest.SessionID == orig {
+		t.Fatalf("new session: %v", err)
+	}
+	// A /queue drop started before /resume. Its answer arrives while the
+	// asynchronous list of destinations is being prepared for this session.
+	a.onSubmit("/resume")
+	a.applyQueueResult(queueResult{action: "drop", text: "private A [image #5]", images: []acp.ImagePartRef{{Marker: 5, Name: "private.png", DataURL: "data:image/png;base64,AAAA"}}})
+	if !strings.Contains(a.editor.PendingText(), "private A") || len(a.imagePartsFor(a.editor.PendingText())) != 1 {
+		t.Fatal("missing initial draft")
+	}
+	a.resumeInto(dest.SessionID)
+	for a.switching {
+		select {
+		case m := <-a.updatesCh:
+			a.applyLoopMessage(m)
+		case <-time.After(5 * time.Second):
+			t.Fatal("waiting for session")
+		}
+	}
+	if a.sessionID != dest.SessionID {
+		t.Fatal("wrong session")
+	}
+	if s := a.editor.PendingText(); strings.Contains(s, "private A") {
+		t.Fatalf("destination editor inherited %q from origin, resolves %d images", s, len(a.imagePartsFor(s)))
+	}
+}
+
+type delayedQueueBackend struct {
+	*dropBackend
+	reject   chan struct{}
+	giveBack chan struct{}
+}
+
+func (b *delayedQueueBackend) EnqueueFollowUpWithMode(ctx context.Context, sid, text, source string, mode session.QueueMode, parts []acp.ImagePartRef) (session.QueuedMessage, bool, string, error) {
+	<-b.reject
+	return session.QueuedMessage{}, false, "", errors.New("admission closed")
+}
+func (b *delayedQueueBackend) TakeBackQueuedTurnMessage(sid, id string) (session.QueuedMessage, []session.QueuedMessage, error) {
+	<-b.giveBack
+	return b.dropBackend.TakeBackQueuedTurnMessage(sid, id)
+}
+
+func TestDropDuringQueueRefusal(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	pic := acp.ImagePartRef{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}
+	row := session.QueuedMessage{ID: "q", Text: "second message", ImageParts: []acp.ImagePartRef{pic}}
+	listing := row
+	listing.ImageParts = []acp.ImagePartRef{{Name: pic.Name, EncodedBytes: len(pic.DataURL)}}
+	mgr := &delayedQueueBackend{&dropBackend{rows: []session.QueuedMessage{listing}, taken: row}, make(chan struct{}), make(chan struct{})}
+	a.mgr = mgr
+	// First draft has 32 small, independently attached images taken back
+	// from the queue. Submit, then take another row back before the reply.
+	var files []acp.ImagePartRef
+	for i := 0; i < maxPastedImages; i++ {
+		files = append(files, pic)
+	}
+	a.restoreDraftImages(files)
+	a.enqueuePromptWithMode("first message", session.QueueModeSteer, false)
+	a.dispatchQueueCommand("drop 1")
+	receive := func() {
+		t.Helper()
+		select {
+		case m := <-a.updatesCh:
+			a.applyLoopMessage(m)
+		case <-time.After(time.Second * 5):
+			t.Fatal("queue response did not arrive")
+		}
+	}
+	receive() // Listing, may issue DELETE if the client thinks it has room.
+	deleting := a.returningImages.count > 0
+	close(mgr.reject)
+	receive() // Admission refused. 32 files return to the editor.
+	close(mgr.giveBack)
+	if deleting {
+		receive()
+	}
+	a.workers.Wait()
+	if len(a.draftImages) != maxPastedImages || !strings.Contains(a.editor.PendingText(), "first message") {
+		t.Fatal("missing refused draft")
+	}
+	if mgr.takenID != "" && !strings.Contains(a.editor.PendingText(), row.Text) {
+		t.Fatalf("row %q was removed despite full reservation; editor lost %q and its file", mgr.takenID, row.Text)
+	}
+}
+
+func TestLargerThanAnnouncedDropWaitsForRoom(t *testing.T) {
+	a := multimodalApp(t)
+	for i := 0; i < maxPastedImages; i++ {
+		a.attachImage([]byte("one"), "image/png", "one.png")
+	}
+	before := a.editor.PendingText()
+	other := acp.ImagePartRef{Name: "other.png", DataURL: "data:image/png;base64,AAAA", Marker: 1}
+	a.applyQueueResult(queueResult{action: "drop", text: "other [image #1]", images: []acp.ImagePartRef{other}})
+	if a.editor.PendingText() != before || len(a.pasted)+len(a.draftImages) > maxPastedImages {
+		t.Fatal("oversized reply displaced the draft or exceeded the paste limit")
+	}
+	a.editor.SetText("")
+	a.applyQueueResult(queueResult{action: "enqueue", text: before, images: a.imagePartsFor(before)})
+	text := a.editor.PendingText()
+	if files := a.imagePartsFor(text); !strings.Contains(text, "other") || len(files) != 1 || files[0].Name != other.Name {
+		t.Fatalf("returned row not restored: %q, %d files", text, len(files))
+	}
+}
+
+func TestPictureBudgetRefusalRestoresDraft(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.mgr = &dropBackend{}
+	for i := 0; i < 2; i++ {
+		a.attachImage([]byte("x"), "image/png", "local.png")
+	}
+	text := "look " + a.editor.PendingText()
+	a.editor.SetText("")
+	file := acp.ImagePartRef{Name: "other.png", DataURL: "data:image/png;base64,AAAA"}
+	files := []acp.ImagePartRef{file}
+	a.holdPromptImages(text, files, 1)
+	row := newUserMessage(a.theme, inertImageMarkers(text))
+	a.chat.AddChild(row)
+	a.applyLoopMessage(updateMsg{sessionID: a.sessionID, update: turnDone{
+		sessionID: a.sessionID, text: text, row: row, images: append(files, a.imagePartsFor(text)...), err: session.ErrPictureBudget,
+	}})
+	if a.editor.PendingText() != text || len(a.imagePartsFor(text)) != 2 || len(a.draftImages) != 1 || a.draftImages[0] != file || a.sendingImages != (imageBudget{}) {
+		t.Fatal("the complete draft was not restored on refusal")
+	}
+}
