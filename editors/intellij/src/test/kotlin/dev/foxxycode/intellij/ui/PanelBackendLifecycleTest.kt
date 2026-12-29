@@ -4,12 +4,49 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PanelBackendLifecycleTest {
+    @Test
+    fun `keeping work running leaves the same backend attached on reopen`() {
+        val panel = PanelBackendLifecycle({ true }, { calls.add("start") }, { calls.add("stop") }) { _, _, reply ->
+            reply(false)
+        }
+        panel.visibilityChanged(false)
+        panel.visibilityChanged(true)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `late confirmation after reopen cannot stop the project`() {
+        lateinit var answer: (Boolean) -> Unit
+        val panel = PanelBackendLifecycle({ true }, { calls.add("start") }, { calls.add("stop") }) { _, _, reply -> answer = reply }
+        panel.visibilityChanged(false)
+        panel.visibilityChanged(true)
+        answer(true)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `restart asks once and only continues on confirmation even with stop on hide disabled`() {
+        lateinit var answer: (Boolean) -> Unit
+        val panel = PanelBackendLifecycle({ false }, {}, {}) { restart, _, reply ->
+            calls.add("check $restart")
+            answer = reply
+        }
+        panel.restart { calls.add("cancelled") }
+        panel.restart { calls.add("duplicate") }
+        answer(false)
+        panel.restart { calls.add("restart") }
+        answer(true)
+        answer(true)
+        assertEquals(listOf("check true", "check true", "restart"), calls)
+    }
+
     private var stopOnClose = false
     private val calls = mutableListOf<String>()
     private val lifecycle = PanelBackendLifecycle(
         shouldStop = { stopOnClose },
         start = { calls.add("start") },
         stop = { calls.add("stop") },
+        confirm = { _, _, reply -> reply(true) },
     )
 
     @Test

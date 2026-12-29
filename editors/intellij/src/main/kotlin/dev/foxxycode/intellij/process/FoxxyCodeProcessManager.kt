@@ -103,6 +103,23 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         })
     }
 
+    /** A probe is advisory and belongs to exactly one launch. Never wait on the EDT. */
+    internal fun checkActivity(reply: (BackendActivity, () -> Boolean) -> Unit) {
+        val target = handler
+        val ticket = launchGate.ticket()
+        val current = { !project.isDisposed && launchGate.isCurrent(ticket) && handler === target }
+        if (target == null || target.isProcessTerminated) {
+            reply(BackendActivity.IDLE, current)
+            return
+        }
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val activity = BackendActivity.probe(target)
+            ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) reply(activity, current)
+            }
+        }
+    }
+
     fun restart(
         onReady: (String) -> Unit,
         onError: (String) -> Unit,
@@ -181,6 +198,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         cmd.withEnvironment(proxy.env)
         val token = java.util.UUID.randomUUID().toString()
         cmd.withEnvironment("FOXXYCODE_IDE_EXECUTOR_TOKEN", token)
+        cmd.withEnvironment("FOXXYCODE_IDE_LIFECYCLE", "1")
         cmd.withWorkDirectory(project.basePath ?: System.getProperty("user.home"))
 
         indicator.text = FoxxyCodeBundle.message(backendKind.messageKey("process.indicator.launching"), host, port.toString())
@@ -195,10 +213,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
                 override fun readerOptions(): BaseOutputReader.Options =
                     BaseOutputReader.Options.forMostlySilentProcess()
             }
-            // `foxxycode http` blocks in ListenAndServe with no signal handling, so a soft kill would
-            // be reported as delivered and the hard one skipped - leaving the backend alive. With it
-            // off, destroyProcess() goes straight to the recursive kill, which also takes down the
-            // shells and MCP servers the backend spawned.
+            // Normal shutdown uses stdin EOF. An explicit destroy remains a hard fallback.
             h.setShouldKillProcessSoftly(false)
             stage("process_launch_end")
             h.addProcessListener(object : ProcessAdapter() {
@@ -474,11 +489,7 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         baseUrl = null
         if (h != null && !h.isProcessTerminated) {
             terminating.addIfAbsent(h)
-            try {
-                h.destroyProcess()
-            } catch (e: Exception) {
-                log.warn("Error stopping FoxxyCode", e)
-            }
+            // The reaper closes stdin off the EDT and waits before killing the tree.
         }
     }
 
@@ -536,10 +547,10 @@ class FoxxyCodeProcessManager(private val project: Project) : Disposable {
         private const val MAX_REMEMBERED_OUTPUT = 20
 
         /** How long a relaunch waits for the outgoing backend to release its port. */
-        private const val RESTART_WAIT_MS = 2_500L
+        private const val RESTART_WAIT_MS = 5_000L
 
         /** How long project close waits for the backend, on a pooled thread. */
-        private const val DISPOSE_WAIT_MS = 3_000L
+        private const val DISPOSE_WAIT_MS = 5_000L
 
         fun getInstance(project: Project): FoxxyCodeProcessManager =
             project.getService(FoxxyCodeProcessManager::class.java)

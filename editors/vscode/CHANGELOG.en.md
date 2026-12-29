@@ -8,7 +8,7 @@
 
 # FoxxyCode for VS Code changes
 
-## Unreleased — 2026-12-28
+## 0.3.80 — 2026-12-28
 
 **Continuing a long task.**
 When a single turn fills the model’s context window, the agent can summarize earlier steps and continue working. This also helps when the request still exceeds the limit after `/compact`. An empty reply no longer triggers another summary of the same step.

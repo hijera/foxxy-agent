@@ -3,10 +3,8 @@ package dev.foxxycode.intellij.process
 /**
  * Turns "we told the backend to die" into "the backend is dead".
  *
- * `foxxycode http` blocks in `ListenAndServe` with no signal handling and no shutdown endpoint,
- * and on Windows a child does not die with the IDE that spawned it. Signalling without waiting
- * therefore leaves an orphan that keeps its port — and, before the binary was staged out of the
- * plugin directory, kept the plugin folder undeletable through the next update.
+ * The bundled server shuts down on stdin EOF. Older binaries and stuck children still
+ * need a bounded fallback, especially on Windows where they can outlive the IDE.
  *
  * Deliberately free of IntelliJ types so the sequencing is unit-testable against a fake.
  */

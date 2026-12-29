@@ -7,7 +7,12 @@
 
 # FoxxyCode plugin changes
 
-## Unreleased — 2026-12-28
+## Unreleased — 2026-12-29
+
+**Check before stopping FoxxyCode.**
+If a request or background task is running, you can keep it running instead of interrupting it on restart. The same choice appears when hiding the panel with automatic stop enabled. The plugin gives FoxxyCode time to close connections and stop its tasks before forcing it to exit.
+
+## 0.3.80 — 2026-12-28
 
 **Continuing a long task.**
 When a single turn fills the model’s context window, the agent can summarize earlier steps and continue working. This also helps when the request still exceeds the limit after `/compact`. An empty reply no longer triggers another summary of the same step.

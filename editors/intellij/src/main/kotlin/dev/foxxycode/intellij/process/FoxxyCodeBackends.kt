@@ -76,7 +76,12 @@ object FoxxyCodeBackends {
     fun asKillable(handler: KillableProcessHandler): ProcessReaper.Killable =
         object : ProcessReaper.Killable {
             override fun signal() {
-                if (!handler.isProcessTerminated) handler.destroyProcess()
+                if (handler.isProcessTerminated) return
+                try {
+                    handler.process.outputStream.close()
+                } catch (e: java.io.IOException) {
+                    LOG.warn("Could not close the FoxxyCode control pipe", e)
+                }
             }
 
             // Waits on the OS process rather than ProcessHandler.waitFor(), which asserts it is

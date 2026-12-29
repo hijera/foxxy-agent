@@ -74,6 +74,8 @@ type Options struct {
 
 // LocalEditorOptions are the settings the IDE-compatible startup needs.
 type LocalEditorOptions struct {
+	// ParentControlled marks a child whose lifetime is bound to the IDE's stdin pipe.
+	ParentControlled bool
 	// ExplicitCWD seeds the current project from --cwd or FOXXYCODE_CWD.
 	ExplicitCWD bool
 }

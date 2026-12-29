@@ -40,7 +40,10 @@ IDE  ──tool window──▶  JBCefBrowser  ──http──▶  foxxycode ht
   project root so the agent works on the open project.
 - Enable **Settings | Tools | FoxxyCode | Stop the process when the FoxxyCode tab is closed** to
   stop the backend when the tool window is closed or hidden and restart it on reopening. This is
-  off by default. Closing interrupts running turns and background tasks; saved sessions remain.
+  off by default. Like **Restart**, this checks for running turns and background tasks first.
+  **Keep running** cancels the stop. On confirmation, the plugin closes the child process's
+  stdin pipe to request orderly shutdown and allows five seconds before a forced stop.
+  Saved sessions remain on disk.
 - The bundled binary is a **full-feature build** (`http ui scheduler memory`), produced by the
   `foxxycodeGoBuild_*` Gradle tasks from the repo root.
 

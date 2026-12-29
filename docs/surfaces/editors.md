@@ -27,7 +27,9 @@ In IntelliJ, **Suggest Code at Caret** is available from the editor context menu
 
 The panel talks to its own loopback server, so it shares sessions with the console and the browser through the home directory, not through the network. Build and packaging are in [editors/intellij/README.md](../../editors/intellij/README.md) and [editors/vscode/README.md](../../editors/vscode/README.md); how the JCEF panel hosts the SPA is in [Embedding the UI in IntelliJ](../contributing/intellij-embedding.md).
 
-In IntelliJ, **Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** optionally stops the backend when its tool window is closed or hidden. It is off by default. When enabled, closing also interrupts the FoxxyCode backend's running turns and background tasks; reopening the panel starts it again. A shared Coddy daemon detaches instead and keeps running. Saved sessions stay on disk. The setting takes effect on the next close and is shared across projects. Explicitly requesting an inline code suggestion can still start the backend while the panel is hidden.
+In IntelliJ, **Restart** checks every chat in the project's FoxxyCode process. If a request or background task is running, or the process cannot report its status, the dialog defaults to **Keep running**. **Interrupt and restart** cancels that work. The plugin gives FoxxyCode up to five seconds to shut down before forcing it to exit. Saved sessions stay on disk.
+
+**Settings → Tools → FoxxyCode → Stop the process when the FoxxyCode tab is closed** applies the same check when you close or hide the panel. **Keep running** leaves the process running with the panel hidden. After a stop, reopening the panel starts it again. The setting is off by default, applies across projects and takes effect the next time you close the panel. An explicit inline completion can still start the process while the panel is hidden. A shared Coddy daemon stays running when the panel disconnects.
 
 ![The optional process shutdown checkbox in IntelliJ settings](../assets/editors/intellij-stop-on-tab-close-disabled-dark-1280.png)
 
