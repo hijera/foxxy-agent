@@ -386,3 +386,26 @@ func TestRejectedChangesMode(t *testing.T) {
 		t.Fatalf("rejected 21 pictures, mode switched from %s to %s", before, after)
 	}
 }
+
+func TestQueueFullLeavesModeUnchanged(t *testing.T) {
+	s := runningQueueStand(t, false)
+	st := s.srv.mgr.SessionByID(s.sessionID)
+	before := st.GetMode()
+	for i := 0; i < session.MaxQueuedMessages; i++ {
+		if _, err := st.EnqueueMessage("wait"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserved := st.ReserveQueuedMessages()
+	defer st.CommitQueuedMessages(len(reserved))
+	if len(reserved) != session.MaxQueuedMessages || len(st.QueuedMessages()) != 0 {
+		t.Fatal("expected only reserved slots")
+	}
+	status, out := postQueue(t, s, `{"text":"/ask\ninspect","require_inline_files":true,"inline_files":[{"name":"a.png","data_url":"`+queueFeatureImage+`"}]}`)
+	if status != 409 || out["error"].(map[string]any)["code"] != "queue_full" {
+		t.Fatalf("fixture %d %v", status, out)
+	}
+	if after := st.GetMode(); after != before {
+		t.Fatalf("rejected 409 queue_full changed mode %q -> %q", before, after)
+	}
+}

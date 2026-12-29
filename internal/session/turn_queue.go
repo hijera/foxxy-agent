@@ -269,12 +269,20 @@ func (s *State) QueueVersion() uint64 {
 	return s.queueVersion
 }
 
+// Wait for any settings-bearing admission to commit or release its slot.
+// Do not hold queueMu while settings are published to observers.
+func (s *State) lockQueueBoundary() {
+	s.queueAdmission.Lock()
+	s.queueMu.Lock()
+	s.queueAdmission.Unlock()
+}
+
 // OpenMessageQueue accepts follow-ups for the turn that is starting.
 //
 // A new turn accepts follow-ups. Unread steer messages from an earlier turn
 // are dropped; after_turn messages retained by Stop remain waiting.
 func (s *State) OpenMessageQueue() {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	// Reopening an already-open queue drops old steer work. A closed queue can
 	// hold a message retained by Stop whose mode was changed while idle; keep
 	// that edit for the next turn.
@@ -295,7 +303,7 @@ func (s *State) OpenMessageQueue() {
 // the turn's own release must not then spend a version and a frame on saying so
 // a second time.
 func (s *State) CloseMessageQueue() []QueuedMessage {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	left := takeSteer(s.queue)
 	changed := s.queueOpen || len(left) > 0
 	s.queue = keepAfterTurn(s.queue)
@@ -339,15 +347,21 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if err != nil {
 		return QueuedMessage{}, err
 	}
-	return s.enqueuePrepared(body, mode, parts, lang, pictures)
+	return s.enqueuePrepared(body, mode, parts, lang, pictures, nil)
 }
 
-func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures) (msg QueuedMessage, err error) {
+func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures, apply func()) (msg QueuedMessage, err error) {
 	lang, _ = docs.KnownLang(lang)
+	if apply != nil {
+		s.queueAdmission.Lock()
+	}
 	s.queueMu.Lock()
 	queued := false
 	defer func() {
 		s.queueMu.Unlock()
+		if apply != nil {
+			s.queueAdmission.Unlock()
+		}
 		if queued {
 			s.notifyQueue()
 		}
@@ -357,6 +371,14 @@ func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePa
 	}
 	if len(s.queue)+s.queueReserved >= MaxQueuedMessages {
 		return QueuedMessage{}, ErrQueueFull
+	}
+	if apply != nil {
+		s.queueReserved++
+		s.queueMu.Unlock()
+		func() {
+			defer func() { s.queueMu.Lock(); s.queueReserved-- }()
+			apply()
+		}()
 	}
 	msg = QueuedMessage{
 		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
@@ -528,7 +550,7 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 }
 
 func (s *State) takeQueuedMessagesOrClose(reserve bool) ([]QueuedMessage, bool) {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	taken, remaining := takeSteerBatch(s.queue)
 	switch {
 	case len(taken) > 0:
@@ -557,7 +579,7 @@ func (s *State) takeQueuedMessagesOrClose(reserve bool) ([]QueuedMessage, bool) 
 // Closing the turn would otherwise discard steer rows, and immediately
 // draining the failed batch again could loop on the same error.
 func (s *State) DeferUnreadMessages(unread []QueuedMessage) {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	s.queueOpen = false
 	s.queueReserved = max(0, s.queueReserved-len(unread))
 	s.queue = append(append([]QueuedMessage(nil), unread...), s.queue...)

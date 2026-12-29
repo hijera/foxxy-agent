@@ -61,7 +61,7 @@ type App struct {
 	mgr   backend
 	// settingsVersion is the version of the last settings snapshot shown.
 	settingsVersion uint64
-	settingsTail    chan struct{} // preserve console input order across asynchronous writes
+	settingsTail    map[string]*settingsWrite // per-session writes and submissions waiting for them
 	// The session goal (goal.go): the snapshot on screen and its version; the
 	// versions whose notice was handled already, so the copy of an update that
 	// arrives down a second stream is not printed twice; whether the running
@@ -1010,6 +1010,18 @@ func (a *App) submitPrompt(text string) {
 }
 
 func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
+	if menuAttempt == 0 && a.waitForSettings(text, images, func(body string, files []acp.ImagePartRef) {
+		if a.turnActive || a.remoteTurnActive {
+			a.submitQueueChoiceParts(body, false, files)
+		} else if a.shellActive {
+			a.restoreDraft(body)
+			a.restoreDraftImages(files)
+		} else {
+			a.sendPrompt(body, files, 0)
+		}
+	}) {
+		return
+	}
 	if a.rejectImages(text, images, false) {
 		return
 	}

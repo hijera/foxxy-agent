@@ -378,10 +378,11 @@ type State struct {
 	// queue holds the follow-ups written while the current turn runs, read by
 	// the ReAct loop at its next step (turn_queue.go). queueOpen gates admission;
 	// after_turn messages can remain after Stop, but none survives a restart.
-	queueMu       sync.Mutex
-	queue         []QueuedMessage
-	queueOpen     bool
-	queueReserved int // slots for unread batches that may have to be returned
+	queueAdmission sync.Mutex // serializes settings-bearing writes with the turn boundary
+	queueMu        sync.Mutex
+	queue          []QueuedMessage
+	queueOpen      bool
+	queueReserved  int // slots for unread batches that may have to be returned
 	// queueVersion counts the changes, so a client told about the queue down
 	// two different connections can tell which answer is the newer one.
 	queueVersion uint64

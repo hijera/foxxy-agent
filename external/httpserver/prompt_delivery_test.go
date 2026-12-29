@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -147,5 +149,109 @@ func TestRemoteRefusesMissingDataAndFailedAttachmentWrite(t *testing.T) {
 	prompt.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}
 	if err := send(); !remote.ImagesRefused(err) || len(ran) != 1 {
 		t.Fatalf("SSE save error: %v, runs=%d", err, len(ran))
+	}
+}
+
+func TestDeletedSessionBeforeInlineValidation(t *testing.T) {
+	root := t.TempDir()
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	cfg := &config.Config{Agent: config.Agent{Model: "stub/eyes"}, Models: []config.ModelEntry{{Model: "stub/eyes", Multimodal: true}}}
+	mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		t.Fatal("unexpected turn")
+		return "", nil
+	}, slog.Default(), root, store)
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	sn, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(store.SessionPath(sn.SessionID), "session.json")); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"agent","input":"hello","require_inline_files":true,"inline_files":[{"data_url":"bad"}]}`))
+	req.Header.Set("X-FoxxyCode-Session-ID", sn.SessionID)
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, req)
+	if w.Code != 404 {
+		t.Fatalf("expected deleted bundle to win over attachment errors, got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSaveBeforeSettingsCommit(t *testing.T) {
+	ts, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "start"}}}, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	before := st.GetSelectedToolset()
+	dir := st.GetPersistedSessionDir()
+	assets := session.AssetsPath(dir)
+	if err := os.Rename(assets, filepath.Join(dir, "assets-old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(assets, []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"input":"inspect","model":"agent","require_inline_files":true,"metadata":{"toolset":"lean"},"inline_files":[{"name":"a.png","data_url":"`+queueFeatureImage+`"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", sid)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "attachment_save_failed") {
+		t.Fatalf("fixture %s", raw)
+	}
+	if got := st.GetSelectedToolset(); got != before {
+		t.Fatalf("attachment_save_failed changed toolset %q -> %q", before, got)
+	}
+}
+
+func TestSaveFailurePreservesOnce(t *testing.T) {
+	runs := make(chan string, 4)
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(st *session.State) { runs <- st.EffectiveToolset() })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}}}
+	send := func() error { _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); return err }
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	<-runs
+	lean := "lean"
+	if _, err := h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &lean, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	dir := mgr.SessionByID(sid).GetPersistedSessionDir()
+	assets := session.AssetsPath(dir)
+	if err := os.Rename(assets, filepath.Join(dir, "assets-old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(assets, []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}
+	if err := send(); !remote.ImagesRefused(err) || len(runs) != 0 {
+		t.Fatalf("fixture %v", err)
+	}
+	if err := os.Remove(assets); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "assets-old"), assets); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-runs; got != lean {
+		t.Fatalf("retry after failed save used toolset %q instead of lean", got)
 	}
 }

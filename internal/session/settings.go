@@ -249,14 +249,31 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 	if err != nil {
 		return acp.SessionSettings{}, "", err
 	}
-	notice := m.writeSettings(sessionID, st, ch, values)
+	notice, modeChanged := m.writeSettings(st, ch, values)
+	return m.publishSettingsChange(sessionID, st, ch, notice, modeChanged), notice, nil
+}
+
+// Publish outside queue admission. An observer can itself enqueue a
+// message or stop the running turn.
+func (m *Manager) publishSettingsChange(sessionID string, st *State, ch SettingsChange, notice string, modeChanged bool) acp.SessionSettings {
+	if ch.Turns == 0 {
+		if sender := m.currentSender(); modeChanged && sender != nil {
+			if err := sender.SendSessionUpdate(sessionID, acp.ModeUpdate{
+				SessionUpdate: acp.UpdateTypeCurrentModeUpdate,
+				CurrentModeID: st.GetMode(),
+			}); err != nil {
+				m.log.Warn("failed to send mode update", "error", err)
+			}
+		}
+		m.sendConfigOptionUpdate(sessionID, st)
+	}
 	m.keepIfLetGo(sessionID, st)
 	source := strings.TrimSpace(ch.Source)
 	if source == "" {
 		source = "unknown"
 	}
 	m.log.Info("session settings changed", "session", sessionID, "source", source, "change", notice)
-	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source), notice, nil
+	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source)
 }
 
 // noteSettingsChange leaves the notice of a change the agent made itself in
@@ -369,14 +386,14 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 
 // writeSettings applies validated values and returns the notice describing
 // the change.
-func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, values map[string]string) string {
+func (m *Manager) writeSettings(st *State, ch SettingsChange, values map[string]string) (string, bool) {
 	cfg := m.activeCfg()
 	names := sortedSettings(values)
 	if ch.Turns > 0 {
 		for _, name := range names {
 			st.ArmTurnOverride(name, values[name], ch.Turns)
 		}
-		return settingsNotice(values, names, turnsScope(ch.Turns))
+		return settingsNotice(values, names, turnsScope(ch.Turns)), false
 	}
 	modeChanged := false
 	for _, name := range names {
@@ -412,16 +429,7 @@ func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, 
 		}
 		st.ClearTurnOverride(name)
 	}
-	if sender := m.currentSender(); modeChanged && sender != nil {
-		if err := sender.SendSessionUpdate(sessionID, acp.ModeUpdate{
-			SessionUpdate: acp.UpdateTypeCurrentModeUpdate,
-			CurrentModeID: values[SettingMode],
-		}); err != nil {
-			m.log.Warn("failed to send mode update", "error", err)
-		}
-	}
-	m.sendConfigOptionUpdate(sessionID, st)
-	return settingsNotice(values, names, "for this session")
+	return settingsNotice(values, names, "for this session"), modeChanged
 }
 
 // turnsScope names a number of turns the way a notice says it.

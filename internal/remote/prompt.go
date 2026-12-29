@@ -209,7 +209,11 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if res.StatusCode == http.StatusConflict && sessionBusyPayload(payload) {
 			return nil, fmt.Errorf("remote foxxycode: %w", ErrSessionBusy)
 		}
-		return nil, h.remoteError(res, payload)
+		replyErr := h.remoteError(res, payload)
+		if ImagesRefused(replyErr) {
+			restore, uncertain = true, false
+		}
+		return nil, replyErr
 	}
 
 	// The HTTP headers can precede command parsing. A failed or truncated
@@ -227,6 +231,9 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	switch {
 	case turn.turnErr != nil:
+		if ImagesRefused(turn.turnErr) {
+			restore, uncertain = true, false
+		}
 		return nil, turn.turnErr
 	case turn.done || cancelled:
 		uncertain = !turn.done

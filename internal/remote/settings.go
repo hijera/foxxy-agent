@@ -151,30 +151,31 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		}
 	}
 	h.mu.Lock()
+	// A reply includes the entire snapshot. A newer write may have
+	// completed while this request was in flight, even if one of the
+	// PATCHes raced the creation of the session and returned 404.
 	var superseded map[string]bool
 	for i, field := range settingNames {
-		if settingValue(ch, field) == nil {
-			continue
-		}
 		if st.lastWrite[i] > seq {
 			if superseded == nil {
 				superseded = make(map[string]bool)
 			}
 			superseded[field] = true
-		} else {
+		} else if settingValue(ch, field) != nil {
 			st.lastWrite[i] = seq
 		}
 	}
-	if isNotFound(err) {
-		if len(superseded) > 0 {
-			remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
-			if len(remaining) == 0 {
-				snap := h.localSettingsLocked(sid, st)
-				h.mu.Unlock()
-				return snap, nil
-			}
-			ch = remaining[0]
+	if len(superseded) > 0 {
+		remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
+		if len(remaining) == 0 {
+			snap := h.localSettingsLocked(sid, st)
+			h.mu.Unlock()
+			return snap, nil
 		}
+		ch = remaining[0]
+		st.keepNewerSettings(&out.Settings, superseded)
+	}
+	if isNotFound(err) {
 		if ch.Turns == 0 {
 			st.supersedePending(ch)
 			if ch.Model != nil {
@@ -208,9 +209,34 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		return snap, nil
 	}
 	st.supersedePending(ch)
+	h.mirrorSettingsLocked(st, out.Settings)
 	h.mu.Unlock()
-	h.mirrorSettings(sid, out.Settings)
 	return out.Settings, nil
+}
+
+func (st *sessionState) keepNewerSettings(snap *acp.SessionSettings, fields map[string]bool) {
+	if fields[session.SettingModel] {
+		snap.Model = st.modelID
+		snap.ReasoningChoices = st.reasoningChoices
+	}
+	if fields[session.SettingReasoning] {
+		snap.Reasoning = st.reasoning
+	}
+	if fields[session.SettingToolset] {
+		snap.Toolset = st.toolset
+	}
+	if fields[session.SettingMode] {
+		snap.Mode = st.mode
+	}
+	if fields[session.SettingPermissionMode] {
+		snap.PermissionMode = st.permissionMode
+	}
+	snap.Overrides = slices.DeleteFunc(snap.Overrides, func(o acp.TurnOverride) bool { return fields[o.Setting] })
+	for _, o := range st.overrides {
+		if fields[o.Setting] {
+			snap.Overrides = append(snap.Overrides, o)
+		}
+	}
 }
 
 // EnqueueFollowUp queues what the operator typed during a remote turn. The

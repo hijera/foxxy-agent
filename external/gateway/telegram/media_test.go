@@ -1025,3 +1025,55 @@ func TestPrivateCaptionWithPath(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupCaptionPath(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	msg := mustMedia(t, f, tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: -100, ChatType: "group", UserID: 9}, Type: "document", Data: []byte("notes"), FileName: "notes.txt", Caption: "package /src/@tgfake_bot/index.ts"})
+	msg.CaptionEntities = nil
+	b.dispatch(t.Context(), f.api, msg)
+	b.drain()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.prompts) > 0 {
+		t.Fatalf("unaddressed caption started a turn with prompts %q and %d file groups", r.prompts, len(r.images))
+	}
+}
+
+func TestMediaReplyCancellation(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	msg := mustMedia(t, f, tgfake.IncomingMedia{IncomingMessage: tgfake.IncomingMessage{ChatID: 9, UserID: 9}, Type: "document", Data: []byte("notes"), FileName: "notes.txt"})
+	api := *f.api
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	notified := false
+	api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getFile"):
+			return nil, errors.New("connection reset by peer")
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			notified = true
+			cancel()
+			_, bounded := r.Context().Deadline()
+			if !bounded || r.Context().Err() == nil || len(b.mediaSlots) > 0 {
+				t.Error("failure notice should be bounded, cancellable and hold no media slot")
+			}
+			return nil, context.Canceled
+		default:
+			return http.DefaultTransport.RoundTrip(r)
+		}
+	})}
+	b.processMessage(ctx, &api, msg, privateKey(9))
+	if !notified {
+		t.Fatal("missing failure notice")
+	}
+}
+
+func TestGroupCaptionRemovesOnlyAddressedMention(t *testing.T) {
+	const text = "🌍 @tgfake_bot check /src/@tgfake_bot/index.ts"
+	for _, entities := range [][]tgbotapi.MessageEntity{nil, {{Type: "mention", Offset: 3, Length: 11}}} {
+		msg := &tgbotapi.Message{Caption: text, CaptionEntities: entities}
+		if got := addressedText(msg, "tgfake_bot"); got != "🌍  check /src/@tgfake_bot/index.ts" {
+			t.Errorf("caption with %v: %q", entities, got)
+		}
+	}
+}

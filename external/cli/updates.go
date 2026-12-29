@@ -66,7 +66,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			r := a.otherReturns[u.sessionID]
 			draft, independent := submittedDraft(u.text, u.images)
 			r.holdPromptImages(u.text, independent, -1)
-			if refused {
+			if refused || (u.menuAttempt == 0 && !u.woken && errors.Is(u.err, remote.ErrSessionBusy)) {
 				r.holdReturn(queueResult{text: draft, images: u.images})
 			}
 			a.saveReturns(u.sessionID, r)

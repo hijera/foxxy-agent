@@ -1489,6 +1489,9 @@ type PromptRunOpts struct {
 	RequirePictures bool
 	// PreparedPictures is set when delivery was checked before opening a stream.
 	PreparedPictures *PreparedPictures
+	// SavedImageParts are the originals written under the HTTP composer's
+	// turn lock, before applying profile settings and opening the stream.
+	SavedImageParts []llm.ImagePart
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
@@ -2015,24 +2018,23 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, err
 	}
 	var turnSettings []SettingsChange
-	if operatorTurn {
-		if opts != nil && opts.SettingsTaken {
-			turnSettings = opts.TurnSettings
-		} else {
-			// A messenger user who is not the bot's admin changes the
-			// settings of the chat's session only.
-			restricted := opts != nil && opts.Restriction != nil
-			taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted, len(params.ImageParts) > 0)
-			if err != nil {
-				return nil, err
-			}
-			if taken.Handled {
-				AnnounceSettingsNotice(sender, params.SessionID, taken.Notice)
-				return &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn, SettingsNotice: taken.Notice}, nil
-			}
-			params.Prompt = taken.Prompt
-			turnSettings = taken.TurnChanges
+	takeCommands := operatorTurn && (opts == nil || !opts.SettingsTaken)
+	if operatorTurn && opts != nil && opts.SettingsTaken {
+		turnSettings = opts.TurnSettings
+	}
+	restricted := opts != nil && opts.Restriction != nil
+	// Only text-only submissions can be handled without a turn. A
+	// prompt with files takes its commands after the originals are safe.
+	if takeCommands && len(params.ImageParts) == 0 {
+		taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted, false)
+		if err != nil {
+			return nil, err
 		}
+		if taken.Handled {
+			AnnounceSettingsNotice(sender, params.SessionID, taken.Notice)
+			return &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn, SettingsNotice: taken.Notice}, nil
+		}
+		params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
 	}
 
 	// The first prompt that is more than settings commands writes a deferred
@@ -2055,6 +2057,28 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, err
 	}
 	defer finish()
+
+	var parts []llm.ImagePart
+	if len(params.ImageParts) != 0 {
+		if opts != nil && opts.SkipTurnLock {
+			parts = opts.SavedImageParts
+		}
+		if len(parts) == 0 {
+			parts = inlineImageParts(params.ImageParts)
+			if err := SavePartsToAssets(parts, state.GetPersistedSessionDir()); err != nil {
+				m.log.Warn("save uploaded files to assets", "error", err)
+				return nil, ErrAttachmentSave
+			}
+		}
+		prepared.Apply(parts)
+		if takeCommands {
+			taken, err := m.takeSettingsCommands(turnCtx, params.SessionID, params.Prompt, "command", restricted, true)
+			if err != nil {
+				return nil, err
+			}
+			params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
+		}
+	}
 
 	if operatorTurn {
 		// Installed under the turn lock, so the turn this prompt starts is the
@@ -2150,7 +2174,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// A restricted turn (a messenger user who is not the bot's admin) does not
 	// run a plan: running one switches the session's mode, which is the
 	// admins' to change. Its text goes to the model as an ordinary prompt.
-	restricted := opts != nil && opts.Restriction != nil
 	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted {
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
@@ -2158,20 +2181,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
 	}
 
-	var parts []llm.ImagePart
-	if len(params.ImageParts) > 0 {
-		if opts != nil && opts.RequirePictures {
-			cfg := m.activeCfg()
-			if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
-				return nil, &FileModelError{Model: model}
-			}
+	if len(parts) > 0 && opts != nil && opts.RequirePictures {
+		cfg := m.activeCfg()
+		if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
+			return nil, &FileModelError{Model: model}
 		}
-		parts = inlineImageParts(params.ImageParts)
-		if err := SavePartsToAssets(parts, sessionDir); err != nil {
-			m.log.Warn("save uploaded files to assets", "error", err)
-			return nil, ErrAttachmentSave
-		}
-		prepared.Apply(parts)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())

@@ -1267,14 +1267,6 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 		return
 	}
-	if body.RequireInlineFiles {
-		for i, file := range body.InlineFiles {
-			if err := session.ValidateInlineFile(file.DataURL); err != nil {
-				s.queueError(w, http.StatusBadRequest, "invalid_request", fmt.Errorf("inline_files[%d]: %w", i, err))
-				return
-			}
-		}
-	}
 	ctx := r.Context()
 	st, sid, createdNew, err := s.resolveSession(ctx, r)
 	if err != nil {
@@ -1314,6 +1306,16 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
+	}
+	if body.RequireInlineFiles {
+		for i, file := range body.InlineFiles {
+			if err := session.ValidateInlineFile(file.DataURL); err != nil {
+				s.queueError(w, http.StatusBadRequest, "invalid_request", fmt.Errorf("inline_files[%d]: %w", i, err))
+				return
+			}
+		}
+	}
+	if httpModelIsFoxxyCodeProfile(model) {
 		// Filesystem hydration belongs outside turn admission: a slow attachment
 		// must not make every other composer send report session_busy.
 		cwdAbs, err := filepath.Abs(st.GetCWD())
@@ -1417,8 +1419,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	}
 	// Check required files before applying settings or committing HTTP 200.
 	var prepared *session.PreparedPictures
+	var originals []llm.ImagePart
 	if body.RequireInlineFiles && len(inlineFiles) > 0 {
-		prepared, err = session.PreparePictures(inlineFilesToImageParts(inlineFiles))
+		originals = inlineFilesToImageParts(inlineFiles)
+		prepared, err = session.PreparePictures(originals)
 		if err != nil {
 			s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", err)
 			return
@@ -1427,6 +1431,15 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
+		// The composer lock covers both storage and settings. A failed
+		// upload must not apply metadata or consume a one-turn choice.
+		if len(originals) > 0 {
+			if err := session.SavePartsToAssets(originals, st.GetPersistedSessionDir()); err != nil {
+				s.log.Warn("save uploaded files to assets", "error", err)
+				writeErrorReply(w, session.ErrAttachmentSave)
+				return
+			}
+		}
 		if !profileChange.Empty() {
 			if _, err := s.mgr.ApplySessionSettings(ctx, sid, profileChange); err != nil {
 				http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
@@ -1456,6 +1469,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		if len(inlineFiles) > 0 {
 			promptOpts.RequirePictures = body.RequireInlineFiles
 			promptOpts.PreparedPictures = prepared
+			promptOpts.SavedImageParts = originals
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}

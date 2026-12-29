@@ -510,12 +510,12 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	}
 	userID := msg.From.ID
 	chatID := msg.Chat.ID
-	text := messageText(msg)
+	text := addressedText(msg, b.botName)
 	items := album
 	if len(items) == 0 {
 		items = []*tgbotapi.Message{msg}
 	} else {
-		text = albumText(items)
+		text = albumText(items, b.botName)
 	}
 
 	// --- Built-in commands ---
@@ -535,7 +535,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	// reaches every session the server keeps, so it is theirs in any chat.
 	// The command may follow the bot's mention ("@bot /think"), which Telegram
 	// does not mark as a command: the words after the mention count too.
-	leading := leadingCommand(stripMention(text, b.botName), b.botName)
+	leading := leadingCommand(text, b.botName)
 	textChangesSettings := changesSettings(msg) || commandChangesSettings(leading)
 	if ((isGroupChat(msg.Chat) && textChangesSettings) || isCommand(msg, "resume") || leading == "resume") && !b.cfg.IsAdmin(userID) {
 		b.log.Debug("telegram: update refused", "reason", "admin-only command", "user", userID, "chat", chatID)
@@ -607,7 +607,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		}
 	}
 	files := inboundFiles(items)
-	if text == "" && len(files) == 0 {
+	if text == "" && len(files) == 0 && msg.ReplyToMessage == nil {
 		b.log.Debug("telegram: update ignored", "reason", "empty message", "user", userID, "chat", chatID)
 		return
 	}
@@ -619,8 +619,6 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		}
 	}
 
-	// Strip @mention prefix if present.
-	text = strings.TrimSpace(stripMention(text, b.botName))
 	// A reply asks about the message it answers: the session receives that
 	// message quoted in front of what the person wrote, and a mention alone
 	// under a reply asks about the quoted message. A settings command and
@@ -657,6 +655,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		return
 	}
 	b.applyInitialModel(ctx2, st)
+	var releaseMedia func()
 
 	// Files go to a model that reads images, the rule the web UI's
 	// attachments follow, and nothing is downloaded for one that does not.
@@ -671,7 +670,8 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		// Hold the slot while the turn retains the encoded attachments.
 		select {
 		case b.mediaSlots <- struct{}{}:
-			defer func() { <-b.mediaSlots }()
+			releaseMedia = sync.OnceFunc(func() { <-b.mediaSlots })
+			defer releaseMedia()
 		case <-ctx2.Done():
 			return
 		}
@@ -684,6 +684,11 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 
 	parts, failed, err := b.downloadFiles(ctx2, bot, files)
 	if err != nil {
+		// A stalled error notice must not block downloads in other chats.
+		releaseMedia()
+		sendCtx, stop := context.WithTimeout(ctx2, 5*time.Second)
+		defer stop()
+		bot = botWithContext(sendCtx, bot)
 		b.log.Warn("telegram: file download failed", "file", failed, "err", err, "session", st.GetID(), "chat", chatID)
 		if ctx2.Err() != nil {
 			return
@@ -749,6 +754,9 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		Restriction:         restriction,
 		Lang:                lang,
 	})
+	if releaseMedia != nil {
+		releaseMedia()
+	}
 	sender.Flush()
 
 	stopReason := ""
@@ -824,7 +832,7 @@ func forAnotherBot(msg *tgbotapi.Message, botName string) bool {
 		}
 	}
 	// A command after a mention is not a bot_command entity.
-	text := strings.TrimSpace(stripMention(msg.Text, botName))
+	text := addressedText(msg, botName)
 	if strings.HasPrefix(text, "/") {
 		match := telegramCommand.FindStringSubmatch(strings.Fields(text)[0])
 		return match != nil && match[2] != "" && !strings.EqualFold(match[2], botName)
@@ -843,26 +851,7 @@ func (b *Bot) shouldRespond(msg *tgbotapi.Message, text string) bool {
 	if reply := msg.ReplyToMessage; reply != nil && reply.From != nil && strings.EqualFold(reply.From.UserName, b.botName) {
 		return true
 	}
-	if len(msg.Entities) == 0 {
-		return stripMention(text, b.botName) != strings.TrimSpace(text)
-	}
-	// Telegram offsets count UTF-16 code units, including in captions.
-	units := utf16.Encode([]rune(msg.Text))
-	for _, e := range msg.Entities {
-		if (e.Type != "mention" && e.Type != "bot_command") || e.Offset < 0 || e.Length <= 0 || e.Offset > len(units)-e.Length {
-			continue
-		}
-		value := string(utf16.Decode(units[e.Offset : e.Offset+e.Length]))
-		if e.Type == "bot_command" {
-			_, target, ok := strings.Cut(value, "@")
-			if ok && strings.EqualFold(target, b.botName) {
-				return true
-			}
-		} else if strings.EqualFold(value, "@"+b.botName) {
-			return true
-		}
-	}
-	return false
+	return addressedText(msg, b.botName) != strings.TrimSpace(text)
 }
 
 // adminOnlyNote answers a group member who is not an admin and tried to
@@ -896,7 +885,7 @@ func commandAfterMention(msg *tgbotapi.Message, botName string) *tgbotapi.Messag
 		return msg
 	}
 	text := strings.TrimSpace(msg.Text)
-	stripped := stripMention(text, botName)
+	stripped := addressedText(msg, botName)
 	if stripped == text || leadingCommand(stripped, botName) == "" {
 		return msg
 	}
@@ -948,26 +937,62 @@ func isCommand(msg *tgbotapi.Message, cmd string) bool {
 	return msg.IsCommand() && strings.EqualFold(msg.Command(), cmd)
 }
 
-// Also handle plain messages without entities, but never a longer user
-// name or an address embedded in a word.
-var telegramMention = regexp.MustCompile(`(?i)(^|[^a-z0-9_]|(?:^|\s)/[a-z0-9_]+)@[a-z0-9_]+`)
+// Without entities accept a separate mention or a command suffix. Neither a
+// path segment nor the user part of an email is an address to the bot.
+var telegramMention = regexp.MustCompile(`(?i)(^|[\s([{,;:!?]|(?:^|\s)/[a-z0-9_]+)@([a-z0-9_]+)`)
 
-func stripMention(text, botName string) string {
+// addressedText removes only the same mentions that authorize group delivery.
+// Telegram entities use UTF-16 offsets in the original, untrimmed caption.
+func addressedText(msg *tgbotapi.Message, botName string) string {
+	msg = withCaptionAsText(msg)
+	text := msg.Text
 	if botName == "" {
-		return text
+		return strings.TrimSpace(text)
 	}
-	return strings.TrimSpace(telegramMention.ReplaceAllStringFunc(text, func(token string) string {
-		before, name, _ := strings.Cut(token, "@")
-		if strings.EqualFold(name, botName) {
-			return before
+	if len(msg.Entities) == 0 {
+		var result strings.Builder
+		start := 0
+		for _, match := range telegramMention.FindAllStringSubmatchIndex(text, -1) {
+			end := match[1]
+			if !strings.EqualFold(text[match[4]:end], botName) || (end < len(text) && strings.ContainsRune("/\\", rune(text[end]))) {
+				continue
+			}
+			result.WriteString(text[start : match[4]-1])
+			start = end
 		}
-		return token
-	}))
+		result.WriteString(text[start:])
+		return strings.TrimSpace(result.String())
+	}
+	units := utf16.Encode([]rune(text))
+	var result []uint16
+	start := 0
+	for _, e := range msg.Entities {
+		if (e.Type != "mention" && e.Type != "bot_command") || e.Offset < start || e.Length <= 0 || e.Offset > len(units)-e.Length {
+			continue
+		}
+		end := e.Offset + e.Length
+		value := string(utf16.Decode(units[e.Offset:end]))
+		if e.Type == "bot_command" {
+			cmd, target, ok := strings.Cut(value, "@")
+			if !ok || !strings.EqualFold(target, botName) {
+				continue
+			}
+			result = append(result, units[start:e.Offset]...)
+			result = append(result, utf16.Encode([]rune(cmd))...)
+		} else {
+			if !strings.EqualFold(value, "@"+botName) {
+				continue
+			}
+			result = append(result, units[start:e.Offset]...)
+		}
+		start = end
+	}
+	if start == 0 {
+		return strings.TrimSpace(text)
+	}
+	return strings.TrimSpace(string(utf16.Decode(append(result, units[start:]...))))
 }
 
-// reply sends one plain message back into the chat. It is a method so the
-// failure lands in the adapter's own logger: routed to the configured sink and
-// tagged with the component, rather than in whatever slog.Default happens to be.
 func (b *Bot) reply(bot *tgbotapi.BotAPI, chatID int64, replyTo int, text string) {
 	msg := tgbotapi.NewMessage(chatID, text)
 	if replyTo != 0 {

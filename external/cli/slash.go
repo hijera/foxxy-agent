@@ -150,15 +150,32 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 	sessionID := a.sessionID
 	// A worker, like the turn: the setter writes the session bundle, and
 	// JoinWorkers lets that write finish before the process exits.
-	prev, done := a.settingsTail, make(chan struct{})
-	a.settingsTail = done
+	if a.settingsTail == nil {
+		a.settingsTail = make(map[string]*settingsWrite)
+	}
+	prev := a.settingsTail[sessionID]
+	write := &settingsWrite{done: make(chan struct{})}
+	a.settingsTail[sessionID] = write
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		defer close(done)
+		defer close(write.done)
 		if prev != nil {
-			<-prev
+			<-prev.done
 		}
+		success := false
+		defer func() {
+			// Run after the snapshots above have reached the UI. Only the
+			// UI loop accesses the callbacks and the session map.
+			_ = a.Sender().SendSessionUpdate(sessionID, uiCall(func() {
+				if a.settingsTail[sessionID] == write {
+					delete(a.settingsTail, sessionID)
+				}
+				for _, resume := range write.waiting {
+					resume(success)
+				}
+			}))
+		}()
 		for _, ch := range changes {
 			ch.Source = "console"
 			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
@@ -168,7 +185,42 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 			}
 			_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
 		}
+		success = true
 	}()
+}
+
+type settingsWrite struct {
+	done    chan struct{}
+	waiting []func(bool)
+}
+
+// Leave the UI responsive while a previous command selects the model.
+// Freeze the attachments now, before the next edit or session switch.
+func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resume func(string, []acp.ImagePartRef)) bool {
+	id := a.sessionID
+	write := a.settingsTail[id]
+	if write == nil {
+		return false
+	}
+	files := append(independent, a.imagePartsFor(text)...)
+	draft, _ := submittedDraft(text, files)
+	a.holdPromptImages(text, independent, 1)
+	write.waiting = append(write.waiting, func(ok bool) {
+		if id != a.sessionID {
+			r := a.otherReturns[id]
+			r.holdPromptImages(text, independent, -1)
+			r.holdReturn(queueResult{text: draft, images: files})
+			a.saveReturns(id, r)
+			return
+		}
+		a.holdPromptImages(text, independent, -1)
+		if !ok {
+			a.restoreRefusedDraft(draft, files, independent)
+			return
+		}
+		resume(draft, independent)
+	})
+	return true
 }
 
 // settingsApplied is an internal update carrying the snapshot a change

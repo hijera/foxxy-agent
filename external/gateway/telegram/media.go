@@ -71,10 +71,10 @@ func withCaptionAsText(msg *tgbotapi.Message) *tgbotapi.Message {
 
 // albumText is what the person wrote across an album: Telegram lets every
 // item carry a caption, and they are read in the order the items were sent.
-func albumText(items []*tgbotapi.Message) string {
+func albumText(items []*tgbotapi.Message, botName string) string {
 	var parts []string
 	for _, m := range items {
-		if text := messageText(m); text != "" {
+		if text := addressedText(m, botName); text != "" {
 			parts = append(parts, text)
 		}
 	}

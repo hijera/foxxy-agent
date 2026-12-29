@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"net/http"
 	"net/http/httptest"
@@ -937,5 +938,174 @@ func TestRejectedBeforeTurn(t *testing.T) {
 	a.applyLoopMessage(updateMsg{sessionID: a.sessionID, update: turnDone{sessionID: a.sessionID, text: text, row: row, images: files, err: refusal}})
 	if a.editor.PendingText() != text || len(a.draftImages) != 1 || a.draftImages[0] != files[0] {
 		t.Fatalf("pre-turn 409, recovered %q and %d files", a.editor.PendingText(), len(a.draftImages))
+	}
+}
+
+func TestPendingLiteralCannotClaimALaterPaste(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.queuePreference = ""
+	a.remoteTurnActive = true
+	b := &attachmentTabBackend{&dropBackend{}}
+	a.mgr = b
+	const original = "describe the syntax [image #1]"
+	a.onSubmit(original)
+	if !a.queueChoicePending() || len(a.imagePartsFor(a.pendingQueueText)) != 0 {
+		t.Fatal("expected an unbound draft")
+	}
+	a.attachImage([]byte("private"), "image/png", "private.png")
+	if a.editor.IsEmpty() {
+		t.Fatal("paste failed")
+	}
+	if !a.handleGlobalKey([]byte{3}) || !a.editor.IsEmpty() {
+		t.Fatal("could not clear the second draft")
+	}
+	if !a.handleGlobalKey([]byte("1")) || b.queuedTo == "" {
+		t.Fatal("queue confirmation failed")
+	}
+	if len(b.queued) > 0 {
+		t.Fatalf("queued %q with deleted file %q", b.queuedTo, b.queued[0].Name)
+	}
+}
+
+func TestInactiveBusyReturnsOriginalDraft(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	a.mgr = &attachmentTabBackend{&dropBackend{}}
+	a.turnSessionID = a.sessionID
+	a.turnActive = true
+	files := []acp.ImagePartRef{{Name: "only.png", DataURL: "data:image/png;base64,QQ=="}}
+	text := "look"
+	a.holdPromptImages(text, files, 1)
+	row := newUserMessage(a.theme, text)
+	a.chat.AddChild(row)
+	a.pendingSwitch = func() { a.switchSession("other") }
+	a.applyLoopMessage(updateMsg{sessionID: "active", update: turnDone{sessionID: "active", row: row, text: text, images: files, err: remote.ErrSessionBusy}})
+	if a.sessionID != "other" || len(a.draftImages) != 0 {
+		t.Fatal("unexpected session")
+	}
+	a.switchSession("active")
+	if len(a.draftImages) != 1 || a.editor.PendingText() != text {
+		t.Fatalf("after remote 409 session_busy and resume: %q, %d files", a.editor.PendingText(), len(a.draftImages))
+	}
+}
+
+type pendingModelBackend struct {
+	*attachmentTabBackend
+	entered, release chan struct{}
+	sent             chan int
+	failure          error
+}
+
+func (*pendingModelBackend) SessionByID(string) *session.State { return nil }
+
+func (b *pendingModelBackend) ApplySessionSettings(_ context.Context, _ string, ch session.SettingsChange) (acp.SessionSettings, error) {
+	close(b.entered)
+	<-b.release
+	return acp.SessionSettings{Model: *ch.Model}, b.failure
+}
+
+func (b *pendingModelBackend) HandleSessionPromptWithSender(_ context.Context, p acp.SessionPromptParams, _ acp.UpdateSender, _ *session.PromptRunOpts) (*acp.SessionPromptResult, error) {
+	b.sent <- len(p.ImageParts)
+	return nil, nil
+}
+
+func TestPendingModelBeforeAttachment(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failure=%t", fail), func(t *testing.T) {
+			a := multimodalApp(t)
+			a.sessionID = "active"
+			a.tasksReading = true
+			a.remoteURL = "http://example.invalid"
+			b := &pendingModelBackend{attachmentTabBackend: &attachmentTabBackend{&dropBackend{}}, entered: make(chan struct{}), release: make(chan struct{}), sent: make(chan int, 1)}
+			if fail {
+				b.failure = errors.New("model unavailable")
+			}
+			a.mgr = b
+			defer a.Close()
+			defer a.stopSpinner()
+			a.draftImages = []acp.ImagePartRef{{Name: "only.png", DataURL: "data:image/png;base64,QQ=="}}
+			a.onSubmit("/model replacement")
+			select {
+			case <-b.entered:
+			case <-time.After(5 * time.Second):
+				close(b.release)
+				t.Fatal("model change did not start")
+			}
+			a.onSubmit("inspect")
+			blocked := !a.turnActive && len(a.draftImages) == 0
+			close(b.release)
+			a.workers.Wait()
+			if !blocked {
+				t.Fatal("the prompt overtook /model")
+			}
+			for a.settingsTail[a.sessionID] != nil {
+				applyNextQueueReply(t, a)
+			}
+			a.workers.Wait()
+			if fail {
+				if len(b.sent) != 0 || a.editor.PendingText() != "inspect" || len(a.draftImages) != 1 {
+					t.Fatal("failed selection lost or submitted the draft")
+				}
+			} else if a.modelID != "replacement" || len(b.sent) != 1 || <-b.sent != 1 {
+				t.Fatal("the file did not follow the confirmed model")
+			}
+		})
+	}
+}
+
+func TestSwitchDuringDropLookup(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	row := session.QueuedMessage{ID: "q1", Text: "keep private"}
+	b := &dropBackend{rows: []session.QueuedMessage{row}, taken: row}
+	a.mgr = b
+	a.dispatchQueueCommand("drop 1")
+	a.switchSession("other")
+	applyNextQueueReply(t, a)
+	a.workers.Wait()
+	applyNextQueueReply(t, a)
+	if !a.editor.IsEmpty() {
+		t.Fatal("another session received the take-back")
+	}
+	a.switchSession("active")
+	if a.editor.PendingText() != row.Text {
+		t.Fatal("missing take-back")
+	}
+	if b.takenID != "q1" {
+		t.Fatalf("no DELETE for accepted /queue drop command, pending text %q", a.editor.PendingText())
+	}
+}
+
+func TestAcrossSessionsShareAttachmentBudget(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	b := &delayedQueueBackend{&dropBackend{}, make(chan struct{}), make(chan struct{})}
+	a.mgr = b
+	files := make([]acp.ImagePartRef, 20)
+	for i := range files {
+		files[i] = acp.ImagePartRef{Name: fmt.Sprintf("a%d.png", i), DataURL: "data:image/png;base64,QQ=="}
+	}
+	a.applyQueueResult(queueResult{action: "drop", text: "A", images: files})
+	text := a.editor.PendingText()
+	a.editor.SetText("")
+	a.enqueuePromptWithMode(text, session.QueueModeSteer, false)
+	a.switchSession("other")
+	defer func() { close(b.reject); a.workers.Wait() }()
+	for i := 0; i <= maxPastedImages-len(files); i++ {
+		a.attachImage([]byte("B"), "image/png", "B.png")
+	}
+	pending := a.otherReturns["active"].sendingImages.count
+	if pending != len(files) {
+		t.Fatal("missing reservation")
+	}
+	if pending+len(a.pasted) > maxPastedImages {
+		t.Fatalf("%d files awaiting admission plus %d pictures in next session exceed %d", pending, len(a.pasted), maxPastedImages)
 	}
 }

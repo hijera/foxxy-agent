@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -445,5 +446,55 @@ func TestLateToolsetLookupPreservesNewerChoice(t *testing.T) {
 	}
 	if got := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); got != "/toolset default" {
 		t.Fatalf("next prompt would send %q", got)
+	}
+}
+
+func TestOldPatchPreservesNewerToolset(t *testing.T) {
+	first, created := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-first:
+			http.NotFound(w, r)
+		default:
+			close(first)
+			select {
+			case <-created:
+				_, _ = w.Write([]byte(`{"settings":{"toolset":"lean","version":1}}`))
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.serverToolsets = []string{"lean"}
+	call := func(v string) error {
+		_, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: "sess_x", ConfigID: "toolset", Value: v})
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- call("lean") }()
+	select {
+	case <-first:
+	case err := <-done:
+		t.Fatalf("no first request: %v", err)
+	case <-time.After(5 * time.Second):
+		close(created)
+		t.Fatal("no PATCH")
+	}
+	last := call("default")
+	close(created)
+	if prev := <-done; prev != nil || last != nil {
+		t.Fatalf("requests %v %v", prev, last)
+	}
+	if got := session.FormatSettingsCommands(h.takePendingSettings(h.session("sess_x")).pendingSettings); got != "/toolset default" {
+		t.Fatalf("newer /toolset default lost before next prompt, held %q", got)
 	}
 }

@@ -280,14 +280,36 @@ func (a *App) attachImage(data []byte, mime, name string) {
 	if a.pasted == nil {
 		a.pasted = map[int]pastedImage{}
 	}
-	a.pastedSeq++
-	id := a.pastedSeq
+	id := a.nextImageID(a.draftMarkerIDs())
 	if name == "" {
 		name = "pasted-" + strconv.Itoa(id) + extForMIME(mime)
 	}
 	a.pasted[id] = pastedImage{sessionID: a.sessionID, dataURL: prefix + base64.StdEncoding.EncodeToString(data), name: name}
 	a.editor.InsertAtom(fmt.Sprintf("[image #%d]", id))
 	a.screen.RequestRender()
+}
+
+// Neither a paste nor a take-back may turn literal text in another
+// draft into a live attachment. Marker numbers are never reused.
+func (a *App) draftMarkerIDs() map[int]bool {
+	reserved := make(map[int]bool)
+	for _, draft := range []string{a.editor.PendingText(), a.pendingQueueText} {
+		for _, match := range imageMarkerRE.FindAllStringSubmatch(draft, -1) {
+			if id, err := strconv.Atoi(match[1]); err == nil {
+				reserved[id] = true
+			}
+		}
+	}
+	return reserved
+}
+
+func (a *App) nextImageID(reserved map[int]bool) int {
+	for {
+		a.pastedSeq++
+		if !reserved[a.pastedSeq] {
+			return a.pastedSeq
+		}
+	}
 }
 
 func extForMIME(mime string) string {
@@ -377,6 +399,12 @@ func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
 		cost.count += extra.count
 		cost.bytes += extra.bytes
 	}
+	// Inactive requests still own their independent files. Marker-bound
+	// pictures already count in the shared paste cache.
+	for _, r := range a.otherReturns {
+		cost.count += r.sendingImages.count + r.returningImages.count
+		cost.bytes += r.sendingImages.bytes + r.returningImages.bytes
+	}
 	count, total := cost.count, cost.bytes
 	for _, p := range a.pasted {
 		total += len(p.dataURL)
@@ -395,6 +423,11 @@ func (a *App) reserveImageRoom(cost imageBudget, droppingID string) bool {
 	protect(a.pendingQueueText)
 	for text := range a.imagePins {
 		protect(text)
+	}
+	for _, r := range a.otherReturns {
+		for text := range r.imagePins {
+			protect(text)
+		}
 	}
 	for _, row := range a.queue.Rows() {
 		if droppingID == "" || row.ID != droppingID {
@@ -471,26 +504,13 @@ func (a *App) restoreQueueImages(text string, images []acp.ImagePartRef) (string
 	if a.pasted == nil {
 		a.pasted = make(map[int]pastedImage)
 	}
-	reserved := make(map[int]bool)
-	for _, draft := range []string{a.editor.PendingText(), a.pendingQueueText} {
-		for _, match := range imageMarkerRE.FindAllStringSubmatch(draft, -1) {
-			if id, err := strconv.Atoi(match[1]); err == nil {
-				reserved[id] = true
-			}
-		}
-	}
+	reserved := a.draftMarkerIDs()
 	bind := func(p acp.ImagePartRef) string {
 		id := p.Marker
 		if old, ok := a.pasted[id]; !ok || old.sessionID != a.sessionID || old.name != p.Name || old.dataURL != p.DataURL {
 			// A literal marker in the other draft must not acquire this
 			// file when we prepend the returned message.
-			for {
-				a.pastedSeq++
-				id = a.pastedSeq
-				if !reserved[id] {
-					break
-				}
-			}
+			id = a.nextImageID(reserved)
 			a.pasted[id] = pastedImage{sessionID: a.sessionID, dataURL: p.DataURL, name: p.Name}
 		}
 		return fmt.Sprintf("[image #%d]", id)

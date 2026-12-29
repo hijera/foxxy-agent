@@ -136,9 +136,12 @@ func oppositeQueueMode(mode session.QueueMode) session.QueueMode {
 }
 
 func (a *App) submitQueueChoice(text string, alternate bool) {
+	a.submitQueueChoiceParts(text, alternate, a.takeDraftImages())
+}
+
+func (a *App) submitQueueChoiceParts(text string, alternate bool, images []acp.ImagePartRef) {
 	mode := a.queuePreference
 	if !session.ValidQueueMode(mode) {
-		images := a.takeDraftImages()
 		if a.queueChoicePending() {
 			// A second message while the choice is still open joins the first
 			// rather than replacing it: both wait for the same answer, and the
@@ -162,7 +165,7 @@ func (a *App) submitQueueChoice(text string, alternate bool) {
 	if alternate {
 		mode = oppositeQueueMode(mode)
 	}
-	a.enqueuePromptWithMode(text, mode, false)
+	a.enqueuePromptParts(text, mode, false, images, 0)
 }
 
 // queueChoicePending reports whether the first-use question is still open: its
@@ -251,6 +254,11 @@ func (a *App) flushPromptsAfterTurn() {
 // travel with the message rather than being named and dropped - a terminal
 // draft is text only, but the queue holds either.
 func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
+	if menuAttempt == 0 && a.waitForSettings(text, images, func(body string, files []acp.ImagePartRef) {
+		a.enqueuePromptParts(body, mode, savePreference, files, 0)
+	}) {
+		return
+	}
 	if a.rejectImages(text, images, true) {
 		return
 	}
@@ -445,7 +453,7 @@ func (a *App) applyQueueResult(u queueResult) {
 		return
 	}
 	if u.action == "prepareDrop" {
-		a.startQueueDrop(u.rows[0])
+		a.startQueueDrop(a.sessionID, u.rows[0])
 		return
 	}
 	if a.remoteURL == "" && u.action != "list" {
@@ -514,6 +522,9 @@ func (a *App) restoreRefusedDraft(draft string, files, independent []acp.ImagePa
 func (a *App) inactiveQueueResult(id string, u queueResult) {
 	r := a.otherReturns[id]
 	switch u.action {
+	case "prepareDrop":
+		a.startQueueDrop(id, u.rows[0])
+		return
 	case "drop":
 		r.finishDrop(u.reserved)
 		if u.err == nil {
@@ -616,15 +627,27 @@ func takeBackQueuedTurnMessage(mgr backend, sessionID string, row session.Queued
 
 // Reserve room on the UI goroutine between listing the queue and removing
 // the row. Other drops and pastes must respect it until DELETE answers.
-func (a *App) startQueueDrop(row session.QueuedMessage) {
+func (a *App) startQueueDrop(sid string, row session.QueuedMessage) {
+	r := &a.queueReturns
+	if sid != a.sessionID {
+		inactive := a.otherReturns[sid]
+		r = &inactive
+	}
 	cost := imageCost(row.ImageParts)
-	if len(a.heldReturns) > 0 || !a.reserveImageRoom(cost, row.ID) {
+	dropping := row.ID
+	if sid != a.sessionID {
+		dropping = ""
+	}
+	if len(r.heldReturns) > 0 || !a.reserveImageRoom(cost, dropping) {
 		a.appendStatus(roleWarning, "Message still queued. Taking it back would exceed 32 pictures or 96 MiB. Send or clear the current draft first.")
 		return
 	}
-	a.returningImages.count += cost.count
-	a.returningImages.bytes += cost.bytes
-	sid, mgr := a.sessionID, a.mgr
+	r.returningImages.count += cost.count
+	r.returningImages.bytes += cost.bytes
+	if sid != a.sessionID {
+		a.saveReturns(sid, *r)
+	}
+	mgr := a.mgr
 	a.runQueueRequest(sid, func() queueResult {
 		taken, left, err := takeBackQueuedTurnMessage(mgr, sid, row)
 		if err != nil {

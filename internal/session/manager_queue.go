@@ -77,37 +77,39 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 		return QueuedMessage{}, false, "", err
 	}
 	rest := strings.TrimSpace(line.Rest)
-	if rest != "" || len(parts) > 0 {
-		if len(line.Turns) > 0 {
-			return QueuedMessage{}, false, "", ErrTurnScopedFollowUp
-		}
-		// With nothing running the caller sends the whole text as a prompt,
-		// whose path takes the commands itself; applying them here too
-		// would say everything twice.
-		if !st.MessageQueueOpen() {
-			return QueuedMessage{}, false, "", ErrNoActiveTurn
-		}
+	if rest == "" && len(parts) == 0 {
+		taken, err := m.TakeSettingsCommands(ctx, sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source)
+		return QueuedMessage{}, false, taken.Notice, err
 	}
-	// Check the files before a leading command changes the live session.
+	if len(line.Turns) > 0 {
+		return QueuedMessage{}, false, "", ErrTurnScopedFollowUp
+	}
+	if !st.MessageQueueOpen() {
+		return QueuedMessage{}, false, "", ErrNoActiveTurn
+	}
 	pictures, err := PreparePictures(inlineImageParts(parts))
 	if err != nil {
 		return QueuedMessage{}, false, "", err
 	}
-	taken, err := m.TakeSettingsCommands(ctx, sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source)
-	if err != nil {
-		return QueuedMessage{}, false, "", err
-	}
-	// Only the text goes to TakeSettingsCommands, so a text of commands alone
-	// reads as handled even when images came with it. The images are still a
-	// message for the turn: they are queued, with the commands taken off.
-	if taken.Handled && len(parts) == 0 {
-		return QueuedMessage{}, false, taken.Notice, nil
-	}
 	if ParseGoalCommand(rest).Kind != GoalCommandNone {
 		mode = QueueModeAfterTurn
 	}
-	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures)
-	return msg, err == nil, taken.Notice, err
+	// Only session defaults can accompany a queued message. Validate
+	// first, write them while the slot is reserved, then notify observers.
+	ch := line.Session
+	ch.Source = source
+	values, err := m.validateSettingsChange(st, ch)
+	if err != nil {
+		return QueuedMessage{}, false, "", err
+	}
+	var modeChanged bool
+	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() {
+		notice, modeChanged = m.writeSettings(st, ch, values)
+	})
+	if err == nil {
+		m.publishSettingsChange(sessionID, st, ch, notice, modeChanged)
+	}
+	return msg, err == nil, notice, err
 }
 
 // QueuedTurnMessages lists what the session is holding for its running turn.
