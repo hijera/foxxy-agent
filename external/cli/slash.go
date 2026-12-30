@@ -148,7 +148,11 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 // footer follows the change too.
 func (a *App) applySettings(changes ...session.SettingsChange) {
 	sessionID := a.sessionID
-	a.orderSettings(sessionID, func() bool {
+	// Permission changes affect the next tool call of an active turn.
+	// Keep them ordered with one another, even while a model is pending.
+	permissions := len(changes) == 1 && changes[0].PermissionMode != nil &&
+		changes[0].Model == nil && changes[0].Reasoning == nil && changes[0].Mode == nil && changes[0].Toolset == nil
+	a.orderWrite(sessionID, permissions, func() bool {
 		for _, ch := range changes {
 			ch.Source = "console"
 			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
@@ -162,61 +166,100 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 	})
 }
 
-// A later selection must not overtake an Enter or Tab waiting on the UI
-// loop. Replay that selection in input order once the submission has
-// registered its own work, without blocking a worker on the UI.
 func (a *App) orderSettings(sessionID string, apply func() bool) {
-	if prev := a.settingsTail[sessionID]; prev != nil && len(prev.waiting) > 0 {
-		prev.waiting = append(prev.waiting, func(bool) { a.orderSettings(sessionID, apply) })
+	a.orderWrite(sessionID, false, apply)
+}
+
+// Register each selection immediately. If a submission is waiting for its
+// predecessor, start this worker only after the UI has dispatched that
+// submission. Later submissions already belong to this selection.
+func (a *App) orderWrite(id string, permissions bool, apply func() bool) {
+	lane := &a.settingsTail
+	if permissions {
+		lane = &a.permissionTail
+	}
+	if *lane == nil {
+		*lane = make(map[string]*settingsWrite)
+	}
+	tail := *lane
+	prev := tail[id]
+	write := &settingsWrite{done: make(chan struct{})}
+	tail[id] = write
+	start := func() {
+		write.deferred = false
+		sends := a.imageSends[id]
+		if permissions {
+			sends = nil
+		} else {
+			delete(a.imageSends, id)
+		}
+		a.workers.Go(func() {
+			defer close(write.done)
+			if prev != nil {
+				<-prev.done
+			}
+			if sends != nil {
+				sends.Wait()
+			}
+			success := apply()
+			a.postUI(func() {
+				if tail[id] == write {
+					delete(tail, id)
+				}
+				for _, resume := range write.waiting {
+					resume(success)
+				}
+			})
+		})
+	}
+	if prev != nil && prev.deferred {
+		write.deferred = true
+		prev.waiting = append(prev.waiting, func(bool) { start() })
 		return
 	}
-	sends := a.imageSends[sessionID]
-	delete(a.imageSends, sessionID)
-	if a.settingsTail == nil {
-		a.settingsTail = make(map[string]*settingsWrite)
-	}
-	prev := a.settingsTail[sessionID]
-	write := &settingsWrite{done: make(chan struct{})}
-	a.settingsTail[sessionID] = write
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
-		defer close(write.done)
-		if prev != nil {
-			<-prev.done
-		}
-		if sends != nil {
-			sends.Wait()
-		}
-		success := apply()
-		a.postUI(func() {
-			if a.settingsTail[sessionID] == write {
-				delete(a.settingsTail, sessionID)
-			}
-			for _, resume := range write.waiting {
-				resume(success)
-			}
-		})
-	}()
+	start()
 }
 
 type settingsWrite struct {
-	done    chan struct{}
-	waiting []func(bool)
+	done     chan struct{}
+	waiting  []func(bool)
+	deferred bool
 }
 
 // Leave the UI responsive while a previous command selects the model.
 // Freeze the attachments now, before the next edit or session switch.
 func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resume func(string, []acp.ImagePartRef)) bool {
 	id := a.sessionID
-	write := a.settingsTail[id]
-	if write == nil {
+	writes := []*settingsWrite{a.settingsTail[id], a.permissionTail[id]}
+	if a.resumingSubmit || (writes[0] == nil && writes[1] == nil) {
 		return false
 	}
 	files := append(independent, a.imagePartsFor(text)...)
 	draft, _ := submittedDraft(text, files)
 	a.holdPromptImages(text, independent, 1)
-	write.waiting = append(write.waiting, func(ok bool) {
+	// The submission itself occupies a place in the model sequence. Even
+	// when only permissions are pending, a later model must wait for it.
+	if a.settingsTail == nil {
+		a.settingsTail = make(map[string]*settingsWrite)
+	}
+	gate := &settingsWrite{done: make(chan struct{}), deferred: true}
+	a.settingsTail[id] = gate
+	pending, success := 0, true
+	ready := func(ok bool) {
+		success = success && ok
+		pending--
+		if pending != 0 {
+			return
+		}
+		defer func() {
+			if a.settingsTail[id] == gate {
+				delete(a.settingsTail, id)
+			}
+			close(gate.done)
+			for _, next := range gate.waiting {
+				next(success)
+			}
+		}()
 		if id != a.sessionID {
 			r := a.otherReturns[id]
 			r.holdPromptImages(text, independent, -1)
@@ -225,12 +268,20 @@ func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resum
 			return
 		}
 		a.holdPromptImages(text, independent, -1)
-		if !ok {
+		if !success {
 			a.restoreRefusedDraft(draft, files, independent)
 			return
 		}
+		a.resumingSubmit = true
+		defer func() { a.resumingSubmit = false }()
 		resume(draft, independent)
-	})
+	}
+	for _, write := range writes {
+		if write != nil {
+			pending++
+			write.waiting = append(write.waiting, ready)
+		}
+	}
 	return true
 }
 

@@ -14,7 +14,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/external/gateway/replyquote"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -335,11 +337,11 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 		return
 	}
 
-	b.flushAlbumsBefore(msg)
 	if msg.MediaGroupID == "" && isGroup && !b.shouldRespond(msg, messageText(msg)) {
 		b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "user", userID, "chat", chatID)
 		return
 	}
+	b.flushAlbumsBefore(msg)
 	key := sessionstore.SessionKey(adapterName, chatID, userID, isolation, isGroup)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -956,6 +958,13 @@ func addressedText(msg *tgbotapi.Message, botName string) string {
 			end := match[1]
 			if !strings.EqualFold(text[match[4]:end], botName) || (end < len(text) && strings.ContainsRune("/\\", rune(text[end]))) {
 				continue
+			}
+			// A command suffix must end the word. Unlike a standalone
+			// mention it may be part of a path such as /src@bot.py.
+			if end < len(text) && strings.Contains(text[match[2]:match[3]], "/") {
+				if next, _ := utf8.DecodeRuneInString(text[end:]); !unicode.IsSpace(next) {
+					continue
+				}
 			}
 			result.WriteString(text[start : match[4]-1])
 			start = end

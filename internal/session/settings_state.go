@@ -172,6 +172,7 @@ func (s *State) ArmTurnOverride(setting, value string, turns int) {
 		s.turn.armed = make(map[string]*armedOverride)
 	}
 	s.turn.armed[setting] = &armedOverride{value: value, turnsLeft: turns}
+	s.bumpSettingsRevision()
 	s.settingsMu.Unlock()
 }
 

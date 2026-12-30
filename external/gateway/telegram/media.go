@@ -194,7 +194,7 @@ func fileType(declared string, data []byte) string {
 	// The declared type is the client's word and goes into a data URL: only a
 	// well-formed media type is taken.
 	// application/octet-stream says the client does not know the type.
-	if declared, _, err := mime.ParseMediaType(declared); err == nil && declared != "" && declared != "application/octet-stream" && !strings.HasPrefix(declared, "image/") {
+	if declared, _, err := mime.ParseMediaType(declared); err == nil && strings.Contains(declared, "/") && declared != "application/octet-stream" && !strings.HasPrefix(declared, "image/") {
 		return declared
 	}
 	return sniffed
@@ -475,8 +475,8 @@ func (b *Bot) flushAlbumsBefore(msg *tgbotapi.Message) {
 	}
 }
 
-// A reply can be on a different item
-// from the first caption, which remains the command and reply target.
+// A reply can be on a different item from the first substantive caption.
+// A mention alone addresses the album without hiding the command target.
 func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Message, []*tgbotapi.Message, bool) {
 	if job.album == nil {
 		return job.msg, job.items, ctx.Err() == nil
@@ -491,7 +491,7 @@ func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Messag
 	lead := items[0]
 	var reply *tgbotapi.Message
 	for _, m := range items {
-		if messageText(lead) == "" && messageText(m) != "" {
+		if addressedText(lead, b.botName) == "" && addressedText(m, b.botName) != "" {
 			lead = m
 		}
 		if reply == nil {

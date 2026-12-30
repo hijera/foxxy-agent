@@ -1435,12 +1435,15 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	if httpModelIsFoxxyCodeProfile(model) {
 		// The composer lock covers both storage and settings. A failed
 		// upload must not apply metadata or consume a one-turn choice.
+		var upload *session.AssetUpload
 		if len(originals) > 0 {
-			if err := session.SavePartsToAssets(originals, st.GetPersistedSessionDir()); err != nil {
+			upload, err = session.StageAssets(originals, st.GetPersistedSessionDir())
+			if err != nil {
 				s.log.Warn("save uploaded files to assets", "error", err)
 				writeErrorReply(w, session.ErrAttachmentSave)
 				return
 			}
+			defer upload.Discard()
 		}
 		if !profileChange.Empty() || len(inlineFiles) > 0 {
 			err := s.mgr.ApplySessionSettingsIfCurrent(sid, profileChange, profileRevision)
@@ -1480,7 +1483,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		if len(inlineFiles) > 0 {
 			promptOpts.RequirePictures = body.RequireInlineFiles
 			promptOpts.PreparedPictures = prepared
-			promptOpts.SavedImageParts = originals
+			promptOpts.Upload = upload
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}

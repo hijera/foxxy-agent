@@ -62,6 +62,8 @@ type App struct {
 	// settingsVersion is the version of the last settings snapshot shown.
 	settingsVersion uint64
 	settingsTail    map[string]*settingsWrite // per-session writes and submissions waiting for them
+	permissionTail  map[string]*settingsWrite // independent of image delivery
+	resumingSubmit  bool                      // the UI is replaying a submission at its original place in the sequence
 	// The session goal (goal.go): the snapshot on screen and its version; the
 	// versions whose notice was handled already, so the copy of an update that
 	// arrives down a second stream is not printed twice; whether the running
@@ -965,7 +967,9 @@ func (a *App) onSubmit(text string) {
 		return
 	}
 	a.cancelImagePaste()
-	a.editor.AddToHistory(text)
+	// A literal number must never acquire a binding from a future paste.
+	history, _ := submittedDraft(text, a.imagePartsFor(text))
+	a.editor.AddToHistory(history)
 	if a.dispatchLocalShell(text) {
 		return
 	}
@@ -1026,7 +1030,7 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 }
 
 // beginImageSend registers an attachment request on the UI loop. A later
-// selection waits for the backend to finish handling the request. Detach
+// selection waits until the backend has routed the request. Detach
 // the group at each selection so no later submission joins an earlier wait.
 func (a *App) beginImageSend(id string, files []acp.ImagePartRef) func() {
 	if len(files) == 0 {
@@ -1064,12 +1068,13 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.turnSessionID = sessionID
 	result.sessionID = sessionID
 	result.woken = opts != nil && opts.BackgroundWake != nil
-	finishSend := a.beginImageSend(sessionID, params.ImageParts)
+	finishSend := sync.OnceFunc(a.beginImageSend(sessionID, params.ImageParts))
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
 		defer finishSend()
-		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, a.Sender(), opts)
+		updates := &sender{app: a, onResponse: finishSend}
+		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, updates, opts)
 		if res != nil {
 			result.stop = string(res.StopReason)
 		}

@@ -312,3 +312,51 @@ func TestQueuedPictureKeepsOriginalAndDeliversSmallerCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDiscardUploadKeepsEarlierFilesAndRemovesNewPreviews(t *testing.T) {
+	dir := t.TempDir()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	part := llm.ImagePart{Name: "same.png", DataURL: makeDataURL("image/png", data.String())}
+	saved := []llm.ImagePart{part}
+	if err := SavePartsToAssets(saved, dir); err != nil {
+		t.Fatal(err)
+	}
+	rejected := []llm.ImagePart{part}
+	u, err := StageAssets(rejected, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Discard()
+	for _, path := range []string{saved[0].FilePath, saved[0].ThumbnailPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{rejected[0].FilePath, rejected[0].ThumbnailPath} {
+		if _, err := os.Stat(path); path == "" || !os.IsNotExist(err) {
+			t.Errorf("rejected upload at %q: %v", path, err)
+		}
+	}
+}
+
+func TestDiscardUploadKeepsReplacement(t *testing.T) {
+	parts := []llm.ImagePart{{Name: "pic.png", DataURL: makeDataURL("image/png", "original")}}
+	u, err := StageAssets(parts, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := parts[0].FilePath
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u.Discard()
+	if got, err := os.ReadFile(path); err != nil || string(got) != "replacement" {
+		t.Fatalf("replacement after discard: %q, %v", got, err)
+	}
+}

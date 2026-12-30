@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/plans"
 	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
@@ -299,5 +301,98 @@ func TestPromptSettingsPreparedBeforePatch(t *testing.T) {
 	}
 	if err := mgr.ApplySessionSettingsIfCurrent(sid, metadata, revision); err != session.ErrSettingsChanged || st.GetSelectedToolset() != newer {
 		t.Fatalf("stale upload commit returned %v, toolset %s", err, st.GetSelectedToolset())
+	}
+}
+
+func TestUnknownToolsetLeavesNoUploadedFile(t *testing.T) {
+	ts, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	dir := session.AssetsPath(st.GetPersistedSessionDir())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"input":"inspect","model":"agent","require_inline_files":true,"metadata":{"toolset":"missing"},"inline_files":[{"name":"orphan.png","data_url":"`+queueFeatureImage+`"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", sid)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != 400 {
+		t.Fatalf("expected refusal, got %d", res.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "orphan.png")); !os.IsNotExist(err) {
+		t.Fatalf("HTTP 400 left an attachment on disk: %v", err)
+	}
+}
+
+func TestPromptSettingsPreserveNewerOnce(t *testing.T) {
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	revision := st.SettingsRevision()
+	metadata, err := profileSettingsChange(mgr, st, "agent", []byte(`{"toolset":"lean"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := "narrow"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &newer, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.TurnOverrides()) != 1 {
+		t.Fatal("missing temporary choice")
+	}
+	err = mgr.ApplySessionSettingsIfCurrent(sid, metadata, revision)
+	if err != session.ErrSettingsChanged || len(st.TurnOverrides()) != 1 {
+		t.Errorf("stale upload commit returned %v, new --once now %+v", err, st.TurnOverrides())
+	}
+}
+
+func TestPreparedFileRefusalPreservesSettings(t *testing.T) {
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	before := st.GetSelectedToolset()
+	prepared, err := session.PreparePictures([]llm.ImagePart{{DataURL: queueFeatureImage, Name: "test.png"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	textOnly := "openai/gpt-4o"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Model: &textOnly}); err != nil {
+		t.Fatal(err)
+	}
+	temporary := "narrow"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &temporary, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p := acp.SessionPromptParams{
+		SessionID:  sid,
+		Prompt:     []acp.ContentBlock{{Type: "text", Text: "/toolset lean\ninspect"}},
+		ImageParts: []acp.ImagePartRef{{DataURL: queueFeatureImage, Name: "test.png"}},
+	}
+	_, err = mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, &session.PromptRunOpts{RequirePictures: true, PreparedPictures: prepared})
+	if !errors.Is(err, session.ErrModelRefusesFiles) {
+		t.Fatalf("expected file refusal, got %v", err)
+	}
+	if got := st.GetSelectedToolset(); got != before {
+		t.Fatalf("rejected upload changed toolset %q to %q", before, got)
+	}
+	if choices := st.TurnOverrides(); len(choices) != 1 || choices[0].Value != temporary || choices[0].TurnsLeft != 1 {
+		t.Fatalf("rejected upload spent the temporary setting: %+v", choices)
+	}
+	path := filepath.Join(session.AssetsPath(st.GetPersistedSessionDir()), "test.png")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("rejected file was not discarded: %v", err)
 	}
 }

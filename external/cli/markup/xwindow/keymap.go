@@ -180,7 +180,7 @@ func (k *keymap) key(code xproto.Keycode, state uint16) (markup.Key, bool) {
 	lower, upper := at(group, 0), at(group, 1)
 	if k.groups != nil {
 		g := k.groups[row][group]
-		if level := g.levels[byte(state)&g.mask]; level >= 2 {
+		if level, mapped := g.levels[byte(state)&g.mask]; mapped {
 			lower = at(group, int(level))
 			upper = lower
 		}
@@ -209,7 +209,11 @@ func (k *keymap) key(code xproto.Keycode, state uint16) (markup.Key, bool) {
 	if r == 0 {
 		return markup.Key{}, false
 	}
-	plain := shortcutRune(at)
+	groups := 2 // The core map stores AltGr levels after the two group pairs.
+	if k.groups != nil {
+		groups = len(k.groups[row])
+	}
+	plain := shortcutRune(at, groups)
 	if unicode.IsLetter(r) {
 		// A letter's case is shift, inverted by caps lock; a keymap that
 		// lists only one case for a key still types both.
@@ -228,8 +232,8 @@ func (k *keymap) key(code xproto.Keycode, state uint16) (markup.Key, bool) {
 // shortcutRune is the letter a key stands for as a shortcut: the first Latin
 // letter its groups type unshifted, so a layout list that starts with Russian
 // still finds p, r or z; else whatever the first group types.
-func shortcutRune(at func(group, level int) xproto.Keysym) rune {
-	for g := 0; g < 2; g++ {
+func shortcutRune(at func(group, level int) xproto.Keysym, groups int) rune {
+	for g := 0; g < groups; g++ {
 		if r := keysymRune(at(g, 0)); r < unicode.MaxASCII && unicode.IsLetter(r) {
 			return r
 		}
@@ -242,6 +246,8 @@ func shortcutRune(at func(group, level int) xproto.Keysym) rune {
 // legacy Cyrillic block is looked up.
 func keysymRune(sym xproto.Keysym) rune {
 	switch {
+	case sym >= 0xffb0 && sym <= 0xffb9: // KP_0 through KP_9
+		return '0' + rune(sym-0xffb0)
 	case sym >= 0x20 && sym <= 0x7e, sym >= 0xa0 && sym <= 0xff:
 		return rune(sym)
 	case sym >= 0x01000100 && sym <= 0x0110ffff:

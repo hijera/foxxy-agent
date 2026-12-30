@@ -145,6 +145,9 @@ func profileSettingsChange(mgr *session.Manager, st *session.State, mode string,
 			return ch, err
 		}
 		if name = strings.TrimSpace(name); name != "" && name != st.GetSelectedToolset() {
+			if !cfg.ValidToolsetChoice(name) {
+				return ch, fmt.Errorf("unknown toolset %q", name)
+			}
 			ch.Toolset = &name
 		}
 	}

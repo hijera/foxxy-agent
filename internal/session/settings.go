@@ -594,12 +594,58 @@ type TakenSettings struct {
 // attachments a mention resolved and the bodies of skills come later, so a
 // file or a page that starts with /model switches nothing.
 func (m *Manager) TakeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
-	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false, false)
+	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false)
 }
 
 // takeSettingsCommands is TakeSettingsCommands; sessionOnly marks every change
 // it takes SettingsChange.SessionOnly.
-func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly, hasAttachments bool) (TakenSettings, error) {
+func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool) (TakenSettings, error) {
+	out, change, err := splitPromptSettings(prompt, source, sessionOnly, false)
+	if err != nil || len(out.Names) == 0 {
+		return out, err
+	}
+	st := m.getSession(strings.TrimSpace(sessionID))
+	if st == nil {
+		return out, fmt.Errorf("session not found: %s", sessionID)
+	}
+	if err := readOnlyRefusal(st, sessionID); err != nil {
+		return out, err
+	}
+	// Validate every part before applying any, so a typo in the second
+	// command does not leave the first one half done.
+	for _, ch := range out.TurnChanges {
+		if _, err := m.validateSettingsChange(st, ch); err != nil {
+			return out, err
+		}
+	}
+	var notices []string
+	apply := func(ch SettingsChange) error {
+		_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
+		if err == nil {
+			notices = append(notices, notice)
+		}
+		return err
+	}
+	if !change.Empty() {
+		if err := apply(change); err != nil {
+			return out, err
+		}
+	}
+	if out.Handled {
+		for _, ch := range out.TurnChanges {
+			if err := apply(ch); err != nil {
+				return out, err
+			}
+		}
+		out.TurnChanges = nil
+	}
+	out.Notice = strings.Join(notices, "; ")
+	return out, nil
+}
+
+// Separate parsing from mutation so prompts with files can validate all
+// settings and the destination together, after upload and before admission.
+func splitPromptSettings(prompt []acp.ContentBlock, source string, sessionOnly, hasAttachments bool) (TakenSettings, SettingsChange, error) {
 	out := TakenSettings{Prompt: prompt}
 	idx := -1
 	for i, b := range prompt {
@@ -609,40 +655,23 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		}
 	}
 	if idx < 0 {
-		return out, nil
+		return out, SettingsChange{}, nil
 	}
 	line, err := ParseSettingsCommands(prompt[idx].Text)
 	if err != nil {
-		return out, err
+		return out, SettingsChange{}, err
 	}
 	if line.Empty() {
-		return out, nil
-	}
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return out, fmt.Errorf("session not found: %s", sessionID)
-	}
-	if err := readOnlyRefusal(st, sessionID); err != nil {
-		return out, err
+		return out, SettingsChange{}, nil
 	}
 	out.Names = line.Names
-	// Validate every part before applying any, so a typo in the second
-	// command does not leave the first one half done.
+	change := line.Session
+	change.Source = source
+	change.SessionOnly = change.SessionOnly || sessionOnly
 	for _, ch := range line.Turns {
-		if _, err := m.validateSettingsChange(st, ch); err != nil {
-			return out, err
-		}
-	}
-	var notices []string
-	if !line.Session.Empty() {
-		ch := line.Session
 		ch.Source = source
 		ch.SessionOnly = ch.SessionOnly || sessionOnly
-		_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
-		if err != nil {
-			return out, err
-		}
-		notices = append(notices, notice)
+		out.TurnChanges = append(out.TurnChanges, ch)
 	}
 	rest := strings.TrimSpace(line.Rest)
 	others := hasAttachments
@@ -653,24 +682,9 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		}
 	}
 	if rest == "" && !others {
-		for _, ch := range line.Turns {
-			ch.Source = source
-			ch.SessionOnly = ch.SessionOnly || sessionOnly
-			_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
-			if err != nil {
-				return out, err
-			}
-			notices = append(notices, notice)
-		}
 		out.Handled = true
 		out.Prompt = nil
-		out.Notice = strings.Join(notices, "; ")
-		return out, nil
-	}
-	for _, ch := range line.Turns {
-		ch.Source = source
-		ch.SessionOnly = ch.SessionOnly || sessionOnly
-		out.TurnChanges = append(out.TurnChanges, ch)
+		return out, change, nil
 	}
 	rewritten := make([]acp.ContentBlock, 0, len(prompt))
 	for i, b := range prompt {
@@ -683,8 +697,53 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		rewritten = append(rewritten, b)
 	}
 	out.Prompt = rewritten
-	out.Notice = strings.Join(notices, "; ")
-	return out, nil
+	return out, change, nil
+}
+
+// admitPictureSettings checks the actual destination after the upload, even
+// when HTTP has already fitted the bytes. A concurrent PATCH cannot slip
+// between validation, writing the commands and taking the armed overrides.
+func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, required bool) (bool, error) {
+	type update struct {
+		values      map[string]string
+		notice      string
+		modeChanged bool
+	}
+	updates := make([]update, len(changes))
+	st.settingsWriteMu.Lock()
+	cfg := m.activeCfg()
+	model := PromptModelID(st.SessionModelID(cfg), st.TurnOverrides(), "")
+	for i, ch := range changes {
+		values, err := m.validateSettingsChange(st, ch)
+		if err != nil {
+			st.settingsWriteMu.Unlock()
+			return false, err
+		}
+		updates[i].values = values
+		if ch.Model != nil {
+			model = ResolveModelID(cfg, values[SettingModel])
+		}
+	}
+	if required && !cfg.ModelMultimodal(model) {
+		st.settingsWriteMu.Unlock()
+		return false, &FileModelError{Model: model}
+	}
+	for i, ch := range changes {
+		u := &updates[i]
+		u.notice, u.modeChanged = m.writeSettings(st, ch, u.values)
+	}
+	st.BeginOperatorTurnSettings()
+	st.settingsWriteMu.Unlock()
+	// Observers may issue their own settings or queue requests.
+	for i, ch := range changes {
+		u := updates[i]
+		m.publishSettingsChange(id, st, ch, u.notice, u.modeChanged)
+	}
+	active := len(st.TurnOverrides()) > 0
+	if active && len(changes) == 0 {
+		m.PublishSessionSettings(id, st, "", "turn")
+	}
+	return active, nil
 }
 
 // beginOperatorTurnSettings consumes the armed overrides for the turn that

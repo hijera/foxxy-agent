@@ -1489,9 +1489,8 @@ type PromptRunOpts struct {
 	RequirePictures bool
 	// PreparedPictures is set when delivery was checked before opening a stream.
 	PreparedPictures *PreparedPictures
-	// SavedImageParts are the originals written under the HTTP composer's
-	// turn lock, before applying profile settings and opening the stream.
-	SavedImageParts []llm.ImagePart
+	// Upload holds originals staged by HTTP under the composer's turn lock.
+	Upload *AssetUpload
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
@@ -2026,7 +2025,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// Only text-only submissions can be handled without a turn. A
 	// prompt with files takes its commands after the originals are safe.
 	if takeCommands && len(params.ImageParts) == 0 {
-		taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted, false)
+		taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted)
 		if err != nil {
 			return nil, err
 		}
@@ -2059,36 +2058,49 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	defer finish()
 
 	var parts []llm.ImagePart
+	var upload *AssetUpload
 	if len(params.ImageParts) != 0 {
 		if opts != nil && opts.SkipTurnLock {
-			parts = opts.SavedImageParts
+			upload = opts.Upload
 		}
-		if len(parts) == 0 {
-			parts = inlineImageParts(params.ImageParts)
-			if err := SavePartsToAssets(parts, state.GetPersistedSessionDir()); err != nil {
+		if upload == nil {
+			upload, err = StageAssets(inlineImageParts(params.ImageParts), state.GetPersistedSessionDir())
+			if err != nil {
 				m.log.Warn("save uploaded files to assets", "error", err)
 				return nil, ErrAttachmentSave
 			}
+			defer upload.Discard()
 		}
+		parts = upload.parts
 		prepared.Apply(parts)
 		if takeCommands {
-			taken, err := m.takeSettingsCommands(turnCtx, params.SessionID, params.Prompt, "command", restricted, true)
+			taken, change, err := splitPromptSettings(params.Prompt, "command", restricted, true)
 			if err != nil {
 				return nil, err
 			}
 			params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
+			if !change.Empty() {
+				turnSettings = append([]SettingsChange{change}, turnSettings...)
+			}
 		}
 	}
 
 	if operatorTurn {
-		// Installed under the turn lock, so the turn this prompt starts is the
-		// one that takes them; then this turn consumes one of every override.
-		for _, ch := range turnSettings {
-			if _, err := m.ApplySessionSettings(turnCtx, params.SessionID, ch); err != nil {
+		var active bool
+		if len(parts) != 0 {
+			active, err = m.admitPictureSettings(params.SessionID, state, turnSettings, opts != nil && opts.RequirePictures)
+			if err != nil {
 				return nil, err
 			}
+		} else {
+			for _, ch := range turnSettings {
+				if _, err := m.ApplySessionSettings(turnCtx, params.SessionID, ch); err != nil {
+					return nil, err
+				}
+			}
+			active = m.beginOperatorTurnSettings(params.SessionID, state)
 		}
-		if m.beginOperatorTurnSettings(params.SessionID, state) {
+		if active {
 			defer m.endTurnSettings(params.SessionID, state)
 		} else {
 			defer state.EndTurnSettings()
@@ -2185,7 +2197,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
 		}
-		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, parts)
+		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, upload)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())
@@ -2198,7 +2210,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted && goalCmd.Kind == GoalCommandNone {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
-			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, parts)
+			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, upload)
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into
@@ -2223,6 +2235,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
+	upload.commit()
 	MarkTurnRan(turnCtx)
 	// Publish only to the runner for this prompt, after preparation and
 	// early command returns. runSupervisedTurn clears unused files.

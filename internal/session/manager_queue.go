@@ -94,19 +94,20 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 	if ParseGoalCommand(rest).Kind != GoalCommandNone {
 		mode = QueueModeAfterTurn
 	}
-	// Only session defaults can accompany a queued message. Validate
-	// first, write them while the slot is reserved, then notify observers.
+	// Validate against the same model the write will see. A failed
+	// validation releases the reserved slot without publishing a row.
 	ch := line.Session
 	ch.Source = source
-	values, err := m.validateSettingsChange(st, ch)
-	if err != nil {
-		return QueuedMessage{}, false, "", err
-	}
 	var modeChanged bool
-	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() {
+	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() error {
 		st.settingsWriteMu.Lock()
 		defer st.settingsWriteMu.Unlock()
+		values, err := m.validateSettingsChange(st, ch)
+		if err != nil {
+			return err
+		}
 		notice, modeChanged = m.writeSettings(st, ch, values)
+		return nil
 	})
 	if err == nil {
 		m.publishSettingsChange(sessionID, st, ch, notice, modeChanged)

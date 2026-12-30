@@ -1077,3 +1077,64 @@ func TestGroupCaptionRemovesOnlyAddressedMention(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentWithoutMIMESubtypeUsesSniffedType(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MimeType: "binary"}
+	in.ChatID, in.UserID = 9, 9
+	b.processMessage(t.Context(), f.api, mustMedia(t, f, in), privateKey(9))
+	if r.turns() != 1 || len(r.images[0]) != 1 {
+		t.Fatal("missing document")
+	}
+	u := r.images[0][0].DataURL
+	if err := session.ValidateInlineFile(u); err != nil {
+		t.Fatalf("invalid media type should fall back to sniffed text/plain, got %q: %v", u, err)
+	}
+}
+
+func TestAlbumMentionDoesNotHideAnotherBotsCommand(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
+	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+	in.Caption = "@tgfake_bot"
+	msg := mustMedia(t, f, in)
+	b.dispatch(t.Context(), f.api, msg)
+	in.Caption = "/clear@different_bot"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
+	b.drain()
+	if r.turns() != 0 {
+		t.Errorf("other bot command reached model: %q, files=%d", r.prompts, len(r.images[0]))
+	}
+}
+
+func TestCommandSuffixInsideCaptionPathIsNotAnAddress(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", Caption: "package /src@tgfake_bot.py"}
+	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+	msg := mustMedia(t, f, in)
+	msg.CaptionEntities = nil
+	b.dispatch(t.Context(), f.api, msg)
+	b.drain()
+	if r.turns() != 0 {
+		t.Errorf("unaddressed caption reached model: %q, files=%d", r.prompts, len(r.images[0]))
+	}
+}
+
+func TestUnaddressedTextDoesNotSplitAnAlbum(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
+	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+	msg := mustMedia(t, f, in)
+	b.dispatch(t.Context(), f.api, msg)
+	b.dispatch(t.Context(), f.api, &tgbotapi.Message{Chat: msg.Chat, From: msg.From, Text: "ok"})
+	in.Caption = "@tgfake_bot compare"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
+	b.drain()
+	if r.turns() != 1 || len(r.images[0]) != 2 {
+		t.Fatalf("expected one turn with both documents, prompts=%q images=%v", r.prompts, r.images)
+	}
+}

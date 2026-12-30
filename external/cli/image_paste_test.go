@@ -1244,3 +1244,171 @@ func TestTypingDuringPasteKeepsOriginalDraft(t *testing.T) {
 		t.Fatalf("paste lost while editing the same draft: %q", text)
 	}
 }
+
+func TestLiteralHistoryNeverBindsLaterPaste(t *testing.T) {
+	a := multimodalApp(t)
+	m := &dropBackend{}
+	a.mgr = m
+	a.turnActive = true
+	a.queuePreference = session.QueueModeSteer
+	a.editor.SetText("explain the literal [image #1]")
+	a.editor.HandleInput([]byte("\r"))
+	if m.queuedTo == "" || len(m.queued) > 0 {
+		t.Fatal("first submission failed", m.queuedTo)
+	}
+	a.attachImage([]byte("private"), "image/png", "private.png")
+	a.editor.SetText("")
+	a.editor.HandleInput([]byte("\x1b[A"))
+	if a.editor.PendingText() == "" {
+		t.Fatal("history is empty")
+	}
+	a.editor.HandleInput([]byte("\r"))
+	if len(m.queued) > 0 {
+		t.Fatalf("recalled text %q now sends %s", m.queuedTo, m.queued[0].Name)
+	}
+}
+
+type permissionTurnBackend struct {
+	*attachmentTabBackend
+	started, finish, changed, reply, selected chan struct{}
+}
+
+func (*permissionTurnBackend) SessionByID(string) *session.State { return nil }
+
+func (b *permissionTurnBackend) ApplySessionSettings(_ context.Context, _ string, ch session.SettingsChange) (acp.SessionSettings, error) {
+	if ch.PermissionMode != nil && *ch.PermissionMode == "ask" {
+		close(b.changed)
+	}
+	if ch.Model != nil {
+		close(b.selected)
+		return acp.SessionSettings{Model: *ch.Model}, nil
+	}
+	return acp.SessionSettings{PermissionMode: "ask"}, nil
+}
+
+func (b *permissionTurnBackend) HandleSessionPromptWithSender(_ context.Context, p acp.SessionPromptParams, sender acp.UpdateSender, _ *session.PromptRunOpts) (*acp.SessionPromptResult, error) {
+	close(b.started)
+	select {
+	case <-b.reply:
+		_ = sender.SendSessionUpdate(p.SessionID, acp.MessageChunkUpdate{SessionUpdate: acp.UpdateTypeAgentMessageChunk})
+	case <-b.finish:
+	}
+	<-b.finish
+	return nil, nil
+}
+
+func TestPermissionDuringAttachmentTurn(t *testing.T) {
+	for _, withFile := range []bool{false, true} {
+		a := multimodalApp(t)
+		a.sessionID = "active"
+		a.remoteURL = "http://example.invalid"
+		a.tasksReading = true
+		b := &permissionTurnBackend{
+			attachmentTabBackend: &attachmentTabBackend{&dropBackend{}},
+			started:              make(chan struct{}), finish: make(chan struct{}), changed: make(chan struct{}),
+			reply: make(chan struct{}), selected: make(chan struct{}),
+		}
+		a.mgr = b
+		a.editor.SetText("inspect")
+		if withFile {
+			a.attachImage([]byte("private"), "image/png", "private.png")
+		}
+		a.editor.HandleInput([]byte("\r"))
+		select {
+		case <-b.started:
+		case <-time.After(5 * time.Second):
+			close(b.finish)
+			a.Close()
+			t.Fatal("prompt did not start")
+		}
+		if withFile {
+			a.onSubmit("/model later")
+		}
+		a.onSubmit("/permissions ask")
+		delayed := false
+		select {
+		case <-b.changed:
+		case <-time.After(time.Second):
+			delayed = true
+		}
+		if withFile {
+			select {
+			case <-b.selected:
+				t.Error("model changed before routing the picture")
+			default:
+			}
+			close(b.reply)
+			select {
+			case <-b.selected:
+			case <-time.After(5 * time.Second):
+				t.Error("model still blocked after first response")
+			}
+		}
+		close(b.finish)
+		a.workers.Wait()
+		a.stopSpinner()
+		a.Close()
+		if delayed {
+			select {
+			case <-b.changed:
+				t.Errorf("withFile=%t: permission change only applied after turn ended", withFile)
+			default:
+				t.Fatal("permission change never applied")
+			}
+		}
+	}
+}
+
+type failedPickBackend struct {
+	*attachmentTabBackend
+	started, finish chan struct{}
+	sent            chan string
+}
+
+func (*failedPickBackend) SessionByID(string) *session.State { return nil }
+
+func (b *failedPickBackend) ApplySessionSettings(_ context.Context, _ string, ch session.SettingsChange) (acp.SessionSettings, error) {
+	if *ch.Model == "broken" {
+		close(b.started)
+		<-b.finish
+		return acp.SessionSettings{}, context.DeadlineExceeded
+	}
+	return acp.SessionSettings{Model: *ch.Model}, nil
+}
+
+func (b *failedPickBackend) HandleSessionPromptWithSender(_ context.Context, p acp.SessionPromptParams, _ acp.UpdateSender, _ *session.PromptRunOpts) (*acp.SessionPromptResult, error) {
+	b.sent <- p.Prompt[0].Text
+	return nil, nil
+}
+
+func TestSecondSelectionOwnsItsPrompt(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	b := &failedPickBackend{&attachmentTabBackend{&dropBackend{}}, make(chan struct{}), make(chan struct{}), make(chan string, 2)}
+	a.mgr = b
+	defer a.Close()
+	defer a.stopSpinner()
+	a.onSubmit("/model broken")
+	select {
+	case <-b.started:
+	case <-time.After(5 * time.Second):
+		close(b.finish)
+		t.Fatal("selection did not start")
+	}
+	a.onSubmit("first")
+	a.onSubmit("/model replacement")
+	a.onSubmit("second")
+	close(b.finish)
+	for a.settingsTail[a.sessionID] != nil {
+		applyNextQueueReply(t, a)
+	}
+	a.workers.Wait()
+	if a.modelID != "replacement" {
+		t.Fatalf("second choice failed: %s", a.modelID)
+	}
+	if len(b.sent) != 1 || <-b.sent != "second" {
+		t.Fatalf("the second selection worked, but its prompt was not sent, editor=%q", a.editor.PendingText())
+	}
+}

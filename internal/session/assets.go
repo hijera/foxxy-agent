@@ -34,6 +34,54 @@ const (
 // field of each part is populated in-place; parts without a DataURL are left
 // unchanged.  When sessionDir is empty the function is a no-op.
 func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
+	return saveParts(parts, sessionDir, nil)
+}
+
+// AssetUpload owns the originals and thumbnails written for a prompt until
+// its runner starts. Keep the identity of each file, not just its name.
+type AssetUpload struct {
+	parts []llm.ImagePart
+	files map[string]os.FileInfo
+}
+
+// StageAssets writes a prompt's files before settings are committed. Defer
+// Discard on success. The manager keeps the files once it starts the runner.
+func StageAssets(parts []llm.ImagePart, sessionDir string) (*AssetUpload, error) {
+	u := &AssetUpload{parts: parts, files: make(map[string]os.FileInfo)}
+	if err := saveParts(parts, sessionDir, u); err != nil {
+		u.Discard()
+		return nil, err
+	}
+	return u, nil
+}
+
+func (u *AssetUpload) commit() {
+	if u != nil {
+		u.files = nil
+	}
+}
+
+// Discard removes only the files still owned by an unaccepted prompt.
+func (u *AssetUpload) Discard() {
+	if u == nil {
+		return
+	}
+	for path, original := range u.files {
+		current, err := os.Lstat(path)
+		if err != nil || !os.SameFile(original, current) {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			_ = os.Chmod(path, 0o644)
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			slog.Warn("discard rejected attachment", "error", err)
+		}
+	}
+	u.files = nil
+}
+
+func saveParts(parts []llm.ImagePart, sessionDir string, upload *AssetUpload) error {
 	if sessionDir == "" || len(parts) == 0 {
 		return nil
 	}
@@ -56,7 +104,7 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 			return fmt.Errorf("check asset name: %w", err)
 		}
 		dest := filepath.Join(assetsDir, name)
-		if err := writeReadOnly(dest, data); err != nil {
+		if err := upload.write(dest, data); err != nil {
 			return fmt.Errorf("write asset %s: %w", name, err)
 		}
 		p.FilePath = dest
@@ -70,7 +118,7 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 			continue
 		}
 		thumbPath := AssetThumbnailPath(sessionDir, name)
-		if err := writeReadOnly(thumbPath, thumb); err != nil {
+		if err := upload.write(thumbPath, thumb); err != nil {
 			slog.Warn("write session thumbnail", "name", name, "error", err)
 			continue
 		}
@@ -336,6 +384,19 @@ func uniqueAssetName(assetsDir, name string, seen map[string]int) (string, error
 
 // writeReadOnly writes data to path atomically and sets permissions to 0o444.
 func writeReadOnly(path string, data []byte) error {
+	return (*AssetUpload)(nil).write(path, data)
+}
+
+func (u *AssetUpload) write(path string, data []byte) error {
+	if u != nil {
+		// A thumbnail with no matching original may already exist.
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			if err == nil {
+				return os.ErrExist
+			}
+			return err
+		}
+	}
 	// Write via a temp file in the same directory for atomicity.
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".asset.tmp.")
@@ -346,12 +407,25 @@ func writeReadOnly(path string, data []byte) error {
 	committed := false
 	defer func() {
 		if !committed {
+			if runtime.GOOS == "windows" {
+				_ = os.Chmod(tmp, 0o644)
+			}
 			_ = os.Remove(tmp)
 		}
 	}()
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return err
+	}
+	var original os.FileInfo
+	if u != nil {
+		// Lstat may resolve the file ID lazily on Windows. Capture it
+		// from our open handle before another file can take its name.
+		original, err = f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -372,5 +446,8 @@ func writeReadOnly(path string, data []byte) error {
 		return err
 	}
 	committed = true
+	if u != nil {
+		u.files[path] = original
+	}
 	return nil
 }

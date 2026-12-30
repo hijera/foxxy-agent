@@ -3,9 +3,11 @@ package session
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -671,5 +673,65 @@ func TestSteerBatchesRespectModelPictureBudget(t *testing.T) {
 		if next := st.TakeQueuedMessages(); len(next) != 1 || len(next[0].ImageParts) != 1 {
 			t.Fatal("lost the next batch")
 		}
+	}
+}
+
+func TestQueueReasoningValidatedUnderSettingsLock(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		Providers: []config.ProviderConfig{{Name: "p1", Type: "openai"}},
+		Models: []config.ModelEntry{
+			{Model: "p1/gpt-5", ReasoningDefault: "medium"},
+			{Model: "p1/gpt-4o"},
+		},
+		Agent: config.Agent{Model: "p1/gpt-5"},
+		Paths: config.Paths{Home: root, CWD: root},
+	}
+	m := NewManager(cfg, nil, nil, slog.Default(), root, nil)
+	res, err := m.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := m.SessionByID(res.SessionID)
+	st.OpenMessageQueue()
+	st.settingsWriteMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.EnqueueFollowUpWithLocale(t.Context(), res.SessionID, "/reasoning high\ninspect", "web", QueueModeSteer, nil, "en")
+		result <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st.queueMu.Lock()
+		n := st.queueReserved
+		st.queueMu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			st.settingsWriteMu.Unlock()
+			t.Fatal("queue did not reserve a slot before validation")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	model := "p1/gpt-4o"
+	ch := SettingsChange{Model: &model}
+	values, err := m.validateSettingsChange(st, ch)
+	if err == nil {
+		m.writeSettings(st, ch, values)
+	}
+	st.settingsWriteMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	high := "high"
+	if _, err := m.validateSettingsChange(st, SettingsChange{Reasoning: &high}); err == nil {
+		t.Fatal("fixture model supports high")
+	}
+	if err := <-result; err == nil || st.GetSelectedReasoning() == "high" {
+		t.Fatalf("queued invalid choice %s for %s", st.GetSelectedReasoning(), st.GetSelectedModelID())
+	}
+	if len(st.QueuedMessages()) != 0 || st.queueReserved != 0 {
+		t.Fatal("failed validation left a message or consumed a slot")
 	}
 }

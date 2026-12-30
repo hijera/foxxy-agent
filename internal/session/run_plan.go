@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
-	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/plans"
 )
 
@@ -56,7 +55,7 @@ func refuseAskModePlanRun(state *State, slug string) error {
 
 // runPlanAdmitted is the body of RunPlan for a turn that beginTurn already
 // admitted; ctx is that turn's context.
-func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender, parts []llm.ImagePart) (result *acp.SessionPromptResult, err error) {
+func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender, upload *AssetUpload) (result *acp.SessionPromptResult, err error) {
 	if sender == nil {
 		sender = m.currentSender()
 	}
@@ -115,7 +114,10 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		return nil, err
 	}
 	MarkTurnRan(ctx)
-	state.SetPendingImageParts(parts)
+	if upload != nil {
+		upload.commit()
+		state.SetPendingImageParts(upload.parts)
+	}
 	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{}, "")
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

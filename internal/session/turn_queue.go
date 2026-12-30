@@ -350,7 +350,7 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	return s.enqueuePrepared(body, mode, parts, lang, pictures, nil)
 }
 
-func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures, apply func()) (msg QueuedMessage, err error) {
+func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures, apply func() error) (msg QueuedMessage, err error) {
 	lang, _ = docs.KnownLang(lang)
 	if apply != nil {
 		s.queueAdmission.Lock()
@@ -377,8 +377,11 @@ func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePa
 		s.queueMu.Unlock()
 		func() {
 			defer func() { s.queueMu.Lock(); s.queueReserved-- }()
-			apply()
+			err = apply()
 		}()
+		if err != nil {
+			return QueuedMessage{}, err
+		}
 	}
 	msg = QueuedMessage{
 		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),

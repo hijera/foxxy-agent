@@ -107,3 +107,26 @@ func TestLevelThreeFollowsModifierMap(t *testing.T) {
 		}
 	}
 }
+
+func TestShortcutUsesThirdLayout(t *testing.T) {
+	k := &keymap{min: 10, groups: make([][4]keyGroup, 1)}
+	k.groups[0][0].syms = []xproto.Keysym{0x6d1, 0x6f1}
+	k.groups[0][1].syms = []xproto.Keysym{0x6d1, 0x6f1}
+	k.groups[0][2].syms = []xproto.Keysym{'z', 'Z'}
+	key, ok := k.key(10, xproto.ModMaskControl)
+	if !ok || key.Base != 'z' {
+		t.Errorf("Ctrl+Z with third group Latin: %+v", key)
+	}
+}
+
+func TestNumericPadUsesXKBLevel(t *testing.T) {
+	k := &keymap{min: 10, groups: make([][4]keyGroup, 1)}
+	g := &k.groups[0][0]
+	g.mask = xproto.ModMask2 | xproto.ModMaskShift
+	g.levels = map[byte]byte{xproto.ModMask2: 1}
+	g.syms = []xproto.Keysym{0xff95, 0xffb7}
+	key, ok := k.key(10, xproto.ModMask2)
+	if !ok || key.Rune != '7' {
+		t.Errorf("NumLock keypad 7: ok=%v key=%+v", ok, key)
+	}
+}
