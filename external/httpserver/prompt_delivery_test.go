@@ -25,18 +25,36 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
-func newPromptDeliveryServer(t *testing.T, run func(*session.State)) (*httptest.Server, *session.Manager, *remote.Handler, string) {
+func newPromptDeliveryManager(t *testing.T, run func(*session.State)) *session.Manager {
 	t.Helper()
 	root := t.TempDir()
 	cfg := reasoningHTTPConfig()
 	cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
 	cfg.Models[0].Multimodal = true
 	cfg.Toolsets = []config.Toolset{{Name: "lean", Tools: []string{"read"}}, {Name: "narrow", Tools: []string{"read"}}}
-	mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+	return session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
 		run(s)
 		return "", nil
 	}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
-	server := New(cfg, mgr, slog.Default(), root)
+}
+
+// Tests that exercise the manager directly must also create the session
+// synchronously. An HTTP stream can finish before its handler unlocks the turn.
+func newPromptDeliverySession(t *testing.T, run func(*session.State)) (*session.Manager, string) {
+	t.Helper()
+	mgr := newPromptDeliveryManager(t, run)
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: mgr.Cfg().Paths.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mgr, res.SessionID
+}
+
+func newPromptDeliveryServer(t *testing.T, run func(*session.State)) (*httptest.Server, *session.Manager, *remote.Handler, string) {
+	t.Helper()
+	mgr := newPromptDeliveryManager(t, run)
+	root := mgr.Cfg().Paths.CWD
+	server := New(mgr.Cfg(), mgr, slog.Default(), root)
 	t.Cleanup(server.Drain)
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
@@ -285,9 +303,9 @@ func TestRemotePlanMentionReceivesRequiredAttachment(t *testing.T) {
 }
 
 func TestPromptSettingsPreparedBeforePatch(t *testing.T) {
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) {})
 	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
-	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+	if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := mgr.SessionByID(sid)
@@ -333,8 +351,8 @@ func TestUnknownToolsetLeavesNoUploadedFile(t *testing.T) {
 }
 
 func TestPromptSettingsPreserveNewerOnce(t *testing.T) {
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
-	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) {})
+	_, err := mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,8 +376,8 @@ func TestPromptSettingsPreserveNewerOnce(t *testing.T) {
 }
 
 func TestPreparedFileRefusalPreservesSettings(t *testing.T) {
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
-	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) {})
+	_, err := mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "before"}}}, noopSender{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,9 +418,9 @@ func TestPreparedFileRefusalPreservesSettings(t *testing.T) {
 
 func TestLateFileRefusalPreservesTemporaryChoice(t *testing.T) {
 	var count atomic.Int32
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { count.Add(1) })
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) { count.Add(1) })
 	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
-	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+	if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := mgr.SessionByID(sid)
@@ -433,9 +451,9 @@ func TestLateFileRefusalPreservesTemporaryChoice(t *testing.T) {
 
 func TestAttachmentReasoningUsesNewModel(t *testing.T) {
 	var count atomic.Int32
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { count.Add(1) })
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) { count.Add(1) })
 	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
-	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+	if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	model := "openai/gpt-4o"
@@ -507,9 +525,9 @@ func TestMetadataObserverCannotRedirectUpload(t *testing.T) {
 }
 
 func TestUploadConflictOnUnrelatedReasoningChange(t *testing.T) {
-	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) {})
 	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
-	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+	if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	st := mgr.SessionByID(sid)
@@ -531,7 +549,7 @@ func TestUploadConflictOnUnrelatedReasoningChange(t *testing.T) {
 func TestPictureRouteHeldThroughFirstRequest(t *testing.T) {
 	var mgr *session.Manager
 	var checked atomic.Bool
-	_, manager, h, sid := newPromptDeliveryServer(t, func(st *session.State) {
+	manager, sid := newPromptDeliverySession(t, func(st *session.State) {
 		if len(st.TakePendingImageParts()) == 0 {
 			return
 		}
@@ -552,7 +570,7 @@ func TestPictureRouteHeldThroughFirstRequest(t *testing.T) {
 	})
 	mgr = manager
 	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
-	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+	if _, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p.Prompt[0].Text = "/ask /toolset lean inspect"
